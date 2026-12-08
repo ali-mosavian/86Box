@@ -2309,17 +2309,27 @@ test_2d_polyline32(void)
 
 /* The 2D words NVIDIA's resource managers save with a channel on a context switch and write back when it returns
    (nvHalGrUnloadChannelContext_NV04 and nvHalGrLoadChannelContext_NV04 in 29.57; the NV10 pair takes the same 2D
-   words): the vertex RAM, 400500h-400538h (VALID1, SOURCE_COLOR, the XY logic) and 400600h-40060Ch (MONO_COLOR0,
-   ROP3, BETA_AND, BETA_PREMULT). */
+   words): the vertex RAM; 400500h-400584h (the XY logic, VALID1, SOURCE_COLOR, MISC24_0-2, MISC32_1-3, the user and
+   object clips); 400600h-40060Ch (MONO_COLOR0, ROP3, BETA_AND, BETA_PREMULT); the DMA registers 401000h-40100Ch; and
+   DMA_PITCH, DVD_FORMAT and SIFM_MODE, which are at 400760h on the TNT and TNT2 and at 400770h from the GeForce 256
+   on (a first address of 0 below). */
 static const struct {
     uint32_t first, last;
 } rm_2d_ranges[] = {
     { 0x400400, 0x4004fc },
-    { 0x400500, 0x400538 },
+    { 0x400500, 0x400584 },
     { 0x400600, 0x40060c },
+    { 0x401000, 0x40100c },
+    { 0, 8 },
 };
 
-#define RM_2D_WORDS (64 + 15 + 4)
+#define RM_2D_WORDS (64 + 34 + 4 + 4 + 3)
+
+static uint32_t
+rm_2d_address(unsigned range, uint32_t offset)
+{
+    return rm_2d_ranges[range].first ? offset : (tnt->board >= NV3_RIG_GEFORCE256 ? 0x400770 : 0x400760) + offset;
+}
 
 static void
 rm_2d_unload(nv3_rig_t *r, uint32_t *words)
@@ -2328,7 +2338,7 @@ rm_2d_unload(nv3_rig_t *r, uint32_t *words)
 
     for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
         for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
-            words[n++] = rd(r, addr);
+            words[n++] = rd(r, rm_2d_address(i, addr));
 }
 
 static void
@@ -2338,7 +2348,7 @@ rm_2d_load(nv3_rig_t *r, const uint32_t *words)
 
     for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
         for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
-            wr(r, addr, words[n++]);
+            wr(r, rm_2d_address(i, addr), words[n++]);
 }
 
 /* Two channels drawing 2D share PGRAPH; the resource manager's save and restore of the words above is all that keeps
@@ -2466,6 +2476,317 @@ test_2d_dvd_across_switch(void)
         }
     CHECK(!wrong, "%u words wrong: this channel's first %08x, the other's %08x, CACHE1 PUT %03x GET %03x", wrong,
           vram32(r, 0x6000), vram32(r, 0x7000), rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
+/* Whether `count` 32-bit pixels from (x, y) are all `color`. */
+static int
+row_is(nv3_rig_t *r, unsigned x, unsigned y, unsigned count, uint32_t color)
+{
+    for (unsigned i = 0; i < count; i++)
+        if ((vram32(r, y * SURFACE_PITCH + (x + i) * 4) & 0xffffff) != color)
+            return 0;
+    return 1;
+}
+
+/* GDI's bitmaps (4Ah) go on in their channel's colours, point, sizes and clip after another channel's bitmap. Group E
+   keeps its colours in MONO_COLOR0 and MISC32_1, its point in vertex 4, its sizes in vertices 3 and 5, vertex 7's Y
+   and MISC24_0, its clip in OCLIP; group C its one size in vertices 3 and 5 and 7's Y (envytools' MthdBitmapColor0,
+   MthdBitmapColor1, MthdVtxXy, MthdIfcSize, MthdClipXy). Vertex 3 counts the bits drawn. The resource manager saves
+   them all. Before, the class kept them in a copy of its own, so A's last rows took B's state and drew nothing. */
+static void
+test_2d_bitmap_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+    uint32_t   saved[RM_2D_WORDS];
+
+    /* A, group E: 32x3 at (2, 3), set bits red, clear bits blue */
+    nv4_method(r, 1, 0xbe4, 0);
+    nv4_method(r, 1, 0xbe8, 0x00400040);
+    nv4_method(r, 1, 0xbec, 0x000000ff);
+    nv4_method(r, 1, 0xbf0, 0x00ff0000);
+    nv4_method(r, 1, 0xbf4, 0x00030020);
+    nv4_method(r, 1, 0xbf8, 0x00030020);
+    nv4_method(r, 1, 0xbfc, 0x00030002);
+    nv4_method(r, 1, 0xc00, 0xffffffff);
+    rm_2d_unload(r, saved);
+    /* B: 16x1 at (4, 20) in green and yellow, clipped to rows 16-31 */
+    nv4_method(r, 1, 0xbe4, 0x00100000);
+    nv4_method(r, 1, 0xbe8, 0x00200040);
+    nv4_method(r, 1, 0xbec, 0x00ffff00);
+    nv4_method(r, 1, 0xbf0, 0x0000ff00);
+    nv4_method(r, 1, 0xbf4, 0x00010010);
+    nv4_method(r, 1, 0xbf8, 0x00010010);
+    nv4_method(r, 1, 0xbfc, 0x00140004);
+    nv4_method(r, 1, 0xc00, 0xffffffff);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0xc04, 0);
+    nv4_method(r, 1, 0xc08, 0xffffffff);
+    CHECK(row_is(r, 4, 20, 16, 0x00ff00), "E: the other bitmap %08x", vram32(r, 20 * SURFACE_PITCH + 16));
+    CHECK(row_is(r, 2, 3, 32, 0xff0000) && row_is(r, 2, 4, 32, 0x0000ff) && row_is(r, 2, 5, 32, 0xff0000),
+          "E: rows %08x %08x %08x", vram32(r, 3 * SURFACE_PITCH + 8), vram32(r, 4 * SURFACE_PITCH + 8),
+          vram32(r, 5 * SURFACE_PITCH + 8));
+
+    /* A, group C: 48x2 at (2, 8) in white; its second word ends 16 bits into the second row, which the save draws */
+    nv4_method(r, 1, 0x7ec, 0);
+    nv4_method(r, 1, 0x7f0, 0x00400040);
+    nv4_method(r, 1, 0x7f4, 0x00ffffff);
+    nv4_method(r, 1, 0x7f8, 0x00020030);
+    nv4_method(r, 1, 0x7fc, 0x00080002);
+    nv4_method(r, 1, 0x800, 0xffffffff);
+    nv4_method(r, 1, 0x804, 0xffffffff);
+    rm_2d_unload(r, saved);
+    /* B: 16x1 at (4, 24) in green, clipped to rows 16-31 */
+    nv4_method(r, 1, 0x7ec, 0x00100000);
+    nv4_method(r, 1, 0x7f0, 0x00200040);
+    nv4_method(r, 1, 0x7f4, 0x0000ff00);
+    nv4_method(r, 1, 0x7f8, 0x00010010);
+    nv4_method(r, 1, 0x7fc, 0x00180004);
+    nv4_method(r, 1, 0x800, 0xffffffff);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x808, 0xffffffff);
+    CHECK(row_is(r, 4, 24, 16, 0x00ff00), "C: the other bitmap %08x", vram32(r, 24 * SURFACE_PITCH + 16));
+    CHECK(row_is(r, 2, 8, 48, 0xffffff) && row_is(r, 2, 9, 48, 0xffffff), "C: rows %08x .. %08x, %08x .. %08x",
+          vram32(r, 8 * SURFACE_PITCH + 8), vram32(r, 8 * SURFACE_PITCH + 49 * 4), vram32(r, 9 * SURFACE_PITCH + 8),
+          vram32(r, 9 * SURFACE_PITCH + 49 * 4));
+    nv3_rig_destroy(r);
+}
+
+/* A blit's points come back with its channel: POINT_IN is vertex 0 and POINT_OUT vertex 1 (envytools' Blit,
+   MthdVtxXy), which the resource manager saves. Before, the class kept them in a copy of its own. */
+static void
+test_2d_blit_points_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101805f, 0);
+    uint32_t   saved[RM_2D_WORDS];
+
+    put32(r, 0, 0x00112233);
+    put32(r, 4, 0x00445566);
+    put32(r, SURFACE_PITCH, 0x00778899);
+    nv4_method(r, 1, 0x300, 0);          /* from (0, 0) */
+    nv4_method(r, 1, 0x304, 0x00040008); /* to (8, 4) */
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x300, 0x00010000); /* the other channel's 1x1, (0, 1) to (16, 6) */
+    nv4_method(r, 1, 0x304, 0x00060010);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    CHECK(vram32(r, 6 * SURFACE_PITCH + 64) == 0x00778899, "the other blit %08x", vram32(r, 6 * SURFACE_PITCH + 64));
+    CHECK(vram32(r, 4 * SURFACE_PITCH + 32) == 0x00112233 && vram32(r, 4 * SURFACE_PITCH + 36) == 0x00445566,
+          "copied %08x %08x", vram32(r, 4 * SURFACE_PITCH + 32), vram32(r, 4 * SURFACE_PITCH + 36));
+    nv3_rig_destroy(r);
+}
+
+/* A stretched image from the CPU (76h) goes on with its channel's steps, clip and point: SIZE_IN as an image's, the
+   steps in vertex 5, the clip in OCLIP and the point in vertex 4 (envytools' MthdIfcSize, MthdSifcDiff, MthdClipXy,
+   MthdClipRect, MthdSifcXy). Before, the class kept them in a copy of its own. */
+static void
+test_2d_stretched_image_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018076, 0);
+    uint32_t   saved[RM_2D_WORDS];
+
+    nv4_method(r, 1, 0x300, 1);          /* R5G6B5 */
+    nv4_method(r, 1, 0x304, 0x00020002); /* 2x2, each pixel two wide */
+    nv4_method(r, 1, 0x308, 0x00200000);
+    nv4_method(r, 1, 0x30c, 0x00100000);
+    nv4_method(r, 1, 0x310, 0);
+    nv4_method(r, 1, 0x314, 0x00400040);
+    nv4_method(r, 1, 0x318, 0x02800280); /* x 40, y 40: past the other clip's maximum */
+    nv4_method(r, 1, 0x400, 0x07e0f800);
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x304, 0x00010002); /* the other channel's 2x1 at (20, 24), clipped to (16, 16)-(24, 32) */
+    nv4_method(r, 1, 0x308, 0x00100000);
+    nv4_method(r, 1, 0x30c, 0x00100000);
+    nv4_method(r, 1, 0x310, 0x00100010);
+    nv4_method(r, 1, 0x314, 0x00100008);
+    nv4_method(r, 1, 0x318, 0x01800140);
+    nv4_method(r, 1, 0x400, 0x001f001f);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x404, 0xffff001f);
+    const uint32_t row = 40 * SURFACE_PITCH + 40 * 2;
+    CHECK(vram16_at(r, 24 * SURFACE_PITCH + 40) == 0x001f, "the other image %04x",
+          vram16_at(r, 24 * SURFACE_PITCH + 40));
+    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 6) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f &&
+              vram16_at(r, row + SURFACE_PITCH + 2) == 0x001f && vram16_at(r, row + SURFACE_PITCH + 4) == 0xffff &&
+              vram16_at(r, row + SURFACE_PITCH + 6) == 0xffff,
+          "pixels %04x %04x / %04x %04x %04x %04x", vram16_at(r, row), vram16_at(r, row + 6),
+          vram16_at(r, row + SURFACE_PITCH), vram16_at(r, row + SURFACE_PITCH + 2),
+          vram16_at(r, row + SURFACE_PITCH + 4), vram16_at(r, row + SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+}
+
+/* A scaled image from memory (77h) draws at POINT with its channel's other methods: the clip in OCLIP, the output
+   point in vertex 0's X and 4's Y, its size in vertex 1, the steps in MISC32_0 and vertex 3's Y, the source's size in
+   MISC24_0 and _1, its pitch, origin and filter in DMA_PITCH (in both halves) and SIFM_MODE and its offset in
+   DMA_OFFSET_0 (envytools' pgraph_class_sifm.cc). Before, the class kept them in a copy of its own. */
+static void
+test_2d_scaled_image_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018077, 0x0e00);
+    uint32_t   saved[RM_2D_WORDS];
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
+    nv4_method(r, 1, 0, H_DRAW);
+    put32(r, 0x8000, 0x00ff0000); /* A's 2x2 source: red, green / blue, white */
+    put32(r, 0x8004, 0x0000ff00);
+    put32(r, 0x8008, 0x000000ff);
+    put32(r, 0x800c, 0x00ffffff);
+    for (unsigned i = 0; i < 8; i++)
+        put32(r, 0x9000 + 4 * i, 0x000000ff);
+    nv4_method(r, 1, 0x308, 0);
+    nv4_method(r, 1, 0x30c, 0x00400040);
+    nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
+    nv4_method(r, 1, 0x314, 0x00020004); /* 4x2 */
+    nv4_method(r, 1, 0x318, 0x00080000); /* each source pixel two wide */
+    nv4_method(r, 1, 0x31c, 0x00100000);
+    nv4_method(r, 1, 0x400, 0x00020002);
+    nv4_method(r, 1, 0x404, 0x00020008); /* pitch 8, corner origin, point sampled */
+    nv4_method(r, 1, 0x408, 0x8000);
+    rm_2d_unload(r, saved);
+    /* the other channel's: a 4x1 source at 9000h, 16 bytes a row, 4x1 at (20, 20), clipped to (16, 16)-(32, 32),
+       centre origin, bilinear */
+    nv4_method(r, 1, 0x308, 0x00100010);
+    nv4_method(r, 1, 0x30c, 0x00100010);
+    nv4_method(r, 1, 0x310, 0x00140014);
+    nv4_method(r, 1, 0x314, 0x00010004);
+    nv4_method(r, 1, 0x318, 0x00100000);
+    nv4_method(r, 1, 0x31c, 0x00080000);
+    nv4_method(r, 1, 0x400, 0x00010004);
+    nv4_method(r, 1, 0x404, 0x01010010);
+    nv4_method(r, 1, 0x408, 0x9000);
+    nv4_method(r, 1, 0x40c, 0);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x40c, 0);
+    CHECK(row_is(r, 20, 20, 4, 0x0000ff), "the other image %08x", vram32(r, 20 * SURFACE_PITCH + 80));
+    CHECK(row_is(r, 2, 1, 2, 0xff0000) && row_is(r, 4, 1, 2, 0x00ff00) && row_is(r, 2, 2, 2, 0x0000ff) &&
+              row_is(r, 4, 2, 2, 0xffffff),
+          "pixels %08x %08x %08x %08x / %08x %08x %08x %08x, CACHE1 PUT %03x GET %03x", vram32(r, SURFACE_PITCH + 8),
+          vram32(r, SURFACE_PITCH + 12), vram32(r, SURFACE_PITCH + 16), vram32(r, SURFACE_PITCH + 20),
+          vram32(r, 2 * SURFACE_PITCH + 8), vram32(r, 2 * SURFACE_PITCH + 12), vram32(r, 2 * SURFACE_PITCH + 16),
+          vram32(r, 2 * SURFACE_PITCH + 20), rd(r, 0x3210), rd(r, 0x3270));
+    CHECK(rd(r, rm_2d_address(4, 0)) == 0x00080008 && rd(r, rm_2d_address(4, 8)) == 0x00020000,
+          "DMA_PITCH %08x, SIFM_MODE %08x", rd(r, rm_2d_address(4, 0)), rd(r, rm_2d_address(4, 8)));
+    nv3_rig_destroy(r);
+}
+
+/* An indexed image (60h on the TNT, 64h from the TNT2 on) goes on with its channel's palette offset, in DMA_OFFSET_0,
+   and index width, in DVD_FORMAT (envytools' MthdPaletteOffset, which also sets VALID1 bit 22, and MthdIndexFormat).
+   Before, the class kept them in a copy of its own, so A's second row was read as B's 4-bit indices into B's
+   palette. */
+static void
+test_2d_indexed_image_across_switch(void)
+{
+    nv3_rig_t     *r = nv4_2d_setup(4, tnt->board >= NV3_RIG_TNT2 ? 0x01018064 : 0x01018060, 0x0d00);
+    uint32_t       saved[RM_2D_WORDS];
+    const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
+    nv4_method(r, 1, 0, H_DRAW);
+    for (unsigned i = 0; i < 4; i++)
+        put32(r, 0x8000 + 4 * i, palette[i]);
+    for (unsigned i = 0; i < 16; i++)
+        put32(r, 0x9000 + 4 * i, 0x00ffff00);
+    nv4_method(r, 1, 0x3ec, 0);          /* 8-bit indices */
+    nv4_method(r, 1, 0x3f0, 0x8000);
+    nv4_method(r, 1, 0x3f4, 0x00010000); /* 4x2 at (0, 1) */
+    nv4_method(r, 1, 0x3f8, 0x00020004);
+    nv4_method(r, 1, 0x3fc, 0x00020004);
+    nv4_method(r, 1, 0x400, 0x03020100);
+    CHECK(rd(r, 0x400508) & (1u << 22), "VALID1 %08x", rd(r, 0x400508));
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x3ec, 1); /* the other channel's: 4-bit indices into another palette, 8x1 at (0, 10) */
+    nv4_method(r, 1, 0x3f0, 0x9000);
+    nv4_method(r, 1, 0x3f4, 0x000a0000);
+    nv4_method(r, 1, 0x3f8, 0x00010008);
+    nv4_method(r, 1, 0x3fc, 0x00010008);
+    nv4_method(r, 1, 0x400, 0x11111111);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x404, 0x00010203);
+    CHECK(vram16_at(r, 10 * SURFACE_PITCH) == 0xffe0 && vram16_at(r, 10 * SURFACE_PITCH + 14) == 0xffe0,
+          "the other image %04x .. %04x", vram16_at(r, 10 * SURFACE_PITCH), vram16_at(r, 10 * SURFACE_PITCH + 14));
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH) == 0x001f && vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 &&
+              vram16_at(r, 2 * SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, 2 * SURFACE_PITCH + 6) == 0xffff,
+          "second row %04x %04x %04x %04x", vram16_at(r, 2 * SURFACE_PITCH), vram16_at(r, 2 * SURFACE_PITCH + 2),
+          vram16_at(r, 2 * SURFACE_PITCH + 4), vram16_at(r, 2 * SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+}
+
+/* Which vertices a triangle mesh (5Dh) has come back with its channel: each vertex sets VALID1 bits 4 + i and 12 + i,
+   and a triangle's first vertex clears the others (envytools' MthdVtxXy). Before, the class kept them in a copy of its
+   own, and A's mesh drew at its first new vertex with B's set. */
+static void
+test_2d_mesh_across_switch(void)
+{
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x0101805d, 0x0e00);
+    const uint8_t *vram = nv3_rig_vram(r);
+    uint32_t       saved[RM_2D_WORDS];
+
+    nv4_method(r, 1, 0x304, 0x11);
+    nv4_method(r, 1, 0x310, 0x00020002); /* (2, 2), (8, 2), (2, 8) */
+    nv4_method(r, 1, 0x314, 0x00020008);
+    nv4_method(r, 1, 0x318, 0x00080002);
+    nv4_method(r, 1, 0x304, 0x22);
+    nv4_method(r, 1, 0x310, 0x000c000a); /* a new triangle from (10, 12) */
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x304, 0x33); /* the other channel's (18, 22), (30, 22), (18, 30) */
+    nv4_method(r, 1, 0x310, 0x00160012);
+    nv4_method(r, 1, 0x314, 0x0016001e);
+    nv4_method(r, 1, 0x318, 0x001e0012);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x400, 0x000c001c); /* (28, 12): two vertices */
+    CHECK(!vram[11 * SURFACE_PITCH + 12], "drawn at the second vertex: %02x", vram[11 * SURFACE_PITCH + 12]);
+    nv4_method(r, 1, 0x404, 0x0012000e); /* (14, 18): (10, 12), (28, 12), (14, 18) */
+    CHECK(vram[14 * SURFACE_PITCH + 16] == 0x22 && vram[24 * SURFACE_PITCH + 20] == 0x33 && vram[3 * SURFACE_PITCH + 3] == 0x11,
+          "triangles %02x, %02x, %02x", vram[14 * SURFACE_PITCH + 16], vram[24 * SURFACE_PITCH + 20],
+          vram[3 * SURFACE_PITCH + 3]);
+    CHECK(!vram[11 * SURFACE_PITCH + 12], "past the mesh %02x", vram[11 * SURFACE_PITCH + 12]);
+    nv3_rig_destroy(r);
+}
+
+/* An image's progress is in vertex 3: SIZE_IN loads it with the width and the height negated (envytools'
+   MthdIfcSize), each pixel counts X down, and a row's end reloads X from MISC24_0 and counts Y up to 0; the height
+   stays in vertex 7's Y. Before, the model kept the next pixel's column and row at vertex 6. */
+static void
+test_2d_image_progress_registers(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+
+    nv4_method(r, 1, 0x304, 0x00040003);
+    nv4_method(r, 1, 0x308, 0x00020003);
+    nv4_method(r, 1, 0x30c, 0x00020003); /* 3x2 at (3, 4) */
+    CHECK(rd(r, 0x40040c) == 3 && rd(r, 0x40048c) == (uint32_t) -2 && rd(r, 0x40049c) == 2 && rd(r, 0x400510) == 3,
+          "SIZE_IN: vertex 3 (%d, %d), 7's Y %d, MISC24_0 %d", (int) rd(r, 0x40040c), (int) rd(r, 0x40048c),
+          (int) rd(r, 0x40049c), (int) rd(r, 0x400510));
+    nv4_method(r, 1, 0x400, 0x00111111);
+    CHECK(rd(r, 0x40040c) == 2 && rd(r, 0x40048c) == (uint32_t) -2, "a pixel: vertex 3 (%d, %d)", (int) rd(r, 0x40040c),
+          (int) rd(r, 0x40048c));
+    nv4_method(r, 1, 0x404, 0x00222222);
+    nv4_method(r, 1, 0x408, 0x00333333);
+    CHECK(rd(r, 0x40040c) == 3 && rd(r, 0x40048c) == (uint32_t) -1, "a row: vertex 3 (%d, %d)", (int) rd(r, 0x40040c),
+          (int) rd(r, 0x40048c));
+    CHECK(!rd(r, 0x400418) && !rd(r, 0x400498), "vertex 6 (%d, %d)", (int) rd(r, 0x400418), (int) rd(r, 0x400498));
+    CHECK((vram32(r, 4 * SURFACE_PITCH + 20) & 0xffffff) == 0x333333, "pixel %08x", vram32(r, 4 * SURFACE_PITCH + 20));
+    nv3_rig_destroy(r);
+}
+
+/* The object clip (OCLIP, 400560h-40056Ch) that the GDI, the stretched and scaled images and the texture upload
+   set: a corner moves the maximum to the minimum, and a size adds to the clip vertex, vertex 13 on the TNT and TNT2
+   and 9 from the GeForce 256 on; either sets VALID1 bit 20 (envytools' nv04_pgraph_set_clip). Before, each class
+   kept its clip in a copy of its own and only the GDI's was at OCLIP. */
+static void
+test_2d_object_clip_registers(void)
+{
+    nv3_rig_t     *r      = nv4_2d_setup(6, 0x01018076, 0);
+    const uint32_t vertex = tnt->board >= NV3_RIG_GEFORCE256 ? 9 : 13;
+
+    nv4_method(r, 1, 0x310, 0x00030002); /* (2, 3) */
+    nv4_method(r, 1, 0x314, 0x00200010); /* 16x32 */
+    CHECK(rd(r, 0x400560) == 2 && rd(r, 0x400564) == 3 && rd(r, 0x400568) == 0x12 && rd(r, 0x40056c) == 0x23,
+          "OCLIP %x %x %x %x", rd(r, 0x400560), rd(r, 0x400564), rd(r, 0x400568), rd(r, 0x40056c));
+    CHECK(rd(r, 0x400400 + 4 * vertex) == 0x12 && rd(r, 0x400480 + 4 * vertex) == 0x23 && (rd(r, 0x400508) & (1u << 20)),
+          "clip vertex (%x, %x), VALID1 %08x", rd(r, 0x400400 + 4 * vertex), rd(r, 0x400480 + 4 * vertex),
+          rd(r, 0x400508));
     nv3_rig_destroy(r);
 }
 
@@ -4696,13 +5017,14 @@ test_2d_nv1_sifm(void)
 
 /* GDI's groups F and G (class 4Ah; envytools' GdiNv4): FONT (FF0h, 17F0h) loads the DMA registers M2MF uses, the
    offset into 401000h and a glyph's size, 2^n bytes for bits 31:28 n 3-9 (another n a data error), into 401008h, and
-   sets VALID1 bit 22 (MthdFont); G has F's clip and color; a character (1000h + 4i, 1804h + 8i) puts its code into
-   DMA_MISC bits 15:0 (MthdCharXyc, MthdCharCode) and, without the state a draw needs, draws nothing. Before, every
-   method of theirs but F's clip and color stayed in CACHE1. */
+   sets VALID1 (400508h) bit 22 (MthdFont); G has F's clip and color; a character (1000h + 4i, 1804h + 8i) puts its
+   code into DMA_MISC bits 15:0 (MthdCharXyc, MthdCharCode) and, without the state a draw needs, draws nothing.
+   Before, every method of theirs but F's clip and color stayed in CACHE1, and then FONT set CTX_VALID's bit 22, the
+   pattern select's. */
 static void
 test_2d_gdi_fonts(void)
 {
-    const uint32_t valid1 = tnt->board >= NV3_RIG_GEFORCE256 ? 0x400714 : 0x400710;
+    const uint32_t valid1 = 0x400508;
     const struct {
         uint32_t    method, data, nsource, address, expected;
         const char *what;
@@ -7302,6 +7624,14 @@ static const test_t twod_tests[] = {
     { "polyline32",                test_2d_polyline32              },
     { "line state across a switch", test_2d_line_state_across_switch },
     { "image cursor across a switch", test_2d_image_cursor_across_switch },
+    { "bitmap across a switch", test_2d_bitmap_across_switch },
+    { "blit points across a switch", test_2d_blit_points_across_switch },
+    { "stretched image across a switch", test_2d_stretched_image_across_switch },
+    { "scaled image across a switch", test_2d_scaled_image_across_switch },
+    { "indexed image across a switch", test_2d_indexed_image_across_switch },
+    { "mesh across a switch", test_2d_mesh_across_switch },
+    { "image progress registers", test_2d_image_progress_registers },
+    { "object clip registers", test_2d_object_clip_registers },
     { "solid shape forms",         test_2d_solid_shape_forms       },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },

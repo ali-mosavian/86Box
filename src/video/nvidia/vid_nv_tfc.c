@@ -6,14 +6,25 @@
 #include <stdio.h>
 #include "vid_nv.h"
 
+/* Draws `count` packets from the stream's progress, which vertex 3 keeps. */
+static int
+nv10_tfc_draw(nv_t *d, const uint64_t *packets, unsigned count)
+{
+    nv_2d_cursor_t cursor = nv_xy_cursor(d, NV_XY_JOINT);
+    const int      drawn  = nv_2d_texels(d, &d->graph.tfc.held, &cursor, packets, count);
+    nv_xy_set_cursor(d, &cursor);
+    return drawn;
+}
+
 /* Draws the packets held. */
 static void
 nv10_tfc_settle(nv_t *d)
 {
-    nv_tfc_state_t *tfc = &d->graph.tfc;
-    if (tfc->held_packets) {
-        nv_2d_texels(d, &tfc->held, nv_image_cursor(d), tfc->packets, tfc->held_packets);
+    nv_tfc_state_t *tfc   = &d->graph.tfc;
+    const unsigned  count = tfc->held_packets;
+    if (count) {
         tfc->held_packets = 0;
+        nv10_tfc_draw(d, tfc->packets, count);
     }
 }
 
@@ -23,46 +34,47 @@ static int
 nv10_tfc_hold(nv_t *d, uint64_t packet)
 {
     nv_tfc_state_t *tfc = &d->graph.tfc;
-    nv_2d_cursor_t *cursor = nv_image_cursor(d);
     const unsigned per = 8 / tfc->held.source_bytes;
-    nv_2d_cursor_t at = *cursor;
+    nv_2d_cursor_t at = nv_xy_cursor(d, NV_XY_JOINT);
     nv_2d_cursor_advance(&at, (uint64_t) tfc->held_packets * per);
     if (!nv_2d_texels_inside(d, &tfc->held, &at, per)) {
         nv10_tfc_settle(d);
-        return nv_2d_texels(d, &tfc->held, cursor, &packet, 1);
+        return nv10_tfc_draw(d, &packet, 1);
     }
     tfc->packets[tfc->held_packets++] = packet;
     if (at.column + per >= (at.in_size & 0xffff) || tfc->held_packets == NV_TFC_HELD_PACKETS)
         nv10_tfc_settle(d);
+    const nv_2d_cursor_t cursor = nv_xy_cursor(d, NV_XY_JOINT);
     uint32_t begin, end;
-    nv_2d_texels_bytes(&tfc->held, cursor, (uint64_t) tfc->held_packets * per, &begin, &end);
+    nv_2d_texels_bytes(&tfc->held, &cursor, (uint64_t) tfc->held_packets * per, &begin, &end);
     nv_pgraph_hold_bytes(d, begin, end);
     return 1;
 }
 
+/* The upload's registers (envytools' pgraph_class_ifc.cc): POINT vertex 4, SIZE a joint size (nv_xy_set_size), the
+   clip the object clip by axis (MthdClipHv), and a texel pair's low and high words MISC32_0 and _1 (MthdIfcData). */
 static int
 nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_tfc_state_t *tfc = &d->graph.tfc;
-    nv_2d_cursor_t *cursor = nv_image_cursor(d);
+    if (method >= NV10_TFC_COLOR)
+        nv_xy_set_misc32(d, (method >> 2) & 1, data);
     // The class's state cannot change while it holds packets: anything else settles them first.
     if (method >= NV10_TFC_COLOR && tfc->held_packets) {
-        if (!(method & 4)) {
-            tfc->low = data;
+        if (!(method & 4))
             return 1;
-        }
-        return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
+        return nv10_tfc_hold(d, nv_xy_misc32(d, 0) | ((uint64_t) data << 32));
     }
     switch (method) {
         case NV10_TFC_POINT:
-            cursor->point = data;
+            nv_xy_set_point(d, 4, data);
             return 1;
         case NV10_TFC_SIZE:
-            nv_image_set_size(d, data);
+            nv_xy_set_size(d, NV_XY_SIZE_IN | NV_XY_SIZE_OUT, data);
             return 1;
         case NV10_TFC_CLIP_HORIZONTAL:
         case NV10_TFC_CLIP_VERTICAL:
-            tfc->clip[(method - NV10_TFC_CLIP_HORIZONTAL) >> 2] = data;
+            nv_ctx_set_clip_axis(d, 1, method == NV10_TFC_CLIP_VERTICAL, data);
             return 1;
         default:
             if (method < NV10_TFC_COLOR)
@@ -88,20 +100,11 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     if (!source_bytes || !dest_bytes || (dest_bytes != 1 && dest_bytes != source_bytes))
         return 0;
 
-    if (!(method & 4)) {
-        tfc->low = data;
+    if (!(method & 4))
         return 1;
-    }
     nv_2d_texels_t *texels = &tfc->held;
-    *texels = (nv_2d_texels_t) {
-        .source_bytes = source_bytes,
-        .clip         = {
-            .left   = tfc->clip[0] & 0xffff,
-            .top    = tfc->clip[1] & 0xffff,
-            .right  = (tfc->clip[0] & 0xffff) + (tfc->clip[0] >> 16),
-            .bottom = (tfc->clip[1] & 0xffff) + (tfc->clip[1] >> 16),
-        },
-    };
+    *texels = (nv_2d_texels_t) { .source_bytes = source_bytes };
+    nv_ctx_object_clip(d, &texels->clip);
     if (swizzled)
         nv_surface_swizzled(d, dest_bytes, &texels->surface);
     else
@@ -113,10 +116,10 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         (swizzled && (surface->offset + texels_bytes > end ||
                       surface->base + surface->offset + texels_bytes > (uint64_t) d->svga.vram_mask + 1)))
         return 0;
-    if (!(cursor->in_size & 0xffff))
+    if (!(nv_xy_cursor(d, NV_XY_JOINT).in_size & 0xffff))
         return 1;
     nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv10_tfc_settle);
-    return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
+    return nv10_tfc_hold(d, nv_xy_misc32(d, 0) | ((uint64_t) data << 32));
 }
 
 /* Texels draw only through gfx3d: on a host GPU no method gives VRAM back. */

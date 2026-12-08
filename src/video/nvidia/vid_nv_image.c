@@ -9,71 +9,6 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
-/* The image cursor, which the texture upload class 7Bh moves too. */
-nv_2d_cursor_t *
-nv_image_cursor(nv_t *d)
-{
-    return &d->graph.image.cursor;
-}
-
-/* SIZE_IN of an image from the CPU or a texture upload: the cursor starts again at its first pixel, and vertex 3 holds
-   the width and the height negated (envytools' MthdIfcSize). */
-void
-nv_image_set_size(nv_t *d, uint32_t data)
-{
-    nv_image_state_t *state = &d->graph.image;
-    state->cursor.in_size = data;
-    state->cursor.column = state->cursor.row = 0;
-    state->vertex3[0] = data & 0xffff;
-    state->vertex3[1] = -(data >> 16);
-}
-
-/* Sets the low (`half` 0) or high 16 bits of `word`. */
-static void
-nv_image_set_half(uint32_t *word, unsigned half, uint32_t value)
-{
-    const unsigned shift = half * 16;
-    *word = (*word & ~(0xffffu << shift)) | (value & 0xffff) << shift;
-}
-
-/* The image cursor as vertices 3-7 of the vertex RAM hold it (X at 40040Ch + 4i, Y at 40048Ch + 4i), after
-   envytools' MthdIfcSize and MthdVtxXy: SIZE_IN at vertex 3 (the width, the height negated) and the height again at
-   vertex 7's Y, POINT at vertex 4, SIZE_OUT at vertex 5. envytools leaves open where NV4 counts the pixels; the
-   emulator keeps the next one's column and row at vertex 6. NVIDIA's resource managers save these words with a
-   channel and write them back when it returns, so an image goes on where its channel stopped. */
-uint32_t
-nv_image_register_read(nv_t *d, uint32_t addr, int completes)
-{
-    const nv_2d_cursor_t *cursor = &d->graph.image.cursor;
-    const unsigned        axis   = (addr >> 7) & 1;
-    nv_pgraph_settle(d);
-    switch ((addr >> 2) & 0x1f) {
-        case 3: return d->graph.image.vertex3[axis];
-        case 4: return (uint32_t) (int16_t) (cursor->point >> (axis * 16));
-        case 5: return (cursor->out_size >> (axis * 16)) & 0xffff;
-        case 6: return axis ? cursor->row : cursor->column;
-        default: return cursor->in_size >> 16; /* vertex 7's Y */
-    }
-}
-
-void
-nv_image_register_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    nv_2d_cursor_t *cursor = &d->graph.image.cursor;
-    const unsigned  axis   = (addr >> 7) & 1;
-    nv_pgraph_settle(d);
-    switch ((addr >> 2) & 0x1f) {
-        case 3:
-            d->graph.image.vertex3[axis] = value;
-            nv_image_set_half(&cursor->in_size, axis, axis ? -value : value);
-            return;
-        case 4: nv_image_set_half(&cursor->point, axis, value); return;
-        case 5: nv_image_set_half(&cursor->out_size, axis, value); return;
-        case 6: *(axis ? &cursor->row : &cursor->column) = value; return;
-        default: nv_image_set_half(&cursor->in_size, 1, value); return;
-    }
-}
-
 /* The pixels of an image that arrive in `format`: NV1's Y8 four to a word, as envytools' MthdIfcData swaps their
    bytes. */
 static unsigned
@@ -90,16 +25,17 @@ nv_image_pixels(unsigned format)
 }
 
 /* Fetches the palette entries the 8- or 4-bit indices of `data` pick into `entries`, their bytes as the palette holds
-   them. Returns how many, 0 when a fetch fails. */
+   them: the palette at DMA_OFFSET_0, 4-bit indices when DVD_FORMAT's bit 0 is set. Returns how many, 0 when a fetch
+   fails. */
 static int
 nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t data, uint8_t *entries)
 {
-    const nv_image_state_t *state = &d->graph.image;
     nv_dma_t dma;
     if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
 
-    const unsigned bits = state->index_format ? 4 : 8;
+    const uint32_t palette = nv_m2mf_dma(d, NV_M2MF_OFFSET_0);
+    const unsigned bits = nv_m2mf_dma(d, NV_M2MF_DVD_FORMAT) & 1 ? 4 : 8;
     const unsigned pixels = 32 / bits;
     const unsigned index_mask = (1u << bits) - 1;
     const unsigned entry_bytes = nv_2d_pixel_bytes(nv_image_pixels(format));
@@ -107,7 +43,7 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
         // I4 consumes the high nibble of each little-endian byte first.
         const unsigned shift = bits == 4 ? (i * 4) ^ 4 : i * 8;
         const unsigned index = (data >> shift) & index_mask;
-        const uint64_t offset = (uint64_t) state->palette_offset + index * entry_bytes;
+        const uint64_t offset = (uint64_t) palette + index * entry_bytes;
         if (!nv_dma_read(d, &dma, offset, entries + i * entry_bytes, entry_bytes))
             return 0;
     }
@@ -122,15 +58,27 @@ nv_image_word_bytes(const uint32_t *words, unsigned count, uint8_t *bytes)
         bytes[i] = words[i / 4] >> ((i % 4) * 8);
 }
 
-/* Draws the pixels held of an image. */
+/* Draws the pixels held of an image, from the progress vertex 3 keeps, in the `form` nv_xy_cursor takes. */
+static void
+nv_image_draw_held(nv_t *d, unsigned form)
+{
+    nv_image_state_t *state  = &d->graph.image;
+    nv_2d_cursor_t    cursor = nv_xy_cursor(d, form);
+    const unsigned    count  = state->held;
+    if (!count)
+        return;
+    state->held = 0;
+    if (form & NV_XY_STRETCHED)
+        nv_2d_stretch(d, &state->held_stretch, &cursor, state->pixels, count);
+    else
+        nv_2d_upload(d, &state->held_image, &cursor, state->pixels, count);
+    nv_xy_set_cursor(d, &cursor);
+}
+
 static void
 nv_image_settle(nv_t *d)
 {
-    nv_image_state_t *state = &d->graph.image;
-    if (state->held) {
-        nv_2d_upload(d, &state->held_image, &state->cursor, state->pixels, state->held);
-        state->held = 0;
-    }
+    nv_image_draw_held(d, 0);
 }
 
 /* Holds `count` pixels of an image drawn into `image`, as they arrived, and draws them once they complete a row. */
@@ -145,11 +93,13 @@ nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const ui
     }
     memcpy(state->pixels + state->held * bytes, pixels, count * bytes);
     state->held += count;
-    if (state->cursor.column + state->held >= (state->cursor.in_size & 0xffff) ||
-        state->held > NV_IMAGE_HELD_PIXELS - 8)
+    nv_2d_cursor_t cursor = nv_xy_cursor(d, 0);
+    if (cursor.column + state->held >= (cursor.in_size & 0xffff) || state->held > NV_IMAGE_HELD_PIXELS - 8) {
         nv_image_settle(d);
+        cursor = nv_xy_cursor(d, 0);
+    }
     uint32_t begin, end;
-    nv_2d_upload_bytes(&state->held_image, &state->cursor, state->held, &begin, &end);
+    nv_2d_upload_bytes(&state->held_image, &cursor, state->held, &begin, &end);
     nv_pgraph_hold_bytes(d, begin, end);
 }
 
@@ -157,11 +107,7 @@ nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const ui
 static void
 nv_image_settle_stretched(nv_t *d)
 {
-    nv_image_state_t *state = &d->graph.image;
-    if (state->held) {
-        nv_2d_stretch(d, &state->held_stretch, &state->stretched.cursor, state->pixels, state->held);
-        state->held = 0;
-    }
+    nv_image_draw_held(d, NV_XY_STRETCHED);
 }
 
 /* Holds `count` pixels of a stretched image, as they arrived, and draws them once they complete a row; the pixels of
@@ -171,7 +117,6 @@ nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *str
                         unsigned count)
 {
     nv_image_state_t *state = &d->graph.image;
-    const nv_2d_cursor_t *cursor = &state->stretched.cursor;
     const unsigned bytes = nv_2d_pixel_bytes(stretch->image.pixels);
     if (!state->held) {
         state->held_stretch = *stretch;
@@ -179,46 +124,57 @@ nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *str
     }
     memcpy(state->pixels + state->held * bytes, pixels, count * bytes);
     state->held += count;
-    if (cursor->column + state->held >= (cursor->in_size & 0xffff) || state->held > NV_IMAGE_HELD_PIXELS - 2)
+    nv_2d_cursor_t cursor = nv_xy_cursor(d, NV_XY_STRETCHED);
+    if (cursor.column + state->held >= (cursor.in_size & 0xffff) || state->held > NV_IMAGE_HELD_PIXELS - 2) {
         nv_image_settle_stretched(d);
+        cursor = nv_xy_cursor(d, NV_XY_STRETCHED);
+    }
     uint32_t begin = 0, end = 0;
     if (state->held)
-        nv_2d_stretch_bytes(&state->held_stretch, cursor, &begin, &end);
+        nv_2d_stretch_bytes(&state->held_stretch, &cursor, &begin, &end);
     nv_pgraph_hold_bytes(d, begin, end);
 }
 
+/* The image's registers (envytools' pgraph_class_ifc.cc): POINT vertex 4, SIZE_OUT and SIZE_IN as nv_xy_set_size
+   keeps them, an indexed image's palette offset DMA_OFFSET_0, which sets VALID bit 22 (MthdPaletteOffset), and its
+   index width DVD_FORMAT bits 5:0 (MthdIndexFormat). Each data word passes through MISC32_0, or a pair's high word
+   MISC32_1 (MthdIfcData), so a pair's low word waits for its high one there. */
 static int
 nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_image_state_t *state = &d->graph.image;
     const int indexed = cls->rules & NV_CLASS_INDEXED;
     const unsigned geometry = indexed ? NV4_IIFC_POINT : NV4_IFC_POINT;
     if (indexed && method == NV4_IIFC_INDEX_FORMAT) {
-        // INDEX_FORMAT (envytools' MthdIndexFormat): above 1 is a data error, and bit 0 is taken all the same
+        // INDEX_FORMAT: above 1 is a data error, and bit 0 is taken all the same
         if (data > 1)
             nv_pgraph_data_error(d);
-        state->index_format = data & 1;
+        nv_m2mf_set_dma(d, NV_M2MF_DVD_FORMAT, (nv_m2mf_dma(d, NV_M2MF_DVD_FORMAT) & ~0x3fu) | (data & 1));
         return 1;
     }
     if (indexed && method == NV4_IIFC_LUT_OFFSET) {
-        state->palette_offset = data;
+        nv_m2mf_set_dma(d, NV_M2MF_OFFSET_0, data);
+        nv_pgraph_set_vertex_valid(d, 0, 1u << 22);
         return 1;
     }
     switch (method - geometry) {
         case 0:
-            state->cursor.point = data;
+            nv_xy_set_point(d, 4, data);
             return 1;
         case 4:
-            state->cursor.out_size = data;
+            nv_xy_set_size(d, NV_XY_SIZE_OUT, data);
             return 1;
         case 8:
-            nv_image_set_size(d, data);
+            nv_xy_set_size(d, NV_XY_SIZE_IN, data);
             return 1;
         default:
             if (method < NV4_IFC_COLOR)
                 return 0;
             break;
     }
+    const int paired = (cls->rules & NV_CLASS_PAIRED) != 0;
+    const unsigned half = paired && (method & 4);
+    const uint32_t low = nv_xy_misc32(d, 0);
+    nv_xy_set_misc32(d, half, data);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
@@ -242,12 +198,9 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         nv_image_hold(d, subchannel, &image, pixels, count);
         return 1;
     }
-    const int paired = (cls->rules & NV_CLASS_PAIRED) != 0;
-    if (paired && !(method & 4)) {
-        state->low = data;
+    if (paired && !half)
         return 1;
-    }
-    const uint32_t words[] = { state->low, data };
+    const uint32_t words[] = { low, data };
     nv_ctx_image(d, context_a, &image);
     image.pixels = raw_y8 ? NV_2D_PIXELS_Y8 : nv_image_pixels(format);
     nv_image_word_bytes(words + !paired, 1 + paired, pixels);
@@ -255,26 +208,39 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     return 1;
 }
 
+/* The stretched image's registers (envytools' pgraph_class_ifc.cc): SIZE_IN as an image's, DX_DU and DY_DV vertex 5
+   with VALID bits 5 and 13 (MthdSifcDiff), the clip the object clip (MthdClipXy, MthdClipRect), and the 12.4 point
+   vertex 4's high halves, which also start the rows again (MthdSifcXy). Each data word passes through MISC32_0. */
 static int
 nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_stretched_image_t *image = &d->graph.image.stretched;
+    int32_t *steps = nv_xy_vertex(d, 5);
     switch (method) {
-        case NV4_SIFC_SIZE_IN: image->cursor.in_size = data; return 1;
-        case NV4_SIFC_DX_DU: image->dx_du = data; return 1;
-        case NV4_SIFC_DY_DV: image->dy_dv = data; return 1;
-        case NV4_SIFC_CLIP_POINT: image->clip_point = data; return 1;
-        case NV4_SIFC_CLIP_SIZE: image->clip_size = data; return 1;
-        case NV4_SIFC_POINT12D4:
-            image->cursor.point = data;
-            image->cursor.column = image->cursor.row = 0;
+        case NV4_SIFC_SIZE_IN: nv_xy_set_size(d, NV_XY_SIZE_IN, data); return 1;
+        case NV4_SIFC_DX_DU:
+        case NV4_SIFC_DY_DV: {
+            const unsigned axis = method == NV4_SIFC_DY_DV;
+            steps[axis] = (int32_t) data;
+            nv_pgraph_set_vertex_valid(d, 0, 0x20u << (8 * axis));
             return 1;
+        }
+        case NV4_SIFC_CLIP_POINT: nv_ctx_set_clip(d, 1, 0, data); return 1;
+        case NV4_SIFC_CLIP_SIZE: nv_ctx_set_clip(d, 1, 2, data); return 1;
+        case NV4_SIFC_POINT12D4: {
+            int32_t *point = nv_xy_vertex(d, 4);
+            point[0] = (int32_t) ((data & 0xffff) << 16);
+            point[1] = (int32_t) (data & 0xffff0000u);
+            nv_xy_vertex(d, 3)[1] = -nv_xy_vertex(d, 7)[1];
+            nv_pgraph_set_vertex_valid(d, 0x80000u, 0x9018u);
+            return 1;
+        }
         default:
             if (method < NV4_SIFC_COLOR)
                 return 0;
             break;
     }
 
+    nv_xy_set_misc32(d, 0, data);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
@@ -288,8 +254,8 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     if (!pitch && !surface.swizzled)
         return 0;
 
-    const int clip_x = (int16_t) image->clip_point;
-    const int clip_y = (int16_t) (image->clip_point >> 16);
+    nv_2d_rect_t clip;
+    nv_ctx_object_clip(d, &clip);
     const uint32_t base = surface.base;
     const uint32_t offset = surface.offset;
     if (base > d->svga.vram_mask)
@@ -299,14 +265,14 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
         return 0;
     nv_2d_stretch_t stretch = {
         .clip  = {
-            .left   = MAX(0, clip_x),
-            .top    = MAX(0, clip_y),
-            .right  = MIN(nv_2d_surface_width(&surface), clip_x + (int) (image->clip_size & 0xffff)),
+            .left   = MAX(0, clip.left),
+            .top    = MAX(0, clip.top),
+            .right  = MIN(nv_2d_surface_width(&surface), clip.right),
             .bottom = MIN(surface.swizzled ? 1 << surface.log_height : (int) ((limit - offset) / pitch + 1),
-                          clip_y + (int) (image->clip_size >> 16)),
+                          clip.bottom),
         },
-        .dx_du = image->dx_du,
-        .dy_dv = image->dy_dv,
+        .dx_du = steps[0],
+        .dy_dv = steps[1],
     };
     uint8_t pixels[4];
     nv_ctx_image(d, context_a, &stretch.image);

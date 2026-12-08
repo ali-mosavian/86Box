@@ -50,13 +50,18 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
     return 1;
 }
 
-/* DMA_PITCH, whose offset differs by chip, and the 1000h block. */
+/* DMA_PITCH, DVD_FORMAT and SIFM_MODE, whose offsets differ by chip, and the 1000h block. */
 uint32_t
 nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_m2mf_state_t *copy = &d->graph.m2mf;
-    if (addr < NV4_PGRAPH_DMA_START_0)
-        return copy->pitch[0] | (copy->pitch[1] << 16);
+    if (addr < NV4_PGRAPH_DMA_START_0) {
+        switch ((addr - d->chip->graph_dma_pitch) >> 2) {
+            case 0: return copy->pitch[0] | (copy->pitch[1] << 16);
+            case 1: return copy->dvd_format;
+            default: return copy->sifm_mode;
+        }
+    }
     switch (addr) {
         case NV4_PGRAPH_DMA_START_0: return copy->offset[0];
         case NV4_PGRAPH_DMA_START_1: return copy->offset[1];
@@ -66,14 +71,20 @@ nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
     }
 }
 
+/* DVD_FORMAT keeps bits 9:8 and 5:0 and SIFM_MODE bits 24 and 17:16 (the resource managers' save masks). */
 void
 nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_m2mf_state_t *copy = &d->graph.m2mf;
     if (addr < NV4_PGRAPH_DMA_START_0) {
-        copy->pitch[0] = value & 0xffff;
-        copy->pitch[1] = value >> 16;
-        return;
+        switch ((addr - d->chip->graph_dma_pitch) >> 2) {
+            case 0:
+                copy->pitch[0] = value & 0xffff;
+                copy->pitch[1] = value >> 16;
+                return;
+            case 1: copy->dvd_format = value & 0x33f; return;
+            default: copy->sifm_mode = value & 0x01030000; return;
+        }
     }
     switch (addr) {
         case NV4_PGRAPH_DMA_START_0: copy->offset[0] = value; return;
@@ -85,6 +96,28 @@ nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
             return;
         default: return;
     }
+}
+
+/* The address of nv_m2mf_dma's register `reg`. */
+static uint32_t
+nv_m2mf_dma_address(const nv_t *d, unsigned reg)
+{
+    return reg < NV_M2MF_PITCH ? NV4_PGRAPH_DMA_START_0 + 4 * reg : d->chip->graph_dma_pitch + 4 * (reg - NV_M2MF_PITCH);
+}
+
+/* The DMA registers other classes load (envytools' pgraph_state.cc): a font's or a palette's offset in DMA_OFFSET_0,
+   a font's length in DMA_LENGTH, a character in DMA_MISC, a scaled source's pitch in DMA_PITCH, an index width in
+   DVD_FORMAT, a scaled source's origin and filter in SIFM_MODE. */
+uint32_t
+nv_m2mf_dma(nv_t *d, unsigned reg)
+{
+    return nv_m2mf_register_read(d, nv_m2mf_dma_address(d, reg), 1);
+}
+
+void
+nv_m2mf_set_dma(nv_t *d, unsigned reg, uint32_t value)
+{
+    nv_m2mf_register_write(d, nv_m2mf_dma_address(d, reg), value);
 }
 
 /* A value a method does not take is a data error under DEBUG_3 bit 20, stored masked all the same (envytools' hwtest

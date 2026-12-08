@@ -228,6 +228,9 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   wait for all of it later. NV10 showed the same in 3DMark2000's fill-rate
   test and has the charge off too ([NV10](nvidia-nv10.md#model-choices));
   NV15 still charges.
+- The 2D classes keep their state in the PGRAPH registers the resource manager saves with a channel, as on NV4
+  ([NV4](nvidia-nv4.md)); the clip vertex is 13. Unlike NV4's, the object clip sets `VALID1` bit 20 only while
+  bit 29 is set (envytools' `nv04_pgraph_set_clip`).
 - The stretched image from the CPU (class 76h) takes X8R8G8B8 words into a
   Y8 surface pair as four 8-bit pixels, as class 61h does. Detonator 30.82
   for Win9x draws its 1024×768×8 desktop that way (COLOR_FORMAT 5, surface

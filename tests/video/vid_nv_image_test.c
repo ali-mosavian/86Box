@@ -116,6 +116,55 @@ nv_ctx_image(nv_t *d, uint32_t context_a, nv_2d_image_t *image)
     return nv_surface_2d_target(d, context_a, &image->surface);
 }
 
+/* The PGRAPH registers the image's methods set besides the vertex RAM: the DMA registers, VALID and the object
+   clip, which takes the whole surface. */
+static uint32_t dma_registers[NV_M2MF_SIFM_MODE + 1];
+static uint32_t vertex_valid;
+
+uint32_t
+nv_m2mf_dma(nv_t *d, unsigned reg)
+{
+    (void) d;
+    return dma_registers[reg];
+}
+
+void
+nv_m2mf_set_dma(nv_t *d, unsigned reg, uint32_t value)
+{
+    (void) d;
+    dma_registers[reg] = value;
+}
+
+uint32_t
+nv_pgraph_vertex_valid(const nv_t *d)
+{
+    (void) d;
+    return vertex_valid;
+}
+
+void
+nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set)
+{
+    (void) d;
+    vertex_valid = (vertex_valid & ~clear) | set;
+}
+
+void
+nv_ctx_set_clip(nv_t *d, unsigned which, unsigned corner, uint32_t data)
+{
+    (void) d;
+    (void) which;
+    (void) corner;
+    (void) data;
+}
+
+void
+nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip)
+{
+    (void) d;
+    *clip = (nv_2d_rect_t) { 0, 0, 0x8000, 0x8000 };
+}
+
 /* The engines around: no PGRAPH time, no tiling, no trace, no system memory. */
 
 void
@@ -286,6 +335,8 @@ start(uint32_t palette)
 {
     memset(&nv, 0, sizeof(nv));
     memset(vram, 0, sizeof(vram));
+    memset(dma_registers, 0, sizeof(dma_registers));
+    vertex_valid        = 0;
     nv.chip             = &chip;
     nv.svga.vram        = vram;
     nv.svga.vram_mask   = VRAM_SIZE - 1;

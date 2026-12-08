@@ -6,12 +6,12 @@
 #include <stdio.h>
 #include "vid_nv.h"
 
+/* POINT_IN is vertex 0 and POINT_OUT vertex 1 (envytools' Blit, MthdVtxXy); SIZE copies from the one to the other. */
 static int
 nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    uint32_t *position = d->graph.blit.position;
     if (method == NV3_BLIT_POINT_IN || method == NV3_BLIT_POINT_OUT) {
-        position[method == NV3_BLIT_POINT_IN ? 1 : 0] = data;
+        nv_xy_set_point(d, method == NV3_BLIT_POINT_OUT, data);
         return 1;
     }
     if (method == NV15_BLIT_UNK010C && cls->id == NV15_BLIT_CLASS)
@@ -44,7 +44,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         int first = 0;
         int end = (uint16_t) (data >> (axis * 16));
         for (unsigned surface = 0; surface < 2; surface++) {
-            const int coord = (int16_t) (position[surface] >> (axis * 16));
+            const int coord = nv_xy_vertex(d, !surface)[axis];
             coords[surface][axis] = coord;
             if (coord < -first)
                 first = -coord;

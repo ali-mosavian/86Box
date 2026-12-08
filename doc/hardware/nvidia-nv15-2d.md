@@ -49,8 +49,11 @@ Binding copies no state. PGRAPH keeps one copy of each piece of 2D state: one
 user clip rectangle, one ROP, one pattern, one beta, one BETA4, one chroma key
 and one set of surfaces. A context object's methods write that copy directly.
 Two ROP objects therefore share the ROP register: the last `43h:0300h`
-written wins, whichever object is bound. Context switching between channels
-saves and restores the copy (PGRAPH chapter).
+written wins, whichever object is bound. The source classes keep their own
+methods' values (colours, points, sizes, clips, an image's progress) in PGRAPH
+registers too, not in the object: two objects of a class in one channel share
+them ([Where the shared state lives](#where-the-shared-state-lives)). Context
+switching between channels saves and restores all of it (PGRAPH chapter).
 
 NV15 accepts two styles of source object. NV1/NV3-style classes (`1Ch`–`1Fh`,
 `21h`, `36h`, `37h`, `4Bh`) bind separate destination and source surface
@@ -451,7 +454,7 @@ pipeline order. Binding NULL turns keying off.
 | Rectangle | Loaded by | MMIO | Applies to |
 | --- | --- | --- | --- |
 | User clip | `19h:0300h/0304h` | `40053Ch` X min, `400540h` Y min, `400544h` X max, `400548h` Y max | Source objects with `19h` bound (word A bit 13) |
-| Object clip | GDI CLIP_POINT methods, SIFC `0310h/0314h`, SIFM `0308h/030Ch` | `400560h`–`40056Ch` in the same order | That object's own drawing |
+| Object clip | GDI CLIP_POINT methods, SIFC `0310h/0314h`, SIFM `0308h/030Ch`, `7Bh` `030Ch/0310h` | `400560h`–`40056Ch` in the same order | That object's own drawing |
 | Surface bounds | PGRAPH; not documented for NV5-style classes | `400534h`, `400538h` (X and Y max) | All drawing |
 
 Each clip method first moves the current maximum corner into the minimum
@@ -460,7 +463,11 @@ size method adds the size to it. Sending POINT then SIZE gives the rectangle
 `[x, x+w) × [y, y+h)`; sending two points gives `[x0, x1) × [y0, y1)`. A
 pixel passes when `min <= coordinate < max` on both axes: the right and
 bottom edges are exclusive. Minimum registers hold signed 16-bit values and
-maximum registers signed 18-bit values.
+maximum registers signed 18-bit values. Both clips go through one clip vertex
+of the vertex RAM, 13 on NV4 and NV5 and 9 on the NV10 family, which keeps
+the corner a size adds to (envytools' `nv04_pgraph_set_clip`). `7Bh`'s clip
+methods load an axis each: data[15:0] the minimum, plus data[31:16] the
+maximum.
 
 ### Coordinates and fixed-point formats
 
@@ -525,8 +532,15 @@ while a notify is pending.
 | Color pattern | `44h:0400h`–`07FCh` | `400900h`–`4009FCh` |
 | Clips | see [Clipping](#clipping) | `400534h`–`40056Ch` |
 | Surfaces | surface objects | `400640h`–`4006A0h`, `400710h`, `400714h`, `400724h` |
-| M2MF | `39h:030Ch`–`0324h` | `401000h` offset in, `401004h` offset out, `401008h` line length, `40100Ch` line count and format, `400770h` pitches |
-| Scaled image and DVD formats | SIFM, DVD | `400778h`, `400774h` (nouveau register names) |
+| M2MF | `39h:030Ch`–`0324h` | `401000h` offset in, `401004h` offset out, `401008h` line length, `40100Ch` line count and format, `400770h` pitches (`400760h` on NV4 and NV5) |
+| Scaled image and DVD formats | SIFM, DVD | `400778h`, `400774h` (nouveau register names; `400768h`, `400764h` on NV4 and NV5) |
+| Solid colour | COLOR of `5Ch`–`5Eh`, `4Ah` groups A and B | `40050Ch` (`MISC32_0`) |
+| Points, sizes, image progress | point and size methods | the vertex RAM `400400h`–`4004FCh`, `400514h` (`XY_A`), `400510h`, `400570h` (`MISC24_0`, `_1`) |
+| Mesh vertices | `5Dh` vertices | `400508h` (`VALID1`) bits 6:4 |
+| Bitmap colours | `4Ah` COLOR0_E; COLOR1_C to _G | `400600h`; `40057Ch` (`MISC32_1`) |
+| Font, palette | `4Ah` FONT_F, FONT_G; `60h`/`64h:03F0h` | `401000h`, `401008h` (the font's glyph size) |
+| Index width | `60h`/`64h:03ECh` | `400774h` bits 5:0 |
+| Scaled image | SIFM `0310h`–`0408h` | vertices 0, 1, 3 and 4, `MISC32_0`, `MISC24_0`, `_1`, `400770h`, `400778h`, `401000h` |
 
 The [PGRAPH chapter](nvidia-nv15-pgraph.md) gives their fields, reset values
 and context-switch handling. A driver that restores a channel writes these

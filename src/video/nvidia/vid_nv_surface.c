@@ -285,7 +285,7 @@ nv_surface_3d_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned 
             return 1;
         case NV4_SURFACE_3D_CLIP_HORIZONTAL:
         case NV4_SURFACE_3D_CLIP_VERTICAL:
-            nv_ctx_set_clip_axis(d, method == NV4_SURFACE_3D_CLIP_VERTICAL, data);
+            nv_ctx_set_clip_axis(d, 0, method == NV4_SURFACE_3D_CLIP_VERTICAL, data);
             return 1;
         case NV4_SURFACE_3D_CLIP_SIZE:
             nv_ctx_set_clip_size(d, data);

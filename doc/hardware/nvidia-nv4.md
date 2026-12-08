@@ -175,17 +175,21 @@ others are absent. Neither chip has NV10's `62h`, `7Bh` or `89h` (envytools'
 Two channels drawing 2D share PGRAPH; the resource manager keeps them apart.
 On the context-switch interrupt 29.57's `nvHalGrUnloadChannelContext_NV04`
 reads 322 words of the outgoing channel and `nvHalGrLoadChannelContext_NV04`
-writes the incoming one's back. Its 2D words are `SOURCE_COLOR` (`40050Ch`),
-the vertex RAM (`400400h`–`4004FCh`), `400500h`–`400538h` (`VALID1` and the
-XY logic), `MONO_COLOR0` (`400600h`) and `BETA_AND` (`400608h`). The model
-keeps them and draws from them as on NV10
-([PGRAPH](nvidia-nv15-pgraph.md)): line and triangle points, an image's
-position and the solid colour. Before, the TNT and TNT2 read 0 there and
-dropped the restore, so a second channel's drawing changed the first's colour,
-its polyline's start and its image's next row. With the words kept, two
-channels' rectangles, GDI rectangles, polylines and images interleaved across
+writes the incoming one's back. Its 2D words are the vertex RAM
+(`400400h`–`4004FCh`), `400500h`–`400584h` (the XY logic, `VALID1`,
+`SOURCE_COLOR`, `MISC24`, `MISC32` and both clips), `400600h`–`40060Ch`, the
+DMA registers `401000h`–`40100Ch`, and `DMA_PITCH`, `DVD_COLORFMT` and
+`SCALED_FORMAT` at `400760h`–`400768h`. The model keeps them and draws every
+2D class from them as on NV10 ([PGRAPH](nvidia-nv15-pgraph.md)); the clip
+vertex is 13. Before, the TNT and TNT2 read 0 there and dropped the restore,
+so a second channel's drawing changed the first's colour, its polyline's start
+and its image's next row, and every class kept a copy of its own. With the words kept, two
+channels' rectangles, GDI rectangles and bitmaps (groups A, C and E),
+polylines, blits, triangle meshes and images (`61h`, the stretched `76h`,
+the scaled `77h` and the indexed `60h`, the TNT2's `64h`) interleaved across
 switches draw as on one channel under 3.68 (Win98), 6.50 and 29.57 (XP) on
-the TNT and 71.84 and 72.14 on the TNT2 (nvclass two-channel cases, traced).
+the TNT and 71.84 and 72.14 on the TNT2 (nvclass two-channel cases, traced;
+those RMs refuse `66h` and the TNT2's `76h`).
 
 ## Direct3D
 

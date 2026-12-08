@@ -506,23 +506,19 @@ nv_pgraph_init(nv_t *d)
 
     const uint16_t dma_pitch = d->chip->graph_dma_pitch;
     const uint16_t status = d->chip->graph_status;
-    nv4_graph_add_block(d, 0x400, 0x408, nv_shape_register_read, nv_shape_register_write);
-    nv4_graph_add_block(d, 0x480, 0x488, nv_shape_register_read, nv_shape_register_write);
-    nv4_graph_add_block(d, 0x40c, 0x418, nv_image_register_read, nv_image_register_write);
-    nv4_graph_add_block(d, 0x48c, 0x49c, nv_image_register_read, nv_image_register_write);
-    nv4_graph_add_block(d, 0x434, 0x434, nv_ctx_register_read, nv_ctx_register_write);
-    nv4_graph_add_block(d, 0x4b4, 0x4b4, nv_ctx_register_read, nv_ctx_register_write);
-    nv4_graph_add_block(d, 0x50c, 0x50c, nv_shape_register_read, nv_shape_register_write);
-    nv4_graph_add_block(d, 0x514, 0x514, nv_shape_register_read, nv_shape_register_write);
+    nv4_graph_add_block(d, 0x400, 0x4fc, nv_xy_register_read, nv_xy_register_write);
+    nv4_graph_add_block(d, 0x50c, 0x514, nv_xy_register_read, nv_xy_register_write);
     nv4_graph_add_block(d, 0x53c, 0x548, nv_ctx_register_read, nv_ctx_register_write);
-    nv4_graph_add_block(d, 0x560, 0x56c, nv_gdi_register_read, nv_gdi_register_write);
+    nv4_graph_add_block(d, 0x560, 0x56c, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x570, 0x574, nv_xy_register_read, nv_xy_register_write);
+    nv4_graph_add_block(d, NV4_PGRAPH_MISC32_1, NV4_PGRAPH_MISC32_END - 4, nv_xy_register_read, nv_xy_register_write);
     nv4_graph_add_block(d, 0x600, 0x60c, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x640, 0x6a0, nv_surface_register_read, nv_surface_register_write);
     nv4_graph_add_block(d, 0x724, 0x724, nv_surface_register_read, nv_surface_register_write);
     nv4_graph_add_block(d, status, status, nv_surface_register_read, nv_surface_register_write);
     nv4_graph_add_block(d, 0x800, 0x830, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x900, 0x9ff, nv_ctx_register_read, nv_ctx_register_write);
-    nv4_graph_add_block(d, dma_pitch, dma_pitch, nv_m2mf_register_read, nv_m2mf_register_write);
+    nv4_graph_add_block(d, dma_pitch, dma_pitch + 8, nv_m2mf_register_read, nv_m2mf_register_write);
     nv4_graph_add_block(d, 0x1000, 0x100f, nv_m2mf_register_read, nv_m2mf_register_write);
     if (d->chip->tiling)
         nv4_graph_add_block(d, NV10_PGRAPH_TILE_BASE, NV10_PGRAPH_TILE_BASE + NV10_TILE_COUNT * 16 - 1,
@@ -550,20 +546,14 @@ nv4_graph_block(const nv_t *d, uint32_t addr)
 /* Words with no behaviour of their own, and the bits each keeps (envytools' hwtest pgraph_state.cc,
    pgraph_vstate_regs and pgraph_dma_nv4_regs): context words that only the drivers' channel save and restore use
    (NVIDIA's resource managers read each one on save and write it back on restore), and state the model does not run.
-   The vertex RAM's vertices 0-6, vertex 7's Y, SOURCE_COLOR and XY_A are the shape and image modules'. */
+   The vertex RAM, MISC24, MISC32 and XY_A are the XY module's, the clips the context module's and DMA_PITCH,
+   DVD_FORMAT and SIFM_MODE the M2MF module's. */
 static const nv_graph_saved_t nv_graph_saved_common[] = {
-    { 0x41c, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
-    { 0x438, 0x47c, UINT32_MAX },
-    { 0x4a0, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
-    { 0x4b8, 0x4fc, UINT32_MAX },
     { 0x500, 0x504, 0x300000ff }, // XY_D (X_MISC, Y_MISC)
-    { 0x510, 0x510, 0x00ffffff }, // MISC24_0
     { 0x518, 0x51c, 0x00111031 }, // XY_B (XY_LOGIC_MISC1, _2)
     { 0x520, 0x520, 0x7f7f1111 }, // XY_C (XY_LOGIC_MISC3)
     { 0x524, 0x530, UINT32_MAX }, // XY_CLIP (CLIPX_0, _1, CLIPY_0, _1)
     { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
-    { 0x570, 0x574, 0x00ffffff }, // MISC24_1, _2
-    { 0x57c, 0x584, UINT32_MAX }, // MISC32_1-3 (PASSTHRU_0-2)
     { 0x1020, 0x1024, UINT32_MAX }, // M2MF data words
     { 0x1040, 0x1040, 0x0000ffff }, // DMA translation unit A: instance
     { 0x1044, 0x1044, 0xfff33000 }, // flags
@@ -588,8 +578,6 @@ const nv_graph_saved_t nv4_graph_saved[] = {
     { 0x578, 0x578, 0x1fffffff }, // VALID[1]
     { 0x754, 0x754, 0x000fffff }, // FFINTFC_ST2, the staged method: kept, never run
     { 0x758, 0x758, UINT32_MAX }, // FFINTFC_ST2_DL, its data
-    { 0x764, 0x764, 0x0000033f }, // DVD_FORMAT
-    { 0x768, 0x768, 0x01030000 }, // SIFM_MODE
     { 0 }
 };
 
@@ -603,8 +591,6 @@ const nv_graph_saved_t nv10_graph_saved[] = {
     { 0x740, 0x75c, UINT32_MAX }, // FIFO_DATA[0-3], low then high
     { 0x760, 0x760, 0x00000077 }, // FFINTFC_FIFO_PTR
     { 0x76c, 0x76c, UINT32_MAX }, // FFINTFC_ST2_DH
-    { 0x774, 0x774, 0x0000033f }, // DVD_FORMAT (DVD_COLORFMT)
-    { 0x778, 0x778, 0x01030000 }, // SIFM_MODE (SCALED_FORMAT)
     { 0 }
 };
 
@@ -645,11 +631,9 @@ nv_graph_reset_vertex_state(nv_t *d)
         uint32_t keep, set;
     } words[] = {
         { 0x500, 0x504, ~0xffu,   0          }, // XY_D: the low byte clears
-        { 0x510, 0x510, 0,        0          }, // MISC24_0
         { 0x518, 0x51c, 0,        0          }, // XY_B
         { 0x520, 0x520, ~0x1100u, 0          }, // XY_C: bits 8 and 12 clear
         { 0x524, 0x530, 0,        0x55555555 }, // XY_CLIP
-        { 0x570, 0x574, 0,        0          }, // MISC24_1, _2
         { 0x578, 0x578, 0,        0          }, // VALID[1]
     };
     for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++)
@@ -658,7 +642,7 @@ nv_graph_reset_vertex_state(nv_t *d)
             *word          = (*word & words[i].keep) | words[i].set;
         }
     d->graph.vertex_valid = 0;
-    nv_shape_reset(d);
+    nv_xy_reset(d);
 }
 
 static uint32_t *

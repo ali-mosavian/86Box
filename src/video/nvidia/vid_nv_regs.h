@@ -84,7 +84,7 @@
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV4_PFB_SCRAMBLE 0x100400u /* eight write-only words, NV4 and NV5 */
 #define NV10_PGRAPH_TILE_BASE 0xb00u
-#define NV4_PGRAPH_SAVED_BASE 0x400u
+#define NV4_PGRAPH_SAVED_BASE 0x500u
 #define NV4_GRAPH_SAVED_WORDS ((0x10a4u - NV4_PGRAPH_SAVED_BASE) / 4) /* up to the DMA translation unit B */
 #define NV10_PGRAPH_CELSIUS_DMA  0xf4cu
 #define NV10_PGRAPH_PIPE_ADDRESS 0xf50u
@@ -283,8 +283,14 @@
 #define NV10_3D_VTXBUF_BATCH_END 0x1600u
 #define NV10_3D_VTXBUF_DATA 0x1800u /* inline vertex words, to the end of the subchannel */
 
-/* PGRAPH's context object and surface registers, from 400000h. The clip object's vertex is VTX_X[13] and VTX_Y[13]
-   (vid_nv3.h's NV3_VTX_X and NV3_VTX_Y), its rectangle NV3_UCLIP_*. */
+/* PGRAPH's XY registers beyond NV3's (vid_nv3.h's NV3_VTX_X to NV3_MISC24_1): MISC24_2 and MISC32_1 to _3
+   (envytools' pgraph_state.cc). The clips' vertex is the chip's graph_clip_vertex, their rectangles NV3_UCLIP_* and
+   NV3_OCLIP_*. */
+#define NV4_PGRAPH_MISC24_2             0x574u
+#define NV4_PGRAPH_MISC32_1             0x57cu /* to 584h: MISC32_1 to _3 */
+#define NV4_PGRAPH_MISC32_END           0x588u
+
+/* PGRAPH's context object and surface registers, from 400000h. */
 #define NV4_PGRAPH_BITMAP_MONO_COLOR0   0x600u
 #define NV4_PGRAPH_ROP                  0x604u
 #define NV4_PGRAPH_BETA1                0x608u
@@ -306,7 +312,9 @@
 #define NV4_PGRAPH_PATTERN_COLOR        0x900u /* 64 */
 #define NV4_PGRAPH_PATTERN_COLOR_END    0xa00u
 
-/* PGRAPH's M2MF DMA registers, offsets in PGRAPH: what class 39h's methods and GDI's fonts load. */
+/* PGRAPH's M2MF DMA registers, offsets in PGRAPH: what class 39h's methods, GDI's fonts, the indexed images'
+   palettes and the scaled images' sources load. DMA_PITCH, DVD_FORMAT and SIFM_MODE follow each other from the
+   chip's graph_dma_pitch. */
 #define NV4_PGRAPH_DMA_START_0 0x1000u /* input offset */
 #define NV4_PGRAPH_DMA_START_1 0x1004u /* output offset */
 #define NV4_PGRAPH_DMA_LENGTH  0x1008u /* line length */

@@ -495,27 +495,27 @@ volatile: a volatile reset (see below) clears it.
 
 | MMIO | Name (nouveau / envytools) | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. Vertices 0–2 are the solid classes' points: lines take 0 and 1 in turn, triangles 0–2, rectangles and GDI rectangles 0. Vertices 3–7 hold an image's sizes and point (envytools' `MthdIfcSize`, `MthdVtxXy`): SIZE_IN at 3 (the width; Y the height negated) and the height again at 7's Y, POINT at 4, SIZE_OUT at 5. Where NV4 counts the image's pixels is not documented; the model keeps the next pixel's column and row at vertex 6. |
+| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. Vertices 0–2 are the solid classes' points, at the index `XY_A` names: lines take 0 and 1 in turn, triangles and meshes 0–2, rectangles and GDI group A 0, GDI group B and blits 0 and 1 (`POINT_IN` 0). Vertices 3–7 hold an image's sizes and point (envytools' `MthdIfcSize`, `MthdVtxXy`, `MthdSifcXy`): SIZE_IN at 3 (the width; Y the height negated) and the height again at 7's Y, POINT at 4 (a stretched image's 12.4 point in the high halves), SIZE_OUT at 5. A joint size (GDI group C, `7Bh`) is SIZE_IN and SIZE_OUT at once; a stretched image keeps DX_DU and DY_DV at 5. Vertex 3 is the image's progress: SIZE_IN loads the counters its units run down, X reloaded from `MISC24_0` (vertex 5's X for a joint size) at each row's end, Y up to 0. envytools leaves the draws untested, so the model keeps its progress in that form, X = width − column and Y = row − height, and the resource manager's save of the vertex RAM keeps an image's place. A scaled image keeps its output X at 0, its Y at 4's Y, its far X and height at 1 and DV_DY at 3's Y (`pgraph_class_sifm.cc`). Vertex 13 (9 on the NV10 family) is the clip vertex both clips go through (`nv04_pgraph_set_clip`). |
 | `400480h + 4*i` | ABS_Y_RAM / VTX_Y[i] | RW | ? | Absolute Y, as above, up to `4004FCh`. |
-| `400500h` | X_MISC / XY_D[0] | RW | ? | Mask `300000FFh`. X coordinate state. |
-| `400504h` | Y_MISC / XY_D[1] | RW | ? | Mask `300000FFh`. Y coordinate state. |
-| `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17. |
-| `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation. Write sets `VALID1` bit 16. |
-| `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. |
+| `400500h` | X_MISC / XY_D[0] | RW | ? | Mask `300000FFh`. X coordinate state: the clip and carry status of the vertices written (envytools' `pgraph_set_xy_d`). |
+| `400504h` | Y_MISC / XY_D[1] | RW | ? | Mask `300000FFh`. Y coordinate state, as X_MISC. |
+| `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17; `MISC32_1`'s colour methods set bit 18, a palette offset or font bit 22, the object clip bit 20. A line's or triangle's vertex `i` sets bits 4 + `i` and 12 + `i`, and a shape's first vertex clears bits 15:0: bits 6:4 are the vertices a mesh has (envytools' `MthdVtxXy`). |
+| `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation: COLOR of the solid classes and of GDI groups A and B. Write sets `VALID1` bit 16. Each image data word passes through it (a pair's low word, waiting for the high one), and a scaled image keeps DU_DX in it. |
+| `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. An image's width from a SIZE_IN sent alone, the row counter's reload value; a scaled image's source width. |
 | `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh` (TNT family `F013FFFFh`). Bits 31:28 name the vertex the next point goes to (envytools' `pgraph_vtxid`): a pair's first point sets 0, lines then toggle 0 and 1, triangle meshes run 0 to 2. nouveau's initial channel value is `0001FFFFh`. |
-| `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. |
-| `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. |
-| `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes. A volatile reset writes `55555555h`. |
+| `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. Flags the XY logic derives as it takes vertices (first vertex, image zero, step shifts; envytools' `xy_misc_1`). |
+| `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. As XY_B (`xy_misc_3`). |
+| `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes: each vertex compared with the clips (`nv04_pgraph_clip_status`). A volatile reset writes `55555555h`. |
 | `400534h`, `400538h` | ABS_ICLIP_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Implicit clip. |
 | `40053Ch`, `400540h` | ABS_UCLIP_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. User clip minimum, written by class `19h`. |
 | `400544h`, `400548h` | ABS_UCLIP_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. User clip maximum; right and bottom are exclusive. Class `93h:0304h` writes the 3D clip size here. |
 | `400550h`, `400554h` | Celsius target clip XMIN, YMIN / UCLIP_MIN[2] | RW | ? | Mask `0000FFFFh`. NV10 family only. The third user-clip set in envytools, written by Celsius `0200h` (RT_HORIZ, X) and `0204h` (RT_VERT, Y): min = data[15:0], which must have bit 15 clear. nouveau saves `400550h`, `400558h`, `400554h`, `40055Ch` in that order. |
 | `400558h`, `40055Ch` | Celsius target clip XMAX, YMAX / UCLIP_MAX[2] | RW | ? | Mask `0003FFFFh`. Written by the same methods: max = data[15:0] + data[31:16] (origin plus size, exclusive). |
-| `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. |
+| `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. Set by the GDI's clip methods (a second point is the far corner), the stretched and scaled images' and the texture upload's (by axis), through the clip vertex as the user clip; each sets `VALID1` bit 20, on NV5 only while bit 29 is set (`nv04_pgraph_set_clip`). |
 | `400568h`, `40056Ch` | ABS_UCLIPA_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Object clip maximum; a volatile reset writes `FFFFh`. |
-| `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. |
+| `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. A scaled image's source size in `MISC24_1`: the width in 10:0, the height in 21:11 (`MthdSifmSrcSize`). |
 | `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh` (TNT family `1FFFFFFFh`). |
-| `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. |
+| `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. `MISC32_1`: the GDI's set-bit colour (COLOR1_C to _G, `VALID1` bit 18), a pair's high data word, a scaled image's POINT. |
 | `400588h` | DIMX_TEXTURE | RW | ? | Mask `0000FFFFh`. Class `7Bh` state. |
 | `40058Ch` | WDIMX_TEXTURE | RW | ? | Mask `0001FFFFh`. Class `7Bh` state. |
 
@@ -648,9 +648,9 @@ tile translation.
 | `400764h` | FFINTFC_ST2 | RW | ? | Mask `3FF71FFCh`. Stage-2 method: 12:2 method, 18:16 subchannel, 24:20 channel, 26 V (valid). Bits 25 and 27–29 store values with unknown meaning; nouveau writes `08000000h` at init and clears bits 29:28 after loading a context. See [The staged method](#the-staged-method). |
 | `400768h` | FFINTFC_ST2_DL | RW | ? | Stage-2 data. For methods `0180h`–`01FCh` it is the resolved instance, not the handle, because the stage sits after PFIFO's RAMHT lookup. |
 | `40076Ch` | FFINTFC_ST2_DH | RW | ? | Stage-2 high data word. |
-| `400770h` | DMA_PITCH | RW | ? | M2MF pitches: input in 15:0, output in 31:16 (NV4/NV5 had it at `400760h`). Shared with `39h:0314h/0318h`. |
-| `400774h` | DVD_COLORFMT | RW | ? | Mask `0000033Fh`. Class `38h`/`88h` format state (envytools): 5:0 the input image's color-format code (`12h` or `13h`, from `031Ch`), 9:8 the overlay format value 1–3 from `0334h`. |
-| `400778h` | SCALED_FORMAT | RW | ? | Mask `01030000h`. Class `63h`/`77h`/`89h` mode state. |
+| `400770h` | DMA_PITCH | RW | ? | M2MF pitches: input in 15:0, output in 31:16 (NV4/NV5 had it at `400760h`). Shared with `39h:0314h/0318h`; a scaled image's PITCH writes its pitch to both halves (`MthdSifmPitch`). |
+| `400774h` | DVD_COLORFMT | RW | ? | Mask `0000033Fh` (`400764h` on NV4/NV5). Class `38h`/`88h` format state (envytools): 5:0 the input image's color-format code (`12h` or `13h`, from `031Ch`), 9:8 the overlay format value 1–3 from `0334h`. An indexed image's INDEX_FORMAT writes 5:0, bit 0 for 4-bit indices (`MthdIndexFormat`). |
+| `400778h` | SCALED_FORMAT / SIFM_MODE | RW | ? | Mask `01030000h` (`400768h` on NV4/NV5). A scaled image's ORIGIN in 17:16 and FILTER in 24, from its PITCH method (`37h` leaves them). |
 | `40077Ch` | STATE3D | RW | ? | Mask `631FFFFFh` on NV15; on NV10 `0100FFFFh` plus bit 28, which sets bits 30:28 (envytools' `MMIOWriteControlNv4Test`). Owner of the Celsius state; see below. NVIDIA's drivers never access it and leave `DEBUG_3` bit 27 clear. |
 
 ```text
@@ -1342,29 +1342,39 @@ where no NV15 measurement exists:
   mode words and `CONFIG_C` `MMIO 400F40h`–`400F48h`, `MMIO 400F4Ch`, PIPE,
   `MMIO 401000h`–`40100Ch`, the Celsius
   target clip `MMIO 400550h`–`40055Ch`, and the 2D context words the driver
-  saves with each channel: the vertex RAM, `MMIO 400500h`–`400538h`,
-  `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
-  masks in the register tables. Storage only, with envytools' masks:
-  `LIMIT_VIOL_PIX` and `400614h`, the input queue `400730h`–`400760h`,
-  `FFINTFC_ST2_DH` (each method copies it to `TRAPPED_DATA_HIGH`, as envytools'
-  `nv04_pgraph_mthd` has it for a method staged through the registers; PFIFO's
-  methods leave `ST2_DH` as it is, which no source confirms), `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
+  saves with each channel: the vertex RAM, `MMIO 400500h`–`400584h`,
+  `400600h`–`40060Ch` and `DMA_PITCH`, `DVD_COLORFMT` and `SCALED_FORMAT`
+  (`400760h`–`400768h` on NV4 and NV5), with the masks in the register
+  tables. Storage only, with envytools' masks: `LIMIT_VIOL_PIX` and `400614h`,
+  the input queue `400730h`–`400760h`, `FFINTFC_ST2_DH` (each method copies it
+  to `TRAPPED_DATA_HIGH`, as envytools' `nv04_pgraph_mthd` has it for a method
+  staged through the registers; PFIFO's methods leave `ST2_DH` as it is, which
+  no source confirms), `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
   envytools' `MMIOWriteControlNv4Test`), `MMIO 401020h`/`401024h` and the DMA
   translation units `401040h`–`4010A0h`. `CTX_CACHE_A`/`_B` keep their masks and
   ignore writes while FIFO access is set, and `CTX_USER` keeps bit 31 on NV15.
   Before, these read 0 (the cache took every bit at any time); a greg case
-  checks each (`greg-pgraph-*`). `SOURCE_COLOR` and `MONO_COLOR0` set their
-  `VALID1` bits; `SOURCE_COLOR` is the colour the 2D classes draw with. The
-  solid classes draw from vertices 0–2 and `XY_A`, images from vertices 3–7,
-  so the resource manager's save and restore moves them with the channel, on
-  NV4 and NV5 too. Before, they were one copy for all channels and the saved
-  words were storage: a polyline went on from another channel's point and an
-  image's rows landed where another channel's image ended. 71.89 on the
-  GeForce 256 and 6.50, 5.32 and Linux 71.86 on the GeForce2 now keep two
-  channels' polylines and images apart (nvclass two-channel cases). Still one copy:
-  the GDI class's text and bitmap position and colours other than
-  `COLOR1_A`, blit points, stretched and scaled images, indexed images'
-  palette offset and which vertices a triangle mesh has. Every
+  checks each (`greg-pgraph-*`). Every 2D class keeps its methods' values in
+  the context words, as envytools' hwtest models them: the solid colour in
+  `SOURCE_COLOR` (which sets its `VALID1` bit, as `MONO_COLOR0` does), points,
+  sizes and an image's progress in the vertex RAM, `XY_A` and `MISC24`, the
+  GDI's bitmap colours in `MONO_COLOR0` and `MISC32_1`, the object clip, a
+  font's or palette's offset in `MMIO 401000h`, an index width in
+  `DVD_COLORFMT`, a scaled image's source in `MISC24`, `DMA_PITCH` and
+  `SCALED_FORMAT`, a mesh's vertices in `VALID1`, and the DVD subpicture's
+  values where `Dvd::mthds` maps them.
+  So the resource manager's save and restore moves all 2D state with the
+  channel, on NV4 and NV5 too. Before, each class kept a copy of its own for
+  all channels: a polyline went on from another channel's point, an image's
+  rows landed where another channel's image ended, and a bitmap, blit,
+  stretched, scaled or indexed image or mesh went on with the other channel's
+  values (nvclass two-channel cases). Now those cases draw as on one channel
+  under 71.89 (XP) on NV10 and 6.50 (XP), 5.32 (Win98) and 71.x (Linux) on
+  NV15, traced on `4Ah`, `5Ch`–`5Fh`, `61h`, `64h`, `66h` (refused by the
+  71.x RMs) and `77h`. `X_MISC`, `Y_MISC`, `XY_B`, `XY_C` and
+  `CLIPX`/`CLIPY` are status the XY logic derives from the vertices and clips;
+  the model clips from those sources when it draws, so it keeps these words as
+  written and only their read-back differs from hardware. Every
   other offset, including the bundle words `MMIO 400E88h`–`400EA8h`, reads 0
   and ignores writes.
 - The model keeps Celsius state per channel instead of in one set of

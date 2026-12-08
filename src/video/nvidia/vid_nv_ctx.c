@@ -40,66 +40,90 @@ const uint8_t nv3_context_slots_d3d0[3] = {
     NV10_2D_CLIP, NV3_3D_COLOR, NV3_3D_ZETA
 };
 
-static void
-nv4_graph_set_clip(nv_t *d, unsigned method, uint32_t data)
+/* A corner of clip `which`, 0 the user clip and 1 the object clip (envytools' nv04_pgraph_set_clip): `corner` 0 its
+   point, 1 its far point (the GDI's second clip point) and 2 its size, which adds to the clip vertex both clips share.
+   On each axis the maximum becomes the minimum, and the coordinate, kept in the clip vertex, the maximum. The point
+   sets VALID bit 28 + which and clears 30 + which and 19; the others set 30 + which when 28 + which was clear, and
+   clear 28 + which. The object clip also sets bit 20, on NV5 only while bit 29 is set. */
+void
+nv_ctx_set_clip(nv_t *d, unsigned which, unsigned corner, uint32_t data)
 {
-    nv_ctx_state_t *ctx = &d->graph.ctx;
-    const int extent = method == NV3_CLIP_SIZE;
+    nv_ctx_state_t *ctx    = &d->graph.ctx;
+    int32_t        *vertex = nv_xy_vertex(d, d->chip->graph_clip_vertex);
+    const uint32_t  origin = 0x10000000u << which;
+    const uint32_t  extent = 0x40000000u << which;
     for (unsigned axis = 0; axis < 2; axis++) {
-        const uint16_t component = data >> (16 * axis);
-        const int64_t coordinate = extent ? (int64_t) ctx->clip_vertex[axis] + component :
-                                           (int16_t) component;
-        ctx->clip_vertex[axis] = coordinate > INT32_MAX ? INT32_MAX : (int32_t) coordinate;
-        ctx->clip_min[axis] = ctx->clip_max[axis] & 0xffff;
-        ctx->clip_max[axis] = ctx->clip_vertex[axis] & 0x3ffff;
+        const uint16_t component   = data >> (16 * axis);
+        const int64_t  coordinate  = corner == 2 ? (int64_t) vertex[axis] + component : (int16_t) component;
+        vertex[axis]               = coordinate > INT32_MAX ? INT32_MAX : (int32_t) coordinate;
+        ctx->clip_min[which][axis] = ctx->clip_max[which][axis] & 0xffff;
+        ctx->clip_max[which][axis] = vertex[axis] & 0x3ffff;
     }
-    if (extent) {
-        const uint32_t max_without_origin = (nv_pgraph_vertex_valid(d) & 0x10000000u) ? 0 : 0x40000000u;
-        nv_pgraph_set_vertex_valid(d, 0x50000000u, max_without_origin);
-    } else {
-        nv_pgraph_set_vertex_valid(d, 0x40080000u, 0x10000000u);
-    }
+    if (corner)
+        nv_pgraph_set_vertex_valid(d, origin | extent, (nv_pgraph_vertex_valid(d) & origin) ? 0 : extent);
+    else
+        nv_pgraph_set_vertex_valid(d, extent | 0x80000u, origin);
+    if (which && (!d->chip->graph_oclip_valid_29 || (nv_pgraph_vertex_valid(d) & 0x20000000u)))
+        nv_pgraph_set_vertex_valid(d, 0, 0x100000u);
 }
 
-/* SURFACE_3D's CLIP_SIZE: the clip becomes 0 to `data`, without an origin. */
+/* SURFACE_3D's CLIP_SIZE: the user clip becomes 0 to `data`, without an origin. */
 void
 nv_ctx_set_clip_size(nv_t *d, uint32_t data)
 {
-    nv_ctx_state_t *ctx = &d->graph.ctx;
-    ctx->clip_min[0] = ctx->clip_min[1] = 0;
-    ctx->clip_vertex[0] = ctx->clip_max[0] = data & 0xffff;
-    ctx->clip_vertex[1] = ctx->clip_max[1] = data >> 16;
+    nv_ctx_state_t *ctx    = &d->graph.ctx;
+    int32_t        *vertex = nv_xy_vertex(d, d->chip->graph_clip_vertex);
+    ctx->clip_min[0][0] = ctx->clip_min[0][1] = 0;
+    vertex[0] = ctx->clip_max[0][0] = data & 0xffff;
+    vertex[1] = ctx->clip_max[0][1] = data >> 16;
     nv_pgraph_set_vertex_valid(d, 0x50000000u, 0);
 }
 
-/* SURFACE_3D's CLIP_HORIZONTAL (`axis` 0) and CLIP_VERTICAL (1): the clip on that axis becomes data[15:0] to that plus
-   data[31:16], an extent the TNT family takes as signed (envytools' MthdClipHv, on the user clip). The clip vertex
-   then holds the right edge in both coordinates after the horizontal one, and the top as y after the vertical one. */
+/* CLIP_HORIZONTAL (`axis` 0) and CLIP_VERTICAL (1) of SURFACE_3D, on the user clip, and of the texture upload, on the
+   object clip: that axis of clip `which` becomes data[15:0] to that plus data[31:16], an extent the TNT family takes
+   as signed (envytools' MthdClipHv). The clip vertex then holds the right edge in both coordinates after the
+   horizontal one, and the top as y after the vertical one. VALID loses bits 19, 28 + which and 30 + which, and the
+   object clip sets bit 20. */
 void
-nv_ctx_set_clip_axis(nv_t *d, unsigned axis, uint32_t data)
+nv_ctx_set_clip_axis(nv_t *d, unsigned which, unsigned axis, uint32_t data)
 {
     nv_ctx_state_t *ctx     = &d->graph.ctx;
+    int32_t        *vertex  = nv_xy_vertex(d, d->chip->graph_clip_vertex);
     const uint32_t  minimum = data & 0xffff;
     const uint32_t  extent  = d->chip->celsius ? data >> 16 : (uint32_t) (int32_t) (int16_t) (data >> 16);
     const uint32_t  maximum = minimum + extent;
-    ctx->clip_min[axis] = minimum;
-    ctx->clip_max[axis] = maximum & 0x3ffff;
+    ctx->clip_min[which][axis] = minimum;
+    ctx->clip_max[which][axis] = maximum & 0x3ffff;
     if (axis)
-        ctx->clip_vertex[1] = (int32_t) minimum;
+        vertex[1] = (int32_t) minimum;
     else
-        ctx->clip_vertex[0] = ctx->clip_vertex[1] = (int32_t) maximum;
-    nv_pgraph_set_vertex_valid(d, 0x50080000u, 0);
+        vertex[0] = vertex[1] = (int32_t) maximum;
+    nv_pgraph_set_vertex_valid(d, (0x50000000u << which) | 0x80000u, which ? 0x100000u : 0);
+}
+
+/* Clip `which`'s rectangle: the minimum as 16 bits, the maximum as 18, each signed. */
+static void
+nv_ctx_clip_rect(const nv_t *d, unsigned which, nv_2d_rect_t *clip)
+{
+    const nv_ctx_state_t *ctx = &d->graph.ctx;
+    clip->left   = (int16_t) ctx->clip_min[which][0];
+    clip->top    = (int16_t) ctx->clip_min[which][1];
+    clip->right  = (int32_t) (ctx->clip_max[which][0] << 14) >> 14;
+    clip->bottom = (int32_t) (ctx->clip_max[which][1] << 14) >> 14;
 }
 
 /* The clip rectangle of the clip object. */
 void
 nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip)
 {
-    const nv_ctx_state_t *ctx = &d->graph.ctx;
-    clip->left = (int16_t) ctx->clip_min[0];
-    clip->top = (int16_t) ctx->clip_min[1];
-    clip->right = (int32_t) (ctx->clip_max[0] << 14) >> 14;
-    clip->bottom = (int32_t) (ctx->clip_max[1] << 14) >> 14;
+    nv_ctx_clip_rect(d, 0, clip);
+}
+
+/* The object clip's rectangle, which a class sets with its own clip methods. */
+void
+nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip)
+{
+    nv_ctx_clip_rect(d, 1, clip);
 }
 
 /* The clip as NV4 triangles take it: left, top, and the maximum as it is. */
@@ -107,10 +131,25 @@ void
 nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
 {
     const nv_ctx_state_t *ctx = &d->graph.ctx;
-    clip[0] = (int16_t) ctx->clip_min[0];
-    clip[1] = (int16_t) ctx->clip_min[1];
-    clip[2] = ctx->clip_max[0];
-    clip[3] = ctx->clip_max[1];
+    clip[0] = (int16_t) ctx->clip_min[0][0];
+    clip[1] = (int16_t) ctx->clip_min[0][1];
+    clip[2] = ctx->clip_max[0][0];
+    clip[3] = ctx->clip_max[0][1];
+}
+
+/* BITMAP_COLOR_0 (400600h): the clear bits' colour of the GDI's opaque bitmaps. Setting it sets VALID bit 17
+   (envytools' MthdBitmapColor0 and BitmapColor0Register). */
+uint32_t
+nv_ctx_bitmap_color0(const nv_t *d)
+{
+    return d->graph.ctx.mono_color0;
+}
+
+void
+nv_ctx_set_bitmap_color0(nv_t *d, uint32_t color)
+{
+    d->graph.ctx.mono_color0 = color;
+    nv_pgraph_set_vertex_valid(d, 0, 1u << 17);
 }
 
 /* A monochrome pattern's colours that store nothing: 1 the clear bits', 2 the set bits', 0 neither. Alpha 0 in the pattern
@@ -498,7 +537,7 @@ nv_ctx_clip_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned su
 {
     if (method != NV3_CLIP_POINT && method != NV3_CLIP_SIZE)
         return 0;
-    nv4_graph_set_clip(d, method, data);
+    nv_ctx_set_clip(d, 0, method == NV3_CLIP_SIZE ? 2 : 0, data);
     return 1;
 }
 
@@ -536,21 +575,20 @@ nv_ctx_beta4_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     return 1;
 }
 
-/* The clip at 434h, 4B4h and 53Ch-548h, the color, ROP and beta registers at
-   600h-60Ch, and the pattern, chroma and format at 800h-830h and 900h-9FFh. */
+/* The user clip at 53Ch-548h and the object clip at 560h-56Ch (the minimum's X and Y, then the maximum's), the
+   color, ROP and beta registers at 600h-60Ch, and the pattern, chroma and format at 800h-830h and 900h-9FFh. */
 uint32_t
 nv_ctx_register_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_ctx_state_t *ctx = &d->graph.ctx;
     if (addr >= NV4_PGRAPH_PATTERN_COLOR && addr < NV4_PGRAPH_PATTERN_COLOR_END)
         return ctx->pattern.colors[(addr - NV4_PGRAPH_PATTERN_COLOR) >> 2];
+    if (addr >= NV3_UCLIP_XMIN && addr <= NV3_OCLIP_YMAX) {
+        const unsigned which = addr >= NV3_OCLIP_XMIN;
+        const unsigned index = (addr - (which ? NV3_OCLIP_XMIN : NV3_UCLIP_XMIN)) >> 2;
+        return (index & 2 ? ctx->clip_max : ctx->clip_min)[which][index & 1];
+    }
     switch (addr) {
-        case NV3_VTX_X + 4 * 13: return ctx->clip_vertex[0];
-        case NV3_VTX_Y + 4 * 13: return ctx->clip_vertex[1];
-        case NV3_UCLIP_XMIN: return ctx->clip_min[0];
-        case NV3_UCLIP_YMIN: return ctx->clip_min[1];
-        case NV3_UCLIP_XMAX: return ctx->clip_max[0];
-        case NV3_UCLIP_YMAX: return ctx->clip_max[1];
         case NV4_PGRAPH_BITMAP_MONO_COLOR0: return ctx->mono_color0;
         case NV4_PGRAPH_ROP: return ctx->rop;
         case NV4_PGRAPH_BETA1: return ctx->beta;
@@ -574,17 +612,17 @@ nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value)
         ctx->pattern.colors[(addr - NV4_PGRAPH_PATTERN_COLOR) >> 2] = value & 0xffffff;
         return;
     }
+    if (addr >= NV3_UCLIP_XMIN && addr <= NV3_OCLIP_YMAX) {
+        const unsigned which = addr >= NV3_OCLIP_XMIN;
+        const unsigned index = (addr - (which ? NV3_OCLIP_XMIN : NV3_UCLIP_XMIN)) >> 2;
+        if (index & 2)
+            ctx->clip_max[which][index & 1] = value & 0x3ffff;
+        else
+            ctx->clip_min[which][index & 1] = value & 0xffff;
+        return;
+    }
     switch (addr) {
-        case NV3_VTX_X + 4 * 13: ctx->clip_vertex[0] = value; return;
-        case NV3_VTX_Y + 4 * 13: ctx->clip_vertex[1] = value; return;
-        case NV3_UCLIP_XMIN: ctx->clip_min[0] = value & 0xffff; return;
-        case NV3_UCLIP_YMIN: ctx->clip_min[1] = value & 0xffff; return;
-        case NV3_UCLIP_XMAX: ctx->clip_max[0] = value & 0x3ffff; return;
-        case NV3_UCLIP_YMAX: ctx->clip_max[1] = value & 0x3ffff; return;
-        case NV4_PGRAPH_BITMAP_MONO_COLOR0:
-            ctx->mono_color0 = value;
-            nv_pgraph_set_vertex_valid(d, 0, 1u << 17);
-            return;
+        case NV4_PGRAPH_BITMAP_MONO_COLOR0: nv_ctx_set_bitmap_color0(d, value); return;
         case NV4_PGRAPH_ROP: ctx->rop = value; return;
         case NV4_PGRAPH_BETA1: ctx->beta = nv_ctx_beta_factor(value); return;
         case NV4_PGRAPH_BETA4: ctx->beta4 = value; return;

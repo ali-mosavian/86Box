@@ -13,12 +13,12 @@
 void
 nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill)
 {
-    const nv_shape_state_t *shape = &d->graph.shape;
+    const uint32_t color = nv_xy_misc32(d, 0);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const uint32_t valid = nv_surface_2d_target(d, context_a, &fill->surface);
-    fill->color = nv_2d_solid_color(source_format, &fill->surface, shape->color);
-    fill->argb = nv_2d_solid_argb(source_format, shape->color);
+    fill->color = nv_2d_solid_color(source_format, &fill->surface, color);
+    fill->argb = nv_2d_solid_argb(source_format, color);
     nv_ctx_combine(d, context_a, &fill->combine);
     fill->past_pitch = !fill->surface.swizzled && fill->surface.luma && fill->surface.bytes == 4 &&
                        (cls->solid & NV_SOLID_Y32_PITCH);
@@ -31,75 +31,13 @@ nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t 
                      fill->combine.rop != 0xcc);
 }
 
-/* The GDI class sets the solid color and the rectangle point, vertex 0, it shares. */
+/* COLOR, SOURCE_COLOR to the resource managers: MISC32_0, which also sets VALID bit 16 (envytools' MthdSolidColor).
+   The GDI class's groups A and B set it too. */
 void
 nv_shape_set_color(nv_t *d, uint32_t color)
 {
-    d->graph.shape.color = color;
-}
-
-void
-nv_shape_set_point(nv_t *d, uint32_t point)
-{
-    int32_t *vertex = d->graph.shape.vertex[0];
-    vertex[0] = (int16_t) point;
-    vertex[1] = (int16_t) (point >> 16);
-}
-
-uint32_t
-nv_shape_point(const nv_t *d)
-{
-    const int32_t *vertex = d->graph.shape.vertex[0];
-    return (uint16_t) vertex[0] | (uint32_t) (uint16_t) vertex[1] << 16;
-}
-
-/* XY_A bits 31:28: the vertex a method writes next (envytools' pgraph_vtxid). */
-static unsigned
-nv_shape_vertex_id(const nv_shape_state_t *shape)
-{
-    return shape->xy_a >> 28;
-}
-
-static void
-nv_shape_set_vertex_id(nv_shape_state_t *shape, unsigned id)
-{
-    shape->xy_a = (shape->xy_a & 0x0fffffffu) | (id << 28);
-}
-
-/* Vertices 0-2 of the vertex RAM (ABS_X_RAM at 400400h, ABS_Y_RAM at 400480h), SOURCE_COLOR at 40050Ch and XY_A at
-   400514h. NVIDIA's resource managers save them with a channel and write them back when it returns
-   (nvHalGrUnloadChannelContext_NV04 and _NV10), so each channel's lines go on from its own points. */
-uint32_t
-nv_shape_register_read(nv_t *d, uint32_t addr, int completes)
-{
-    const nv_shape_state_t *shape = &d->graph.shape;
-    switch (addr) {
-        case NV3_MISC32_0: return shape->color;
-        case NV3_XY_MISC_0: return shape->xy_a;
-        default: return shape->vertex[(addr >> 2) & 0x1f][(addr >> 7) & 1];
-    }
-}
-
-void
-nv_shape_register_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    nv_shape_state_t *shape = &d->graph.shape;
-    switch (addr) {
-        case NV3_MISC32_0:
-            shape->color = value;
-            nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
-            return;
-        case NV3_XY_MISC_0: shape->xy_a = value & d->chip->graph_xy_a_mask; return;
-        default: shape->vertex[(addr >> 2) & 0x1f][(addr >> 7) & 1] = (int32_t) value; return;
-    }
-}
-
-/* A DEBUG_0 write with bit 0 or 1 keeps only XY_A's bit 20 on the TNT and TNT2 (envytools' hwtest pgraph_state.cc,
-   Nv4DebugARegister). */
-void
-nv_shape_reset(nv_t *d)
-{
-    d->graph.shape.xy_a &= 1u << 20;
+    nv_xy_set_misc32(d, 0, color);
+    nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
 }
 
 /* Narrows `bounds` to the clip object's rectangle, if the object uses it. */
@@ -116,100 +54,131 @@ nv4_graph_solid_clip(nv_t *d, unsigned subchannel, nv_2d_rect_t *bounds)
     }
 }
 
-/* Takes the line's next vertex at (x, y): lines use vertices 0 and 1 in turn (envytools' pgraph_bump_vtxid), and with
-   `draw` one runs from the other vertex to it. */
-static int
-nv_shape_line_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_t x, int32_t y, int draw)
+/* How a vertex method takes its vertex (envytools' VTX_FIRST, VTX_DRAW and VTX_POLY): as a shape's first, as another
+   of its own, as the one that draws it, or continuing a polyline or mesh, which draws. */
+enum {
+    NV_SHAPE_FIRST,
+    NV_SHAPE_NEXT,
+    NV_SHAPE_DRAW,
+    NV_SHAPE_POLY
+};
+
+/* The coordinates a vertex method gives: a packed point, or a 32-bit X or Y. */
+enum {
+    NV_SHAPE_X  = 1,
+    NV_SHAPE_Y  = 2,
+    NV_SHAPE_XY = 3
+};
+
+/* Writes `halves` of the vertex XY_A names, a shape of `count` vertices, as envytools' MthdVtxXy, MthdVtxX32 and
+   MthdVtxY32 do: a first X starts at vertex 0, clears VALID bits 15:0 and sets bit 21; a Y completes the vertex and
+   moves XY_A on, back to 0 after the last. A vertex continuing a polyline or mesh clears bit 21 once any of bits 3:0
+   and 11:8 is set, and one not continuing sets bits index (the X) and 8 + index (the Y). Each sets bits 4 + index and
+   12 + index likewise: those of bits 6:4 set are the vertices a mesh has. Returns the vertex written. */
+static unsigned
+nv_shape_vertex(nv_t *d, unsigned kind, unsigned halves, unsigned count, int32_t x, int32_t y)
 {
-    nv_shape_state_t *shape = &d->graph.shape;
-    const unsigned    id    = nv_shape_vertex_id(shape) & 1;
-    shape->vertex[id][0] = x;
-    shape->vertex[id][1] = y;
-    nv_shape_set_vertex_id(shape, id ^ 1);
-    if (!draw)
+    if (kind == NV_SHAPE_FIRST && (halves & NV_SHAPE_X)) {
+        nv_xy_set_vertex_id(d, 0);
+        nv_pgraph_set_vertex_valid(d, 0xffff, 1u << 21);
+    }
+    const unsigned index  = nv_xy_vertex_id(d);
+    int32_t       *vertex = nv_xy_vertex(d, index);
+    const uint32_t bits   = (halves & NV_SHAPE_X ? 0x001u : 0) | (halves & NV_SHAPE_Y ? 0x100u : 0);
+    if (halves & NV_SHAPE_X)
+        vertex[0] = x;
+    if (halves & NV_SHAPE_Y) {
+        vertex[1] = y;
+        nv_xy_set_vertex_id(d, (index + 1) % count);
+    }
+    if (kind == NV_SHAPE_POLY && (nv_pgraph_vertex_valid(d) & 0xf0f))
+        nv_pgraph_set_vertex_valid(d, 1u << 21, 0);
+    if (kind != NV_SHAPE_POLY)
+        nv_pgraph_set_vertex_valid(d, 0, bits << index);
+    nv_pgraph_set_vertex_valid(d, 0, bits << (4 + (index & 3)));
+    return index;
+}
+
+/* Takes `halves` of the line's next vertex: lines use vertices 0 and 1 in turn, and a completed vertex that draws runs
+   from the other vertex to it. */
+static int
+nv_shape_line_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned kind, unsigned halves, int32_t x,
+                     int32_t y)
+{
+    const unsigned index = nv_shape_vertex(d, kind, halves, 2, x, y);
+    if (!(halves & NV_SHAPE_Y) || kind == NV_SHAPE_FIRST)
         return 1;
 
     nv_2d_rect_t clip = { 0, 0, 0x8000, 0x8000 };
     nv_2d_fill_t fill;
     nv4_graph_solid_clip(d, subchannel, &clip);
     nv_shape_fill(d, cls, subchannel, &fill);
-    return nv_2d_line(d, &fill, shape->vertex[id ^ 1], shape->vertex[id], &clip);
+    return nv_2d_line(d, &fill, nv_xy_vertex(d, index ^ 1), nv_xy_vertex(d, index), &clip);
 }
 
-/* Takes a 32-bit X (`axis` 0) or Y of the line's next vertex; the Y completes it, as nv_shape_line_vertex. */
+/* The vertex a method in a block of packed points (`stride` 4) or of X then Y methods (`stride` 8) gives: the packed
+   point, or the X or Y of a 32-bit pair. */
 static int
-nv_shape_line_coordinate(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned axis, uint32_t data, int draw)
+nv_shape_vertex_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data,
+                       unsigned kind, unsigned stride,
+                       int (*take)(nv_t *, const nv_class_t *, unsigned, unsigned, unsigned, int32_t, int32_t))
 {
-    nv_shape_state_t *shape  = &d->graph.shape;
-    int32_t          *vertex = shape->vertex[nv_shape_vertex_id(shape) & 1];
-    if (!axis) {
-        vertex[0] = (int32_t) data;
-        return 1;
-    }
-    return nv_shape_line_vertex(d, cls, subchannel, vertex[0], (int32_t) data, draw);
+    if (stride == 4)
+        return take(d, cls, subchannel, kind, NV_SHAPE_XY, (int16_t) data, (int16_t) (data >> 16));
+    return take(d, cls, subchannel, kind, method & 4 ? NV_SHAPE_Y : NV_SHAPE_X, (int32_t) data, (int32_t) data);
 }
 
 /* The line class: LINE point pairs at 400h + 8i, LINE32 at 480h + 10h·i (X and Y of two points), POLYLINE at
    500h + 4i, POLYLINE32 at 580h + 8i (X, then Y) and CPOLYLINE at 600h + 8i (the color, then a point). A pair's first
-   point starts at vertex 0; every other point draws from the one before. */
+   point starts at vertex 0 and its second draws; every polyline point draws from the one before. */
 static int
 nv_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_shape_state_t *shape = &d->graph.shape;
-    const int32_t     x     = (int16_t) data;
-    const int32_t     y     = (int16_t) (data >> 16);
     if (method == NV3_LINE_COLOR ||
         (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END && !(method & 4))) {
-        shape->color = data;
+        nv_shape_set_color(d, data);
         return 1;
     }
-    if (method >= NV3_LINE_LINE && method < NV3_LINE_LINE32) {
-        if (!(method & 4))
-            nv_shape_set_vertex_id(shape, 0);
-        return nv_shape_line_vertex(d, cls, subchannel, x, y, method & 4);
-    }
-    if (method >= NV3_LINE_LINE32 && method < NV3_LINE_POLYLINE) {
-        const unsigned coordinate = (method >> 2) & 3;
-        if (coordinate == 0)
-            nv_shape_set_vertex_id(shape, 0);
-        return nv_shape_line_coordinate(d, cls, subchannel, coordinate & 1, data, coordinate == 3);
-    }
+    if (method >= NV3_LINE_LINE && method < NV3_LINE_LINE32)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, method & 4 ? NV_SHAPE_DRAW : NV_SHAPE_FIRST, 4,
+                                      nv_shape_line_vertex);
+    if (method >= NV3_LINE_LINE32 && method < NV3_LINE_POLYLINE)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, method & 8 ? NV_SHAPE_DRAW : NV_SHAPE_FIRST, 8,
+                                      nv_shape_line_vertex);
+    if (method >= NV3_LINE_POLYLINE && method < NV3_LINE_POLYLINE32)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 4, nv_shape_line_vertex);
     if (method >= NV3_LINE_POLYLINE32 && method < NV3_LINE_CPOLYLINE)
-        return nv_shape_line_coordinate(d, cls, subchannel, (method >> 2) & 1, data, 1);
-    if ((method >= NV3_LINE_POLYLINE && method < NV3_LINE_POLYLINE32) ||
-        (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END))
-        return nv_shape_line_vertex(d, cls, subchannel, x, y, 1);
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 8, nv_shape_line_vertex);
+    if (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 4, nv_shape_line_vertex);
     return 0;
 }
 
-#define NV_SHAPE_MESH 3u
-
-/* Takes triangle vertex `vertex` at (x, y), vertex 0 starting a triangle, and draws once the third completes it.
-   NV_SHAPE_MESH is a mesh's next vertex, the one XY_A names: it replaces the oldest of the three and draws with the
-   other two. */
+/* Takes `halves` of the triangle's next vertex, of vertices 0 to 2 in turn: the vertex that completes a triangle draws
+   it, and a mesh's draws with the other two once VALID has all three. */
 static int
-nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned vertex, int32_t x, int32_t y)
+nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned kind, unsigned halves,
+                         int32_t x, int32_t y)
 {
-    nv_shape_state_t *shape = &d->graph.shape;
-    const int         mesh  = vertex == NV_SHAPE_MESH;
-    if (mesh)
-        vertex = nv_shape_vertex_id(shape) % 3;
-    else if (vertex == 0)
-        shape->vertices = 0;
-    shape->vertex[vertex][0] = x;
-    shape->vertex[vertex][1] = y;
-    nv_shape_set_vertex_id(shape, (vertex + 1) % 3);
-    shape->vertices |= 1u << vertex;
-    if (mesh ? shape->vertices != 7 : vertex != 2)
+    nv_shape_vertex(d, kind, halves, 3, x, y);
+    if (!(halves & NV_SHAPE_Y) || kind == NV_SHAPE_FIRST || kind == NV_SHAPE_NEXT ||
+        (kind == NV_SHAPE_POLY && ((nv_pgraph_vertex_valid(d) >> 4) & 7) != 7))
         return 1;
 
-    const int32_t xs[] = { shape->vertex[0][0], shape->vertex[1][0], shape->vertex[2][0] };
-    const int32_t ys[] = { shape->vertex[0][1], shape->vertex[1][1], shape->vertex[2][1] };
+    const int32_t xs[] = { nv_xy_vertex(d, 0)[0], nv_xy_vertex(d, 1)[0], nv_xy_vertex(d, 2)[0] };
+    const int32_t ys[] = { nv_xy_vertex(d, 0)[1], nv_xy_vertex(d, 1)[1], nv_xy_vertex(d, 2)[1] };
     nv_2d_rect_t  clip = { 0, 0, 0x8000, 0x8000 };
     nv_2d_fill_t  fill;
     nv4_graph_solid_clip(d, subchannel, &clip);
     nv_shape_fill(d, cls, subchannel, &fill);
     return nv_2d_triangle(d, &fill, xs, ys, &clip);
+}
+
+/* The kind of a triangle's vertex `vertex` of three. */
+static unsigned
+nv_shape_triangle_kind(unsigned vertex)
+{
+    return vertex == 0 ? NV_SHAPE_FIRST : vertex == 1 ? NV_SHAPE_NEXT : NV_SHAPE_DRAW;
 }
 
 /* The triangle class's vertices come as packed 16-bit points or as a 32-bit X method then a 32-bit Y method, which
@@ -218,51 +187,48 @@ nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, un
 static int
 nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_shape_state_t *shape = &d->graph.shape;
-    unsigned          vertex;
     if (method == NV3_TRI_COLOR || (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH && !(method & 0xc)) ||
         (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END && !(method & 4))) {
-        shape->color = data;
+        nv_shape_set_color(d, data);
         return 1;
     }
-    if ((method >= NV3_TRI_TRIANGLE32 && method < NV3_TRI_TRIANGLE32_END)
-        || (method >= NV3_TRI_TRIMESH32 && method < NV3_TRI_CTRIANGLE)) {
-        vertex = method < NV3_TRI_TRIANGLE32_END ? (method - NV3_TRI_TRIANGLE32) >> 3 : NV_SHAPE_MESH;
-        const unsigned slot = vertex == NV_SHAPE_MESH ? nv_shape_vertex_id(shape) % 3 : vertex;
-        if (!(method & 4)) {
-            shape->vertex[slot][0] = (int32_t) data;
-            return 1;
-        }
-        return nv_shape_triangle_vertex(d, cls, subchannel, vertex, shape->vertex[slot][0], (int32_t) data);
-    }
     if (method >= NV3_TRI_TRIANGLE && method < NV3_TRI_TRIANGLE_END)
-        vertex = (method - NV3_TRI_TRIANGLE) >> 2;
-    else if (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH)
-        vertex = ((method >> 2) & 3) - 1;
-    else if ((method >= NV3_TRI_TRIMESH && method < NV3_TRI_TRIMESH32)
-             || (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END))
-        vertex = NV_SHAPE_MESH;
-    else
-        return 0;
-    return nv_shape_triangle_vertex(d, cls, subchannel, vertex, (int16_t) data, (int16_t) (data >> 16));
+        return nv_shape_vertex_method(d, cls, subchannel, method, data,
+                                      nv_shape_triangle_kind((method - NV3_TRI_TRIANGLE) >> 2), 4,
+                                      nv_shape_triangle_vertex);
+    if (method >= NV3_TRI_TRIANGLE32 && method < NV3_TRI_TRIANGLE32_END)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data,
+                                      nv_shape_triangle_kind((method - NV3_TRI_TRIANGLE32) >> 3), 8,
+                                      nv_shape_triangle_vertex);
+    if (method >= NV3_TRI_TRIMESH && method < NV3_TRI_TRIMESH32)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 4, nv_shape_triangle_vertex);
+    if (method >= NV3_TRI_TRIMESH32 && method < NV3_TRI_CTRIANGLE)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 8, nv_shape_triangle_vertex);
+    if (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data,
+                                      nv_shape_triangle_kind(((method >> 2) & 3) - 1), 4, nv_shape_triangle_vertex);
+    if (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END)
+        return nv_shape_vertex_method(d, cls, subchannel, method, data, NV_SHAPE_POLY, 4, nv_shape_triangle_vertex);
+    return 0;
 }
 
+/* The rectangle class: COLOR, and sixteen POINT and SIZE pairs at 400h + 8i. POINT is vertex 0 (envytools'
+   MthdVtxXy). */
 static int
 nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_shape_state_t *shape = &d->graph.shape;
     if (method == NV3_RECT_COLOR) {
-        shape->color = data;
+        nv_shape_set_color(d, data);
         return 1;
     }
-    if (method < NV3_RECT_RECTANGLE || method >= NV3_RECT_RECTANGLE_END) // sixteen POINT/SIZE pairs at 400h + 8i
+    if (method < NV3_RECT_RECTANGLE || method >= NV3_RECT_RECTANGLE_END)
         return 0;
     if (!(method & 4)) {
-        nv_shape_set_point(d, data);
+        nv_xy_set_point(d, 0, data);
         return 1;
     }
-    const int left = shape->vertex[0][0];
-    const int top = shape->vertex[0][1];
+    const int    left = nv_xy_vertex(d, 0)[0];
+    const int    top  = nv_xy_vertex(d, 0)[1];
     nv_2d_rect_t rect = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
     nv_2d_fill_t fill;
     nv4_graph_solid_clip(d, subchannel, &rect);

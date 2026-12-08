@@ -177,6 +177,7 @@ const nv_chip_t nv15_chip = {
     .graph_notify_mask           = 0x73110101,
     .graph_intr_mask             = 0x01113711,
     .graph_dma_pitch             = 0x770,
+    .graph_clip_vertex           = 9,
     .graph_busy                  = 0, /* off: see nvidia-nv15-pgraph.md */
     .graph_pipes                 = 4,
     .graph_tmus_per_pipe         = 2,
