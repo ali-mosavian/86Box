@@ -1128,12 +1128,23 @@ k0, k1, k2 (`96h:0680h`–`0688h`):
 ```
 
 The rasterizer interpolates v and the fog mode turns it into the fog factor in
-combiner register 3's alpha. Mesa writes linear fog as
-k0 = 2 + start/(end − start), k1 = −1/(end − start), EXP as k0 = 1.5,
-k1 = −0.09·density and EXP2 as k0 = 1.5, k1 = −0.21·density, all with k2 = 0.
-On passthrough vertices, source 2 takes the distance from the incoming RHW.
-Modes are linear `2601h`, exponential `0800h/0802h` and squared exponential
-`0801h/0803h`. Put fog into the final combiner once.
+combiner register 3's alpha: linear `2601h` v − 1, exponential `0800h/0802h`
+2^(16·(v − 1.5)), squared exponential `0801h/0803h` 2^(−32·(v − 1.5)²). Both
+drivers' constants make these Direct3D's and GL's (end − d)/(end − start),
+e^(−density·d) and e^(−(density·d)²):
+
+| Driver | Mode | Words |
+| --- | --- | --- |
+| Mesa (`get_fog_coeff`, nv10_state_tnl.c) | linear | k0 = 2 + start/(end − start), k1 = −1/(end − start) |
+| | EXP, EXP2 | k0 = 1.5; k1 = −0.09·density, −0.21·density |
+| NVIDIA Direct3D (`nvCelsiusSetFogMode`), T&L | any | `0680h` = (bias, k, 0); source 1 with range fog, else 2 with plane `068Ch` = (0, 0, 1, 0) |
+| NVIDIA Direct3D, bypass | any | `0680h` = (k, k, k), `06C4h` = (bias, 0, 0); source 1 (Z) or 2 (W) |
+| | linear | k = −1/(end − start), bias = end/(end − start) + 1 |
+| | EXP, EXP2 | bias 1.5; k = −0.090168074·density, −density/(2·√5.5452) |
+| | vertex fog | `0680h` = (1, 1, 1), source 0, row `28h` = (0, 0, 1) through `072Ch` |
+
+With W buffering the bypass k is also scaled by 1/Zscale × far. Put fog into
+the final combiner once.
 
 ### Points and lines
 
@@ -1754,8 +1765,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
   target with color code 7, the max mip level (17:14) and LOD bias (15:8) bits,
-  the texture pixel codes, the fog sources and modes, the `exp2(16*c0/RHW)` fog
-  formula, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
+  the texture pixel codes, the fog sources and modes, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
   transform formulas.
 - Targets: RGB565 (`96h:0208h=103h`) with Z16 and the 32-bit `104h` with Z24S8.
   Depth precision follows the active target format, also after an MMIO restore.
@@ -1814,11 +1824,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   TNT, and 0.67% of them had changed. While a trace records or replays the
   board's inputs, every draw fetches. Check: `3d:DMA texture cache`, textures
   A, B and A again keep A's copy, and A rewritten is copied anew.
-- Fog: linear fog uses factor = v − 1; `0800h/0802h` use (k0 − 1.5) +
-  2^(16·k1·d) and `0801h/0803h` use (k0 − 1.5) + 2^(−32·(k1·d)^2), with the
-  absolute value for `0802h/0803h`; exponential W fog on passthrough vertices
-  uses 2^(16·k0/RHW). Fog is applied after the combiners only when no combiner
-  method has been written.
+- Fog follows [Fog equations](#fog-equations) in both modes; `0802h/0803h`
+  act as `0800h/0801h`. Fog is applied after the combiners only when no
+  combiner method has been written.
 - Until a combiner method is written, the fragment color is the primary color
   modulated by the textures. A draw with a blend equation other than ADD, or
   with a texture format it cannot decode, is refused. The combiner mux always
@@ -1859,8 +1867,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Window transform footprint, rounding, Z and guard-band clipping, and negative
   or special W. The meaning of DEPTH_RANGE near/far, the fill convention,
   winding sign and the pixel center.
-- The per-fragment fog function of each FOG_MODE, the meaning of the
-  `0802h/0803h` variant, and which byte of `96h:02A8h` is red on hardware.
+- The fog functions' precision (the shapes follow from both drivers'
+  constants), the meaning of the `0802h/0803h` variant, and which byte of
+  `96h:02A8h` is red on hardware.
 - Matrix-control combinations, transform and lighting precision, vertex state and
   texgen modes, packed and compressed texture formats, all sampler and blend
   modes, raster edge and dither rules, PIPE save coverage and timing. A completed

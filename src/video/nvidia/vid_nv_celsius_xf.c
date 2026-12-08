@@ -39,46 +39,73 @@ nv10_xf_clamp(float value, float low, float high)
     return value < low ? low : high < value ? high : value;
 }
 
-/* The fog factor of a vertex at `position` before projection, 1 keeping its colour and 0 giving the fog colour. */
+/* The eye distance of a vertex, from the eye position (transform row 34h) to `eye` divided by its W. */
+static float
+nv10_xf_eye_distance(const nv10_celsius_raster_t *state, const float eye[4])
+{
+    float squared = 0.0f;
+    for (unsigned c = 0; c < 3; c++) {
+        const float v = nv10_xf_float(state->eye_position[c]) - eye[c] / eye[3];
+        squared += v * v;
+    }
+    return sqrtf(squared);
+}
+
+/* The fog value v of a vertex at `position` before projection (envytools' XF model). T&L takes
+   v = k0 f0 + k1 f1 + k2 f2 with (f0, f1, f2) = (c, F, F^2) for the vertex fog F, (1, d, d^2) for the eye distance d,
+   (c, q, q^2) for the fog plane's q = dot4(eye / eye.w, plane) and (c, |q|, q^2), c being transform row 36h Z. Bypass
+   takes v = k0 s + b, s the vertex fog (sources 0 and 3), Z (1) or 1/RHW (2) and b the sum of light row 28h (0 and
+   3) or of row 29h (1 and 2). */
+static float
+nv10_xf_fog_value(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, const float position[4])
+{
+    const unsigned source = state->fog_source;
+    const float k0 = nv10_xf_float(state->fog_coeff[0]);
+    const float fog = nv10_xf_float(vertex->fog);
+    if (state->tl_mode & 1) {
+        const float s = source == 1 ? position[2] : source == 2 ? 1.0f / position[3] : fog;
+        const uint32_t *b = source == 1 || source == 2 ? state->scene_ambient : state->distant_eye;
+        return k0 * s + (nv10_xf_float(b[0]) + nv10_xf_float(b[1]) + nv10_xf_float(b[2]));
+    }
+    float f0 = nv10_xf_float(state->xf_constant[1][2]), f1 = fog;
+    if (source) {
+        float eye[4];
+        nv10_xf_transform(state->modelview[0], position, eye);
+        if (source == 1) {
+            f0 = 1.0f;
+            f1 = nv10_xf_eye_distance(state, eye);
+        } else {
+            float q = 0.0f;
+            for (unsigned c = 0; c < 4; c++)
+                q += eye[c] * nv10_xf_float(state->fog_plane[c]);
+            q /= eye[3];
+            f1 = source == 3 ? fabsf(q) : q;
+        }
+    }
+    return k0 * f0 + nv10_xf_float(state->fog_coeff[1]) * f1 + nv10_xf_float(state->fog_coeff[2]) * f1 * f1;
+}
+
+/* The fog factor of a vertex at `position` before projection, 1 keeping its colour and 0 giving the fog colour:
+   LINEAR v - 1, EXP 2^(16 (v - 1.5)), EXP2 2^(-32 (v - 1.5)^2). NVIDIA's Direct3D constants (nvCelsiusSetFogMode) and
+   Mesa's make these e^-(density d) and e^-(density d)^2. */
 static float
 nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, const float position[4])
 {
     if (!state->fog_enable)
         return 1.0f;
-    float distance = nv10_xf_float(vertex->fog);
-    if (state->fog_source && !(state->tl_mode & 1)) {
-        float eye[4];
-        nv10_xf_transform(state->modelview[0], position, eye);
-        if (state->fog_source == 1) {
-            distance = sqrtf(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
-        } else {
-            float projection = 0.0f;
-            for (unsigned component = 0; component < 4; component++)
-                projection += eye[component] * nv10_xf_float(state->fog_plane[component]);
-            distance = projection / eye[3];
-            if (state->fog_source == 3)
-                distance = fabsf(distance);
-        }
-    }
-    // Exponential W fog on pretransformed vertices uses the LT distance
-    // coefficient and the reciprocal of the incoming RHW.
-    const int exponential_w_fog
-        = (state->tl_mode & 1) && state->fog_source == 2 && (state->fog_mode & ~3u) == NV10_3D_FOG_MODE_EXP;
-    const float bias = exponential_w_fog ? 1.5f : nv10_xf_float(state->fog_coeff[0]);
-    const float scaled = exponential_w_fog ? nv10_xf_float(state->fog_coeff[0]) / position[3] :
-                                             distance * nv10_xf_float(state->fog_coeff[1]);
+    const float v = nv10_xf_fog_value(state, vertex, position);
     float factor;
     switch (state->fog_mode) {
         case NV10_3D_FOG_MODE_LINEAR:
-            factor = (bias - 1.0f) + scaled;
+            factor = v - 1.0f;
             break;
         case NV10_3D_FOG_MODE_EXP:
         case NV10_3D_FOG_MODE_EXP_ABS:
-            factor = (bias - 1.5f) + exp2f(16.0f * scaled);
+            factor = exp2f(16.0f * (v - 1.5f));
             break;
         case NV10_3D_GL_EXP2:
         case NV10_3D_FOG_MODE_EXP2:
-            factor = (bias - 1.5f) + exp2f(-32.0f * scaled * scaled);
+            factor = exp2f(-32.0f * (v - 1.5f) * (v - 1.5f));
             break;
         default:
             return 1.0f;

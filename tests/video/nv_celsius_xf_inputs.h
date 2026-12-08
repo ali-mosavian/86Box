@@ -192,8 +192,16 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
         vertex->fog = nv_xf_float(&seed, 1024, 6);
     }
 
-    /* Bypass rows 0Ch and 0Dh that keep the recorded window: X and Y as submitted, Z normalized depth. They are
-       exact for these inputs; set after the draws above, they leave the seed's sequence as it was recorded. */
+    /* Set after the draws above, which keeps each seed's sequence as it was recorded: the PIPE words no method sets,
+       as NVIDIA's resource manager starts a channel (_nvHalGrInitCelsius_NV10), and bypass rows 0Ch and 0Dh that
+       keep the recorded window, X and Y as submitted and Z normalized depth, exact for these inputs. */
+    static const float constants[3][4] = { { 2, 2, 2, 2 }, { 0, 0, 1, 0 }, { 0.5f, 0.5f, 0, 0 } };
+    for (unsigned row = 0; row < 3; row++)
+        for (unsigned c = 0; c < 4; c++)
+            r->xf_constant[row][c] = nv_xf_bits(constants[row][c]);
+    for (unsigned c = 0; c < 4; c++)
+        r->weight_base[c] = nv_xf_bits(1.0f);
+    r->eye_position[3] = r->distant_eye[2] = nv_xf_bits(1.0f);
     if (r->tl_mode) {
         const float rows[8] = { 1.0f, 1.0f, w->depth_max, 1.0f, -2048.0f, -2048.0f, 0.0f, 0.0f };
         for (unsigned i = 0; i < 8; i++)

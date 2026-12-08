@@ -18,7 +18,9 @@
  *          light modes, fog modes and sources, texture matrices and
  *          rectangular textures, flat shading, culling, points and lines
  *          of every size, and values that are not finite. Each keeps a
- *          hash of the window vertices drawn, bit for bit.
+ *          hash of the window vertices drawn, bit for bit. A fix that
+ *          changes what a vector draws on purpose records them again:
+ *          NV_XF_RECORD=<file> writes the header and passes.
  */
 #include <math.h>
 #include <stdint.h>
@@ -82,6 +84,29 @@ output_of(int result, const nv10_celsius_primitive_t *primitive)
         out.lines = 1;
     }
     return out;
+}
+
+/* Writes the vectors' header with what the pipeline draws now. */
+static int
+record_vectors(const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return 0;
+    fprintf(f, "/* NV.CelsiusXf vectors: { seed, refused, line, triangles, lines, hash of what was drawn }. Recorded from\n"
+               "   the C++ Celsius vertex pipeline and again where a fix changed what it draws; see\n"
+               "   vid_nv_celsius_xf_test.c. */\nstatic const nv_xf_vector_t nv_xf_vectors[] = {\n");
+    for (unsigned i = 0; i < sizeof(nv_xf_vectors) / sizeof(nv_xf_vectors[0]); i++) {
+        nv_xf_input_t in;
+        nv10_celsius_primitive_t primitive;
+        nv_xf_input(nv_xf_vectors[i].seed, &in);
+        const nv_xf_output_t out = output_of(nv10_celsius_transform(&in.raster, &in.window, in.vertices, in.count,
+                                                                    &primitive), &primitive);
+        fprintf(f, "    { 0x%08x, %d, %d, %u, %u, 0x%016llxull },\n", nv_xf_vectors[i].seed, out.refused, out.line,
+                out.triangles, out.lines, (unsigned long long) out.hash);
+    }
+    fprintf(f, "};\n");
+    return !fclose(f);
 }
 
 static void
@@ -257,11 +282,70 @@ test_bypass_rows(void)
           "window %f, %f, z %f, w %f", p->x, p->y, p->attr.z, p->attr.tex[0].w);
 }
 
+/* The fog factor of a point at (10, 20) with z, w and vertex fog `fog`. */
+static float
+point_fog(const nv10_celsius_raster_t *raster, const nv10_celsius_window_t *window, float z, float w, float fog)
+{
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    vertex(&v, 10.0f, 20.0f, w);
+    v.position[2] = bits(z);
+    v.fog = bits(fog);
+    nv10_celsius_transform(raster, window, &v, 1, &out);
+    return out.count ? out.vertex[0][0].attr.fog : -1.0f;
+}
+
+/* Fog (envytools' XF model): T&L makes v = k0 f0 + k1 f1 + k2 f2, (f0, f1, f2) = (c, F, F^2) for the vertex fog F
+   with c transform row 36h Z; bypass makes v = k0 s + b, s the vertex fog, Z or 1/RHW for sources 0, 1 and 2, b the
+   sum of light row 28h for source 0 and of row 29h for 1 and 2. LINEAR gives v - 1, EXP 2^(16 (v - 1.5)) and EXP2
+   2^(-32 (v - 1.5)^2): NVIDIA's Direct3D constants (nvCelsiusSetFogMode: bias 1.5, k -0.090168074 x density for EXP,
+   -density / (2 sqrt(5.5452)) for EXP2) make those e^-(density d) and e^-(density d)^2. */
+static void
+test_fog(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    identity(&raster, &window);
+    raster.fog_enable = 1;
+    raster.tl_mode = 1;
+    raster.fog_mode = 0x2601;
+    raster.fog_source = 1;
+    raster.fog_coeff[0] = bits(-1.0f / 0.6f);
+    raster.scene_ambient[0] = bits(0.8f / 0.6f + 1.0f);
+    float f = point_fog(&raster, &window, 0.5f, 1.0f, 0);
+    CHECK(fabsf(f - 0.5f) < 1e-5f, "bypass linear fog from Z: %f", f);
+    raster.fog_mode = 0x0800;
+    raster.fog_source = 2;
+    raster.fog_coeff[0] = bits(-0.090168074f * 0.05f);
+    raster.scene_ambient[0] = bits(1.5f);
+    f = point_fog(&raster, &window, 0, 1.0f / 20.0f, 0);
+    CHECK(fabsf(f - expf(-1.0f)) < 1e-4f, "bypass EXP fog from 1/RHW: %f", f);
+    raster.fog_mode = 0x0801;
+    raster.fog_source = 0;
+    raster.fog_coeff[0] = bits(-1.0f / (2.0f * sqrtf(5.5452f)));
+    raster.distant_eye[1] = bits(1.5f);
+    f = point_fog(&raster, &window, 0, 1.0f, 1.0f);
+    CHECK(fabsf(f - expf(-1.0f)) < 1e-3f, "bypass EXP2 fog from the vertex fog: %f", f);
+
+    raster.tl_mode = 0;
+    raster.fog_mode = 0x0800;
+    raster.xf_constant[1][2] = bits(1.0f);
+    raster.fog_coeff[0] = bits(1.0f);
+    raster.fog_coeff[1] = bits(0.125f);
+    raster.fog_coeff[2] = bits(0.0625f);
+    f = point_fog(&raster, &window, 0, 1.0f, 2.0f);
+    CHECK(fabsf(f - 1.0f) < 1e-5f, "T&L EXP fog: v = 1 + 0.25 + 0.25, %f", f);
+}
+
 int
 main(void)
 {
+    const char *record = getenv("NV_XF_RECORD");
+    if (record)
+        return record_vectors(record) ? EXIT_SUCCESS : EXIT_FAILURE;
     test_vectors();
     test_bypass_rows();
+    test_fog();
     test_clip_left();
     test_behind_eye();
     test_clip_line();
