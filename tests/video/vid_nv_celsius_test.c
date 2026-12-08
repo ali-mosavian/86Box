@@ -839,6 +839,68 @@ test_short_attributes(void)
 }
 
 /* Whether a line was drawn between (x0, y0) and (x1, y1), either way round. */
+static void
+draw_triangle(nv_t *d, const nv_class_t *cls)
+{
+    static const float corners[3][2] = { { 2, 2 }, { 40, 2 }, { 2, 40 } };
+    cls->method(d, cls, 0, 0, 0xdfc, 5);
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0xc18, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0xc1c, float_word(corners[v][1]));
+        cls->method(d, cls, 0, 0, 0xc20, 0);
+        cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    }
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+}
+
+static int
+clipped_by(const gfx3d_clip_rect_t *rect)
+{
+    for (unsigned i = 0; i < drawn.clip_rects; i++)
+        if (!memcmp(&drawn.clip_rect[i], rect, sizeof(*rect)))
+            return 1;
+    return 0;
+}
+
+/* The window clip rectangles (envytools' MthdCelsiusClipRectHoriz and Vert): a write to rectangle i sets rectangles i
+   to 7, a value with bits outside the two 12-bit fields or with its first edge past its second stores nothing, and
+   PGRAPH keeps the eight at 400F00h and 400F20h. Edges are signed, from pixel 2048 on, the second one inclusive, and
+   VIEWPORT_CLIP_MODE 1 makes the rectangles exclude. */
+static void
+test_window_clip(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv15_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv10_celsius_t *c = &d->graph.celsius.channel[0];
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    cls->method(d, cls, 0, 0, 0x2c0, 0x08170808); /* pixels 8-23 */
+    cls->method(d, cls, 0, 0, 0x2e0, 0x08130804); /* 4-19 */
+    cls->method(d, cls, 0, 0, 0x2c8, 0x08270818); /* rectangles 2-7: 24-39 */
+    cls->method(d, cls, 0, 0, 0x2c4, 0x08000820); /* left past right */
+    cls->method(d, cls, 0, 0, 0x2cc, 0x18000800); /* a bit outside the fields */
+    CHECK(c->viewport_clip[0][0] == 0x08170808 && c->viewport_clip[0][1] == 0x08170808 &&
+              c->viewport_clip[0][7] == 0x08270818 && c->viewport_clip[1][7] == 0x08130804,
+          "rectangles i to 7: horizontal %08x %08x %08x, vertical 7 %08x", c->viewport_clip[0][0],
+          c->viewport_clip[0][1], c->viewport_clip[0][7], c->viewport_clip[1][7]);
+    draw_triangle(d, cls);
+    const gfx3d_clip_rect_t first = { 8, 4, 24, 20, 0 }, second = { 24, 4, 40, 20, 0 };
+    CHECK(drawn.clip_rects == 2 && clipped_by(&first) && clipped_by(&second), "the two rectangles include: %u",
+          drawn.clip_rects);
+    cls->method(d, cls, 0, 0, 0x2b4, 1);
+    draw_triangle(d, cls);
+    const gfx3d_clip_rect_t excluded = { 8, 4, 24, 20, 1 };
+    CHECK(drawn.clip_rects == 2 && clipped_by(&excluded), "mode 1 excludes: %u", drawn.clip_rects);
+
+    d->graph.ctx_control = 0x10010100;
+    nv10_celsius_register_write(d, 0xf04, 0x07ff0800); /* only rectangle 1 */
+    CHECK(c->viewport_clip[0][1] == 0x07ff0800 && c->viewport_clip[0][2] == 0x08270818 &&
+              nv10_celsius_register_read(d, 0xf3c, 1) == 0x08130804,
+          "400F04h is rectangle 1 alone: %08x %08x", c->viewport_clip[0][1], c->viewport_clip[0][2]);
+    free(d);
+}
+
 static int
 drawn_line(float x0, float y0, float x1, float y1)
 {
@@ -911,6 +973,7 @@ main(void)
     test_dxt();
     test_translate_once();
     test_polygon_outline();
+    test_window_clip();
     test_context_load();
     test_pipe_map();
     if (failures)

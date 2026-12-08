@@ -490,9 +490,9 @@ texture unit 0's environment color and constant 1 for unit 1's.
 | `02A4h` | FOG_ENABLE | 0 or 1 | `MMIO 400E7Ch` bit 8, `MMIO 400F44h` bit 31 | W |
 | `02A8h` | FOG_COLOR | R [7:0], G [15:8], B [23:16], A [31:24] | `MMIO 400E8Ch` stores the same color with B in [7:0] and R in [23:16] | W |
 | `02ACh/02B0h` | TEX_COLOR_KEY | See [texture methods](#texture-methods) | | W |
-| `02B4h` | VIEWPORT_CLIP_MODE | 0 or 1 | `MMIO 400F48h` bit 4 | ok |
-| `02C0h + 4i` | VIEWPORT_CLIP_HORIZ(i) | [11:0] left, [27:16] right, 12-bit signed, left ≤ right, other bits 0 | Writes rectangles i to 7 (`MMIO 400F00h + 4j`) | ok |
-| `02E0h + 4i` | VIEWPORT_CLIP_VERT(i) | [11:0] top, [27:16] bottom | Writes rectangles i to 7 (`MMIO 400F20h + 4j`) | ok |
+| `02B4h` | VIEWPORT_CLIP_MODE | 0 or 1 | `MMIO 400F48h` bit 4. The emulation takes 0 as drawing inside the rectangles and 1 as drawing outside them. | ok |
+| `02C0h + 4i` | VIEWPORT_CLIP_HORIZ(i) | [11:0] left, [27:16] right, 12-bit signed, left ≤ right, other bits 0; otherwise a data error that stores nothing | Writes rectangles i to 7 (`MMIO 400F00h + 4j`) | ok |
+| `02E0h + 4i` | VIEWPORT_CLIP_VERT(i) | [11:0] top, [27:16] bottom, same rules | Writes rectangles i to 7 (`MMIO 400F20h + 4j`) | ok |
 
 The eight window clip rectangles use the biased window space described in
 [Transform and window math](#transform-and-window-math): pixel x = value + 2048.
@@ -1858,9 +1858,11 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Transformed triangles are clipped against four homogeneous target planes
   before the W divide, carrying color, fog and texture through edge
   intersections. Unbounded projected vertices never become integer scanline
-  bounds before clipping. The window clip rectangles are stored but not
-  applied, and a write stores only rectangle i, not i to 7; NVIDIA's drivers
-  keep rectangle 0 equal to the target, so this does not change their output.
+  bounds before clipping. The window clip rectangles clip through gfx3d,
+  which takes four: equal rectangles clip as one, and past four different
+  ones the rest are left out. A rectangle covers pixels 2048 + left to
+  2048 + right inclusive. VIEWPORT_CLIP_MODE 1 is taken as excluding the
+  rectangles, which no traced driver sends.
   The target clip (`96h:0200h/0204h`) takes bit 15 as a sign (no NVIDIA driver
   sets it). It is kept with the channel's Celsius state and is visible at
   `MMIO 400550h`–`40055Ch` for the channel in `CTX_USER`.

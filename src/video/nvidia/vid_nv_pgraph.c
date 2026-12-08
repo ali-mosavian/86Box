@@ -522,7 +522,8 @@ nv_pgraph_init(nv_t *d)
         return;
     nv4_graph_add_block(d, 0x550, 0x55f, nv10_celsius_register_read, nv10_celsius_register_write);
     nv4_graph_add_block(d, 0xe00, 0xe87, nv10_celsius_register_read, nv10_celsius_register_write);
-    nv4_graph_add_block(d, NV10_PGRAPH_CELSIUS_DMA, NV10_PGRAPH_PIPE_DATA + 3, nv10_celsius_register_read,
+    /* the window clip, XFMODE0 and 1, GLOBALSTATE0 and 1 and the pipe window */
+    nv4_graph_add_block(d, NV10_PGRAPH_WINDOW_CLIP, NV10_PGRAPH_PIPE_DATA + 3, nv10_celsius_register_read,
                         nv10_celsius_register_write);
 }
 

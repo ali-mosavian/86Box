@@ -185,6 +185,36 @@ nv10_celsius_palette(nv_t *d, unsigned subchannel, const nv10_celsius_texture_t 
     return 1;
 }
 
+/* A window clip edge, the 12-bit signed field in bits 11:0: pixel 2048 + edge in the chip doc's window space
+   (envytools compares the fields signed). */
+static int
+nv10_celsius_window_edge(uint32_t field)
+{
+    return ((int) (field & 0xfff) ^ 0x800) - 0x800;
+}
+
+/* The eight window clip rectangles as gfx3d's: each covers its edges, and all include their pixels (VIEWPORT_CLIP_MODE
+   0) or exclude them (1). gfx3d clips with GFX3D_MAX_CLIP_RECTS: equal rectangles clip as one, and past that many
+   different ones the rest are left out. */
+static void
+nv10_celsius_window_clip(const nv10_celsius_t *celsius, gfx3d_state_t *st)
+{
+    st->clip_rects = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        const uint32_t horiz = celsius->viewport_clip[0][i], vert = celsius->viewport_clip[1][i];
+        const gfx3d_clip_rect_t rect = {
+            2048 + nv10_celsius_window_edge(horiz), 2048 + nv10_celsius_window_edge(vert),
+            2049 + nv10_celsius_window_edge(horiz >> 16), 2049 + nv10_celsius_window_edge(vert >> 16),
+            (int) celsius->viewport_clip_mode
+        };
+        unsigned same = 0;
+        while (same < st->clip_rects && memcmp(&st->clip_rect[same], &rect, sizeof(rect)))
+            same++;
+        if (same == st->clip_rects && st->clip_rects < GFX3D_MAX_CLIP_RECTS)
+            st->clip_rect[st->clip_rects++] = rect;
+    }
+}
+
 /* Translates a channel's Celsius state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format` with a depth of `depth_bits`, the textures bound that `units` has a bit for. Returns 0 for a state
    that draws nothing gfx3d can; a texture it cannot draw leaves texture_ok clear. */
@@ -279,6 +309,7 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
         return NULL;
     gfx3d_state_t *st = &draw->state;
     nv_target_buffers(target, st);
+    nv10_celsius_window_clip(celsius, st);
     memset(texels, 0, sizeof(*texels));
     texels->apart = 1;
     for (unsigned unit = 0; unit < 2; unit++) {
@@ -1219,8 +1250,12 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
     if (method >= NV10_3D_VERTEX_POS_4F_X && method <= NV10_3D_VERTEX_POS_4F_W)
         return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - NV10_3D_VERTEX_POS_4F_X) >> 2, 3, data);
     if (method >= NV10_3D_VIEWPORT_CLIP_HORIZ && method < NV10_3D_VIEWPORT_CLIP_END) {
+        /* two 12-bit signed edges, the first no further than the second; a write sets rectangles i to 7 */
         const unsigned index = (method - NV10_3D_VIEWPORT_CLIP_HORIZ) >> 2;
-        celsius->viewport_clip[index >> 3][index & 7] = data & 0x0fff0fff;
+        if (nv_pgraph_data_valid(d, !(data & ~NV10_CELSIUS_WINDOW_CLIP_MASK) &&
+                                        nv10_celsius_window_edge(data) <= nv10_celsius_window_edge(data >> 16)))
+            for (unsigned i = index & 7; i < 8; i++)
+                celsius->viewport_clip[index >> 3][i] = data;
         return 1;
     }
 
@@ -1556,6 +1591,14 @@ nv10_celsius_clip_word(nv10_celsius_t *celsius, uint32_t addr, uint32_t *mask)
     return (uint32_t *) &celsius->target_clip[field];
 }
 
+/* The window clip rectangles, 400F00h + 4i and 400F20h + 4i: one rectangle a word, without the methods' fill. */
+static uint32_t *
+nv10_celsius_window_word(nv10_celsius_t *celsius, uint32_t addr)
+{
+    const unsigned index = (addr - NV10_PGRAPH_WINDOW_CLIP) >> 2;
+    return &celsius->viewport_clip[index >> 3][index & 7];
+}
+
 /* A Celsius register write into a channel's state; PIPE_DATA writes the PIPE word at `pipe_address`. */
 static void
 nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t *write)
@@ -1566,6 +1609,10 @@ nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t 
     if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END) {
         uint32_t *word = nv10_celsius_clip_word(celsius, addr, &mask);
         *word = value & mask;
+        return;
+    }
+    if (addr >= NV10_PGRAPH_WINDOW_CLIP && addr < NV10_PGRAPH_WINDOW_CLIP_END) {
+        *nv10_celsius_window_word(celsius, addr) = value & NV10_CELSIUS_WINDOW_CLIP_MASK;
         return;
     }
     if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END) {
@@ -1622,7 +1669,7 @@ nv10_celsius_current(nv_t *d)
 }
 
 /* PGRAPH registers that hold Celsius state: the target clip, the texture,
-   combiner and blend words, the DMA objects and the pipe window.
+   combiner and blend words, the window clip, the DMA objects and the pipe window.
    `completes` is set when the access reads the register's last byte. */
 uint32_t
 nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
@@ -1632,6 +1679,8 @@ nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
     uint32_t mask;
     if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
         return *nv10_celsius_clip_word(celsius, addr, &mask);
+    if (addr >= NV10_PGRAPH_WINDOW_CLIP && addr < NV10_PGRAPH_WINDOW_CLIP_END)
+        return *nv10_celsius_window_word(celsius, addr);
     if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
         return *nv10_celsius_texture_register(celsius, addr, &mask);
     if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)

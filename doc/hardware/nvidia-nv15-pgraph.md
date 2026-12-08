@@ -1352,7 +1352,7 @@ where no NV15 measurement exists:
   palette offset and which vertices a triangle mesh has. Every
   other offset, including the bundle words
   `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
-  `MMIO 400F00h`–`400F48h`, reads 0 and ignores writes.
+  `MMIO 400F40h`–`400F48h`, reads 0 and ignores writes.
 - The model keeps Celsius state per channel instead of in one set of
   registers. Methods reach their own channel's copy; Celsius register and
   PIPE accesses with `CTX_CONTROL` bit 16 set reach `CTX_USER[28:24]`'s.

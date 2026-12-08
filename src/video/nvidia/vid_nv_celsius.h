@@ -230,6 +230,9 @@
 #define NV10_PGRAPH_COMBINER_END 0xe70u
 #define NV10_PGRAPH_BLEND 0xe80u
 #define NV10_PGRAPH_BLEND_COLOR 0xe84u
+#define NV10_PGRAPH_WINDOW_CLIP 0xf00u /* eight horizontal, then eight vertical: VIEWPORT_CLIP_HORIZ and VERT */
+#define NV10_PGRAPH_WINDOW_CLIP_END 0xf40u
+#define NV10_CELSIUS_WINDOW_CLIP_MASK 0x0fff0fffu
 
 /* PIPE words, through PGRAPH's PIPE_ADDRESS and PIPE_DATA. Transform rows are 10h apart from 6400h, light rows from
    6800h; the light scalars SA, SB, SC and SD are 10h apart from 6C00h, 7000h, 7400h and 7800h. */
