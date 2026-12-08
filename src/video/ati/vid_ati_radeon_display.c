@@ -84,10 +84,10 @@
  *          Relevant literature:
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
- *              RRG-216M6-00-01OEM Rev 0.01, August 2000: DAC_CNTL
- *              (p. 2-151), DAC_CNTL2 (p. 2-157), CRTC_H_TOTAL_DISP to
- *              CRTC_PITCH (pp. 2-200 to 2-207), GRPH_BUFFER_CNTL
- *              (p. 2-163), CRTC_GEN_CNTL and
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
+ *              (p. 2-45), DAC_CNTL (p. 2-151), DAC_CNTL2 (p. 2-157),
+ *              GRPH_BUFFER_CNTL (p. 2-163), CRTC_H_TOTAL_DISP to
+ *              CRTC_PITCH (pp. 2-200 to 2-207), CRTC_GEN_CNTL and
  *              CRTC_EXT_CNTL (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223),
  *              CUR_OFFSET to CUR_CLR1 (pp. 2-253 to 2-255), OVR_CLR to
  *              OVR_WID_TOP_BOTTOM (pp. 2-259 to 2-261), PALETTE_INDEX to
@@ -186,6 +186,8 @@
 #define CUR_POSN_RW            0x3fff0fff
 #define CUR_OFF_RW             0x003f003f
 #define COLOR_RW               0x00ffffff
+#define HTOT_PIX_SLIP          0x0000000f /* HTOTAL_CNTL */
+#define HTOT_CNTL_VGA_EN       0x10000000
 
 /* GRPH_BUFFER_CNTL: the field defaults; START_REQ's and STOP_REQ's bits
    1:0 are hardwired to 0 [1]. */
@@ -219,6 +221,23 @@ static int
 vcount(const radeon_t *dev)
 {
     return crtc_held(dev) ? (int) ((stored(dev, RADEON_CRTC_H_TOTAL_DISP + 8) >> 16) & 0xfff) : dev->svga.vc;
+}
+
+/* HTOTAL_CNTL.HTOT_PIX_SLIP adds pixel clocks to each line, always in
+   extended modes and in VGA modes with HTOT_CNTL_VGA_EN; under
+   SEQ_PCLKBY2 each is half a character pixel [1]. Linux puts there the
+   pixels CRTC_H_TOTAL's characters cannot hold (radeon_legacy_crtc.c
+   radeon_set_crtc_timing, radeon_set_pll). The core's htotal multiplier
+   carries the longer line. */
+static void
+htotal_slip(const radeon_t *dev, svga_t *svga)
+{
+    const uint32_t htc    = ati_regs_stored(&dev->pll, RADEON_PLL_HTOTAL_CNTL << 2);
+    const double   clocks = (double) svga->htotal * svga->char_width * ((svga->seqregs[1] & 8) ? 2 : 1);
+
+    svga->multiplier = 1.0;
+    if ((extended(dev) || (htc & HTOT_CNTL_VGA_EN)) && (clocks > 0.0))
+        svga->multiplier = (clocks + (double) (htc & HTOT_PIX_SLIP)) / clocks;
 }
 
 /* The raster the core keeps while the CRTC is held: VESA 640x480 at 60
@@ -436,6 +455,7 @@ radeon_recalctimings(svga_t *svga)
         svga->adv_flags |= FLAG_PANNING_ATI;
         if (radeon_pixel_clock_ppll(dev) && ((hz = radeon_pixel_clock_hz(dev)) >= 1000000.0))
             svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+        htotal_slip(dev, svga);
         return;
     }
 
@@ -452,6 +472,7 @@ radeon_recalctimings(svga_t *svga)
     }
     ati_crtc_geometry(svga, &radeon_crtc_layout, &t);
     svga->hdisp *= 8;
+    htotal_slip(dev, svga);
 
     /* A PPLL with a stopped divider gives no clock; the line timer keeps
        the reference's (modelled). */

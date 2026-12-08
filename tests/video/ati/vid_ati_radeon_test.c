@@ -727,6 +727,35 @@ ppll_select_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* HTOTAL_CNTL.HTOT_PIX_SLIP adds pixel clocks to each line, always in
+   extended modes and in VGA modes with HTOT_CNTL_VGA_EN; under
+   SEQ_PCLKBY2 a step is half a character pixel [M6 RRG p. 2-45]. The
+   core's htotal multiplier carries the longer line. */
+static void
+htotal_slip_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.multiplier == 1.0);
+    pll_wr(RADEON_PLL_HTOTAL_CNTL, 0xffffffff);
+    CHECK(pll_rd(RADEON_PLL_HTOTAL_CNTL) == 0x11070f0f);
+    pll_wr(RADEON_PLL_HTOTAL_CNTL, 15);
+    CHECK(dev->svga.multiplier == 815.0 / 800.0);
+
+    /* A VGA mode: 9-dot characters, the clock halved. */
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+    dev->svga.htotal     = 50;
+    dev->svga.char_width = 9;
+    dev->svga.seqregs[1] = 0x08;
+    pll_wr(RADEON_PLL_HTOTAL_CNTL, 15);
+    CHECK(dev->svga.multiplier == 1.0);
+    pll_wr(RADEON_PLL_HTOTAL_CNTL, 0x1000000f);
+    CHECK(dev->svga.multiplier == 915.0 / 900.0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* CLK_PWRMGT_CNTL's status bits, which the R100 BIOS's memory init script
    waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a): the memory
    controller idle (MC_BUSY 0) and the memory DLL locked (DLL_READY 1).
@@ -6392,6 +6421,7 @@ main(void)
     clock_tests();
     ppll_tests();
     ppll_select_tests();
+    htotal_slip_tests();
     clk_pwrmgt_tests();
     pll_reset_tests();
     pll_storage_tests();

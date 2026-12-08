@@ -48,7 +48,8 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: CLOCK_CNTL_INDEX,
  *              PPLL_CNTL, PPLL_REF_DIV, PPLL_DIV_0 to PPLL_DIV_3,
- *              VCLK_ECP_CNTL, SCLK_CNTL (p. 2-36), M_SPLL_REF_FB_DIV and
+ *              VCLK_ECP_CNTL, SCLK_CNTL (p. 2-36), HTOTAL_CNTL (p. 2-45),
+ *              M_SPLL_REF_FB_DIV and
  *              PLL_TEST_CNTL (p. 2-46), MCLK_CNTL (p. 2-54), TEST_DEBUG_MUX
  *              (p. 2-392).
  *
@@ -376,7 +377,8 @@ radeon_ppll_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
-/* VCLK_ECP_CNTL: a new pixel clock source. */
+/* VCLK_ECP_CNTL and HTOTAL_CNTL: a new pixel clock source or line
+   length. */
 static int
 radeon_vclk_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 {
@@ -389,7 +391,7 @@ radeon_vclk_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
 
 static const ati_regs_block_t pll_blocks[] = {
     { RADEON_PLL_PPLL_REF_DIV << 2,  (RADEON_PLL_PPLL_DIV_0 + 3) << 2, radeon_ppll_read,     radeon_ppll_write     },
-    { RADEON_PLL_VCLK_ECP_CNTL << 2, RADEON_PLL_VCLK_ECP_CNTL << 2,    NULL,                 radeon_vclk_write     },
+    { RADEON_PLL_VCLK_ECP_CNTL << 2, RADEON_PLL_HTOTAL_CNTL << 2,      NULL,                 radeon_vclk_write     },
     { RADEON_PLL_TEST_CNTL << 2,     RADEON_PLL_TEST_CNTL << 2,        radeon_pll_test_read, radeon_pll_test_write },
 };
 
@@ -415,6 +417,9 @@ static const ati_regs_block_t pll_blocks[] = {
 #define APLL_GAINS           0x7e000000
 #define TEST_MACRO_WRITE_RW  0x0fffffff
 #define TEST_MACRO_CNTL_RW   0x00037fff
+/* HTOTAL_CNTL's fields [1]: HTOT_PIX_SLIP [3:0], HTOT_VCLK_SLIP [11:8],
+   HTOT_PPLL_SLIP [18:16], HTOT_CNTL_EDGE [24], HTOT_CNTL_VGA_EN [28]. */
+#define HTOTAL_CNTL_RW 0x11070f0f
 static const ati_regs_def_t pll_defs[] = {
     { RADEON_PLL_AGP_PLL_CNTL << 2,          0x58000200,             0x7fffffff                                   },
     { RADEON_PLL_MCLK_MISC << 2,             0,                      0x0007010f                                   },
@@ -437,6 +442,7 @@ static const ati_regs_def_t pll_defs[] = {
     { (RADEON_PLL_PPLL_DIV_0 + 1) << 2,      0x000001f2,             0x000707ff                                   },
     { (RADEON_PLL_PPLL_DIV_0 + 2) << 2,      0x000001bb,             0x000707ff                                   },
     { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,      0x000001bb,             0x000707ff                                   },
+    { RADEON_PLL_HTOTAL_CNTL << 2,           0,                      HTOTAL_CNTL_RW                               },
     { RADEON_PLL_TEST_CNTL << 2,             RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
     { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
     { RADEON_PLL_PLL_PWRMGT_CNTL << 2,       0x0007c000,             0xff1fe7ff                                   },

@@ -578,8 +578,11 @@ set for extended modes.
 | PIXCLKS_CNTL (PLL 2Dh) | [1:0] | PIX2CLK_SRC_SEL | 0 | CRTC2 pixel clock source (RV100) | p. 2-63 |
 
 The guide's descriptions of PPLL_CNTL bits 0 and 1 read as if swapped; this chapter uses the open drivers' names.
-Model masks: PPLL_CNTL 0007FFF7h, PPLL_REF_DIV 000303FFh, PPLL_DIV_n 000707FFh, CLOCK_CNTL_INDEX 3BFh. HTOTAL_CNTL and
-PIXCLKS_CNTL are storage. DDX and Linux write HTOTAL_CNTL = htotal & 7.
+Model masks: PPLL_CNTL 0007FFF7h, PPLL_REF_DIV 000303FFh, PPLL_DIV_n 000707FFh, CLOCK_CNTL_INDEX 3BFh, HTOTAL_CNTL
+11070F0Fh. PIXCLKS_CNTL is storage. DDX and Linux write HTOTAL_CNTL = htotal & 7, the pixels CRTC_H_TOTAL's characters
+cannot hold (Linux radeon_legacy_crtc.c). HTOT_PIX_SLIP lengthens each line by that many pixel clocks in extended
+modes, and in VGA modes with HTOT_CNTL_VGA_EN, where under SEQ_PCLKBY2 a step is half a character pixel (M6 RRG
+p. 2-45). HTOT_PPLL_SLIP is stored only: the guide gives its size in VCO periods but not its direction.
 
 ### Frequency
 
@@ -1274,6 +1277,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write); CRNT_VLINE and the GUI trigger at the held CRTC_V_DISP |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
+| `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
@@ -1299,7 +1303,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | CRTC_GEN_CNTL bit 14 | radeonfb's BYPASS_LUT_EN | Not in the guide |
 | Palette at direct depths | That 15, 16, 24 and 32 bpp go through the palette as a ramp | Model and drivers' LUT loads; no document |
 | PPLL | Effect of PPLL_RESET and PPLL_SLEEP; the guide's swapped descriptions; the real input range (ATI runs 5.4 MHz) | Catalyst's recorded sequence leaves 1A701h (RESET set) |
-| HTOTAL_CNTL | Pixel and PLL slips | No trace or test |
+| HTOTAL_CNTL | Which way HTOT_PPLL_SLIP moves the line | Guide text only |
 | Cursor | How CUR_MODE 1's AND bit and mode 3's alpha combine with the screen; Catalyst's CUR_HORZ_VERT_OFF 200020h with mode 1 | Guide gives formats only |
 | DAC comparator | Real thresholds and settle time | The model reads forced channels as 1 |
 | GRPH_BUFFER_CNTL | Underflow behaviour | Not modelled |
@@ -1325,7 +1329,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame and halved per field; the horizontal blank is the sync pulse.
 - Not modelled: the hardware icon, stereo, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
-  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL, the FP, TMDS,
+  video memory, forced DAC data on screen, the DAC CRC, CRTC_MORE_CNTL, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 1: an AND bit of 0 shows the colour, 1 XORs it onto the screen, as a Windows colour cursor's AND and
   XOR masks combine. Mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.
