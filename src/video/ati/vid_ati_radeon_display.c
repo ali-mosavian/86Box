@@ -136,6 +136,8 @@
 #define CRTC_HSYNC_DIS   0x00000100
 #define CRTC_VSYNC_DIS   0x00000200
 #define CRTC_DISPLAY_DIS 0x00000400
+#define VCRTC_IDX_SHIFT  24 /* VCRTC_IDX_MASTER [29:24]: the VGA CRTC index */
+#define VCRTC_IDX        0x3f
 #define CRTC_EXT_CNTL_RW 0x7f0ebf7f
 
 /* DAC_CNTL and DAC_EXT_CNTL [1]. */
@@ -605,6 +607,9 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 
     (void) mask;
     switch (off) {
+        case RADEON_CRTC_EXT_CNTL:
+            *val = (stored(dev, off) & ~(VCRTC_IDX << VCRTC_IDX_SHIFT)) | ((uint32_t) svga->crtcreg << VCRTC_IDX_SHIFT);
+            return 1;
         case RADEON_DAC_CNTL:
             return dac_cntl_read(dev, val);
         case RADEON_CRTC_STATUS:
@@ -653,6 +658,12 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     svga_t               *svga                    = &dev->svga;
 
     switch (off) {
+        case RADEON_CRTC_EXT_CNTL:
+            /* VCRTC_IDX_MASTER is the index ports 3B4h and 3D4h set [1]. */
+            ati_regs_store(regs, off, val, mask);
+            if (mask & (VCRTC_IDX << VCRTC_IDX_SHIFT))
+                svga->crtcreg = (val >> VCRTC_IDX_SHIFT) & VCRTC_IDX;
+            break;
         case RADEON_DAC_CNTL:
             ati_regs_store(regs, off, val, mask);
             if (mask & (0xffu << DAC_MASK_SHIFT))

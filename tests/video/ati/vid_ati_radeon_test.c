@@ -1335,6 +1335,36 @@ display_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+static void
+vga_out(uint16_t port, uint8_t val)
+{
+    dev->svga.video_out(port, val, dev);
+}
+
+static uint8_t
+vga_in(uint16_t port)
+{
+    return dev->svga.video_in(port, dev);
+}
+
+/* The VGA core's ports against the extended registers: CRTC_EXT_CNTL's
+   VCRTC_IDX_MASTER [29:24] is the VGA CRTC index, which ports 3B4h and
+   3D4h reach six bits of; bit 30 picks the master or shadow set
+   [M6 RRG p. 2-213]. */
+static void
+vga_port_tests(void)
+{
+    open_decoded(NULL);
+    dev->svga.miscout = 0x67; /* colour ports; the harness stubs svga_out */
+    vga_out(0x3d4, 0x15);
+    CHECK(rd(RADEON_CRTC_EXT_CNTL) == 0x15000000);
+    wr(RADEON_CRTC_EXT_CNTL, 0x4e000040);
+    CHECK(vga_in(0x3d4) == 0x0e && rd(RADEON_CRTC_EXT_CNTL) == 0x4e000040);
+    vga_out(0x3d4, 0x7f);
+    CHECK(rd(RADEON_CRTC_EXT_CNTL) == 0x7f000040);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Load detection as Linux senses the monitor on the primary DAC
    (radeon_legacy_primary_dac_detect): DAC_EXT_CNTL forces 1ACh on the
    channels DAC_FORCE_DATA_SEL picks, 0 R, 1 G, 2 B, 3 all three, and with
@@ -6322,6 +6352,7 @@ main(void)
     surface_flags_tests();
     display_tests();
     load_detect_tests();
+    vga_port_tests();
     crtc_reset_tests();
     overlay_tests();
     irq_tests();
