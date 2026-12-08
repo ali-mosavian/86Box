@@ -1888,6 +1888,16 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Vertex arrays accept types 0, 1, 2 and 4, with packed types 0 and 4 on
   primary and secondary color only. A format word of 0 is accepted for every
   attribute. Quads split into two triangles and a polygon becomes a fan.
+- The secondary color's fourth component and the vertex fog are one value
+  (`PIPE 442Ch`): `0CE0h`, the fourth float of `0C70h`–`0C7Ch`, and the A byte
+  of `0C8Ch` or of a 4-byte secondary array or inline word all write it
+  (envytools' MthdCelsiusVtxAttrFloat and MthdCelsiusVtxAttrUByte,
+  `celsius_pipe_vtx[11]`); `0C80h`–`0C88h` leave it. Direct3D's fog in the
+  specular alpha needs this: `nvSetCelsiusVertexFormat` (XP 29.57) leaves the
+  fog array off and `nvCelsiusSetFogMode` sets FOG_COORD 0. With the fog array
+  and a 4-component secondary array both on, the arrays end with the fog
+  array's value and the inline stream with the secondary's; which lands last on
+  hardware is not known.
 - `96h:03E8h` bit 0 alone selects bypass, and bits 1 and 2 are ignored. NVIDIA's
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
   so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in

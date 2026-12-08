@@ -655,6 +655,27 @@ nv10_graph_vertex_read(nv_t *d, const nv_dma_t *dma, uint64_t offset,
     return 1;
 }
 
+/* A colour byte as PIPE holds it, a float of byte / 255 (envytools' pgraph_idx_ubyte_to_float). */
+static uint32_t
+nv10_celsius_byte_float(unsigned byte)
+{
+    const float value = byte / 255.0f;
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/* The secondary colour's fourth component is the vertex fog: PIPE keeps the two in one word, 442Ch, which
+   VERTEX_FOG_1F and the fourth component of VERTEX_COL2_4F and _4UB write alike (envytools' MthdCelsiusVtxAttrFloat
+   and MthdCelsiusVtxAttrUByte, celsius_pipe_vtx[11]). Direct3D's fog rides in the specular alpha so. The colour keeps
+   its three bytes. */
+static void
+nv10_celsius_secondary(nv10_celsius_vertex_t *vertex, uint32_t bytes)
+{
+    vertex->secondary = bytes & 0xffffffu;
+    vertex->fog = nv10_celsius_byte_float(bytes >> 24);
+}
+
 static unsigned
 nv10_vertex_color_byte(uint32_t data)
 {
@@ -674,7 +695,7 @@ nv10_graph_vertex_attribute(nv10_celsius_vertex_t *vertex, unsigned attr, unsign
         if (attr == 1)
             vertex->color = color;
         else
-            vertex->secondary = color;
+            nv10_celsius_secondary(vertex, color);
         return;
     }
     if (type == 1) {
@@ -693,8 +714,11 @@ nv10_graph_vertex_attribute(nv10_celsius_vertex_t *vertex, unsigned attr, unsign
                 color |= nv10_vertex_color_byte(value[component]) << (component * 8);
             if (attr == 1)
                 vertex->color = color;
-            else
-                vertex->secondary = color;
+            else {
+                vertex->secondary = color & 0xffffffu;
+                if (fields == 4)
+                    vertex->fog = value[3];
+            }
             break;
         }
         case 3:
@@ -1229,6 +1253,10 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         const unsigned component = (method & 0xf) >> 2;
         const unsigned shift = component * 8;
         uint32_t *color = method < NV10_3D_VERTEX_COL2_4F_R ? &celsius->vertex.color : &celsius->vertex.secondary;
+        if (color == &celsius->vertex.secondary && component == 3) {
+            celsius->vertex.fog = data;
+            return 1;
+        }
         *color = (*color & ~(0xffu << shift)) | (nv10_vertex_color_byte(data) << shift);
         if (method == NV10_3D_VERTEX_COL_3F_B)
             *color |= 0xff000000u;
@@ -1453,7 +1481,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_POINT_SIZE: raster->point_size = data; return 1;
         case NV10_3D_UNK03F8: celsius->raster_3f8 = data; return 1;
         case NV10_3D_VERTEX_COL_4I: celsius->vertex.color = data; return 1;
-        case NV10_3D_VERTEX_COL2_3I: celsius->vertex.secondary = data; return 1;
+        case NV10_3D_VERTEX_COL2_3I: nv10_celsius_secondary(&celsius->vertex, data); return 1;
         case NV10_3D_VERTEX_FOG_1F: celsius->vertex.fog = data; return 1;
         case NV10_3D_VERTEX_WGH_1F: celsius->vertex.weight = data; return 1;
         case NV10_3D_EDGEFLAG_ENABLE: celsius->vertex.edge = data & 1; return 1;
@@ -1605,17 +1633,8 @@ nv10_celsius_pipe_color(nv10_celsius_t *celsius, unsigned address, uint32_t **co
     return (address & 0xc) * 2;
 }
 
-/* A colour byte as PIPE holds it, a float of byte / 255 (envytools' pgraph_idx_ubyte_to_float), and back as LT
-   converts its colours: negative 0, 1 or more 255, else rounded. */
-static uint32_t
-nv10_celsius_byte_float(unsigned byte)
-{
-    const float value = byte / 255.0f;
-    uint32_t bits;
-    memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
+/* Back from a colour byte as PIPE holds it (nv10_celsius_byte_float) as LT converts its colours: negative 0, 1 or
+   more 255, else rounded. */
 static unsigned
 nv10_celsius_float_byte(uint32_t bits)
 {

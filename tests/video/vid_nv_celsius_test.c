@@ -36,6 +36,7 @@ static uint32_t      object[5];
 static gfx3d_state_t drawn;
 static unsigned      drawn_lines;    /* lines the draws carry */
 static float         drawn_ends[16][4]; /* x0, y0, x1, y1 of each */
+static float         drawn_fog;         /* the fog factor of the last draw's first vertex */
 static unsigned      draws;
 
 void
@@ -241,6 +242,7 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
     (void) batches;
     (void) texels;
     drawn = *state;
+    drawn_fog = primitive->count ? primitive->vertex[0][0].attr.fog : -1.0f;
     draws++;
     for (unsigned i = 0; primitive->kind == NV10_CELSIUS_LINE && i < primitive->count && drawn_lines < 16; i++) {
         const gfx3d_vertex_t *v = primitive->vertex[i];
@@ -932,7 +934,7 @@ test_texture_palette(void)
 
 /* The short forms of the immediate vertex attributes (envytools' MthdCelsiusVtxAttrShort and MthdCelsiusVtxAttrNShort,
    pgraph_idx_short_to_float and pgraph_idx_nshort_to_float; the position forms after rnndb's VERTEX_POS_3I and _4I),
-   and the 4-float secondary color. A short is exact, but -32768 is -0.0 on NV10; a normalized short is (2v + 1) / 65535
+   and the 4-float secondary color, whose fourth float is the fog. A short is exact, but -32768 is -0.0 on NV10; a normalized short is (2v + 1) / 65535
    truncated, -32768 and 32767 exactly -1 and 1. Before, all of them stayed in CACHE1. */
 static void
 test_short_attributes(void)
@@ -956,8 +958,8 @@ test_short_attributes(void)
               normal[2]);
         CHECK(cls->method(d, cls, 0, 0, 0xc44, 0x3fff) && normal[2] == 0x3efffeffu, "NOR_3I z 3FFFh: %08x", normal[2]);
         CHECK(cls->method(d, cls, 0, 0, 0xc70, float_word(1.0f)) && cls->method(d, cls, 0, 0, 0xc7c, float_word(0.5f)) &&
-                  celsius->vertex.secondary == 0x800000ffu,
-              "COL1_4F: %08x", celsius->vertex.secondary);
+                  celsius->vertex.secondary == 0xffu && celsius->vertex.fog == float_word(0.5f),
+              "COL1_4F: %08x %08x", celsius->vertex.secondary, celsius->vertex.fog);
         cls->method(d, cls, 0, 0, 0x3e8, 1);
         cls->method(d, cls, 0, 0, 0xdfc, 1); /* points */
         draws = 0;
@@ -967,6 +969,74 @@ test_short_attributes(void)
               "POS_3I: %u draws, %08x %08x %08x %08x", draws, position[0], position[1], position[2], position[3]);
         free(d);
     }
+}
+
+/* The secondary colour's fourth component is the vertex fog: one PIPE word, 442Ch, which VERTEX_FOG_1F and the fourth
+   component of VERTEX_COL2_4F and _4UB both write (envytools' MthdCelsiusVtxAttrFloat and MthdCelsiusVtxAttrUByte,
+   celsius_pipe_vtx[11]); the 3F form leaves it. Direct3D's fog rides in the specular alpha so, its fog array off
+   (nvSetCelsiusVertexFormat): an inline vertex's 4UB secondary is the fog of its draw. */
+static void
+test_secondary_fog(void)
+{
+    nv_t                 *d    = calloc(1, sizeof(nv_t));
+    const nv_class_t     *cls  = &nv15_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv10_celsius_t *c    = &d->graph.celsius.channel[0];
+    uint32_t              bias[3] = { 0, 0, float_word(1.0f) }, fog = 0;
+    d->chip                   = &chip;
+    d->graph.ctx_control      = 0x10010100;
+    cls->method(d, cls, 0, 0, 0xc8c, 0x80ff0000);
+    pipe_access(d, 0x442c, &fog, 1, 0);
+    CHECK(c->vertex.secondary == 0x00ff0000 && fog == float_word(128.0f / 255.0f),
+          "COL2_4I: secondary %08x, PIPE 442Ch %08x", c->vertex.secondary, fog);
+    cls->method(d, cls, 0, 0, 0xce0, float_word(0.25f));
+    CHECK(c->vertex.secondary == 0x00ff0000 && c->vertex.fog == float_word(0.25f), "FOG_1F: %08x %08x",
+          c->vertex.secondary, c->vertex.fog);
+    cls->method(d, cls, 0, 0, 0xc70, float_word(1.0f));
+    cls->method(d, cls, 0, 0, 0xc74, 0);
+    cls->method(d, cls, 0, 0, 0xc78, 0);
+    cls->method(d, cls, 0, 0, 0xc7c, float_word(0.75f));
+    CHECK(c->vertex.secondary == 0xff && c->vertex.fog == float_word(0.75f), "COL2_4F: %08x %08x",
+          c->vertex.secondary, c->vertex.fog);
+    cls->method(d, cls, 0, 0, 0xc80, 0);
+    cls->method(d, cls, 0, 0, 0xc84, float_word(1.0f));
+    cls->method(d, cls, 0, 0, 0xc88, 0);
+    CHECK(c->vertex.secondary == 0xff00 && c->vertex.fog == float_word(0.75f), "COL2_3F: %08x %08x",
+          c->vertex.secondary, c->vertex.fog);
+
+    /* bypass, LINEAR fog from the vertex value: factor = k0 x fog + light row 28h's sum - 1 = the fog */
+    pipe_access(d, 0x6a80, bias, 3, 1);
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 0, 0, 0x440 + 4 * i, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0));
+    }
+    cls->method(d, cls, 0, 0, 0x398, float_word(65536.0f));
+    cls->method(d, cls, 0, 0, 0x29c, 0x2601);
+    cls->method(d, cls, 0, 0, 0x2a0, 0);
+    cls->method(d, cls, 0, 0, 0x2a4, 1);
+    cls->method(d, cls, 0, 0, 0x680, float_word(1.0f));
+    cls->method(d, cls, 0, 0, 0xd04, 0x1042); /* position: 4 floats */
+    cls->method(d, cls, 0, 0, 0xd14, 0x0440); /* secondary: Direct3D's 4 bytes */
+    cls->method(d, cls, 0, 0, 0xdfc, 1);
+    cls->method(d, cls, 0, 0, 0x1800, 0x40000000); /* alpha 40h */
+    cls->method(d, cls, 0, 0, 0x1804, float_word(8.0f));
+    cls->method(d, cls, 0, 0, 0x1808, float_word(8.0f));
+    cls->method(d, cls, 0, 0, 0x180c, 0);
+    draws = 0;
+    cls->method(d, cls, 0, 0, 0x1810, float_word(1.0f));
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    CHECK(draws == 1 && drawn_fog > 64.0f / 255.0f - 1e-6f && drawn_fog < 64.0f / 255.0f + 1e-6f,
+          "the inline vertex's fog: %u draws, %f", draws, drawn_fog);
+    cls->method(d, cls, 0, 0, 0xd14, 0x1042); /* secondary: 4 floats */
+    cls->method(d, cls, 0, 0, 0xdfc, 1);
+    for (unsigned i = 0; i < 4; i++)
+        cls->method(d, cls, 0, 0, 0x1800 + 4 * i, float_word(i == 3 ? 0.375f : 0));
+    for (unsigned i = 0; i < 4; i++)
+        cls->method(d, cls, 0, 0, 0x1810 + 4 * i, float_word(i < 2 ? 8.0f : i == 3 ? 1.0f : 0));
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    CHECK(draws == 2 && drawn_fog == 0.375f, "the fourth float of a secondary: %u draws, %f", draws, drawn_fog);
+    free(d);
 }
 
 /* Whether a line was drawn between (x0, y0) and (x1, y1), either way round. */
@@ -1091,6 +1161,7 @@ main(void)
 {
     test_refused_starts();
     test_short_attributes();
+    test_secondary_fog();
     test_texture_memory();
     test_translate();
     test_logic_op();
