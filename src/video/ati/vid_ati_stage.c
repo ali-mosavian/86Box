@@ -122,7 +122,7 @@ ati_stage_close(ati_stage_t *stage)
 {
     free_retired(stage);
     free(stage->retired);
-    for (unsigned i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (unsigned i = 0; i < ATI_STAGE_SLOTS; i++)
         free(stage->slot[i]);
     free(stage->fetch);
     memset(stage, 0, sizeof(ati_stage_t));

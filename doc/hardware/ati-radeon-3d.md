@@ -534,8 +534,9 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 14 | DXT23 | 16 a block | KMS: at least 2 blocks wide | drawn |
 | 15 | DXT45 | 16 a block | KMS: at least 2 blocks wide | drawn |
 | 16, 17 | SHADOW16, SHADOW32 | 2, 4 | depth textures | not drawn |
-| 18, 19 | DUDV88, LDUDV655 | 2, 2 | bump maps (Mesa names) | not drawn |
-| 20 | LDUDUV8888 (Mesa) | 2 | du in byte 0, dv in byte 1: ATI's XP driver stores V8U8 under it ([bump](#bump-mapping-registers)) | not drawn |
+| 18 | DUDV88 | 2 | bump map (Mesa name) | drawn as 20 |
+| 19 | LDUDV655 | 2 | bump map with a luminance (Mesa name) | not drawn |
+| 20 | LDUDUV8888 (Mesa) | 2 | du in byte 0, dv in byte 1: ATI's XP driver stores V8U8 under it ([bump](#bump-mapping-registers)) | drawn |
 
 Sources: Mesa radeon_reg.h, radeon_tex.h and radeon_texstate.c (alpha forced to 1 without ALPHA_IN_MAP "except for
 luminance textures realized with I8"); xf86-video-ati radeon_exa_render.c (I8 with ALPHA_IN_MAP), radeon_reg.h (Y8)
@@ -1207,6 +1208,7 @@ The 3D functions:
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
+| `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
@@ -1241,8 +1243,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - Catalyst's unknown registers 1D38h, 1D3Ch, 1D60h, 1DBCh, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, T0-T3_EQ_TCUR, MC_ENABLE.
-- Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; shadow compare;
-  chroma keys; anti-aliasing; 3D textures.
+- Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
+  dv are over 127 or 128; shadow compare; chroma keys; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it.
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
@@ -1268,15 +1270,20 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   stencil-op bug is not reproduced. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
-- Pixel pipe: gfx3d draws two textures and the first two enabled stages; unit 2 and stage 2 only feed planar YUV.
-  SUBTRACT, DOT3 and specular arguments run on gfx3d's register combiners; DOT3 into alpha is not modelled.
-- Textures: RGBA8888, codes 9, 13 and 16-20 not drawn; I8 without ALPHA_IN_MAP is luminance; anisotropic filters
+- Pixel pipe: gfx3d draws two textures and the first two enabled stages; unit 2 only feeds planar YUV or the bump
+  map, stage 2 not at all. SUBTRACT, DOT3 and specular arguments run on gfx3d's register combiners; DOT3 into alpha
+  is not modelled.
+- Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
+  coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
+  the slot no texture takes (ATI's two-stage layout); with three sets in use the draw is not bumped. PP_LUM_MATRIX is
+  not modelled. A stage sampling a du/dv texture reads du + 128 as red and dv + 128 as green.
+- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; I8 without ALPHA_IN_MAP is luminance; anisotropic filters
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
   NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only. Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: source 0 gives no fog; FPFOG overrides the source; table fog, stipple, line pattern, ROP, colour and chroma
-  keys, cube maps, bump maps, shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
+  keys, cube maps, shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·

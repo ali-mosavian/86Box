@@ -50,7 +50,10 @@
  *          specular or diffuse alpha. gfx3d has two textures: texture
  *          unit 2 is not drawn, but under PP_CNTL's PLANAR_YUV [20]
  *          units 1 and 2 give unit 0 its U and V (the X server's planar
- *          video [2]), one gfx3d planar YUV texture.
+ *          video [2]), one gfx3d planar YUV texture, and under its
+ *          BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its du/dv
+ *          texels moving the coordinates of the unit BUMPED_MAP names
+ *          by PP_ROT_MATRIX (ATI's XP driver, traces).
  *
  *          RB3D_BLENDCNTL takes its factors as GL's (32 to 42) or as
  *          Direct3D's D3DBLEND values (1 to 13): Catalyst's Direct3D
@@ -300,14 +303,16 @@ clipping(const radeon_t *dev, gfx3d_state_t *st)
    format without ALPHA_IN_MAP reads opaque; I8 without it is luminance
    [1]. VYUY422 is bytes Y0 U Y1 V, YVYU422 U Y0 V Y1, their names the
    dword's bytes from the top: the X server draws YUY2 with the first
-   and UYVY with the second [2]. */
+   and UYVY with the second [2]. DUDV88 (18) and 20, under which ATI's
+   XP driver keeps V8U8 texels (traces), are du/dv maps: a bump map's,
+   and a stage's as du + 128 red and dv + 128 green (modelled). */
 static int
 texel_format(unsigned f, int alpha, gfx3d_format_t *out)
 {
     static const struct {
         int8_t  ok;
         uint8_t fmt;
-    } formats[16] = {
+    } formats[21] = {
         { 1, GFX3D_FMT_I8       },
         { 1, GFX3D_FMT_AI88     },
         { 1, GFX3D_FMT_RGB332   },
@@ -324,9 +329,14 @@ texel_format(unsigned f, int alpha, gfx3d_format_t *out)
         { 0, 0                  },
         { 1, GFX3D_FMT_DXT3     },
         { 1, GFX3D_FMT_DXT5     },
+        { 0, 0                  },
+        { 0, 0                  },
+        { 1, GFX3D_FMT_DUDV88   },
+        { 0, 0                  },
+        { 1, GFX3D_FMT_DUDV88   },
     };
 
-    if ((f >= 16) || !formats[f].ok)
+    if ((f >= 21) || !formats[f].ok)
         return 0;
     *out = ((f == 0) && !alpha) ? GFX3D_FMT_Y8 : (gfx3d_format_t) formats[f].fmt;
     return 1;
@@ -650,10 +660,20 @@ divides(const radeon_t *dev, unsigned u)
     return !!(reg(dev, R3D_PP_TXFORMAT(u)) & TXFORMAT_PERSPECTIVE);
 }
 
+/* PP_CNTL's BUMP_MAP_ENABLE [26] with unit 2 enabled: its texels are a
+   bump map, not a stage's texture. */
+static int
+bump_mapping(const radeon_t *dev)
+{
+    const uint32_t pp = reg(dev, R3D_PP_CNTL);
+
+    return (pp & PP_BUMP_MAP) && (pp & PP_TEX_ENABLE(R3D_BUMP_UNIT)) && !planar(dev);
+}
+
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
-   unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV;
-   perspective if one of them divides. A unit past gfx3d's slots is not
-   drawn. */
+   unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV and the
+   bump map's unit; perspective if one of them divides. A unit past
+   gfx3d's slots is not drawn. */
 static void
 texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
@@ -661,7 +681,8 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 
     for (unsigned u = 0; u < R3D_UNITS; u++) {
         slot[u] = -1;
-        if (!(pp & PP_TEX_ENABLE(u)) || (u && planar(dev)) || (st->textures >= GFX3D_MAX_TEXTURES))
+        if (!(pp & PP_TEX_ENABLE(u)) || (u && planar(dev)) || ((u == R3D_BUMP_UNIT) && bump_mapping(dev))
+            || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
         if (texture(dev, u, st->textures, &st->texture[st->textures])) {
             slot[u] = (int8_t) st->textures++;
@@ -669,6 +690,96 @@ texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
         } else
             gfx3d_texture_reset(&st->texture[st->textures]);
     }
+}
+
+/* The coordinate set a texture unit reads: TXFORMAT's ST_ROUTE [25:24]. */
+static unsigned
+route(const radeon_t *dev, unsigned u)
+{
+    return (reg(dev, R3D_PP_TXFORMAT(u)) >> 24) & 3;
+}
+
+/* What takes unit u's coordinates across gfx3d's texture tex: coordinates
+   0 to 1 span the texture's texels, those in texels (ST_NONPARAMETRIC) a
+   texel each; gfx3d's span its map, of the next powers of two for a
+   NON_POWER2 texture. */
+static void
+coord_scale(const radeon_t *dev, unsigned u, const gfx3d_texture_t *tex, float *ss, float *ts)
+{
+    *ss = 1.0f;
+    *ts = 1.0f;
+    if (reg(dev, R3D_SE_COORD_FMT) & (1u << (SE_ST_NONPARAM_SHIFT + route(dev, u)))) {
+        *ss = 1.0f / (float) (1u << tex->log2_width);
+        *ts = 1.0f / (float) (1u << tex->log2_height);
+    } else if (tex->clamp_width) {
+        *ss = (float) tex->clamp_width / (float) (1u << tex->log2_width);
+        *ts = (float) tex->clamp_height / (float) (1u << tex->log2_height);
+    }
+}
+
+/* Whether units u and w, sampling ut and wt, read the same coordinates:
+   one set, both dividing or neither, scaled alike. */
+static int
+coords_alike(const radeon_t *dev, unsigned u, const gfx3d_texture_t *ut, unsigned w, const gfx3d_texture_t *wt)
+{
+    float us;
+    float uts;
+    float ws;
+    float wts;
+
+    coord_scale(dev, u, ut, &us, &uts);
+    coord_scale(dev, w, wt, &ws, &wts);
+    return (route(dev, u) == route(dev, w)) && (divides(dev, u) == divides(dev, w)) && (us == ws) && (uts == wts);
+}
+
+/* A PP_ROT_MATRIX register's row of Direct3D's bump matrix: an exponent e
+   [31:27], two's complement, shared by the first value, its sign [26] and
+   magnitude [25:16], and the second, its sign [10] and magnitude [9:0],
+   each (-1)^sign m 2^(e - 9) (traces). */
+static void
+rot_row(uint32_t r, float row[2])
+{
+    const int e = (int) ((r >> 27) ^ 0x10) - 0x10;
+
+    row[0] = ldexpf((float) ((r >> 16) & 0x3ff), e - 9) * ((r & (1u << 26)) ? -1.0f : 1.0f);
+    row[1] = ldexpf((float) (r & 0x3ff), e - 9) * ((r & (1u << 10)) ? -1.0f : 1.0f);
+}
+
+/* The bump map, once the blend stages placed the textures: unit 2's du/dv
+   texels move the coordinates of the unit BUMPED_MAP [28:27] names, s by
+   PP_ROT_MATRIX_0's row and t by PP_ROT_MATRIX_1's, as gfx3d_bump_t
+   moves them. The map reads its coordinates at the slot of a unit that
+   reads them alike, else at the slot no texture takes, which its own
+   fill (bump_coord); with neither, as for three sets, the draw is not
+   bumped (modelled). PP_LUM_MATRIX is not modelled: no format the
+   driver writes has a luminance. */
+static void
+bumping(radeon_t *dev, gfx3d_state_t *st)
+{
+    const unsigned bumped = (reg(dev, R3D_PP_CNTL) >> PP_BUMPED_SHIFT) & 3;
+    const int8_t  *slot   = dev->r3d.slot;
+    gfx3d_bump_t  *b      = &st->bump;
+    int            coord  = -1;
+
+    dev->r3d.bump_coord = -1;
+    if (!bump_mapping(dev) || (bumped >= R3D_UNITS) || (slot[bumped] < 0)
+        || !texture(dev, R3D_BUMP_UNIT, GFX3D_MAX_TEXTURES, &b->map) || (b->map.format != GFX3D_FMT_DUDV88))
+        return;
+    for (unsigned u = 0; (u < R3D_UNITS) && (coord < 0); u++)
+        if ((slot[u] >= 0) && coords_alike(dev, u, &st->texture[slot[u]], R3D_BUMP_UNIT, &b->map))
+            coord = slot[u];
+    if (coord < 0) {
+        if (st->textures >= GFX3D_MAX_TEXTURES)
+            return;
+        coord               = (int) st->textures;
+        dev->r3d.bump_coord = (int8_t) coord;
+        st->perspective |= divides(dev, R3D_BUMP_UNIT);
+    }
+    b->enable = 1;
+    b->target = (unsigned) slot[bumped];
+    b->coord  = (unsigned) coord;
+    rot_row(reg(dev, R3D_PP_ROT_MATRIX_0), b->matrix[0]);
+    rot_row(reg(dev, R3D_PP_ROT_MATRIX_1), b->matrix[1]);
 }
 
 int
@@ -686,6 +797,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     blending(dev, st);
     texturing(dev, st, dev->r3d.slot);
     radeon_gfx3d_combine(dev, st, dev->r3d.slot);
+    bumping(dev, st);
     st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
     st->round             = !!(cntl & RB3D_ROUND);
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);
@@ -714,17 +826,28 @@ fog_of(const radeon_t *dev, const radeon_vertex_t *v)
     return 1.0f;
 }
 
-/* The coordinate set a texture unit reads: TXFORMAT's ST_ROUTE [25:24]. */
-static unsigned
-route(const radeon_t *dev, unsigned u)
+/* Unit u's coordinates of v for gfx3d's texture tex: the setup engine's
+   S, T and Q times 1/W, which a unit that divides takes per pixel as S/Q
+   at its W, Q/W, and gfx3d as the projected coordinate and its w; one
+   that does not reads them as they are. */
+static void
+unit_coords(const radeon_t *dev, const radeon_vertex_t *v, unsigned u, const gfx3d_texture_t *tex, gfx3d_coord_t *c)
 {
-    return (reg(dev, R3D_PP_TXFORMAT(u)) >> 24) & 3;
+    const float *st = v->st[route(dev, u)];
+    const float  q  = (divides(dev, u) && (st[2] != 0.0f)) ? st[2] : 1.0f;
+    float        ss;
+    float        ts;
+
+    coord_scale(dev, u, tex, &ss, &ts);
+    c->s = st[0] / q * ss;
+    c->t = st[1] / q * ts;
+    c->w = q;
 }
 
 static void
 to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
 {
-    const uint32_t coord = reg(dev, R3D_SE_COORD_FMT);
+    const gfx3d_state_t *st = &dev->r3d.state;
 
     memset(g, 0, sizeof(*g));
     g->x        = v->x;
@@ -739,36 +862,11 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
     g->attr.sb  = v->spec[2];
     g->attr.fog = fog_of(dev, v);
     g->attr.w   = v->rhw;
-    /* The setup engine's S, T and Q times 1/W, which a unit that divides
-       takes per pixel as S/Q at its W, Q/W, and gfx3d as the projected
-       coordinate and its w; one that does not reads them as they are. */
-    for (unsigned u = 0; u < R3D_UNITS; u++) {
-        const int      t   = dev->r3d.slot[u];
-        const unsigned set = route(dev, u);
-        const float   *st  = v->st[set];
-        float          ss  = 1.0f;
-        float          ts  = 1.0f;
-        float          q;
-        const gfx3d_texture_t *tex;
-
-        if (t < 0)
-            continue;
-        tex = &dev->r3d.state.texture[t];
-        q = (divides(dev, u) && (st[2] != 0.0f)) ? st[2] : 1.0f;
-        /* coordinates 0 to 1 span the texture's texels, those in texels
-           (ST_NONPARAMETRIC) a texel each; gfx3d's span its map, of the
-           next powers of two for a NON_POWER2 texture */
-        if (coord & (1u << (SE_ST_NONPARAM_SHIFT + set))) {
-            ss = 1.0f / (float) (1u << tex->log2_width);
-            ts = 1.0f / (float) (1u << tex->log2_height);
-        } else if (tex->clamp_width) {
-            ss = (float) tex->clamp_width / (float) (1u << tex->log2_width);
-            ts = (float) tex->clamp_height / (float) (1u << tex->log2_height);
-        }
-        g->attr.tex[t].s = st[0] / q * ss;
-        g->attr.tex[t].t = st[1] / q * ts;
-        g->attr.tex[t].w = q;
-    }
+    for (unsigned u = 0; u < R3D_UNITS; u++)
+        if (dev->r3d.slot[u] >= 0)
+            unit_coords(dev, v, u, &st->texture[dev->r3d.slot[u]], &g->attr.tex[dev->r3d.slot[u]]);
+    if (dev->r3d.bump_coord >= 0)
+        unit_coords(dev, v, R3D_BUMP_UNIT, &st->bump.map, &g->attr.tex[dev->r3d.bump_coord]);
 }
 
 gfx3d_coverage_t

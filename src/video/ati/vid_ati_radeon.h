@@ -302,6 +302,7 @@ typedef struct radeon_t {
         float                 pixel_center; /* SE_CNTL's PIX_CENTER: 0 Direct3D's, 0.5 OpenGL's */
         struct radeon_orders *orders;       /* the tiled textures' texel orders, a set a shape */
         int8_t                slot[3];      /* each texture unit's gfx3d texture; -1: none */
+        int8_t                bump_coord;   /* the slot the bump map's own coordinates take; -1: none */
         ati_stage_t           stage;        /* the textures outside video memory, copied in */
     } r3d;
 

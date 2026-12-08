@@ -30,6 +30,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | Command FIFO | The RBBM's 64-dword queue for the host's register writes | [CP](ati-radeon-cp.md#terms) |
 | Composite | The X extension that draws windows off screen and composites them; the DDX accelerates it with the 3D engine | [Drivers](ati-radeon-drivers.md#xf86-video-ati-6131) |
 | Context block | The run of 3D state registers a driver writes ahead of draws | [3D](ati-radeon-3d.md#terms) |
+| Coordinate set | One of a vertex's texture coordinate groups (S, T, Q); TXFORMAT's ST_ROUTE names the one a texture unit reads | [3D](ati-radeon-3d.md#pp_txformat) |
 | CP | Command processor: fetches PM4 packets from the ring and indirect buffers and runs them | [CP](ati-radeon-cp.md#terms) |
 | CRTC, CRTC1, CRTC2 | Timing generator and scanout fetch; CRTC2 exists on the RV100 only | [Display](ati-radeon-display.md#terms) |
 | CSQ | Command stream queue: the CP's internal queue | [CP](ati-radeon-cp.md#terms) |

@@ -2446,10 +2446,13 @@ d3d_textured_quad(float side, unsigned sets, const float *off, float rhw)
         { 1, 1 },
         { 0, 1 }
     };
-    const unsigned size = 6 + 2 * sets;
-    uint32_t       p[2 + 6 * 10];
+    static const uint32_t set_bits[3] = { VF_ST0, VF_ST1, VF_ST2 };
+    const unsigned        size        = 6 + 2 * sets;
+    uint32_t              p[2 + 6 * 12];
 
-    p[0] = VF_D3D | VF_ST0 | ((sets > 1) ? VF_ST1 : 0);
+    p[0] = VF_D3D;
+    for (unsigned k = 0; k < sets; k++)
+        p[0] |= set_bits[k];
     p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
     for (unsigned v = 0; v < 6; v++) {
         uint32_t *d = &p[2 + size * v];
@@ -2609,6 +2612,102 @@ threed_route_tests(void)
 }
 
 #define BUS_TEX 0x40000 /* a texture behind the GART, past the ring's pages */
+
+/* A 16x16 bump map of TXFORMAT format 20 in rows on unit 2, at engine address at, reading coordinate set `set`;
+   its V8U8 texels (du in byte 0, dv in byte 1, as ATI's XP driver stores them) put at texels: du and dv in columns
+   below cols, 0 past them. */
+static void
+bump_map(uint8_t *texels, uint32_t at, unsigned set, int du, int dv, unsigned cols)
+{
+    for (unsigned v = 0; v < 16; v++)
+        for (unsigned u = 0; u < 16; u++) {
+            texels[(v * 16 + u) * 2]     = (u < cols) ? (uint8_t) du : 0;
+            texels[(v * 16 + u) * 2 + 1] = (u < cols) ? (uint8_t) dv : 0;
+        }
+    wr(R3D_PP_TXFILTER(2), 0);
+    wr(R3D_PP_TXFORMAT(2), 20 | (4u << 8) | (4u << 12) | (set << 24));
+    wr(R3D_PP_TXOFFSET(2), at);
+}
+
+/* Each pixel of the 16x16 square has micro_level's texel moved from the one it covers by mu, mv, wrapping, and by
+   mu_left more in columns below 8. */
+static int
+level_moved(int mu, int mv, int mu_left)
+{
+    int ok = 1;
+
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            ok &= px(x, y) == texel565((unsigned) (x + mu + ((x < 8) ? mu_left : 0)) & 15, (unsigned) (y + mv) & 15, 16);
+    return ok;
+}
+
+/* Environment bump mapping as ATI's XP driver lays it out (traces): unit 2's du/dv texel moves the coordinates of
+   the unit PP_CNTL's BUMPED_MAP names by PP_ROT_MATRIX_0 and _1, each holding a row of Direct3D's matrix, M00 and
+   M10, then M01 and M11. The bump map (set 0) and the environment map (unit 0, set 1) on sets of their own
+   (04002050h): each matrix moves the environment map by whole texels, the bump map read at set 0's coordinates,
+   and from behind the GART. 3DMark 2000's layout, a base on unit 0 and the environment map on unit 1 sharing set 1
+   with the bump map (0C002070h). Three sets, more than gfx3d's two coordinate slots, leave the environment map
+   unmoved (modelled). */
+static void
+threed_bump_tests(void)
+{
+    static const struct {
+        uint32_t rot0, rot1;
+        int      du, dv;
+        int      mu, mv;
+    } cases[] = {
+        { 0x09000000, 0x08000100, 64, 0,   8, 0  }, /* the identity, du 0.5 */
+        { 0x01000000, 0x00000100, 64, -64, 4, -4 }, /* half the identity */
+        { 0x098000c0, 0x0d8004c0, 32, 0,   6, -6 }, /* (1.5, -1.5, 0.75, -0.75): du by M00 and M01 */
+        { 0x098000c0, 0x0d8004c0, 0,  32,  3, -3 }, /* dv by M10 and M11 */
+    };
+    const float zero[3] = { 0.0f, 0.0f, 0.0f };
+    const float half[3] = { 0.0f, 0.5f, 0.0f };
+
+    threed_open();
+    put32(PT + (BUS_TEX >> 12) * 4, 0x40000);
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (1u << 24)); /* RGB565, 16x16, set 1 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(1), 0x0081000a); /* T0 colour times 1 */
+    wr(R3D_PP_TXABLEND(1), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        bump_map(&dev->svga.vram[R3D_TEX + 0x1000], FB + R3D_TEX + 0x1000, 0, cases[k].du, cases[k].dv, 16);
+        wr(R3D_PP_ROT_MATRIX_0, cases[k].rot0);
+        wr(R3D_PP_ROT_MATRIX_1, cases[k].rot1);
+        wr(R3D_PP_CNTL, 0x04002050);
+        d3d_textured_quad(16.0f, 2, zero, 1.0f);
+        CHECK(level_moved(cases[k].mu, cases[k].mv, 0));
+    }
+    /* the left half's du at set 0's coordinates, the environment map's set 1 half a map on */
+    wr(R3D_PP_ROT_MATRIX_0, 0x09000000);
+    wr(R3D_PP_ROT_MATRIX_1, 0x08000100);
+    bump_map(&dev->svga.vram[R3D_TEX + 0x1000], FB + R3D_TEX + 0x1000, 0, 64, 0, 8);
+    d3d_textured_quad(16.0f, 2, half, 1.0f);
+    CHECK(level_moved(8, 8, 8));
+    bump_map(&ram[0x40000], GART_LO + BUS_TEX, 0, 64, 0, 16);
+    d3d_textured_quad(16.0f, 2, zero, 1.0f);
+    CHECK(level_moved(8, 0, 0));
+
+    /* 3DMark 2000's: base (set 0), environment map (unit 1, set 1), the bump map on set 1 too */
+    bump_map(&dev->svga.vram[R3D_TEX + 0x1000], FB + R3D_TEX + 0x1000, 1, 0, -64, 16);
+    plain_texture(0, R3D_TEX + 0x2000, 0xff000000);
+    wr(R3D_PP_TXFILTER(1), 0);
+    wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (1u << 24));
+    wr(R3D_PP_TXOFFSET(1), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(1), 0x0081000c); /* T1 colour times 1 */
+    wr(R3D_PP_CNTL, 0x0c002070);
+    d3d_textured_quad(16.0f, 2, zero, 1.0f);
+    CHECK(level_moved(0, -8, 0));
+    /* the environment map on set 2: no slot left for the bump map's set 1 */
+    wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (2u << 24));
+    d3d_textured_quad(16.0f, 3, zero, 1.0f);
+    CHECK(level_moved(0, 0, 0));
+    ati_radeon7000_pci_device.close(dev);
+}
 
 /* Texel (u, v) of a 64x64 RGB565 texture in rows (128 bytes a row) at
    BUS_TEX in the GART's window, its two pages apart in system memory. */
@@ -3447,6 +3546,7 @@ main(void)
     threed_route_tests();
     threed_combine_tests();
     threed_bus_texture_tests();
+    threed_bump_tests();
     threed_mixed_level_tests();
     threed_dxt_tiled_tests();
     threed_padded_level_tests();

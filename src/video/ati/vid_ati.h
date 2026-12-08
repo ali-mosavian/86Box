@@ -168,11 +168,12 @@ void ati_lane_access(ati_lane_t *lane, uint32_t addr, uint32_t size);
 void ati_lane_written(ati_lane_t *lane, uint32_t addr, uint32_t size);
 
 /* vid_ati_stage.c: texels a draw samples from outside video memory, copied
-   in at the draw, a copy for each gfx3d texture slot, kept while the lane
-   may hold a draw that samples it. */
+   in at the draw, a copy for each gfx3d texture slot and the bump map,
+   kept while the lane may hold a draw that samples it. */
+#define ATI_STAGE_SLOTS (GFX3D_MAX_TEXTURES + 1) /* gfx3d's textures, then the bump map */
 typedef struct ati_staged_t ati_staged_t;
 typedef struct ati_stage_t {
-    ati_staged_t  *slot[GFX3D_MAX_TEXTURES];
+    ati_staged_t  *slot[ATI_STAGE_SLOTS];
     ati_staged_t  *fetch;   /* the buffer the next fetch fills */
     ati_staged_t **retired; /* copies a held draw may still sample */
     unsigned       retired_count;

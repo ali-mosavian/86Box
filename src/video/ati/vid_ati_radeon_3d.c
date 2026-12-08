@@ -923,11 +923,13 @@ radeon_3d_texel_bytes(unsigned format, int *block)
 {
     /* TXFORMAT's formats: I8, AI88, RGB332, ARGB1555, RGB565, ARGB4444,
        ARGB8888, RGBA8888, Y8, -, VYUY422, YVYU422, DXT1, -, DXT23,
-       DXT45 [1]. */
-    static const uint8_t bytes[16] = { 1, 2, 1, 2, 2, 2, 4, 4, 1, 0, 2, 2, 8, 0, 16, 16 };
+       DXT45, SHADOW16, SHADOW32, DUDV88, LDUDV655 [1], and 20, Mesa's
+       LDUDUV8888, under which ATI's XP driver keeps 2-byte V8U8 texels
+       (traces). */
+    static const uint8_t bytes[21] = { 1, 2, 1, 2, 2, 2, 4, 4, 1, 0, 2, 2, 8, 0, 16, 16, 2, 4, 2, 2, 2 };
 
     *block = (format == 12) || (format == 14) || (format == 15);
-    return (format < 16) ? bytes[format] : 0;
+    return (format < 21) ? bytes[format] : 0;
 }
 
 radeon_level_t
