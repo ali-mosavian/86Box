@@ -251,21 +251,21 @@ reset2d(rr *r)
 {
     static const u32 regs[][2] = {
         { DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff },
-        { SC_TOP_LEFT, 0 },
-        { SC_BOTTOM_RIGHT, 0x1fff1fff },
-        { DP_WRITE_MSK, 0xffffffff },
-        { CLR_CMP_CNTL, 0 },
-        { CLR_CMP_CLR_SRC, 0 },
-        { CLR_CMP_CLR_DST, 0 },
-        { CLR_CMP_MSK, 0xffffffff },
-        { AUX_SC_CNTL, 0 },
-        { DP_BRUSH_FRGD_CLR, 0xffffffff },
-        { DP_BRUSH_BKGD_CLR, 0 },
-        { DP_SRC_FRGD_CLR, 0xffffffff },
-        { DP_SRC_BKGD_CLR, 0 },
-        { BRUSH_Y_X, 0 },
-        { RBBM_GUICNTL, 0 },
-        { DP_CNTL, 3 },
+        { SC_TOP_LEFT,             0          },
+        { SC_BOTTOM_RIGHT,         0x1fff1fff },
+        { DP_WRITE_MSK,            0xffffffff },
+        { CLR_CMP_CNTL,            0          },
+        { CLR_CMP_CLR_SRC,         0          },
+        { CLR_CMP_CLR_DST,         0          },
+        { CLR_CMP_MSK,             0xffffffff },
+        { AUX_SC_CNTL,             0          },
+        { DP_BRUSH_FRGD_CLR,       0xffffffff },
+        { DP_BRUSH_BKGD_CLR,       0          },
+        { DP_SRC_FRGD_CLR,         0xffffffff },
+        { DP_SRC_BKGD_CLR,         0          },
+        { BRUSH_Y_X,               0          },
+        { RBBM_GUICNTL,            0          },
+        { DP_CNTL,                 3          },
     };
     rr_idle(r, 2000);
     fifo(r, 16);
@@ -320,7 +320,9 @@ start_rect(rr *r, int x, int y, int w, int h)
     wr(r, DST_HEIGHT_WIDTH, yx(w, h));
 }
 
-enum { HD_ATI, HD_DATA0, HD_DDX };
+enum { HD_ATI,
+       HD_DATA0,
+       HD_DDX };
 
 /* n dwords of host data. HD_ATI: dword i to HOST_DATA0 + 4 (i mod 8), the last to HOST_DATA_LAST (ati-tests
    host_data.c). HD_DATA0: all to HOST_DATA0, no HOST_DATA_LAST (MorphOS, ati-tests). HD_DDX: bursts of eight to
@@ -558,10 +560,10 @@ hostdata_last(rr *r)
 {
     if (!open_case(r, "rreg-2d-hostdata-last", "M6 RRG p. 2-122; ati-tests host_data.c: HOST_DATA_LAST ends the op"))
         return;
-    rr_surf s    = canvas(r, 24, 12, 4, 84);
-    u32    *ref  = ref_of(&s, 84);
-    u8     *mask = rr_mask_buffer(s.w * s.h);
-    box     all  = whole(&s);
+    rr_surf s     = canvas(r, 24, 12, 4, 84);
+    u32    *ref   = ref_of(&s, 84);
+    u8     *mask  = rr_mask_buffer(s.w * s.h);
+    box     all   = whole(&s);
     u32     stray = 0x00abcdef, hits = 0;
 
     fill_words(hd, 8, 841);
@@ -865,7 +867,8 @@ cmp_copy(rr *r, const char *what, u32 bpp, u32 cntl, u32 ks, u32 kd, u32 m, u32 
             int v  = cmp_rule(cntl, sv, dv, ks, kd, mm);
             rr_put(r, &src, x, y, sv);
             rr_put(r, &dst, x, y, dv);
-            ref[y * 32 + x] = v == 0 ? dv : v == 1 ? sv : (sv ^ flip) & pm;
+            ref[y * 32 + x] = v == 0 ? dv : v == 1 ? sv
+                                                   : (sv ^ flip) & pm;
         }
     rr_pkt0(r, CLR_CMP_CNTL, 4, regs);
     if (flip)
@@ -1402,7 +1405,7 @@ static void
 bres(rr *r, u32 *ref, const rr_surf *s, int x, int y, int err, int inc, int dec, int n, int xdir, int ydir, int ymaj,
      u32 c)
 {
-    box all = whole(s);
+    box all  = whole(s);
     int zero = (!ymaj && !ydir) || (ymaj && !xdir);
     fifo(r, 6);
     wr(r, DP_CNTL_XDIR_YDIR_YMAJOR, (xdir ? 0x80000000u : 0) | (ydir ? 0x8000u : 0) | (ymaj ? 4u : 0));
@@ -1452,14 +1455,16 @@ endian(rr *r)
     if (!open_case(r, "rreg-2d-endian",
                    "M6 RRG p. 2-113: DP_SRC_ENDIAN, DP_DST_ENDIAN 1 16-bit, 2 32-bit, 3 half-dword swaps"))
         return;
-    static const char *what[2][3] = { { "DP_SRC_ENDIAN 1", "DP_SRC_ENDIAN 2", "DP_SRC_ENDIAN 3" },
-                                      { "DP_DST_ENDIAN 1", "DP_DST_ENDIAN 2", "DP_DST_ENDIAN 3" } };
+    static const char *what[2][3] = {
+        { "DP_SRC_ENDIAN 1", "DP_SRC_ENDIAN 2", "DP_SRC_ENDIAN 3" },
+        { "DP_DST_ENDIAN 1", "DP_DST_ENDIAN 2", "DP_DST_ENDIAN 3" }
+    };
     for (u32 k = 0; k < 6; k++) {
         u32     side = k / 3, m = k % 3 + 1;
-        rr_surf s    = canvas(r, 8, 2, 4, 1220 + k);
-        rr_surf src  = canvas(r, 8, 2, 4, 1230 + k);
-        u32    *ref  = ref_of(&s, 1220 + k);
-        box     all  = whole(&s);
+        rr_surf s   = canvas(r, 8, 2, 4, 1220 + k);
+        rr_surf src = canvas(r, 8, 2, 4, 1230 + k);
+        u32    *ref = ref_of(&s, 1220 + k);
+        box     all = whole(&s);
         mm_op(r, gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM), &s);
         fifo(r, 4);
         wr(r, SRC_PITCH_OFFSET, po(r, &src, 0));
@@ -1635,9 +1640,9 @@ pkt_settings(rr *r)
         rr_compare(r, "HOSTDATA_BLT takes the GMC 1 2 and 3 dwords", &s, ref, 0);
     }
     {
-        rr_surf s   = canvas(r, 32, 12, 4, 1274);
-        rr_surf src = canvas(r, 32, 12, 4, 1275);
-        u32    *ref = ref_of(&s, 1274);
+        rr_surf s      = canvas(r, 32, 12, 4, 1274);
+        rr_surf src    = canvas(r, 32, 12, 4, 1275);
+        u32    *ref    = ref_of(&s, 1274);
         u32     pat[2] = { 0x3c66c381, 0x7e18a55a }, fg = 0x00ff00ff, bg = 0x00102030;
         wr(r, BRUSH_Y_X, 0x0305);
         pk_add(gmc(GMC_ALL4 | GMC_LD_BRUSH_YX | GMC_PLAIN, BR_8X8, 4, SRCDT_COLOR, ROP_PSX, SRC_MEM));
@@ -1667,9 +1672,12 @@ pkt_settings(rr *r)
         rr_check(r, "BRUSH_Y_X loaded from the packet", 0, rd(r, BRUSH_Y_X));
     }
     {
-        static const glyph g[2] = { { 2, 6, 5, 4, glyph_a }, { 7, 5, 9, 5, glyph_b } };
-        rr_surf            s    = canvas(r, 32, 12, 4, 1276);
-        u32               *ref  = ref_of(&s, 1276);
+        static const glyph g[2] = {
+            { 2, 6, 5, 4, glyph_a },
+            { 7, 5, 9, 5, glyph_b }
+        };
+        rr_surf s   = canvas(r, 32, 12, 4, 1276);
+        u32    *ref = ref_of(&s, 1276);
         pk_add(gmc(GMC_ALL4 | GMC_PLAIN, BR_SOLID, 4, SRCDT_LEAVE, ROP_S, SRC_HOST));
         pk_add(po(r, &s, 0));
         pk_add(yx(clip.l, clip.t));
@@ -1745,10 +1753,13 @@ pkt_93h_one(rr *r)
                    "Cat 6.2 trace (T30.5); ati-radeon-cp.md Microcode builds: one header a glyph under Linux's R100_cp.bin")
         || !ring(r))
         return;
-    static const glyph g[2] = { { 1, 9, 8, 7, cross }, { 10, 9, 8, 7, cross } };
-    rr_surf            s    = canvas(r, 64, 16, 1, 130);
-    u32               *ref  = ref_of(&s, 130);
-    box                clip = { 0, 0, 64, 16 };
+    static const glyph g[2] = {
+        { 1,  9, 8, 7, cross },
+        { 10, 9, 8, 7, cross }
+    };
+    rr_surf s    = canvas(r, 64, 16, 1, 130);
+    u32    *ref  = ref_of(&s, 130);
+    box     clip = { 0, 0, 64, 16 };
     pk_add(0x73cc12fa);
     pk_add(po(r, &s, 0));
     pk_add(0);
@@ -1777,11 +1788,17 @@ pkt_93h_glyph(rr *r)
                    "R128 SDK pp. F-21, F-22; ATI traces: dX, dY signed, W or H 0 moves the pen, top-left (x + dX, y - dY)")
         || !ring(r))
         return;
-    static const glyph g[6] = { { 2, 6, 5, 4, glyph_a },  { -1, -2, 3, 2, glyph_c }, { 7, 0, 0, 0, 0 },
-                                { 3, 3, 9, 3, glyph_a },  { 12, 4, 4, 0, 0 },        { 2, 1, 4, 2, glyph_c } };
-    rr_surf            s    = canvas(r, 48, 16, 2, 132);
-    u32               *ref  = ref_of(&s, 132);
-    box                clip = { 0, 0, 48, 16 };
+    static const glyph g[6] = {
+        { 2,  6,  5, 4, glyph_a },
+        { -1, -2, 3, 2, glyph_c },
+        { 7,  0,  0, 0, 0       },
+        { 3,  3,  9, 3, glyph_a },
+        { 12, 4,  4, 0, 0       },
+        { 2,  1,  4, 2, glyph_c }
+    };
+    rr_surf s    = canvas(r, 48, 16, 2, 132);
+    u32    *ref  = ref_of(&s, 132);
+    box     clip = { 0, 0, 48, 16 };
     pk_add(gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_AUX_DIS | GMC_PLAIN, BR_NONE, 2, SRCDT_LEAVE, ROP_S, SRC_HOST));
     pk_add(po(r, &s, 0));
     pk_add(0);
@@ -1879,7 +1896,8 @@ pkt_94h_mono(rr *r)
         u32 packed = differ(r, &s, ref) == 0;
         ref_mono(ref, &s, &all, 3, 2, 5, 6, hd, 8, 0, 0x00ff0000, 0xff, 0);
         u32 bytes = differ(r, &s, ref) == 0;
-        rr_info(r, "source 3 reading 1 bit-packed 2 byte rows 0 neither", packed ? 1 : bytes ? 2 : 0);
+        rr_info(r, "source 3 reading 1 bit-packed 2 byte rows 0 neither", packed ? 1 : bytes ? 2
+                                                                                             : 0);
     }
 }
 
@@ -1922,7 +1940,7 @@ poly_ref(u32 *ref, const rr_surf *s, u32 fg, u32 bg, u32 pattern, int patterned)
 {
     box all = whole(s);
     int px[64], py[64];
-    u32 k   = 0;
+    u32 k = 0;
     for (int seg = 0; seg < 3; seg++) {
         u32 n = walk(poly_x[seg], poly_y[seg], poly_x[seg + 1], poly_y[seg + 1], 0, px, py);
         for (u32 i = 0; i < n; i++, k++) {
@@ -2285,10 +2303,10 @@ pkt_2ch(rr *r)
                    "R5xx guide 6.2.2.12; XP in-box trace (T19.2): LOAD_PALETTE SCALE_DATATYPE 1 (16) or 2 (256), from index 0")
         || !ring(r))
         return;
-    rr_surf idx = index_surface(r);
-    rr_surf d   = canvas(r, 16, 16, 2, 148);
-    u32    *ref = rr_ref_buffer(256);
-    u32     bad = 0;
+    rr_surf    idx = index_surface(r);
+    rr_surf    d   = canvas(r, 16, 16, 2, 148);
+    u32       *ref = rr_ref_buffer(256);
+    u32        bad = 0;
     static u32 f[16];
     wr(r, SRC_CLUT_ADDRESS, 0x80);
     for (u32 i = 0; i < 256; i++)
@@ -2333,10 +2351,10 @@ latch(rr *r, u32 g, const rr_surf *src, const rr_surf *dst, u32 brush)
 static void
 no_gmc(rr *r, u32 op)
 {
-    rr_surf s   = canvas(r, 32, 16, 4, 1490 + op);
-    rr_surf src = canvas(r, 32, 16, 4, 1590 + op);
-    u32    *ref = ref_of(&s, 1490 + op);
-    box     all = whole(&s);
+    rr_surf s    = canvas(r, 32, 16, 4, 1490 + op);
+    rr_surf src  = canvas(r, 32, 16, 4, 1590 + op);
+    u32    *ref  = ref_of(&s, 1490 + op);
+    box     all  = whole(&s);
     u32     fill = gmc(GMC_DST_PO | GMC_PLAIN, BR_SOLID, 4, SRCDT_COLOR, ROP_P, SRC_BRUSH);
     u32     copy = gmc(GMC_SRC_PO | GMC_DST_PO | GMC_PLAIN, BR_NONE, 4, SRCDT_COLOR, ROP_S, SRC_MEM);
     u32     c    = 0x00100000 | op;
@@ -2367,7 +2385,10 @@ no_gmc(rr *r, u32 op)
             break;
         case 0x13:
             {
-                static const glyph g[2] = { { 2, 6, 5, 4, glyph_a }, { 7, 5, 9, 5, glyph_b } };
+                static const glyph g[2] = {
+                    { 2, 6, 5, 4, glyph_a },
+                    { 7, 5, 9, 5, glyph_b }
+                };
                 latch(r, gmc(GMC_DST_PO | GMC_DST_CLIP | GMC_PLAIN, BR_NONE, 4, SRCDT_LEAVE, ROP_S, SRC_HOST), &src,
                       &s, c);
                 rr_pkt0_one(r, SC_TOP_LEFT, 0);
@@ -2431,15 +2452,15 @@ pkt_no_gmc(rr *r)
         u32         op;
         const char *source;
     } forms[] = {
-        { "rreg-2d-pkt-11h", 0x11, "R128 headers; R5xx guide: 11h PAINT, no GMC, latched state" },
-        { "rreg-2d-pkt-12h", 0x12, "R128 headers; R5xx guide: 12h BITBLT, no GMC, latched state" },
-        { "rreg-2d-pkt-13h", 0x13, "R128 headers; R5xx guide: 13h SMALLTEXT, no GMC, latched state" },
-        { "rreg-2d-pkt-14h", 0x14, "R128 headers; R5xx guide: 14h HOSTDATA_BLT, no GMC, latched state" },
-        { "rreg-2d-pkt-15h", 0x15, "R128 headers; R5xx guide: 15h POLYLINE, no GMC, latched state" },
+        { "rreg-2d-pkt-11h", 0x11, "R128 headers; R5xx guide: 11h PAINT, no GMC, latched state"         },
+        { "rreg-2d-pkt-12h", 0x12, "R128 headers; R5xx guide: 12h BITBLT, no GMC, latched state"        },
+        { "rreg-2d-pkt-13h", 0x13, "R128 headers; R5xx guide: 13h SMALLTEXT, no GMC, latched state"     },
+        { "rreg-2d-pkt-14h", 0x14, "R128 headers; R5xx guide: 14h HOSTDATA_BLT, no GMC, latched state"  },
+        { "rreg-2d-pkt-15h", 0x15, "R128 headers; R5xx guide: 15h POLYLINE, no GMC, latched state"      },
         { "rreg-2d-pkt-18h", 0x18, "R128 headers; R5xx guide: 18h POLYSCANLINES, no GMC, latched state" },
-        { "rreg-2d-pkt-1ah", 0x1a, "R128 headers; R5xx guide: 1Ah PAINT_MULTI, no GMC, latched state" },
-        { "rreg-2d-pkt-1bh", 0x1b, "R128 headers; R5xx guide: 1Bh BITBLT_MULTI, no GMC, latched state" },
-        { "rreg-2d-pkt-1ch", 0x1c, "R128 headers; R5xx guide: 1Ch TRANS_BITBLT, no GMC, latched state" },
+        { "rreg-2d-pkt-1ah", 0x1a, "R128 headers; R5xx guide: 1Ah PAINT_MULTI, no GMC, latched state"   },
+        { "rreg-2d-pkt-1bh", 0x1b, "R128 headers; R5xx guide: 1Bh BITBLT_MULTI, no GMC, latched state"  },
+        { "rreg-2d-pkt-1ch", 0x1c, "R128 headers; R5xx guide: 1Ch TRANS_BITBLT, no GMC, latched state"  },
     };
     for (u32 i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
         if (!open_case(r, forms[i].id, forms[i].source) || !ring(r))
@@ -2478,8 +2499,8 @@ engine_time(rr *r)
                    "ati-radeon-cp.md Timing: 2D bytes = pixels x bytes x (1 + source read + destination read) at the MC rate")
         || !ring(r))
         return;
-    rr_surf a = rr_surface(r, 1024, 256, 4, 64), b = rr_surface(r, 1024, 256, 4, 64);
-    u32     n = 128, t[4];
+    rr_surf          a = rr_surface(r, 1024, 256, 4, 64), b = rr_surface(r, 1024, 256, 4, 64);
+    u32              n       = 128, t[4];
     static const u32 rops[4] = { ROP_P, ROP_DPX, ROP_S, ROP_DSX };
     for (u32 k = 0; k < 4; k++) {
         if (k < 2) {

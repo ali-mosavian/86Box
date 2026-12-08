@@ -16,11 +16,11 @@
 
 /* ---- registers only this block uses (M6 RRG; DDX and Linux radeon_reg.h) ---- */
 
-#define MC_STATUS   0x0150 /* [2] MC_IDLE (Linux r100_mc_wait_for_idle) */
-#define AIC_CNTL    0x01d0 /* [0] PCIGART_TRANSLATE_EN, [1] DIS_OUT_OF_PCI_GART_ACCESS */
-#define AIC_PT_BASE 0x01d8
-#define AIC_LO_ADDR 0x01dc
-#define AIC_HI_ADDR 0x01e0
+#define MC_STATUS                0x0150 /* [2] MC_IDLE (Linux r100_mc_wait_for_idle) */
+#define AIC_CNTL                 0x01d0 /* [0] PCIGART_TRANSLATE_EN, [1] DIS_OUT_OF_PCI_GART_ACCESS */
+#define AIC_PT_BASE              0x01d8
+#define AIC_LO_ADDR              0x01dc
+#define AIC_HI_ADDR              0x01e0
 
 #define DST_OFFSET               0x1404
 #define DST_PITCH                0x1408
@@ -38,10 +38,10 @@
 #define DST_TILE                 0x1700
 #define SRC_TILE                 0x1704
 
-#define HOST_BIG_ENDIAN_EN 0x20000000 /* DP_DATATYPE [29], DDX radeon_reg.h */
-#define BYTE_PIX_ORDER     0x40000000 /* DP_DATATYPE [30] */
+#define HOST_BIG_ENDIAN_EN       0x20000000 /* DP_DATATYPE [29], DDX radeon_reg.h */
+#define BYTE_PIX_ORDER           0x40000000 /* DP_DATATYPE [30] */
 
-#define GART_MC 0x10000000u /* where the cases put the PCI GART, above video memory */
+#define GART_MC                  0x10000000u /* where the cases put the PCI GART, above video memory */
 
 /* A solid fill and a copy as the DDX's EXA builds them (DDX radeon_exa_funcs.c; doc "Solid fill" and
    "Screen-to-screen copy"): the destination from its pitch-offset, colour source, clipping by the defaults. */
@@ -378,7 +378,9 @@ write_mask(rr *r)
         for (u32 y = 1; y < 5; y++)
             for (u32 x = 3; x < 23; x++)
                 ref[y * d.w + x] = (ref[y * d.w + x] & ~m) | (fg & m);
-        rr_compare(r, i == 0 ? "32 bpp" : i == 1 ? "16 bpp" : "8 bpp", &d, ref, 0);
+        rr_compare(r, i == 0 ? "32 bpp" : i == 1 ? "16 bpp"
+                                                 : "8 bpp",
+                   &d, ref, 0);
     }
 }
 
@@ -538,7 +540,7 @@ src_tile(rr *r)
     rr_flush_idle(r);
     for (u32 j = 0; j < 8; j++)
         for (u32 i = 0; i < 12; i++) {
-            u32 a                        = macro_at((58 + i) * 4, 4 + j, 512);
+            u32 a                      = macro_at((58 + i) * 4, 4 + j, 512);
             ref[(3 + j) * d.w + 2 + i] = seedv((a % 512) / 4, a / 512, 6);
         }
     rr_compare(r, "copy from a macro-tiled source", &d, ref, 0);
@@ -711,7 +713,7 @@ tile_macro(rr *r)
     rr_surf l = rr_surface(r, 128, 16, 4, 64), t = rr_surface(r, 128, 16, 4, 512);
     eng_init(r, po(r, &t, 0));
     code_surface(r, &l);
-    u32 *ref = seed(r, &t, 16);
+    u32 *ref   = seed(r, &t, 16);
     u32  set[] = { po(r, &l, 0), po(r, &t, 1) };
     blit(r, GMC_COPY(6, 0xcc), set, 2, 40, 3, 40, 3, 60, 11);
     settle(r);
@@ -873,8 +875,8 @@ gart_surface(rr *r)
         }
     rr_surf v = rr_surface(r, 64, 24, 4, 64), w = rr_surface(r, 64, 24, 4, 64);
     seed_only(r, &w, 22);
-    u32 *ref  = seed(r, &v, 23);
-    u32  spo  = (4u << 22) | (GART_MC >> 10), dpo = (4u << 22) | ((GART_MC + 8192) >> 10);
+    u32 *ref = seed(r, &v, 23);
+    u32  spo = (4u << 22) | (GART_MC >> 10), dpo = (4u << 22) | ((GART_MC + 8192) >> 10);
     u32  in[] = { spo, po(r, &v, 0) }, out[] = { po(r, &w, 0), dpo };
     eng_init(r, po(r, &v, 0));
     blit(r, GMC_COPY(6, 0xcc), in, 2, 5, 2, 3, 1, 40, 20);
@@ -1065,8 +1067,8 @@ scissor_src(rr *r)
     rr_surf s = rr_surface(r, 32, 16, 4, 64), d = rr_surface(r, 32, 16, 4, 64);
     eng_init(r, po(r, &d, 0));
     seed_only(r, &s, 29);
-    u32 *ref  = seed(r, &d, 30);
-    u8  *mask = rr_mask_buffer(d.w * d.h);
+    u32 *ref   = seed(r, &d, 30);
+    u8  *mask  = rr_mask_buffer(d.w * d.h);
     u32  set[] = { po(r, &s, 0), po(r, &d, 0), (6u << 16) | 10 };
     blit(r, GMC_COPY(6, 0xcc) | GMC_SRC_CLIP, set, 3, 4, 2, 1, 1, 12, 8);
     settle(r);
@@ -1074,7 +1076,7 @@ scissor_src(rr *r)
     u32 outside = 0, edge = 0;
     for (u32 y = 0; y < d.h; y++)
         for (u32 x = 0; x < d.w; x++) {
-            u32 i = y * d.w + x;
+            u32 i   = y * d.w + x;
             mask[i] = 1;
             if (x < 1 || x >= 13 || y < 1 || y >= 9)
                 continue;
@@ -1161,8 +1163,7 @@ gmc_mirror(rr *r)
     eng_init(r, po(r, &s, 0));
     mw(r, DP_DATATYPE, 0);
     mw(r, DP_MIX, 0);
-    mw(r, DP_GUI_MASTER_CNTL, GMC_BRUSH(5) | GMC_DST_DT(6) | GMC_SRC_DT(1) | GMC_BYTE_LSB | GMC_ROP(0x5a)
-                                  | GMC_SRC_MEM | GMC_SRC_DT2);
+    mw(r, DP_GUI_MASTER_CNTL, GMC_BRUSH(5) | GMC_DST_DT(6) | GMC_SRC_DT(1) | GMC_BYTE_LSB | GMC_ROP(0x5a) | GMC_SRC_MEM | GMC_SRC_DT2);
     rr_check_mask(r, "DP_DATATYPE dst 6, brush 5, src 5, BYTE_PIX_ORDER", 0x40070f0f, 0x40050506, rd(r, DP_DATATYPE));
     rr_check_mask(r, "DP_MIX ROP 5Ah, source 2", 0x00ff0700, 0x005a0200, rd(r, DP_MIX));
     mw(r, DP_GUI_MASTER_CNTL, GMC_BRUSH(10) | GMC_DST_DT(3) | GMC_SRC_DT(3) | GMC_ROP(0xc3) | (4u << 24));
@@ -1450,8 +1451,7 @@ host_big_endian(rr *r)
     /* colour host data, 4 x 2 pixels, under the big-endian enable */
     static const u32 data[8] = { 0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01,
                                  0x02132435, 0x46576879, 0x8a9bacbd, 0xcedfe0f1 };
-    mw(r, DP_GUI_MASTER_CNTL, GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(0xcc)
-                                  | GMC_SRC_HOST | GMC_CMP_DIS);
+    mw(r, DP_GUI_MASTER_CNTL, GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(0xcc) | GMC_SRC_HOST | GMC_CMP_DIS);
     mw(r, DP_DATATYPE, rd(r, DP_DATATYPE) | HOST_BIG_ENDIAN_EN);
     mw(r, DP_CNTL, 3);
     mw(r, DST_Y_X, yx(1, 1));
@@ -1497,8 +1497,7 @@ rop3_all(rr *r)
     const u32 p   = 0xf0f0f0f0u; /* the pattern: half its bits set, a solid brush */
     for (u32 op = 0; op < 256; op++) {
         u32 set[] = { po(r, &s, 0), po(r, &d, 0), p };
-        blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_SOLID) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(op)
-                    | GMC_SRC_MEM | GMC_CMP_DIS,
+        blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_SOLID) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(op) | GMC_SRC_MEM | GMC_CMP_DIS,
              set, 3, 0, op, 0, op, 16, 1);
     }
     settle(r);
@@ -1670,7 +1669,7 @@ dp_cntl_xdir(rr *r)
         return;
     rr_surf s = rr_surface(r, 16, 4, 4, 64);
     eng_init(r, po(r, &s, 0));
-    static const u32 in[5] = { 0x80008004, 0x80000000, 0x00008000, 0x00000004, 0 };
+    static const u32 in[5]  = { 0x80008004, 0x80000000, 0x00008000, 0x00000004, 0 };
     static const u32 out[5] = { 7, 1, 2, 4, 0 };
     for (u32 i = 0; i < 5; i++) {
         mw(r, DP_CNTL_XDIR_YDIR_YMAJOR, in[i]);
@@ -1760,7 +1759,7 @@ dt_reserved(rr *r)
     for (u32 n = 0; n < 5; n++) {
         rr_surf d = rr_surface(r, 160, 4, 1, 64);
         eng_init(r, po(r, &d, 0));
-        u32 *ref = seed(r, &d, 100 + n);
+        u32 *ref   = seed(r, &d, 100 + n);
         u32  set[] = { po(r, &d, 0), 0xa1b2c3d4u };
         paint(r, GMC_FILL(dts[n], 0xf0), set, 2, 2, 1, 9, 2);
         settle(r);
@@ -1771,7 +1770,10 @@ dt_reserved(rr *r)
             ref_rect(ref, &d, 2, 1, 9, 2, 0xd4);
             rr_compare(r, "datatype 9 as one byte a pixel", &d, ref, 0);
         } else
-            rr_info(r, n == 0 ? "datatype 0" : n == 1 ? "datatype 1" : n == 3 ? "datatype 10" : "datatype 13", changed);
+            rr_info(r, n == 0 ? "datatype 0" : n == 1 ? "datatype 1"
+                        : n == 3                      ? "datatype 10"
+                                                      : "datatype 13",
+                    changed);
     }
 }
 
@@ -1804,11 +1806,11 @@ mono_source(rr *r, const char *what, u32 srcdt, int lsb, u32 seedn)
 {
     static const u32 rows[6] = { 0x8040201f, 0x01020304, 0xf00fa55a, 0x00ff00ff, 0x80000001, 0x7e3c1800 };
     const u32        fg = 0x00e1e2e3, bg = 0x00141516, x0 = 3, y0 = 2;
-    rr_surf          s   = rr_surface(r, 40, 10, 4, 64);
+    rr_surf          s = rr_surface(r, 40, 10, 4, 64);
     eng_init(r, po(r, &s, 0));
     u32 *ref = seed(r, &s, seedn);
     u32  gmc = GMC_DST_PO | GMC_DST_CLIP | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(srcdt)
-            | (lsb ? GMC_BYTE_LSB : 0) | GMC_ROP(0xcc) | GMC_SRC_HOST | GMC_CMP_DIS;
+        | (lsb ? GMC_BYTE_LSB : 0) | GMC_ROP(0xcc) | GMC_SRC_HOST | GMC_CMP_DIS;
     hostdata(r, gmc, po(r, &s, 0), x0, y0, 32, 6, 27, fg, bg, rows, 6);
     settle(r);
     for (u32 j = 0; j < 6; j++)
@@ -1877,8 +1879,7 @@ src_color(rr *r)
     u32 data[15];
     for (u32 i = 0; i < 15; i++)
         data[i] = seedv(i, 0, 117);
-    hostdata(r, GMC_DST_PO | GMC_DST_CLIP | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(0xcc)
-                    | GMC_SRC_HOST | GMC_CMP_DIS,
+    hostdata(r, GMC_DST_PO | GMC_DST_CLIP | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(0xcc) | GMC_SRC_HOST | GMC_CMP_DIS,
              po(r, &h, 0), 2, 1, 5, 3, 5, 0, 0, data, 15);
     settle(r);
     for (u32 i = 0; i < 15; i++)
@@ -1913,8 +1914,7 @@ clut_copy(rr *r, const char *what, u32 b)
     u32 *ref = seed(r, &d, 124 + b);
     load_clut(r);
     u32 set[] = { po(r, &s, 0), po(r, &d, 0) };
-    blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(dt_of(b)) | GMC_SRC_DT(1) | GMC_SRC_DT2
-                | GMC_ROP(0xcc) | GMC_SRC_MEM | GMC_CMP_DIS | GMC_WRM_DIS,
+    blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(dt_of(b)) | GMC_SRC_DT(1) | GMC_SRC_DT2 | GMC_ROP(0xcc) | GMC_SRC_MEM | GMC_CMP_DIS | GMC_WRM_DIS,
          set, 2, 1, 1, 4, 2, 20, 5);
     settle(r);
     for (u32 j = 0; j < 5; j++)
@@ -1955,8 +1955,7 @@ odd_source(rr *r, u32 srcdt)
     if (srcdt == 6)
         load_clut(r);
     u32 set[] = { po(r, &s, 0), po(r, &d, 0) };
-    blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(srcdt & 3) | GMC_SRC_DT2
-                | GMC_ROP(0xcc) | GMC_SRC_MEM | GMC_CMP_DIS | GMC_WRM_DIS,
+    blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | GMC_SRC_DT(srcdt & 3) | GMC_SRC_DT2 | GMC_ROP(0xcc) | GMC_SRC_MEM | GMC_CMP_DIS | GMC_WRM_DIS,
          set, 2, 0, 0, 2, 2, w, h);
     settle(r);
     u32 drawn = 0, cand = 0;
@@ -1971,13 +1970,12 @@ odd_source(rr *r, u32 srcdt)
                     want |= clut_entry((v >> (8 * k)) & 0xff) & (0xffu << (8 * k));
             } else {
                 u32 lo = rr_px(r, &s, 2 * i, j), hi = rr_px(r, &s, 2 * i + 1, j);
-                want   = ((lo >> 8) & 0xff) | ((lo >> 16) & 0xff00) | ((hi << 8) & 0xff0000) | (hi & 0xff000000);
+                want = ((lo >> 8) & 0xff) | ((lo >> 16) & 0xff00) | ((hi << 8) & 0xff0000) | (hi & 0xff000000);
             }
             cand += got == want;
         }
     rr_check(r, "pixels of the copy drawn", w * h, drawn);
-    rr_note(r, srcdt == 6 ? "candidate: each byte through the CLUT entry's same byte (a gamma ramp)"
-                          : "candidate: the high byte of each 16-bit channel");
+    rr_note(r, srcdt == 6 ? "candidate: each byte through the CLUT entry's same byte (a gamma ramp)" : "candidate: the high byte of each 16-bit channel");
     rr_info(r, "pixels matching the candidate", cand);
 }
 
@@ -2014,8 +2012,7 @@ src_reserved(rr *r)
         seed_only(r, &d, 142 + n);
         u32 set[] = { po(r, &s, 0), po(r, &d, 0) };
         u32 sdt   = n == 0 ? GMC_SRC_DT(2) : GMC_SRC_DT2;
-        blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | sdt | GMC_ROP(0xcc) | GMC_SRC_MEM
-                    | GMC_CMP_DIS,
+        blit(r, GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_NONE) | GMC_DST_DT(6) | sdt | GMC_ROP(0xcc) | GMC_SRC_MEM | GMC_CMP_DIS,
              set, 2, 0, 0, 2, 2, 12, 4);
         settle(r);
         u32 changed = 0;
@@ -2036,7 +2033,7 @@ static void
 mono_brush(rr *r, const char *what, u32 type, const u32 *data, u32 n, pat_fn pat, int lsb, u32 seedn)
 {
     const u32 fg = 0x00e04a1f, bg = 0x003377cc, x0 = 3, y0 = 2, w = 45, h = 35;
-    rr_surf   s  = rr_surface(r, 64, 40, 4, 64);
+    rr_surf   s = rr_surface(r, 64, 40, 4, 64);
     eng_init(r, po(r, &s, 0));
     u32 *ref = seed(r, &s, seedn);
     u32  set[40], k = 0;
@@ -2094,7 +2091,7 @@ static void
 brush_1x8_run(rr *r, u32 type, u32 seedn)
 {
     const u32 fg = 0x00e04a1f, bg = 0x003377cc, byte = 0x2d, x0 = 3, y0 = 2, w = 20, h = 16;
-    rr_surf   s  = rr_surface(r, 32, 20, 4, 64);
+    rr_surf   s = rr_surface(r, 32, 20, 4, 64);
     eng_init(r, po(r, &s, 0));
     seed_only(r, &s, seedn);
     u32 set[4], k = 0, data = byte * 0x01010101u;
@@ -2109,7 +2106,8 @@ brush_1x8_run(rr *r, u32 type, u32 seedn)
     for (u32 j = 0; j < h; j++) {
         u32 y = y0 + j, first = rr_px(r, &s, x0, y), is_fg = first == fg;
         for (u32 i = 0; i < w; i++) {
-            u32 want = is_fg ? fg : (type & 1) ? seedv(x0 + i, y, seedn) : bg;
+            u32 want = is_fg ? fg : (type & 1) ? seedv(x0 + i, y, seedn)
+                                               : bg;
             uneven += rr_px(r, &s, x0 + i, y) != want;
         }
         if (j < 8)
@@ -2193,7 +2191,8 @@ color_brush(rr *r, const char *what, u32 type, u32 b, u32 seedn)
     settle(r);
     for (u32 y = y0; y < y0 + h; y++)
         for (u32 x = x0; x < x0 + w; x++) {
-            u32 i = type == BR_8X8_COLOR ? ((y & 7) << 3) | (x & 7) : type == BR_8X1_COLOR ? x & 7 : y & 7;
+            u32 i = type == BR_8X8_COLOR ? ((y & 7) << 3) | (x & 7) : type == BR_8X1_COLOR ? x & 7
+                                                                                           : y & 7;
             ref_bpx(ref, &s, b, x, y, pv[i]);
         }
     rr_compare(r, what, &s, ref, 0);
@@ -2341,7 +2340,7 @@ gmc_ld_brush_yx(rr *r)
     seed_only(r, &s, 174);
     u32 *ref = seed(r, &d, 175);
     u32  gmc = GMC_SRC_PO | GMC_DST_PO | GMC_BRUSH(BR_8X8) | GMC_DST_DT(6) | GMC_SRC_DT(3) | GMC_ROP(0x3c)
-            | GMC_SRC_MEM | GMC_CMP_DIS | GMC_LD_BRUSH_YX;
+        | GMC_SRC_MEM | GMC_CMP_DIS | GMC_LD_BRUSH_YX;
     /* P xor S: BRUSH_Y_X 0 from the packet, then 0305h */
     u32 set0[] = { po(r, &s, 0), po(r, &d, 0), bg, fg, pat8[0], pat8[1], 0 };
     blit(r, gmc, set0, 7, 1, 1, 2, 1, 20, 9);
@@ -2360,8 +2359,9 @@ gmc_ld_brush_yx(rr *r)
     u8 bits[180];
     for (u32 j = 0; j < 9; j++)
         for (u32 i = 0; i < 20; i++) {
-            u32 p     = rr_px(r, &d, 2 + i, 13 + j) ^ seedv(1 + i, 1 + j, 174);
-            bits[j * 20 + i] = p == fg ? 1 : p == bg ? 0 : 2;
+            u32 p            = rr_px(r, &d, 2 + i, 13 + j) ^ seedv(1 + i, 1 + j, 174);
+            bits[j * 20 + i] = p == fg ? 1 : p == bg ? 0
+                                                     : 2;
         }
     u32 shift = find_shift(bits, 2, 13, 20, 9);
     rr_check(r, "BRUSH_Y_X 0305h draws a shifted pattern (FFFFFFFFh: none)", 1, shift != 0xffffffffu);
@@ -2393,8 +2393,9 @@ brush_yx(rr *r)
     u8 bits[160];
     for (u32 j = 0; j < 10; j++)
         for (u32 i = 0; i < 16; i++) {
-            u32 p             = rr_px(r, &s, 4 + i, 3 + j);
-            bits[j * 16 + i] = p == fg ? 1 : p == bg ? 0 : 2;
+            u32 p            = rr_px(r, &s, 4 + i, 3 + j);
+            bits[j * 16 + i] = p == fg ? 1 : p == bg ? 0
+                                                     : 2;
         }
     u32 shift = find_shift(bits, 4, 3, 16, 10);
     rr_check(r, "BRUSH_Y_X 0305h draws a shifted pattern (FFFFFFFFh: none)", 1, shift != 0xffffffffu);
