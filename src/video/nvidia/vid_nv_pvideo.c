@@ -121,9 +121,10 @@ nv10_pvideo_describe(nv_t *d, const hwcursor_t *window, gfx3d_overlay_t *overlay
     const unsigned height = buffer[PVIDEO_SIZE_IN] >> 16;
     const unsigned pitch = buffer[PVIDEO_FORMAT] & 0xfffc;
     const uint32_t format = buffer[PVIDEO_FORMAT];
-    // The source point takes the increments' 20 fractional bits.
+    // The source point, X 15:0 and Y 31:16 in 12.4 with Y signed, takes the increments' 20 fractional bits; a Y
+    // before the first row (71.89 starts a 2x scale a quarter line up) holds it.
     const uint64_t start_x = (uint64_t) (buffer[PVIDEO_POINT_IN] & 0xffff) << 16;
-    const uint64_t start_y = (uint64_t) (buffer[PVIDEO_POINT_IN] >> 16) << 17;
+    const int32_t  start_y = (int32_t) (int16_t) (buffer[PVIDEO_POINT_IN] >> 16) * 65536;
     const int bt709 = (format & NV10_PVIDEO_FORMAT_BT709) != 0;
     // The window's rows end where scanout stops composing them.
     *overlay = (gfx3d_overlay_t) {
@@ -136,10 +137,10 @@ nv10_pvideo_describe(nv_t *d, const hwcursor_t *window, gfx3d_overlay_t *overlay
             .format = (format & NV10_PVIDEO_FORMAT_YUYV) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY,
         },
         .src_x    = (int) (start_x >> 20),
-        .src_y    = (int) (start_y >> 20),
+        .src_y    = 0,
         .step_x   = { (uint32_t) (start_x & 0xfffff), buffer[PVIDEO_DS_DX], 1u << 20,
                       (int32_t) MIN(width - 1, pitch / 2 - 1), 1 },
-        .step_y   = { (uint32_t) (start_y & 0xfffff), buffer[PVIDEO_DT_DY], 1u << 20, (int32_t) height - 1, 1 },
+        .step_y   = { (uint32_t) start_y, buffer[PVIDEO_DT_DY], 1u << 20, (int32_t) height - 1, 1 },
         .controls = {
             .enable     = 1,
             .contrast   = (int32_t) (buffer[PVIDEO_LUMINANCE] & 0xffff),

@@ -783,7 +783,7 @@ SIZE_OUT and FORMAT.
 | `008918h` | CHROMINANCE | RW | ? | 15:0: saturation × cos(hue). 31:16: saturation × sin(hue). Signed; saturation `1000h` = 1.0. |
 | `008920h` | OFFSET_BUFF | RW | ? | Offset of the image from BASE. The source starts at BASE + OFFSET_BUFF. |
 | `008928h` | SIZE_IN | RW | ? | 15:0 width, 31:16 height of the source in pixels. |
-| `008930h` | POINT_IN | RW | ? | 15:0 X, 31:16 Y of the first source pixel, each in 12.4 fixed point (xf86-video-nv and nouveau's X driver). |
+| `008930h` | POINT_IN | RW | ? | 15:0 X, 31:16 Y of the first source pixel, each in 12.4 fixed point, Y signed (xf86-video-nv and nouveau's X driver write `y << 4` in 31:16; 29.57 `class177aUpdatePointIn_NV10` a 12.3 Y at bit 17). XP 71.89 writes `FFFC0000h`, a quarter line up, for a 2× progressive scale and `00080000h` for an odd bob field (traced, gsys-ovl). |
 | `008938h` | DS_DX | RW | ? | Source pixels per screen pixel, 12.20 fixed point: `(src_w << 20) / dst_w`. |
 | `008940h` | DT_DY | RW | ? | Source lines per screen line: `(src_h << 20) / dst_h`. |
 | `008948h` | POINT_OUT | RW | ? | 15:0 X, 31:16 Y of the screen rectangle. |
@@ -830,11 +830,15 @@ The pitch field is the source pitch in bytes with bits 1:0 zero (mask
   height before computing POINT_OUT, SIZE_OUT and DT_DY.
 - Two-head chips route the overlay with PCRTC ENGINE_CTRL bit 12; NV15
   has one head.
-- NVIDIA's drivers only initialise PVIDEO in the traced runs: LUMINANCE
-  and CHROMINANCE `1000h`, SIZE_IN `FFFFFFFFh`, POINT_IN 0, DS_DX and
-  DT_DY `00100000h` (1.0), SIZE_OUT 0, and on restore LIMIT `01FFFFFFh`
-  and FORMAT, COLOR_KEY and INTR_EN 0. No trace shows an overlay, so
-  POINT_IN units and the key comparison are not exercised by them.
+- NVIDIA's drivers initialise PVIDEO with LUMINANCE and CHROMINANCE
+  `1000h`, SIZE_IN `FFFFFFFFh`, POINT_IN 0, DS_DX and DT_DY `00100000h`
+  (1.0), SIZE_OUT 0, and on restore LIMIT `01FFFFFFh` and FORMAT,
+  COLOR_KEY and INTR_EN 0. Under nvdisp's gsys-ovl, XP 71.89 programs a
+  buffer as COLOR_KEY, OFFSET_BUFF, SIZE_IN, POINT_IN, DS_DX, DT_DY,
+  POINT_OUT, SIZE_OUT, FORMAT (YUY2, key), INTR_EN, BASE, LIMIT, then
+  STOP 0 and BUFFER, alternating buffers 0 and 1; a 128×96 source at 2×
+  takes DS_DX `7F7F7h`, DT_DY `7F547h` and POINT_IN `FFFC0000h`
+  (traced).
 
 ## Scanout start, flips and vblank
 
@@ -1240,8 +1244,10 @@ The emulator makes these choices where no NV15 measurement exists:
   above. The position keeps `0FFF0FFFh` and each half is sign-extended from 12 bits.
 - PVIDEO draws packed YUV. Planar format bit 0 bypasses overlay drawing.
   A buffer's completion bit rises after it has been scanned, at the vblank
-  that ends its first frame. Sampling is nearest-neighbour. The POINT_IN Y
-  field is scaled by 2^17 (three fraction bits) while X uses four. The key
+  that ends its first frame. Sampling is nearest-neighbour. POINT_IN is
+  12.4 with Y signed, a row before the first held at it; three unsigned
+  fraction bits had put 71.89's `FFFC0000h` 8191 lines down, and XP's
+  progressive overlay was not drawn. The key
   is compared with the 24-bit RGB value of the rendered pixel. Colour
   conversion uses BT.601 or BT.709 integer coefficients after applying
   contrast and brightness to Y and the CHROMINANCE rotation to U and V.
@@ -1270,7 +1276,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4). |
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |
-| Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN Y units, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. |
+| Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN bit 16 (29.57 never sets it) and a Y before the first row, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. |
 | FIFO | `CR1B` and `CR20` field widths on NV15 and the effect of underflow; CFG1's reset value and meaning on NV15 (only the Linux calculations read it). |
 | Load detection | The INP0 bit 4 trigger level, which channels it compares and how termination moves it; whether TEST_CONTROL bit 28 and TESTPOINT_DATA work on NV15. |
 | Engine enable | What PMC_ENABLE bit 24 does to scanout besides the interrupt. |

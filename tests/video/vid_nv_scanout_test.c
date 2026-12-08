@@ -24,7 +24,9 @@
  *          recorded again when a pixel with A = 0 came to XOR its colour:
  *          the code before still gave every old digest, and each pixel
  *          that moved had been the line's and became it XOR a widened
- *          15-bit colour.
+ *          15-bit colour. The ten overlay lines that moved when POINT_IN
+ *          Y went from three unsigned fraction bits to signed 12.4 were
+ *          recorded again.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -292,6 +294,46 @@ overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled)
     nv.line_pixels = 0;
 }
 
+/* The first pixel of line `row` of that overlay at (0, 0). */
+static uint32_t
+overlay_row(uint32_t point_in, uint32_t dt_dy, int row)
+{
+    overlay_line(point_in, dt_dy, 0, row, 0);
+    return line[0] & 0xffffff;
+}
+
+/* POINT_IN Y is 12.4 fixed point, as X is, and signed: xf86-video-nv and nouveau's X driver write (y << 4) in 31:16,
+   29.57 class177aUpdatePointIn_NV10 a 12.3 Y at bit 17, and 71.89 starts an overlay scaled 2x a quarter line up
+   (FFFC0000h). The model took Y unsigned with three fraction bits: XP's overlay under 71.89 was not drawn. */
+static unsigned
+point_in_rows(void)
+{
+    static const struct {
+        uint32_t point_in, dt_dy;
+        int      rows[6]; /* the source row of lines 0-5 */
+    } cases[] = {
+        { 0xfffc0000, 1u << 19, { 0, 0, 0, 1, 1, 2 } }, /* -0.25 + 0.5 j, the rows before 0 held to it */
+        { 0x00080000, 1u << 20, { 0, 1, 2, 3, 4, 5 } }, /* 0.5 + j */
+        { 0x00200000, 1u << 20, { 2, 3, 4, 5, 6, 7 } }, /* 2 + j */
+    };
+    uint32_t grey[8];
+    unsigned failed = 0;
+
+    for (int r = 0; r < 8; r++)
+        grey[r] = overlay_row(0, 1u << 20, r);
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+        for (int j = 0; j < 6; j++) {
+            const uint32_t got = overlay_row(cases[c].point_in, cases[c].dt_dy, j);
+
+            if (got != grey[cases[c].rows[j]]) {
+                fprintf(stderr, "POINT_IN %08x DT_DY %08x line %d: %06x, row %d is %06x\n", cases[c].point_in,
+                        cases[c].dt_dy, j, got, cases[c].rows[j], grey[cases[c].rows[j]]);
+                failed++;
+            }
+        }
+    return failed;
+}
+
 /* Whether columns [from, to) of the line, of the first 96, hold the colour `inside` (the others still `outside`);
    counts the columns that do not. */
 static unsigned
@@ -391,6 +433,7 @@ main(void)
         fprintf(stderr, "a 16 bpp color key is %06x\n", nv.pvideo.composite.key.key);
         failed++;
     }
+    failed += point_in_rows();
     failed += doubled_line();
     for (unsigned kind = 0; kind < SCANOUTS; kind++)
         printf("%-8s %4u vectors, %u failed\n", scanout_names[kind], cases[kind], failures[kind]);
