@@ -65,18 +65,16 @@ nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value)
                 break;
             case NV10_PVIDEO_STOP:
                 video->stop = value & 0x11;
-                if (video->stop & 1) {
-                    // The buffers BUFFER shows, in use or queued, end at the next vblank with their interrupts, which
-                    // the RMs wait on before they give the overlay back (videoStopOverlay_NV10,
-                    // videoServiceEvent_NV10).
+                if (video->stop) {
+                    // Bit 0 or bit 4 (3.68 writes 10h where 29.57 writes 1, both 11h for the other kind of stop): the
+                    // buffers BUFFER shows, in use or queued, end at the next vblank with their interrupts, which the
+                    // RMs wait on before they give the overlay back (videoStopOverlay_NV10, videoServiceEvent_NV10).
                     video->stopping = video->scanning | nv10_pvideo_read(d, NV10_PVIDEO_BUFFER, 0);
                     video->pending = 0;
                     video->scanning = 0;
                     if (!video->stopping)
                         video->display = 0;
-                } else if (video->stop & 0x10)
-                    video->pending = 0;
-                else if (!video->pending && !video->scanning)
+                } else if (!video->pending && !video->scanning)
                     video->display = 0;
                 break;
             case NV10_PVIDEO_COLOR_KEY:
@@ -179,11 +177,7 @@ nv10_pvideo_latch(nv_t *d)
         video->scanning = 0;
         nv_pmc_update_irq(d);
     }
-    if ((video->stop & 0x10) && video->display) {
-        video->display = 0;
-        video->dirty = 1;
-    }
-    if (video->pending && nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) && !(video->stop & 1)) {
+    if (video->pending && nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) && !video->stop) {
         video->scanning = (video->pending & 1) ? 1 : 0x10;
         video->pending &= ~video->scanning;
         video->slot = video->scanning == 0x10;
