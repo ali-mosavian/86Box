@@ -259,7 +259,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
     the client never used. The client's next method switches back, PGRAPH
     resets its volatile state, and the colour is missing (`INTR` bit 16)
     until the client binds the object again (`mthdSetObject` records its
-    subchannel). The RM's own code: a board does the same.
+    subchannel). The RM's own code: a board does the same. A new object
+    that gets a freed object's instance inherits its subchannels: after
+    nvclass's `err` suite, 3.37 resent `1E-notify-trapped-300`'s colour on
+    subchannel 6 while the case used 1.
   - A rectangle never patched to a surface fails `grValidateRender` on its
     colour: the RM error-notifies `0C000117h`, and the notify asked for
     before the patch is never completed (`1E-notify-unwired`).

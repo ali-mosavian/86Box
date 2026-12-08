@@ -1563,7 +1563,10 @@ static void c_notify_event(nvc *n)
 /* R5. NOTIFY (104h) and then a method PGRAPH traps (300h, the colour format, a software method of 1Eh): grService
    sees NOTIFY bit 16 at the trap and marks the object; the software method's notifyMethodComplete writes the
    record for 300h. The RM never writes NOTIFY afterwards (grForceContext writes it only for an object still
-   marked), so that notify is spent: a later draw without 104h leaves the record alone. */
+   marked), so that notify is spent: a later draw without 104h leaves the record alone. The draw binds the object
+   again first, as the trap cases do: the RM resends the method that rebuilds the patch on the last subchannel its
+   table names for the object's instance, which after the err suite's freed objects is not this case's, and the
+   switch back drops the colour (see the trap cases). */
 static void c_notify_trapped(nvc *n)
 {
     static nvc_target t;
@@ -1591,6 +1594,7 @@ static void c_notify_trapped(nvc *n)
     nvc_check(n, record_written(own) && record_method(own) == 0x300 && record_status(own) == 0,
               "the RM notified the trapped 300h");
     record_clear(own);
+    rebind(n, o);
     m(n, o, 0x304, colors[2]);
     m(n, o, 0x400, xy16(20, 9));
     m(n, o, 0x404, xy16(15, 11));
