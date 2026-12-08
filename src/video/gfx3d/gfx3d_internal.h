@@ -196,6 +196,13 @@ gfx3d_bumps(const gfx3d_state_t *st)
         && (st->bump.coord < GFX3D_MAX_TEXTURES);
 }
 
+/* Whether a draw reads slot i's coordinates: a stage's that samples, or its bump map's. */
+static inline int
+gfx3d_reads_coords(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i < st->textures) || (gfx3d_bumps(st) && (st->bump.coord == i));
+}
+
 #define GFX3D_SAMPLED_TEXTURES (GFX3D_MAX_TEXTURES + 1)
 
 /* The textures a draw samples into out: its stages', then its bump map. Returns how many. */
@@ -555,17 +562,13 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
     return (st->depth_bits == 16) ? 2 : 4;
 }
 
-/* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
+/* Every interpolated attribute, and the colours among them, for operations that treat them alike: those but the
+   stages' coordinates, and a stage's coordinates. */
+#define GFX3D_SHARED_FIELDS(X)   X(z) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(w)
+#define GFX3D_COORD_FIELDS(X, i) X(tex[i].s) X(tex[i].t) X(tex[i].w)
 _Static_assert(GFX3D_MAX_TEXTURES == 3, "GFX3D_ATTR_FIELDS lists three stages' coordinates");
-#define GFX3D_ATTR_FIELDS(X)                                                       \
-    X(z)                                                                           \
-    X(r)                                                                           \
-    X(g)                                                                           \
-    X(b)                                                                           \
-    X(a)                                                                           \
-    X(sr)                                                                          \
-    X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
-        X(tex[1].w) X(tex[2].s) X(tex[2].t) X(tex[2].w) X(w)
+#define GFX3D_ATTR_FIELDS(X) \
+    GFX3D_SHARED_FIELDS(X) GFX3D_COORD_FIELDS(X, 0) GFX3D_COORD_FIELDS(X, 1) GFX3D_COORD_FIELDS(X, 2)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* Twice a triangle's signed area; one of 0, or not finite, draws nothing. */

@@ -56,6 +56,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -349,19 +350,33 @@ gfx3d_batch_sampled(const gfx3d_batch_t *b, gfx3d_extent_t *sampled)
     sampled->size   = some ? (uint32_t) (b->sampled.hi - b->sampled.lo) : 0;
 }
 
-/* The state as stored: st with its palettes in the stored copy's. Equal byte for byte means the same draw state. */
+/* The state as stored: st with its palettes in the stored copy's. Equal byte for byte means the same draw state. The
+   textures are compared one by one, and the bytes around them in place. */
 static int
 same_state(const stored_state_t *s, const gfx3d_state_t *st)
 {
-    gfx3d_state_t probe = *st;
+    const size_t   before = offsetof(gfx3d_state_t, texture);
+    const size_t   after  = before + sizeof(st->texture);
+    const uint8_t *a      = (const uint8_t *) &s->state;
+    const uint8_t *b      = (const uint8_t *) st;
 
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
-        if (st->texture[i].palette) {
-            if (memcmp(s->palette[i], st->texture[i].palette, sizeof(s->palette[i])))
+    if (memcmp(a, b, before) || memcmp(a + after, b + after, sizeof(*st) - after))
+        return 0;
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+        const gfx3d_texture_t *tex = &st->texture[i];
+        gfx3d_texture_t        probe;
+
+        if (tex->palette) {
+            if (memcmp(s->palette[i], tex->palette, sizeof(s->palette[i])))
                 return 0;
-            probe.texture[i].palette = s->palette[i];
+            probe         = *tex;
+            probe.palette = s->palette[i];
+            tex           = &probe;
         }
-    return !memcmp(&s->state, &probe, sizeof(probe));
+        if (memcmp(&s->state.texture[i], tex, sizeof(*tex)))
+            return 0;
+    }
+    return 1;
 }
 
 /* Points a stored state's paletted textures at its own copies of the palettes. */

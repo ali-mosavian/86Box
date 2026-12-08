@@ -5835,6 +5835,60 @@ test_three_textures(void)
 #endif
 }
 
+/* A batch keeps each draw's own state: four squares, two by two, through four threads, each state differing from the
+   one before in a texture (green, then red), past the textures (the diffuse colour for the texel: white) or before
+   them (a clip through the fourth square), each draw as its state says. */
+static void
+test_batch_keeps_each_state(void)
+{
+    const uint32_t    tex[2]   = { 2048, 2048 + 64 };
+    const uint16_t    want[4]  = { 0x07e0, 0xf800, 0xffff, 0xffff };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st[4];
+    int               wrong = 0;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_threads(renderer, 4);
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex[0] + i * 2]     = 0xe0; /* green, 07E0h */
+        vram[tex[0] + i * 2 + 1] = 0x07;
+        vram[tex[1] + i * 2]     = 0x00; /* red, F800h */
+        vram[tex[1] + i * 2 + 1] = 0xf8;
+    }
+    state_rgb565(&st[0]);
+    st[0].textures         = 1;
+    st[0].texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&st[0].texture[0], tex[0]);
+    st[1]                            = st[0];
+    st[1].texture[0].level_offset[0] = tex[1];
+    st[2]                            = st[1];
+    st[2].diffuse_texel              = 1;
+    st[3]                            = st[2];
+    st[3].clip_right                 = 24;
+    for (int k = 0; k < 4; k++) {
+        gfx3d_vertex_t v[4];
+
+        for (int i = 0; i < 4; i++) {
+            v[i] = vertex((float) ((k & 1) * 16 + (i & 1) * 16), (float) ((k >> 1) * 16 + (i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (float) (i & 1);
+            v[i].attr.tex[0].t = (float) (i >> 1);
+        }
+        gfx3d_draw(renderer, &st[k], &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw(renderer, &st[k], &v[1], &v[3], &v[2], 0.5f);
+    }
+    gfx3d_synchronize(renderer);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            const int k = (x >> 4) + 2 * (y >> 4);
+
+            wrong += pixel(x, y) != (((k == 3) && (x >= 24)) ? 0 : want[k]);
+        }
+    CHECK(!wrong);
+    gfx3d_renderer_close(renderer);
+}
+
 /* Voodoo-style units: the shifting product of a negative difference, an inverted output, a factor that flips at odd
    levels, and stage 1's output feeding stage 0. */
 static void
@@ -9971,6 +10025,7 @@ main(void)
     test_dudv88_texel();
     test_bump_moves_coordinates();
     test_three_textures();
+    test_batch_keeps_each_state();
     test_guard_drew_triangle();
     test_dither_full_range();
     test_dither_rage_pro();

@@ -1254,7 +1254,11 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     a2 = prepare(st, &v2->attr);
     DRAW_CLEAR(&d);
 #define PLANE(f) setup_plane(a0.f, a1.f, a2.f, v0->x, v0->y, ex1, ey1, ex2, ey2, inv_area, &d.planes.base.f, &d.planes.dx.f, &d.planes.dy.f);
-    GFX3D_ATTR_FIELDS(PLANE)
+    GFX3D_SHARED_FIELDS(PLANE)
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (gfx3d_reads_coords(st, i)) { /* the others stay 0 */
+            GFX3D_COORD_FIELDS(PLANE, i)
+        }
 #undef PLANE
 
     if (!st->gouraud) {
