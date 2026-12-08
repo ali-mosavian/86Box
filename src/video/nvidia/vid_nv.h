@@ -409,6 +409,7 @@ typedef struct nv_chip_t {
     uint32_t graph_surface_type_mask;     /* writable SURFACE_TYPE bits, with the flip state */
     uint16_t graph_surface_pitch_mask;    /* surface pitch bits */
     uint32_t graph_surface2d_bound;       /* object context bits, any of them: a 2D surface is bound */
+    uint8_t  graph_patch_check;           /* a 2D draw without PATCH_VALID raises PATCH_EXCEPTION (TNT family) */
     const nv_method_list_t *graph_methods; /* each class's methods by class ID (vid_nv_methods.c) */
     uint32_t graph_debug_mask[5];         /* writable DEBUG_0-DEBUG_4 bits (envytools' DEBUG_A-DEBUG_E) */
     uint8_t  graph_debug_0_resets;        /* DEBUG_0 bits 0, 1 and 4 reset the valid bits and the surfaces (NV4, NV5) */
@@ -1279,7 +1280,7 @@ void                    nv_ctx_clip_3d(const nv_t *d, int32_t clip[4]);
 void                    nv_ctx_set_clip_size(nv_t *d, uint32_t data);
 void                    nv_ctx_set_clip_axis(nv_t *d, unsigned axis, uint32_t data);
 void                    nv_ctx_combine(nv_t *d, uint32_t context_a, nv_2d_combine_t *combine);
-int                     nv_ctx_can_draw(const nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format);
+int                     nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format);
 void                    nv_ctx_color_key(const nv_t *d, uint32_t context_a, const nv_2d_surface_t *surface, nv_2d_key_t *key);
 uint32_t                nv_ctx_image(nv_t *d, uint32_t context_a, nv_2d_image_t *image);
 uint32_t                nv_ctx_register_read(nv_t *d, uint32_t addr, int completes);

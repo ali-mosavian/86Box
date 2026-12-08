@@ -128,6 +128,7 @@ const nv_chip_t nv5_chip = {
     .graph_surface_type_mask     = 3,
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x03000000,
+    .graph_patch_check           = 1,
     .graph_methods               = nv5_methods,
     .graph_debug_mask            = { 0x1337f000, 0xf2ffb701, 0x11d7fff1, 0xfbffff73, 0 },
     .graph_debug_0_resets        = 1,

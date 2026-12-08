@@ -398,6 +398,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch`; its data error
   for values above 1 under `DEBUG_3` bit 20 is not modelled). The TNT2
   raises MISSING_HW for PATCH whatever the data.
+- A 2D draw by an object without PATCH_VALID (word A bit 24) raises
+  PATCH_EXCEPTION (`INTR` bit 0, `NSOURCE` `400h`, `NSTATUS` `1000h`
+  INVALID_STATE), clears FIFO access and draws nothing (envytools rnndb
+  `nv4_pgraph.xml`; greg's `greg-pgraph-patch-nv4-*`). The TNT has no
+  IGNORE_PATCHVALID: `DEBUG_3` bit 31 does not store. Before, such a draw
+  was dropped with no interrupt.
 - Class 76h draws, with NV5's class 66h methods less colour conversion.
   Before, it took only its context binds: 29.57's SIZE_IN stayed in CACHE1,
   the pushbuffer stopped with 1.5 MB to go, and the resource manager spun

@@ -3134,8 +3134,9 @@ test_2d_format_methods(void)
 }
 
 /* A draw an object sends before it has a destination surface bound and set up, a format or a bitmap format is taken and
-   draws nothing: envytools leaves such draws untested ("XXX test me"), and NVIDIA's drivers set the state first.
-   Before, each stayed in CACHE1. */
+   draws nothing: envytools leaves such draws untested ("XXX test me"), and NVIDIA's drivers set the state first. On
+   the TNT and TNT2 an object without word A bit 24 ("no surface") lacks PATCH_VALID and raises PATCH_EXCEPTION as well
+   (test_2d_patch_exception). Before, each stayed in CACHE1. */
 static void
 test_2d_draws_without_state(void)
 {
@@ -3168,10 +3169,56 @@ test_2d_draws_without_state(void)
 
         for (unsigned m = 0; m < 4 && cases[c].methods[m][0]; m++)
             nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "%s: CACHE1 PUT %03x GET %03x, INTR %08x",
-              cases[c].what, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+        const int patch = !nv10 && !(cases[c].word0 & 0x01000000);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (patch ? 1u : 0u) &&
+                  rd(r, 0x400108) == (patch ? 0x400u : 0u),
+              "%s: CACHE1 PUT %03x GET %03x, INTR %08x NSOURCE %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
+              rd(r, 0x400100), rd(r, 0x400108));
         CHECK(!vram16_at(r, 0) && !vram16_at(r, SURFACE_PITCH + 2), "%s: pixels %04x %04x", cases[c].what,
               vram16_at(r, 0), vram16_at(r, SURFACE_PITCH + 2));
+        nv3_rig_destroy(r);
+    }
+}
+
+/* envytools rnndb nv4_pgraph.xml: on the TNT and TNT2, a 2D object that draws without PATCH_VALID (word A bit 24)
+   raises PATCH_EXCEPTION (NSOURCE bit 10, "Causes INVALID_STATE status") and draws nothing, unless the TNT2's DEBUG_3
+   bit 31 (IGNORE_PATCHVALID: "PATCH_EXCEPTION never happens") is set; the TNT cannot store that bit. A 5Eh rectangle
+   with bit 25 alone (SURFACE1, which NVIDIA's TNT2 drivers set under bit 31) raises it with bit 31 clear and draws with
+   it set; with bit 24 it draws either way. Before, a draw without bit 24 was dropped with no interrupt on the TNT and
+   drawn from bit 25 on the TNT2. */
+static void
+test_2d_patch_exception(void)
+{
+    const int tnt2 = tnt->board == NV3_RIG_TNT2;
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        skipped = 1; /* the NV10 family's PATCH_VALID is not measured, and its drivers set DEBUG_3 bit 31 */
+        return;
+    }
+    const struct {
+        uint32_t    word0, debug3_31;
+        int         exception;
+        const char *what;
+    } cases[] = {
+        { 0x0101805e, 0, 0, "bit 24" },
+        { 0x0201805e, 0, 1, "bit 25 alone" },
+        { 0x0001805e, 0, 1, "neither" },
+        { 0x0201805e, 1u << 31, !tnt2, "bit 25 alone, DEBUG_3 bit 31" },
+        { 0x0101805e, 1u << 31, 0, "bit 24, DEBUG_3 bit 31" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, cases[c].word0, 0x0c00);
+
+        wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].debug3_31);
+        nv4_method(r, 1, 0x304, 0xf800);
+        nv4_method(r, 1, 0x400, 0);
+        nv4_method(r, 1, 0x404, 0x00010001);
+        const uint32_t nsource = rd(r, 0x400108), nstatus = rd(r, 0x400104), intr = rd(r, 0x400100);
+        const int      drawn   = vram16_at(r, 0) == 0xf800;
+        CHECK(!!(nsource & 0x400) == cases[c].exception && !!(nstatus & 0x1000) == cases[c].exception &&
+                  !!(intr & 1) == cases[c].exception && drawn == !cases[c].exception,
+              "%s: NSOURCE %08x NSTATUS %08x INTR %08x, pixel %04x", cases[c].what, nsource, nstatus, intr,
+              vram16_at(r, 0));
         nv3_rig_destroy(r);
     }
 }
@@ -3674,7 +3721,7 @@ test_2d_gdi_fonts(void)
         { 0x1ffc, 0x0000abcd, 0, 0x40100c, 0xabcd, "G last character" },
     };
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
-        nv3_rig_t *r = nv4_2d_setup(4, 0x4a, 0);
+        nv3_rig_t *r = nv4_2d_setup(4, 0x0100004a, 0); /* patched: bit 24, as NVIDIA's drivers leave it */
 
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20));
         nv4_method(r, 1, cases[c].method, cases[c].data);
@@ -5581,6 +5628,7 @@ static const test_t twod_tests[] = {
     { "context object formats",  test_2d_context_object_formats },
     { "format methods",          test_2d_format_methods         },
     { "draws without state",     test_2d_draws_without_state    },
+    { "patch exception",         test_2d_patch_exception        },
     { "surface methods",         test_2d_surface_methods        },
     { "operation values",        test_2d_operation_values       },
     { "PATCH",                   test_2d_patch                  },

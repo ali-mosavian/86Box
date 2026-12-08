@@ -189,8 +189,17 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   ILLEGAL_MTHD. Trapped, Xv hung X under `nv`, and Debian 6's nouveau, which
   handles no bind of class `4Ah`, locked up at its first console text. Object
   word A keeps bits 20–22 and 24–30 (`graph_ctx_class_mask`), and a surface
-  counts as bound with bit 24 (`nv` patches it into its objects) or 25; that
-  `DEBUG_3` bit 31 chooses which one the chip checks is not modelled.
+  counts as bound with bit 24 (`nv` patches it into its objects) or 25.
+- With `DEBUG_3` bit 31 (IGNORE_PATCHVALID) clear, a 2D draw by an object
+  without PATCH_VALID (word A bit 24) raises PATCH_EXCEPTION (`INTR` bit 0,
+  `NSOURCE` `400h`, `NSTATUS` `1000h` INVALID_STATE), clears FIFO access
+  and draws nothing, whatever bit 25 says (envytools rnndb
+  `nv4_pgraph.xml`: "PATCH_EXCEPTION never happens" with bit 31 set).
+  xf86-video-nv runs with bit 31 clear and patches bit 24 into its
+  objects; NVIDIA's Windows drivers and 71.86 set bit 31 (`FAD4xx31h`), so
+  their objects draw from bit 24 or 25. Which bit the chip checks with bit
+  31 set is not stated anywhere; the model takes either. Before, a draw
+  from bit 25 alone went ahead with bit 31 clear.
 
 - Drawing takes no emulated time (`graph_busy` 0), an open question. The
   charge is there and tested (`NV4.3D` busy time, `NV.Bridge`): a fragment

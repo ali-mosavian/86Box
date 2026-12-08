@@ -176,6 +176,7 @@ const nv_chip_t nv15_chip = {
     .graph_surface_type_mask     = NV15_SURFACE_FLIP_MASK | 3,
     .graph_surface_pitch_mask    = 0xfff0,
     .graph_surface2d_bound       = 0x03000000,
+    .graph_patch_check           = 0,
     .graph_fifo_access_reset     = 1,
     .graph_m2mf_fault_notify     = 1,
     .graph_m2mf_format_reserved  = 0xfffff8f8,

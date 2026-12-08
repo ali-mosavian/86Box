@@ -72,7 +72,7 @@ nv_pgraph_data_error(nv_t *d)
 }
 
 int
-nv_ctx_can_draw(const nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format)
+nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format)
 {
     return (context_a & bound) && (nv_pgraph_valid(d) & valid) == valid && format;
 }

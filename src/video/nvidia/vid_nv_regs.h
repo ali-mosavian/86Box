@@ -36,6 +36,7 @@
 #define NV4_PGRAPH_DATA_ERROR 0x2u /* NSOURCE: a method's value, or the class of the object it binds, is wrong */
 #define NV4_PGRAPH_PROTECTION_ERROR 0x4u /* NSOURCE: a surface DMA object PGRAPH cannot use */
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
+#define NV4_PGRAPH_PATCH_EXCEPTION 0x400u /* NSOURCE: a 2D object drew without PATCH_VALID (TNT family) */
 #define NV4_PGRAPH_STATE_INVALID 0x800u /* NSOURCE: a method arrived without the state it needs */
 #define NV4_PGRAPH_DOUBLE_NOTIFY 0x1000u /* NSOURCE: a NOTIFY while one is armed */
 #define NV4_PGRAPH_STATE_IN_USE 0x0800u /* NSTATUS of a DOUBLE_NOTIFY */
@@ -52,6 +53,7 @@
 #define NV10_PGRAPH_BUSY 1u
 #define NV5_PGRAPH_DEBUG_3_CTX_METHODS (1u << 29)
 #define NV5_PGRAPH_DEBUG_3_OP_METHODS (1u << 30)
+#define NV5_PGRAPH_DEBUG_3_IGNORE_PATCHVALID (1u << 31) /* no PATCH_EXCEPTION; the TNT cannot store the bit */
 #define NV5_PGRAPH_DEBUG_3_SURF3D_CLIP_METHODS (1u << 25) /* 53h's 2F8h and 2FCh on NV5; the NV10 family always */
 #define NV10_PGRAPH_DEBUG_3_PM_TRIGGER (1u << 15)
 #define NV4_PGRAPH_DEBUG_1_PATCH_RESET (1u << 8) /* PATCH 0 clears the cached word A's PATCH_VALID */

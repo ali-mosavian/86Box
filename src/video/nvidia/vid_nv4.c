@@ -203,6 +203,7 @@ const nv_chip_t nv4_chip = {
     .graph_surface_type_mask     = 3,
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x01000000,
+    .graph_patch_check           = 1,
     .graph_methods               = nv4_methods,
     .graph_debug_mask            = { 0x1337f000, 0x72113101, 0x11d7fff1, 0x11ffff33, 0 },
     .graph_debug_0_resets        = 1,
