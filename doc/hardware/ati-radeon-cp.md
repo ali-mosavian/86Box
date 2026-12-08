@@ -182,7 +182,7 @@ CSQ_PRIMARY_BUSY at bit 10 and CSQ_INDIRECT_BUSY at bit 11. This chapter follows
 
 | MMIO | Register | Access | Reset | Bits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| 7D0h | CP_ME_CNTL | RW | 40000000h | [15:0] ME_STAT (R), [20:16] ME_STATMUX, 29 ME_BUSY (R), 30 ME_MODE, 31 ME_STEP (W) | ME_STATMUX picks what ME_STAT shows; ME_MODE 1 = free running, 0 = single step; writing ME_STEP 1 steps one instruction in single-step mode (M6 RRG p. 2-130) |
+| 7D0h | CP_ME_CNTL | RW | 40000000h | [15:0] ME_STAT (R), [20:16] ME_STATMUX, 29 ME_BUSY (R), 30 ME_MODE, 31 ME_STEP (W) | ME_STATMUX picks what ME_STAT shows; ME_MODE 1 = free running, 0 = single step; writing ME_STEP 1 steps one instruction in single-step mode; ME_BUSY 1 = the micro engine is active (M6 RRG p. 2-130) |
 | 7D4h | CP_ME_RAM_ADDR | RW | 0 | [7:0] | ME RAM write address; moves on after each DATAL write (p. 2-130) |
 | 7D8h | CP_ME_RAM_RADDR | W | 0 | [7:0] | ME RAM read address (p. 2-131) |
 | 7DCh | CP_ME_RAM_DATAH | RW | 0 | [5:0] | High part of an ME RAM word (p. 2-131) |
@@ -791,6 +791,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
+| `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80010140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
@@ -842,8 +843,8 @@ Environment switches:
 `vid_ati_radeon_irq.c`, `vid_ati_timeline.c`.
 
 - **Packets run as C code.** The ME RAM keeps what is written, 6-bit high parts and the address moving after each
-  DATAL access, but is never executed. ME_MODE 0 runs nothing. ME_STEP, ME_STAT and ME_BUSY do nothing, and the
-  read-only fields read 0.
+  DATAL access, but is never executed. ME_MODE 0 runs nothing. ME_STEP does nothing. ME_BUSY reads 1 while the
+  stream has packets left or is held. ME_STAT reads 0: the RRG gives no table of its values.
 - **Bus mastering only.** The ring runs in CSQ_MODE 2, 4, 6 and 8, and IBs in modes 3–8. The PIO apertures and the
   PIO streams are not run.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
@@ -860,8 +861,8 @@ Environment switches:
   each queue's free dwords.
 - **Status.** CP_CSQ_STAT reads 0. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1: the
   command FIFO takes each write at once.
-  - With packets left or a hold: RBBM_STATUS adds 80010000h and CP_STAT reads C0000000h, with CSQ_PRIMARY_BUSY and
-    CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
+  - With packets left or a hold: RBBM_STATUS adds 80010000h, CP_ME_CNTL ME_BUSY, and CP_STAT reads C0000000h, with
+    CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
 - **WAIT_UNTIL.**
   - From the stream, only a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).

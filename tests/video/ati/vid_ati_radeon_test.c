@@ -1720,6 +1720,23 @@ cp_stat_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CP_ME_CNTL's ME_BUSY while the micro engine has packets left or is held
+   (M6 RRG p. 2-130). */
+static void
+me_busy_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    CHECK(rd(RADEON_CP_ME_CNTL) == ME_MODE);
+    cp_hold(1);
+    CHECK(rd(RADEON_CP_ME_CNTL) == (ME_MODE | 0x20000000));
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 6 && rd(RADEON_CP_ME_CNTL) == ME_MODE);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* WAIT_UNTIL holds the stream until its conditions are met. Windows XP's
    Direct3D driver writes CRTC_OFFSET from the ring at the end of a frame
    and starts the next frame's indirect buffer with WAIT_CRTC_PFLIP, so
@@ -5527,6 +5544,7 @@ main(void)
     rbbm_cntl_tests();
     csq_count_tests();
     cp_stat_tests();
+    me_busy_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();

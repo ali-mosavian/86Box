@@ -43,13 +43,13 @@
  *          before its next packet until the engines' time line says the
  *          op is done (vid_ati_radeon_engine.c): the read pointer, its
  *          copy and the scratch writes after it move at the engines'
- *          pace. RBBM_STATUS and CP_STAT read the stream busy while it
- *          has packets left or is held, and the engines' blocks while
- *          their work lasts [1]. The command FIFO takes a CPU write at
- *          once: CMDFIFO_AVAIL reads its 64 entries free. HIRQ_ON_RBB,
- *          the host's request on the register backbone, reads 1: real
- *          boards read 140h when idle (hardware-evidence.md), the
- *          read itself being such a request.
+ *          pace. RBBM_STATUS, CP_STAT and CP_ME_CNTL read the stream
+ *          busy while it has packets left or is held, and the engines'
+ *          blocks while their work lasts [1]. The command FIFO takes a
+ *          CPU write at once: CMDFIFO_AVAIL reads its 64 entries free.
+ *          HIRQ_ON_RBB, the host's request on the register backbone,
+ *          reads 1: real boards read 140h when idle
+ *          (hardware-evidence.md), the read itself being such a request.
  *
  *          A WAIT_UNTIL the stream writes holds it, after that packet,
  *          until all its conditions are met [1]; the ring and an
@@ -122,6 +122,7 @@
 #define CSQ_ROOM           0x7f       /* the dwords a queue holds: CP_CSQ_CNTL's count when empty */
 #define ME_MODE            0x40000000 /* CP_ME_CNTL */
 #define ME_CNTL_RW         0x401f0000 /* ME_STATMUX, ME_MODE */
+#define ME_BUSY            0x20000000
 #define ME_RAM_HIGH        0x0000003f /* CP_ME_RAM_DATAH */
 #define SCRATCH_REGS       6
 #define SCRATCH_UMSK_RW    0x0003003f
@@ -478,6 +479,15 @@ cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
     return 1;
 }
 
+/* CP_ME_CNTL's ME_BUSY while the micro engine has packets left or is held
+   [1]. ME_STAT reads 0: the RRG gives no table of its values. */
+static int
+cp_me_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = ati_regs_stored(regs, off) | (stream_busy((radeon_t *) regs->priv) ? ME_BUSY : 0);
+    return 1;
+}
+
 static int
 cp_read_only(UNUSED(ati_regs_t *regs), UNUSED(uint32_t off), UNUSED(uint32_t val), UNUSED(uint32_t mask))
 {
@@ -562,7 +572,7 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_CP_RB_RPTR,         RADEON_CP_RB_WPTR,                            cp_ring_read,        cp_ring_write        },
     { RADEON_CP_IB_BUFSZ,        RADEON_CP_IB_BUFSZ,                           cp_stored_read,      cp_start_write       },
     { RADEON_CP_CSQ_CNTL,        RADEON_CP_CSQ_CNTL,                           cp_csq_cntl_read,    cp_start_write       },
-    { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_stored_read,      cp_start_write       },
+    { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_me_cntl_read,     cp_start_write       },
     { RADEON_CP_ME_RAM_ADDR,     RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
     { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
     { RADEON_RBBM_STATUS,        RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
