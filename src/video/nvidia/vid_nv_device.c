@@ -806,6 +806,7 @@ nv_device_reset(void *priv)
     memset(d->bar, 0, sizeof(d->bar));
     d->rma_address = d->rma_data = 0;
     memset(d->pbus_post, 0, sizeof(d->pbus_post));
+    memset(d->pfb, 0, sizeof(d->pfb));
     d->pbus_intr = d->pbus_intr_enable = d->pmc_soft_intr = 0;
     d->crtc_unlocked = 0;
     d->ar13 = 0;

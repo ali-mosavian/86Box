@@ -1,5 +1,8 @@
 /*
- * 86Box NVIDIA NV4 to NV15 framebuffer (PFB): VRAM access and tile maps.
+ * 86Box NVIDIA NV3 to NV15 framebuffer (PFB): VRAM access, tile maps and the
+ * memory controller's registers. Those without behaviour of their own (debug,
+ * timings, DRAM mode registers and commands) keep what is written, as NVIDIA's
+ * resource managers save and restore them.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -254,11 +257,24 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
         case NV3_PFB_BOOT_0: return d->fb_boot;
         case NV3_PFB_CONFIG_0: return d->fb_config[0];
         case NV3_PFB_CONFIG_1: return d->fb_config[1];
-        case NV10_PFB_CSTATUS: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
-        case NV10_PFB_REFCTRL: return d->fb_refctrl;
-        case NV10_PFB_PRAMIN_WR_PROT: return d->fb_wr_prot;
-        default: return 0;
+        case NV10_PFB_CSTATUS:
+            if (d->chip->pfb_cstatus)
+                return d->chip->vram_size;
+            break;
+        case NV10_PFB_REFCTRL:
+            if (d->chip->pfb_refctrl)
+                return d->fb_refctrl;
+            break;
+        case NV10_PFB_PRAMIN_WR_PROT:
+            if (d->chip->pfb_wr_prot)
+                return d->fb_wr_prot;
+            break;
+        default: break;
     }
+    // envytools nv3_pfb.xml: NV4's and NV5's scramble table is write-only.
+    if (d->chip->pfb_scramble && addr - NV4_PFB_SCRAMBLE < 0x20)
+        return 0;
+    return d->pfb[(addr & 0xfff) >> 2];
 }
 
 void
@@ -285,15 +301,23 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
             }
             break;
         case NV3_PFB_CONFIG_1: d->fb_config[1] = value; break;
+        case NV10_PFB_CSTATUS:
+            if (!d->chip->pfb_cstatus)
+                d->pfb[(addr & 0xfff) >> 2] = value;
+            break;
         case NV10_PFB_REFCTRL:
             if (d->chip->pfb_refctrl)
                 d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
+            else
+                d->pfb[(addr & 0xfff) >> 2] = value;
             break;
         case NV10_PFB_PRAMIN_WR_PROT:
             if (d->chip->pfb_wr_prot)
                 d->fb_wr_prot = value & (NV10_PFB_WR_PROT_MASK | NV10_PFB_WR_PROT_ENABLE);
+            else
+                d->pfb[(addr & 0xfff) >> 2] = value;
             break;
-        default: break;
+        default: d->pfb[(addr & 0xfff) >> 2] = value; break;
     }
 }
 

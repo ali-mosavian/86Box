@@ -281,6 +281,40 @@ test_card_pbus_pmedia_interrupts(void)
     nv3_rig_destroy(r);
 }
 
+/* The PFB registers without behaviour of their own keep what is written, as NVIDIA's resource managers expect when
+   they save and restore them around a power change: 6.50's nvHalMcPower_NV04 reads DEBUG_0 (100080h) and writes it
+   back, nvHalMcPower_NV10 the timings at 100228h (ORed with FFE0h on the way down) and 1002C0h, 1002C4h and 1002D0h;
+   nvHalFbControl_NV04 writes RTL (100300h). The values are the board ROM's POST writes. NV4's and NV5's SCRAMBLE
+   table (100400h-10041Ch) is write-only (envytools nv3_pfb.xml). Before, all of them read 0. */
+static void
+test_card_pfb_registers(void)
+{
+    static const uint32_t tnt_regs[][2]     = { { 0x100080, 0x00020002 }, { 0x100300, 0x00000000 } };
+    static const uint32_t celsius_regs[][2] = { { 0x100080, 0x00020002 }, { 0x100220, 0x33070a0a },
+                                                { 0x100224, 0x02211150 }, { 0x100228, 0x000009ff },
+                                                { 0x1002c0, 0x00000131 }, { 0x1002c4, 0x00000002 },
+                                                { 0x1002d0, 0x00000001 } };
+    nv3_rig_t     *r       = tnt_rig();
+    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const unsigned count   = celsius ? 7 : 2;
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    for (unsigned i = 0; i < count; i++) {
+        const uint32_t *reg = celsius ? celsius_regs[i] : tnt_regs[i];
+        wr(r, reg[0], reg[1] ^ 0x10000000);
+        CHECK(rd(r, reg[0]) == (reg[1] ^ 0x10000000), "%06x reads %08x after %08x", reg[0], rd(r, reg[0]),
+              reg[1] ^ 0x10000000);
+    }
+    if (celsius) {
+        wr(r, 0x100228, rd(r, 0x100228) | 0xffe0);
+        CHECK(rd(r, 0x100228) == 0x1000ffff, "100228h ORed with FFE0h: %08x", rd(r, 0x100228));
+    } else {
+        wr(r, 0x100400, 0x1f1f1f1f);
+        CHECK(!rd(r, 0x100400), "SCRAMBLE reads %08x", rd(r, 0x100400));
+    }
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_pramin_write_protect(void)
 {
@@ -6723,6 +6757,7 @@ static const test_t card_tests[] = {
     { "interrupt line",        test_card_interrupt_line       },
     { "PRAMIN write protect",  test_card_pramin_write_protect },
     { "PBUS and PMEDIA interrupts", test_card_pbus_pmedia_interrupts },
+    { "PFB registers",         test_card_pfb_registers        },
     { "VGA window onto RAMIN", test_card_vga_window_ramin     },
     { "PGRAPH DEBUG",          test_card_pgraph_debug         },
     { "vertex state reset",    test_card_vertex_state_reset   },

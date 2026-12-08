@@ -151,6 +151,22 @@ test_card_bios_memory_config(void)
     nv3_rig_destroy(r);
 }
 
+/* envytools nv3_pfb.xml lists DEBUG_0 (100080h) and the unknown 044h, 0C0h and 100h as NV3 registers; they keep what
+   is written, as the PFB registers of later chips do. */
+static void
+test_card_pfb_registers(void)
+{
+    nv3_rig_t     *r       = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+    const uint32_t regs[]  = { 0x100044, 0x100080, 0x1000c0, 0x100100 };
+    const uint32_t value[] = { 0x00000101, 0x00020002, 0x12345678, 0x0000a5a5 };
+
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        wr(r, regs[i], value[i]);
+        CHECK(rd(r, regs[i]) == value[i], "PFB %06x %08x", regs[i], rd(r, regs[i]));
+    }
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_driver_init_idle(void)
 {
@@ -2560,6 +2576,7 @@ static const test_t card_tests[] = {
     { "bus wait",                     test_card_bus_wait                          },
     { "CT6730 AGP",                   test_card_ct6730_agp                        },
     { "BIOS memory config",           test_card_bios_memory_config                },
+    { "PFB registers",                test_card_pfb_registers                     },
     { "driver init idle",             test_card_driver_init_idle                  },
     { "timer counts",                 test_card_timer_counts                      },
     { "timer alarm",                  test_card_timer_alarm                       },

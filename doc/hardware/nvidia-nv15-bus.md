@@ -580,11 +580,11 @@ normally only reads the size and programs tile regions.
 | `100214h` | PRAMIN_WR_PROT | RW | `0` | Bit 0 ENABLE. Bits 7:4 MASK. When enabled, VRAM writes that do not come through PRAMIN (BAR1, RMA, PGRAPH) are ignored from `VRAM size − (MASK + 1) × 64 KiB` to the end. XP 29.57 (`nvHalFbControl_NV10`), Win9x 5.32 and Linux 71.86 set MASK `2` for 192 KiB of instance memory and `1` otherwise, then ENABLE, each by read-modify-write; they clear ENABLE before a power change (`mcPowerChipTarget_NV10`). |
 | `100218h` | ? | RW | ? | POST writes `1` before the DRAM commands. |
 | `10021Ch` | PAD | W | ? | Bit 0 CKE_NORMAL: drive the DRAM clock enable. POST writes `1`. |
-| `100220h–100228h` | Timings | RW | ? | DRAM timing words; fields unknown. Entry 0 of the ROM table writes `33070A0Ah`, `02211150h`, `000009FFh`. NVIDIA's 45.23 XP driver reads bits 15:5 of `100228h` as one field and can rewrite it, keeping bits 4:0. |
+| `100220h–100228h` | Timings | RW | ? | DRAM timing words; fields unknown. Entry 0 of the ROM table writes `33070A0Ah`, `02211150h`, `000009FFh`. NVIDIA's 45.23 XP driver reads bits 15:5 of `100228h` as one field and can rewrite it, keeping bits 4:0. NVIDIA's 6.50 driver (`nvHalMcPower_NV10`) saves `100228h`, sets bits 15:5 before a power change and writes the saved value back after. |
 | `100240h–1002BCh` | Tile regions | RW, R | ? | Eight descriptors at stride `10h`; [Tile regions](#tile-regions). |
-| `1002C0h` | Mode register | W | ? | Value for the DRAM mode register: `30h` in SDR entries, `31h` and `131h` in DDR entries. Name inferred from later chips. |
-| `1002C4h` | Extended mode register | W | ? | DDR only: `0`, `1` or `2` in the ROM table; skipped for SDR. Name inferred from later chips. |
-| `1002D0h` | REF | W | ? | Bit 0 CMD_REFRESH: issue one refresh command. |
+| `1002C0h` | Mode register | RW | ? | Value for the DRAM mode register: `30h` in SDR entries, `31h` and `131h` in DDR entries. Name inferred from later chips. NVIDIA's 6.50 driver saves it before a power change and writes it back after. |
+| `1002C4h` | Extended mode register | RW | ? | DDR only: `0`, `1` or `2` in the ROM table; skipped for SDR. Name inferred from later chips. NVIDIA's 6.50 driver saves it before a power change. |
+| `1002D0h` | REF | W | ? | Bit 0 CMD_REFRESH: issue one refresh command. NVIDIA's 6.50 driver saves it and writes it back after a power change; the model keeps the last write. |
 | `1002D4h` | PRE | W | ? | Bit 0 CMD_PRECHARGE: issue a precharge-all command. |
 | `10033Ch` | CLOSE_PAGE2 | RW | ? | nouveau name; fields unknown. |
 
@@ -1447,8 +1447,14 @@ these choices where no NV15 measurement exists:
 - PFB: BOOT_0 reads `1Ch`. CFG0 and CFG1 are stored; `10020Ch` returns the
   configured size whatever CFG0 says. REFCTRL keeps only bit 31.
   PRAMIN_WR_PROT keeps bits 7:4 and 0 and drops protected BAR1, RMA and
-  PGRAPH notifier writes; gfx3d's own draws are not checked. Other PFB
-  registers and the DRAM commands are ignored.
+  PGRAPH notifier writes; gfx3d's own draws are not checked. The other PFB
+  registers, the DRAM commands among them, keep what is written and have no
+  effect: NVIDIA's 6.50 driver saves DEBUG_0, CFG0, CFG1, the timings and the
+  DRAM mode registers before a power change and writes them back after
+  (`nvHalMcPower_NV04`, `nvHalMcPower_NV10`), and its NV4 FB code writes
+  `100300h` (`nvHalFbControl_NV04`). NV4's and NV5's SCRAMBLE table
+  (`100400h–10041Ch`) is write-only (envytools) and reads 0; its remap is
+  not modelled.
 - The tile bank formula follows envytools and driver behaviour; it is not
   a measured layout. The NV15 128-bit DDR swizzle is not modelled. Lower-
   numbered descriptors win where regions overlap: no source gives the
@@ -1488,7 +1494,7 @@ these choices where no NV15 measurement exists:
 | BAR1, PRAMIN | BAR1 above the installed VRAM size; the PRAMIN block size (16 or 64 bytes; NVIDIA's drivers cannot tell); whether PRAMIN, cursor and overlay accesses use tile regions; `CR1C` bit 7 mapping the VGA window onto RAMIN; PROM reads with the shadow on. |
 | PMC, PBUS | Whether disabled blocks vanish from MMIO, PTIMER counting with bit 16 clear, INTR_LN, the software interrupt, PBUS bus errors, GPIO interrupts at `1104h`/`1144h` (nouveau uses them on NV10; envytools lists them from NV31), and what raises each PMEDIA INTR bit. |
 | PTIMER | Writes to TIME_LOW and TIME_HIGH, and alarm timing. |
-| PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
+| PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; whether `1002C0h`, `1002C4h` and `1002D0h` read back; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
 | Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. |
 | 440BX GART | Which entry flag bits make an entry valid (Linux writes `17h`, Windows XP `1`), and where an access through an invalid entry goes. Whether AGPCTRL bit 9 is writable (no Windows or NVIDIA code sets it). |
 | PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10D4h`, `10E0h` and `ROM_TIMINGS`. |
@@ -1501,7 +1507,7 @@ these choices where no NV15 measurement exists:
 - [envytools rnndb bus/pbus.xml](https://github.com/envytools/envytools/blob/master/rnndb/bus/pbus.xml): PBUS INTR bits, ROM_TIMINGS, PCI mirror position.
 - [envytools rnndb bus/ptimer.xml](https://github.com/envytools/envytools/blob/master/rnndb/bus/ptimer.xml): PTIMER register list.
 - [envytools rnndb memory/nv10_pfb.xml](https://github.com/envytools/envytools/blob/master/rnndb/memory/nv10_pfb.xml): CFG0, MEM_AMOUNT, REFCTRL, PRAMIN_WR_PROT, tile regions.
-- [envytools rnndb memory/nv3_pfb.xml](https://github.com/envytools/envytools/blob/master/rnndb/memory/nv3_pfb.xml): PFB BOOT_0 and DEBUG_0 fields of earlier chips.
+- [envytools rnndb memory/nv3_pfb.xml](https://github.com/envytools/envytools/blob/master/rnndb/memory/nv3_pfb.xml): PFB BOOT_0 and DEBUG_0 fields of earlier chips, NV4's RTL (`100300h`) and write-only SCRAMBLE table.
 - [envytools rnndb io/pstraps.xml](https://github.com/envytools/envytools/blob/master/rnndb/io/pstraps.xml): strap fields and override bit.
 - [NVIDIA nv4ref.h (Linux 2.6.15)](https://github.com/torvalds/linux/blob/v2.6.15/drivers/video/riva/nv4ref.h): NV4 strap RAM_WIDTH at bit 4.
 - [nouveau dispnv04/arb.c](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/arb.c): CFG1 and strap bit 4 as FIFO arbitration inputs.
@@ -1536,4 +1542,5 @@ these choices where no NV15 measurement exists:
 - [Captured NV10 SDR PCI configuration](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/0312.1/1256.html): measured NV10 header, PM and AGP values.
 - [ASUS board manual](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v7700/v7700-103.pdf) and [board ROM dump](https://vccollection.ru/?page_id=7965): board and ROM image; ROM layout, scripts, tables and POST were read from the image by static disassembly.
 - NVIDIA's Detonator 45.23 (Windows 98 `nvcore`) and ForceWare 71.86 (Linux kernel module), by static analysis: the media port's use of PMEDIA INTR and INTR_EN, and the PBUS interrupt code.
+- NVIDIA's Detonator 6.50 (Windows 2000 `nv4_mini`), by static analysis: the PFB registers saved and restored across power changes (`nvHalMcPower_NV04`, `nvHalMcPower_NV10`) and NV4's `100300h` write (`nvHalFbControl_NV04`).
 - [`vid_nv_pci.c`](../../src/video/nvidia/vid_nv_pci.c), [`vid_nv_pmc.c`](../../src/video/nvidia/vid_nv_pmc.c), [`vid_nv_pmedia.c`](../../src/video/nvidia/vid_nv_pmedia.c), [`vid_nv_pfb.c`](../../src/video/nvidia/vid_nv_pfb.c), [`vid_nv_mmio.c`](../../src/video/nvidia/vid_nv_mmio.c), [`src/chipset/intel_4x0.c`](../../src/chipset/intel_4x0.c), [`src/video/agpgart.c`](../../src/video/agpgart.c): emulator behaviour.

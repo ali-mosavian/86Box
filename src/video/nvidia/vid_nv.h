@@ -357,6 +357,7 @@ typedef struct nv_chip_t {
     uint8_t  pfb_boot_writable;           /* the BIOS writes PFB_BOOT_0 once it has sized the memory */
     uint8_t  pfb_refctrl;                 /* PFB_REFCTRL keeps its auto-refresh bit */
     uint8_t  pfb_wr_prot;                 /* PFB_PRAMIN_WR_PROT guards the top of VRAM */
+    uint8_t  pfb_scramble;                /* PFB_SCRAMBLE (100400h-10041Ch) is write-only */
 
     /* Display */
     uint8_t  crtc_lock;               /* SR06 locks CR19 and up and the RMA ports: 57h unlocks them; locked, the CRs
@@ -851,6 +852,7 @@ typedef struct nv_t {
     uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl, fb_wr_prot;
     uint32_t pbus_intr, pbus_intr_enable;
     uint32_t pmedia[0x400];       /* PMEDIA, 200000h-200FFFh */
+    uint32_t pfb[0x400];          /* PFB, 100000h-100FFFh: the registers without behaviour of their own */
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
     int      crtc_unlocked;       /* SR06 */
     uint8_t  ar13;                /* AR13 as written: VGA scanout pans by it, extended scanout does not */

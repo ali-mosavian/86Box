@@ -76,6 +76,7 @@
 #define NV10_PFB_WR_PROT_ENABLE 0x1u
 #define NV10_PFB_WR_PROT_MASK 0xf0u /* the protected 64 KiB blocks at the top of VRAM, less one */
 #define NV10_PFB_TILE_BASE 0x100240u
+#define NV4_PFB_SCRAMBLE 0x100400u /* eight write-only words, NV4 and NV5 */
 #define NV10_PGRAPH_TILE_BASE 0xb00u
 #define NV4_PGRAPH_SAVED_BASE 0x400u
 #define NV4_GRAPH_SAVED_WORDS ((0x780u - NV4_PGRAPH_SAVED_BASE) / 4)

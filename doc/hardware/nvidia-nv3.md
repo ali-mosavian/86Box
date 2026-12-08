@@ -469,14 +469,15 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - `PFB_BOOT_0` keeps what is written to it, every bit; its reset value is
   the ELSA BIOS's for the RIVA 128 and `04h` for the 128ZX boards. Read-only,
   it kept the CT6730 at `04h`, which the drivers read as 8 MB SGRAM.
-- Unknown PFB, PEXTDEV and PRAMDAC registers do not read back, and the PLL
-  registers take every bit. Among them are `PFB 1000C0h` GREEN_0 (memory
-  power saving: the NT4 miniport's `stateFb` writes 1 on load and unload)
-  and `100300h` RTL (arbitration: the miniport writes the registry's
-  RTLOverride, else `0` or `00101100h`, and `UpdateArbitrationSettings` sets
-  bits 24 and 28 from its calculation). The XP and Windows 98 drivers write
-  `0` and `1`, and `0`, to them (traced, nvdisp gsys); neither would change
-  what the model draws.
+- PFB registers without behaviour of their own keep what is written:
+  DEBUG_0 and the unknown `100044h` and `100100h` of envytools' nv3_pfb.xml,
+  `1000C0h` GREEN_0 (memory power saving: the NT4 miniport's `stateFb`
+  writes 1 on load and unload) and `100300h` RTL (arbitration: the miniport
+  writes the registry's RTLOverride, else `0` or `00101100h`, and
+  `UpdateArbitrationSettings` sets bits 24 and 28 from its calculation). The
+  XP and Windows 98 drivers write `0` and `1`, and `0`, to them (traced,
+  nvdisp gsys); neither changes what the model draws. Unknown PEXTDEV and
+  PRAMDAC registers do not read back, and the PLL registers take every bit.
 - Cases left undefined, where the model's output is not checked: pattern
   shape 3; beta blends into 8- or 16-bit index surfaces; one draw into
   surfaces of different sizes; blits between surface sizes; Z points on

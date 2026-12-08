@@ -154,6 +154,7 @@ const nv_chip_t nv4_chip = {
     .pfb_boot_writable     = 1,
     .pfb_refctrl           = 0,
     .pfb_wr_prot           = 0,
+    .pfb_scramble          = 1,
 
     /* Display */
     .crtc_lock              = 0,
