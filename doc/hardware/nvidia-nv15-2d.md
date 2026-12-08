@@ -828,7 +828,7 @@ y + height)`.
 | `07FCh` | POINT_C | X `[15:0]`, Y `[31:16]` | Top-left. |
 | `0800h + 4*i`, i < 128 | MONOCHROME_COLOR1_C | 32 bits | 1 bits draw COLOR1_C; 0 bits leave the destination. |
 | `0BE4h`, `0BE8h` | CLIP_POINT0_E, CLIP_POINT1_E | As group B | Group E: opaque bitmap. |
-| `0BECh` | COLOR0_E | Color | Color of 0 bits. |
+| `0BECh` | COLOR0_E | Color | Color of 0 bits, into `MMIO 400600h`; sets VALID1 bit 17 and writes the object's format into `400830h` bits 7:0, but on NV5, where COLOR_FORMAT writes it. `4Bh`'s (`13ECh`) is widened by the format as the NV1 classes' colours: X24Y8 repeats Y and X17R5G5B5 moves each component to the top of 8, both with alpha 1, and X8R8G8B8 keeps 23:0 with alpha 1 (envytools' `MthdBitmapColor0`, `nv04_pgraph_set_bitmap_color_0_nv01`). |
 | `0BF0h` | COLOR1_E | Color | Color of 1 bits. |
 | `0BF4h` | SIZE_IN_E | W `[15:0]`, H `[31:16]` | Size of the bitmap in the data stream. |
 | `0BF8h` | SIZE_OUT_E | W `[15:0]`, H `[31:16]` | Size drawn. |

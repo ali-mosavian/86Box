@@ -532,7 +532,7 @@ bit 0 records it.
 
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| `400600h` | MONO_COLOR0 / BITMAP_COLOR[0] | RW | ? | Monochrome color 0 of GDI bitmaps. Write sets `VALID1` bit 17. |
+| `400600h` | MONO_COLOR0 / BITMAP_COLOR[0] | RW | ? | Monochrome color 0 of GDI bitmaps. Write sets `VALID1` bit 17. `4Bh`'s COLOR0 stores the colour widened by its format (see the 2D doc's GDI table). |
 | `400604h` | ROP3 | RW | ? | Mask `000000FFh`. Raster operation from `43h:0300h`; truth-table index `P*4 + S*2 + D` for pattern, source and destination bits. |
 | `400608h` | BETA_AND / BETA1 | RW | ? | Mask `7F800000h`. Beta factor in bits 30:23, from class `12h`. A write with bit 31 set stores 0. |
 | `40060Ch` | BETA_PREMULT / BETA4 | RW | ? | Mask `FFFFFFFFh`. Per-component factor from `72h:0300h`. |
@@ -542,7 +542,7 @@ bit 0 records it.
 | `400808h`, `40080Ch` | PATTERN[0], [1] | RW | ? | 64-bit monochrome pattern bitmap (`44h:0318h/031Ch`). |
 | `400810h` | PATTERN_SHAPE | RW | ? | Mask `00000013h`. Bits 1:0 pattern shape (`44h:0308h`); bit 4 selects the color pattern instead of the monochrome one (`44h:030Ch` value 2). |
 | `400814h` | CHROMA | RW | ? | Color key from `57h:0304h`. |
-| `400830h` | STORED_FMT | RW | ? | Mask `3F3F3F3Fh`. Four 6-bit color-format codes of context objects. The emulator keeps the pattern format in 13:8 and 21:16 and the chroma format in 29:24. |
+| `400830h` | STORED_FMT | RW | ? | Mask `3F3F3F3Fh`. Four 6-bit color-format codes of context objects. The emulator keeps the GDI's COLOR0 format in 7:0, the pattern format in 13:8 and 21:16 and the chroma format in 29:24. |
 | `400900h + 4*n` | PATT_COLORRAM[n] | RW | ? | Mask `00FFFFFFh`, `n` 0–63. Color pattern pixel `n` as 24-bit RGB, written by `44h:0400h`–`07FCh`. |
 
 ### Surfaces

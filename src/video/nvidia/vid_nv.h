@@ -490,7 +490,7 @@ typedef struct nv_chip_t {
     uint8_t  graph_notify_values;         /* the NOTIFY value bits PGRAPH takes: 1 on the TNT family, 3 on the NV10's */
     uint8_t  graph_sifm_format_mask;      /* the scaled images' FORMAT bits PGRAPH decodes: 7 on the TNT family, Fh on
                                              the NV10's */
-    uint8_t  graph_gdi_context_format;    /* 4Ah's FORMAT also writes the context formats' low byte (NV5) */
+    uint8_t  graph_gdi_context_format;    /* 4Ah's FORMAT, not its COLOR0, writes the context formats' low byte (NV5) */
     uint8_t  graph_dma_fault_skip;        /* DMA binds that raise no protection error: NV_DMA_FAULT_SKIP_* */
     uint8_t  graph_surface3d_53_only;     /* 54h and 55h mark only a 53h surface bound, also in the context cache
                                              when DMA_CHECK refuses the class (TNT) */
@@ -1355,6 +1355,8 @@ void                    nv_ctx_set_clip_size(nv_t *d, uint32_t data);
 void                    nv_ctx_set_clip_axis(nv_t *d, unsigned which, unsigned axis, uint32_t data);
 uint32_t                nv_ctx_bitmap_color0(const nv_t *d);
 void                    nv_ctx_set_bitmap_color0(nv_t *d, uint32_t color);
+void                    nv_ctx_bitmap_color0_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data);
+unsigned                nv_ctx_nv1_format(unsigned format);
 void                    nv_ctx_combine(nv_t *d, uint32_t context_a, nv_2d_combine_t *combine);
 int                     nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, unsigned format);
 void                    nv_ctx_color_key(const nv_t *d, uint32_t context_a, const nv_2d_surface_t *surface, nv_2d_key_t *key);

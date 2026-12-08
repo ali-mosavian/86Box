@@ -5094,6 +5094,50 @@ test_2d_gdi_text(void)
     nv3_rig_destroy(r);
 }
 
+/* COLOR0 of the GDI's group E (envytools' MthdBitmapColor0) sets VALID1 bit 17. 4Bh widens it by the object's format,
+   as the NV1 classes' colours (nv04_pgraph_set_bitmap_color_0_nv01), and writes the format into the context formats'
+   low byte; 4Ah stores it as sent and writes the low byte too, but on the TNT2, whose FORMAT writes it instead. A 4Bh
+   bitmap still draws the colour its format gives. Before, both stored the colour as sent and left the formats alone. */
+static void
+test_2d_gdi_color0(void)
+{
+    const int tnt2 = tnt->board == NV3_RIG_TNT2;
+    const struct {
+        uint32_t    cls, format, data, color, low;
+        const char *what;
+    } cases[] = {
+        { 0x4b, 0x09, 0x00007c1f, 0x01f800f8, 0x09, "4Bh X17R5G5B5" },
+        { 0x4b, 0x08, 0x0000fc00, 0xfff80000, 0x08, "4Bh X16A1R5G5B5" },
+        { 0x4b, 0x03, 0x00001234, 0x01343434, 0x03, "4Bh X24Y8" },
+        { 0x4b, 0x0e, 0xff123456, 0x01123456, 0x0e, "4Bh X8R8G8B8" },
+        { 0x4b, 0x0c, 0x00001111, 0x00001111, 0x0c, "4Bh X16R5G6B5, not widened" },
+        { 0x4a, 0x0c, 0x00001234, 0x00001234, tnt2 ? 0 : 0x0c, "4Ah X16R5G6B5" },
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x01000000 | cases[c].cls, cases[c].format << 8 | 2);
+
+        nv4_method(r, 1, cases[c].cls == 0x4b ? 0x13ec : 0xbec, cases[c].data);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400600) == cases[c].color &&
+                  (rd(r, 0x400830) & 0xff) == cases[c].low && (rd(r, 0x400508) & 1u << 17),
+              "%s: CACHE1 PUT %03x GET %03x, BITMAP_COLOR_0 %08x, formats %08x, VALID1 %08x", cases[c].what,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400600), rd(r, 0x400830), rd(r, 0x400508));
+        nv3_rig_destroy(r);
+    }
+
+    /* a clear bit of 4Bh's opaque bitmap, X17R5G5B5 7C1Fh, onto the R5G6B5 surface */
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0100004b, 0x0902);
+    nv4_method(r, 1, 0x13e4, 0);
+    nv4_method(r, 1, 0x13e8, 0x00400040);
+    nv4_method(r, 1, 0x13ec, 0x7c1f);
+    nv4_method(r, 1, 0x13f0, 0);
+    nv4_method(r, 1, 0x13f4, 0x00010008);
+    nv4_method(r, 1, 0x13f8, 0x00010001);
+    nv4_method(r, 1, 0x13fc, 0x00020000);
+    nv4_method(r, 1, 0x1400, 0);
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH) == 0xf81f, "4Bh X17R5G5B5 drawn %04x", vram16_at(r, 2 * SURFACE_PITCH));
+    nv3_rig_destroy(r);
+}
+
 /* Images from 15-bit pixels: IFC (61h) and SIFC (76h) FORMAT 2 A1R5G5B5 and 3 X1R5G5B5, two to a word, and SIFM (77h)
    FORMAT 1 and 2, convert by their channels into R5G6B5 and 32-bit surfaces, as 16- and 32-bit pixels do. Before, they
    stayed in CACHE1 at the first pixels. */
@@ -7650,6 +7694,7 @@ static const test_t twod_tests[] = {
     { "NV1 SIFC",              test_2d_nv1_sifc },
     { "NV1 SIFM",              test_2d_nv1_sifm },
     { "GDI fonts",             test_2d_gdi_fonts },
+    { "GDI COLOR0",            test_2d_gdi_color0 },
     { "15-bit images",         test_2d_15_bit_images },
     { "solid color formats",   test_2d_solid_color_formats },
     { "image surface formats", test_2d_image_surface_formats },

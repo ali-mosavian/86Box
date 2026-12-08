@@ -343,6 +343,31 @@ nv_ctx_nv1_color(nv_t *d, uint32_t format, uint32_t data)
     }
 }
 
+/* The format a colour nv_ctx_nv1_color widened is in: its 5-bit components are 8-bit ones. */
+unsigned
+nv_ctx_nv1_format(unsigned format)
+{
+    switch (format) {
+        case NV_COLOR_X16A1R5G5B5: return NV_COLOR_A8R8G8B8;
+        case NV_COLOR_X17R5G5B5: return NV_COLOR_X8R8G8B8;
+        default: return format;
+    }
+}
+
+/* COLOR0 of the GDI's group E (envytools' MthdBitmapColor0): an NV1-style class's (4Bh) widened by the object's
+   format, which goes into the context formats' low byte (nv04_pgraph_set_bitmap_color_0_nv01); 4Ah's stored as sent,
+   the low byte written as well but on the TNT2, whose FORMAT writes it instead (graph_gdi_context_format). */
+void
+nv_ctx_bitmap_color0_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data)
+{
+    nv_ctx_state_t *ctx    = &d->graph.ctx;
+    const uint32_t  format = nv_ctx_object_color_format(d, subchannel);
+    const int       nv1    = !!(cls->rules & NV_CLASS_NV1_STYLE);
+    nv_ctx_set_bitmap_color0(d, nv1 ? nv_ctx_nv1_color(d, format, data) : data);
+    if (nv1 || !d->chip->graph_gdi_context_format)
+        ctx->context_format = (ctx->context_format & ~0x3fu) | format;
+}
+
 /* The bitmap format (304h; envytools' MthdBitmapFormat): 1 CGA6, 2 LE. Another value is a data error and stores
    nothing. */
 static void

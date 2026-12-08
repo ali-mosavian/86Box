@@ -82,7 +82,8 @@ nv_gdi_hold(nv_t *d, uint32_t data)
    pgraph_class_gdi.cc): the colours BITMAP_COLOR_0 and MISC32_1, the point vertex 4, the sizes as nv_xy_cursor gives
    them (an unsized bitmap's one size is joint), the clip the object clip. */
 static int
-nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque, int sized, unsigned first, unsigned last)
+nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data, int opaque, int sized,
+                   unsigned first, unsigned last)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
     // The class's state cannot change while it holds words: anything else settles them first.
@@ -102,12 +103,14 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque, int 
 
     const nv_2d_cursor_t cursor = nv_xy_cursor(d, sized ? 0 : NV_XY_JOINT);
     const uint32_t       color0 = nv_ctx_bitmap_color0(d);
+    // an NV1-style class's COLOR0 was widened (nv_ctx_bitmap_color0_method)
+    const unsigned       format0 = cls->rules & NV_CLASS_NV1_STYLE ? nv_ctx_nv1_format(format) : format;
     const uint32_t       color1 = nv_xy_misc32(d, 1);
     const unsigned       width  = cursor.in_size & 0xffff;
     nv_2d_mono_t *mono = &gdi->held;
     *mono = (nv_2d_mono_t) {
-        .colors     = { nv_2d_solid_color(format, &surface, color0), nv_2d_solid_color(format, &surface, color1) },
-        .argb       = { nv_2d_solid_argb(format, color0), nv_2d_solid_argb(format, color1) },
+        .colors     = { nv_2d_solid_color(format0, &surface, color0), nv_2d_solid_color(format, &surface, color1) },
+        .argb       = { nv_2d_solid_argb(format0, color0), nv_2d_solid_argb(format, color1) },
         .opaque     = opaque,
         .msb_first  = bit_order == 1,
         .width      = width,
@@ -238,7 +241,7 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             nv_gdi_font(d, data);
             return 1;
         case NV4_GDI_COLOR0_E:
-            nv_ctx_set_bitmap_color0(d, data);
+            nv_ctx_bitmap_color0_method(d, cls, subchannel, data);
             return 1;
         case NV4_GDI_COLOR1_C:
         case NV4_GDI_COLOR1_E:
@@ -271,9 +274,9 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         return 1;
     }
     if (method >= NV4_GDI_MONOCHROME_COLOR1_C && method < NV4_GDI_MONOCHROME_COLOR1_C_END)
-        return nv4_graph_gdi_mono(d, subchannel, data, 0, 0, 0x800, 0x9fc);
+        return nv4_graph_gdi_mono(d, cls, subchannel, data, 0, 0, 0x800, 0x9fc);
     if (method >= NV4_GDI_MONOCHROME_COLOR01_E && method < NV4_GDI_MONOCHROME_COLOR01_E_END)
-        return nv4_graph_gdi_mono(d, subchannel, data, 1, 1, 0xc00, 0xdfc);
+        return nv4_graph_gdi_mono(d, cls, subchannel, data, 1, 1, 0xc00, 0xdfc);
     if (method >= NV4_GDI_UNCLIPPED_RECTANGLE_POINT && method < NV4_GDI_UNCLIPPED_RECTANGLE_END) {
         if (method & 4) {
             const int x = nv_xy_vertex(d, 0)[0];
@@ -323,7 +326,7 @@ nv3_gdi_4b_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     else if (method >= NV3_GDI_CLIP_C_POINT0 && method <= NV3_GDI_POINT_C)
         as = method - 0x400;
     else if (method >= NV3_GDI_MONOCHROME_COLOR1_C && method < NV3_GDI_MONOCHROME_COLOR1_C_END)
-        return nv4_graph_gdi_mono(d, subchannel, data, 0, 0, 0xc00, 0xdfc);
+        return nv4_graph_gdi_mono(d, cls, subchannel, data, 0, 0, 0xc00, 0xdfc);
     else if (method == NV3_GDI_CLIP_D_POINT0 || method == NV3_GDI_CLIP_D_POINT1)
         as = method - 0x7fc;
     else if (method == NV3_GDI_COLOR1_D)
@@ -331,11 +334,11 @@ nv3_gdi_4b_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     else if (method >= NV3_GDI_SIZE_IN_D && method <= NV3_GDI_POINT_D)
         as = method - 0x400;
     else if (method >= NV3_GDI_MONOCHROME_COLOR1_D && method < NV3_GDI_MONOCHROME_COLOR1_D_END)
-        return nv4_graph_gdi_mono(d, subchannel, data, 0, 1, 0x1000, 0x11fc);
+        return nv4_graph_gdi_mono(d, cls, subchannel, data, 0, 1, 0x1000, 0x11fc);
     else if (method >= NV3_GDI_CLIP_E_POINT0 && method <= NV3_GDI_POINT_E)
         as = method - 0x800;
     else if (method >= NV3_GDI_MONOCHROME_COLOR01_E && method < NV3_GDI_MONOCHROME_COLOR01_E_END)
-        return nv4_graph_gdi_mono(d, subchannel, data, 1, 1, 0x1400, 0x15fc);
+        return nv4_graph_gdi_mono(d, cls, subchannel, data, 1, 1, 0x1400, 0x15fc);
     return as ? nv_gdi_method(d, cls, channel, subchannel, as, data) : 0;
 }
 
