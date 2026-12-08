@@ -1499,6 +1499,27 @@ static void c_warn_value(nvc *n)
     nvc_case_end(n, &t);
 }
 
+/* WARNING 2 arms the warning report and asks for its interrupt: the warning that follows raises NOTIFY with NSOURCE
+   NOTIFICATION, which the resource manager takes as a notification with NOTIFY bits 16 and 20 clear. The channel goes
+   on: the triangle after it draws. No NVIDIA driver sends WARNING to Celsius, so this shows only that the RM takes
+   the interrupt. */
+static void c_warn_report(nvc *n)
+{
+    static nvc_target t;
+    celsius           c;
+    u32               green = 0xFF00FF00u;
+    nvc_case_begin(n, "%02X-warn-report", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x108, 2);
+    nvc_m(n, OBJ, 0x30C, 3); /* DEPTH_TEST_ENABLE 3: warning 1 */
+    nvc_sync(n, OBJ, "warning");
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
 /* FLIP_WAIT with data 1 after read 0, write 1, modulus 2. The drivers send 0130h = 0 only (5.32 nvdd32 sub_B00C1710,
    5.32 GL ICD sub_696460D0) and envytools leaves the method untested, so the case only shows whether it completes. */
 static void c_flip_wait(nvc *n)
@@ -2306,6 +2327,7 @@ static void s_celsius_gaps(nvc *n, int phase)
     c_flat_x1r5g5b5(n, NVC_S_X1R5G5B5, 2);
     c_warn_in_primitive(n);
     c_warn_value(n);
+    c_warn_report(n);
     c_flip_wait(n);
 }
 

@@ -182,17 +182,26 @@ nv_pgraph_notify(nv_t *d, unsigned subchannel, uint32_t data)
 
 /* A Celsius warning (envytools' MthdTest::warn): the method is taken without effect, and NOTIFY bits 30:28 keep the
    first warning's code until software clears them: 1 a value the method does not take, 2 one out of range, 4 a
-   state method inside a primitive. */
+   state method inside a primitive. An armed report completes as a notifier does: it disarms, and if WARNING 2 asked
+   for the interrupt NOTIFY rises with NSOURCE NOTIFICATION. envytools tests warnings only with the report disarmed;
+   the resource managers take the interrupt as a notification with NOTIFY bits 16 and 20 clear. */
 void
 nv_pgraph_warning(nv_t *d, unsigned code)
 {
-    if (!(d->graph.notify & NV10_NOTIFY_WARNING))
-        d->graph.notify |= (code << NV10_NOTIFY_WARNING_SHIFT) & NV10_NOTIFY_WARNING;
+    nv_graph_t *graph = &d->graph;
+    if (!(graph->notify & NV10_NOTIFY_WARNING))
+        graph->notify |= (code << NV10_NOTIFY_WARNING_SHIFT) & NV10_NOTIFY_WARNING;
+    if (!(graph->notify & NV10_NOTIFY_WARNING_ARMED))
+        return;
+    graph->notify &= ~NV10_NOTIFY_WARNING_ARMED;
+    if (graph->notify & NV10_NOTIFY_WARNING_AWAKEN) {
+        graph->source |= NV4_PGRAPH_NOTIFICATION;
+        graph->intr |= NV4_PGRAPH_NOTIFY;
+    }
 }
 
 /* WARNING (envytools' MthdWarning): 0-2, else a data error; without a notifier DMA object a state error. Unless the
-   value raised DATA_ERROR, 1 and 2 arm the warning report, 2 asks for its interrupt, and the warning code clears. The
-   model raises no interrupt for a warning: envytools does not test one. */
+   value raised DATA_ERROR, 1 and 2 arm the warning report, 2 asks for its interrupt, and the warning code clears. */
 void
 nv_pgraph_warning_method(nv_t *d, unsigned subchannel, uint32_t data)
 {

@@ -5450,6 +5450,40 @@ test_3d_celsius_state_methods(void)
     }
 }
 
+/* WARNING (108h) arms the warning report, NOTIFY bit 24, and its 2 asks for the interrupt, bit 25, as NOTIFY's
+   WRITE_AND_AWAKEN does bit 20. The first warning then completes the report: bit 24 clears, and with bit 25 NOTIFY rises
+   with NSOURCE NOTIFICATION after the method is taken; NOTIFY's bits 30:28 keep its code. A later warning finds the
+   report disarmed. The resource managers take that interrupt as a notification whose NOTIFY bits 16 and 20 are clear
+   (nvHalGrGetNotifyData_NV10 in XP 29.57, the same test in Linux 71.86). envytools tests warnings only with the report
+   disarmed. Before, an armed warning raised nothing. */
+static void
+test_3d_celsius_warning_report(void)
+{
+    const uint32_t cls = tnt->board >= NV3_RIG_GEFORCE2 ? 0x96 : 0x56;
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    for (uint32_t warning = 1; warning <= 2; warning++) {
+        nv3_rig_t     *r     = nv4_2d_setup(4, cls, 0);
+        const uint32_t intr  = warning == 2;
+        const uint32_t awake = warning == 2 ? 0x02000000 : 0;
+
+        nv4_method(r, 1, 0x108, warning);
+        nv4_method(r, 1, 0x30c, 3); /* DEPTH_TEST_ENABLE 3: code 1 */
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == intr && rd(r, 0x400108) == intr &&
+                  (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
+              "WARNING %u, then a warning: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, NOTIFY %08x", warning,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400718));
+        wr(r, 0x400100, rd(r, 0x400100));
+        nv4_method(r, 1, 0x30c, 3);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100) &&
+                  (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
+              "WARNING %u, a second warning: CACHE1 PUT %03x GET %03x, INTR %08x, NOTIFY %08x", warning,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400718));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* A Celsius method that warns has no effect (envytools' pgraph_class_celsius.cc): BLEND_FUNC_ENABLE 2 and
    BLEND_EQUATION 8009h leave BLEND (400E80h), BLEND_COLOR inside a primitive leaves 400E84h, and a light's range
    (PIPE 7030h) keeps its value inside a primitive while its ambient colour (6800h) and the fog plane (6780h) load.
@@ -7172,6 +7206,7 @@ static const test_t threed_tests[] = {
     { "STATE3D check",       test_3d_state3d_check       },
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
+    { "Celsius warning report", test_3d_celsius_warning_report },
     { "Celsius draws without state", test_3d_celsius_draws_without_state },
     { "vertex array bus time", test_3d_vertex_array_bus_time },
     { "held across methods", test_3d_held_across_methods },

@@ -262,6 +262,13 @@ enabling stencil on Z16.
   ignored and a warning code is stored in NOTIFY (`MMIO 400718h`) bits 30:28 if
   that field is zero: 1 invalid value, 2 value out of range, 4 state change
   while a primitive is open. Method `96h:0108h` arms and clears this report.
+  An armed report completes at the next warning as a notifier does: bit 24
+  clears, and with bit 25 (WARNING 2) NOTIFY rises with NSOURCE NOTIFICATION
+  after the method is taken. envytools tests warnings only with the report
+  disarmed, so this follows NOTIFY's bits 16 and 20; the resource managers
+  take the interrupt as a notification with those bits clear
+  (`nvHalGrGetNotifyData_NV10`, XP 29.57; the same test in Linux 71.86). No
+  NVIDIA driver sends `0108h` to Celsius.
 - A nonzero BEGIN_END sets an "open primitive" flag (`MMIO 400F48h` bit 8) and
   0 clears it. While it is set, methods marked **W** in the tables below are
   ignored with warning 4. Methods marked ok are accepted. Texture and combiner
