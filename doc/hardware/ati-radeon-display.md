@@ -340,7 +340,8 @@ Rules (model, checked against Linux's and Catalyst's flips):
 | | 31 VLINE | Read-only: START ≤ line ≤ END, XOR INV | p. 2-202, model |
 
 The DDX can measure the reference crystal by timing CRTC_CRNT_FRAME against the programmed mode
-(radeon_driver.c), so the counter must count frames. The model does not stall the engine on CRTC_GUI_TRIG_VLINE.
+(radeon_driver.c), so the counter must count frames. A CP stream's WAIT_UNTIL VLINE conditions wait on bit 31's signal, looked at as the svga core starts each line
+([CP](ati-radeon-cp.md)); STALL is stored only.
 
 ### Display interrupts
 

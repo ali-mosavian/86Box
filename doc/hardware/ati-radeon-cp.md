@@ -794,6 +794,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
+| `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
 | `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
@@ -869,10 +870,13 @@ Environment switches:
   - While the stream waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.
   - While the timeline is busy: the engine bits and GUI_ACTIVE.
 - **WAIT_UNTIL.**
-  - From the stream, only a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).
+  - From the stream, a pending CRTC1 flip holds it (CRTC_PFLIP without ENG_DISPLAY_SELECT, or BOTH_CRTC_PFLIP).
     The display releases the hold at vertical sync.
+  - Without ENG_DISPLAY_SELECT, CRTC1's VLINE conditions hold it on CRTC_GUI_TRIG_VLINE's signal (bit 31), looked at
+    as each line starts: WAIT_CRTC_VLINE until it is on, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE until it rises or
+    falls after the wait is written. All conditions are looked at together.
   - The engine idle conditions are already met, because the CP waits for the engines before every packet.
-  - The CRTC2 flip, raster line, DMA, overlay, external and FIFO conditions count as met.
+  - CRTC2's flip and VLINE, and the DMA, overlay, external and FIFO conditions count as met.
   - A WAIT_UNTIL written by the CPU has no effect.
   - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
     RV100's bits 3 and 10, set in some dumps, read 0.

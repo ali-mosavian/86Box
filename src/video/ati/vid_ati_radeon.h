@@ -261,6 +261,7 @@ typedef struct radeon_t {
         int             ring_busy;             /* running the ring */
         int             ib_busy;               /* running an indirect buffer */
         uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
+        int             vline;                 /* the VLINE signal as the wait last saw it */
         struct {
             uint32_t base, pos, end; /* its first dword's address, the next dword, its length */
             unsigned swap;
@@ -468,6 +469,9 @@ const radeon_ucode_build_t *radeon_cp_ucode_build(radeon_t *dev);
    condition or the engines' work: the stream goes on once nothing holds
    it. */
 void radeon_cp_wait_check(radeon_t *dev);
+/* The raster started a line: a stream held on the VLINE signal looks at
+   it. */
+void radeon_cp_line(radeon_t *dev);
 
 /* vid_ati_radeon_engine.c: the engines' time: the 2D engine's blocks
    and the 3D pipeline's in RBBM_STATUS. */
@@ -542,6 +546,8 @@ void                          radeon_recalctimings(svga_t *svga);
 void radeon_display_palette_touched(radeon_t *dev);
 /* A CRTC_OFFSET written and not yet taken: WAIT_UNTIL's pending flip. */
 int radeon_display_flip_pending(const radeon_t *dev);
+/* CRTC_GUI_TRIG_VLINE's signal on the raster's line: WAIT_UNTIL's VLINE. */
+int radeon_display_vline(const radeon_t *dev);
 /* The frame the display shows on the line being drawn, as the overlay's
    graphics key compares it: its pixels in k->frame, k->frame_dx and
    frame_dy, and how the DAC widens its channels. 0 while the display

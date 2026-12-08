@@ -1753,6 +1753,114 @@ eng_ev_busy_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The raster's lines up to line to, one at a time, as the svga core
+   starts each. */
+static void
+raster_to(int to)
+{
+    svga_t *svga = &dev->svga;
+
+    while (svga->vc != to) {
+        svga->vc++;
+        if (svga->line_callback)
+            svga->line_callback(svga);
+    }
+}
+
+/* From ring dword at: WAIT_UNTIL wait, then a scratch write of val. */
+static void
+cp_wait_scratch(uint32_t at, uint32_t wait, uint32_t val)
+{
+    ring_put(at, 0x000005c8); /* WAIT_UNTIL */
+    ring_put(at + 1, wait);
+    ring_put(at + 2, 0x0000057a); /* SCRATCH_REG2 */
+    ring_put(at + 3, val);
+    wr(RADEON_CP_RB_WPTR, at + 4);
+}
+
+/* WAIT_CRTC_VLINE holds the stream until CRTC_GUI_TRIG_VLINE's signal is
+   on (START <= line <= END, or outside with INV), WAIT_RE_CRTC_VLINE
+   until it rises and WAIT_FE_CRTC_VLINE until it falls (M6 RRG p. 2-82,
+   p. 2-202). With ENG_DISPLAY_SELECT they are the second CRTC's. */
+static void
+wait_vline_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    CHECK(dev->svga.line_callback != NULL);
+    dev->svga.vtotal = 525; /* a 640x480 raster */
+    dev->svga.vc     = 0;
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (40 << 16) | 20);
+    cp_wait_scratch(0, 8, 0x30); /* WAIT_CRTC_VLINE */
+    raster_to(19);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_RBBM_STATUS) == 0x80018140);
+    raster_to(20);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x30 && rd(RADEON_CP_RB_RPTR) == 4);
+
+    /* The signal is on: a rising edge waits for it to go off and on. */
+    cp_wait_scratch(4, 2, 0x31); /* WAIT_RE_CRTC_VLINE */
+    raster_to(41);
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (80 << 16) | 60);
+    raster_to(59);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x30);
+    raster_to(60);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x31);
+
+    cp_wait_scratch(8, 4, 0x32); /* WAIT_FE_CRTC_VLINE */
+    raster_to(80);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x31);
+    raster_to(81);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x32);
+
+    /* INV: on outside the window. */
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, 0x8000 | (120 << 16) | 90);
+    cp_wait_scratch(12, 8, 0x33);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x33);
+    raster_to(90);
+    cp_wait_scratch(16, 8, 0x34);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x33);
+    raster_to(121);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x34);
+
+    /* The second CRTC's, not modelled: met. */
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (130 << 16) | 125);
+    cp_wait_scratch(20, 0x8000000e, 0x35);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x35 && rd(RADEON_CP_RB_RPTR) == 24);
+
+    /* A frame's first line is line 0, the core's count still at vtotal. */
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, 5 << 16);
+    cp_wait_scratch(24, 8, 0x36);
+    raster_to(524);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x35);
+    raster_to(525);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x36);
+    dev->svga.vc = 0;
+
+    /* An edge counts only once the wait is written: the signal turned on
+       while no wait looked is no rise. */
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, (20 << 16) | 10);
+    cp_wait_scratch(28, 0x8000000e, 0x37);
+    wr(RADEON_CRTC_GUI_TRIG_VLINE, 5 << 16);
+    cp_wait_scratch(32, 2, 0x38);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x37 && rd(RADEON_CP_RB_RPTR) == 34);
+    raster_to(525);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x38);
+    dev->svga.vc = 0;
+
+    /* Written while the signal is off, a falling edge waits for it to go
+       on and off. */
+    raster_to(6);
+    cp_wait_scratch(36, 4, 0x39);
+    raster_to(525);
+    dev->svga.vc = 0;
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x38);
+    raster_to(6);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x39);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_SOFT_RESET's SOFT_RESET_CP holds the CP in reset: it runs nothing
    while the bit is set (M6 RRG p. 2-78), and goes on when it clears. The
    reset drops a hold, as Linux's r100_cp_reset expects, waiting after it
@@ -5623,6 +5731,7 @@ main(void)
     eng_ev_busy_tests();
     wait_readback_tests();
     soft_reset_tests();
+    wait_vline_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();

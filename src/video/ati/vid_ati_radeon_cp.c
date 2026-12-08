@@ -61,9 +61,11 @@
  *          packet. WAIT_CRTC_PFLIP waits while a written CRTC_OFFSET
  *          is not yet taken (the display's radeon_cp_wait_check
  *          releases it); with ENG_DISPLAY_SELECT it is the second
- *          CRTC's, which is not modelled and counts as met. The raster
- *          line, DMA, overlay and external conditions are not modelled
- *          and count as met, as does a WAIT_UNTIL the CPU writes. A
+ *          CRTC's, which is not modelled and counts as met. The VLINE
+ *          conditions wait on CRTC_GUI_TRIG_VLINE's signal, which the
+ *          display shows the stream at each line (radeon_cp_line). The
+ *          DMA, overlay and external conditions are not modelled and
+ *          count as met, as does a WAIT_UNTIL the CPU writes. A
  *          read gives 000FDBF1h, as boards read, not what was written.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
@@ -146,6 +148,10 @@
 #define WAIT_UNTIL_RW      0xc7ffdfff
 #define WAIT_UNTIL_READ    0x000fdbf1 /* what RV100 and M6 boards read */
 #define WAIT_CRTC_PFLIP    0x00000001
+#define WAIT_RE_CRTC_VLINE 0x00000002
+#define WAIT_FE_CRTC_VLINE 0x00000004
+#define WAIT_CRTC_VLINE    0x00000008
+#define WAIT_VLINES        0x0000000e
 #define WAIT_BOTH_PFLIP    0x40000000 /* WAIT_BOTH_CRTC_PFLIP */
 #define ENG_DISPLAY_SELECT 0x80000000 /* the second CRTC's PFLIP and VLINE */
 #define ISYNC_CNTL_RW      0x0000003f
@@ -234,15 +240,28 @@ stream_get(void *priv, uint32_t *val)
     return ATI_PM4_GOT;
 }
 
-/* The conditions of WAIT_UNTIL value wait that are not met yet: the
-   first CRTC's pending flip. */
+/* The conditions of wait not met yet, all looked at together [1]: the
+   first CRTC's pending flip, and its VLINE signal on, or rising or
+   falling since the stream last looked. ENG_DISPLAY_SELECT's second CRTC
+   is not modelled: its conditions are met. */
 static uint32_t
-wait_unmet(const radeon_t *dev, uint32_t wait)
+wait_unmet(radeon_t *dev, uint32_t wait)
 {
     const uint32_t flips = wait & (WAIT_CRTC_PFLIP | WAIT_BOTH_PFLIP);
-    const int      crtc1 = (wait & WAIT_BOTH_PFLIP) || ((wait & WAIT_CRTC_PFLIP) && !(wait & ENG_DISPLAY_SELECT));
+    const int      crtc1 = !(wait & ENG_DISPLAY_SELECT);
+    const int      was   = dev->cp.vline;
+    const int      now   = radeon_display_vline(dev);
+    uint32_t       unmet = 0;
 
-    return (crtc1 && radeon_display_flip_pending(dev)) ? flips : 0;
+    if (((wait & WAIT_BOTH_PFLIP) || ((wait & WAIT_CRTC_PFLIP) && crtc1)) && radeon_display_flip_pending(dev))
+        unmet |= flips;
+    if (crtc1) {
+        unmet |= ((wait & WAIT_CRTC_VLINE) && !now) ? WAIT_CRTC_VLINE : 0;
+        unmet |= ((wait & WAIT_RE_CRTC_VLINE) && !(now && !was)) ? WAIT_RE_CRTC_VLINE : 0;
+        unmet |= ((wait & WAIT_FE_CRTC_VLINE) && !(was && !now)) ? WAIT_FE_CRTC_VLINE : 0;
+    }
+    dev->cp.vline = now;
+    return unmet;
 }
 
 static void
@@ -251,8 +270,10 @@ cp_reg_write(void *priv, uint32_t reg, uint32_t val)
     radeon_t *dev = (radeon_t *) priv;
 
     ati_regs_write(&dev->regs, ATI_TRACE_ENGINE, reg, val, 0xffffffff);
-    if (reg == RADEON_WAIT_UNTIL)
-        dev->cp.wait = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
+    if (reg == RADEON_WAIT_UNTIL) {
+        dev->cp.vline = radeon_display_vline(dev);
+        dev->cp.wait  = wait_unmet(dev, ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL));
+    }
 }
 
 /* Whether the stream stops before its next packet: at a wait, or for
@@ -662,6 +683,7 @@ radeon_cp_reset(radeon_t *dev)
     dev->cp.ring_busy   = 0;
     dev->cp.ib_busy     = 0;
     dev->cp.wait        = 0;
+    dev->cp.vline       = 0;
     dev->cp.ib.held     = 0;
     dev->cp.ucode.addr  = 0;
     dev->cp.ucode.raddr = 0;
@@ -677,4 +699,13 @@ radeon_cp_wait_check(radeon_t *dev)
     if (dev->cp.ib.held)
         ib_go(dev);
     ring_run(dev);
+}
+
+/* A stream held by a wait with a VLINE condition looks at every line,
+   so that it sees each edge. */
+void
+radeon_cp_line(radeon_t *dev)
+{
+    if (dev->cp.wait && (ati_regs_stored(&dev->regs, RADEON_WAIT_UNTIL) & WAIT_VLINES))
+        radeon_cp_wait_check(dev);
 }

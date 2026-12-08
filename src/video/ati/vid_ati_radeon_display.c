@@ -52,7 +52,10 @@
  *          CRTC_STATUS reads the raster's vertical blank, a vertical
  *          blank since the last clear, and the line's and frame's
  *          parity. Vertical blank, vertical sync and the CRTC_VLINE line
- *          latch GEN_INT_STATUS's events.
+ *          latch GEN_INT_STATUS's events. CRTC_GUI_TRIG_VLINE's signal,
+ *          the raster inside its window or outside with INV [1], is
+ *          shown to a CP stream waiting on it at each line
+ *          (vid_ati_radeon_cp.c).
  *
  *          CRTC_EN clear holds the extended CRTC in reset, its counters
  *          stopped [1]: it latches no raster events and counts no frames.
@@ -618,13 +621,8 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
             *val = dev->disp.frame;
             return 1;
         case RADEON_CRTC_GUI_TRIG_VLINE:
-            {
-                const uint32_t v      = stored(dev, off);
-                const int      inside = (svga->vc >= (int) (v & 0xfff)) && (svga->vc <= (int) ((v >> 16) & 0xfff));
-
-                *val = v | ((inside != !!(v & GUI_TRIG_INV)) ? GUI_TRIG_ACTIVE : 0);
-                return 1;
-            }
+            *val = stored(dev, off) | (radeon_display_vline(dev) ? GUI_TRIG_ACTIVE : 0);
+            return 1;
         case RADEON_CRTC_OFFSET:
         case RADEON_CRTC_OFFSET_RIGHT:
         case RADEON_CRTC_OFFSET_CNTL:
@@ -763,11 +761,31 @@ radeon_display_flip_pending(const radeon_t *dev)
     return dev->disp.pending;
 }
 
+/* The raster between START and END, inclusive, or outside them with
+   INV [1]. The svga core starts a frame's first line with its count still
+   at vtotal. */
+int
+radeon_display_vline(const radeon_t *dev)
+{
+    const uint32_t v      = stored(dev, RADEON_CRTC_GUI_TRIG_VLINE);
+    const int      line   = (dev->svga.vc == dev->svga.vtotal) ? 0 : dev->svga.vc;
+    const int      inside = (line >= (int) (v & 0xfff)) && (line <= (int) ((v >> 16) & 0xfff));
+
+    return inside != !!(v & GUI_TRIG_INV);
+}
+
+static void
+radeon_line(svga_t *svga)
+{
+    radeon_cp_line((radeon_t *) svga->priv);
+}
+
 void
 radeon_display_init(radeon_t *dev)
 {
     dev->svga.vblank_start   = radeon_vblank_start;
     dev->svga.vsync_callback = radeon_vsync;
+    dev->svga.line_callback  = radeon_line;
     dev->svga.hwcursor_draw  = radeon_cursor_draw;
     timer_add(&dev->disp.vline_timer, radeon_vline, dev, 0);
 }
