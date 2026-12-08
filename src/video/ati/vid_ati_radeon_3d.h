@@ -255,11 +255,13 @@ typedef struct radeon_vertex_t {
     float normal1[3];                /* N1, its secondary normal */
 } radeon_vertex_t;
 
-/* A vertex as the TCL hands it on: its position in clip space, then the
+/* A vertex as the TCL hands it on: its position in clip space, its
+   position as fetched (user planes in model space test it), then the
    setup engine's vertex of its attributes (x, y and z unused); every
    float of it the clipper carries. */
 typedef struct radeon_clip_vertex_t {
     float           pos[4];
+    float           obj[4];
     radeon_vertex_t v;
 } radeon_clip_vertex_t;
 
@@ -336,6 +338,7 @@ typedef struct radeon_tcl_t {
     float              matrix[RADEON_TCL_BLENDS][4][4]; /* MODELPROJECT_n's rows */
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
+    unsigned           clip_planes; /* the first, tested in clip space; the rest on the position as fetched */
     uint32_t           cull; /* UCP_VERT_BLEND_CTL's CULL_FRONT_IS_CCW, CULL_FRONT and CULL_BACK */
     radeon_tcl_eye_t   eye;
     radeon_tcl_color_t color;

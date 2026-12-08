@@ -6918,7 +6918,9 @@ threed_walk0_tests(void)
 #define TCL_LIGHT_MODEL 0x226c
 #define TCL_PER_LIGHT_0 0x2270
 #define TCL_SHININESS   0x2250
-#define TCL_DRAW(n)     (0x000003d4u | ((n) << VF_NUM_SHIFT)) /* the driver's: a list by index, RGBA, TCL */
+#define TCL_DRAW(p, n)  (0x000003d0u | (p) | ((n) << VF_NUM_SHIFT)) /* the driver's: a list by index, RGBA, TCL */
+#define TCL_LINES       2
+#define TCL_TRIS        4
 #define RED_RGBA        0xff0000ff
 
 static void
@@ -6959,10 +6961,10 @@ tcl_open(const float m[16])
 /* Vertices of format fmt: n of floats each, then a packed colour, then
    with after its floats each (texture coordinates, or the secondary
    position and normal), apart, as the drivers lay them out, drawn by the
-   indices idx. */
+   indices idx as a list of primitives prim. */
 static void
-tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *after, unsigned after_floats, unsigned n,
-                const uint16_t *idx, unsigned count)
+tcl_draw_arrays(uint32_t prim, uint32_t fmt, unsigned floats, const float *pos, const float *after,
+                unsigned after_floats, unsigned n, const uint16_t *idx, unsigned count)
 {
     uint32_t vb[6] = { after ? 3 : 2, floats | (floats << 8) | (1u << 16) | (1u << 24),
                        FB + R3D_VTX, FB + R3D_VTX + 0x1000,
@@ -6986,7 +6988,7 @@ tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *af
     }
     packet3(0x2f, after ? 6 : 4, vb);
     pkt[0] = fmt;
-    pkt[1] = TCL_DRAW(count);
+    pkt[1] = TCL_DRAW(prim, count);
     for (unsigned i = 0; i < count; i += 2)
         pkt[2 + i / 2] = idx[i] | ((i + 1 < count) ? ((uint32_t) idx[i + 1] << 16) : 0);
     packet3(0x28, 2 + (count + 1) / 2, pkt);
@@ -6995,7 +6997,7 @@ tcl_draw_arrays(uint32_t fmt, unsigned floats, const float *pos, const float *af
 static void
 tcl_draw_format(uint32_t fmt, unsigned floats, const float *pos, unsigned n, const uint16_t *idx, unsigned count)
 {
-    tcl_draw_arrays(fmt, floats, pos, NULL, 0, n, idx, count);
+    tcl_draw_arrays(TCL_TRIS, fmt, floats, pos, NULL, 0, n, idx, count);
 }
 
 /* Positions of n floats each (x, y, z, and w for 4). */
@@ -7305,7 +7307,7 @@ tcl_tween_tests(void)
         second[v * 6] += 1.0f;
     memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
     wr(TCL_UCP_BLEND, 0x80479001);
-    tcl_draw_arrays(tween, 6, rect, second, 6, 4, idx, 6);
+    tcl_draw_arrays(TCL_TRIS, tween, 6, rect, second, 6, 4, idx, 6);
     CHECK(tcl_covers(32, 160));
 
     wr(TCL_LIGHT_MODEL, 0x205);
@@ -7314,7 +7316,7 @@ tcl_tween_tests(void)
     tcl_vector(88, 1.0f, 0.0f, 0.0f, 0.0f);
     wr(TCL_OUT_FMT, 0x80000089);
     wr(TCL_OUT_SEL, 0x00000003);
-    tcl_draw_arrays(tween, 6, rect, second, 6, 4, idx, 6);
+    tcl_draw_arrays(TCL_TRIS, tween, 6, rect, second, 6, 4, idx, 6);
     CHECK(near565(px(128, 128), 191, 191, 191));
     ati_radeon7200_agp_device.close(dev);
 }
@@ -7388,10 +7390,10 @@ tcl_texgen_tests(void)
 
     tcl_matrix(48, swap);
     wr(TCL_TEX_PROC, 0x00000011);
-    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
+    tcl_draw_arrays(TCL_TRIS, VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
     CHECK(px(128, 128) == texel565(12, 4, 16));
     wr(TCL_TEX_PROC, 0);
-    tcl_draw_arrays(VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
+    tcl_draw_arrays(TCL_TRIS, VF_Z | VF_PKCOLOR | VF_ST0, 3, pos, st, 2, 3, tcl_tri, 3);
     CHECK(px(128, 128) == texel565(4, 12, 16));
     ati_radeon7200_agp_device.close(dev);
 }
@@ -7446,6 +7448,50 @@ tcl_clip_tests(void)
     tcl_draw(3, quad, 4, idx, 6);
     CHECK(px(110, 128) == 0xf800 && px(126, 110) == 0xf800);
     CHECK(px(131, 128) == 0 && px(146, 150) == 0);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* A user plane under UCP_IN_MODEL_SPACE tests the position as fetched,
+   not as MODELPROJECT_0 takes it to clip space (the bit's name, Mesa
+   radeon_reg.h; no driver sets it). MODELPROJECT_0 takes object x -1 to
+   1 to clip x 0 to 1, pixels 128 to 256. Plane 0 (-1, 0, 0, 0) keeps
+   object x <= 0: a quad from x -1 to 1 is cut at pixel 192, which in
+   clip space leaves nothing; one from -0.8 to -0.4, clip x 0.1 to 0.3,
+   draws whole, and a line along row 128 is cut there too. Plane
+   (1, 0, 0, 0) drops that quad, which clip space keeps whole. */
+static void
+tcl_ucp_model_tests(void)
+{
+    static const float    half[16] = { 0.5f, 0, 0, 0.5f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    wide[]   = { -1, -1, 0.5f, 1, -1, 0.5f, -1, 1, 0.5f, 1, 1, 0.5f };
+    static const float    left[]   = { -0.8f, -1, 0.5f, -0.4f, -1, 0.5f, -0.8f, 1, 0.5f, -0.4f, 1, 0.5f };
+    static const float    line[]   = { -1, -1.0f / 256, 0.5f, 1, -1.0f / 256, 0.5f };
+    static const uint16_t idx[]    = { 0, 1, 2, 2, 1, 3 };
+
+    tcl_open(half);
+    tcl_vector(116, -1.0f, 0.0f, 0.0f, 0.0f);
+    wr(TCL_UCP_BLEND, 0x10000006); /* IN_MODEL_SPACE, plane 0 */
+    tcl_draw(3, wide, 4, idx, 6);
+    CHECK(tcl_covers(128, 192));
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    tcl_draw_arrays(TCL_LINES, VF_Z | VF_PKCOLOR, 3, line, NULL, 0, 2, idx, 2);
+    CHECK(tcl_covers(128, 192));
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    wr(TCL_UCP_BLEND, 0x10000005); /* IN_CLIP_SPACE */
+    tcl_draw(3, wide, 4, idx, 6);
+    tcl_draw_arrays(TCL_LINES, VF_Z | VF_PKCOLOR, 3, line, NULL, 0, 2, idx, 2);
+    CHECK(px(132, 128) == 0 && px(188, 128) == 0 && px(250, 128) == 0);
+
+    wr(TCL_UCP_BLEND, 0x10000006);
+    tcl_draw(3, left, 4, idx, 6);
+    CHECK(tcl_covers(141, 166));
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+    tcl_vector(116, 1.0f, 0.0f, 0.0f, 0.0f);
+    tcl_draw(3, left, 4, idx, 6);
+    CHECK(px(144, 128) == 0 && px(160, 128) == 0);
+    wr(TCL_UCP_BLEND, 0x10000005);
+    tcl_draw(3, left, 4, idx, 6);
+    CHECK(tcl_covers(141, 166));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -8156,6 +8202,7 @@ main(void)
     tcl_port_tests();
     tcl_draw_tests();
     tcl_clip_tests();
+    tcl_ucp_model_tests();
     tcl_guard_tests();
     tcl_cull_tests();
     tcl_fog_tests();

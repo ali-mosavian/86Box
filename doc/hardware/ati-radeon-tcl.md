@@ -230,7 +230,7 @@ driver are under [Vector memory](#vector-memory).
 | Bits | Field | Meaning | Source |
 | --- | --- | --- | --- |
 | 0 | UCP_IN_CLIP_SPACE | User planes are in clip space | Mesa radeon_reg.h, radeon_state_init.c |
-| 1 | UCP_IN_MODEL_SPACE | User planes in object space; no driver uses it | Mesa radeon_reg.h |
+| 1 | UCP_IN_MODEL_SPACE | User planes test the position as fetched; no driver uses it | Mesa radeon_reg.h (name); model |
 | [7:2] | UCP_ENABLE_0–5 | One bit per user plane, plane p at octword 116 + p | Mesa radeon_state.c; model |
 | [9:8] | TCL_FOG | 0 off, 1 EXP, 2 EXP2, 3 LINEAR | Mesa radeon_reg.h, radeon_state.c; 7189 D3D trace |
 | 10 | RNG_BASED_FOG | Fog by distance from the eye, not depth | Mesa radeon_reg.h; whitepaper; model |
@@ -606,7 +606,7 @@ The model computes an outcode per vertex against these planes, in this order. A 
 | 4, 5 | −HC·w ≤ x ≤ HC·w, HC = scalar 50 | cut | same, VAP_GB_HORZ_CLIP_ADJ |
 | 6, 7 | −VC·w ≤ y ≤ VC·w, VC = scalar 48 | cut | same, VAP_GB_VERT_CLIP_ADJ |
 | 8, 9 | −w ≤ z ≤ w | cut | inferred: every traced viewport maps [−1, 1] to depth [0, 1] |
-| 10–15 | U_p · (x, y, z, w) ≥ 0, U_p = octword 116 + p, UCP_ENABLE_p | cut | Mesa radeon_state.c (clip-space planes) |
+| 10–15 | U_p · (x, y, z, w) ≥ 0, U_p = octword 116 + p, UCP_ENABLE_p; the fetched position under UCP_IN_MODEL_SPACE | cut | Mesa radeon_state.c (clip-space planes); radeon_reg.h (name) |
 
 A primitive (point, line or triangle) is handled in three ways (model):
 
@@ -614,6 +614,10 @@ A primitive (point, line or triangle) is handled in three ways (model):
 2. Otherwise, if any vertex lies outside a cut plane (4–15), it is cut against the cut planes only. Triangles use
    Sutherland–Hodgman and lines Liang–Barsky. The pieces are shaded by the original provoking vertex.
 3. Otherwise it is drawn whole, and the setup engine's scissor trims it.
+
+Under UCP_IN_MODEL_SPACE the user planes test the vertex as fetched (x, y, z and W0 or 1), the primary position when
+blending, before any matrix (inferred from the bit's name). A primitive is cut by them first, then by the clip-space
+planes.
 
 Rectangle lists (primitive 8) are never cut or dropped. AMD's R5xx guide says its VAP_GB_* registers are 1.0 for no
 guard band (AMD R5xx Acceleration 7.4.12–13, a later chip, used as a hint). Mesa writes 1.0. The ATI Direct3D drivers
@@ -878,6 +882,7 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_port_tests` | Mesa's 24-dword light upload at stride 8; scalar stride; data-port reads walk; SHININESS and scalar 60 are one word |
 | `tcl_draw_tests` | Quake III's 2D projection at z = −w draws inside |
 | `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
+| `tcl_ucp_model_tests` | UCP_IN_MODEL_SPACE: plane (−1, 0, 0, 0) cuts a quad and a line at object x 0, which clip space puts elsewhere; (1, 0, 0, 0) drops a quad clip space keeps |
 | `tcl_guard_tests` | Scalars 48–51 = 1, 1, 2, 1: a triangle past the discard plane is dropped, one across 2w cut there |
 | `tcl_cull_tests` | CULL_FRONT and CULL_BACK under each CULL_FRONT_IS_CCW drop the clip-space CCW or CW triangle; Mesa's back-face culling in setup and TCL agree |
 | `tcl_fog_tests` | LINEAR fog (0, 1, −0.5) at z 0.5 gives f = 0.75: red under blue fog is (191, 0, 64); without COMPUTE_SPECULAR, blue |
@@ -906,8 +911,8 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - The z planes (±w assumed).
 - Whether rectangle lists are cut.
 - What VS_MATRIX_EYE2CLIP is used for, given that both Direct3D drivers write it.
-- UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE clear, and the 7189 GL driver's planes with neither
-  IN_CLIP_SPACE nor IN_MODEL_SPACE.
+- UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE clear, the 7189 GL driver's planes with neither
+  IN_CLIP_SPACE nor IN_MODEL_SPACE, and which position IN_MODEL_SPACE tests when blending.
 - LIGHT_NO_NORMAL_AMBIENT_ONLY, LOCAL_LIGHT_VEC_GL, LIGHT_ALPHA and DUAL_CONE.
 - SPECULAR_THRESH (0.4585 = 512^(−1/8) suggests a cut-off), RANGE_CUTOFF (Direct3D writes 0, Mesa FLT_MAX) and
   SS_LIGHT_DCD.
@@ -945,7 +950,6 @@ These are choices of the 86Box model, not established hardware behaviour.
     Z is 0, a missing W or Q is 1.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
   - Bits 15 and 31 of UCP_VERT_BLEND_CTL.
-  - UCP_IN_MODEL_SPACE: planes are always clip space.
   - LIGHT_TWOSIDE, LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
   - SPECULAR_THRESH, RANGE_CUTOFF and SS_LIGHT_DCD.
 - On an RV100 a TCL_ENABLE draw draws nothing.
@@ -953,6 +957,8 @@ These are choices of the 86Box model, not established hardware behaviour.
 - Clipping:
   - The planes, kinds and three-way handling in [Clipping](#clipping-and-the-guard-band), with z clipped at ±w.
   - Rectangle lists are not cut.
+  - Under UCP_IN_MODEL_SPACE the user planes test the primary position as fetched and cut first. With both space bits
+    set, model space wins.
 - Culling: a TCL triangle is culled whole before it is cut, by the sign of the (x, y, w) determinant; zero is a back
   face, as in setup. Points, lines and rectangle lists are not culled.
   - Cut pieces take the original provoking vertex.

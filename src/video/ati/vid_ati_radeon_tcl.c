@@ -87,7 +87,10 @@
  *            [1]), cut;
  *          - each user plane UCP_VERT_BLEND_CTL's UCP_ENABLE_n [7:2]
  *            sets, octword 116 + n, in clip space as Mesa gives them
- *            under UCP_IN_CLIP_SPACE [1], cut.
+ *            under UCP_IN_CLIP_SPACE [1], cut. Under UCP_IN_MODEL_SPACE
+ *            [1] they test the position as fetched, before any matrix,
+ *            the primary one when blending (inferred from the name: no
+ *            driver sets it); a polygon is cut by them first.
  *
  *          UCP_VERT_BLEND_CTL's CULL_FRONT [29] and CULL_BACK [30] drop
  *          a triangle by its winding in clip space, y up, front faces
@@ -103,8 +106,7 @@
  *          vid_ati_radeon_tcl_color.c's; its texture coordinates
  *          vid_ati_radeon_tcl_tex.c's.
  *
- *          Not modelled, as no trace yet shows them: user planes in
- *          model space, OUTPUT_VTX_FMT's
+ *          Not modelled, as no trace yet shows them: OUTPUT_VTX_FMT's
  *          leaving fields out (ATI's driver leaves Z out with the depth
  *          buffer off, trace), and SE_CNTL_STATUS's TCL_BYPASS.
  *
@@ -152,6 +154,7 @@
 #define INDX_START          0x0000ffff
 #define INDX_STRIDE_SHIFT   16 /* [23:16], as the DRM carries it */
 
+#define UCP_IN_MODEL_SPACE  0x00000002
 #define UCP_ENABLE_SHIFT    2  /* UCP_ENABLE_0 to _5 [7:2] */
 #define UCP_BLEND_OPS_SHIFT 12 /* BLEND_OP_COUNT [14:12] */
 #define UCP_POSITION_BLEND  0x00010000
@@ -446,12 +449,15 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
     t->planes = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
         plane(&t->plane[t->planes++], sides[k][0], sides[k][1], sides[k][2], sides[k][3]);
+    t->clip_planes = t->planes;
     for (unsigned n = 0; n < RADEON_TCL_UCPS; n++)
         if (ucp & (1u << (UCP_ENABLE_SHIFT + n))) {
             const float *u = dev->tcl.vector[VS_UCP + n];
 
             plane(&t->plane[t->planes++], u[0], u[1], u[2], u[3]);
         }
+    if (!(ucp & UCP_IN_MODEL_SPACE))
+        t->clip_planes = t->planes;
     radeon_tcl_eye_begin(dev, &t->eye);
     radeon_tcl_color_begin(dev, &t->color);
     radeon_tcl_tex_begin(dev, &t->tex);
@@ -460,11 +466,18 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 uint32_t
 radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out)
 {
+    const unsigned model = t->planes - t->clip_planes;
+
     blend_position(&t->eye.blend, t->matrix, in, w, out->pos);
-    out->v = *in;
+    out->obj[0] = in->x;
+    out->obj[1] = in->y;
+    out->obj[2] = in->z;
+    out->obj[3] = w;
+    out->v      = *in;
     radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
     radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);
-    return gfx3d_clip_outcode(t->plane, t->planes, out->pos);
+    return gfx3d_clip_outcode(t->plane, t->clip_planes, out->pos)
+        | (gfx3d_clip_outcode(&t->plane[t->clip_planes], model, out->obj) << t->clip_planes);
 }
 
 /* The winding is the sign of the determinant of the vertices' clip-space
@@ -484,15 +497,62 @@ radeon_tcl_culled(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const ra
     return !!(t->cull & (front ? UCP_CULL_FRONT : UCP_CULL_BACK));
 }
 
+/* Exchanges the n vertices' clip-space and fetched positions, the
+   clipper testing the first four floats. */
+static void
+swap_space(radeon_clip_vertex_t *v, unsigned n)
+{
+    for (unsigned i = 0; i < n; i++)
+        for (unsigned k = 0; k < 4; k++) {
+            const float p = v[i].pos[k];
+
+            v[i].pos[k] = v[i].obj[k];
+            v[i].obj[k] = p;
+        }
+}
+
+/* Cuts the polygon in by the user planes in model space, on the fetched
+   positions, then by those in clip space. */
+static unsigned
+clip_polygon(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out)
+{
+    const gfx3d_clip_plane_t *cut   = &t->plane[RADEON_TCL_DISCARD_PLANES];
+    const unsigned            cuts  = t->clip_planes - RADEON_TCL_DISCARD_PLANES;
+    const unsigned            model = t->planes - t->clip_planes;
+    radeon_clip_vertex_t      a[GFX3D_CLIP_MAX_IN], b[GFX3D_CLIP_MAX_IN + RADEON_TCL_UCPS];
+
+    if (!model)
+        return gfx3d_clip_polygon(cut, cuts, (const float *) in, n, CLIP_FLOATS, (float *) out);
+    if (n > GFX3D_CLIP_MAX_IN)
+        return 0;
+    memcpy(a, in, n * sizeof(*in));
+    swap_space(a, n);
+    n = gfx3d_clip_polygon(&t->plane[t->clip_planes], model, (const float *) a, n, CLIP_FLOATS, (float *) b);
+    swap_space(b, n);
+    return n ? gfx3d_clip_polygon(cut, cuts, (const float *) b, n, CLIP_FLOATS, (float *) out) : 0;
+}
+
+/* Cuts the segment out[0] out[1] in place, as clip_polygon. */
+static int
+clip_segment(const radeon_tcl_t *t, radeon_clip_vertex_t *out)
+{
+    const gfx3d_clip_plane_t *cut   = &t->plane[RADEON_TCL_DISCARD_PLANES];
+    const unsigned            cuts  = t->clip_planes - RADEON_TCL_DISCARD_PLANES;
+    const unsigned            model = t->planes - t->clip_planes;
+    int                       kept;
+
+    swap_space(out, 2);
+    kept = gfx3d_clip_segment(&t->plane[t->clip_planes], model, (float *) &out[0], (float *) &out[1], CLIP_FLOATS);
+    swap_space(out, 2);
+    return kept && gfx3d_clip_segment(cut, cuts, (float *) &out[0], (float *) &out[1], CLIP_FLOATS);
+}
+
 unsigned
 radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out)
 {
-    const gfx3d_clip_plane_t *cut  = &t->plane[RADEON_TCL_DISCARD_PLANES];
-    const unsigned            cuts = t->planes - RADEON_TCL_DISCARD_PLANES;
-
     if (n != 2)
-        return gfx3d_clip_polygon(cut, cuts, (const float *) in, n, CLIP_FLOATS, (float *) out);
+        return clip_polygon(t, in, n, out);
     out[0] = in[0];
     out[1] = in[1];
-    return gfx3d_clip_segment(cut, cuts, (float *) &out[0], (float *) &out[1], CLIP_FLOATS) ? 2 : 0;
+    return clip_segment(t, out) ? 2 : 0;
 }
