@@ -40,7 +40,7 @@
 #include <string.h>
 #include "software/jit/gfx3d_jit_arm64.h"
 
-_Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
+_Static_assert(GFX3D_JIT_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");
 _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are lanes 0-2 of the fourth vector");
 
@@ -83,11 +83,11 @@ emit_load_float(a64_t *a, int vd, float f)
 /* The tables of the stages sampled in the span, emitted where the assembler is: each one's level table, and the
    decode table of one that needs it. */
 void
-a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES])
+a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES])
 {
     gfx3d_jit_layout_t layout;
 
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (unsigned int i = 0; i < GFX3D_JIT_TEXTURES; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
         tables[i].decode = 0;

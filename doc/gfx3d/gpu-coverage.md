@@ -34,7 +34,8 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | Refused | Why | Kind |
 |---|---|---|
 | a destination alpha drawn apart that its second draw cannot follow (`splits_alpha`), or under a stencil test | the device blends the alpha in a draw of its own | debt, G1 |
-| more stages than `GFX3D_MAX_TEXTURES` | the shader's stages | by design |
+| more texture stages than `GFX3D_GPU_TEXTURES`, two, of `GFX3D_MAX_TEXTURES`' three | the shader's stages | debt: a third stage in the shader |
+| a bump map (`gfx3d_bumps`) | the shader moves no coordinates | debt: a bump step in the shader |
 | a stencil its depth's words do not hold apart (`stencil_fits`) | a depth and stencil image holds them apart | by design |
 | `fog_from_table` `GFX3D_FOG_TABLE_DEPTH` | the fog table | debt, G1 |
 | `depth_test_constant` with a depth write | | debt, G1 |

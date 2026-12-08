@@ -46,10 +46,13 @@ typedef enum gfx3d_jit_decode_t {
     GFX3D_JIT_DECODE_LAYOUT   /* as a target format of its layout */
 } gfx3d_jit_decode_t;
 
-/* The units a pixel runs, at most: its stages', the colour unit and the fog unit. */
-#define GFX3D_JIT_UNITS (GFX3D_MAX_TEXTURES + 2)
+/* The texture stages a span samples, at most; a draw of more is the interpreter's. */
+#define GFX3D_JIT_TEXTURES 2
 
-/* The state is compiled: up to GFX3D_MAX_TEXTURES stages, a target format of a layout, buffers in rows or tiles
+/* The units a pixel runs, at most: its stages', the colour unit and the fog unit. */
+#define GFX3D_JIT_UNITS (GFX3D_JIT_TEXTURES + 2)
+
+/* The state is compiled: up to GFX3D_JIT_TEXTURES stages, a target format of a layout, buffers in rows or tiles
    whose pitch fits 31 bits, a depth of 16, 24 or 32 bits, and no register combiner; layout is the target's. */
 extern int gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout);
 

@@ -163,7 +163,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
-    if ((st->textures > GFX3D_MAX_TEXTURES) || gfx3d_bumps(st) || st->stencil_test || st->stipple || st->fog_from_table
+    if ((st->textures > GFX3D_JIT_TEXTURES) || gfx3d_bumps(st) || st->stencil_test || st->stipple || st->fog_from_table
         || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
         || (st->depth_source != GFX3D_DEPTH_Z)
         || st->depth_bias || st->depth_test_constant || st->alpha_in_depth || (st->dest_alpha == GFX3D_DEST_ALPHA_ADD)

@@ -5759,6 +5759,82 @@ test_fog_preset(void)
     CHECK(wrong == 0);
 }
 
+/* Three texture stages, as the Radeon R100's units: stage 2 samples its own texture at its own coordinates, here s
+   down and t across, and each stage adds its texel to the next's output, so a pixel holds stage 0's blue and stage 2's
+   map transposed, with and without perspective. The span compiler leaves the draw to the interpreter but compiles it
+   with two stages; its footprint holds the third texture and its coverage the third texel. */
+static void
+test_three_textures(void)
+{
+    const uint32_t tex[3] = { 2048, 2048 + 64, 2048 + 128 };
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[4];
+
+    for (int perspective = 0; perspective < 2; perspective++) {
+        int wrong = 0;
+
+        memset(vram, 0, sizeof(vram));
+        bump_maps(tex[2], tex[1], 0, 0, 0, 0); /* the map on texture 2, texture 1 black */
+        for (int i = 0; i < 16; i++) {
+            vram[tex[0] + i * 2]     = 0x1f; /* blue */
+            vram[tex[0] + i * 2 + 1] = 0x00;
+        }
+        state_rgb565(&st);
+        st.clip_bottom = 16;
+        st.textures    = 3;
+        st.perspective = perspective;
+        for (int i = 0; i < 3; i++)
+            small_texture(&st.texture[i], tex[i]);
+        st.combine                 = 1;
+        st.combiner.stage[2].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        for (int i = 0; i < 2; i++) {
+            st.combiner.stage[i].rgb   = pass_of(GFX3D_SOURCE_NEXT_STAGE);
+            st.combiner.stage[i].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        }
+        st.combiner.color.rgb = pass_of(GFX3D_SOURCE_TEXTURE);
+        for (int i = 0; i < 3; i++)
+            st.combiner.stage[i].alpha = st.combiner.stage[i].rgb;
+        st.combiner.color.alpha = st.combiner.color.rgb;
+        for (int i = 0; i < 4; i++) {
+            v[i]               = vertex((float) ((i & 1) * 16), (float) ((i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (float) (i & 1);
+            v[i].attr.tex[0].t = (float) (i >> 1);
+            v[i].attr.tex[1]   = v[i].attr.tex[0];
+            v[i].attr.tex[2].s = (float) (i >> 1);
+            v[i].attr.tex[2].t = (float) (i & 1);
+            v[i].attr.tex[2].w = 1.0f;
+        }
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                wrong += pixel(x, y) != (env_texel(y >> 2, x >> 2) | 0x1f);
+        CHECK(!wrong);
+    }
+
+    {
+        gfx3d_extent_t writes[2];
+        gfx3d_extent_t reads[GFX3D_DRAW_READS];
+        unsigned int   nreads = 0;
+        int            held   = 0;
+
+        gfx3d_draw_footprint(&st, sizeof(vram), 0, 0, 15, 15, writes, reads, &nreads);
+        for (unsigned int i = 0; i < nreads; i++)
+            held |= (reads[i].offset <= tex[2]) && ((reads[i].offset + reads[i].size) >= (tex[2] + 32));
+        CHECK(held);
+        CHECK(gfx3d_coverage_of(&st, 1).bytes == 2 + 3 * 2); /* colour and three texels */
+    }
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.textures = 2;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* Voodoo-style units: the shifting product of a negative difference, an inverted output, a factor that flips at odd
    levels, and stage 1's output feeding stage 0. */
 static void
@@ -9894,6 +9970,7 @@ main(void)
     test_guard_sampled();
     test_dudv88_texel();
     test_bump_moves_coordinates();
+    test_three_textures();
     test_guard_drew_triangle();
     test_dither_full_range();
     test_dither_rage_pro();

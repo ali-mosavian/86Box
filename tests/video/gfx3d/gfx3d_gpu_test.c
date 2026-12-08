@@ -84,7 +84,7 @@ random_vertex(void)
     v.attr.a   = (float) (next() % 256);
     v.attr.fog = (float) (next() % 1000) / 1000.0f;
     v.attr.w   = v.attr.fog; /* a W of 0 to 1, as random as the fog, the draws the same */
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) { /* the stages a GPU draw samples */
         v.attr.tex[i].w = 0.5f + (float) (next() % 1000) / 666.0f;
         v.attr.tex[i].s = (float) (next() % 3000) / 1000.0f - 1.0f;
         v.attr.tex[i].t = (float) (next() % 3000) / 1000.0f - 1.0f;
@@ -2331,7 +2331,7 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
    its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
-   dithers, one with a destination key, and one with a bump map. The device runs the other two draws alone, which
+   dithers, one with a destination key, one with a bump map, and one with three textures. The device runs the other two draws alone, which
    its count of draws says where the pixels differ by no more than the steps allowed. A line between two draws is
    drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2540,6 +2540,16 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.bump.map.levels          = 1;
     refused.bump.map.level_offset[0] = TEXELS + 32 * 32 * 2;
     refused_draw_lands_in_memory(backend, "refused bump map", &st, &refused, 0);
+
+    /* three textures, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused            = st;
+    refused.textures   = 3;
+    refused.texture[1] = refused.texture[0];
+    refused.texture[2] = refused.texture[0];
+    refused_draw_lands_in_memory(backend, "refused three textures", &st, &refused, 0);
 
     /* a texture of the Rage Pro's filter rule */
     reset_memory();

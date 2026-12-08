@@ -51,6 +51,10 @@ typedef struct gfx3d_pipeline_t {
 
 #define GFX3D_MAX_UNIFORMS 1024 /* bytes of a draw's uniforms */
 
+/* The texture stages a draw samples, at most, as gfx3d_draw.glsl's SH_MAX_TEXTURES; a draw of more is the
+   interpreter's. */
+#define GFX3D_GPU_TEXTURES 2
+
 /* Triangles into a colour image, the image recording what they wrote, and a depth image, with or without a stencil,
    or NULL, all one size. */
 typedef struct gfx3d_batch_t {
@@ -59,7 +63,7 @@ typedef struct gfx3d_batch_t {
     gfx3d_pipeline_t pipeline;
     const void      *uniforms; /* the Draw block of gfx3d_draw.glsl */
     size_t           uniform_bytes;               /* at most GFX3D_MAX_UNIFORMS */
-    void            *texture[GFX3D_MAX_TEXTURES]; /* the texel image each stage samples, or NULL */
+    void            *texture[GFX3D_GPU_TEXTURES]; /* the texel image each stage samples, or NULL */
     void            *destination;                 /* the destination image a shader blend reads, or NULL */
     const float     *vertices;
     unsigned int     vertex_count;

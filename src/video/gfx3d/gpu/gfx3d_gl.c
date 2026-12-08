@@ -447,11 +447,11 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
     g->gl.Disablei(GL_BLEND, 1);
     color_mask(g, 0, p->color_mask);
     color_mask(g, 1, p->written_mask);
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
         g->gl.ActiveTexture(GL_TEXTURE0 + i);
         g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->texture[i] ? (image_t *) b->texture[i] : &g->no_texture));
     }
-    g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_MAX_TEXTURES);
+    g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_GPU_TEXTURES);
     g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->destination ? (image_t *) b->destination : &g->no_destination));
     g->gl.ActiveTexture(GL_TEXTURE0);
     g->gl.BufferData(GL_UNIFORM_BUFFER, (GLsizeiptr) b->uniform_bytes, b->uniforms, GL_STREAM_DRAW);
@@ -534,7 +534,7 @@ create_program(gl_t *g)
     g->gl.UseProgram(g->program);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage0"), 0);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage1"), 1);
-    g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_destination"), GFX3D_MAX_TEXTURES);
+    g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_destination"), GFX3D_GPU_TEXTURES);
     return 1;
 }
 

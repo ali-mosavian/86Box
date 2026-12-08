@@ -57,6 +57,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 ![A pixel](img/pixel.svg)
 
 - `gfx3d_shade_span` defines each step. The JIT compiles it per state. `GFX3D_JIT=verify` runs both and compares.
+- A pixel samples up to three texture stages (`GFX3D_MAX_TEXTURES`), as the Radeon R100's units. The JIT and the GPU
+  draw two and leave a draw of more to the interpreter.
 - A chip's rule is an enum value or field named for what it does, such as `GFX3D_DITHER_FULL_RANGE`. `rules.md` names
   the chips that use it and the evidence.
 

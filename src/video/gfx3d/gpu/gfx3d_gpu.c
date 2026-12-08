@@ -164,7 +164,7 @@ GPU_SAME(SH_PARITY_EVEN, GFX3D_PARITY_EVEN);
 GPU_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
 GPU_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
 GPU_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
-GPU_SAME(SH_MAX_TEXTURES, GFX3D_MAX_TEXTURES);
+GPU_SAME(SH_MAX_TEXTURES, GFX3D_GPU_TEXTURES);
 GPU_SAME(SH_RC_ZERO, GFX3D_RC_ZERO);
 GPU_SAME(SH_RC_CONSTANT0, GFX3D_RC_CONSTANT0);
 GPU_SAME(SH_RC_CONSTANT1, GFX3D_RC_CONSTANT1);
@@ -232,11 +232,11 @@ typedef struct draw_t {
     int32_t  target_bits[4];
     int32_t  dither_bits[4];
     int32_t  fog_color[4];
-    int32_t  sampling[GFX3D_MAX_TEXTURES][4];
-    int32_t  stage_mode[GFX3D_MAX_TEXTURES][4];
-    float    stage_lod[GFX3D_MAX_TEXTURES][4];
-    int32_t  stage_levels[GFX3D_MAX_TEXTURES][4];
-    int32_t  stage_detail[GFX3D_MAX_TEXTURES][4];
+    int32_t  sampling[GFX3D_GPU_TEXTURES][4];
+    int32_t  stage_mode[GFX3D_GPU_TEXTURES][4];
+    float    stage_lod[GFX3D_GPU_TEXTURES][4];
+    int32_t  stage_levels[GFX3D_GPU_TEXTURES][4];
+    int32_t  stage_detail[GFX3D_GPU_TEXTURES][4];
     int32_t  units_rgb[4];
     int32_t  units_alpha[4];
     int32_t  flips[4];
@@ -292,8 +292,8 @@ typedef struct texture_t {
 typedef struct setup_t {
     surface_t *color;
     surface_t *depth;
-    texture_t *texture[GFX3D_MAX_TEXTURES];         /* those of the stages that sample */
-    float      texture_attr[GFX3D_MAX_TEXTURES][4]; /* the texture vertex attribute of each stage */
+    texture_t *texture[GFX3D_GPU_TEXTURES];         /* those of the stages that sample */
+    float      texture_attr[GFX3D_GPU_TEXTURES][4]; /* the texture vertex attribute of each stage */
     rect_t     clip;
     span_t     color_span, depth_span; /* video memory the draws write */
     int        split_alpha;            /* the destination alpha goes in a draw of its own */
@@ -323,7 +323,7 @@ typedef struct gpu_t {
     surface_t surfaces[GPU_MAX_SURFACES];
 
     page_t           pages[GPU_MAX_PAGES];
-    const texture_t *taken[GFX3D_MAX_TEXTURES]; /* by the draw being begun, which eviction leaves */
+    const texture_t *taken[GFX3D_GPU_TEXTURES]; /* by the draw being begun, which eviction leaves */
     gfx3d_texcache_t cache;
     size_t           texture_bytes; /* of the pages, in the blocks textures take */
 
@@ -1164,7 +1164,7 @@ drawn_texels(const gpu_t *v, const gfx3d_state_t *st, span_t *spans)
 {
     unsigned int n = 0;
 
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_GPU_TEXTURES); i++)
         if (texel_memory(v, &st->texture[i])->base == v->mem.base)
             n += gfx3d_texture_spans(&st->texture[i], spans + n);
     return n;
@@ -1206,7 +1206,7 @@ block_bytes(const gfx3d_block_t *block)
 static void
 remove_texture(gpu_t *v, texture_t *t)
 {
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++)
         if (v->setup.texture[i] == t) {
             flush(v);
             v->batch = 0;
@@ -1225,7 +1225,7 @@ remove_texture(gpu_t *v, texture_t *t)
 static int
 held(const gpu_t *v, const texture_t *t)
 {
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++)
         if ((v->setup.texture[i] == t) || (v->taken[i] == t))
             return 1;
     return 0;
@@ -1616,7 +1616,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->gouraud        = st->gouraud;
     d->alpha_mask     = (int32_t) st->texel_alpha_mask;
     d->diffuse_texel  = st->diffuse_texel;
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_GPU_TEXTURES); i++)
         fill_stage(&st->texture[i], i, d);
     d->textures = (int32_t) st->textures;
     gfx3d_combiner_of(st, &combiner);
@@ -1629,7 +1629,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
         d->combine_keys[k][3] = combiner.key[k].test.mask;
     }
     d->units_alpha[0] = unit_bits(&combiner.color.alpha);
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
         d->units_rgb[1 + i]   = unit_bits(&combiner.stage[i].rgb);
         d->units_alpha[1 + i] = unit_bits(&combiner.stage[i].alpha);
         d->flips[i]           = (int32_t) combiner.stage[i].flip;
@@ -1710,7 +1710,7 @@ samplable(const gfx3d_texture_t *tex)
 static int
 textures_samplable(const gfx3d_state_t *st)
 {
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_GPU_TEXTURES); i++)
         if (!samplable(&st->texture[i]))
             return 0;
     return 1;
@@ -1733,7 +1733,7 @@ combiner_drawable(const gfx3d_state_t *st)
         return 1;
     if (st->combiner.select_bits)
         return 0;
-    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_GPU_TEXTURES); i++)
         if (!gfx3d_unit_plain(&st->combiner.stage[i]))
             return 0;
     return gfx3d_unit_plain(&st->combiner.color) && (!st->fog || gfx3d_unit_plain(&st->combiner.fog));
@@ -1792,7 +1792,7 @@ flush(gpu_t *v)
     b.uniform_bytes = sizeof(draw);
     b.vertices      = v->batch_vertices;
     b.vertex_count  = (unsigned int) (v->batch_floats / GFX3D_VERTEX_FLOATS);
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++)
         b.texture[i] = setup->texture[i] ? setup->texture[i]->page->image : NULL;
     if (setup->shader_blend) {
         const rect_t *r = &setup->since_copy;
@@ -1985,7 +1985,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     const surface_t    ctarget    = color_target(st);
     const surface_t    dtarget    = depth_target(st);
     const uint32_t     kept       = gfx3d_pack_color(st->color_format, 0xffffffff);
-    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_GPU_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int ntexels = drawn_texels(v, st, texels);
     alpha_write_t      alpha;
     rect_t             clip;
@@ -2007,7 +2007,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         return PATH_NOTHING;
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
-    if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
+    if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_GPU_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
         || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS))
@@ -2095,7 +2095,7 @@ same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
 
     if (memcmp(a, b, before) || memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after))
         return 0;
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++)
         if (!same_sampling(&a->texture[i], &b->texture[i]))
             return 0;
     gfx3d_combiner_of(a, &ca);
@@ -2107,9 +2107,9 @@ same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
 static int
 join(gpu_t *v, const gfx3d_state_t *st)
 {
-    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_GPU_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int n = drawn_texels(v, st, texels);
-    texture_t         *t[GFX3D_MAX_TEXTURES];
+    texture_t         *t[GFX3D_GPU_TEXTURES];
 
     if (spans_overlap(texels, n, &v->setup.color_span) || spans_overlap(texels, n, &v->setup.depth_span) || stale(v, texels, n)
         || !take_textures(v, st, t) || !v->batch)
@@ -2162,14 +2162,14 @@ append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices,
         out[9]  = c->sg;
         out[10] = c->sb;
         out[11] = a->fog;
-        for (int k = 0; k < GFX3D_MAX_TEXTURES; k++) {
+        for (int k = 0; k < GFX3D_GPU_TEXTURES; k++) {
             const gfx3d_coord_t *tc = &a->tex[k];
 
             out[12 + 3 * k] = st->perspective ? (tc->s * tc->w) : tc->s;
             out[13 + 3 * k] = st->perspective ? (tc->t * tc->w) : tc->t;
             out[14 + 3 * k] = st->perspective ? tc->w : 1.0f;
         }
-        memcpy(&out[12 + 3 * GFX3D_MAX_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
+        memcpy(&out[12 + 3 * GFX3D_GPU_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
     }
     v->batch_floats += 3 * GFX3D_VERTEX_FLOATS;
 }
@@ -2260,7 +2260,7 @@ line_corner(const line_draw_t *l, float x, float y)
 #define CORNER(f) c.attr.f = p[0].f + p[1].f * x + p[2].f * y;
     GFX3D_ATTR_FIELDS(CORNER)
 #undef CORNER
-    for (int k = 0; (k < GFX3D_MAX_TEXTURES) && l->st->perspective; k++)
+    for (int k = 0; (k < GFX3D_GPU_TEXTURES) && l->st->perspective; k++)
         if (c.attr.tex[k].w != 0.0f) { /* the planes hold s * w and t * w */
             c.attr.tex[k].s /= c.attr.tex[k].w;
             c.attr.tex[k].t /= c.attr.tex[k].w;
@@ -2601,7 +2601,7 @@ gpu_cpu_written(void *priv, uint32_t offset, uint32_t size)
 {
     gpu_t             *v     = (gpu_t *) priv;
     const span_t       range = { offset, (uint64_t) offset + size };
-    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_GPU_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int n = v->batch ? drawn_texels(v, &v->batch_state, texels) : 0;
 
     v->epoch++; /* copies and textures compare video memory with their snapshots before their next draw */

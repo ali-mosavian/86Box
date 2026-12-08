@@ -850,7 +850,7 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
     const gfx3d_batch_t         *b     = &op->batch;
     const image_t               *color = (const image_t *) b->color;
     SDL_GPUGraphicsPipeline     *pipe  = draw_pipeline(s, &b->pipeline, depth_format((const image_t *) b->depth));
-    SDL_GPUTextureSamplerBinding textures[GFX3D_MAX_TEXTURES + 1]; /* the stages', then the destination's */
+    SDL_GPUTextureSamplerBinding textures[GFX3D_GPU_TEXTURES + 1]; /* the stages', then the destination's */
     SDL_GPUBufferBinding         vertices;
 
     if (!pipe)
@@ -864,13 +864,13 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
     if (b->pipeline.stencil_test)
         SDL_SetGPUStencilReference(p->render, b->pipeline.stencil_ref);
     viewport_of(p->render, color->width, color->height, &b->clip);
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
         textures[i].texture = b->texture[i] ? ((const image_t *) b->texture[i])->texture : s->no_texture->texture;
         textures[i].sampler = s->sampler;
     }
-    textures[GFX3D_MAX_TEXTURES].texture = b->destination ? ((const image_t *) b->destination)->texture : s->no_destination->texture;
-    textures[GFX3D_MAX_TEXTURES].sampler = s->sampler;
-    SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_MAX_TEXTURES + 1);
+    textures[GFX3D_GPU_TEXTURES].texture = b->destination ? ((const image_t *) b->destination)->texture : s->no_destination->texture;
+    textures[GFX3D_GPU_TEXTURES].sampler = s->sampler;
+    SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_GPU_TEXTURES + 1);
     vertices.buffer = s->vertex_buffer;
     vertices.offset = SDL_VERTEX_GUARD;
     SDL_BindGPUVertexBuffers(p->render, 0, &vertices, 1);
@@ -1142,7 +1142,7 @@ create_objects(sdl_gpu_t *s)
     SDL_GPUSamplerCreateInfo      sampler;
 
     s->draw_vert        = shader(s, SHADER_CODE(draw_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    s->draw_frag        = shader(s, SHADER_CODE(draw_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, GFX3D_MAX_TEXTURES + 1);
+    s->draw_frag        = shader(s, SHADER_CODE(draw_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, GFX3D_GPU_TEXTURES + 1);
     s->clear_vert       = shader(s, SHADER_CODE(clear_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
     s->clear_color_frag = shader(s, SHADER_CODE(clear_color_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);
     s->clear_depth_frag = shader(s, SHADER_CODE(clear_depth_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);

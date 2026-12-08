@@ -257,7 +257,9 @@ typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_OTHER_ALPHA
 } gfx3d_mip_filter_t;
 
-#define GFX3D_MAX_TEXTURES 2
+/* The texture stages a draw samples, as the Radeon R100's three units. The span compiler and the GPU draw two and
+   leave a draw of more to the interpreter. */
+#define GFX3D_MAX_TEXTURES 3
 
 /* An input of a combine unit. */
 typedef enum gfx3d_source_t {
@@ -904,7 +906,8 @@ typedef struct gfx3d_coord_t {
 } gfx3d_coord_t;
 
 /* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1; w is a W apart from z and the
-   stages' w, which a depth or fog may take, as the 3dfx Voodoo's from its own iterator. */
+   stages' w, which a depth or fog may take, as the 3dfx Voodoo's from its own iterator. The span compiler holds the
+   first 16 floats, the first two stages' coordinates among them. */
 typedef struct gfx3d_attr_t {
     float         z;
     float         r, g, b, a;
