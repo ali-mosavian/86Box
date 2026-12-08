@@ -91,6 +91,7 @@ const nv_chip_t nv5_chip = {
     .pll_select_vpll        = 0,
     .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */
     .pramdac_general        = 0x11131113,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 1,
     .flat_panel             = 0,
     .cursor                 = 0,

@@ -408,6 +408,7 @@ typedef struct nv_chip_t {
     uint32_t pll_locked;              /* 680514h's lock bits, every one set: the PLLs lock as they are written */
     uint32_t pramdac_general;         /* writable PRAMDAC_GENERAL_CONTROL bits: DAC width and the 16-bit scanout
                                          format; 0: none */
+    uint32_t pramdac_test_control;    /* writable TEST_CONTROL bits: 12 test point insert, 16 DAC power-down; 0: none */
     uint8_t  pramdac_video_intr;      /* the video interrupt at 680100h-680140h, on PMC_INTR_0 bit 16 */
     uint8_t  flat_panel;              /* flat-panel TG_CONTROL and DEBUG_0 registers */
     uint8_t  cursor;                  /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
@@ -899,7 +900,7 @@ typedef struct nv_t {
     nv10_pvideo_t pvideo; /* and, before NV10, the composite of their overlay */
     nv4_pvideo_t overlay;
     uint32_t pll[4];
-    uint32_t ramdac_general, fp_tg_control, fp_debug_0;
+    uint32_t ramdac_general, ramdac_test_control, fp_tg_control, fp_debug_0;
     uint32_t direct_color[0x10000]; /* each 15 or 16 bpp pixel through the palette, at depth direct_color_bpp */
     uint8_t  direct_color_bpp;      /* 0 until the next pixel after a palette or depth change */
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;

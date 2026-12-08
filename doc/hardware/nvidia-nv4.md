@@ -450,6 +450,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   the NV10 family's XY_A and VALID[1] bits and those two words at
   `400774h`–`400778h`, and the pulse cleared only VALID[0]. Found by greg's
   `greg-pgraph-debug0-reset` on NV4 and NV5.
+- PRAMDAC TEST_CONTROL keeps bits 12 and 16; bit 16 (DAC power-down)
+  blanks the screen, as on the GeForce boards ([display](nvidia-nv15-display.md#model-choices)).
+  71.84 writes `10000h` for standby. Before, the picture stayed.
 - PBUS ROM_TIMINGS (bits 5:0, envytools `pbus.xml`), PRAMDAC
   TESTPOINT_DATA and the TV block `680700h`–`68073Ch` keep what is
   written, with no effect: 29.57's `initDac` sets `680714h` bits 31:30 by

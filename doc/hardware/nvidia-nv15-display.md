@@ -1301,7 +1301,13 @@ The emulator makes these choices where no NV15 measurement exists:
 - Load detection: INP0 bit 4 comes from the shared SVGA core. It reads 1
   while palette entry 0 has every component below `26h` and their sum
   below `4Eh`, else 0, so nouveau's probe always finds a monitor. The
-  pixel mask and DAC width are not considered. TEST_CONTROL reads 0.
+  pixel mask and DAC width are not considered.
+- TEST_CONTROL keeps bits 12 and 16. Bit 16 powers the DAC down: the
+  screen goes black as with the syncs off, which NVIDIA's drivers use for
+  standby and to turn the DAC off (29.57 `dacDisableDac`,
+  `mcPowerEnterL1`; 71.84 traced). Bit 28 reads 0: the test-level
+  comparator is not modelled. Before, TEST_CONTROL read 0 and the picture
+  stayed.
 - DDC: an EDID monitor sits on the `CR3F`/`CR3E` bus at `50h`. The
   `CR37`/`CR36` bus has no device. PMC_ENABLE bit 0 is not required.
   `CR3E` and `CR36` read only bits 2 and 3.

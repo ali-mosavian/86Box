@@ -818,7 +818,7 @@ nv_device_reset(void *priv)
     d->pramdac_video_intr = d->pramdac_video_intr_enable = 0;
     memset(d->nv3.prm, 0, sizeof(d->nv3.prm));
     memset(d->pmedia, 0, sizeof(d->pmedia));
-    d->ramdac_general = d->fp_tg_control = d->fp_debug_0 = 0;
+    d->ramdac_general = d->ramdac_test_control = d->fp_tg_control = d->fp_debug_0 = 0;
     d->pmc_intr_enable = d->ptimer_alarm = d->ptimer_intr = d->ptimer_intr_enable = 0;
     d->ptimer_ticks = 0;
     d->ptimer_fraction = 0.0;

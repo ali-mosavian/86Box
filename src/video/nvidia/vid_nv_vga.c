@@ -314,8 +314,8 @@ nv_vga_recalc(svga_t *s)
     nv_vga_update_palette(d);
     s->attrregs[0x13] = nv_vga_panning(d);
     // CR1A bits 7:6 turn the horizontal and vertical syncs off: DPMS standby, suspend and off (nouveau's
-    // nv_crtc_dpms). With no sync the monitor shows nothing.
-    s->dpms = (s->crtc[0x1a] & 0xc0) != 0;
+    // nv_crtc_dpms). With no sync the monitor shows nothing, nor with the DAC powered down (TEST_CONTROL bit 16).
+    s->dpms = (s->crtc[0x1a] & 0xc0) != 0 || (d->ramdac_test_control & NV4_PRAMDAC_DAC_POWER_DOWN);
     // The svga core's own DPMS lines count the width in character clocks, which extended scanout keeps in pixels.
     s->dpms_render = pixel_format ? nv_vga_render_off : NULL;
     if (pixel_format)

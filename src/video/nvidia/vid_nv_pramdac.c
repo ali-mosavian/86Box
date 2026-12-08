@@ -71,6 +71,7 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
     switch (addr) {
         case NV4_PRAMDAC_PLL_LOCK: return d->chip->pll_locked;
         case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
+        case NV4_PRAMDAC_TEST_CONTROL: return d->ramdac_test_control;
         case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
         case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
         default: return nv_kept_read(d, addr);
@@ -108,6 +109,13 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
             if (d->chip->pramdac_general) {
                 d->ramdac_general = value & d->chip->pramdac_general;
                 svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                nv_vga_recalctimings(d);
+            }
+            break;
+        case NV4_PRAMDAC_TEST_CONTROL:
+            // Bit 16 powers the DAC down: no picture (nouveau nvreg.h). Bit 28, the test-level sense, reads 0.
+            if (d->chip->pramdac_test_control) {
+                d->ramdac_test_control = value & d->chip->pramdac_test_control;
                 nv_vga_recalctimings(d);
             }
             break;

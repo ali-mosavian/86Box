@@ -6838,6 +6838,32 @@ test_display_attribute_state(void)
     nv3_rig_destroy(r);
 }
 
+/* PRAMDAC TEST_CONTROL (680608h) keeps bits 12 (test point insert) and 16 (DAC power-down) (nouveau nvreg.h), and
+   with bit 16 set the DAC sends no picture. NVIDIA's drivers write 10000h to blank the display for standby and when
+   they turn the DAC off, and 0 to bring it back (29.57 dacDisableDac, dacEnableDac, mcPowerEnterL1; 71.84 for
+   Windows 98 traced). Before, it read 0 and the picture stayed. */
+static void
+test_display_dac_power_down(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    nv3_rig_out(r, 0x3c4, 1);
+    nv3_rig_out(r, 0x3c5, 0x01);
+    crtc_write(r, 0x17, 0xc3);
+    crtc_write(r, 0x1a, 0x04);
+    crtc_write(r, 0x01, 0x4f);
+    crtc_write(r, 0x28, 0x02);
+    wr(r, 0x680608, 0xffffffff);
+    nv3_rig_display(r, &display);
+    CHECK(rd(r, 0x680608) == 0x00011000 && display.dpms && display.width == 640,
+          "all ones: TEST_CONTROL %08x, blank %d, %u pixels", rd(r, 0x680608), display.dpms, display.width);
+    wr(r, 0x680608, 0);
+    nv3_rig_display(r, &display);
+    CHECK(!rd(r, 0x680608) && !display.dpms, "0: TEST_CONTROL %08x, blank %d", rd(r, 0x680608), display.dpms);
+    nv3_rig_destroy(r);
+}
+
 /* PCRTC 600818h. On the GeForce2 GTS the GPIO register keeps what is written: NVIDIA's drivers set bit 16 at start-up
    and clear it by read-modify-write later (71.84 for Windows 98; 66.94 and 71.89 alike). The GeForce 256 has
    no GPIO register there: the address aliases CURSOR_CONFIG (nouveau nvreg.h), and the drivers write it before any
@@ -7362,6 +7388,7 @@ static const test_t display_tests[] = {
     { "double-scanned cursor", test_display_cursor_double_scan },
     { "DPMS",             test_display_dpms             },
     { "PCRTC GPIO",       test_display_pcrtc_gpio       },
+    { "DAC power-down",   test_display_dac_power_down   },
     { "interlace",        test_display_interlace        },
     { "extended linear",  test_display_extended_linear  },
     { "attribute state",  test_display_attribute_state  },

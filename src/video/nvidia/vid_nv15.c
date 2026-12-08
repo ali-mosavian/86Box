@@ -140,6 +140,7 @@ const nv_chip_t nv15_chip = {
     .pll_select_vpll        = 0,
     .pll_locked             = 0xe0000000, /* VPLL, MPLL, NVPLL (bits 31-29) */
     .pramdac_general        = 0x201f1130,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 0,
     .flat_panel             = 1,
     .cursor                 = 1,

@@ -450,7 +450,8 @@ if(BUILD_TESTING)
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:cursor address" "display:32-bit cursor" "display:inverting cursor"
         "display:double-scanned cursor" "display:attribute state"
-        "display:general control" "display:direct palette" "display:DPMS" "display:PCRTC GPIO" "display:VGA depth"
+        "display:general control" "display:direct palette" "display:DPMS" "display:PCRTC GPIO" "display:DAC power-down"
+        "display:VGA depth"
         "display:extended pel panning" "display:extended linear" "display:extended byte panning"
         "display:half dot clock" "display:PLL lock" "display:interlace"
         "display:CRTC lock" "display:PRMVGA" "display:CURSYNC" "display:raster position" "display:crystal strap")
@@ -467,7 +468,7 @@ if(BUILD_TESTING)
     set(nv15_tests
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:inverting cursor" "display:double-scanned cursor" "display:PLL lock"
-        "display:interlace" "display:attribute state" "display:CRTC lock" "display:PCRTC GPIO"
+        "display:interlace" "display:attribute state" "display:CRTC lock" "display:PCRTC GPIO" "display:DAC power-down"
         "display:PRMVGA" "display:CURSYNC" "display:raster position" "display:crystal strap"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state" "2d:FIFO access at reset"
