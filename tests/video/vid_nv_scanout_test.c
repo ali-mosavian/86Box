@@ -387,6 +387,32 @@ doubled_line(void)
     return failed;
 }
 
+/* An overlay stop ends the buffer shown at the next vblank and raises its interrupt: the RMs' videoStopOverlay_NV10
+   writes STOP while BUFFER says a buffer is in use and holds the overlay (PvideoStopActive) until the PVIDEO interrupt
+   that follows clears it (videoGetEventStatus_NV10, videoServiceEvent_NV10, XP 29.57). Before, STOP dropped the
+   buffer with no interrupt, and the RM refused the client's overlay from then on. Returns 1 on a failure. */
+static unsigned
+stop_interrupt(void)
+{
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR_ENABLE, 0x11);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv); /* shown from this frame */
+    nv10_pvideo_latch(&nv); /* the frame ends: buffer 0's interrupt */
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR, 0x11);
+    const uint32_t shown = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_STOP, 1);
+    const uint32_t stopping = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    const uint32_t intr = nv10_pvideo_read(&nv, NV10_PVIDEO_INTR, 1), after = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    if (shown != 1 || stopping != 1 || intr != 1 || after || !nv10_pvideo_pending(&nv)) {
+        fprintf(stderr, "overlay stop: BUFFER %x, %x at the stop, %x after; INTR %x after the vblank\n", shown, stopping,
+                after, intr);
+        return 1;
+    }
+    return 0;
+}
+
 static void
 attach(void)
 {
@@ -435,6 +461,7 @@ main(void)
     }
     failed += point_in_rows();
     failed += doubled_line();
+    failed += stop_interrupt();
     for (unsigned kind = 0; kind < SCANOUTS; kind++)
         printf("%-8s %4u vectors, %u failed\n", scanout_names[kind], cases[kind], failures[kind]);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;

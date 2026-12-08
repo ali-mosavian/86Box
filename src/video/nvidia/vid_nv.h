@@ -719,6 +719,7 @@ enum {
 typedef struct {
     uint32_t buffer[2][PVIDEO_REG_COUNT], active[PVIDEO_REG_COUNT];
     uint32_t intr, intr_enable, pending, scanning, stop, key, active_key;
+    uint32_t stopping; /* the buffer a STOP ends at the next vblank, with its interrupt */
     unsigned slot;
     int display, dirty;
     gfx3d_overlay_t composite;
