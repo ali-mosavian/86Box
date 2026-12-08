@@ -118,7 +118,9 @@
  *              Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
  *              ComputeWBufferDepth (the W buffer's formats, range and
  *              clear values, which its and Windows 98 4.13.7189's
- *              traces of WDEPTH.EXE show alike).
+ *              traces of WDEPTH.EXE show alike); SetWrapModeByCoordSet
+ *              and SetTexFilter_WrapUVW0-2 (D3DRS_WRAPn's U and V into
+ *              TXFILTER's WRAPEN_S [22] and WRAPEN_T [26]).
  *
  *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
  *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug")
@@ -1093,6 +1095,48 @@ to_gfx3d(const radeon_t *dev, const radeon_vertex_t *v, gfx3d_vertex_t *g)
         unit_coords(dev, v, R3D_BUMP_UNIT, &st->bump.map, &g->attr.tex[dev->r3d.bump_coord]);
 }
 
+/* to as the shorter way round a map side long from from. */
+static float
+shorter(float from, float to, float side)
+{
+    const float d = to - from;
+
+    return (d > (side / 2.0f)) ? (to - side) : ((d < (-side / 2.0f)) ? (to + side) : to);
+}
+
+/* TXFILTER's WRAPEN_S and WRAPEN_T: Direct3D's texture wrap, for which
+   ATI's Direct3D driver sets them, D3DRS_WRAPn's U and V on unit n [5]:
+   each axis wrapped takes the shorter way round the texture's 0-1 range
+   between the n vertices, each vertex past the first moved by a whole
+   range towards it (modelled: from the first vertex). */
+static void
+wrap_coords(const radeon_t *dev, gfx3d_vertex_t *v, unsigned n)
+{
+    for (unsigned u = 0; u < R3D_UNITS; u++) {
+        const int              slot   = dev->r3d.slot[u];
+        const uint32_t         filter = reg(dev, R3D_PP_TXFILTER(u));
+        const gfx3d_texture_t *tex;
+        float                  ss;
+        float                  ts;
+
+        if ((slot < 0) || !(filter & (TXFILTER_WRAPEN_S | TXFILTER_WRAPEN_T)))
+            continue;
+        tex = &dev->r3d.state.texture[slot];
+        if (tex->cube)
+            continue;
+        coord_scale(dev, u, tex, &ss, &ts);
+        for (unsigned i = 1; i < n; i++) {
+            gfx3d_coord_t       *c     = &v[i].attr.tex[slot];
+            const gfx3d_coord_t *first = &v[0].attr.tex[slot];
+
+            if (filter & TXFILTER_WRAPEN_S)
+                c->s = shorter(first->s, c->s, ss);
+            if (filter & TXFILTER_WRAPEN_T)
+                c->t = shorter(first->t, c->t, ts);
+        }
+    }
+}
+
 gfx3d_coverage_t
 radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_t *v1, const radeon_vertex_t *v2)
 {
@@ -1102,6 +1146,7 @@ radeon_gfx3d_triangle(radeon_t *dev, const radeon_vertex_t *v0, const radeon_ver
     to_gfx3d(dev, v0, &v[0]);
     to_gfx3d(dev, v1, &v[1]);
     to_gfx3d(dev, v2, &v[2]);
+    wrap_coords(dev, v, 3);
     gfx3d_guard_take(dev->lane.guard);
     c = gfx3d_draw(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], &v[2], dev->r3d.pixel_center);
     gfx3d_guard_drew_triangle(dev->lane.guard, &dev->r3d.state, &v[0], &v[1], &v[2]);
@@ -1122,6 +1167,7 @@ radeon_gfx3d_line(radeon_t *dev, const radeon_vertex_t *v0, const radeon_vertex_
 
     to_gfx3d(dev, v0, &v[0]);
     to_gfx3d(dev, v1, &v[1]);
+    wrap_coords(dev, v, 2);
     gfx3d_guard_take(dev->lane.guard);
     if ((reg(dev, R3D_SE_CNTL) & SE_WIDELINE) && (width > 1.0f))
         c = gfx3d_stippled_wide_line(dev->lane.renderer, &dev->r3d.state, &v[0], &v[1], width, dev->r3d.pixel_center, s);

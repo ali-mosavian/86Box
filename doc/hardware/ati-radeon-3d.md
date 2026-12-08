@@ -529,9 +529,9 @@ Unit n's six registers are at 1C54h + 18h·n (TXFILTER, TXFORMAT, TXOFFSET, TXCB
 | [19:16] | MAX_MIP_LEVEL | Levels beyond the base (Mesa writes the level count − 1) |
 | 20 | YUV_TO_RGB | Convert 4:2:2 or planar YUV texels to RGB |
 | 21 | YUV_TEMPERATURE | 0 cool, 1 hot |
-| 22 | WRAPEN_S | No driver sets it |
+| 22 | WRAPEN_S | Direct3D's texture wrap of S: ATI's XP Direct3D driver sets it for D3DRS_WRAPn's U on unit n ([wraps](#filters-lod-and-wraps)) |
 | [25:23] | CLAMP_S | [Wrap codes](#filters-lod-and-wraps) |
-| 26 | WRAPEN_T | No driver sets it |
+| 26 | WRAPEN_T | The same of T, for D3DRS_WRAPn's V |
 | [29:27] | CLAMP_T | As CLAMP_S |
 | 31 | BORDER_MODE | 0 OpenGL, 1 Direct3D (Mesa sets it for GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER, radeonSetTexWrap) |
 
@@ -1182,6 +1182,12 @@ LOD bias: the byte is signed, −1.0 ≤ bias < 4.0; Mesa maps [−1, 0] onto [�
 | 6 | CLAMP_GL | GL_CLAMP; with BORDER_MODE 1 GL_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
 | 7 | MIRROR_CLAMP_GL | GL_MIRROR_CLAMP; with BORDER_MODE 1 GL_MIRROR_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
 
+WRAPEN_S and WRAPEN_T are Direct3D's texture wrapping: ATI's XP Direct3D driver writes D3DRS_WRAPn's U and V bits into
+unit n's bits 22 and 26 (6.13.3276's ati3d1ag.dll, SetWrapModeByCoordSet and SetTexFilter_WrapUVW0-2, decompiled), and
+Direct3D defines the wrap as taking the shorter way round the texture's 0-1 range between the vertices. The model
+moves each vertex of a triangle or line past the first by a whole range when its S or T lies more than half a range
+from the first's.
+
 ### Blend stage arithmetic
 
 Arguments are 0.0-1.0 per channel; COMP_ARG replaces an argument x with 1 − x (Mesa radeon_texstate.c; "BLEND_CTL_ADD
@@ -1366,6 +1372,7 @@ The 3D functions:
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh); not under FOG_TABLE |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
+| `threed_wrapen_tests` | WRAPEN_S and WRAPEN_T alone and together: S and T from 0.875 to 0.125 run through 1.0; a line too |
 | `threed_border_mode_tests` | CLAMP 6 and 7 with BORDER_MODE read the border colour past S or T 1; 6 without it the last texel |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
@@ -1458,7 +1465,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
   NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
-  4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
+  4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from
+  a primitive's first vertex, and not on cube maps. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source; table fog, shadow compare, anti-aliasing and occlusion
   counts are stored, not drawn.

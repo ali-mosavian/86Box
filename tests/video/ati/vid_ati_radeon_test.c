@@ -3409,6 +3409,77 @@ threed_border_mode_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* TXFILTER's WRAPEN_S [22] and WRAPEN_T [26]: ATI's Direct3D driver
+   sets them for D3DRS_WRAPn's U and V [ati3d1ag.dll 6.13.3276,
+   SetWrapModeByCoordSet, decompiled], Direct3D's texture wrapping: S
+   and T take the shorter way round the map between the vertices. A
+   16x16 quad of a 32x32 micro-tiled RGB565 texture, S and T from 0.875
+   at the top left to 0.125: wrapped, they run up through 1.0. Pixel
+   (x, y) reads column (S at x + 0.5) * 32 and row (T at y + 0.5) * 32. */
+static void
+threed_wrapen_tests(void)
+{
+    static const float c[6][2] = {
+        { 0, 0 },
+        { 1, 0 },
+        { 0, 1 },
+        { 1, 0 },
+        { 1, 1 },
+        { 0, 1 }
+    };
+    uint32_t p[2 + 6 * 8];
+    uint32_t line[2 + 2 * 8];
+
+    threed_open();
+    micro_level(R3D_TEX, 32);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFORMAT(0), 4 | (5u << 8) | (5u << 12)); /* RGB565, 32x32 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);        /* micro tiled */
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    p[0] = VF_D3D | VF_ST0;
+    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 6; v++) {
+        uint32_t *d = &p[2 + 8 * v];
+
+        d[0] = fl(c[v][0] * 16.0f);
+        d[1] = fl(c[v][1] * 16.0f);
+        d[2] = fl(0.5f);
+        d[3] = fl(1.0f);
+        d[4] = 0xffffffff;
+        d[5] = 0xff000000;
+        d[6] = fl(c[v][0] ? 0.125f : 0.875f);
+        d[7] = fl(c[v][1] ? 0.125f : 0.875f);
+    }
+    line[0] = p[0];
+    for (unsigned v = 0; v < 2; v++) {
+        uint32_t *d = &line[2 + 8 * v];
+
+        memcpy(d, &p[2 + 8 * v], 8 * 4);
+        d[1] = fl(20.5f);
+        d[7] = fl(0.25f);
+    }
+    for (unsigned k = 0; k < 4; k++) {
+        const int      ws     = k & 1;
+        const int      wt     = !!(k & 2);
+        const unsigned near_s = ws ? 29 : 24; /* at x 2: (0.875 + 0.25 * 2.5 / 16) * 32, or less 0.75 * 2.5 / 16 */
+        const unsigned far_s  = ws ? 2 : 7;   /* at x 13: 34 & 31, or 7 */
+        const unsigned near_t = wt ? 29 : 24;
+        const unsigned far_t  = wt ? 2 : 7;
+
+        wr(R3D_PP_TXFILTER(0), (ws ? 0x00400000u : 0) | (wt ? 0x04000000u : 0));
+        packet3(0x29, 2 + 6 * 8, p);
+        CHECK((px(2, 13) == texel565(near_s, far_t, 32)) && (px(13, 2) == texel565(far_s, near_t, 32)));
+        /* a line along y 20, T 0.25: at x 13, S 34 to 34.75 texels
+           wrapped, else 8.5 to 7.75 (a line's sample point aside) */
+        line[1] = (VF_TRIS & ~VF_PRIM_MASK) | 2 | (2u << VF_NUM_SHIFT);
+        packet3(0x29, 2 + 2 * 8, line);
+        CHECK(ws ? (px(13, 20) == texel565(2, 8, 32)) : ((px(13, 20) == texel565(7, 8, 32)) || (px(13, 20) == texel565(8, 8, 32))));
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* With render threads the bytes a held draw only samples are read
    without landing it: its texture, read through the aperture or by the
    engines as vertices, indices or the ring are, and bytes between its
@@ -5124,6 +5195,7 @@ main(void)
     threed_color_key_tests();
     threed_i8_alpha_tests();
     threed_border_mode_tests();
+    threed_wrapen_tests();
     threed_route_tests();
     threed_combine_tests();
     threed_bus_texture_tests();

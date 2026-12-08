@@ -191,6 +191,8 @@
 #define R3D_BUMP_UNIT      2          /* the unit a bump map takes */
 
 /* PP_TXFILTER */
+#define TXFILTER_WRAPEN_S    0x00400000 /* Direct3D's texture wrap of S */
+#define TXFILTER_WRAPEN_T    0x04000000 /* and of T */
 #define TXFILTER_BORDER_MODE 0x80000000 /* D3D's border: GL's clamps clamp to the border */
 
 /* PP_TXFORMAT */
