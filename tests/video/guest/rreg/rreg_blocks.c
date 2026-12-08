@@ -11,6 +11,7 @@ const rr_block rr_blocks[] = {
     { "3dgeom", rr_cases_3dgeom },
     { "3dtex",  rr_cases_3dtex  },
     { "tcl",    rr_cases_tcl    },
+    { "mpeg",   rr_cases_mpeg   },
     { "disp",   rr_cases_disp   },
     { 0,        0               }
 };
