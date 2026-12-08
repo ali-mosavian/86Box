@@ -78,7 +78,12 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_YUV410,
     /* a bump map's (gfx3d_bump_t): du in byte 0 and dv in byte 1, two's complement; as ARGB8888 du + 128 on red and
        dv + 128 on green, so that a filter weighs them linearly, blue and alpha FFh */
-    GFX3D_FMT_DUDV88
+    GFX3D_FMT_DUDV88,
+    /* channels of a colour alone, the channels they lack FFh as ARGB8888, as A8's colour: a byte of its red; a byte of
+       its blue; green above blue in 16 bits, the colour's low bytes (doc/gfx3d/rules.md) */
+    GFX3D_FMT_R8,
+    GFX3D_FMT_B8,
+    GFX3D_FMT_G8B8
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {

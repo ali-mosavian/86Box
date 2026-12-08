@@ -51,6 +51,8 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_I8:
         case GFX3D_FMT_YUV420: /* its Y */
         case GFX3D_FMT_YUV410:
+        case GFX3D_FMT_R8:
+        case GFX3D_FMT_B8:
             return 1;
         case GFX3D_FMT_AI88:
         case GFX3D_FMT_ARGB1555:
@@ -61,6 +63,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_UYVY:
         case GFX3D_FMT_Y16:
         case GFX3D_FMT_DUDV88:
+        case GFX3D_FMT_G8B8:
             return 2;
         case GFX3D_FMT_RGB888:
             return 3;
@@ -110,6 +113,12 @@ gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
             return (r * 77 + g * 151 + b * 28) >> 8;
         case GFX3D_FMT_Y16:
             return ((r * 77 + g * 151 + b * 28) >> 8) * 0x101;
+        case GFX3D_FMT_R8:
+            return r;
+        case GFX3D_FMT_B8:
+            return b;
+        case GFX3D_FMT_G8B8:
+            return color & 0xffff;
         default:
             return 0;
     }
@@ -163,6 +172,12 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return argb((p >> 8) & 0xff, i, i, i);
         case GFX3D_FMT_DUDV88:
             return argb(0xff, (p & 0xff) ^ 0x80, ((p >> 8) & 0xff) ^ 0x80, 0xff);
+        case GFX3D_FMT_R8:
+            return 0xff00ffff | ((p & 0xff) << 16);
+        case GFX3D_FMT_B8:
+            return 0xffffff00 | (p & 0xff);
+        case GFX3D_FMT_G8B8:
+            return 0xffff0000 | (p & 0xffff);
         default:
             return 0;
     }

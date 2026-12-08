@@ -5959,6 +5959,109 @@ test_renderer_blend_signed(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* Targets of a colour's red, its blue, or its green above its blue (ATI's R8, NVIDIA's B8 and G8B8): what a draw stores
+   of 0x80c0a060; 0x10203040 added to a destination of 40h in each byte; and, with the source weighed by one less the
+   destination's alpha, the destination kept, for the alpha these targets lack reads FFh. The span compiler refuses
+   them. */
+static void
+test_target_channels(void)
+{
+    static const struct {
+        gfx3d_format_t format;
+        unsigned int   bytes;
+        uint32_t       drawn, read, destination, added;
+    } targets[] = {
+        { GFX3D_FMT_R8,   1, 0xc0,   0xffc0ffff, 0x40,   0x60   },
+        { GFX3D_FMT_B8,   1, 0x60,   0xffffff60, 0x40,   0x80   },
+        { GFX3D_FMT_G8B8, 2, 0xa060, 0xffffa060, 0x4040, 0x7080 }
+    };
+    gfx3d_state_t st;
+
+    for (size_t t = 0; t < (sizeof(targets) / sizeof(targets[0])); t++) {
+        const unsigned int bytes = targets[t].bytes;
+        const uint32_t     at    = (1 * WIDTH + 1) * bytes;
+
+        CHECK(gfx3d_bytes_per_pixel(targets[t].format) == bytes);
+        CHECK(gfx3d_pack_color(targets[t].format, 0x80c0a060) == targets[t].drawn);
+        CHECK(gfx3d_unpack_color(targets[t].format, targets[t].drawn, NULL) == targets[t].read);
+        for (int c = 0; c < 3; c++) {
+            const uint32_t       color = c ? 0x10203040 : 0x80c0a060;
+            const uint32_t       want  = (c == 0) ? targets[t].drawn : ((c == 1) ? targets[t].added : targets[t].destination);
+            const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0, color), vertex(8, 0, 0, color), vertex(0, 8, 0, color) };
+
+            state_rgb565(&st);
+            st.color_format       = targets[t].format;
+            st.color_buffer.pitch = WIDTH * bytes;
+            st.gouraud            = 0;
+            st.blend              = c != 0;
+            st.blend_src          = (c == 2) ? GFX3D_BLEND_INV_DST_ALPHA : GFX3D_BLEND_ONE;
+            st.blend_dst          = GFX3D_BLEND_ONE;
+            memset(vram, 0, sizeof(vram));
+            gfx3d_store_le(vram + at, bytes, c ? targets[t].destination : 0);
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            if (gfx3d_load_le(vram + at, bytes) != want) {
+                fprintf(stderr, "target format %d case %d: %x, want %x\n", targets[t].format, c,
+                        gfx3d_load_le(vram + at, bytes), want);
+                failures++;
+            }
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+        {
+            gfx3d_jit_layout_t layout;
+
+            st.color_format = GFX3D_FMT_ARGB8888;
+            CHECK(gfx3d_jit_covered(&st, &layout));
+            st.color_format = targets[t].format;
+            CHECK(!gfx3d_jit_covered(&st, &layout));
+        }
+#endif
+    }
+}
+
+/* Shaded triangles blended over one another into each of those targets by a renderer, compiled or not and on four
+   threads, as the interpreter draws them. */
+static void
+test_renderer_target_channels(void)
+{
+    static const gfx3d_format_t formats[3] = { GFX3D_FMT_R8, GFX3D_FMT_B8, GFX3D_FMT_G8B8 };
+    static uint8_t              expected[sizeof(vram)];
+    gfx3d_renderer_t           *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t               st;
+
+    if (!renderer)
+        return;
+    for (size_t f = 0; f < 3; f++) {
+        state_rgb565(&st);
+        st.color_format       = formats[f];
+        st.color_buffer.pitch = WIDTH * gfx3d_bytes_per_pixel(formats[f]);
+        st.blend              = 1;
+        st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+        for (int pass = 0; pass < 3; pass++) {
+            gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+            memset(vram, 0x5a, sizeof(vram));
+            for (int k = 0; k < 4; k++) {
+                const gfx3d_vertex_t v[3] = { vertex((float) (3 * k), 0, 0, 0x80ff4020 + 0x10203 * k),
+                                              vertex(31, (float) (5 * k), 0, 0x40206080),
+                                              vertex(0, 31, 0, 0xc01080f0 - 0x30000 * k) };
+
+                if (pass)
+                    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            }
+            if (pass) {
+                gfx3d_synchronize(renderer);
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            } else
+                memcpy(expected, vram, sizeof(vram));
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* Every constant factor against every factor the compiler compiles, either way round, each operation, wrapped or
    clamped, under both arithmetics and products and through the four-pixel loop and the one of single pixels (a
    destination key that keys nothing), into every target format, draws as the interpreter draws it on x86-64. A state
@@ -11895,6 +11998,8 @@ main(void)
     test_renderer_blend_constant();
     test_blend_signed();
     test_renderer_blend_signed();
+    test_target_channels();
+    test_renderer_target_channels();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();

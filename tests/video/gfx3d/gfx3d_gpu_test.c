@@ -2912,6 +2912,36 @@ test_blend_signed(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* Targets of a colour's red, its blue, or its green above its blue, drawn by the device as in memory: shaded, and
+   blended over what is there by the destination's alpha, which these targets lack and read as FFh. */
+static void
+test_target_channels(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char    *name;
+        gfx3d_format_t format;
+    } targets[] = {
+        { "r8",   GFX3D_FMT_R8   },
+        { "b8",   GFX3D_FMT_B8   },
+        { "g8b8", GFX3D_FMT_G8B8 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    char              name[32];
+
+    for (size_t t = 0; gpu && (t < (sizeof(targets) / sizeof(targets[0]))); t++)
+        for (int blend = 0; blend < 2; blend++) {
+            reset_memory();
+            target(&st, targets[t].format);
+            st.blend     = blend;
+            st.blend_src = GFX3D_BLEND_DST_ALPHA;
+            st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+            snprintf(name, sizeof(name), "%s%s", targets[t].name, blend ? " blended" : "");
+            check_on_device(gpu, name, &st, NULL, blend ? 2 : 1);
+        }
+    gfx3d_renderer_close(gpu);
+}
+
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
    drawn in memory, triangle and line. Run last, as test_blend_constant. */
 static void
@@ -3856,6 +3886,7 @@ main(int argc, char **argv)
     test_key_color(backend);
     test_swizzled_buffers(backend);
     test_blend_signed(backend);
+    test_target_channels(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

@@ -461,7 +461,10 @@ target_layout(gfx3d_format_t format, int bits[4])
         { GFX3D_FMT_ARGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 8 } },
         { GFX3D_FMT_AI44,     SH_MIX_INTENSITY, { 4, 4, 4, 4 } },
         { GFX3D_FMT_A8,       SH_MIX_CHANNELS,  { 0, 0, 0, 8 } },
-        { GFX3D_FMT_Y8,       SH_MIX_LUMA,      { 8, 8, 8, 0 } }
+        { GFX3D_FMT_Y8,       SH_MIX_LUMA,      { 8, 8, 8, 0 } },
+        { GFX3D_FMT_R8,       SH_MIX_CHANNELS,  { 8, 0, 0, 0 } },
+        { GFX3D_FMT_B8,       SH_MIX_CHANNELS,  { 0, 0, 8, 0 } },
+        { GFX3D_FMT_G8B8,     SH_MIX_CHANNELS,  { 0, 8, 8, 0 } }
     };
 
     for (size_t i = 0; i < (sizeof(layouts) / sizeof(layouts[0])); i++)
