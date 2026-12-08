@@ -305,17 +305,47 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     return 1;
 }
 
-/* A vertex as the class's vertex words hold it: x, y, z and 1/w as floats, the diffuse color as A8R8G8B8, the
-   specular color with the fog in its alpha, and the coordinates of texture 0, then in class 55h of texture 1. */
-static gfx3d_vertex_t
-nv_d3d_vertex(const uint32_t *words, int multitexture)
+/* A screen coordinate as signed 12.4 fixed point, held to 16 bits: truncated toward zero, below 1/16 zero, held to
+   -2048..2047.9375. NV3's TLV (envytools nvhw/pgraph_d3d_nv3.c) and the TNT's TLVERTEX SX and SY
+   (doc/hardware/nvidia-nv15-celsius.md, "Legacy arithmetic on NV15"). */
+static uint32_t
+nv_d3d_xy_fixed(uint32_t value)
 {
+    const int exponent = (int) ((value >> 23) & 0xff);
+    const int sign     = value >> 31;
+    uint32_t  fixed    = (value & 0x7fffff) | (1u << 23);
+
+    if (exponent > 0x7f + 10)
+        fixed = 0x7fff + (sign ? 1 : 0);
+    else if (exponent < 0x7f - 4)
+        fixed = 0;
+    else {
+        fixed >>= 0x7f + 10 - exponent + 24 - 15;
+        if (sign)
+            fixed = (uint32_t) -(int32_t) fixed;
+    }
+    return fixed & 0xffff;
+}
+
+/* A vertex as the class's vertex words hold it: x, y, z and 1/w as floats, the diffuse color as A8R8G8B8, the
+   specular color with the fog in its alpha, and the coordinates of texture 0, then in class 55h of texture 1. The
+   TNT family (`tnt`) keeps x and y as 12.4 fixed point and drops the low 6 bits of 1/w and the coordinates
+   (doc/hardware/nvidia-nv15-celsius.md, "Legacy fields"; envytools hwtest/pgraph_class_d3d56.cc); NV10's translation
+   keeps the floats. The model converts them as it draws. */
+static gfx3d_vertex_t
+nv_d3d_vertex(const uint32_t *words, int multitexture, int tnt)
+{
+    static const unsigned cleared[] = { 3, 6, 7, 8, 9 };
     gfx3d_vertex_t vertex;
+    uint32_t kept[10];
     float values[10];
     memset(&vertex, 0, sizeof(vertex));
-    memcpy(values, words, sizeof(values));
-    vertex.x = values[0];
-    vertex.y = values[1];
+    memcpy(kept, words, sizeof(kept));
+    for (unsigned i = 0; tnt && i < sizeof(cleared) / sizeof(cleared[0]); i++)
+        kept[cleared[i]] &= ~0x3fu;
+    memcpy(values, kept, sizeof(values));
+    vertex.x = tnt ? (int16_t) nv_d3d_xy_fixed(words[0]) / 16.0f : values[0];
+    vertex.y = tnt ? (int16_t) nv_d3d_xy_fixed(words[1]) / 16.0f : values[1];
     vertex.attr.z = values[2];
     vertex.attr.r = (words[4] >> 16) & 255;
     vertex.attr.g = (words[4] >> 8) & 255;
@@ -406,6 +436,7 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
         return;
     const float pixel_center = (state->control & 0x2000) ? 0.5f : 0.0f;
     const unsigned cull = (state->control >> 20) & 3;
+    const int tnt = !d->chip->celsius;
     if (!cull)
         return;
     for (unsigned shift = 0; shift < 24; shift += 12) {
@@ -416,9 +447,9 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
             continue;
         if (target->multitexture && (i0 >= 8 || i1 >= 8 || i2 >= 8))
             continue;
-        gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture),
-                                       nv_d3d_vertex(state->vertex[i1], target->multitexture),
-                                       nv_d3d_vertex(state->vertex[i2], target->multitexture) };
+        gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture, tnt),
+                                       nv_d3d_vertex(state->vertex[i1], target->multitexture, tnt),
+                                       nv_d3d_vertex(state->vertex[i2], target->multitexture, tnt) };
         nv_d3d_cylindrical(state, target, vertices);
         const float area = (vertices[1].x - vertices[0].x) * (vertices[2].y - vertices[0].y) -
                            (vertices[1].y - vertices[0].y) * (vertices[2].x - vertices[0].x);
@@ -832,26 +863,6 @@ const nv_class_t nv4_d3d0_class = {
 #define NV3_D3D_VALID_TLV   (0x7fu << 16)
 #define NV3_D3D_VALID_STATE (0x1fu << 23)
 
-/* A screen coordinate as 12.4 fixed point, held to 16 bits. */
-static uint32_t
-nv3_d3d_xy(uint32_t value)
-{
-    const int exponent = (int) ((value >> 23) & 0xff);
-    const int sign     = value >> 31;
-    uint32_t  fixed    = (value & 0x7fffff) | (1u << 23);
-
-    if (exponent > 0x7f + 10)
-        fixed = 0x7fff + (sign ? 1 : 0);
-    else if (exponent < 0x7f - 4)
-        fixed = 0;
-    else {
-        fixed >>= 0x7f + 10 - exponent + 24 - 15;
-        if (sign)
-            fixed = (uint32_t) -(int32_t) fixed;
-    }
-    return fixed & 0xffff;
-}
-
 /* A depth of 0 to 1 as 24 bits, inverted. */
 static uint32_t
 nv3_d3d_z(uint32_t value)
@@ -1215,11 +1226,11 @@ nv3_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             *valid |= 1u << 17;
             break;
         case NV3_D3D_TLVERTEX_SX:
-            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff0000u) | nv3_d3d_xy(data);
+            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff0000u) | nv_d3d_xy_fixed(data);
             *valid |= 1u << 21;
             break;
         case NV3_D3D_TLVERTEX_SY:
-            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff) | (nv3_d3d_xy(data) << 16);
+            *nv3_pgraph_reg(d, NV3_TLV_XY) = (nv3_pgraph_get(d, NV3_TLV_XY) & 0xffff) | (nv_d3d_xy_fixed(data) << 16);
             *valid |= 1u << 20;
             break;
         case NV3_D3D_TLVERTEX_SZ: {

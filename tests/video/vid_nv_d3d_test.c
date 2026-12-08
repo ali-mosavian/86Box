@@ -229,12 +229,16 @@ nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
     (void) target;
 }
 
+/* The vertices of the last triangle drawn. */
+static gfx3d_vertex_t drawn_vertices[3];
+
 gfx3d_coverage_t
 nv_gfx3d_draw(nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
 {
     const gfx3d_coverage_t none = { 0, 0 };
     (void) d;
     drawn = *state;
+    memcpy(drawn_vertices, vertices, sizeof(drawn_vertices));
     draws++;
     gfx3d_draw_triangle(&memory, state, &vertices[0], &vertices[1], &vertices[2], pixel_center);
     return none;
@@ -380,6 +384,17 @@ float_word(float value)
     uint32_t word;
     memcpy(&word, &value, sizeof(word));
     return word;
+}
+
+/* A device of the TNT family (`celsius` 0), or of the GeForce family, whose PGRAPH runs the legacy classes on
+   Celsius. */
+static nv_t *
+new_device(int celsius)
+{
+    static nv_chip_t chips[2] = { { .celsius = 0 }, { .celsius = 1 } };
+    nv_t *d = calloc(1, sizeof(nv_t));
+    d->chip = &chips[celsius != 0];
+    return d;
 }
 
 /* Every field of CONTROL, BLEND and a texture's FORMAT and FILTER, on a R5G6B5 target. */
@@ -681,7 +696,7 @@ test_combiner_complement(void)
 static void
 test_translate_once(void)
 {
-    nv_t *d = calloc(1, sizeof(nv_t));
+    nv_t *d = new_device(0);
     const nv_class_t *cls = &nv_d3d5_class;
     const float corners[3][2] = { { 0, 0 }, { 32, 0 }, { 0, 32 } };
     for (unsigned v = 0; v < 3; v++) {
@@ -714,7 +729,7 @@ test_translate_once(void)
 static void
 test_stencil_draw(void)
 {
-    nv_t *d = calloc(1, sizeof(nv_t));
+    nv_t *d = new_device(0);
     const nv_class_t *cls = &nv_d3d6_class;
     const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
     uint32_t zeta = 0xabcdef00, pixel;
@@ -757,7 +772,7 @@ cylindrical_red(int v, unsigned address, int cylindrical)
 {
     static const uint32_t texels[4] = { 0xff00ff00, 0xffff0000, 0xffff0000, 0xff00ff00 };
     static const float corners[3][3] = { { 0, 0, 0.875f }, { 16, 0, 0.125f }, { 0, 16, 0.875f } };
-    nv_t *d = calloc(1, sizeof(nv_t));
+    nv_t *d = new_device(0);
     const nv_class_t *cls = &nv_d3d5_class;
     const unsigned shift = v ? 28 : 24;
     unsigned red = 0;
@@ -805,7 +820,7 @@ test_cylindrical_wrap(void)
 static void
 test_dma_texture(void)
 {
-    nv_t *d = calloc(1, sizeof(nv_t));
+    nv_t *d = new_device(0);
     const nv_class_t *cls = &nv_d3d5_class;
     const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
     const uint32_t texel = 0xff00ff00;
@@ -834,6 +849,48 @@ test_dma_texture(void)
     free(d);
 }
 
+/* TLVERTEX on the TNT family (doc/hardware/nvidia-nv15-celsius.md, "Legacy fields" and "Legacy arithmetic on NV15";
+   envytools hwtest/pgraph_class_d3d56.cc): SX and SY become signed 12.4 fixed point, truncated toward zero, below
+   1/16 zero and held to -2048..2047.9375; TU, TV and RHW lose their low 6 bits; SZ stays. NV10's translation copies
+   the floats. */
+static void
+test_tnt_vertices(void)
+{
+    static const float xs[3] = { 4000.0f, -3000.0f, 3.99f }, ys[3] = { 0.03f, 2.0f, -5.97f };
+    static const float tnt_xs[3] = { 2047.9375f, -2048.0f, 3.9375f }, tnt_ys[3] = { 0.0f, 2.0f, -5.9375f };
+    for (int celsius = 0; celsius < 2; celsius++) {
+        nv_t *d = new_device(celsius);
+        const nv_class_t *cls = &nv_d3d5_class;
+        surface_format = 0xc << 8;
+        for (unsigned v = 0; v < 3; v++) {
+            cls->method(d, cls, 0, 0, 0x400 + v * 32, float_word(xs[v]));
+            cls->method(d, cls, 0, 0, 0x404 + v * 32, float_word(ys[v]));
+            cls->method(d, cls, 0, 0, 0x408 + v * 32, 0x3f00003f);
+            cls->method(d, cls, 0, 0, 0x40c + v * 32, 0x3f80003f);
+            cls->method(d, cls, 0, 0, 0x418 + v * 32, 0x3e80007f);
+            cls->method(d, cls, 0, 0, 0x41c + v * 32, 0xbf40003f);
+        }
+        cls->method(d, cls, 0, 0, 0x314, 1u << 20); /* no culling */
+        draws = 0;
+        cls->method(d, cls, 0, 0, 0x600, 0x210);
+        CHECK(draws == 1, "%s: the triangle draws", celsius ? "NV10" : "TNT");
+        for (unsigned v = 0; v < 3 && draws; v++) {
+            const gfx3d_vertex_t *vertex = &drawn_vertices[v];
+            const float x = celsius ? xs[v] : tnt_xs[v], y = celsius ? ys[v] : tnt_ys[v];
+            CHECK(vertex->x == x && vertex->y == y, "%s vertex %u: (%g, %g), expected (%g, %g)",
+                  celsius ? "NV10" : "TNT", v, vertex->x, vertex->y, x, y);
+            CHECK(float_word(vertex->attr.z) == 0x3f00003f, "SZ stays: %08x", float_word(vertex->attr.z));
+            CHECK(float_word(vertex->attr.tex[0].s) == (celsius ? 0x3e80007fu : 0x3e800040u) &&
+                  float_word(vertex->attr.tex[0].t) == (celsius ? 0xbf40003fu : 0xbf400000u) &&
+                  float_word(vertex->attr.tex[0].w) == (celsius ? 0x3f80003fu : 0x3f800000u),
+                  "%s TU, TV, RHW: %08x %08x %08x", celsius ? "NV10" : "TNT", float_word(vertex->attr.tex[0].s),
+                  float_word(vertex->attr.tex[0].t), float_word(vertex->attr.tex[0].w));
+        }
+        surface_format = 5 << 8;
+        free(d);
+    }
+}
+
 int
 main(void)
 {
@@ -849,6 +906,7 @@ main(void)
     test_dma_texture();
     test_stencil_draw();
     test_cylindrical_wrap();
+    test_tnt_vertices();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

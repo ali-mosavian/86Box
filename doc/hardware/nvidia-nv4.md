@@ -225,6 +225,10 @@ family `pgraph_class_emu_d3d56.cc`):
   triangle naming a vertex past its eight. envytools leaves draws untested.
 - `55h`'s stencil test draws on a 32-bit target's Z24S8 zeta
   ([Celsius chapter](nvidia-nv15-celsius.md)).
+- Vertices: the TNT holds SX and SY to signed 12.4 fixed point (truncated
+  toward zero, held to −2048..2047.9375) and clears the low 6 bits of TU,
+  TV and RHW; SZ stays a float (envytools' `pgraph_class_d3d56.cc`). The
+  model converts the words so as it draws; the NV10 family keeps the floats.
 - A swizzled target (`53h` FORMAT type 2, log2 width and height in bits
   23:16 and 31:24) draws in Morton order as the swizzled 2D surfaces lie,
   clipped to its size; it draws only if all of it lies inside its limit
@@ -691,6 +695,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   the mask bit MSB (BLEND low byte `A0h`, `sub_B00DC170`); the mask modes mux
   on the texel alpha's MSB, as NV10 translates them, between the diffuse
   colour and the texel or its product with the diffuse colour.
+- Classes 54h and 55h draw on the TNT family with SX and SY as 12.4 fixed
+  point and TU, TV and RHW without their low 6 bits (see Direct3D). Before,
+  the floats were drawn: a vertex at x 4000 put its edge where the float
+  lies, not at 2047.9375 (`54-vertex-fixed`, `55-vertex-fixed`).
 - M2MF's pitches (class 39h, `314h` and `318h`) are signed 16-bit values
   ([2D chapter](nvidia-nv15-2d.md)). NVIDIA's Linux 71.86 reads OpenGL's back
   buffer bottom-up with PITCH_IN `FFFFFB00h` (−1280) for `glReadPixels`.
