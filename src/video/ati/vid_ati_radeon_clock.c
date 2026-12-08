@@ -450,7 +450,10 @@ static const ati_regs_block_t pll_blocks[] = {
    pump, VCO gain and duty cycle at 4, 4 and 1; PPLL_REF_DIV to 3Fh; the
    sets' feedback dividers to 1BBh, 1F2h, 1BBh and 1BBh, each dividing by
    1 [1]. PLL_MASK_READ_B resets to 1 [1]. CLK_PWRMGT_CNTL's status bits
-   read the memory idle and its DLL locked. CLK_PIN_CNTL resets with
+   read the memory idle and its DLL locked; it resets with
+   ENGINE_DYNCLK_MODE 1, ACTIVE_HILO_LAT 3 and DYN_STOP_MODE 7 (p. 2-30).
+   VCLK_ECP_CNTL and PIXCLKS_CNTL reset to 0 (pp. 2-62, 2-63) and keep
+   all 32 bits: the DDX names fields the RRG lacks. CLK_PIN_CNTL resets with
    OSC_EN, XTL_LOW_GAIN and SCLK_DYN_START_CNTL; SPLL_CNTL and MPLL_CNTL
    as PPLL_CNTL with MODE 4; SCLK_CNTL and MCLK_CNTL with source 0 and
    their blocks forced on (M6 RRG pp. 2-33, 2-35, 2-36, 2-52, 2-54).
@@ -463,6 +466,7 @@ static const ati_regs_block_t pll_blocks[] = {
    it (p. 2-31). */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
+#define CLK_PWRMGT_RESET     (0x00e07000 | CLK_PWRMGT_DLL_READY)
 #define CORE_PLL_CNTL_RESET  0x04006403
 #define APLL_PUMP_GAIN_SHIFT 25
 #define APLL_VCO_GAIN_SHIFT  28
@@ -494,10 +498,12 @@ static const ati_regs_def_t pll_defs[] = {
     { (RADEON_PLL_PPLL_DIV_0 + 1) << 2,      0x000001f2,             0x000707ff                                   },
     { (RADEON_PLL_PPLL_DIV_0 + 2) << 2,      0x000001bb,             0x000707ff                                   },
     { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,      0x000001bb,             0x000707ff                                   },
+    { RADEON_PLL_VCLK_ECP_CNTL << 2,         0,                      0xffffffff                                   },
     { RADEON_PLL_HTOTAL_CNTL << 2,           0,                      HTOTAL_CNTL_RW                               },
     { RADEON_PLL_TEST_CNTL << 2,             RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
-    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_DLL_READY,   ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
+    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_RESET,       ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
     { RADEON_PLL_PLL_PWRMGT_CNTL << 2,       0x0007c000,             0xff1fe7ff                                   },
+    { RADEON_PLL_PIXCLKS_CNTL << 2,          0,                      0xffffffff                                   },
 };
 
 const ati_regs_table_t radeon_clock_pll = {

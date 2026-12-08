@@ -349,7 +349,7 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 02h | PPLL_CNTL | 00006403h | [below](#pixel-pll) |
 | 03h | PPLL_REF_DIV | 0000003Fh | [below](#pixel-pll) |
 | 04h-07h | PPLL_DIV_0-3 | 1BBh, 1F2h, 1BBh, 1BBh | [below](#pixel-pll) |
-| 08h | VCLK_ECP_CNTL | 0 (m) | VCLK_SRC_SEL [1:0]: 0 CPUCLK (the bus clock), 1 PSCANCLK, 2 BYTE_CLK, 3 the PPLL; VCLK_INVERT [4]; PIXCLK_ALWAYS_ONb [6]; PIXCLK_DAC_ALWAYS_ONb [7]; ECP_DIV [9:8] (0 VCLK, 1 VCLK/2, for pixel clocks above 175 MHz); ECP_FORCE_ON [18]; SUBCLK_FORCE_ON [19] |
+| 08h | VCLK_ECP_CNTL | 0 (RRG) | VCLK_SRC_SEL [1:0]: 0 CPUCLK (the bus clock), 1 PSCANCLK, 2 BYTE_CLK, 3 the PPLL; VCLK_INVERT [4]; PIXCLK_ALWAYS_ONb [6]; PIXCLK_DAC_ALWAYS_ONb [7]; ECP_DIV [9:8] (0 VCLK, 1 VCLK/2, for pixel clocks above 175 MHz); ECP_FORCE_ON [18]; SUBCLK_FORCE_ON [19] (p. 2-62). Linux's DAC load detection sets the two ALWAYS_ONb bits (radeon_legacy_encoders.c). The model gates no pixel clock |
 | 09h | HTOTAL_CNTL | ? | [Display](ati-radeon-display.md) |
 | 0Ah | M_SPLL_REF_FB_DIV | 0 | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]. The DDX calls it X_MPLL_REF_FB_DIV |
 | 0Bh | AGP_PLL_CNTL | 58000200h (RRG) | the AGP PLL: SLEEP [0], RESET [1], XSEL [3:2], TST_EN [4], TCPOFF [5], TVCOMAX [6], REF_SKEW [9:7], FB_SKEW [12:10], X0-X4 clock skews [24:13], PUMP_GAIN [27:25], VCO_GAIN [30:28]. With a ROM the gains load from ROM 70h (pinout Table 2-27): 78000200h on both boards |
@@ -360,17 +360,19 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 11h | (unnamed) | ? | written like MDLL_RDCKA by the R100 BIOS (channel B); in neither the RRG nor the DDX |
 | 12h | MCLK_CNTL | 00350000h (RRG) | MCLKA_SRC_SEL [2:0], YCLKA_SRC_SEL [6:4] (below); FORCE_MCLKA [16], FORCE_MCLKB [17], FORCE_YCLKA [18], FORCE_YCLKB [19], FORCE_MC [20], FORCE_AIC [21]; MRDCKA0/1_SOUTSEL [27:24]. [17] and [19] are R100 (DDX) |
 | 13h | PLL_TEST_CNTL | 00000200h | [below](#test-counter) |
-| 14h | CLK_PWRMGT_CNTL | ? | [below](#clock-power-management) |
+| 14h | CLK_PWRMGT_CNTL | 00E87000h (RRG, m) | [below](#clock-power-management) |
 | 15h | PLL_PWRMGT_CNTL | 0007C000h (RRG) | [below](#clock-power-management) |
 | 16h-19h, 1Ah-1Dh | CG_TEST_MACRO_RW_*, DISP_TEST_MACRO_RW_* | 0 (RRG) | test access: WRITE [27:0], READ [31:0], DATA read only, CNTL [17:0] with MISMATCH [15] read only |
 | 1Fh | MCLK_MISC | 0 (RRG) | SCLK_SOURCED_FROM_MPLL_SEL [1:0], MCLK_FROM_SPLL_DIV_SEL [2], ENABLE_SCLK_FROM_MPLL [3], DLL_READY_LAT [8], CGM_CLK_TO_OUTPIN [16], CLK_OR_COUNT_SEL [17], CGM_SPARE [18], CGM_SPARE_RD [21:20] read only |
 | 20h-22h | TV_PLL_FINE_CNTL, TV_PLL_CNTL, TV_PLL_CNTL1 | ? | TV out (DDX) |
 | 2Ah-2Ch | P2PLL_CNTL, P2PLL_REF_DIV, P2PLL_DIV_0 | ? | the second pixel PLL, for CRTC2 |
-| 2Dh | PIXCLKS_CNTL | ? | pixel clock gating; F8C0h after the 7000's DYN_CLK_1 table |
+| 2Dh | PIXCLKS_CNTL | 0 (RRG) | PIX2CLK_SRC_SEL [1:0], PIX2CLK_INVERT [4], PIX2CLK_ALWAYS_ONb [6], PIX2CLK_DAC_ALWAYS_ONb [7], PIXCLK_TV_SRC_SEL [8], PIXCLK_BLEND/GV/DIG_TMDS/LVDS/TMDS_ALWAYS_ONb [15:11] (p. 2-63); F8C0h after the 7000's DYN_CLK_1 table |
 | 2Eh | HTOTAL2_CNTL | ? | [Display](ati-radeon-display.md) |
 
-Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`). Values with no RRG tag
-are the model's resets; the model takes the RRG's where tagged, the five clock registers keeping all 32 bits.
+Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`,
+`clk_pwrmgt_tests`, `dynclk_tests`, `vclk_ecp_tests`). Values with no RRG tag are the model's resets; the model takes
+the RRG's where tagged, the five clock registers, VCLK_ECP_CNTL and PIXCLKS_CNTL keeping all 32 bits (the DDX names
+fields the RRG lacks).
 
 ### Pixel PLL
 
@@ -438,10 +440,12 @@ control register, clear SLEEP, wait, clear RESET, wait (MPLL and PPLL [1] then [
 CLK_PWRMGT_CNTL (PLL 14h, M6 RRG p. 2-30): MPLL/SPLL/PPLL/P2PLL_PWRMGT_OFF [3:0], M/S/P/P2 CLK_TURNOFF [7:4],
 TEST_MODE [9], GLOBAL_PMAN_EN [10], ENGINE_DYNCLK_MODE [12], ACTIVE_HILO_LAT [14:13], DISP_DYN_STOP_LAT [15],
 MC_BUSY [16] R, MC_INT_CNTL [17], MC_SWITCH [18], DLL_READY [19] R, DISP_PM [20], DYN_STOP_MODE [23:21],
-CG_NO1_DEBUG [29:24], TVPLL_PWRMGT_OFF [30], TVCLK_TURNOFF [31]. The R100 BIOS's script interpreter can wait while
-MC_BUSY is set and until DLL_READY is set, and its PLL_INIT uses the second (7200 POST trace, ROM; Linux
-radeon_combios.c has the same two waits). An M6 dump reads 00113400h: MC_BUSY 1, DLL_READY 0. The model reads
-MC_BUSY 0 and DLL_READY 1 and ignores writes to both (`clk_pwrmgt_tests`).
+CG_NO1_DEBUG [29:24], TVPLL_PWRMGT_OFF [30], TVCLK_TURNOFF [31]; [8] and [11] are no field. It resets with
+ENGINE_DYNCLK_MODE 1, ACTIVE_HILO_LAT 3 and DYN_STOP_MODE 7, 00E07000h. The R100 BIOS's script interpreter can wait
+while MC_BUSY is set and until DLL_READY is set, and its PLL_INIT uses the second (7200 POST trace, ROM; Linux
+radeon_combios.c, combios_parse_pll_table waits 3 and 4). An M6 dump reads 00113400h: MC_BUSY 1, DLL_READY 0. The
+model reads MC_BUSY 0 and DLL_READY 1, so resets to 00E87000h, ignores writes to both and keeps the other fields
+(`clk_pwrmgt_tests`).
 
 PLL_PWRMGT_CNTL (PLL 15h, p. 2-31): M/S/P/P2/TV PLL_TURNOFF [4:0], AGPCLK_DYN_STOP_LAT [8:5], APM_POWER_STATE
 [10:9], APM_PWRSTATE_RD [12:11] R, PM_MODE_SEL [13], EN_PWRSEQ_DONE_COND [14], EN_DISP_PARKED_COND [15], MOBILE_SU
@@ -454,7 +458,8 @@ reads 0 (D0), TCL_CLOCK_ACTIVE_RD 1 under TCL_BYPASS_DISABLE on the R100, else 0
 The 7000's DYN_CLK_1 table turns dynamic clock gating on: CLK_PWRMGT_CNTL [15:12] 3 (ENGINE_DYNCLK_MODE,
 ACTIVE_HILO_LAT 1) and DYN_STOP_MODE 0, CLK_PIN_CNTL SCLK_DYN_START_CNTL, SCLK_CNTL 00000002h (every FORCE bit
 clear), PIXCLKS_CNTL F8C0h, VCLK_ECP_CNTL [7:6] set. Linux runs DYN_CLK_1 last in its POST; the VBIOS's use of it
-is not traced. Dumps read SCLK_CNTL 7 after POST and 00810007h under X.
+is not traced. Dumps read SCLK_CNTL 7 after POST and 00810007h under X. A gated block's clock starts again as work
+reaches it, so the model keeps the fields and gates nothing: SCLK and MCLK keep their rates (`dynclk_tests`).
 
 ### Test counter
 
@@ -1006,7 +1011,8 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `vga_page_tests` | MEM_VGA_WP_SEL and _RP_SEL: their mask and the BIOS's word write; the window unpaged in VGA and extended modes; VGA_MEM_PS_EN paging each half for writes and reads, with VGA_ATI_LINEAR (32 KB) and without (8 KB of the window); the 128 KB window's B0000h half and MISC's RAM enable; a reset |
 | `clock_tests` | the test counter as the BIOS delay routine polls it; PLL_MASK_READ_B's three masked bits |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
-| `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
+| `vclk_ecp_tests` | VCLK_ECP_CNTL reset 0, declared in the trace; its gating fields and ECP_DIV kept; the pixel clock's rate unchanged |
+| `clk_pwrmgt_tests` | the RRG's reset with DLL_READY; MC_BUSY 0 and DLL_READY 1, read only; the other fields kept |
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
 | `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
 | `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks; TCL_CLOCK_ACTIVE_RD under TCL_BYPASS_DISABLE on the 7200 |
@@ -1015,6 +1021,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `mc_storage_tests` | memory timing, pad and debug registers: RRG resets, both BIOSes' table values kept |
 | `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
+| `dynclk_tests` | DYN_CLK_1's gating fields kept on both boards: SCLK_CNTL latencies and FORCE bits, MCLK_CNTL FORCE bits, SCLK_DYN_START_CNTL, PIXCLKS_CNTL (reset 0, declared); SCLK and MCLK rates unchanged |
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `bus_master_gate_tests` | BUS_MASTER_EN clear and BUS_MASTER_DIS set each stop bus reads, writes and GART table reads, video memory still reached; the CP's ring and an IB in the GART held, then run at the COMMAND or BUS_CNTL write that opens the gate |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
@@ -1066,6 +1073,8 @@ the renderer backend and does not affect this block.
   CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1.
 - PLL_PWRMGT_CNTL's APM_PWRSTATE_RD reads 0, the chip in D0; TCL_CLOCK_ACTIVE_RD reads 0 with the TCL clock's power
   management on, the TCL idle between draws, and on the RV100.
+- No clock is gated: CLK_PWRMGT_CNTL, the FORCE and latency fields, VCLK_ECP_CNTL's and PIXCLKS_CNTL's gating bits
+  are kept, and SCLK, MCLK and the pixel clock keep their rates.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
 - The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
   PAD_CTLR_STRENGTH's override but names no field.

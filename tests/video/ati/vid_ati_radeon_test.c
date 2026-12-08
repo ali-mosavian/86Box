@@ -952,18 +952,27 @@ cutoff_tests(void)
 }
 
 /* CLK_PWRMGT_CNTL's status bits, which the R100 BIOS's memory init script
-   waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a): the memory
-   controller idle (MC_BUSY 0) and the memory DLL locked (DLL_READY 1).
-   Neither takes a write. */
+   waits on (opcodes 3 and 4, RE: 113-70702-100 @c000:5e9a), as Linux's
+   PLL table interpreter does (radeon_combios.c, combios_parse_pll_table
+   waits 3 and 4): the memory controller idle (MC_BUSY 0) and the memory
+   DLL locked (DLL_READY 1). Neither takes a write. The other fields
+   reset as the RRG gives them, ENGINE_DYNCLK_MODE [12] 1,
+   ACTIVE_HILO_LAT [14:13] 3 and DYN_STOP_MODE [23:21] 7, and keep what
+   is written; [8] and [11] are no field (M6 RRG p. 2-30). */
+#define CLK_PWRMGT_FIELDS    0xfff6f6ff
+#define CLK_PWRMGT_STATUS    0x00090000 /* MC_BUSY [16], DLL_READY [19] */
+#define CLK_PWRMGT_DLL_READY 0x00080000
 static void
 clk_pwrmgt_tests(void)
 {
+    const uint32_t seen = CLK_PWRMGT_FIELDS | CLK_PWRMGT_STATUS;
+
     open_decoded(NULL);
-    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    CHECK(pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) == (0x00e07000 | CLK_PWRMGT_DLL_READY));
     pll_wr(RADEON_PLL_CLK_PWRMGT_CNTL, 0xffffffff);
-    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & seen) == (CLK_PWRMGT_FIELDS | CLK_PWRMGT_DLL_READY));
     pll_wr(RADEON_PLL_CLK_PWRMGT_CNTL, 0);
-    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & 0x00090000) == 0x00080000);
+    CHECK((pll_rd(RADEON_PLL_CLK_PWRMGT_CNTL) & seen) == CLK_PWRMGT_DLL_READY);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -1142,6 +1151,37 @@ ppll_tests(void)
     pll_wr(RADEON_PLL_PPLL_DIV_0, 0xffffffff);
     pll_wr(RADEON_PLL_PPLL_REF_DIV, 0xffffffff);
     CHECK(pll_rd(RADEON_PLL_PPLL_DIV_0) == 0x000707ff && pll_rd(RADEON_PLL_PPLL_REF_DIV) == 0x000303ff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* VCLK_ECP_CNTL resets to 0 and is declared; VCLK_INVERT [4],
+   PIXCLK_ALWAYS_ONb [6], PIXCLK_DAC_ALWAYS_ONb [7], ECP_DIV [9:8],
+   ECP_FORCE_ON [18] and SUBCLK_FORCE_ON [19] keep what is written (M6
+   RRG p. 2-62). Linux's DAC load detection sets the two ALWAYS_ONb bits
+   (radeon_legacy_encoders.c). The model gates no clock: the pixel clock
+   keeps its rate. */
+static void
+vclk_ecp_tests(void)
+{
+    double hz;
+
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded("1");
+    nlines = 0;
+    CHECK(pll_rd(RADEON_PLL_VCLK_ECP_CNTL) == 0);
+    CHECK(logged("RADEON PLL R [c000:00000042] index=08 size=4 value=00000000\n"));
+    wr(RADEON_CRTC_GEN_CNTL, RADEON_CRTC_EXT_DISP_EN);
+    pll_wr(RADEON_PLL_PPLL_CNTL, 0x0000a700);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 3);
+    pll_wr(RADEON_PLL_PPLL_REF_DIV, 5);
+    pll_wr(RADEON_PLL_PPLL_DIV_0 + 3, 0x00070038);
+    hz = radeon_pixel_clock_hz(dev);
+    CHECK((uint32_t) hz == 25200000);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 0x000c03d3);
+    CHECK(pll_rd(RADEON_PLL_VCLK_ECP_CNTL) == 0x000c03d3 && radeon_pixel_clock_hz(dev) == hz);
+    pll_wr(RADEON_PLL_VCLK_ECP_CNTL, 3);
+    CHECK(pll_rd(RADEON_PLL_VCLK_ECP_CNTL) == 3);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -8148,6 +8188,56 @@ bios_clocks(void)
     wr(RADEON_MEM_SDRAM_MODE_REG, 0x50320032);
 }
 
+#define PLL_PIXCLKS_CNTL 0x2d
+
+/* Dynamic clock gating as the 7000's DYN_CLK_1 table turns it on (ROM;
+   Linux radeon_combios.c runs it): SCLK_CNTL 00000002h, every FORCE bit
+   clear, CLK_PIN_CNTL's SCLK_DYN_START_CNTL [15] set, PIXCLKS_CNTL
+   F8C0h. SCLK_CNTL's per-block MAX_DYN_STOP_LAT [14:3] and FORCE bits
+   [31:15], MCLK_CNTL's FORCE bits (FORCE_MCLKB [17] and FORCE_YCLKB [19]
+   the R100's, DDX radeon_reg.h), SCLK_DYN_START_CNTL and PIXCLKS_CNTL's
+   fields keep what is written; PIXCLKS_CNTL resets to 0 and is declared
+   (M6 RRG pp. 2-33, 2-36, 2-54, 2-63). A gated block's clock starts as
+   work reaches it: the engine and memory clocks keep their rates. */
+static void
+dynclk_tests(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    for (int r100 = 0; r100 < 2; r100++) {
+        const device_t *card  = r100 ? &ati_radeon7200_agp_device : &ati_radeon7000_pci_device;
+        const uint32_t  force = r100 ? 0x003f0000 : 0x00350000;
+        double          sclk;
+        double          mclk;
+
+        open_decoded_card(card, "1");
+        nlines = 0;
+        CHECK(pll_rd(PLL_PIXCLKS_CNTL) == 0);
+        CHECK(logged("RADEON PLL R [c000:00000042] index=2d size=4 value=00000000\n"));
+        bios_clocks();
+        sclk = radeon_engine_clock_hz(dev);
+        mclk = radeon_memory_clock_hz(dev);
+        CHECK(sclk > 0.0 && mclk > 0.0);
+        pll_wr(RADEON_PLL_SCLK_CNTL, 0xffff8002);
+        CHECK(pll_rd(RADEON_PLL_SCLK_CNTL) == 0xffff8002 && radeon_engine_clock_hz(dev) == sclk);
+        pll_wr(RADEON_PLL_SCLK_CNTL, 0x00007ffa);
+        CHECK(pll_rd(RADEON_PLL_SCLK_CNTL) == 0x00007ffa && radeon_engine_clock_hz(dev) == sclk);
+        pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a000012 | force);
+        CHECK(pll_rd(RADEON_PLL_MCLK_CNTL) == (0x0a000012 | force) && radeon_memory_clock_hz(dev) == mclk);
+        pll_wr(RADEON_PLL_MCLK_CNTL, 0x0a000012);
+        CHECK(pll_rd(RADEON_PLL_MCLK_CNTL) == 0x0a000012 && radeon_memory_clock_hz(dev) == mclk);
+        pll_wr(RADEON_PLL_CLK_PIN_CNTL, 0x00000005);
+        CHECK(pll_rd(RADEON_PLL_CLK_PIN_CNTL) == 0x00000005);
+        pll_wr(RADEON_PLL_CLK_PIN_CNTL, 0x00008005);
+        CHECK(pll_rd(RADEON_PLL_CLK_PIN_CNTL) == 0x00008005);
+        pll_wr(PLL_PIXCLKS_CNTL, 0x0000f9d3);
+        CHECK(pll_rd(PLL_PIXCLKS_CNTL) == 0x0000f9d3);
+        pll_wr(PLL_PIXCLKS_CNTL, 0x0000f8c0);
+        CHECK(pll_rd(PLL_PIXCLKS_CNTL) == 0x0000f8c0);
+        card->close(dev);
+    }
+}
+
 /* MC_IDLE reads 0 while frame buffer requests are pending or in
    process (M6 RRG p. 2-76): the engine's work, for the time the
    bandwidth model gives it. 307,200 bytes written at 16 bytes a
@@ -8628,6 +8718,7 @@ main(void)
     i2c_tests();
     clock_tests();
     ppll_tests();
+    vclk_ecp_tests();
     ppll_select_tests();
     htotal_slip_tests();
     cutoff_tests();
@@ -8775,6 +8866,7 @@ main(void)
     wait_for_idle_packet_tests();
     wptr_delay_tests();
     mc_idle_tests();
+    dynclk_tests();
     cpu_wait_tests();
     cmdfifo_avail_tests();
     isync_engine_tests();

@@ -201,6 +201,7 @@
 #define RADEON_PLL_CG_TEST_MACRO     0x16 /* CG_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
 #define RADEON_PLL_DISP_TEST_MACRO   0x1a /* DISP_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
 #define RADEON_PLL_MCLK_MISC         0x1f
+#define RADEON_PLL_PIXCLKS_CNTL      0x2d
 
 #define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
 #define RADEON_VGA_ATI_LINEAR    0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */
