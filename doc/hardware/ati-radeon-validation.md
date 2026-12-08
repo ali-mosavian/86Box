@@ -18,7 +18,7 @@ documents; each fixed gap added a check that failed before its fix.
 | Function | Checks |
 | --- | --- |
 | `config_tests`, `r100_agp_tests`, `config_block_tests`, `strap_tests` | PCI header, BARs, ROM, AGP capability and status, CONFIG_*, the straps |
-| `bus_cntl1_tests` | BUS_CNTL1 reset and mask |
+| `bus_cntl1_tests`, `bus_cntl_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS resets and masks |
 | `register_tests`, `address_space_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space |
 | `mc_channel_tests`, `memory_tests` | MEM_CNTL channels, MC_STATUS, CONFIG_MEMSIZE as POST leaves it |
 | `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests` | PLL window, test counter, pixel PLL, clock power management, PLL resets and masks |

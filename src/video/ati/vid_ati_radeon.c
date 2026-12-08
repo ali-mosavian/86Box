@@ -469,11 +469,17 @@ static const ati_regs_block_t bus_blocks[] = {
    video BIOS has sized video memory and written it (M6 RRG:
    CONFIG_MEMSIZE, p. 2-6); Linux and xf86-video-ati take 0 for a card the
    BIOS has not run on. HOST_PATH_CNTL resets to 0, as both dumps [4]
-   read it (M6 RRG: HOST_PATH_CNTL, p. 2-335). BUS_CNTL1 resets with
-   BUS2_STALE_DATA_TIMER Fh; [25:12] are no fields (p. 2-11). */
+   read it (M6 RRG: HOST_PATH_CNTL, p. 2-335). BUS_CNTL resets with bus
+   mastering off; BUS_MSTR_RESET and BUS_FLUSH_BUF are write only and
+   act on nothing the model buffers. BUS_CNTL1 resets with
+   BUS2_STALE_DATA_TIMER Fh; [25:12] are no fields. HI_STAT's AGP_BUSY
+   and BM_STATUS read 0: the bus interface is idle (pp. 2-10 to 2-12). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0,          0xffffffff               },
+    { RADEON_BUS_CNTL,            0x880f4041, 0xfffffff9               },
     { RADEON_BUS_CNTL1,           0x000000f0, 0xfc000fff               },
+    { RADEON_HI_STAT,             0,          0x00000007               },
+    { RADEON_BM_STATUS,           0,          0                        },
     { RADEON_BIOS_0_SCRATCH,      0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 4,  0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 8,  0,          0xffffffff               },

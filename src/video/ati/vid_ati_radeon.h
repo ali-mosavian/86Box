@@ -56,14 +56,15 @@
 #define RADEON_MM_DATA           0x0004
 #define RADEON_CLOCK_CNTL_INDEX  0x0008
 #define RADEON_CLOCK_CNTL_DATA   0x000c
-#define RADEON_BUS_CNTL                0x0030
-#define RADEON_BUS_CNTL1               0x0034
 #define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
 #define RADEON_CONFIG_MIRROR_END 0x0fff
 
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
+#define RADEON_BUS_CNTL                0x0030
+#define RADEON_BUS_CNTL1               0x0034
 #define RADEON_GEN_INT_CNTL            0x0040
 #define RADEON_GEN_INT_STATUS          0x0044
+#define RADEON_HI_STAT                 0x004c
 #define RADEON_CRTC_GEN_CNTL           0x0050
 #define RADEON_CRTC_EXT_CNTL           0x0054
 #define RADEON_DAC_CNTL                0x0058
@@ -95,6 +96,7 @@
 #define RADEON_AGP_BASE                0x0170
 #define RADEON_MC_STATUS         0x0150
 #define RADEON_MEM_SDRAM_MODE_REG      0x0158
+#define RADEON_BM_STATUS               0x0160
 #define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
 #define RADEON_AIC_STAT                0x01d4
 #define RADEON_AIC_PT_BASE             0x01d8

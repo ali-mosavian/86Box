@@ -444,6 +444,23 @@ bus_cntl1_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* BUS_CNTL resets as the RRG gives it, bus mastering off; MSTR_RESET
+   and FLUSH_BUF are write only. HI_STAT [2:0] keeps writes, AGP_BUSY
+   reads 0 while idle; BM_STATUS reads 0 (M6 RRG pp. 2-10 to 2-12). */
+static void
+bus_cntl_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_BUS_CNTL) == 0x880f4041);
+    wr(RADEON_BUS_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_BUS_CNTL) == 0xfffffff9);
+    wr(RADEON_HI_STAT, 0xffffffff);
+    CHECK(rd(RADEON_HI_STAT) == 7);
+    wr(RADEON_BM_STATUS, 0xffffffff);
+    CHECK(rd(RADEON_BM_STATUS) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -6010,6 +6027,7 @@ main(void)
     config_block_tests();
     strap_tests();
     bus_cntl1_tests();
+    bus_cntl_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();

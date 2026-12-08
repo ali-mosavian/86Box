@@ -272,8 +272,8 @@ AP_SIZE says.
 | --- | --- | --- | --- | --- |
 | 0030h | BUS_CNTL | RW | 880F4041h (RRG) | DBL_RESYNC [0], MSTR_RESET [1] W, FLUSH_BUF [2] W, STOP_REQ_DIS [3], READ_COMBINE_EN [4], WRT_COMBINE_EN [5], BUS_MASTER_DIS [6], BIOS_ROM_WRT_EN [7], PREFETCH_MODE [9:8], VGA_PREFETCH_EN [10], SGL_READ_DISABLE [11], BIOS_DIS_ROM [12], PCI_READ_RETRY_EN [13], AGP_AD_STEPPING_EN [14], PCI_WRT_RETRY_EN [15], RETRY_WS [19:16], MSTR_RD_MULT [20], MSTR_RD_LINE [21], SUSPEND [22], LAT_16X [23], RD_DISCARD_EN [24], ENFRCWRDY [25], MSTR_WS [26], PARKING_DIS [27], MSTR_DISCONNECT_EN [28], SERR_EN [29], READ_BURST [30], RDY_READ_DLY [31] |
 | 0034h | BUS_CNTL1 | RW | 000000F0h (RRG) | PMI_IO/MEM/BM/INT_DISABLE [3:0], BUS2_STALE_DATA_TIMER [7:4], BUS2 coherency disables [11:8] (VGA register, VGA memory, HDP register, GUI initiator), MOBILE_PLATFORM_SEL [27:26], SEND_SBA_LATENCY [30:28], AGPCLK_VALID [31] |
-| 004Ch | HI_STAT | RW | ? | AGP_BUSY [3] R |
-| 0160h | BM_STATUS | R | ? | bus-master status (no fields given) |
+| 004Ch | HI_STAT | RW | 0 (RRG) | HI_STAT [2:0]; AGP_BUSY [3] R |
+| 0160h | BM_STATUS | R | 0 (RRG) | bus-master status (no fields given) |
 | 0164h | PAD_AGPINPUT_DELAY | RW | ? | AGP input pad delays |
 | 0168h | PAD_CTLR_STRENGTH | RW | ? | pad drive strength; both BIOSes clear [16] and set 1200h |
 | 016Ch | PAD_CTLR_UPDATE | RW | ? | |
@@ -281,9 +281,10 @@ AP_SIZE says.
 | 01C0h | SEPROM_CNTL1 | RW | 04000000h (RRG) | SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
 | 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | ? | the VGA window's write and read pages: two 32 KB page numbers, [11:0] for A0000h and [27:16] for A8000h; 00010000h on a dump |
 
-Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`). The model declares
-BUS_CNTL1 (writable mask FC000FFFh); the others keep what is written, and bus mastering ignores COMMAND [2] and
-BUS_MASTER_DIS.
+Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`). The model
+declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT and BM_STATUS;
+AGP_BUSY and BM_STATUS read 0, the bus idle. The others keep what is written, and bus mastering ignores COMMAND [2]
+and BUS_MASTER_DIS.
 
 Notes:
 - Both BIOSes write BUS_CNTL 5133A3B0h (ROM ASIC_INIT_1): bus mastering on (BUS_MASTER_DIS 0), read and write
@@ -928,6 +929,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
 | `strap_tests` | CONFIG_XSTRAP on both boards, VGA_DISABLE and ROM 73h's AP_SIZE; CONFIG_BONDS 0; both read only |
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
+| `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
