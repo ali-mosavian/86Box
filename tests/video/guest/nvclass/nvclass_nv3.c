@@ -3173,17 +3173,29 @@ static const ifc_format ifc_formats[] = {
     { "21-ifc-cf-y16", 0x01010001u, CF_Y16, 2 },      { "21-ifc-cf-yuv422", 0x00020000u, CF_YUV, 2 },
 };
 
+/* Values `v` as one INFO line. */
+static void log_values(nvc *n, const char *what, const u32 *v, unsigned count)
+{
+    char     line[200];
+    unsigned at = (unsigned) nvc_fmt(line, sizeof(line), "  INFO %s:", what), i;
+    for (i = 0; i < count && at < sizeof(line) - 8; i++)
+        at += (unsigned) nvc_fmt(line + at, sizeof(line) - at, " %06X", v[i]);
+    nvc_log(n, "%s", line);
+}
+
 /* An 8x2 image from CPU 21h in one colour format into X8R8G8B8: each pixel the X8R8G8B8 colour its format
    expands to (pgraph_expand_color, then the top 8 of 10 bits a channel). Y8 is a grey level. Y16 (format 4) has no
-   source for how many bytes a pixel takes in the data words: the RM drops 300h bit 24 (mthdSetColorFormat masks
-   FEEFFFFFh), so 01010001h and 00010001h reach PGRAPH alike, and envytools reads format 4 as A16Y16; its pixels are
-   sent two a word and logged, not compared. YUV 4:2:2 has no source for its decoding (no YUV case in
-   nv03_pgraph_rop): its pixels are logged, not compared. */
+   source for how many bytes a pixel takes in the data words: 01010001h carries the bit 24 that the two-a-word
+   formats here carry (01000000h X1R5G5B5, 01010000h Y8, both drawn so), but the RM drops it (mthdSetColorFormat
+   masks FEEFFFFFh, grColorFormatTable holds 10001h), so 01010001h and 00010001h reach PGRAPH alike, and envytools
+   (pgraph_expand_color) reads format 4 as A16Y16, a pixel a word with Y in the low half. The case sends two a word;
+   its 16 pixels are logged as INFO beside both readings, not compared. YUV 4:2:2 has no source for its decoding (no
+   YUV case in nv03_pgraph_rop): its pixels are logged, not compared. */
 static void c_ifc_format(nvc *n, const ifc_format *f)
 {
     static nvc_target t;
     nvc_pipe          p;
-    u32               o, words[16];
+    u32               o, words[16], two[16], one[8];
     unsigned          i;
     nvc_case_begin(n, "%s", f->id);
     if (!(o = start_2d(n, &t, &p, NVC_S_X8R8G8B8, 0x21)))
@@ -3196,7 +3208,12 @@ static void c_ifc_format(nvc *n, const ifc_format *f)
             case CF_15: enc = col15(c, 1); break;
             case CF_30: enc = r << 22 | g << 12 | b << 2; break;
             case CF_Y8: enc = y, want = y * 0x010101u; break;
-            case CF_Y16: enc = y << 8 | 0x55, want = y * 0x010101u; break;
+            case CF_Y16:
+                enc = y << 8 | 0x55, want = y * 0x010101u;
+                two[i] = want;
+                if (!(i & 1))
+                    one[i / 2] = want; /* word i / 2's low half: pixel i */
+                break;
             case CF_YUV: enc = (i & 1) ? 0x80 | y << 8 : 0x40 | y << 8; break;
             default: enc = c; break;
         }
@@ -3212,10 +3229,16 @@ static void c_ifc_format(nvc *n, const ifc_format *f)
     m(n, o, 0x30C, xy16(8, 2));
     m_data(n, o, 0x400, 32, words, 16 * f->bytes / 4);
     if (f->kind == CF_YUV)
-        t.note = "YUV 4:2:2 pixels not compared: no source decodes them";
+        t.note = "YUV 4:2:2 pixels logged as INFO, not compared: no source decodes them";
     if (f->kind == CF_Y16)
-        t.note = "Y16 pixels not compared: no source gives their packing";
+        t.note = "Y16 pixels logged as INFO, not compared: no source gives their packing";
     nv3_sync(n, "draw");
+    if (f->kind == CF_YUV || f->kind == CF_Y16)
+        nvc_log_block(n, &t, 5, 4, 8, 2, "drawn");
+    if (f->kind == CF_Y16) {
+        log_values(n, "two a word (bit 24), rows 4 and 5", two, 16);
+        log_values(n, "a word each (A16Y16), row 4; row 5 gets no data", one, 8);
+    }
     end_case(n, &t);
 }
 

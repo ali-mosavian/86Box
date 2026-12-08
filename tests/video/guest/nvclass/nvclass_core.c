@@ -744,6 +744,22 @@ static int component_diff(u32 a, u32 b)
     return d;
 }
 
+void nvc_log_block(nvc *n, const nvc_target *t, u32 x, u32 y, u32 w, u32 h, const char *what)
+{
+    char     line[200];
+    unsigned at;
+    u32      i, j;
+    if (n->skipping)
+        return;
+    for (j = 0; j < h; j++) {
+        at = (unsigned) nvc_fmt(line, sizeof(line), "  INFO %s (%u, %u):", what, x, y + j);
+        for (i = 0; i < w && at < sizeof(line) - 8; i++)
+            at += (unsigned) nvc_fmt(line + at, sizeof(line) - at, " %06X",
+                                     nvc_decode(t->fmt, read_pixel(n, t, x + i, y + j)) & 0xFFFFFFu);
+        nvc_log(n, "%s", line);
+    }
+}
+
 void nvc_case_end(nvc *n, nvc_target *t)
 {
     u32         differ = 0, cared = 0, first = 0xFFFFFFFFu;

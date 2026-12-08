@@ -211,6 +211,9 @@ u32  nvc_vram_alloc(nvc *n, u32 size, u32 align);
 void nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size);
 u32  nvc_sys_alloc(nvc *n, u32 size, u32 align);
 void nvc_sys_write(nvc *n, u32 offset, const void *data, u32 size);
+/* Logs the w x h pixels at (x, y) of `t` as INFO lines, a row a line, as A8R8G8B8 less alpha: what is drawn where no
+   source settles the reference, so it is left out of the comparison. */
+void nvc_log_block(nvc *n, const nvc_target *t, u32 x, u32 y, u32 w, u32 h, const char *what);
 /* Ends the case: compares `t` (NULL for method-only cases) and writes the log line and BMP. */
 void nvc_case_end(nvc *n, nvc_target *t);
 /* Marks the case as refused (a needed class is missing) and ends it. */
