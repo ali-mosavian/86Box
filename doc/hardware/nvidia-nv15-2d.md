@@ -969,7 +969,12 @@ X8R8G8B8 words into a Y8 surface carry four 8-bit pixels, as for IFC:
 Detonator 30.82 for Win9x draws its 8 bpp desktop that way on the TNT2.
 Source pixel `(u, v)` covers the destination region from
 `POINT + (u*DX_DS, v*DY_DT)` to `POINT + ((u+1)*DX_DS, (v+1)*DY_DT)`: the
-pixels at or after the lesser end and before the greater. For 2×
+pixels whose centres lie from the lesser end to before the greater. The
+drivers write DX_DS and DY_DT as `(dst << 20) / src + 1` (XP 29.57's
+`bltSlowStoVBlt`, Win9x 30.82's DirectDraw, 3DMark2000's `00100001h`), so
+an unstretched blit steps a little over 1.0; under the centres each pixel
+lands in place, where the left edges took two columns and rows for the
+first pixel and moved the image right and down by one. For 2×
 horizontal and 1× vertical, write `00200000h` and `00100000h`. A negative
 step mirrors: the pixels run leftwards or upwards from POINT, so with
 `FFF00000h` and POINT at the right edge (exclusive) the image comes out
@@ -1621,7 +1626,8 @@ where no NV15 measurement exists.
 - IIFC: INDEX_FORMAT 0 is 8-bit indices and 1 is 4-bit indices, high nibble
   of each byte first. Tested coverage is R5G6B5 palettes.
 - SIFC (`66h`): each source sample maps to an output box whose edges round
-  up: `ceil(x)` to `ceil(x + DX_DS)`. The box is intersected with the clip
+  to the nearest pixel centre: `ceil(x - 0.5)` to `ceil(x + DX_DS - 0.5)`,
+  as NV3's model does. The box is intersected with the clip
   and the surface and every remaining pixel is written. The clip and stretch
   state is kept inside the model, not in the object clip registers.
 - SIFM (`89h`): point sampling adds 0.5 to the source position for CENTER;

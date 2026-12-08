@@ -905,16 +905,16 @@ nv_2d_upload(nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const 
     nv_gfx3d_blit(d, &op);
 }
 
-/* The first pixel at or after a 12.20 position. */
+/* The first pixel whose centre lies at or after a 12.20 position. */
 static int64_t
 nv_2d_pixel_at(int64_t position)
 {
-    return (position + 0xfffff) >> 20;
+    return (position + 0x7ffff) >> 20;
 }
 
 /* The destination pixels a stretched image's pixels cover along an axis, from `origin`, a 12.20 position, `count`
-   steps on: from the first at or after the lesser end to before the first at or after the greater, so that a
-   negative step covers them leftwards or upwards, mirrored. */
+   steps on: those whose centres lie from the lesser end to before the greater, so that a negative step covers them
+   leftwards or upwards, mirrored. The drivers' unstretched steps of 1.0 + 2^-20 land each pixel in place. */
 static void
 nv_2d_stretch_span(int64_t origin, int32_t step, unsigned count, int64_t *first, int64_t *end)
 {
@@ -923,19 +923,20 @@ nv_2d_stretch_span(int64_t origin, int32_t step, unsigned count, int64_t *first,
     *end = nv_2d_pixel_at(MAX(origin, other));
 }
 
-/* The texels of a stretched row from destination pixel x on, `texels` of them from `origin`: pixel x takes texel
-   (x * 2^20 - origin) / dx_du rounded down, or with a negative dx_du the texel t whose span from origin + (t + 1)
-   dx_du to before origin + t dx_du holds it, (origin - x * 2^20 - 1) / -dx_du rounded down. */
+/* The texels of a stretched row from destination pixel x on, `texels` of them from `origin`: pixel x, centre
+   c = x * 2^20 + 2^19, takes texel (c - origin) / dx_du rounded down, or with a negative dx_du the texel t whose span
+   from origin + (t + 1) dx_du to before origin + t dx_du holds c, (origin - c - 1) / -dx_du rounded down. */
 static gfx3d_step_t
 nv_2d_stretch_step(int64_t origin, int64_t x, int32_t dx_du, unsigned texels, int *first)
 {
+    const int64_t centre = x * 0x100000 + 0x80000;
     if (dx_du > 0) {
-        const int64_t phase = x * 0x100000 - origin;
+        const int64_t phase = centre - origin;
         *first = (int) (phase / dx_du);
         return (gfx3d_step_t) { (uint32_t) (phase % dx_du), 0x100000, (uint32_t) dx_du, INT32_MAX };
     }
     const int64_t back = -(int64_t) dx_du;
-    const int64_t phase = origin - x * 0x100000 - 1;
+    const int64_t phase = origin - centre - 1;
     *first = (int) (phase / back);
     return (gfx3d_step_t) { (uint32_t) (phase % back), (uint32_t) -0x100000, (uint32_t) back, (int32_t) texels - 1, 1 };
 }

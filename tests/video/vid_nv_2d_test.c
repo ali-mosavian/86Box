@@ -25,6 +25,9 @@
  *          swizzled surface hold the gfx3d executor's results: the CPU
  *          executor copied their pixels as they were, without the
  *          image's raster operation, colour key or format conversion.
+ *          The stretched images' results were recorded again from the
+ *          gfx3d executor when their pixels moved to the destination
+ *          pixel centres, which the drivers' steps need.
  */
 #include <stdint.h>
 #include <stdio.h>
