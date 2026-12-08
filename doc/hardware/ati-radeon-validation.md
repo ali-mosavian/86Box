@@ -28,6 +28,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS, its SURFn_INFO mirrors and SURFACE_ACCESS_CLR |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |
 | `display_tests`, `crtc_reset_tests` | Extended CRTC, pitch, offset, palette, cursor, scanout; CRTC1 with its timing at reset |
+| `load_detect_tests` | The DAC's comparators under forced data, by channel |
 | `overlay_tests`, `overlay_gamma_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |

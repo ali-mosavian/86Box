@@ -468,7 +468,8 @@ Linux, the DDX and radeonfb sense a monitor on the primary DAC this way (Linux r
 5. Wait (2 ms in Linux; the guide asks for 1 µs), read DAC_CNTL bit 7: 1 = monitor present. Restore.
 
 The model reads each forced channel's comparator as 1 while DAC_EXT_CNTL forces data and DAC_CMP_EN is set (the
-monitor is always on the primary DAC), and bit 7 when all three are forced. Forced data is not shown on screen.
+monitor is always on the primary DAC): DAC_FORCE_DATA_SEL 0, 1 and 2 force red, green and blue, read in
+DAC_CMP_OUT_R, _G and _B (bits 4, 5, 6), and bit 7 when all three are forced (M6 RRG pp. 2-151, 2-155). Forced data is not shown on screen.
 
 ### Palette
 
@@ -1270,7 +1271,8 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `clock_tests` | PLL_TEST_CNTL's counter as the BIOS delay routine uses it |
 | `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write) |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
-| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing, DAC comparators |
+| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
+| `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |

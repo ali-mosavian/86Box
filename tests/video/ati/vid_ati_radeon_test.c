@@ -1331,14 +1331,32 @@ display_tests(void)
         CHECK(row[101] == 0xffff8080);
     }
 
-    /* The DAC's comparators see the monitor while data is forced. */
-    CHECK(!(rd(RADEON_DAC_CNTL) & 0x80));
-    wr(RADEON_DAC_EXT_CNTL, 0x0001ace0);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Load detection as Linux senses the monitor on the primary DAC
+   (radeon_legacy_primary_dac_detect): DAC_EXT_CNTL forces 1ACh on the
+   channels DAC_FORCE_DATA_SEL picks, 0 R, 1 G, 2 B, 3 all three, and with
+   DAC_CMP_EN each forced channel's comparator sees the monitor's load;
+   DAC_CMP_OUTPUT is their AND [M6 RRG pp. 2-151, 2-155]. */
+static void
+load_detect_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0xf0));
     wr(RADEON_DAC_CNTL, 0xff60410a);
+    wr(RADEON_DAC_EXT_CNTL, 0x0001ace0);
     CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0xf0);
     wr(RADEON_DAC_EXT_CNTL, 0x0001ac20);
+    CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0x10);
+    wr(RADEON_DAC_EXT_CNTL, 0x0001ac60);
+    CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0x20);
+    wr(RADEON_DAC_EXT_CNTL, 0x0001aca0);
     CHECK((rd(RADEON_DAC_CNTL) & 0xf0) == 0x40);
-    target_free(bm);
+    /* Without DAC_CMP_EN the comparators read 0. */
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    CHECK(!(rd(RADEON_DAC_CNTL) & 0xf0));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -6294,6 +6312,7 @@ main(void)
     surface_swap_tests();
     surface_flags_tests();
     display_tests();
+    load_detect_tests();
     crtc_reset_tests();
     overlay_tests();
     irq_tests();

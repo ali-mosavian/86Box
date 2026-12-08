@@ -580,10 +580,11 @@ dac_cntl_read(const radeon_t *dev, uint32_t *val)
         | ((uint32_t) dev->svga.dac_mask << DAC_MASK_SHIFT);
 
     /* A forced channel into the monitor's load sets its comparator; the
-       AND of the three follows [2]. */
+       AND of the three follows [2]. DAC_FORCE_DATA_SEL 0, 1 and 2 force
+       red, green and blue, whose comparators are bits 4, 5 and 6 [1]. */
     if ((ext & DAC_FORCE_DATA_EN) && (v & DAC_CMP_EN)) {
         const unsigned sel = (ext >> DAC_FORCE_DATA_SEL) & 3;
-        const uint32_t rgb = (sel == 3) ? 7 : (4u >> sel);
+        const uint32_t rgb = (sel == 3) ? 7 : (1u << sel);
 
         v |= (rgb << DAC_CMP_OUT_SHIFT) | ((rgb == 7) ? (8u << DAC_CMP_OUT_SHIFT) : 0);
     }
