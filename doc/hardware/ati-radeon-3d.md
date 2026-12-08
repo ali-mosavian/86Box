@@ -588,8 +588,12 @@ addresses):
 | PP_MISC | 00030700h | RIGHT_HAND_CUBE clear (Direct3D) |
 | OUTPUT_VTX_FMT | 00004089h | ST0 and Q0: the direction's third component rides in Q0 |
 
-Direct3D's and GL's face tables agree, so what RIGHT_HAND_CUBE changes on the chip is not known. The model draws no
-cube maps.
+Direct3D's and GL's face tables agree, so what RIGHT_HAND_CUBE changes on the chip is not known (not read). The model
+draws a cube map as gfx3d's: the unit's S, T and Q, times 1/W as the setup engine leaves them, are the direction,
+interpolated as they are; the face is that of its largest component, x before y before z on a tie, at GL's face
+coordinates, sampled with the unit's filters and wraps, no filter reading across faces. Every face holds a whole chain
+of TXFORMAT's size, laid out as a texture's; a cube map with a face of another size (F5, CUBIC_FACES) is not drawn. The
+faces are read as one span, from the lowest to past the highest face's chain.
 
 ### Blend stages
 
@@ -1303,9 +1307,10 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
   NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
-  4:1:0 only. Textures outside VRAM are copied through the memory controller at each draw that samples them.
+  4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read. Textures outside
+  VRAM are copied through the memory controller at each draw that samples them.
 - Fog: source 0 gives no fog; FPFOG overrides the source; table fog, stipple, line pattern, ROP, colour and chroma
-  keys, cube maps, shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
+  keys, shadow compare, anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·

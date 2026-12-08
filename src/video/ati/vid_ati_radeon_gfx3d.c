@@ -31,6 +31,9 @@
  *          place; one elsewhere, in the AGP aperture or behind the PCI
  *          GART, is copied in through the memory controller at each draw
  *          packet that samples it (vid_ati_stage.c), its whole chain.
+ *          A cube map (CUBIC_MAP_ENABLE) is gfx3d's, its six faces'
+ *          chains read as one span, its unit's S, T and Q the direction
+ *          it looks along.
  *
  *          The rasterizer draws inside RE_WIDTH_HEIGHT, its bottom-right
  *          corner inclusive, and from RE_TOP_LEFT while PP_CNTL's
@@ -590,9 +593,37 @@ planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
     return 1;
 }
 
+/* The engine addresses of the faces unit u samples, each holding a whole
+   chain: TXOFFSET's [31:5] alone, or under TXFORMAT's CUBIC_MAP_ENABLE
+   [30] a cube map's six, faces 0-4 (+X, -X, +Y, -Y, +Z) at
+   PP_CUBIC_OFFSET_Tu_0-4 [31:5] and face 5 (-Z) at TXOFFSET (ATI's XP
+   Direct3D driver, trace and video memory). Their number; 0 for a cube
+   map whose faces are not all of TXFORMAT's size, in its F5 fields
+   [23:16] and CUBIC_FACES' four (not drawn, modelled). */
+static unsigned
+faces(const radeon_t *dev, unsigned u, uint32_t addr[GFX3D_CUBE_FACES])
+{
+    const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
+    const uint32_t size   = (format >> 8) & 0xff; /* WIDTH and HEIGHT */
+    const uint32_t offset = reg(dev, R3D_PP_TXOFFSET(u)) & ~0x1fu;
+
+    if (!(format & TXFORMAT_CUBIC)) {
+        addr[0] = offset;
+        return 1;
+    }
+    if ((((format >> 16) & 0xff) != size) || (reg(dev, R3D_PP_CUBIC_FACES(u)) != size * 0x01010101u))
+        return 0;
+    for (unsigned f = 0; f < GFX3D_CUBE_FACES - 1; f++)
+        addr[f] = reg(dev, R3D_PP_CUBIC_OFFSET(u, f)) & ~0x1fu;
+    addr[GFX3D_CUBE_FACES - 1] = offset;
+    return GFX3D_CUBE_FACES;
+}
+
 /* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
    texture with a tiled level is read through its shape's orders, which
-   place an S3TC level's blocks as the tiles do. */
+   place an S3TC level's blocks as the tiles do, every face of a cube map
+   alike; its faces are read as one span, from the lowest to past the
+   chain of the highest. */
 static int
 texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
 {
@@ -606,6 +637,11 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     const unsigned min    = (filter >> 1) & 0xf;
     int            block;
     const unsigned bytes = radeon_3d_texel_bytes(f, &block);
+    uint32_t       addr[GFX3D_CUBE_FACES];
+    unsigned       n;
+    uint32_t       chain;
+    uint32_t       lo = UINT32_MAX;
+    uint32_t       hi = 0;
     uint32_t       base;
     int            tiled = 0;
 
@@ -638,12 +674,22 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
         return planar_texture(dev, slot, t);
     if (format & 0x80)
         return !block && npot_texture(dev, u, slot, bytes, t);
-    if (!texels(dev, offset & ~0x1fu, radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset, slot, t, &base))
+    if (!(n = faces(dev, u, addr)))
         return 0;
+    chain = radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset;
+    for (unsigned k = 0; k < n; k++) {
+        lo = MIN(lo, addr[k]);
+        hi = MAX(hi, addr[k] + chain);
+    }
+    if (!texels(dev, lo, hi - lo, slot, t, &base))
+        return 0;
+    t->cube = n == GFX3D_CUBE_FACES;
+    for (unsigned k = 0; k < n; k++)
+        t->face_offset[k] = addr[k] - addr[0];
     for (unsigned l = 0; l < t->levels; l++) {
         const radeon_level_t lv = radeon_3d_level(f, lw, lh, tiling << 2, l);
 
-        t->level_offset[l] = base + lv.offset;
+        t->level_offset[l] = base + (addr[0] - lo) + lv.offset;
         t->level_pitch[l]  = block ? (lv.pitch / bytes * 4) : (lv.pitch / bytes);
         tiled |= lv.tiling != RADEON_TILE_LINEAR;
     }
@@ -717,7 +763,8 @@ coord_scale(const radeon_t *dev, unsigned u, const gfx3d_texture_t *tex, float *
 }
 
 /* Whether units u and w, sampling ut and wt, read the same coordinates:
-   one set, both dividing or neither, scaled alike. */
+   one set, both dividing or neither, scaled alike, neither a cube map
+   (whose coordinates are a direction). */
 static int
 coords_alike(const radeon_t *dev, unsigned u, const gfx3d_texture_t *ut, unsigned w, const gfx3d_texture_t *wt)
 {
@@ -728,7 +775,8 @@ coords_alike(const radeon_t *dev, unsigned u, const gfx3d_texture_t *ut, unsigne
 
     coord_scale(dev, u, ut, &us, &uts);
     coord_scale(dev, w, wt, &ws, &wts);
-    return (route(dev, u) == route(dev, w)) && (divides(dev, u) == divides(dev, w)) && (us == ws) && (uts == wts);
+    return (route(dev, u) == route(dev, w)) && (divides(dev, u) == divides(dev, w)) && (us == ws) && (uts == wts)
+        && !ut->cube && !wt->cube;
 }
 
 /* A PP_ROT_MATRIX register's row of Direct3D's bump matrix: an exponent e
@@ -828,7 +876,8 @@ fog_of(const radeon_t *dev, const radeon_vertex_t *v)
 /* Unit u's coordinates of v for gfx3d's texture tex: the setup engine's
    S, T and Q times 1/W, which a unit that divides takes per pixel as S/Q
    at its W, Q/W, and gfx3d as the projected coordinate and its w; one
-   that does not reads them as they are. */
+   that does not reads them as they are. A cube map's are the direction
+   it looks along, which gfx3d takes as they are. */
 static void
 unit_coords(const radeon_t *dev, const radeon_vertex_t *v, unsigned u, const gfx3d_texture_t *tex, gfx3d_coord_t *c)
 {
@@ -837,6 +886,10 @@ unit_coords(const radeon_t *dev, const radeon_vertex_t *v, unsigned u, const gfx
     float        ss;
     float        ts;
 
+    if (tex->cube) {
+        *c = (gfx3d_coord_t) { st[0], st[1], st[2] };
+        return;
+    }
     coord_scale(dev, u, tex, &ss, &ts);
     c->s = st[0] / q * ss;
     c->t = st[1] / q * ts;

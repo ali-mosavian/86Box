@@ -2885,6 +2885,126 @@ threed_dxt_tiled_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Texel (u, v) of face f of a cube map as RGB565: red f + 1, green v, blue u. */
+static uint16_t
+cube565(unsigned f, unsigned u, unsigned v)
+{
+    return (uint16_t) (((f + 1) << 11) | (v << 5) | u);
+}
+
+/* A 4x4 RGB565 cube map on unit u, set 0, through blend stage 0, its faces in rows at bytes, engine address at, 4 KB
+   apart, descending from face 0, as ATI's XP Direct3D driver lays one out; faces 1-4 of CUBIC_FACES' sizes and face 5
+   of f5's. */
+static void
+cube_map(unsigned u, uint8_t *bytes, uint32_t at, uint32_t sizes, uint32_t f5)
+{
+    static const uint32_t cubic[3] = { 0x1dd0, 0x1e00, 0x1e14 }; /* PP_CUBIC_OFFSET_Tu_0, Mesa radeon_reg.h */
+    const uint32_t        pitch    = radeon_3d_level(4, 2, 2, 0, 0).pitch;
+
+    for (unsigned f = 0; f < 6; f++) {
+        for (unsigned v = 0; v < 4; v++)
+            for (unsigned u = 0; u < 4; u++) {
+                const uint16_t texel = cube565(f, u, v);
+
+                memcpy(&bytes[(5 - f) * 0x1000 + v * pitch + u * 2], &texel, 2);
+            }
+        if (f < 5)
+            wr(cubic[u] + 4 * f, at + (5 - f) * 0x1000);
+    }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(u) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(u), 0);
+    wr(R3D_PP_TXFORMAT(u), 4 | (0x22u << 8) | (f5 << 16) | TXFORMAT_CUBIC | TXFORMAT_PERSPECTIVE); /* RGB565, 4x4 */
+    wr(R3D_PP_TXOFFSET(u), at);
+    wr(R3D_PP_CUBIC_FACES(u), sizes);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a + 2 * u); /* Tu colour times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+}
+
+/* A 4x4 quad at the top left of two Direct3D triangles whose corners look along d, set 0's S, T and Q, corner k at
+   a reciprocal W of rhw[k]; its pixel at (1, 1). */
+static uint16_t
+d3d_cube_quad(const float d[3], const float rhw[4])
+{
+    static const unsigned corner[6] = { 0, 1, 2, 1, 3, 2 };
+    uint32_t              p[2 + 6 * 9];
+
+    p[0] = VF_D3D | VF_ST0 | VF_Q0;
+    p[1] = VF_TRIS | (6u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 6; v++) {
+        uint32_t      *q = &p[2 + 9 * v];
+        const unsigned k = corner[v];
+
+        q[0] = fl((float) ((k & 1) * 4));
+        q[1] = fl((float) ((k >> 1) * 4));
+        q[2] = fl(0.5f);
+        q[3] = fl(rhw[k]);
+        q[4] = 0xffffffff;
+        q[5] = 0xff000000;
+        for (unsigned i = 0; i < 3; i++)
+            q[6 + i] = fl(d[i]);
+    }
+    packet3(0x29, 2 + 6 * 9, p);
+    return px(1, 1);
+}
+
+/* Cube maps as ATI's XP Direct3D driver (6.13.3276) draws them (trace and video memory): TXFORMAT's
+   CUBIC_MAP_ENABLE [30], faces 0-4 (+X, -X, +Y, -Y, +Z) at PP_CUBIC_OFFSET_T0_0-4, face 5 (-Z) at TXOFFSET, the
+   direction set 0's S, T and Q. Each face's direction draws its texel (1, 3), at any reciprocal W, corner by corner,
+   on each unit (its faces at PP_CUBIC_OFFSET_T0, T1 or T2); a face of another size draws nothing; faces behind the GART are read through it. A bump map on a cube map's set
+   reads the set at the slot of a 2D unit that reads it alike, not at the cube map's. */
+static void
+threed_cube_map_tests(void)
+{
+    static const float dirs[6][3] = {
+        { 1.0f,   -0.75f, 0.25f  },
+        { -1.0f,  -0.75f, -0.25f },
+        { -0.25f, 1.0f,   0.75f  },
+        { -0.25f, -1.0f,  -0.75f },
+        { -0.25f, -0.75f, 1.0f   },
+        { 0.25f,  -0.75f, -1.0f  },
+    };
+    static const float one[4]   = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const float mixed[4] = { 1.0f, 0.5f, 2.0f, 0.25f };
+    static const float zero[2]  = { 0.0f, 0.0f };
+    int                ok       = 1;
+
+    threed_open();
+    for (unsigned u = 0; u < R3D_UNITS; u++) {
+        cube_map(u, &dev->svga.vram[R3D_TEX], FB + R3D_TEX, 0x22222222, 0x22);
+        for (unsigned f = 0; f < 6; f++)
+            ok &= (d3d_cube_quad(dirs[f], one) == cube565(f, 1, 3)) && (d3d_cube_quad(dirs[f], mixed) == cube565(f, 1, 3));
+    }
+    CHECK(ok);
+    cube_map(0, &dev->svga.vram[R3D_TEX], FB + R3D_TEX, 0x22222222, 0x22);
+    wr(R3D_PP_CUBIC_FACES(0), 0x22212222); /* face 3 2x4 */
+    CHECK(d3d_cube_quad(dirs[3], one) == 0);
+    cube_map(0, &dev->svga.vram[R3D_TEX], FB + R3D_TEX, 0x22222222, 0x12); /* face 5 4x2 */
+    CHECK(d3d_cube_quad(dirs[5], one) == 0);
+
+    /* 3DMark 2000's bump layout with the cube map on unit 0, set 1, as the environment map and the bump map */
+    cube_map(0, &dev->svga.vram[R3D_TEX + 0x10000], FB + R3D_TEX + 0x10000, 0x22222222, 0x22);
+    wr(R3D_PP_TXFORMAT(0), 4 | (0x2222u << 8) | (1u << 24) | TXFORMAT_CUBIC);
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_TXFILTER(1), 0);
+    wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (1u << 24));
+    wr(R3D_PP_TXOFFSET(1), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(1), 0x0081000c); /* T1 colour times 1 */
+    wr(R3D_PP_TXABLEND(1), 0x00811005);
+    bump_map(&dev->svga.vram[R3D_TEX + 0x1000], FB + R3D_TEX + 0x1000, 1, 0, -64, 16);
+    wr(R3D_PP_ROT_MATRIX_0, 0x09000000);
+    wr(R3D_PP_ROT_MATRIX_1, 0x08000100);
+    wr(R3D_PP_CNTL, 0x0c002070);
+    d3d_textured_quad(16.0f, 2, zero, 1.0f);
+    CHECK(level_moved(0, -8, 0));
+
+    for (unsigned k = 0; k < 6; k++)
+        put32(PT + ((BUS_TEX >> 12) + k) * 4, 0x40000 + k * 0x1000);
+    cube_map(0, &ram[0x40000], GART_LO + BUS_TEX, 0x22222222, 0x22);
+    CHECK((d3d_cube_quad(dirs[0], one) == cube565(0, 1, 3)) && (d3d_cube_quad(dirs[5], one) == cube565(5, 1, 3)));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A texture of no power-of-two size, as the X server's textured video
    and EXA's composite draw them: NON_POWER2 [7] takes its size from
    PP_TEX_SIZE (12x6, each less one) and its row pitch from PP_TEX_PITCH
@@ -3742,6 +3862,7 @@ main(void)
     threed_padded_level_tests();
     threed_yuv_texture_tests();
     threed_npot_texture_tests();
+    threed_cube_map_tests();
     threed_planar_yuv_texture_tests();
     threed_level_tests();
     threed_perspective_tests();
