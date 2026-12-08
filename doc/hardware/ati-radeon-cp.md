@@ -795,6 +795,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `me_step_tests` | ME_MODE 0: each ME_STEP write runs the ring's next packet, an IB it starts whole; with ME_MODE 1 the ring runs free |
+| `pio_tests` | CSQ_MODE 1: aperture dwords run as whole packets, wait behind a hold, the queue's 7Fh limit, CP_CSQ_CNTL and CP_CSQ_STAT; mode 15: IBs from the indirect aperture |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
@@ -818,8 +819,8 @@ Environment switches:
 
 ## Open hardware checks
 
-- **PIO mode.** CP_CSQ_CNTL's counts in PIO mode and while the CP is busy. The ME_STAT values. Whether an IB can be
-  fed in PIO mode as the R5xx guide says.
+- **PIO mode.** Why an RV100 reads CP_STAT 80000004h after PIO packets. What a write to a full queue does. The
+  ME_STAT values.
 - **WAIT_UNTIL read-back.** What the read value (000FDBF1h and similar) reports.
 - **Opcodes.**
   - 24h, 26h and 30h. For 31h, which pitch registers the engine reads and what a scrambled packet does without a
@@ -853,8 +854,11 @@ Environment switches:
   DATAL access, but is never executed. With ME_MODE 0 only ME_STEP runs anything: a step runs the ring's next
   packet, and an IB that packet starts runs whole, since no source gives a packet's instruction count. ME_BUSY reads
   1 while the stream has packets left or is held. ME_STAT reads 0: the RRG gives no table of its values.
-- **Bus mastering only.** The ring runs in CSQ_MODE 2, 4, 6 and 8, and IBs in modes 3–8. The PIO apertures and the
-  PIO streams are not run.
+- **Streams.** The ring runs in CSQ_MODE 2, 4, 6 and 8, and IBs from memory in modes 3–8. In modes 1, 3, 5, 7 and 15
+  each dword written to CP_CSQ_APER_PRIMARY goes on the primary queue, wherever in the window it lands, and the ME
+  runs the queue's whole packets as they come. In mode 15 a CP_IB_BUFSZ write takes that many dwords from the
+  dwords written to CP_CSQ_APER_INDIRECT; the primary waits for the IB's end. A dword for a full queue (7Fh waiting)
+  is lost. CP_STAT reads 0 once the PIO packets have run.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
   change, or SOFT_RESET_CP clearing. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.

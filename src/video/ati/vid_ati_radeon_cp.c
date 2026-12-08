@@ -19,7 +19,8 @@
  *          is set [1], and as the ring empties [4]. A type-0 write of
  *          CP_IB_BASE and CP_IB_BUFSZ runs an indirect buffer [3].
  *          CSQ_MODE turns each stream on, as a bus master or fed
- *          through the CSQ apertures; only bus mastering is modeled.
+ *          through the CSQ apertures, where each dword written goes on
+ *          the stream's queue [5].
  *          The dwords behind a wait fill the stream's command stream
  *          queue, 7Fh dwords, and CP_CSQ_CNTL counts each queue's free
  *          dwords.
@@ -178,10 +179,18 @@ ring_on(unsigned mode)
     return (mode == 2) || (mode == 4) || (mode == 6) || (mode == 8);
 }
 
+/* The streams fed by PIO through the CSQ apertures: the primary in modes
+   1, 3, 5, 7 and 15, the indirect in 15 [1]. */
 static int
-indirect_on(unsigned mode)
+primary_pio_on(unsigned mode)
 {
-    return (mode >= 3) && (mode <= 8);
+    return (mode == 1) || (mode == 3) || (mode == 5) || (mode == 7) || (mode == 15);
+}
+
+static int
+indirect_pio_on(unsigned mode)
+{
+    return mode == 15;
 }
 
 /* The queues CSQ_MODE turns on, by bus master or PIO: the primary in
@@ -227,14 +236,15 @@ put_dword(radeon_t *dev, uint32_t addr, uint32_t v, unsigned swap)
 }
 
 /* A run of dwords the CP fetches: the ring, wrapping at its size, or an
-   indirect buffer. */
+   indirect buffer; or a queue's PIO dwords. */
 typedef struct stream_t {
-    radeon_t *dev;
-    uint32_t  base; /* dword 0's address */
-    uint32_t  mask; /* where the dword index wraps */
-    uint32_t  pos;  /* the next dword */
-    uint32_t  end;  /* the write pointer, or the buffer's length */
-    unsigned  swap; /* BUF_SWAP */
+    radeon_t       *dev;
+    uint32_t        base; /* dword 0's address */
+    uint32_t        mask; /* where the dword index wraps */
+    uint32_t        pos;  /* the next dword */
+    uint32_t        end;  /* the write pointer, or the buffer's length */
+    unsigned        swap; /* BUF_SWAP */
+    const uint32_t *pio;  /* a queue's PIO dwords, by pos modulo 128; NULL: memory */
 } stream_t;
 
 static uint32_t
@@ -243,6 +253,8 @@ stream_dword(const stream_t *s, uint32_t pos)
     const uint32_t addr = s->base + ((pos & s->mask) << 2);
     uint32_t       v;
 
+    if (s->pio)
+        return s->pio[pos & CSQ_PTR];
     radeon_mc_read(s->dev, addr, (uint8_t *) &v, 4);
     return radeon_mc_swap(v, s->swap);
 }
@@ -255,7 +267,8 @@ stream_get(void *priv, uint32_t *val)
     if (s->pos == s->end)
         return ATI_PM4_END;
     *val = stream_dword(s, s->pos);
-    ati_trace_access(&s->dev->trace, ATI_TRACE_CP, 0, s->base + ((s->pos & s->mask) << 2), 4, *val, 0);
+    if (!s->pio)
+        ati_trace_access(&s->dev->trace, ATI_TRACE_CP, 0, s->base + ((s->pos & s->mask) << 2), 4, *val, 0);
     s->pos = (s->pos + 1) & s->mask;
     return ATI_PM4_GOT;
 }
@@ -332,25 +345,36 @@ static const ati_pm4_ops_t cp_ops = {
 };
 
 /* The indirect buffer's packets from where it is, to its end or to a
-   wait. */
+   wait. Fed by PIO, its dwords are the indirect queue's from ib.base on,
+   and a packet whose last dword has not come yet waits for it. */
 static void
 ib_go(radeon_t *dev)
 {
+    const int           pio = indirect_pio_on(csq_mode(dev));
+    const uint32_t      at  = pio ? dev->cp.ib.base : 0;
     stream_t            s   = { .dev  = dev,
-                                .base = dev->cp.ib.base,
+                                .base = pio ? 0 : dev->cp.ib.base,
                                 .mask = 0xffffffff,
-                                .pos  = dev->cp.ib.pos,
-                                .end  = dev->cp.ib.end,
-                                .swap = dev->cp.ib.swap };
+                                .pos  = at + dev->cp.ib.pos,
+                                .end  = at + dev->cp.ib.end,
+                                .swap = dev->cp.ib.swap,
+                                .pio  = pio ? dev->cp.pio[1].q : NULL };
     const ati_pm4_src_t src = { stream_get, &s };
-    uint32_t            hdr;
+    const uint32_t      end = s.end;
+    uint32_t            hdr = 0;
 
+    if (pio)
+        s.end = MIN(end, dev->cp.pio[1].put);
     dev->cp.ib_busy = 1;
-    while (!stalled(dev) && (stream_get(&s, &hdr) == ATI_PM4_GOT))
+    while (!stalled(dev) && (s.pos != s.end)) {
+        if ((s.end != end) && (ati_pm4_size(stream_dword(&s, s.pos)) > (s.end - s.pos)))
+            break;
+        (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
-    dev->cp.csq_taken[1] += (uint8_t) (s.pos - dev->cp.ib.pos);
-    dev->cp.ib.pos  = s.pos;
-    dev->cp.ib.held = s.pos != s.end;
+    }
+    dev->cp.csq_taken[1] += s.pos - at - dev->cp.ib.pos;
+    dev->cp.ib.pos  = s.pos - at;
+    dev->cp.ib.held = dev->cp.ib.pos != dev->cp.ib.end;
     dev->cp.ib_busy = 0;
 }
 
@@ -361,14 +385,19 @@ ib_go(radeon_t *dev)
 static void
 ib_run(radeon_t *dev)
 {
-    if (dev->cp.ib_busy || dev->cp.wait || dev->cp.ib.held || !stream_on(dev, indirect_on))
+    if (dev->cp.ib_busy || dev->cp.wait || dev->cp.ib.held || !stream_on(dev, indirect_queue_on))
         return;
-    if (!cp_on(dev, indirect_on) && !dev->cp.ring_busy)
+    if (!cp_on(dev, indirect_queue_on) && !dev->cp.ring_busy)
         return;
-    dev->cp.ib.base = ati_regs_stored(&dev->regs, RADEON_CP_IB_BASE) & ADDR_DWORD;
-    dev->cp.ib.pos  = 0;
-    dev->cp.ib.end  = ati_regs_stored(&dev->regs, RADEON_CP_IB_BUFSZ) & RB_PTR;
-    dev->cp.ib.swap = (ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL) >> RB_BUF_SWAP_SHIFT) & 3;
+    if (indirect_pio_on(csq_mode(dev))) {
+        dev->cp.ib.base = dev->cp.csq_taken[1];
+        dev->cp.ib.swap = 0;
+    } else {
+        dev->cp.ib.base = ati_regs_stored(&dev->regs, RADEON_CP_IB_BASE) & ADDR_DWORD;
+        dev->cp.ib.swap = (ati_regs_stored(&dev->regs, RADEON_CP_RB_CNTL) >> RB_BUF_SWAP_SHIFT) & 3;
+    }
+    dev->cp.ib.pos = 0;
+    dev->cp.ib.end = ati_regs_stored(&dev->regs, RADEON_CP_IB_BUFSZ) & RB_PTR;
     ib_go(dev);
 }
 
@@ -379,11 +408,13 @@ held(const radeon_t *dev)
     return dev->cp.wait || dev->cp.ib.held;
 }
 
-/* Whether the stream has packets it has not run: held, or the ring's. */
+/* Whether the stream has packets it has not run: held, or the ring's or
+   the primary queue's PIO dwords. */
 static int
 stream_busy(const radeon_t *dev)
 {
-    return held(dev) || (cp_on(dev, ring_on) && (dev->cp.rptr != dev->cp.wptr));
+    return held(dev) || (cp_on(dev, ring_on) && (dev->cp.rptr != dev->cp.wptr))
+        || (cp_on(dev, primary_pio_on) && (dev->cp.pio[0].put != dev->cp.csq_taken[0]));
 }
 
 /* Where the ring's dword index wraps: RB_PTR at most. */
@@ -397,10 +428,13 @@ ring_mask(const radeon_t *dev)
    queue's room. The model fetches as it runs, so dwords wait in a queue
    only while the stream waits, at a WAIT_UNTIL or for the engines; the
    rest of a packet whose last dword has not come is the micro engine's,
-   which takes each as it comes. */
+   which takes each as it comes. PIO dwords wait in the queue until the
+   micro engine takes them. */
 static uint32_t
 csq_primary_dwords(radeon_t *dev)
 {
+    if (stream_on(dev, primary_pio_on))
+        return dev->cp.pio[0].put - dev->cp.csq_taken[0];
     if (!cp_on(dev, ring_on) || !(held(dev) || radeon_engine_busy(dev)))
         return 0;
     return MIN((dev->cp.wptr - dev->cp.rptr) & ring_mask(dev), CSQ_ROOM);
@@ -409,6 +443,8 @@ csq_primary_dwords(radeon_t *dev)
 static uint32_t
 csq_indirect_dwords(const radeon_t *dev)
 {
+    if (stream_on(dev, indirect_pio_on))
+        return dev->cp.pio[1].put - dev->cp.csq_taken[1];
     return dev->cp.ib.held ? MIN(dev->cp.ib.end - dev->cp.ib.pos, CSQ_ROOM) : 0;
 }
 
@@ -463,28 +499,63 @@ ring_go(radeon_t *dev, unsigned packets)
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
         dev->cp.rptr = (dev->cp.rptr + size) & s.mask;
-        dev->cp.csq_taken[0] += (uint8_t) size;
+        dev->cp.csq_taken[0] += size;
     }
     dev->cp.ring_busy = 0;
     rptr_copy(dev, cntl, from);
 }
 
-/* The ring while the micro engine runs free. */
+/* Up to packets of the primary queue's whole PIO packets. */
+static void
+pio_go(radeon_t *dev, unsigned packets)
+{
+    stream_t            s   = { .dev = dev, .mask = 0xffffffff, .pio = dev->cp.pio[0].q };
+    const ati_pm4_src_t src = { stream_get, &s };
+
+    if (dev->cp.ring_busy || held(dev))
+        return;
+    dev->cp.ring_busy = 1;
+    for (unsigned n = 0; (n < packets) && !dev->cp.ib.held && !stalled(dev); n++) {
+        uint32_t hdr;
+        uint32_t size;
+
+        s.pos = dev->cp.csq_taken[0];
+        s.end = dev->cp.pio[0].put;
+        if ((s.pos == s.end) || ((size = ati_pm4_size(stream_dword(&s, s.pos))) > (s.end - s.pos)))
+            break;
+        (void) stream_get(&s, &hdr);
+        ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
+        dev->cp.csq_taken[0] += size;
+    }
+    dev->cp.ring_busy = 0;
+}
+
+/* Up to packets of the primary stream: the ring, or the primary queue's
+   PIO dwords. */
+static void
+primary_go(radeon_t *dev, unsigned packets)
+{
+    if (stream_on(dev, ring_on))
+        ring_go(dev, packets);
+    else if (stream_on(dev, primary_pio_on))
+        pio_go(dev, packets);
+}
+
+/* The primary stream while the micro engine runs free. */
 static void
 ring_run(radeon_t *dev)
 {
-    if (cp_on(dev, ring_on))
-        ring_go(dev, UINT_MAX);
+    if (ati_regs_stored(&dev->regs, RADEON_CP_ME_CNTL) & ME_MODE)
+        primary_go(dev, UINT_MAX);
 }
 
 /* An ME_STEP write with ME_MODE 0 steps the micro engine one
    instruction [1]. The model's runs packets, not instructions: a step
-   runs the ring's next packet. */
+   runs the primary stream's next packet. */
 static void
 me_step(radeon_t *dev)
 {
-    if (stream_on(dev, ring_on))
-        ring_go(dev, 1);
+    primary_go(dev, 1);
 }
 
 static int
@@ -533,6 +604,25 @@ cp_csq_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t
         *val |= CSQ_ROOM - csq_primary_dwords(dev);
     if (indirect_queue_on(mode))
         *val |= (CSQ_ROOM - csq_indirect_dwords(dev)) << CSQ_CNT_INDIRECT;
+    return 1;
+}
+
+/* A dword written to a CSQ aperture goes on its queue while CSQ_MODE
+   feeds that stream by PIO [1], wherever in the window it lands: kdrive
+   writes 1000h + 4n, wrapping at 11FCh [5]. A dword for a full queue is
+   lost. The stream then goes on, as after a wait. */
+static int
+cp_pio_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t      *dev = (radeon_t *) regs->priv;
+    const unsigned n   = off >= RADEON_CP_CSQ_APER_INDIRECT;
+
+    ati_regs_store(regs, off, val, mask);
+    if (!stream_on(dev, n ? indirect_pio_on : primary_pio_on)
+        || ((dev->cp.pio[n].put - dev->cp.csq_taken[n]) >= CSQ_ROOM))
+        return 1;
+    dev->cp.pio[n].q[dev->cp.pio[n].put++ & CSQ_PTR] = ati_regs_stored(regs, off);
+    radeon_cp_wait_check(dev);
     return 1;
 }
 
@@ -708,19 +798,21 @@ cp_rbbm_mirror_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask
 }
 
 static const ati_regs_block_t cp_blocks[] = {
-    { RADEON_CP_RB_RPTR,         RADEON_CP_RB_WPTR,                            cp_ring_read,        cp_ring_write        },
-    { RADEON_CP_IB_BUFSZ,        RADEON_CP_IB_BUFSZ,                           cp_stored_read,      cp_start_write       },
-    { RADEON_CP_CSQ_CNTL,        RADEON_CP_CSQ_CNTL,                           cp_csq_cntl_read,    cp_start_write       },
-    { RADEON_CP_ME_CNTL,         RADEON_CP_ME_CNTL,                            cp_me_cntl_read,     cp_start_write       },
-    { RADEON_CP_ME_RAM_ADDR,     RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
-    { RADEON_CP_STAT,            RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
-    { RADEON_CP_CSQ_STAT,        RADEON_CP_CSQ_STAT,                           cp_csq_stat_read,    cp_read_only         },
-    { RADEON_RBBM_STATUS,        RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
-    { RADEON_RBBM_STATUS_MIRROR, RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
-    { RADEON_RBBM_CNTL,          RADEON_RBBM_SOFT_RESET,                       cp_stored_read,      cp_rbbm_write        },
-    { RADEON_RBBM_CNTL_MIRROR,   RADEON_RBBM_SOFT_RESET_MIRROR,                cp_rbbm_mirror_read, cp_rbbm_mirror_write },
-    { RADEON_SCRATCH_REG0,       RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
-    { RADEON_WAIT_UNTIL,         RADEON_WAIT_UNTIL,                            cp_wait_until_read,  NULL                 },
+    { RADEON_CP_RB_RPTR,           RADEON_CP_RB_WPTR,                            cp_ring_read,        cp_ring_write        },
+    { RADEON_CP_IB_BUFSZ,          RADEON_CP_IB_BUFSZ,                           cp_stored_read,      cp_start_write       },
+    { RADEON_CP_CSQ_CNTL,          RADEON_CP_CSQ_CNTL,                           cp_csq_cntl_read,    cp_start_write       },
+    { RADEON_CP_ME_CNTL,           RADEON_CP_ME_CNTL,                            cp_me_cntl_read,     cp_start_write       },
+    { RADEON_CP_ME_RAM_ADDR,       RADEON_CP_ME_RAM_DATAL,                       cp_ucode_read,       cp_ucode_write       },
+    { RADEON_CP_STAT,              RADEON_CP_STAT,                               cp_status_read,      cp_read_only         },
+    { RADEON_CP_CSQ_STAT,          RADEON_CP_CSQ_STAT,                           cp_csq_stat_read,    cp_read_only         },
+    { RADEON_RBBM_STATUS,          RADEON_RBBM_STATUS,                           cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_STATUS_MIRROR,   RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
+    { RADEON_RBBM_CNTL,            RADEON_RBBM_SOFT_RESET,                       cp_stored_read,      cp_rbbm_write        },
+    { RADEON_RBBM_CNTL_MIRROR,     RADEON_RBBM_SOFT_RESET_MIRROR,                cp_rbbm_mirror_read, cp_rbbm_mirror_write },
+    { RADEON_SCRATCH_REG0,         RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
+    { RADEON_WAIT_UNTIL,           RADEON_WAIT_UNTIL,                            cp_wait_until_read,  NULL                 },
+    { RADEON_CP_CSQ_APER_PRIMARY,  RADEON_CP_CSQ_APER_PRIMARY + 0x1fc,           cp_stored_read,      cp_pio_write         },
+    { RADEON_CP_CSQ_APER_INDIRECT, RADEON_CP_CSQ_APER_INDIRECT + 0xfc,           cp_stored_read,      cp_pio_write         },
 };
 
 static const ati_regs_def_t cp_defs[] = {
@@ -756,17 +848,19 @@ const ati_regs_table_t radeon_cp_regs = {
 void
 radeon_cp_reset(radeon_t *dev)
 {
-    dev->cp.rptr        = 0;
-    dev->cp.wptr        = 0;
-    dev->cp.ring_busy   = 0;
-    dev->cp.ib_busy     = 0;
-    dev->cp.wait        = 0;
-    dev->cp.vline       = 0;
+    dev->cp.rptr         = 0;
+    dev->cp.wptr         = 0;
+    dev->cp.ring_busy    = 0;
+    dev->cp.ib_busy      = 0;
+    dev->cp.wait         = 0;
+    dev->cp.vline        = 0;
     dev->cp.csq_taken[0] = 0;
     dev->cp.csq_taken[1] = 0;
-    dev->cp.ib.held     = 0;
-    dev->cp.ucode.addr  = 0;
-    dev->cp.ucode.raddr = 0;
+    dev->cp.pio[0].put   = 0;
+    dev->cp.pio[1].put   = 0;
+    dev->cp.ib.held      = 0;
+    dev->cp.ucode.addr   = 0;
+    dev->cp.ucode.raddr  = 0;
 }
 
 void

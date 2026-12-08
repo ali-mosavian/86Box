@@ -1858,6 +1858,74 @@ me_step_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CSQ_MODE 1 feeds the primary stream by PIO: each dword written to
+   CP_CSQ_APER_PRIMARY (1000h to 11FCh) goes on the primary queue, and
+   the micro engine runs its whole packets (M6 RRG pp. 2-129, 2-133; X.org
+   kdrive writes 1000h + 4n, wrapping at 11FCh). CSQ_MODE 15 feeds the
+   indirect stream too: a CP_IB_BUFSZ write from the primary takes that
+   many dwords from CP_CSQ_APER_INDIRECT (1300h to 13FCh). */
+static void
+pio_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    wr(RADEON_CP_CSQ_CNTL, 0x10000000);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0x1000007f);
+    wr(0x1000, 0x0000057a); /* SCRATCH_REG2 */
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0 && rd(RADEON_CP_CSQ_CNTL) == 0x1000007e);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x0100 && rd(RADEON_CP_STAT) == 0xc0000800);
+    wr(0x1004, 0x51);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x51 && rd(RADEON_CP_CSQ_CNTL) == 0x1000007f);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x0202 && rd(RADEON_CP_STAT) == 0);
+
+    /* Held at a flip: what follows waits in the queue. */
+    wr(0x1008, 0x00000089); /* CRTC_OFFSET */
+    wr(0x100c, 0x00034000);
+    wr(0x1010, 0x000005c8); /* WAIT_UNTIL: WAIT_CRTC_PFLIP */
+    wr(0x1014, 1);
+    wr(0x1018, 0x0000057b); /* SCRATCH_REG3 */
+    wr(0x101c, 0x52);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0 && rd(RADEON_CP_CSQ_CNTL) == 0x1000007d);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0x52 && rd(RADEON_CP_CSQ_STAT) == 0x0808);
+
+    /* The queue holds 7Fh dwords: one more is lost. The indirect aperture
+       takes nothing while the indirect stream is not PIO. */
+    wr(0x1020, 0x00000089);
+    wr(0x1024, 0x00034000);
+    wr(0x1028, 0x000005c8);
+    wr(0x102c, 1);
+    for (uint32_t i = 0; i < 128; i++)
+        wr(0x1000 + 4 * i, 0x80000000); /* type 2 */
+    wr(0x1300, 0x0000057b);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0x10000000 && rd(RADEON_CP_CSQ_STAT) == 0x0b0c);
+    dev->svga.vsync_callback(&dev->svga);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0x1000007f && rd(RADEON_CP_CSQ_STAT) == 0x0b0b);
+
+    /* Mode 15: the IB's dwords from the indirect aperture; the primary
+       waits for its end. */
+    wr(RADEON_CP_CSQ_CNTL, 0xf0000000);
+    wr(0x1000, RADEON_CP_IB_BUFSZ >> 2);
+    wr(0x1004, 2);
+    wr(0x1008, 0x00000579); /* SCRATCH_REG1 */
+    wr(0x100c, 0x62);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0 && rd(RADEON_CP_CSQ_CNTL) == 0xf0007f7d);
+    wr(0x1300, 0x0000057b); /* SCRATCH_REG3 */
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0xf0007e7d);
+    wr(0x1304, 0x61);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0x61 && rd(RADEON_SCRATCH_REG0 + 4) == 0x62);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0xf0007f7f && rd(RADEON_CP_CSQ_STAT) == 0x02020f0f);
+
+    /* The next IB takes the indirect queue's dwords from where the last
+       one ended. */
+    wr(0x1010, RADEON_CP_IB_BUFSZ >> 2);
+    wr(0x1014, 2);
+    wr(0x1308, 0x0000057c); /* SCRATCH_REG4 */
+    wr(0x130c, 0x63);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 16) == 0x63 && rd(RADEON_CP_CSQ_STAT) == 0x04041111);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL (M6
    RRG p. 2-79). */
 static void
@@ -5854,6 +5922,7 @@ main(void)
     me_busy_tests();
     rptr_copy_tests();
     me_step_tests();
+    pio_tests();
     eng_ev_busy_tests();
     wait_readback_tests();
     soft_reset_tests();

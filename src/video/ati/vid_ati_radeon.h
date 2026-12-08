@@ -134,6 +134,8 @@
 #define RADEON_CP_ME_RAM_ADDR          0x07d4 /* then ME_RAM_RADDR and ME_RAM_DATAH */
 #define RADEON_CP_ME_RAM_DATAL         0x07e0
 #define RADEON_CP_CSQ_STAT             0x07f8
+#define RADEON_CP_CSQ_APER_PRIMARY     0x1000 /* to 11FCh */
+#define RADEON_CP_CSQ_APER_INDIRECT    0x1300 /* to 13FCh */
 #define RADEON_RBBM_STATUS             0x0e40
 #define RADEON_RBBM_CNTL_MIRROR        0x0e44
 #define RADEON_RBBM_SOFT_RESET_MIRROR  0x0e48
@@ -258,11 +260,15 @@ typedef struct radeon_t {
     struct {
         uint32_t        rptr;                  /* CP_RB_RPTR: the next ring dword */
         uint32_t        wptr;                  /* CP_RB_WPTR */
-        int             ring_busy;             /* running the ring */
+        int             ring_busy;             /* running the primary stream */
         int             ib_busy;               /* running an indirect buffer */
         uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
         int             vline;                 /* the VLINE signal as the wait last saw it */
-        uint8_t         csq_taken[2];          /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
+        uint32_t        csq_taken[2];          /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
+        struct {
+            uint32_t q[128]; /* by the dwords put, modulo 128 */
+            uint32_t put;    /* the dwords written to the aperture */
+        } pio[2];            /* the primary and indirect queues' PIO dwords */
         struct {
             uint32_t base, pos, end; /* its first dword's address, the next dword, its length */
             unsigned swap;
