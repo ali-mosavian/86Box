@@ -281,6 +281,15 @@ test_bypass_rows(void)
     const gfx3d_vertex_t *p = &out.vertex[0][0];
     CHECK(p->x == 23.0f && p->y == 41.0f && fabsf(p->attr.z - 0.9f) < 1e-6f && p->attr.tex[0].w == 2.0f,
           "window %f, %f, z %f, w %f", p->x, p->y, p->attr.z, p->attr.tex[0].w);
+
+    /* XF mode A bit 29 (400F40h; NV10's legacy classes set it for ORIGIN CENTER) offsets by row 0Eh, the 0460h row */
+    const float row_e[4] = { 5.0f - 2048.0f, 7.0f - 2048.0f, 0.5f * 65535.0f, 0.0f };
+    for (unsigned i = 0; i < 4; i++)
+        raster.modelview[1][8 + i] = bits(row_e[i]);
+    raster.bypass_offset_e = 1;
+    CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1, "the point is drawn");
+    CHECK(p->x == 25.0f && p->y == 47.0f && fabsf(p->attr.z - 0.4f) < 1e-6f && p->attr.tex[0].w == 2.0f,
+          "row 0Eh: window %f, %f, z %f, w %f", p->x, p->y, p->attr.z, p->attr.tex[0].w);
 }
 
 /* The depth range (0394h/0398h, depth units) is the view volume's near and far: nothing outside it is drawn, as

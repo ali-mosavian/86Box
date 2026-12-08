@@ -1029,7 +1029,8 @@ coordinates; rows are transform rows ([PIPE map](#transform-and-lighting-rows)).
    normal  = N0 . n (rows 04h-06h), or w*(N0 . n) + (k - w)*(N1 . n),
              then divided by its length if 03A4h = 1
  bypass (03E8h bit 0 = 1)
-   win.xyz = p.xyz * S.xyz + O.xyz       (S = row 0Ch, O = row 0Dh)
+   win.xyz = p.xyz * S.xyz + O.xyz       (S = row 0Ch, O = row 0Dh, or 0Eh
+                                          with 400F40h bit 29)
    win.w   = p.w * S.w
 ```
 
@@ -1066,8 +1067,8 @@ the viewport's MinZ and MaxZ times the Z scale in T&L, and 0 and the Z scale in
 bypass or when MinZ equals MaxZ. XF truncates window X and Y toward zero to a
 multiple of 1/16 and returns 0 for |value| < 1/16. The hardware defines finite-value conversion and fixed-point
 behaviour that plain floating point does not reproduce. In bypass XF applies
-only the row `0Ch` scale and row `0Dh` offset to the submitted screen X/Y, depth
-and RHW. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`, XP 29.57; the
+only the row `0Ch` scale and row `0Dh` offset (`0Eh` with `MMIO 400F40h`
+bit 29) to the submitted screen X/Y, depth and RHW. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`, XP 29.57; the
 same words traced from XP 71.89 under Need for Speed) writes `0440h` = (1, 1,
 Z scale, 1) and `0450h` = (−2047.53125, −2047.53125, 0, 0), so a vertex lands
 0.46875 pixel right of and below its submitted position; with Z off the Z scale
@@ -1858,7 +1859,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   TEX_CONTROL_A bit 30). A code no method value has (stencil op 0 or 9–15, fog
   codes 2, 4 and 6, texgen code 7) is kept and draws as KEEP, no fog and the
   vertex's coordinate. `400E7Ch` bit 4 and `400F48h` bits 16–26 and 28 (class
-  `55h`'s) are kept and do nothing; so is `400F40h` bit 29. `400F48h` bit 8 is
+  `55h`'s) are kept and do nothing. `400F48h` bit 8 is
   BEGIN_END's open flag, which the state methods' warning 4 tests; the
   primitive itself is PIPE `0040h`'s. PIPE `0200h`–`02BFh` is not kept
   ([PGRAPH](nvidia-nv15-pgraph.md)).
@@ -1886,8 +1887,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - `96h:03E8h` bit 0 alone selects bypass, and bits 1 and 2 are ignored. NVIDIA's
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
   so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in
-  [Transform and window math](#transform-and-window-math); row `0Eh` is not
-  used. Lighting with both specular forms, local viewer, the secondary color,
+  [Transform and window math](#transform-and-window-math), row `0Eh` in place
+  of `0Dh` with `MMIO 400F40h` bit 29 (envytools' `pgraph_celsius_xf_bypass`),
+  which on `56h`/`96h` only that register's write sets. Lighting with both specular forms, local viewer, the secondary color,
   normalization and vertex weighting (`96h:0328h`) follow
   [Lighting equations](#lighting-equations), lit colors without the rounding.
   Spot lights (mode 3) follow the rule derived from the drivers' words in
@@ -1989,7 +1991,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 
 - How a target selects Z16 or Z24S8 on NV15, and `96h:03E8h` values other than 0
   and 3 (the method controls several XF bits; NVIDIA's drivers also write 1, 2
-  and 6). What transform row `0Eh` does in bypass.
+  and 6).
 - Window transform footprint, rounding, Z and guard-band clipping, and negative
   or special W. Whether DEPTH_RANGE cuts geometry or pixels, the fill convention,
   winding sign and the pixel center.

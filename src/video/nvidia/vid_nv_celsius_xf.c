@@ -697,8 +697,9 @@ nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_w
 
 /* A vertex in window coordinates (envytools' XF model). T&L divides by W and adds the viewport translation, transform
    row 39h; bypass scales the submitted position by row 0Ch and offsets it by row 0Dh, the first two rows of modelview
-   1. Celsius biases the screen origin by 2048 on both axes, and Z is in depth units. Each unit's w is the RHW, which
-   gfx3d's perspective divides by, but a cube map's direction is taken times it, as gfx3d interpolates it as given. */
+   1, or by row 0Eh with XF mode A bit 29 (pgraph_celsius_xf_bypass). Celsius biases the screen origin by 2048 on both
+   axes, and Z is in depth units. Each unit's w is the RHW, which gfx3d's perspective divides by, but a cube map's
+   direction is taken times it, as gfx3d interpolates it as given. */
 static gfx3d_vertex_t
 nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
 {
@@ -710,7 +711,7 @@ nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *
         y = p[1] * w + nv10_xf_float(state->viewport_translate[1]);
         z = p[2] * w + nv10_xf_float(state->viewport_translate[2]);
     } else {
-        const uint32_t *scale = state->modelview[1], *offset = &state->modelview[1][4];
+        const uint32_t *scale = state->modelview[1], *offset = &state->modelview[1][state->bypass_offset_e ? 8 : 4];
         x = p[0] * nv10_xf_float(scale[0]) + nv10_xf_float(offset[0]);
         y = p[1] * nv10_xf_float(scale[1]) + nv10_xf_float(offset[1]);
         z = p[2] * nv10_xf_float(scale[2]) + nv10_xf_float(offset[2]);

@@ -224,7 +224,7 @@ typedef struct {
     uint32_t blend, blend_color, dither;
     uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
     uint32_t depth_range[2], raster_enables;
-    uint32_t bypass_offset_e; /* 400F40h bit 29: bypass offsets by transform row 0Eh, not 0Dh */
+    uint32_t bypass_offset_e; /* XF mode A bit 29 (400F40h): bypass offsets by transform row 0Eh, not 0Dh */
     uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, point_size, specular;
     uint32_t texgen_mode[2][4], texgen_coeff[2][16];
     uint32_t texture_matrix_enable[2], texture_matrix[2][16];
