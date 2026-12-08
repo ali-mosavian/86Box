@@ -1812,11 +1812,11 @@ pcigart_tlb(rr *r)
 static void
 hdp(rr *r)
 {
-    if (!rr_case(r, "rreg-bus-hdp", "M6 RRG pp. 2-335, 2-336; Linux r100_ring_hdp_flush; DDX HDP reset: HOST_PATH_CNTL mask 77800000h, SW_SEMAPHORE [15:0], HDP_DEBUG"))
+    if (!rr_case(r, "rreg-bus-hdp", "M6 RRG pp. 2-335, 2-336; Linux r100_ring_hdp_flush; DDX HDP reset: HOST_PATH_CNTL mask F7800000h, SW_SEMAPHORE [15:0], HDP_DEBUG"))
         return;
     u32 hp = rd(r, HOST_PATH_CNTL), off = rr_alloc(r, 4096, 4096);
     rr_check(r, "HOST_PATH_CNTL after POST", 0, hp);
-    rr_check(r, "HOST_PATH_CNTL after writing FFFFFFFFh", 0x77800000u, rw_reg(r, HOST_PATH_CNTL, 0xffffffffu));
+    rr_check(r, "HOST_PATH_CNTL after writing FFFFFFFFh", 0xf7800000u, rw_reg(r, HOST_PATH_CNTL, 0xffffffffu));
     wr(r, HOST_PATH_CNTL, hp | 0x04000000u); /* the DDX's HDP_SOFT_RESET pulse */
     (void) rd(r, HOST_PATH_CNTL);
     wr(r, HOST_PATH_CNTL, hp);

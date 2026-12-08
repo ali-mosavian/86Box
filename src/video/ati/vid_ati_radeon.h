@@ -217,7 +217,7 @@
 #define RADEON_CFG_VGA_IO_DIS    0x00000200 /* CONFIG_CNTL: no legacy VGA I/O decode */
 #define RADEON_CONFIG_CNTL_RW    0x00000230 /* APER_REG_ENDIAN [5:4], CFG_VGA_IO_DIS */
 #define RADEON_CFG_ATI_REV_SHIFT 16         /* CONFIG_CNTL [19:16], read only */
-#define RADEON_HOST_PATH_CNTL_RW 0x77800000 /* HDP_APER_CNTL [23] to HDP_SOFT_RESET [26], the timeout [30:28] */
+#define RADEON_HOST_PATH_CNTL_RW 0xf7800000 /* HDP_APER_CNTL [23] to HDP_SOFT_RESET [26], [31:28] */
 #define RADEON_HDP_APER_CNTL     0x00800000 /* HOST_PATH_CNTL: aperture 1 above aperture 0 */
 #define RADEON_MM_APER           0x80000000 /* MM_INDEX: MM_DATA reaches video memory */
 #define RADEON_MM_ADDR           0x7fffffff

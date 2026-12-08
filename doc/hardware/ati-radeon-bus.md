@@ -626,10 +626,11 @@ VRAM, behind the AGP window or the PCI GART, get a copy taken at each draw (`vid
 | 0BF8h | SURFACE_ACCESS_FLAGS | R | 0 | write flags [10:0] (surfaces 0-7, non-surface, linear, VGA), read flags [26:16]: a host write or read since the clear (`surface_flags_tests`) |
 | 0BFCh | SURFACE_ACCESS_CLR | W | | a 1 clears the flag in the same bit |
 
-Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux r100.c; DDX radeon_driver.c, legacy_crtc.c; model (`surface_tests`,
-`surface_swap_tests`, `surface_flags_tests`, `hdp_scratch_tests`). n is 0-7. The colour tilings take PITCHSEL in steps
-of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks: HOST_PATH_CNTL 77800000h,
-HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h, SURFn_INFO F303FFh (m).
+Sources: M6 RRG pp. 2-335, 2-336, 2-357 to 2-365; Linux r100.c; DDX radeon_driver.c, legacy_crtc.c; model
+(`surface_tests`, `surface_swap_tests`, `surface_flags_tests`, `hdp_scratch_tests`, `hdp_tests`). n is 0-7. The colour
+tilings take PITCHSEL in steps of 16 octwords; the depth tilings in steps of 2 (32-bit) or 1 (16-bit). Writable masks:
+HOST_PATH_CNTL F7800000h (the RRG's fields), HDP_DEBUG FFh, SW_SEMAPHORE FFFFh, SURFACE_CNTL F00100h, bounds 0FFFF800h,
+SURFn_INFO F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
@@ -641,7 +642,9 @@ The offset: with HDP_APER_CNTL 0 an access reaches its offset in its aperture, s
 memory and surfaces; with 1, aperture 1 continues where aperture 0 ends and the bounds cover both (`hdp_aper_tests`).
 Linux writes HDP_APER_CNTL only from the RV280 on ("broken on some ASICs" before) and on an older single-function
 board takes twice CONFIG_APER_SIZE when the BIOS set it (r100_get_accessible_vram). The rest of HOST_PATH_CNTL is
-stored only.
+stored only: the model's host data path holds no read buffer, so a CPU read always sees what the engines wrote, the
+state every driver's HDP flush or reset is there to reach, and HP_LIN_RD_CACHE_DIS, HDP_SOFT_RESET and the ring's
+HDP_READ_BUFFER_INVALIDATE [27] (no RRG field, not kept) have nothing to act on (`hdp_tests`).
 
 Byte swaps: an access inside a surface's bounds takes its AP0_SWP or AP1_SWP by the aperture, one outside every
 surface the NONSURF field; 1 swaps the bytes of each word, 2 reverses each dword. PITCHSEL 0 disables the tiling,
@@ -984,6 +987,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `power_state_tests` | D1 blanking the display and border; D3hot closing the BARs, ROM and VGA decodes; D0 opening them and redrawing |
 | `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG masks |
+| `hdp_tests` | HOST_PATH_CNTL reset and mask; a BAR0 read after a fill with no flush, after the DDX's HDP reset; Linux's ring flush |
 | `vga_page_tests` | MEM_VGA_WP_SEL and _RP_SEL: their mask and the BIOS's word write; the window unpaged in VGA and extended modes; VGA_MEM_PS_EN paging each half for writes and reads, with VGA_ATI_LINEAR (32 KB) and without (8 KB of the window); the 128 KB window's B0000h half and MISC's RAM enable; a reset |
 | `clock_tests` | the test counter as the BIOS delay routine polls it; PLL_MASK_READ_B's three masked bits |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |

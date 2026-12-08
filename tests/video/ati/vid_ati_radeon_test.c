@@ -4011,6 +4011,50 @@ twod_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+#define HDP_SOFT_RESET             0x04000000
+#define HDP_READ_BUFFER_INVALIDATE 0x08000000
+#define HDP_WC_TIMEOUT_28          0x70000000
+
+/* HOST_PATH_CNTL resets to 0 and keeps HDP_APER_CNTL [23] to
+   HDP_SOFT_RESET [26] and [31:28] (M6 RRG p. 2-335). The host data path
+   holds no read buffer, so a BAR0 read after an engine write sees the
+   engine's bytes with HP_LIN_RD_CACHE_DIS clear and no flush between,
+   as the drivers' flushes intend; the DDX's HDP_SOFT_RESET pulse loses
+   nothing. Linux's flush from the ring, HOST_PATH_CNTL with
+   HDP_READ_BUFFER_INVALIDATE [27] (no RRG field) and then as it was
+   (r100_ring_hdp_flush), leaves the value it saved. */
+static void
+hdp_tests(void)
+{
+    const uint32_t flush[] = { RADEON_HOST_PATH_CNTL >> 2, HDP_WC_TIMEOUT_28 | HDP_READ_BUFFER_INVALIDATE,
+                               RADEON_HOST_PATH_CNTL >> 2, HDP_WC_TIMEOUT_28 };
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    CHECK(rd(RADEON_HOST_PATH_CNTL) == 0);
+    wr(RADEON_HOST_PATH_CNTL, 0xffffffff);
+    CHECK(rd(RADEON_HOST_PATH_CNTL) == 0xf7800000);
+    wr(RADEON_HOST_PATH_CNTL, 0);
+
+    cp_setup();
+    CHECK(dev->lfb_mapping.read_l(LFB + 10 * 1024 + 20, dev) == 0);
+    wr(0x146c, GMC_FILL);
+    wr(0x147c, 0x09);
+    wr(0x16e0, LINEAR);
+    wr(0x1438, (10u << 16) | 20);
+    wr(0x143c, (1u << 16) | 4);
+    CHECK(dev->lfb_mapping.read_l(LFB + 10 * 1024 + 20, dev) == 0x09090909);
+    wr(RADEON_HOST_PATH_CNTL, HDP_SOFT_RESET);
+    wr(RADEON_HOST_PATH_CNTL, 0);
+    CHECK(dev->lfb_mapping.read_l(LFB + 10 * 1024 + 20, dev) == 0x09090909);
+
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    cp_put(sizeof(flush) / 4, flush);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end && rd(RADEON_HOST_PATH_CNTL) == HDP_WC_TIMEOUT_28);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* A tiled surface outside video memory: the engine reaches it through
    the MC as a linear one (M6 RRG p. 2-91: the tiling is the surface's,
    the offset an MC address). A copy into a macro-tiled GART page, 512
@@ -8433,6 +8477,7 @@ main(void)
     cp_wait_tests();
     ov0_flip_wait_tests();
     twod_tests();
+    hdp_tests();
     gart_tiled_tests();
     overlap_blit_tests();
     clut_tests();
