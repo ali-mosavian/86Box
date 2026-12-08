@@ -14,9 +14,11 @@
  *          MEM_PWRUP_COMPL_A and _B after each SDRAM reset (RE: Radeon
  *          7000 PCI 113-85534-101, script opcode 0Fh @c000:6a26), and
  *          xf86-video-ati waits for MC_IDLE. Emulated memory needs no
- *          power-up time and nothing yet queues frame buffer requests, so
- *          the controller is always powered up and idle: 7, the value
- *          boards read when idle.
+ *          power-up time, so both channels read powered up. MC_IDLE says
+ *          no frame buffer request is pending or in process [1]: it
+ *          reads 0 while the engines' work, which reads and writes the
+ *          frame buffer, takes its time (vid_ati_radeon_engine.c). Idle,
+ *          the register reads 7, as boards do.
  *
  *          Video memory sits on 64-bit channels, each with an equal
  *          share of it: the R100 has two, A and B, the RV100 one, whose
@@ -146,8 +148,21 @@ radeon_mc_reset(radeon_t *dev)
     decode(dev);
 }
 
+static int
+mc_status_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    (void) mask;
+    *val = ati_regs_stored(regs, off);
+    if (radeon_engine_busy(dev))
+        *val &= ~MC_IDLE;
+    return 1;
+}
+
 static const ati_regs_block_t mc_blocks[] = {
-    { RADEON_MEM_CNTL, RADEON_MEM_CNTL, NULL, mem_cntl_write },
+    { RADEON_MEM_CNTL,  RADEON_MEM_CNTL,  NULL,           mem_cntl_write },
+    { RADEON_MC_STATUS, RADEON_MC_STATUS, mc_status_read, NULL           },
 };
 
 /* MC_STATUS is read only; AGP_BASE's [21:0] are hardwired 0 [1]. */

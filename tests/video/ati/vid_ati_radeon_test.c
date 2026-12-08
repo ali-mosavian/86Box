@@ -6001,6 +6001,29 @@ bios_clocks(void)
     wr(RADEON_MEM_SDRAM_MODE_REG, 0x50320032);
 }
 
+/* MC_IDLE reads 0 while frame buffer requests are pending or in
+   process (M6 RRG p. 2-76): the engine's work, for the time the
+   bandwidth model gives it. 307,200 bytes written at 16 bytes a
+   148.5 MHz clock take 129.3 us, 1,293 cycles of the harness's 10 MHz
+   processor. */
+static void
+mc_idle_tests(void)
+{
+    const gfx3d_coverage_t fill = { 0, 307200 };
+    uint64_t               t0;
+
+    open_decoded(NULL);
+    bios_clocks();
+    t0 = tsc;
+    radeon_engine_draw(dev, RADEON_ENGINE_2D, fill);
+    CHECK(rd(RADEON_MC_STATUS) == 3);
+    tsc = t0 + 1292;
+    CHECK(rd(RADEON_MC_STATUS) == 3);
+    tsc = t0 + 1293;
+    CHECK(rd(RADEON_MC_STATUS) == 7);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The engines take time, and the CP waits for them before its next
    packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
    written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
@@ -6206,6 +6229,7 @@ main(void)
     tcl_tween_tests();
     tcl_texgen_tests();
     engine_time_tests();
+    mc_idle_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

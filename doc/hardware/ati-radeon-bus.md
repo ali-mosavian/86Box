@@ -450,7 +450,7 @@ the reference only, restarts on a write to TEST_COUNT and holds the count while 
 | 0144h | EXT_MEM_CNTL | RW | 0 | (also MEM_TIMING_CNTL) TRP [1:0], TRCD [3:2], TRAS [6:4], TRRD [9:8], TR2W [11:10], TWR [13:12], TW2R [15:14], TR2R [17:16], each its value + 1 clocks; TWR_MODE [18]; REFRESH_DIS [20]; REFRESH_RATE [31:24]: a refresh every (rate + 1) × 64 MCLK |
 | 0148h | MC_FB_LOCATION | RW | 003F0000h | MC_FB_START [15:0], MC_FB_TOP [31:16], in 64 KB units; START [5:0] read 0 and TOP [5:0] read 1, so windows are 4 MB aligned |
 | 014Ch | MC_AGP_LOCATION | RW | 003F0000h | MC_AGP_START [15:0], MC_AGP_TOP [31:16], the same layout. Also MEM_INTF_CNTL (DDX) |
-| 0150h | MC_STATUS | R | 7 (idle) | MEM_PWRUP_COMPL_A [0], MEM_PWRUP_COMPL_B [1] (DDX), MC_IDLE [2]; IMP_N/IMP_P_VALUE_R_BACK [10:3], TEST_OUT_R_BACK [11] (DDX) |
+| 0150h | MC_STATUS | R | 7 (idle) | MEM_PWRUP_COMPL_A [0], MEM_PWRUP_COMPL_B [1] (DDX), MC_IDLE [2] (no frame buffer request pending or in process; system memory requests not counted); IMP_N/IMP_P_VALUE_R_BACK [10:3], TEST_OUT_R_BACK [11] (DDX). The model clears MC_IDLE while engine work takes its [time](#bandwidth-model) (`mc_idle_tests`) |
 | 0154h | MEM_INIT_LATENCY_TIMER | RW | ? | per-client 4-bit time-outs in 16 MCLK steps; SAME_PAGE_PRIO [30:28] |
 | 0158h | MEM_SDRAM_MODE_REG | RW | 0 | MEM_MODE_REG [14:0] (the SDRAM mode word), RBS_POSITION_A [17:16], CAS_LATENCY [22:20] (1, 2, 3, 5 = 1.5, 6 = 2.5), WR_LAT_EQ_CAS_LAT [23], ERST_POSITION_A [25:24], MC_INIT_COMPLETE [28] (the MC takes no request until set), MEM_NON_JEDEC [29] (DDR without DLL), MEM_CFG_TYPE [30] (1 DDR), MEM_SDRAM_RESET [31] (a rising edge loads the mode word) |
 | 015Ch | NB_TOM, AGP_BASE_2 | RW | 0 | IGP stolen memory and the R200's AGP_BASE high bits; unused on these chips (dumps read 0) |
@@ -945,6 +945,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks |
 | `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
+| `mc_idle_tests` | MC_IDLE clear for a fill's time in the bandwidth model |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
 | `address_space_tests` | MC window bits, VRAM wrap, PCI GART translation, TLB registers, DIS_OUT_OF_PCI_GART_ACCESS |
@@ -984,7 +985,8 @@ the renderer backend and does not affect this block.
 ## Model choices
 
 - The R100's CFG_ATI_REV_ID is 3, the value the 7189 driver names plain "Radeon"; the RV100's 1 is a dump's.
-- MC_STATUS always reads 7; CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1: emulated memory has nothing in flight.
+- MC_STATUS reads 7 but while engine work takes its time, when MC_IDLE reads 0; CP fetches and DMA take no time.
+  CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1.
 - PLL_PWRMGT_CNTL's APM_PWRSTATE_RD and TCL_CLOCK_ACTIVE_RD read 0: the chip stays in D0, its TCL clock idle.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
 - The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
