@@ -172,10 +172,10 @@ SE_TCL_OUTPUT_VTX_FMT (Mesa radeon_reg.h, radeon_context.h). X and Y (two floats
 | [17:15] | BLND_WEIGHT_CNT | n | Vertex blend weights (TCL input) |
 | 18 | N0 | 3 | Normal (TCL input) |
 | [26:19] | — | | Not defined |
-| 27 | XY1 | 2 | Second position (vertex blend) |
+| 27 | XY1 | 2 | Second position (tweening, VERTEX_BLEND_SRC) |
 | 28 | Z1 | 1 | |
 | 29 | W1 | 1 | |
-| 30 | N1 | 3 (model) | Second normal; the KMS checker counts 1 dword (Linux r100.c) |
+| 30 | N1 | 3 | Second normal: 3 in both Direct3D drivers' tween arrays (traces); the KMS checker counts 1 dword (Linux r100.c) |
 | 31 | Z | 1 | Z, float |
 
 A vertex holds its fields in this order, not in bit order. Size = 2 + the dwords of every field set, a dword a
@@ -193,7 +193,7 @@ weight.
 | 8 | FPSPEC, FPFOG | model (bit order; no driver uses them) |
 | 9 | PKSPEC | Catalyst 6.2 Direct3D (800005C9h), Mesa radeon_swtcl.c |
 | 10 | ST0, Q0; ST1, Q1; ST2, Q2; ST3, Q3 | Catalyst 6.2 OpenGL (Q0 after ST0, 80004387h adds S1 T1 Q1); 3DMark99 (three sets) |
-| 11 | XY1, Z1, W1, N1 | model |
+| 11 | XY1, Z1, W1, N1 | after PKCOLOR in both Direct3D drivers' tween draws (D8040008h, two arrays of 7 and 6 dwords); after the texture sets inferred |
 
 Vertex formats the traced drivers send:
 
@@ -210,6 +210,8 @@ Vertex formats the traced drivers send:
 | 80040088h | X Y Z N C S T | 7189 Direct3D TCL input, 3DMark2000 |
 | 80008008h, 80010008h, 80018008h | X Y Z, 1-3 weights, C | XP 6.13.3276 Direct3D TCL input, vertex blending |
 | 80048000h | X Y Z weight N | XP 6.13.3276 Direct3D TCL input, lit vertex blending |
+| D8040008h | X Y Z N C, X1 Y1 Z1 N1 | XP 6.13.3276 and 7189 Direct3D TCL input, tweening |
+| 00008000h | X Y weight | XP 6.13.3276 and 7189 Direct3D: six vertices at one point that set the tween factor |
 | 00000080h, 00000180h | X Y S T (+ S1 T1) | xf86-video-ati 6.13.1 EXA and Xv |
 
 ### VF_CNTL
@@ -1256,8 +1258,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 ## Open hardware checks
 
 - Reset values of the 3D registers (POST leaves them undefined on the RV100; the model resets 0).
-- The place of FPSPEC and FPFOG in a vertex, the dwords of N1 (3 or the KMS checker's 1) and where blend weights
-  sit; the Rage 128 vertex format behind RADEON_MODE = 0; what MAOS changes.
+- The place of FPSPEC and FPFOG in a vertex, and where blend weights and the secondary inputs sit with W0 and
+  texture sets; the Rage 128 vertex format behind RADEON_MODE = 0; what MAOS changes.
 - PRIM_TYPE 7, 9 and 10 and PRIM_WALK 0; packet 25h against 29h (no difference seen); what WAIT_FOR_IDLE (26h)
   waits for.
 - How the chip picks the fourth corner of a rectangle (all traced orders have the right angle first or second) and
@@ -1286,8 +1288,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 These are 86Box's choices where no source decides, not hardware behaviour.
 
 - Registers: plain storage reset to 0; the cache CTLSTAT registers read 0; 1C30h-1C34h are 3230h-3234h.
-- Vertices: FPSPEC and FPFOG in bit order after PKCOLOR; N1 three dwords; blend weights counted in the size but
-  not read; XY1, Z1, W1, N1 skipped. A vertex without colour is opaque white, without W has W 1, without Q has Q 1.
+- Vertices: FPSPEC and FPFOG in bit order after PKCOLOR. A vertex without colour is opaque white, without W or W1
+  has W 1, without Q has Q 1, without weights the last ones a vertex carried (see [TCL](ati-radeon-tcl.md#vertex-blending)).
   Array dwords past the arrays read 0. 23h's [1] is ignored.
 - Primitives: codes 7 and 9-15 and WALK 0 draw nothing; MAOS and RADEON_MODE are ignored; SE_PORT_DATA0 draws
   nothing; a TCL draw on the RV100 draws nothing.

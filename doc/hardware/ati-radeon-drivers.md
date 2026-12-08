@@ -484,6 +484,12 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   [TCL](ati-radeon-tcl.md#vertex-blending)). The model draws every case as a reference renders it from Direct3D's
   rules ([validation](ati-radeon-validation.md)). The Windows 98 driver (4.13.7189) reports the same and writes the
   same values for every draw (traces).
+- Tweening (6.13.3276 and 4.13.7189, 7200): both report D3DVTXPCAPS_TWEENING, no indexed blending and eight streams,
+  and tween on the chip the same way. The factor goes first as the one weight of a six-vertex TCL draw at one point
+  (VTX_FMT 00008000h), clamped (1 and 1.5 both go as 0.99999994); the tween draw (D8040008h) loads stream 0 and stream
+  1 as two arrays and blends two matrices with VERTEX_BLEND_SRC_0 (80479001h), so the chip's kept weight gives
+  POSITION2 t and POSITION 1 − t (traces; [TCL](ati-radeon-tcl.md#vertex-blending)). The model draws every case as
+  the reference renders it.
 - 3DMark 2000's multi-texturing fill rate test puts one RGB565 256x256 texture on all three units over coordinate
   sets 0, 1 and 2 (TXFORMAT 80008804h, 81008804h, 82008804h), stage 0 0081300Ah (T0 + T1) and stage 1 0081080Eh
   (T2 + current), PP_CNTL 00003070h, drawn opaque (RB3D_BLENDCNTL 01020000h); two passes of one unit (00001010h,

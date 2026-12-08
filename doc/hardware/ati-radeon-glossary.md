@@ -120,6 +120,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | TMDS, DVI | The digital display link and its connector; the RV100's transmitter is not modelled | [Display](ati-radeon-display.md#crtc2-flat-panel-tv-out-and-routing-not-modelled) |
 | Trace | A `BOX_VIDEO_TRACE` log: every register, PLL, I/O, VGA and CP access with the guest's code address | [Validation](ati-radeon-validation.md#driver-traces) |
 | Trigger | The register write that starts a 2D operation set up in registers | [2D](ati-radeon-2d.md#programming-model) |
+| Tweening | The TCL blends the two positions and normals a vertex carries by a factor, a morph between two key frames; ATI's Direct3D drivers send the factor as a weight the chip keeps | [TCL](ati-radeon-tcl.md#vertex-blending) |
 | Unit, stage | Texture unit *n* fetches and filters texels; blend stage *n* combines arguments | [3D](ati-radeon-3d.md#terms) |
 | Vblank, vline | The vertical blanking interval, and the raster line that raises the vline interrupt | [Display](ati-radeon-display.md#status-vblank-and-interrupts) |
 | Vector, scalar memory | The TCL's RAMs of four-float octwords and of single floats | [TCL](ati-radeon-tcl.md#terms) |

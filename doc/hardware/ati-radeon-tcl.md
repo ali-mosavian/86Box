@@ -238,7 +238,7 @@ driver are under [Vector memory](#vector-memory).
 | [14:12] | BLEND_OP_COUNT | Blend operations: the matrices blended less one | Mesa radeon_reg.h; XP 6.13.3276 D3D trace |
 | 15 | (none) | No name; both ATI Direct3D drivers set it on every draw | 7189 D3D and XP in-box traces |
 | 16, 17 | POSITION_BLEND_OP_ENABLE, NORMAL_BLEND_OP_ENABLE | Blend positions, normals | Mesa radeon_reg.h |
-| [21:18] | VERTEX_BLEND_SRC_0–3 | Per blend op: 0 primary, 1 secondary position and normal | Mesa radeon_reg.h |
+| [21:18] | VERTEX_BLEND_SRC_0–3 | Bit n: matrix n takes the secondary position and normal (XY1, Z1, W1, NORM1), else the primary | Mesa radeon_reg.h; both ATI Direct3D drivers' tweening traces |
 | 22 | VERTEX_BLEND_WGT_MINUS_ONE | The last matrix's share is one less the weights; both ATI Direct3D drivers set it | Mesa radeon_reg.h; traces; Direct3D's blend rule |
 | 28 | CULL_FRONT_IS_CCW | 0 clockwise, 1 counter-clockwise front faces | Mesa radeon_reg.h, radeon_state.c |
 | 29, 30 | CULL_FRONT, CULL_BACK | TCL face culling | Mesa radeon_state.c |
@@ -253,8 +253,10 @@ Traced values:
 | 7189 D3D | 80408301h (fogged), 80408001h, 00408001h | IN_CLIP_SPACE, LINEAR fog or none, bits 15, 22, 31 |
 | XP in-box | 80408001h, 00408001h | As 7189 D3D, no fog |
 | XP 6.13.3276 D3D | 80439001h, 8043A001h, 8043B001h | 1, 2 and 3 blend operations, positions and normals blended |
+| XP 6.13.3276, 7189 D3D | 80479001h | Tweening: 1 blend operation, VERTEX_BLEND_SRC_0 |
 
-The model reads UCP_ENABLE, TCL_FOG, RNG_BASED_FOG, BLEND_OP_COUNT, both BLEND_OP_ENABLEs and WGT_MINUS_ONE.
+The model reads UCP_ENABLE, TCL_FOG, RNG_BASED_FOG, BLEND_OP_COUNT, both BLEND_OP_ENABLEs, VERTEX_BLEND_SRC and
+WGT_MINUS_ONE.
 
 ### SE_TCL_TEXTURE_PROC_CTL (2268h)
 
@@ -443,13 +445,15 @@ strides and packets are in [3D](ati-radeon-3d.md). The fields the TCL uses:
 | PKCOLOR (3) | 1 | Vertex diffuse source; passed when COMPUTE_DIFFUSE is clear | opaque white |
 | FPSPEC, FPFOG, PKSPEC (4, 5, 6) | 3, 1, 1 | Vertex specular source; passed when COMPUTE_SPECULAR is clear | 0 |
 | STn, Qn | 2, 1 | Texture set n, routed by OUTPUT_VTX_SEL | Q 1 |
-| WEIGHT_COUNT ([17:15]) | 0–7 | Blend weights | 0 |
-| XY1, Z1, W1, NORM1 | 2, 1, 1, 3 | Secondary position and normal (not modelled) | |
+| WEIGHT_COUNT ([17:15]) | 0–7 | Blend weights | the last weights a vertex carried (traces) |
+| XY1, Z1, W1, NORM1 | 2, 1, 1, 3 | Secondary position and normal, for VERTEX_BLEND_SRC | 0; W1 1 |
 
 Dword order is X, Y, Z, W0, the weights, NORM0, FPCOLOR, FPALPHA, PKCOLOR, FPSPEC, FPFOG, PKSPEC, then ST0, Q0, ST1,
 Q1, ST2, Q2, ST3, Q3, then XY1, Z1, W1, NORM1. This is not bit order: Z (bit 31) comes before W0 (bit 0), and NORM0
 before the colours (Mesa radeon_maos_vbtmp.h; model). The weights follow Z (XP 6.13.3276 D3D trace); their place after
-W0 is inferred. Traced TCL input formats:
+W0 is inferred. The secondary inputs follow the colours, and NORM1 is three dwords: both Direct3D drivers' tween draws
+load one array of X, Y, Z, NORM0, PKCOLOR (7 dwords) and one of XY1, Z1, NORM1 (6 dwords); their place after the
+texture sets is inferred. Traced TCL input formats:
 
 | Format | Fields | Driver |
 | --- | --- | --- |
@@ -460,19 +464,21 @@ W0 is inferred. Traced TCL input formats:
 | 80000080h, 80000088h, 80000008h | Z, ST0 and/or PKCOLOR | 7189 D3D |
 | 80008008h, 80010008h, 80018008h | Z, 1–3 weights, PKCOLOR | XP 6.13.3276 D3D, vertex blending |
 | 80048000h | Z, 1 weight, NORM0 | XP 6.13.3276 D3D, lit vertex blending |
+| D8040008h | Z, NORM0, PKCOLOR, XY1, Z1, NORM1 | XP 6.13.3276 and 7189 D3D, tweening |
+| 00008000h | 1 weight, no Z | XP 6.13.3276 and 7189 D3D: the tween factor's draw |
 
 ### Transform
 
 With p = (x, y, z, w) and slot numbers from MATRIX_SELECT (model, after Mesa's row layout):
 
 ```
-clip[i] = Σn sn Σj V[4·MODELPROJECT_n + i][j] · p[j]     i = 0..3
-eye[i]  = Σn sn Σj V[4·MODELVIEW_n + i][j]    · p[j]     i = 0..2
-n'[i]   = Σn sn Σj V[4·IT_MODELVIEW_n + i][j] · n[j]     i, j = 0..2
+clip[i] = Σn sn Σj V[4·MODELPROJECT_n + i][j] · pn[j]     i = 0..3
+eye[i]  = Σn sn Σj V[4·MODELVIEW_n + i][j]    · pn[j]     i = 0..2
+n'[i]   = Σn sn Σj V[4·IT_MODELVIEW_n + i][j] · nn[j]     i, j = 0..2
 ```
 
 n runs over the matrices blended, sn their shares ([Vertex blending](#vertex-blending)); unblended, n is 0 alone and
-s0 is 1.
+s0 is 1. pn and nn are the primary p and n, or the secondary (XY1, Z1, W1) and NORM1 when VERTEX_BLEND_SRC_n is set.
 
 Under LIGHT_IN_MODELSPACE the lighting position and normal are p and n as fetched. RESCALE_NORMALS multiplies n' by
 `V[124].w`, then NORMALIZE_NORMALS scales n' to unit length (Mesa radeon_state.c; model). Mesa sets RESCALE as GL's
@@ -678,6 +684,19 @@ The model:
   Direct3D's rule needs; without it, its own weight (inferred).
 - Shares that do not sum to one scale w with the rest, so the divide by w cancels them in clip space.
 
+Both drivers tween on the chip too (Direct3D 8 TWEEN probe traces; caps: tweening, four blend matrices, no indexed
+blending, eight streams):
+
+- The tween factor t goes first, as the one weight of a TCL draw of six vertices at one point (VTX_FMT 00008000h,
+  VF_CNTL 000603B4h, UCP_VERT_BLEND_CTL 80408001h, X and Y 1.0). t is clamped: 1 and 1.5 both go as 0.99999994.
+- The tween draw's vertices carry no weight (D8040008h): stream 0 (position, normal, colour) and stream 1 (second
+  position and normal) as two arrays. UCP_VERT_BLEND_CTL 80479001h blends two matrices, the first taking the secondary
+  input, so the shares are t for POSITION2 and 1 − t for POSITION, Direct3D's rule.
+- Both matrices hold the same world-view (MODELVIEW_0/1, IT_MODELVIEW_0/1) and world-view-projection (MODELPROJECT_0/1).
+
+So the chip keeps a vertex's weights for the vertices after it that carry none. The model keeps them per weight from
+the last vertex that carried it, across draws, and takes matrix n's input by VERTEX_BLEND_SRC_n.
+
 The Win98 Direct3D driver has registry switches `TclEnableVertexBlend2Optimize` and `TclEnableVertexBlendUseProjMat`
 (Rage3D Tweak list).
 
@@ -858,6 +877,8 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
 | `tcl_guard_tests` | Scalars 48–51 = 1, 1, 2, 1: a triangle past the discard plane is dropped, one across 2w cut there |
 | `tcl_fog_tests` | LINEAR fog (0, 1, −0.5) at z 0.5 gives f = 0.75: red under blue fog is (191, 0, 64); without COMPUTE_SPECULAR, blue |
+| `tcl_blend_tests` | The XP driver's 1–3 weight blends move a rectangle by the blend of MODELPROJECT_1–3; no blend operations or positions not blended leave it; normals blend through IT_MODELVIEW_n (N.L 0.25), eye positions through MODELVIEW_n (fog 0.375) |
+| `tcl_tween_tests` | The drivers' tween: a weight kept from the factor's draw (a 1-weight blend moves 48 pixels); t 0.25 to a second position 1 to the right moves 32; normals tweened give N.L 0.75 |
 | `tcl_light_tests` | The worked lighting example |
 
 `BOX_VIDEO_TRACE=1` logs every register and CP access, including each index and data port dword. The driver tables in
@@ -894,7 +915,8 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - The fourth input component of a TEXCOORD input, what an unknown TEXGEN input gives, and Mesa's reflection matrix.
 - TCL culling against SE_CNTL culling: which unit discards, and the facing before the Y flip.
 - Two-sided lighting.
-- The secondary stream (VERTEX_BLEND_SRC, tweening).
+- Whether the chip keeps other fields than the weights for vertices that lack them, and whether a draw without TCL
+  sets the kept weights.
 - MMIO draws (`SE_VF_CNTL`) with TCL_ENABLE.
 - Hardware arithmetic precision.
 
@@ -917,12 +939,13 @@ These are choices of the 86Box model, not established hardware behaviour.
   - TCL_BYPASS, COMPUTE_XYZW and OUTPUT_VTX_FMT. Setup gets every field; a missing colour is opaque white, a missing
     Z is 0, a missing W or Q is 1.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
-  - VERTEX_BLEND_SRC and bits 15 and 31 of UCP_VERT_BLEND_CTL.
+  - Bits 15 and 31 of UCP_VERT_BLEND_CTL.
   - UCP_IN_MODEL_SPACE: planes are always clip space.
   - The TCL cull bits.
   - LIGHT_TWOSIDE, LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
   - SPECULAR_THRESH, RANGE_CUTOFF and SS_LIGHT_DCD.
 - On an RV100 a TCL_ENABLE draw draws nothing.
+- Vertex inputs: each weight is kept from the last vertex that carried it, any draw; no other field is kept.
 - Clipping:
   - The planes, kinds and three-way handling in [Clipping](#clipping-and-the-guard-band), with z clipped at ±w.
   - Rectangle lists are not cut.
