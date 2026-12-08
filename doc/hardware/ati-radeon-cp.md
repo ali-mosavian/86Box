@@ -805,6 +805,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
 | `cpu_wait_tests` | A WAIT_UNTIL the host writes holds the host's later writes to queued registers, MM_DATA's too, in order: on a pending flip until vertical sync, on VLINE edges from when it reaches the bottom, on the 2D engine's time (the DDX's 2D_IDLECLEAN); GUI_ACTIVE and ENG_EV_BUSY meanwhile; a write outside the queued range at once; a full FIFO lets the wait go |
+| `cmdfifo_avail_tests` | CMDFIFO_AVAIL at both offsets: 40h less the writes held behind a host WAIT_UNTIL, 0 when full, 40h drained |
 | `wait_vline_tests` | WAIT_CRTC_VLINE, WAIT_RE_CRTC_VLINE and WAIT_FE_CRTC_VLINE line by line: the window, INV, a frame's first line, edges only after the write, ENG_DISPLAY_SELECT met |
 | `soft_reset_tests` | SOFT_RESET_CP: nothing runs while it is set, the ring runs when it clears; the reset sequence drops an IB held at a wait, and a new packet runs at once |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
@@ -885,7 +886,8 @@ Environment switches:
   The rest of a packet whose last dword has not come counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read
   each queue's free dwords.
 - **Status.** CP_CSQ_STAT's read pointers count the dwords the ME took from each queue, the write pointers are ahead
-  by the dwords waiting, both modulo 128. CMDFIFO_AVAIL always reads 40h and HIRQ_ON_RBB 1.
+  by the dwords waiting, both modulo 128. CMDFIFO_AVAIL reads 40h less the writes the command FIFO holds, and
+  HIRQ_ON_RBB 1.
   - With packets left or a hold: RBBM_STATUS adds 80010000h, CP_ME_CNTL ME_BUSY, and CP_STAT reads C0000000h, with
     CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait in their queues. The other unit bits read 0.
   - While the stream, or the command FIFO's bottom, waits at a WAIT_UNTIL: RBBM_STATUS's ENG_EV_BUSY.

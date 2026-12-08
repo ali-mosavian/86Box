@@ -7045,6 +7045,29 @@ cpu_wait_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* RBBM_STATUS's CMDFIFO_AVAIL [6:0] reads the command FIFO's free
+   entries: 40h less the writes held, at both offsets (M6 RRG p. 2-79).
+   The DDX and Linux poll it before a group of writes
+   (RADEONWaitForFifoFunction, r100_rbbm_fifo_wait_for_entry). */
+static void
+cmdfifo_avail_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+    wr(RADEON_CRTC_OFFSET, 0x0013b000);
+    wr(RADEON_WAIT_UNTIL, 1);
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x8000813f && rd(RADEON_RBBM_STATUS_MIRROR) == 0x8000813f);
+    for (uint32_t i = 0; i < 8; i++)
+        wr(RADEON_SCRATCH_REG0 + 8, i);
+    CHECK((rd(RADEON_RBBM_STATUS) & 0x7f) == 0x37);
+    for (uint32_t i = 8; i < 63; i++)
+        wr(RADEON_SCRATCH_REG0 + 8, i);
+    CHECK((rd(RADEON_RBBM_STATUS) & 0x7f) == 0);
+    retrace();
+    CHECK(rd(RADEON_RBBM_STATUS) == 0x140 && rd(RADEON_SCRATCH_REG0 + 8) == 62);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The engines take time, and the CP waits for them before its next
    packet: the desktop fill (640x480 at 8 bpp, PATCOPY: 307,200 bytes
    written, 19,200 clocks at 16 bytes a clock) lasts 129.3 us, 1,292.9
@@ -7274,6 +7297,7 @@ main(void)
     engine_time_tests();
     mc_idle_tests();
     cpu_wait_tests();
+    cmdfifo_avail_tests();
     trace_tests();
     printf("ATI Radeon 7000 PCI: %u failures\n", failures);
     return failures != 0;

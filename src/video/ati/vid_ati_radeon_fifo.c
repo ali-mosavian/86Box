@@ -23,9 +23,10 @@
  *          signals the change (radeon_cp_wait_check), and the writes
  *          behind it follow in order, the FIFO before the CP's stream.
  *          The FIFO holds writes only while a condition is unmet: it
- *          takes no time of its own. RBBM_STATUS reads GUI_ACTIVE while
- *          it holds writes, and ENG_EV_BUSY while a WAIT_UNTIL at its
- *          bottom waits [1].
+ *          takes no time of its own. RBBM_STATUS's CMDFIFO_AVAIL reads
+ *          its free entries, which the drivers poll before a group of
+ *          writes [3][4], GUI_ACTIVE while it holds writes, and
+ *          ENG_EV_BUSY while a WAIT_UNTIL at its bottom waits [1].
  *
  *          A write the FIFO holds is made, and traced, when it leaves.
  *          The CP's stream writes registers past it, as it did; the
@@ -48,7 +49,11 @@
  *              up were queued.
  *
  *          [3] xf86-video-ati 6.9.0, radeon_exa_funcs.c RADEONDoneSolid:
- *              WAIT_UNTIL by MMIO (radeon_exa.c's ACCEL_MMIO).
+ *              WAIT_UNTIL by MMIO (radeon_exa.c's ACCEL_MMIO);
+ *              radeon_accel.c RADEONWaitForFifoFunction.
+ *
+ *          [4] Linux radeon driver, drivers/gpu/drm/radeon/r100.c
+ *              r100_rbbm_fifo_wait_for_entry.
  *
  * Authors: Ali Mosavian
  *

@@ -45,7 +45,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY |
 | `wait_readback_tests` | WAIT_UNTIL's read value |
 | `wait_vline_tests` | WAIT_UNTIL's VLINE level and edges |
-| `cpu_wait_tests` | The command FIFO: the host's writes held behind its WAIT_UNTIL |
+| `cpu_wait_tests`, `cmdfifo_avail_tests` | The command FIFO: the host's writes held behind its WAIT_UNTIL; CMDFIFO_AVAIL |
 | `soft_reset_tests` | SOFT_RESET_CP and the CP reset sequence |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE and the CLUT onto 16 and 8 bpp, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `gart_tiled_tests` | Tiled surfaces outside video memory, through the GART |

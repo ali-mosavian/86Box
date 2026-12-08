@@ -55,8 +55,8 @@
  *          busy while it has packets left or is held, and the engines'
  *          blocks while their work lasts [1]. The host's writes go
  *          through the command FIFO (vid_ati_radeon_fifo.c), held only
- *          behind a write that stalls: CMDFIFO_AVAIL reads its 64
- *          entries free.
+ *          behind a write that stalls: CMDFIFO_AVAIL reads its free
+ *          entries, 64 less the writes held.
  *          HIRQ_ON_RBB, the host's request on the register backbone,
  *          reads 1: real boards read 140h when idle
  *          (hardware-evidence.md), the read itself being such a request.
@@ -155,7 +155,6 @@
 #define SCRATCH_UMSK_RW    0x0003003f
 #define SCRATCH_SWAP_SHIFT 16
 #define SCRATCH_ADDR_RW    0xffffffe0
-#define CMDFIFO_AVAIL      0x00000040 /* RBBM_STATUS: all 64 entries free */
 #define HIRQ_ON_RBB        0x00000100
 #define RBBM_CNTL_RESET    0x0000000f /* RB_SETTLE */
 #define RBBM_CNTL_RW       0xffe2777f /* RB_SETTLE, the ABORTCLKS_*, CPQ_DATA_SWAP, the NO_ABORT_* */
@@ -738,7 +737,8 @@ cp_status_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *
         *val = (busy ? CP_BUSY : 0) | (csq_primary_dwords(dev) ? CSQ_PRIMARY_BUSY : 0)
             | (csq_indirect_dwords(dev) ? CSQ_INDIRECT_BUSY : 0);
     else
-        *val = CMDFIFO_AVAIL | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0) | (radeon_fifo_entries(dev) ? GUI_ACTIVE : 0)
+        *val = (RADEON_CMDFIFO_ENTRIES - radeon_fifo_entries(dev)) | HIRQ_ON_RBB | (busy ? RBBM_BUSY : 0)
+            | (radeon_fifo_entries(dev) ? GUI_ACTIVE : 0)
             | ((dev->cp.wait || radeon_fifo_wait(dev)) ? ENG_EV_BUSY : 0) | radeon_engine_status(dev);
     return 1;
 }
