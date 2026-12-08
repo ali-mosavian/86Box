@@ -205,6 +205,11 @@
 #define NV10_3D_FOG_MODE_EXP_ABS 0x802u
 #define NV10_3D_FOG_MODE_EXP2 0x803u /* rnndb's name; it is GL's EXP2 with the absolute value, as EXP_ABS is EXP's */
 #define NV10_3D_FOG_MODE_LINEAR 0x2601u
+#define NV10_3D_TEX_GEN_MODE_EYE_LINEAR 0x2400u
+#define NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR 0x2401u
+#define NV10_3D_TEX_GEN_MODE_SPHERE_MAP 0x2402u
+#define NV10_3D_TEX_GEN_MODE_NORMAL_MAP 0x8511u
+#define NV10_3D_TEX_GEN_MODE_REFLECTION_MAP 0x8512u
 #define NV15_3D_COLOR_LOGIC_OP_OP_CLEAR 0x1500u /* the first of GL's sixteen logic ops */
 
 /* PGRAPH registers that hold Celsius state, from 400000h. */

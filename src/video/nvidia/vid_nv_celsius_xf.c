@@ -86,7 +86,8 @@ nv10_xf_clip(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *ve
     nv10_xf_transform(state->projection, position, clip);
 }
 
-/* The eye-space normal of a vertex, through the inverse modelviews (rows 04h-06h and 10h-12h) blended. */
+/* The eye-space normal of a vertex, through the inverse modelviews (rows 04h-06h and 10h-12h) blended, of length 1
+   with NORMALIZE (03A4h). */
 static void
 nv10_xf_normal(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, float normal[4])
 {
@@ -97,16 +98,24 @@ nv10_xf_normal(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *
                 normals[m][row] += nv10_xf_float(state->inverse_modelview[m][row * 4 + col]) *
                                    nv10_xf_float(vertex->normal[col]);
     nv10_xf_blend(state, vertex, normals[0], normals[1], normal);
+    if (state->normalize) {
+        const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        if (length > 0 && isfinite(length)) {
+            for (unsigned c = 0; c < 3; c++)
+                normal[c] /= length;
+        }
+    }
 }
 
-/* The eye distance of a vertex, from the eye position (transform row 34h) to `eye` divided by its W. */
+/* The vector `view` from a vertex at `eye` divided by its W to the eye position (transform row 34h). Returns its
+   length, the vertex's eye distance. */
 static float
-nv10_xf_eye_distance(const nv10_celsius_raster_t *state, const float eye[4])
+nv10_xf_view(const nv10_celsius_raster_t *state, const float eye[4], float view[3])
 {
     float squared = 0.0f;
     for (unsigned c = 0; c < 3; c++) {
-        const float v = nv10_xf_float(state->eye_position[c]) - eye[c] / eye[3];
-        squared += v * v;
+        view[c] = nv10_xf_float(state->eye_position[c]) - eye[c] / eye[3];
+        squared += view[c] * view[c];
     }
     return sqrtf(squared);
 }
@@ -133,7 +142,8 @@ nv10_xf_fog_value(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_
         nv10_xf_eye(state, vertex, eye);
         if (source == 1) {
             f0 = 1.0f;
-            f1 = nv10_xf_eye_distance(state, eye);
+            float view[3];
+            f1 = nv10_xf_view(state, eye, view);
         } else {
             float q = 0.0f;
             for (unsigned c = 0; c < 4; c++)
@@ -187,9 +197,9 @@ nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex
     float size = state->point_size / 8.0f;
     if (!(state->tl_mode & 1) && (state->raster_enables & NV10_CELSIUS_POINT_PARAMETERS_ENABLE)) {
         const uint32_t *p = state->point_parameter;
-        float           eye[4];
+        float           eye[4], view[3];
         nv10_xf_eye(state, vertex, eye);
-        const float d     = nv10_xf_eye_distance(state, eye);
+        const float d     = nv10_xf_view(state, eye, view);
         float       scale = 1.0f / sqrtf(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) +
                       nv10_xf_float(p[6]);
         scale = signbit(scale) ? 0.0f : scale < 1.0f ? scale : 1.0f;
@@ -216,13 +226,6 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
 
     float normal[4];
     nv10_xf_normal(state, vertex, normal);
-    if (state->normalize) {
-        const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-        if (length > 0 && isfinite(length)) {
-            for (unsigned c = 0; c < 3; c++)
-                normal[c] /= length;
-        }
-    }
     float rgb[3];
     for (unsigned component = 0; component < 3; component++) {
         rgb[component] = nv10_xf_float(state->scene_ambient[component]);
@@ -291,8 +294,68 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
     return 1;
 }
 
-/* The texture coordinates of unit `unit` of a vertex, through its texture matrix and divided by q, and by the size of
-   a rectangular texture; a cube map's direction (s, t, r) in s, t and w, not divided. */
+/* Replaces the coordinates of unit `unit` that texgen makes in T&L (envytools' XF model), each by its mode
+   (03C0h + 10h unit + 4 j): EYE_LINEAR and OBJECT_LINEAR the eye-space or object-space position dotted with plane j
+   (transform row 14h + 8 unit + j); NORMAL_MAP the eye-space normal n; REFLECTION_MAP r = n sum(v c0 n) - v, products
+   per component, with v the unit vector to the eye position and c0..c2 transform rows 35h-37h; SPHERE_MAP, S and T
+   only, c2 (r + c1) / |r + c1| + c2. With the constants nouveau and the RM load, (2, 2, 2, 2), (0, 0, 1, 0) and
+   (0.5, 0.5, 0, 0), these are OpenGL's. Mode 0, and the emboss map, keep the vertex's coordinate. */
+static void
+nv10_xf_texgen(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, unsigned unit, float coord[4])
+{
+    const uint32_t *mode = state->texgen_mode[unit];
+    if ((state->tl_mode & 1) || !(mode[0] | mode[1] | mode[2] | mode[3]))
+        return;
+    float object[4], eye[4], normal[4], view[3], reflection[3], sphere[3];
+    nv10_xf_position(vertex, object);
+    nv10_xf_eye(state, vertex, eye);
+    nv10_xf_normal(state, vertex, normal);
+    const float distance = nv10_xf_view(state, eye, view);
+    float       dot      = 0.0f;
+    for (unsigned c = 0; c < 3; c++) {
+        view[c] /= distance;
+        dot += view[c] * nv10_xf_float(state->xf_constant[0][c]) * normal[c];
+    }
+    float length = 0.0f;
+    for (unsigned c = 0; c < 3; c++) {
+        sphere[c]     = normal[c] * dot + nv10_xf_float(state->xf_constant[1][c]) - view[c];
+        reflection[c] = sphere[c] - nv10_xf_float(state->xf_constant[1][c]);
+        length += sphere[c] * sphere[c];
+    }
+    length = sqrtf(length);
+    for (unsigned c = 0; c < 3; c++)
+        sphere[c] = sphere[c] * nv10_xf_float(state->xf_constant[2][c]) / length + nv10_xf_float(state->xf_constant[2][c]);
+    for (unsigned j = 0; j < 4; j++) {
+        const uint32_t *plane = &state->texgen_coeff[unit][j * 4];
+        switch (mode[j]) {
+            case NV10_3D_TEX_GEN_MODE_EYE_LINEAR:
+            case NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR: {
+                const float *source = mode[j] == NV10_3D_TEX_GEN_MODE_EYE_LINEAR ? eye : object;
+                coord[j]            = 0.0f;
+                for (unsigned c = 0; c < 4; c++)
+                    coord[j] += source[c] * nv10_xf_float(plane[c]);
+                break;
+            }
+            case NV10_3D_TEX_GEN_MODE_SPHERE_MAP:
+                if (j < 2)
+                    coord[j] = sphere[j];
+                break;
+            case NV10_3D_TEX_GEN_MODE_NORMAL_MAP:
+                if (j < 3)
+                    coord[j] = normal[j];
+                break;
+            case NV10_3D_TEX_GEN_MODE_REFLECTION_MAP:
+                if (j < 3)
+                    coord[j] = reflection[j];
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* The texture coordinates of unit `unit` of a vertex, after texgen, through its texture matrix and divided by q, and
+   by the size of a rectangular texture; a cube map's direction (s, t, r) in s, t and w, not divided. */
 static void
 nv10_xf_texture(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
                 const nv10_celsius_vertex_t *vertex, unsigned unit, gfx3d_coord_t *coord_out)
@@ -300,6 +363,7 @@ nv10_xf_texture(const nv10_celsius_raster_t *state, const nv10_celsius_window_t 
     float coord[4];
     for (unsigned c = 0; c < 4; c++)
         coord[c] = nv10_xf_float(vertex->texture[unit][c]);
+    nv10_xf_texgen(state, vertex, unit, coord);
     if (state->texture_matrix_enable[unit]) {
         float mapped[4];
         nv10_xf_transform(state->texture_matrix[unit], coord, mapped);

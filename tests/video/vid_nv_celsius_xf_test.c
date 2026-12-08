@@ -517,6 +517,57 @@ test_vertex_weight(void)
           out.vertex[0][0].attr.r);
 }
 
+/* Texgen in T&L (envytools' XF model) for a vertex at object (10, 20, 0) and eye (0, 0, -10), with OpenGL's sphere
+   and reflection constants in transform rows 35h-37h: EYE_LINEAR and OBJECT_LINEAR dot plane j with the eye-space and
+   object-space position; for normal (0.6, 0, 0.8) and the eye at the origin, REFLECTION_MAP gives OpenGL's
+   r = u - 2 n (n . u) = (0.96, 0, 0.28), SPHERE_MAP 0.5 r / |r + (0, 0, 1)| + 0.5 = (0.8, 0.5), NORMAL_MAP n. Bypass
+   keeps the vertex's coordinates. */
+static void
+test_texgen(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v;
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    static const float constants[3][4] = { { 2, 2, 2, 2 }, { 0, 0, 1, 0 }, { 0.5f, 0.5f, 0, 0 } };
+    for (unsigned i = 0; i < 4; i++) {
+        raster.modelview[0][i * 5] = raster.inverse_modelview[0][i * 5] = bits(1.0f);
+        for (unsigned row = 0; row < 3; row++)
+            raster.xf_constant[row][i] = bits(constants[row][i]);
+    }
+    raster.modelview[0][3] = bits(-10.0f);
+    raster.modelview[0][7] = bits(-20.0f);
+    raster.modelview[0][11] = bits(-10.0f);
+    vertex(&v, 10.0f, 20.0f, 1.0f);
+    v.normal[0] = bits(0.6f);
+    v.normal[2] = bits(0.8f);
+    for (unsigned unit = 0; unit < 2; unit++) {
+        v.texture[unit][0] = bits(0.75f);
+        v.texture[unit][1] = bits(0.25f);
+        v.texture[unit][3] = bits(1.0f);
+    }
+    raster.texgen_mode[0][0] = 0x2400; /* EYE_LINEAR */
+    raster.texgen_mode[0][1] = 0x2401; /* OBJECT_LINEAR */
+    raster.texgen_coeff[0][0] = raster.texgen_coeff[0][2] = bits(1.0f);
+    raster.texgen_coeff[0][3] = bits(0.25f);
+    raster.texgen_coeff[0][5] = bits(0.25f);
+    raster.texgen_coeff[0][7] = bits(0.5f);
+    raster.texgen_mode[1][0] = raster.texgen_mode[1][1] = 0x2402; /* SPHERE_MAP */
+    CHECK(nv10_celsius_transform(&raster, &window, &v, 1, &out) == 1 && out.count == 1, "the point is drawn");
+    const gfx3d_coord_t *tex = out.vertex[0][0].attr.tex;
+    CHECK(tex[0].s == -9.75f && tex[0].t == 5.5f, "eye and object linear: %f, %f", tex[0].s, tex[0].t);
+    CHECK(fabsf(tex[1].s - 0.8f) < 1e-5f && fabsf(tex[1].t - 0.5f) < 1e-5f, "sphere map: %f, %f", tex[1].s, tex[1].t);
+    raster.texgen_mode[1][0] = 0x8512; /* REFLECTION_MAP */
+    raster.texgen_mode[1][1] = 0x8511; /* NORMAL_MAP */
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(fabsf(tex[1].s - 0.96f) < 1e-5f && fabsf(tex[1].t) < 1e-6f, "reflection and normal: %f, %f", tex[1].s,
+          tex[1].t);
+    raster.tl_mode = 1;
+    nv10_celsius_transform(&raster, &window, &v, 1, &out);
+    CHECK(out.count == 1 && tex[0].s == 0.75f && tex[1].t == 0.25f, "bypass: %f, %f", tex[0].s, tex[1].t);
+}
+
 int
 main(void)
 {
@@ -530,6 +581,7 @@ main(void)
     test_fog();
     test_point_parameters();
     test_vertex_weight();
+    test_texgen();
     test_clip_left();
     test_behind_eye();
     test_clip_line();

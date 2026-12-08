@@ -1820,7 +1820,13 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   and local viewer are not. Light mode 3 is
   rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
   shows them, not used; before, they stayed in CACHE1.
-- Texgen words are stored, but not every coordinate mode is generated. The
+- Texgen makes EYE_LINEAR, OBJECT_LINEAR, SPHERE_MAP, NORMAL_MAP and
+  REFLECTION_MAP in T&L as [Transform and window math](#transform-and-window-math)
+  gives them; the emboss map keeps the vertex coordinate. NVIDIA's Direct3D
+  driver (`nvSetCelsiusTextureState`) writes NORMAL_MAP, EYE_LINEAR with planes
+  (1,0,0,0), (0,1,0,0), (0,0,1,0) and REFLECTION_MAP for D3DTSS_TCI
+  CAMERASPACENORMAL, CAMERASPACEPOSITION and CAMERASPACEREFLECTIONVECTOR, and
+  EYE_LINEAR with D3D's user clip planes as planes. The
   selected texture matrix applies before S/T are divided by Q. Transform and
   lighting use host floating point, not the measured fixed-point arithmetic.
   Matrix rows, light vectors, material and viewport commit per word instead of
