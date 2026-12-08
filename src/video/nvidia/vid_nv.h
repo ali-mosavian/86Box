@@ -1042,7 +1042,6 @@ extern const nv_register_block_t nv3_pme_registers;
 /* vid_nv3_classes.c */
 void             nv3_classes_init(nv_t *d);
 void             nv3_classes_reset(nv_t *d, int full);
-void             nv3_classes_close(nv_t *d);
 int              nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after);
 nv_2d_rect_t     nv3_clip_bounds(const nv_t *d, int canvas_only);
 void             nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size);

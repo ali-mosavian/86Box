@@ -24,7 +24,7 @@ static const nv_engines_t nv3_engines = {
     .graph_timer  = nv3_pgraph_timer,
     .graph_vblank = nv3_pgraph_vblank,
     .service      = nv3_pgraph_service,
-    .close        = nv3_classes_close
+    .close        = NULL
 };
 
 /* PMC_INTR_0 on NV3: PME, PFIFO, PGRAPH, PDMA, the video interrupt, PTIMER, the vertical blank PGRAPH raises, and

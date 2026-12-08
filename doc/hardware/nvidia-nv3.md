@@ -354,6 +354,20 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   they sat outside the registers, one set for all channels, and then ITM's
   size sat in vertex 1. The vectors' state digests were regenerated; their
   drawing did not change.
+- An image in flight (IFC `11h`, bitmap `12h`, SIFC `15h`, GDI types C–E)
+  streams in through the same registers, as envytools' hwtest finds the
+  methods put it (`MthdIfcSize`, `MthdSifcXy`, `MthdSifcDiff`): the point
+  in vertex 4 (SIFC's 12.4 point shifted to 12.20), the size drawn in
+  vertex 5 (SIFC's steps), the size sent in vertex 3 (width, minus the
+  height) with the height in `VTX_Y[7]` and the width in `MISC24_0`.
+  hwtest does not run the data methods (nvhw: "this steps the IFC
+  machine"), so the cursor's place is the model's: vertex 6, its row
+  `FFFFFFFFh` when idle. A stretched image draws each word's pixels as they
+  come. So an image split between two channels by the resource manager's
+  switch draws whole (`21-ifc-two-channels`). Before, the stream sat
+  outside the registers, one copy for all channels, and SIFC held its image
+  until the last pixel. The vectors' state digests were regenerated again;
+  their drawing did not change.
 - Direct3D 5 triangles keep their vertices in PGRAPH's TLV and vertex
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`

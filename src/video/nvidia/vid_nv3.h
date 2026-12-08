@@ -321,27 +321,14 @@ typedef struct {
     int              untimed; /* the work takes no time, as tests run it */
 } nv3_graph_t;
 
-/* vid_nv3_classes.c: how an image streams in: its pixels, or its bits, at the cursor (cx, cy) of w_in x h_in from
-   (x, y), those inside w_out drawn; a stretched image is held whole until its last pixel. */
+/* vid_nv3_classes.c: how an image's data words draw: as pixels, as bits (clear ones drawn or not), or stretched.
+   The image streams in through PGRAPH's registers. */
 enum {
-    NV3_IMAGE_NONE,
     NV3_IMAGE_COLOR,
     NV3_IMAGE_MONO_TRANSPARENT,
     NV3_IMAGE_MONO_OPAQUE,
     NV3_IMAGE_STRETCHED
 };
-
-typedef struct {
-    unsigned  kind;
-    int       x, y;
-    int       w_in, h_in, w_out, h_out;
-    int       cx, cy;
-    int       noclip;
-    int32_t   dx_du, dy_dv; /* stretched: 12.20 */
-    int32_t   fx, fy;       /* and 12.4 */
-    uint32_t *pixels;
-    unsigned  pixel_count, pixel_capacity;
-} nv3_image_t;
 
 /* vid_nv_d3d.c: the gfx3d state of D3D0 (class 17h) but for its surfaces and texels, translated again when a
    register it comes from changes. */
@@ -354,8 +341,7 @@ typedef struct {
 } nv3_d3d_t;
 
 typedef struct {
-    uint32_t    color0; /* the bitmap and GDI colour 0 as written */
-    nv3_image_t image;
+    uint32_t color0; /* the bitmap and GDI colour 0 as written */
 } nv3_classes_t;
 
 /* NV3's own engines; PRM and PME are register files the driver and BIOS keep values in. */

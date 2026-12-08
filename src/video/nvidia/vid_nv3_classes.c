@@ -898,51 +898,119 @@ nv3_blit(nv_t *d)
     free(staged);
 }
 
-/* Images */
+/* Images
+
+   An image streams in through PGRAPH's registers, where the resource manager's channel switch
+   (grUnloadCurrentChannelContext, grLoadChannelContext) saves and restores it with the rest of a channel's state,
+   and where envytools' hwtest finds the methods put it: the point in vertex 4 (a stretched image's 12.4 point
+   shifted up to 12.20), the size drawn in vertex 5 (a stretched image's steps instead), the size sent in vertex 3
+   (the width, and the height negated) with the height again in VTX_Y[7] and the width in MISC24_0. envytools leaves
+   how the chip steps through an image open (nvhw/pgraph.c: "this steps the IFC machine"); the cursor sits in
+   vertex 6, its row NV3_IMAGE_IDLE when no image is streaming in. */
+#define NV3_IMAGE_CURSOR 6
+#define NV3_IMAGE_IDLE   0xffffffffu
+
+typedef struct {
+    int     x, y, w_in, h_in, w_out;
+    int     cx, cy;               /* cy -1: idle */
+    int32_t fx, fy, dx_du, dy_dv; /* stretched: the point in 12.4, the steps in 12.20 */
+} nv3_stream_t;
+
+static nv3_stream_t
+nv3_stream(const nv_t *d)
+{
+    const uint32_t px = nv3_get(d, NV3_VTX_X + 4 * 4), py = nv3_get(d, NV3_VTX_Y + 4 * 4);
+    const uint32_t row = nv3_get(d, NV3_VTX_Y + 4 * NV3_IMAGE_CURSOR);
+
+    return (nv3_stream_t) {
+        .x     = (int32_t) px,
+        .y     = (int32_t) py,
+        .w_in  = (int) (nv3_get(d, NV3_VTX_X + 4 * 3) & 0xffff),
+        .h_in  = (int) (nv3_get(d, NV3_VTX_Y + 4 * 7) & 0xffff),
+        .w_out = (int) (nv3_get(d, NV3_VTX_X + 4 * 5) & 0xffff),
+        .cx    = (int) (nv3_get(d, NV3_VTX_X + 4 * NV3_IMAGE_CURSOR) & 0xffff),
+        .cy    = row > 0xffff ? -1 : (int) row,
+        .fx    = (int32_t) px >> 16,
+        .fy    = (int32_t) py >> 16,
+        .dx_du = (int32_t) nv3_get(d, NV3_VTX_X + 4 * 5),
+        .dy_dv = (int32_t) nv3_get(d, NV3_VTX_Y + 4 * 5),
+    };
+}
+
+static int
+nv3_stream_active(const nv3_stream_t *s)
+{
+    return s->cy >= 0 && s->cy < s->h_in && s->w_in > 0;
+}
 
 static void
-nv3_start_image(nv_t *d, unsigned kind, uint32_t size_in, uint32_t size_out, int noclip)
+nv3_set_cursor(nv_t *d, uint32_t column, uint32_t row)
 {
-    nv3_image_t *image = &d->nv3.classes.image;
+    *nv3_reg(d, NV3_VTX_X + 4 * NV3_IMAGE_CURSOR) = column;
+    *nv3_reg(d, NV3_VTX_Y + 4 * NV3_IMAGE_CURSOR) = row;
+}
 
-    image->kind               = kind;
-    image->w_in               = (int) (size_in & 0xffff);
-    image->h_in               = (int) (size_in >> 16);
-    image->w_out              = (int) (size_out & 0xffff);
-    image->h_out              = (int) (size_out >> 16);
-    image->cx                 = 0;
-    image->cy                 = 0;
-    image->noclip             = noclip;
-    image->pixel_count        = 0;
-    *nv3_reg(d, NV3_MISC24_0) = size_in & 0xffff;
-    nv3_set_misc(d, NV3_XY_MISC_0, 1u << 20, !image->w_in || !image->h_in);
-    if (!image->w_in || !image->h_in)
-        image->kind = NV3_IMAGE_NONE;
+static void
+nv3_set_size_out(nv_t *d, uint32_t size)
+{
+    *nv3_reg(d, NV3_VTX_X + 4 * 5) = size & 0xffff;
+    *nv3_reg(d, NV3_VTX_Y + 4 * 5) = size >> 16;
+}
+
+/* The size sent; with `out`, the size drawn too, and MISC24_0 then keeps its value (envytools' MthdIfcSize). */
+static void
+nv3_set_size_in(nv_t *d, uint32_t size, int out)
+{
+    *nv3_reg(d, NV3_VTX_X + 4 * 3) = size & 0xffff;
+    *nv3_reg(d, NV3_VTX_Y + 4 * 3) = (uint32_t) -(int32_t) (size >> 16);
+    *nv3_reg(d, NV3_VTX_Y + 4 * 7) = size >> 16;
+    if (out)
+        nv3_set_size_out(d, size);
+    else
+        *nv3_reg(d, NV3_MISC24_0) = size & 0xffff;
+}
+
+/* An image starts at its cursor's first pixel, or not at all when the draw is refused or its area is null. */
+static void
+nv3_start_image(nv_t *d, int drawable)
+{
+    const nv3_stream_t s    = nv3_stream(d);
+    const int          null = !s.w_in || !s.h_in;
+
+    nv3_set_misc(d, NV3_XY_MISC_0, 1u << 20, null);
+    if (drawable && !null)
+        nv3_set_cursor(d, 0, 0);
+    else
+        nv3_set_cursor(d, 0, NV3_IMAGE_IDLE);
 }
 
 /* The pixels left of an image, at most `count`. */
 static unsigned
-nv3_image_left(const nv3_image_t *image, unsigned count)
+nv3_image_left(const nv3_stream_t *s, unsigned count)
 {
-    const uint64_t left = (uint64_t) (image->h_in - image->cy) * image->w_in - image->cx;
-
-    return image->kind == NV3_IMAGE_NONE ? 0 : (unsigned) MIN((uint64_t) count, left);
+    if (!nv3_stream_active(s))
+        return 0;
+    const uint64_t left = (uint64_t) (s->h_in - s->cy) * (unsigned) s->w_in - (unsigned) s->cx;
+    return (unsigned) MIN((uint64_t) count, left);
 }
 
-/* Moves an image's cursor over `count` pixels; returns those inside w_out, which are drawn. */
+/* Moves the cursor of image `s` over `count` pixels; returns those inside w_out, which are drawn. */
 static unsigned
-nv3_image_advance(nv3_image_t *image, unsigned count)
+nv3_image_advance(nv_t *d, nv3_stream_t s, unsigned count)
 {
     unsigned inside = 0;
 
-    for (unsigned i = 0; i < count && image->kind != NV3_IMAGE_NONE; i++) {
-        inside += image->cx < image->w_out;
-        if (++image->cx >= image->w_in) {
-            image->cx = 0;
-            if (++image->cy >= image->h_in)
-                image->kind = NV3_IMAGE_NONE;
+    for (unsigned i = 0; i < count && nv3_stream_active(&s); i++) {
+        inside += s.cx < s.w_out;
+        if (++s.cx >= s.w_in) {
+            s.cx = 0;
+            s.cy++;
         }
     }
+    if (nv3_stream_active(&s))
+        nv3_set_cursor(d, (uint32_t) s.cx, (uint32_t) s.cy);
+    else
+        nv3_set_cursor(d, 0, NV3_IMAGE_IDLE);
     return inside;
 }
 
@@ -1025,23 +1093,23 @@ nv3_pack(const uint32_t *values, size_t count, unsigned bytes, uint8_t *out)
 static void
 nv3_image_colors(nv_t *d, const uint32_t *values, unsigned count)
 {
-    nv3_image_t         *image  = &d->nv3.classes.image;
-    const nv_2d_rect_t   bounds = nv3_clip_bounds(d, image->noclip);
+    const nv3_stream_t   s      = nv3_stream(d);
+    const nv_2d_rect_t   bounds = nv3_clip_bounds(d, 0);
     const nv_2d_cursor_t cursor = {
-        .point    = ((uint32_t) (image->y & 0xffff) << 16) | (uint32_t) (image->x & 0xffff),
-        .out_size = ((uint32_t) image->h_in << 16) | (uint32_t) (image->w_out & 0xffff),
-        .in_size  = ((uint32_t) image->h_in << 16) | (uint32_t) (image->w_in & 0xffff),
-        .column   = (unsigned) image->cx,
-        .row      = (unsigned) image->cy,
+        .point    = ((uint32_t) (s.y & 0xffff) << 16) | (uint32_t) (s.x & 0xffff),
+        .out_size = ((uint32_t) s.h_in << 16) | (uint32_t) (s.w_out & 0xffff),
+        .in_size  = ((uint32_t) s.h_in << 16) | (uint32_t) (s.w_in & 0xffff),
+        .column   = (unsigned) s.cx,
+        .row      = (unsigned) s.cy,
     };
-    const int     x = image->x + image->cx, y = image->y + image->cy, inside = image->cx < image->w_out;
+    const int     x = s.x + s.cx, y = s.y + s.cy, inside = s.cx < s.w_out;
     int           visible;
     nv3_draw_t    draw;
     nv_2d_pixel_t pixel;
     uint8_t       packed[16];
 
-    count = nv3_image_left(image, count);
-    nv3_charge_each(d, nv3_image_advance(image, count));
+    count = nv3_image_left(&s, count);
+    nv3_charge_each(d, nv3_image_advance(d, s, count));
     if (!count)
         return;
     if (!nv3_image_whole(d, &visible)) {
@@ -1072,27 +1140,26 @@ nv3_image_colors(nv_t *d, const uint32_t *values, unsigned count)
 /* 32 bits of a monochrome image: set bits colour 1, clear ones colour 0 or nothing; a colour of alpha 0 stores
    nothing. */
 static void
-nv3_image_bits(nv_t *d, uint32_t bits)
+nv3_image_bits(nv_t *d, uint32_t bits, int opaque)
 {
-    nv3_image_t       *image     = &d->nv3.classes.image;
-    const nv_2d_rect_t bounds    = nv3_clip_bounds(d, image->noclip);
-    const unsigned     from      = (unsigned) (image->cy * image->w_in + image->cx);
-    const int          opaque    = image->kind == NV3_IMAGE_MONO_OPAQUE;
+    const nv3_stream_t s         = nv3_stream(d);
+    const nv_2d_rect_t bounds    = nv3_clip_bounds(d, 0);
+    const unsigned     from      = (unsigned) (s.cy * s.w_in + s.cx);
     const nv3_color_t  colors[2] = { nv3_expand_color(d, d->nv3.classes.color0),
                                      nv3_expand_color(d, nv3_get(d, NV3_MISC32_1)) };
     const nv_2d_mono_t mono      = {
-             .width      = (unsigned) image->w_in,
-             .height     = (unsigned) image->h_in,
-             .stride     = (unsigned) image->w_in,
-             .out_width  = (unsigned) image->w_out,
-             .out_height = (unsigned) image->h_in,
-             .x          = image->x,
-             .y          = image->y,
+             .width      = (unsigned) s.w_in,
+             .height     = (unsigned) s.h_in,
+             .stride     = (unsigned) s.w_in,
+             .out_width  = (unsigned) s.w_out,
+             .out_height = (unsigned) s.h_in,
+             .x          = s.x,
+             .y          = s.y,
              .clip       = bounds,
     };
-    const unsigned count = nv3_image_left(image, 32);
+    const unsigned count = nv3_image_left(&s, 32);
 
-    nv3_charge_each(d, nv3_image_advance(image, count));
+    nv3_charge_each(d, nv3_image_advance(d, s, count));
     if (!count)
         return;
     // Each colour that stores anything: one pass for both where they weigh alike, else one each.
@@ -1129,55 +1196,41 @@ nv3_stretch_first(int32_t point, int64_t step, int64_t texel)
     return sixteenths >= 0 ? (sixteenths + 15) / 16 : -((-sixteenths) / 16);
 }
 
-/* The pixels of a stretched image once all have come: pixel (u, v) covers the destination pixels whose centres lie
-   within it, from the 12.4 point at the 12.20 steps. */
+/* `count` pixels of a stretched image as they come, the cursor's row from its column on: pixel (u, v) covers the
+   destination pixels whose centres lie within it, from the 12.4 point at the 12.20 steps. */
 static void
-nv3_draw_stretched(nv_t *d)
+nv3_draw_stretched(nv_t *d, const nv3_stream_t *s, const uint32_t *values, unsigned count)
 {
-    nv3_image_t       *image  = &d->nv3.classes.image;
     const nv_2d_rect_t bounds = nv3_clip_bounds(d, 0);
-    const int64_t      dx = image->dx_du, dy = image->dy_dv;
+    const int64_t      dx = s->dx_du, dy = s->dy_dv;
     int                visible;
     nv3_draw_t         draw;
     nv_2d_pixel_t      pixel;
+    uint8_t            texels[16];
 
     if (dx <= 0 || dy <= 0)
         return;
-    // The destination box, from floor(point) to ceil(point + size * step), inside the bounds.
-    const int64_t xs = MAX((int64_t) bounds.left, (int64_t) image->fx >> 4);
-    const int64_t ys = MAX((int64_t) bounds.top, (int64_t) image->fy >> 4);
-    const int64_t xe = MIN((int64_t) bounds.right, ((int64_t) image->fx * 0x10000 + image->w_in * dx + 0xfffff) >> 20);
-    const int64_t ye = MIN((int64_t) bounds.bottom, ((int64_t) image->fy * 0x10000 + image->h_in * dy + 0xfffff) >> 20);
-    if (xs < xe && ys < ye)
-        nv3_charge_2d(d, (uint64_t) ((xe - xs) * (ye - ys)), 0);
-
-    // The pixels that sample a texel of the image.
-    const int64_t x0 = MAX(xs, nv3_stretch_first(image->fx, dx, 0));
-    const int64_t x1 = MIN(xe, nv3_stretch_first(image->fx, dx, image->w_in));
-    const int64_t y0 = MAX(ys, nv3_stretch_first(image->fy, dy, 0));
-    const int64_t y1 = MIN(ye, nv3_stretch_first(image->fy, dy, image->h_in));
+    // The pixels that sample these texels, inside the bounds.
+    const int64_t x0 = MAX((int64_t) bounds.left, nv3_stretch_first(s->fx, dx, s->cx));
+    const int64_t x1 = MIN((int64_t) bounds.right, nv3_stretch_first(s->fx, dx, (int64_t) s->cx + count));
+    const int64_t y0 = MAX((int64_t) bounds.top, nv3_stretch_first(s->fy, dy, s->cy));
+    const int64_t y1 = MIN((int64_t) bounds.bottom, nv3_stretch_first(s->fy, dy, (int64_t) s->cy + 1));
     if (x0 >= x1 || y0 >= y1)
         return;
-    const int64_t phase_x = (16 * x0 + 8 - image->fx) * 0x10000;
-    const int64_t phase_y = (16 * y0 + 8 - image->fy) * 0x10000;
+    nv3_charge_2d(d, (uint64_t) ((x1 - x0) * (y1 - y0)), 0);
+    const int64_t phase_x = (16 * x0 + 8 - s->fx) * 0x10000;
     if (!nv3_image_whole(d, &visible)) {
         for (int64_t y = y0; y < y1; y++)
-            for (int64_t x = x0; x < x1; x++) {
-                const int64_t u = (phase_x + (x - x0) * 0x100000) / dx, v = (phase_y + (y - y0) * 0x100000) / dy;
-                nv3_draw_pixel(d, (int) x, (int) y, image->pixels[v * image->w_in + u], bounds);
-            }
+            for (int64_t x = x0; x < x1; x++)
+                nv3_draw_pixel(d, (int) x, (int) y, values[(phase_x + (x - x0) * 0x100000) / dx - s->cx], bounds);
         return;
     }
     if (!visible || !nv3_draw_setup(d, nv3_expand_color(d, 0).mode, -1, &draw))
         return;
-    const unsigned kind   = nv3_image_pixels(d, &draw, &pixel);
-    const unsigned bytes  = nv_2d_pixel_bytes(kind);
-    const size_t   count  = (size_t) image->w_in * image->h_in;
-    uint8_t       *texels = malloc(count * bytes);
-    if (!texels)
-        return;
-    nv3_pack(image->pixels, count, bytes, texels);
-    const gfx3d_memory_t memory = { .base = texels, .size = (uint32_t) (count * bytes) };
+    const unsigned kind  = nv3_image_pixels(d, &draw, &pixel);
+    const unsigned bytes = nv_2d_pixel_bytes(kind);
+    nv3_pack(values, count, bytes, texels);
+    const gfx3d_memory_t memory = { .base = texels, .size = count * bytes };
     for (unsigned j = 0; j < 4; j++)
         if (nv3_surface_mask(d) & (1u << j)) {
             const nv_2d_resample_t resample = {
@@ -1188,18 +1241,17 @@ nv3_draw_stretched(nv_t *d)
                            .pixels  = kind,
                            .pixel   = &pixel },
                 .texels = &memory,
-                .pitch  = (uint32_t) image->w_in * bytes,
+                .pitch  = count * bytes,
                 .format = nv3_pixels_format(kind),
                 .filter = GFX3D_FILTER_NEAREST,
                 .rect   = { (int) x0, (int) y0, (int) x1, (int) y1 },
-                .src_x  = (int) (phase_x / dx),
-                .src_y  = (int) (phase_y / dy),
-                .x      = { (uint32_t) (phase_x % dx), 0x100000, (uint32_t) dx, image->w_in - 1, 1 },
-                .y      = { (uint32_t) (phase_y % dy), 0x100000, (uint32_t) dy, image->h_in - 1, 1 },
+                .src_x  = (int) (phase_x / dx - s->cx),
+                .src_y  = 0,
+                .x      = { (uint32_t) (phase_x % dx), 0x100000, (uint32_t) dx, (int32_t) count - 1, 1 },
+                .y      = { 0, 0, 1, 0, 1 },
             };
             nv_2d_resample(d, &resample);
         }
-    free(texels);
 }
 
 /* Bytes MSB first with the object's bit 8, as it was before the method's switch. */
@@ -1215,18 +1267,17 @@ nv3_bit_order(const nv_t *d, uint32_t data)
     return value;
 }
 
-/* A word of image data, as the image's kind takes it. */
+/* A word of image data, as an image of `kind` takes it. */
 static void
-nv3_image_data(nv_t *d, uint32_t data)
+nv3_image_data(nv_t *d, uint32_t data, unsigned kind)
 {
-    nv3_image_t   *image = &d->nv3.classes.image;
     const unsigned bytes = nv3_bytes_in(d);
     const unsigned count = 4 / bytes;
     uint32_t       values[4];
 
     for (unsigned i = 0; i < count; i++)
         values[i] = bytes == 4 ? data : (data >> (8 * bytes * i)) & ((1u << (8 * bytes)) - 1);
-    switch (image->kind) {
+    switch (kind) {
         case NV3_IMAGE_COLOR:
             nv3_image_colors(d, values, count);
             break;
@@ -1235,29 +1286,21 @@ nv3_image_data(nv_t *d, uint32_t data)
             {
                 const uint32_t bits       = nv3_bit_order(d, data);
                 *nv3_reg(d, NV3_MISC32_0) = bits;
-                nv3_image_bits(d, bits);
+                nv3_image_bits(d, bits, kind == NV3_IMAGE_MONO_OPAQUE);
                 break;
             }
         case NV3_IMAGE_STRETCHED:
-            {
-                const unsigned total = (unsigned) (image->w_in * image->h_in);
-                for (unsigned i = 0; i < count && image->pixel_count < total; i++) {
-                    if (image->pixel_count == image->pixel_capacity) {
-                        const unsigned capacity = image->pixel_capacity ? image->pixel_capacity * 2 : 256;
-                        uint32_t      *pixels   = realloc(image->pixels, capacity * sizeof(*pixels));
-                        if (!pixels)
-                            return;
-                        image->pixels         = pixels;
-                        image->pixel_capacity = capacity;
-                    }
-                    image->pixels[image->pixel_count++] = values[i];
-                }
-                if (image->pixel_count >= total) {
-                    nv3_draw_stretched(d);
-                    image->kind = NV3_IMAGE_NONE;
-                }
-                break;
+            // Row by row: a word's pixels may end one row and start the next.
+            for (unsigned i = 0; i < count;) {
+                const nv3_stream_t s = nv3_stream(d);
+                const unsigned     n = nv3_image_left(&s, MIN(count - i, (unsigned) (s.w_in - s.cx)));
+                if (!n)
+                    break;
+                nv3_draw_stretched(d, &s, values + i, n);
+                nv3_image_advance(d, s, n);
+                i += n;
             }
+            break;
         default:
             break;
     }
@@ -1735,8 +1778,6 @@ nv3_color0(nv_t *d, uint32_t data)
 static int
 nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv3_image_t *image = &d->nv3.classes.image;
-
     (void) cls;
     (void) channel;
     (void) subchannel;
@@ -1793,42 +1834,32 @@ nv3_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
             nv3_color0(d, data);
             return 1;
         case NV3_GDI_SIZE_C:
-            image->w_in = image->w_out = (int) (data & 0xffff);
-            image->h_in = image->h_out = (int) (data >> 16);
+            nv3_set_size_in(d, data, 1);
             return 1;
         case NV3_GDI_SIZE_IN_D:
         case NV3_GDI_SIZE_IN_E:
-            image->w_in = (int) (data & 0xffff);
-            image->h_in = (int) (data >> 16);
+            nv3_set_size_in(d, data, 0);
             return 1;
         case NV3_GDI_SIZE_OUT_D:
         case NV3_GDI_SIZE_OUT_E:
-            image->w_out = (int) (data & 0xffff);
-            image->h_out = (int) (data >> 16);
+            nv3_set_size_out(d, data);
             return 1;
         case NV3_GDI_POINT_C:
         case NV3_GDI_POINT_D:
         case NV3_GDI_POINT_E:
-            {
-                image->x = nv3_s16(data);
-                image->y = nv3_s16(data >> 16);
-                nv3_set_vertex(d, 4, image->x, image->y);
-                const uint32_t in  = ((uint32_t) image->h_in << 16) | ((uint32_t) image->w_in & 0xffff);
-                const uint32_t out = ((uint32_t) image->h_out << 16) | ((uint32_t) image->w_out & 0xffff);
-                if (nv3_prep_draw(d, 0, 0, 0))
-                    nv3_start_image(d, method == NV3_GDI_POINT_E ? NV3_IMAGE_MONO_OPAQUE : NV3_IMAGE_MONO_TRANSPARENT,
-                                    in, out, 0);
-                else
-                    image->kind = NV3_IMAGE_NONE;
-                return 1;
-            }
+            nv3_set_vertex(d, 4, nv3_s16(data), nv3_s16(data >> 16));
+            nv3_start_image(d, nv3_prep_draw(d, 0, 0, 0));
+            return 1;
         default:
             break;
     }
     if ((method >= NV3_GDI_MONOCHROME_COLOR1_C && method < NV3_GDI_MONOCHROME_COLOR1_C_END)
-        || (method >= NV3_GDI_MONOCHROME_COLOR1_D && method < NV3_GDI_MONOCHROME_COLOR1_D_END)
-        || (method >= NV3_GDI_MONOCHROME_COLOR01_E && method < NV3_GDI_MONOCHROME_COLOR01_E_END)) {
-        nv3_image_data(d, data);
+        || (method >= NV3_GDI_MONOCHROME_COLOR1_D && method < NV3_GDI_MONOCHROME_COLOR1_D_END)) {
+        nv3_image_data(d, data, NV3_IMAGE_MONO_TRANSPARENT);
+        return 1;
+    }
+    if (method >= NV3_GDI_MONOCHROME_COLOR01_E && method < NV3_GDI_MONOCHROME_COLOR01_E_END) {
+        nv3_image_data(d, data, NV3_IMAGE_MONO_OPAQUE);
         return 1;
     }
     return 0;
@@ -1864,27 +1895,22 @@ static int
 nv3_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method,
                  uint32_t data)
 {
-    nv3_image_t   *image = &d->nv3.classes.image;
     const int      ifc   = cls->id == NV3_CLASS_IFC;
     const uint32_t point = ifc ? NV3_IFC_POINT : NV3_BITMAP_POINT;
 
     (void) channel;
     (void) subchannel;
     if (method == point) {
-        image->x = nv3_s16(data);
-        image->y = nv3_s16(data >> 16);
-        nv3_set_vertex(d, 4, image->x, image->y);
+        nv3_set_vertex(d, 4, nv3_s16(data), nv3_s16(data >> 16));
         return 1;
     }
     if (method == point + 4) {
-        image->w_out = (int) (data & 0xffff);
-        image->h_out = (int) (data >> 16);
+        nv3_set_size_out(d, data);
         return 1;
     }
     if (method == point + 8) {
-        const uint32_t out = ((uint32_t) image->h_out << 16) | ((uint32_t) image->w_out & 0xffff);
-        if (nv3_prep_draw(d, 0, 0, 0))
-            nv3_start_image(d, ifc ? NV3_IMAGE_COLOR : NV3_IMAGE_MONO_OPAQUE, data, out, 0);
+        nv3_set_size_in(d, data, 0);
+        nv3_start_image(d, nv3_prep_draw(d, 0, 0, 0));
         return 1;
     }
     if (!ifc && method == NV3_BITMAP_COLOR0) {
@@ -1897,7 +1923,7 @@ nv3_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
     }
     if (method >= (ifc ? NV3_IFC_COLOR : NV3_BITMAP_BITMAP)
         && method < (ifc ? NV3_IFC_COLOR_END : NV3_BITMAP_BITMAP_END)) {
-        nv3_image_data(d, data);
+        nv3_image_data(d, data, ifc ? NV3_IMAGE_COLOR : NV3_IMAGE_MONO_OPAQUE);
         return 1;
     }
     return 0;
@@ -1906,21 +1932,18 @@ nv3_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
 static int
 nv3_sifc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv3_image_t *image = &d->nv3.classes.image;
-
     (void) cls;
     (void) channel;
     (void) subchannel;
     switch (method) {
         case NV3_SIFC_SIZE_IN:
-            image->w_in = image->w_out = (int) (data & 0xffff);
-            image->h_in = image->h_out = (int) (data >> 16);
+            nv3_set_size_in(d, data, 0);
             return 1;
         case NV3_SIFC_DX_DU:
-            image->dx_du = (int32_t) data;
+            *nv3_reg(d, NV3_VTX_X + 4 * 5) = data;
             return 1;
         case NV3_SIFC_DY_DV:
-            image->dy_dv = (int32_t) data;
+            *nv3_reg(d, NV3_VTX_Y + 4 * 5) = data;
             return 1;
         case NV3_SIFC_CLIP_POINT:
             nv3_set_clip(d, 1, 0, data);
@@ -1929,17 +1952,14 @@ nv3_sifc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             nv3_set_clip(d, 1, 2, data);
             return 1;
         case NV3_SIFC_POINT12D4:
-            {
-                image->fx         = nv3_s16(data);
-                image->fy         = nv3_s16(data >> 16);
-                const uint32_t in = ((uint32_t) image->h_in << 16) | ((uint32_t) image->w_in & 0xffff);
-                if (nv3_prep_draw(d, 0, 0, 0))
-                    nv3_start_image(d, NV3_IMAGE_STRETCHED, in, in, 0);
-                return 1;
-            }
+            // The 12.4 point shifted up to 12.20 (envytools' MthdSifcXy).
+            *nv3_reg(d, NV3_VTX_X + 4 * 4) = data << 16;
+            *nv3_reg(d, NV3_VTX_Y + 4 * 4) = data & 0xffff0000u;
+            nv3_start_image(d, nv3_prep_draw(d, 0, 0, 0));
+            return 1;
         default:
             if (method >= NV3_SIFC_COLOR && method < NV3_SIFC_COLOR_END) {
-                nv3_image_data(d, data);
+                nv3_image_data(d, data, NV3_IMAGE_STRETCHED);
                 return 1;
             }
             return 0;
@@ -2567,19 +2587,15 @@ nv3_zpoint_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     return 1;
 }
 
-/* No image streams in after a reset; a full one forgets the bitmap colour 0 too. */
+/* No image streams in after a reset: a full one clears the registers, the image's height with them, and forgets
+   the bitmap colour 0 too; DEBUG_0's leaves the vertices, so the cursor goes idle. */
 void
 nv3_classes_reset(nv_t *d, int full)
 {
-    nv3_image_t   *image    = &d->nv3.classes.image;
-    uint32_t      *pixels   = image->pixels;
-    const unsigned capacity = image->pixel_capacity;
-
     if (full)
         d->nv3.classes.color0 = 0;
-    *image                = (nv3_image_t) { 0 };
-    image->pixels         = pixels;
-    image->pixel_capacity = capacity;
+    else
+        nv3_set_cursor(d, 0, NV3_IMAGE_IDLE);
 }
 
 void
@@ -2594,14 +2610,6 @@ nv3_classes_init(nv_t *d)
                     row |= (uint16_t) (nv3_dither_bit(f, (int) x, (int) y, c == 2) << x);
                 nv3_dither.pattern[c][f][y] = row;
             }
-}
-
-void
-nv3_classes_close(nv_t *d)
-{
-    free(d->nv3.classes.image.pixels);
-    d->nv3.classes.image.pixels         = NULL;
-    d->nv3.classes.image.pixel_capacity = 0;
 }
 
 #define NV3_CLASS(name, class_id, fn) const nv_class_t name = { .id = class_id, .method = fn }

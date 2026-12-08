@@ -1606,15 +1606,17 @@ test_pgraph_sifm_bus_time(void)
 }
 
 /* The registers of the resource manager's channel switch (grUnloadCurrentChannelContext saves them,
-   grLoadChannelContext restores them) that SIFM and ITM keep their parameters in: the vertices, MISC32 and MISC24,
-   and the DMA offsets and pitch. */
+   grLoadChannelContext restores them) that the classes keep their parameters and the image stream in: the
+   vertices, the XY and clip state with MISC32 and MISC24, the outer clip, the colour registers, and the DMA offsets
+   and pitch. */
 static const uint32_t rm_context[][2] = {
-    { 0x400400, 0x400500 },
-    { 0x40050c, 0x400514 },
-    { 0x40054c, 0x400550 },
-    { 0x400570, 0x400574 },
+    { 0x400400, 0x400550 },
+    { 0x400560, 0x400574 },
+    { 0x400600, 0x400660 },
     { 0x401800, 0x401834 }
 };
+
+#define RM_CONTEXT_WORDS 128
 
 static void
 rm_context_switch(nv3_rig_t *r, uint32_t *saved, int load)
@@ -1638,7 +1640,7 @@ test_pgraph_sifm_context(void)
     nv3_rig_t     *r      = driven(0, MB4, 0, 1);
     uint8_t       *system = nv3_rig_system(r);
     const uint32_t handle = 0x1030;
-    uint32_t       first[96];
+    uint32_t       first[RM_CONTEXT_WORDS];
 
     object(r, handle, CLASS_SIFM, 0x500, 0x17100003, 0x472);
     ramin_write(r, 0x4720, 0x02010000);
@@ -1682,7 +1684,7 @@ test_pgraph_itm_context(void)
     nv3_rig_t     *r      = driven(0, MB4, 0, 1);
     uint8_t       *system = nv3_rig_system(r);
     const uint32_t handle = 0x1040;
-    uint32_t       first[96];
+    uint32_t       first[RM_CONTEXT_WORDS];
 
     object(r, handle, CLASS_ITM, 0x500, 0x17100003, 0x472);
     ramin_write(r, 0x4720, 0x02010000);
@@ -1741,6 +1743,111 @@ test_pgraph_itm_size_outlives_rect(void)
     method(r, 7, 0x314, 0x40);
     CHECK(system[0x4040] == 0x12 && system[0x4043] == 0x15 && system[0x4048] == 0x22 && system[0x404b] == 0x25,
           "the copy: %02x %02x %02x %02x", system[0x4040], system[0x4043], system[0x4048], system[0x404b]);
+    nv3_rig_destroy(r);
+}
+
+/* An image from CPU split between two channels: the first sends its point, sizes and first row of an 8x2 Y8 image,
+   the second a whole image of its own, the first then the rest. Its second row lands under its first: the image
+   stream in flight (sizes, point, cursor) is PGRAPH state the resource manager's channel switch saves (R4). */
+static void
+test_pgraph_ifc_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1060;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_IFC, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x304, 3u << 16 | 4u);
+    method(r, 7, 0x308, 2u << 16 | 8u);
+    method(r, 7, 0x30c, 2u << 16 | 8u);
+    method(r, 7, 0x400, 0x13121110);
+    method(r, 7, 0x404, 0x17161514);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x304, 20u << 16 | 40u);
+    method(r, 7, 0x308, 1u << 16 | 4u);
+    method(r, 7, 0x30c, 1u << 16 | 4u);
+    method(r, 7, 0x400, 0x53525150);
+    CHECK(px8(r, 40, 20) == 0x50 && px8(r, 43, 20) == 0x53, "the second channel's image: %02x %02x",
+          px8(r, 40, 20), px8(r, 43, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x408, 0x23222120);
+    method(r, 7, 0x40c, 0x27262524);
+    CHECK(px8(r, 4, 3) == 0x10 && px8(r, 11, 3) == 0x17 && px8(r, 4, 4) == 0x20 && px8(r, 11, 4) == 0x27,
+          "the first channel's image: %02x %02x %02x %02x", px8(r, 4, 3), px8(r, 11, 3), px8(r, 4, 4),
+          px8(r, 11, 4));
+    nv3_rig_destroy(r);
+}
+
+/* As the image from CPU, a stretched one at 1:1 split between two channels: the first channel's first row, the
+   second channel's image, then the first channel's second row, which lands under its first. */
+static void
+test_pgraph_sifc_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1070;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_SIFC, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x304, 2u << 16 | 4u);
+    method(r, 7, 0x308, 1u << 20);
+    method(r, 7, 0x30c, 1u << 20);
+    method(r, 7, 0x310, 0);
+    method(r, 7, 0x314, 64u << 16 | 64u);
+    method(r, 7, 0x318, (3u * 16) << 16 | 4u * 16);
+    method(r, 7, 0x400, 0x13121110);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x304, 1u << 16 | 4u);
+    method(r, 7, 0x318, (20u * 16) << 16 | 40u * 16);
+    method(r, 7, 0x400, 0x53525150);
+    CHECK(px8(r, 40, 20) == 0x50 && px8(r, 43, 20) == 0x53, "the second channel's image: %02x %02x",
+          px8(r, 40, 20), px8(r, 43, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x404, 0x23222120);
+    CHECK(px8(r, 4, 3) == 0x10 && px8(r, 7, 3) == 0x13 && px8(r, 4, 4) == 0x20 && px8(r, 7, 4) == 0x23,
+          "the first channel's image: %02x %02x %02x %02x", px8(r, 4, 3), px8(r, 7, 3), px8(r, 4, 4),
+          px8(r, 7, 4));
+    nv3_rig_destroy(r);
+}
+
+/* A GDI type D monochrome image (set bits colour 1, clear bits nothing; bit 0 leftmost) split between two channels
+   as the image from CPU is. */
+static void
+test_pgraph_gdi_image_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1080;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_GDI, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0xfe8, 0);
+    method(r, 7, 0xfec, 64u << 16 | 64u);
+    method(r, 7, 0xff0, 0x77);
+    method(r, 7, 0xff4, 2u << 16 | 32u);
+    method(r, 7, 0xff8, 2u << 16 | 32u);
+    method(r, 7, 0xffc, 3u << 16 | 4u);
+    method(r, 7, 0x1000, 0x5);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0xff4, 1u << 16 | 8u);
+    method(r, 7, 0xff8, 1u << 16 | 8u);
+    method(r, 7, 0xffc, 20u << 16 | 40u);
+    method(r, 7, 0x1000, 0x1);
+    CHECK(px8(r, 40, 20) == 0x77 && px8(r, 41, 20) == 0, "the second channel's image: %02x %02x", px8(r, 40, 20),
+          px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x1004, 0x3);
+    CHECK(px8(r, 4, 3) == 0x77 && px8(r, 5, 3) == 0 && px8(r, 6, 3) == 0x77 && px8(r, 4, 4) == 0x77
+              && px8(r, 5, 4) == 0x77 && px8(r, 6, 4) == 0,
+          "the first channel's image: %02x %02x %02x, %02x %02x %02x", px8(r, 4, 3), px8(r, 5, 3), px8(r, 6, 3),
+          px8(r, 4, 4), px8(r, 5, 4), px8(r, 6, 4));
     nv3_rig_destroy(r);
 }
 
@@ -2440,6 +2547,9 @@ static const test_t pgraph_tests[] = {
     { "SIFM context",                    test_pgraph_sifm_context                },
     { "ITM context",                     test_pgraph_itm_context                 },
     { "ITM size outlives a rect",        test_pgraph_itm_size_outlives_rect      },
+    { "IFC context",                     test_pgraph_ifc_context                 },
+    { "SIFC context",                    test_pgraph_sifc_context                },
+    { "GDI image context",               test_pgraph_gdi_image_context           },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },
