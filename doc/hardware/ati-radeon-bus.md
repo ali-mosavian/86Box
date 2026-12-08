@@ -452,7 +452,7 @@ the reference only, restarts on a write to TEST_COUNT and holds the count while 
 | 0154h | MEM_INIT_LATENCY_TIMER | RW | ? | per-client 4-bit time-outs in 16 MCLK steps; SAME_PAGE_PRIO [30:28] |
 | 0158h | MEM_SDRAM_MODE_REG | RW | 0 | MEM_MODE_REG [14:0] (the SDRAM mode word), RBS_POSITION_A [17:16], CAS_LATENCY [22:20] (1, 2, 3, 5 = 1.5, 6 = 2.5), WR_LAT_EQ_CAS_LAT [23], ERST_POSITION_A [25:24], MC_INIT_COMPLETE [28] (the MC takes no request until set), MEM_NON_JEDEC [29] (DDR without DLL), MEM_CFG_TYPE [30] (1 DDR), MEM_SDRAM_RESET [31] (a rising edge loads the mode word) |
 | 015Ch | NB_TOM, AGP_BASE_2 | RW | 0 | IGP stolen memory and the R200's AGP_BASE high bits; unused on these chips (dumps read 0) |
-| 0170h | AGP_BASE | RW | 0 | the bus address the AGP window starts at; the RRG hardwires [21:0] to 0 |
+| 0170h | AGP_BASE | RW | 0 | the bus address the AGP window starts at; [21:0] hardwired 0, so 4 MB aligned (RRG) |
 | 0178h, 017Ch | MEM_IO_CNTL_A0, _A1 | RW | ? | channel A pad drive and timing |
 | 0180h, 0184h | MEM_IO_CNTL_B0, _B1 | RW | ? | channel B (R100) |
 | 0188h | MC_DEBUG | RW | ? | |
@@ -925,7 +925,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | Test | Checks |
 | --- | --- |
 | `config_tests` | 7000 header as lspci shows it, capability chain, BAR sizes, decode opening with COMMAND |
-| `r100_agp_tests` | 7200 header, AGP first, 512 KB BAR2 repeating, CFG_ATI_REV_ID 3, the AGP window at AGP_BASE |
+| `r100_agp_tests` | 7200 header, AGP first, 512 KB BAR2 repeating, CFG_ATI_REV_ID 3, AGP_BASE [21:0] reading 0, the AGP window at AGP_BASE |
 | `mc_channel_tests` | the BIOS sizing walk on both boards at 32 and 64 MB, per channel and both channels |
 | `register_tests` | undeclared registers by lanes, MM_INDEX/MM_DATA with and without MM_APER, PLL_WR_EN, CLOCK_CNTL_INDEX mask, BIOS scratch, the configuration mirror, BAR0 wrapping |
 | `config_block_tests` | CONFIG apertures, read-only registers, CONFIG_CNTL and the VGA decode, HOST_PATH_CNTL mask, register aperture 1 |
@@ -968,7 +968,6 @@ the renderer backend and does not affect this block.
 - HDP_APER_CNTL 1, the HDP read cache, APER_REG_ENDIAN, the surface and non-surface byte swaps; which of two
   overlapping surfaces wins; the macro tile's 16-line checkerboard the RRG names.
 - What reaches the bus through the PCI board's MC_AGP_LOCATION window; which window wins when FB and AGP overlap.
-- AGP_BASE [21:0]: hardwired 0 as the RRG says?
 - RBBM_SOFT_RESET: which registers each bit resets.
 - DMA ABORT_EN, ACTIVE, and queue behaviour with more than one table queued.
 - The PPLL with a 5.4 MHz comparator input (Catalyst 6.2's REF_DIV 5).
@@ -987,8 +986,7 @@ the renderer backend and does not affect this block.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
 - The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
   PAD_CTLR_STRENGTH's override but names no field.
-- The FB window is tested before the AGP window; the PCI board's AGP window reads 0 and drops writes; AGP_BASE keeps
-  all 32 bits.
+- The FB window is tested before the AGP window; the PCI board's AGP window reads 0 and drops writes.
 - The GART page table is read on every page access, no TLB.
 - Textures outside VRAM are copied in at each draw that samples them (`vid_ati_stage.c`).
 - GEN_INT_CNTL bit 31 is writable (Linux's VIDDMA enable); GUI_IDLE latches only at reset.

@@ -58,8 +58,9 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: MEM_CNTL
- *              (p. 2-66), MC_FB_LOCATION and MC_AGP_LOCATION (p. 2-69),
- *              MC_STATUS (p. 2-76), CP_RB_CNTL's BUF_SWAP (p. 2-126).
+ *              (p. 2-66), MC_FB_LOCATION, MC_AGP_LOCATION and AGP_BASE
+ *              (p. 2-69), MC_STATUS (p. 2-76), CP_RB_CNTL's BUF_SWAP
+ *              (p. 2-126).
  *
  *          [2] Register dumps of Radeon 7000 boards (linux-hardware.org
  *              probes): MC_STATUS 7 when idle.
@@ -149,12 +150,12 @@ static const ati_regs_block_t mc_blocks[] = {
     { RADEON_MEM_CNTL, RADEON_MEM_CNTL, NULL, mem_cntl_write },
 };
 
-/* MC_STATUS is read only [1]. */
+/* MC_STATUS is read only; AGP_BASE's [21:0] are hardwired 0 [1]. */
 static const ati_regs_def_t mc_defs[] = {
     { RADEON_MEM_CNTL,        0,                                               0xffffffff },
     { RADEON_MC_FB_LOCATION,  WINDOW_RESET,                                    WINDOW_RW  },
     { RADEON_MC_AGP_LOCATION, WINDOW_RESET,                                    WINDOW_RW  },
-    { RADEON_AGP_BASE,        0,                                               0xffffffff },
+    { RADEON_AGP_BASE,        0,                                               0xffc00000 },
     { RADEON_MC_STATUS,       MEM_PWRUP_COMPL_A | MEM_PWRUP_COMPL_B | MC_IDLE, 0          },
 };
 

@@ -197,17 +197,19 @@ r100_agp_tests(void)
     CHECK(dev->mmio_mapping.read_l(REGS + 0x48000 + RADEON_BIOS_0_SCRATCH, dev) == 0x1234);
     CHECK((rd(RADEON_CONFIG_CNTL) >> RADEON_CFG_ATI_REV_SHIFT & 0xf) == 3);
 
+    /* AGP_BASE [21:0] are hardwired 0 (M6 RRG p. 2-69). */
     harness_ram_alloc();
-    ram[0x50010] = 0x77;
+    ram[0x400010] = 0x77;
     wr(RADEON_MC_FB_LOCATION, 0xe3ffe000);
     wr(RADEON_MC_AGP_LOCATION, 0xefffe800);
-    wr(RADEON_AGP_BASE, 0x50000);
-    CHECK(rd(RADEON_AGP_BASE) == 0x50000);
+    wr(RADEON_AGP_BASE, 0x12345678);
+    CHECK(rd(RADEON_AGP_BASE) == 0x12000000);
+    wr(RADEON_AGP_BASE, 0x00400000);
     radeon_mc_read(dev, 0xe8000010, b, 1);
     CHECK(b[0] == 0x77);
     b[1] = 0x5a;
     radeon_mc_write(dev, 0xe8000020, &b[1], 1);
-    CHECK(ram[0x50020] == 0x5a);
+    CHECK(ram[0x400020] == 0x5a);
     ati_radeon7200_agp_device.close(dev);
 }
 
