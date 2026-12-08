@@ -3,7 +3,8 @@
 #include "rreg.h"
 
 const rr_block rr_blocks[] = {
-    { "core", rr_cases_core },
-    { "2d",   rr_cases_2d   },
-    { 0,      0             }
+    { "core",  rr_cases_core  },
+    { "2d",    rr_cases_2d    },
+    { "2dpkt", rr_cases_2dpkt },
+    { 0,       0              }
 };
