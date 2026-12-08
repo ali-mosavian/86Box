@@ -570,7 +570,9 @@ ddc_pads(rr *r)
         rr_check_mask(r, "released lines read high (Y_0, Y_1)", 0x300, 0x300, released);
         rr_check_mask(r, "EN_0, EN_1 with A clear pull both lines low", 0x300, 0, low);
         rr_check_mask(r, "all ones reads A, EN and the high lines", ~0x03700000u, 0x00030303, one);
-        rr_check_mask(r, "MASK_0, MASK_1 (bits 24, 25) kept", 0x03000000, 0x03000000, mask);
+        /* V73 has no source: the guide's GPIO_*_DDC have no bits 24 and 25, and Linux radeon_reg.h names them
+           GPIO_MASK_0 and _1 with "??". The read is reported until a board's dump decides it. */
+        rr_info(r, "pad after a write of MASK_0, MASK_1 (bits 24, 25)", mask);
     }
 }
 
@@ -1566,11 +1568,14 @@ bypass_lut(rr *r)
     for (u32 i = 0; i < 256; i++)
         wr(r, PALETTE_DATA, (255 - i) * 0x010101u);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) | BYPASS_LUT_EN);
-    rr_check_mask(r, "bit 14 kept", BYPASS_LUT_EN, BYPASS_LUT_EN, rd(r, CRTC_GEN_CNTL));
+    /* V19 has no source: bit 14 is only a name in Linux include/video/radeon.h (CRTC_BYPASS_LUT_EN), the M6 RRG's
+       CRTC_GEN_CNTL has no such field and no driver sets it. The read and the shot are reported. */
+    rr_info(r, "CRTC_GEN_CNTL after setting bit 14 (BYPASS_LUT_EN): see shot bypass-lut", rd(r, CRTC_GEN_CNTL));
     shot(r, "bypass-lut");
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) & ~BYPASS_LUT_EN);
     load_palette(r, 0);
-    rr_note(r, "bypass-lut: 32 bpp, inverted palette, BYPASS_LUT_EN: the frame must show uninverted");
+    rr_note(r, "bypass-lut: 32 bpp, inverted palette, bit 14 set; the checker reports whether it shows through the "
+               "palette (INFO)");
 }
 
 static void
@@ -1867,11 +1872,14 @@ dpms(rr *r)
     wr(r, CRTC_EXT_CNTL, ext | SYNC_TRISTATE | HSYNC_TRISTATE | VSYNC_TRISTATE | VGA_MEM_PS_EN);
     rr_check_mask(r, "tristate bits and VGA_MEM_PS_EN kept", 0x00083800, 0x00083800, rd(r, CRTC_EXT_CNTL));
     shot(r, "dpms-tristate");
+    /* P13: the sources conflict. The guide (p. 2-213) reads CRT_ON 0 as CRT off, yet real boards show a picture with
+       it clear (the video BIOS's POST and XP 6.13.3276 leave it so). The screen is reported. */
     wr(r, CRTC_EXT_CNTL, ext & ~CRT_ON);
+    rr_info(r, "CRTC_EXT_CNTL with CRT_ON clear: see shot dpms-crt-off", rd(r, CRTC_EXT_CNTL));
     shot(r, "dpms-crt-off");
     wr(r, CRTC_EXT_CNTL, ext);
     shot(r, "dpms-on");
-    rr_note(r, "dpms-*: black but dpms-tristate (INFO) and dpms-on (the 8 bpp frame)");
+    rr_note(r, "dpms-*: black but dpms-tristate and dpms-crt-off (INFO) and dpms-on (the 8 bpp frame)");
 }
 
 /* ---- the command processor and the raster (pm4) ---- */
@@ -2022,8 +2030,9 @@ ppll_stop(rr *r)
             n++;
             f = g;
         }
-    rr_note(r, "REF_DIV 1: %u frames in 100 ms", n);
-    rr_check(r, "REF_DIV 1: the PPLL stops, no frames", 0, n);
+    /* V67 has no source: the guide (pp. 2-35, 2-42) calls REF_DIV 1 and FB 3 not legal and says nothing of what the
+       PLL then does; no driver writes them. The frames counted are reported. */
+    rr_info(r, "REF_DIV 1: frames in 100 ms", n);
     rr_pll_wr(r, PPLL_REF_DIV, (rr_pll_rd(r, PPLL_REF_DIV) & ~(0x3ffu | PPLL_UPDATE)) | cur_ref);
     rr_pll_wr(r, PPLL_DIV_3, 3 | cur_code << 16);
     f = rd(r, CRTC_CRNT_FRAME), t0 = plat_ms(), n = 0;
@@ -2032,8 +2041,7 @@ ppll_stop(rr *r)
             n++;
             f = g;
         }
-    rr_note(r, "FB 3: %u frames in 100 ms", n);
-    rr_check(r, "FB 3: the PPLL stops, no frames", 0, n);
+    rr_info(r, "FB 3: frames in 100 ms", n);
     rr_pll_wr(r, PPLL_DIV_3, cur_fb | cur_code << 16);
     rr_check(r, "the mode's dividers again: frames count", 1, wait_frames(r, 2, 200));
 }
