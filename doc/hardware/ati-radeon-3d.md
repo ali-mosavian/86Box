@@ -1006,14 +1006,23 @@ use it: the host parses the bitstream and sends run-level coefficients; the chip
 | 1980h, 199Ch | SECONDARY_SCALE_PITCH, SCALE_PITCH | Base pitch >> 3: half the luma pitch |
 | 19D4h-19E0h | MC_SRC2_CNTL, MC_SRC1_CNTL, MC_DST_CNTL, MC_START_CNTL | Half-pel positions, pitch adjust [31:30] (x1, x2, x4), IDCT_EN, the launch |
 | 19E4h | (no name) | The surfaces' base: the 16 MB-aligned MC address under them |
+| 1F80h | IDCT_RUNS | RUNS_0 [31:24] to RUNS_3 [7:0]: record 1's runs as a register (M6 RRG p. 2-124; RW, reset 0) |
+| 1F84h | IDCT_LEVELS | LEVEL_LO [31:16], LEVEL_HI [15:0]: a pair of levels (M6 RRG p. 2-124; RW, reset 0) |
 | 1F88h, 1F8Ch | Authentication STATUS and DATA | The DVD decoder's handshake |
+| 1FBCh | IDCT_CONTROL | The mode word below (M6 RRG pp. 2-124, 2-125; RW, reset 0) |
 
 Every surface address, slot or MC_START_CNTL's DST_OFFSET [24:4], is an offset from 19E4h's base; the driver fails a
 frame whose surfaces end more than 32 MB above it. Luma launches use pitch adjust 1 (frame) or 2 (field), chroma 0
 or 1.
 
-The packet body is a mode word laid out as IDCT_CONTROL (1FBCh): [1:0] luma row order, bit 2 chroma row order, 4
-alternate scan, 5 intra (+128, clamped), 6 flush, 8 reset, 10 scrambled. Records follow:
+The packet body is a mode word laid out as IDCT_CONTROL (1FBCh): [1:0] LUMA_RD_FORMAT, the luma row order (0
+sequential, 1 even rows then odd, 2 0, 8, 1, 9 ..., 3 reserved); [3:2] CHROMA_RD_FORMAT (0 sequential, 1 even then
+odd, 2 and 3 reserved); 4 SCAN_PATTERN, alternate scan; 5 INTRA (+128, clamped); 6 FLUSH; 7 PASSTHRU; 8 SW_RESET; 9
+CONSTREQ; 10 SCRAMBLE. The RRG describes none of the three IDCT registers further. They are the CP's only
+non-queued registers (NQWAIT_UNTIL, p. 2-83). The model stores MMIO writes to 1FBCh, 1F80h and 1F84h; what
+they do outside packet 31h is not documented (rreg-m-idct-control logs it), and PASSTHRU, CONSTREQ and the reserved
+row orders are not modelled.
+Records follow:
 
 | Code | Arguments | Use |
 | --- | --- | --- |
