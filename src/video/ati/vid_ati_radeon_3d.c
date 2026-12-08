@@ -32,7 +32,9 @@
  *          TCL's planes is dropped, as is a triangle the TCL culls by its
  *          winding, one across a plane that cuts is cut there, and a cut
  *          triangle goes on as the polygon left, its parts shaded by the
- *          triangle's provoking vertex.
+ *          triangle's provoking vertex. A triangle facing back, by the
+ *          TCL's winding, takes the colours the TCL lit for its back
+ *          (LIGHT_TWOSIDE; else the front's) [11].
  *
  *          Packets:
  *          - 3D_DRAW_IMMD (29h): VTX_FMT, VF_CNTL, then the vertices
@@ -121,6 +123,11 @@
  *              POST, Launchpad bug 272991,
  *              https://bugs.launchpad.net/ubuntu/+source/
  *              xserver-xorg-video-ati/+bug/272991.
+ *
+ *          [11] M. Segal, K. Akeley, "The OpenGL Graphics System: A
+ *              Specification", version 1.2.1, 1999, 2.13.1: a polygon's
+ *              facing picks its front or back colours, a point's or a
+ *              line's are the front's.
  *
  * Authors: Ali Mosavian
  *
@@ -620,19 +627,24 @@ set_up(const radeon_t *dev, const radeon_clip_vertex_t *c, radeon_vertex_t *v)
     transform(dev, v, c->pos[3]);
 }
 
-/* A TCL primitive across a plane that cuts: cut in clip space, then set
-   up, each part shaded by the whole primitive's provoking vertex. */
+/* A TCL primitive across a plane that cuts, facing front or not: cut in
+   clip space, then set up, each part shaded by the whole primitive's
+   provoking vertex. */
 static void
-cut(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
+cut(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n, int front)
 {
-    radeon_clip_vertex_t  in[3];
-    radeon_clip_vertex_t  out[3 + RADEON_TCL_PLANES];
-    radeon_vertex_t       v[3 + RADEON_TCL_PLANES];
-    const radeon_vertex_t provoke = b->vertex[at[provoking(dev, n)]];
-    unsigned              m;
+    const unsigned       p = provoking(dev, n);
+    radeon_clip_vertex_t in[3];
+    radeon_clip_vertex_t out[3 + RADEON_TCL_PLANES];
+    radeon_vertex_t      v[3 + RADEON_TCL_PLANES];
+    radeon_vertex_t      provoke = b->vertex[at[p]];
+    unsigned             m;
 
-    for (unsigned k = 0; k < n; k++)
+    radeon_tcl_face(front, &b->clip[at[p]], &provoke);
+    for (unsigned k = 0; k < n; k++) {
         in[k] = b->clip[at[k]];
+        radeon_tcl_face(front, &in[k], &in[k].v);
+    }
     m = radeon_tcl_clip(b->tcl, in, n, out);
     for (unsigned k = 0; k < m; k++)
         set_up(dev, &out[k], &v[k]);
@@ -645,11 +657,13 @@ cut(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
 /* A primitive of n of the batch's vertices, at at (1 a point, 2 a line,
    3 a triangle). A TCL draw's is dropped wholly outside one of the TCL's
    planes or, a triangle, when the TCL culls it, and cut across a plane
-   that cuts. */
+   that cuts; a back-facing triangle takes the colours the TCL lit for
+   its back, a point or a line faces front (GL 1.2.1 2.13.1 [11]). */
 static void
 primitive(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
 {
     radeon_vertex_t t[3];
+    int             front = 1;
 
     if (b->tcl) {
         uint32_t any = 0, all = ~0u;
@@ -660,15 +674,21 @@ primitive(radeon_t *dev, const batch_t *b, const uint32_t *at, unsigned n)
         }
         if (all)
             return;
-        if ((n == 3) && radeon_tcl_culled(b->tcl, &b->clip[at[0]], &b->clip[at[1]], &b->clip[at[2]]))
-            return;
+        if (n == 3) {
+            front = radeon_tcl_front(b->tcl, &b->clip[at[0]], &b->clip[at[1]], &b->clip[at[2]]);
+            if (radeon_tcl_culled(b->tcl, front))
+                return;
+        }
         if (any & ~RADEON_TCL_DISCARD) {
-            cut(dev, b, at, n);
+            cut(dev, b, at, n, front);
             return;
         }
     }
-    for (unsigned k = 0; k < n; k++)
+    for (unsigned k = 0; k < n; k++) {
         t[k] = b->vertex[at[k]];
+        if (b->tcl)
+            radeon_tcl_face(front, &b->clip[at[k]], &t[k]);
+    }
     shape(dev, t, n);
 }
 

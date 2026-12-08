@@ -7113,10 +7113,8 @@ tcl_fog_tests(void)
    specular takes the light's half vector at 96 + i, and
    DIFFUSE_SPECULAR_COMBINE adds it to the diffuse colour. */
 static void
-tcl_light_tests(void)
+tcl_light_open(void)
 {
-    float lit[] = { -1, -1, 0.5f, 0, 0, 2, 3, -1, 0.5f, 0, 0, 2, -1, 3, 0.5f, 0, 0, 2 };
-
     tcl_d3d_open();
     wr(TCL_LIGHT_MODEL, 0x20d);
     wr(TCL_PER_LIGHT_0, 0x27);
@@ -7128,6 +7126,14 @@ tcl_light_tests(void)
     tcl_vector(96, 0.0f, 0.0f, 1.0f, 0.0f);
     wr(TCL_OUT_FMT, 0x80000089);
     wr(TCL_OUT_SEL, 0x00000003);
+}
+
+static void
+tcl_light_tests(void)
+{
+    float lit[] = { -1, -1, 0.5f, 0, 0, 2, 3, -1, 0.5f, 0, 0, 2, -1, 3, 0.5f, 0, 0, 2 };
+
+    tcl_light_open();
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
     CHECK(near565(px(128, 128), 153, 89, 255) && near565(px(10, 245), 153, 89, 255));
 
@@ -7142,6 +7148,53 @@ tcl_light_tests(void)
     wr(TCL_SHININESS, fl(4.0f));
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, lit, 3, tcl_tri, 3);
     CHECK(near565(px(128, 128), 217, 153, 255));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Two-sided lighting, UCP_VERT_BLEND_CTL's LIGHT_TWOSIDE [11], as Mesa
+   sets it for GL_LIGHT_MODEL_TWO_SIDE (radeon_reg.h, radeon_state.c,
+   which keeps the TCL only while the front and back materials match): a
+   back face's colours are lit with the normal reversed (GL 1.2.1
+   2.13.1), its facing the TCL's culling's, CULL_FRONT_IS_CCW naming the
+   front. With tcl_light_tests' light along +z the counter-clockwise
+   triangles, normal +z, take the diffuse (153, 89, 255) as fronts and
+   the ambient (25, 25, 0) as backs; normal -z, as backs, the diffuse.
+   One inside the planes, one cut, and that one flat-shaded. A line is
+   front. */
+static void
+tcl_twoside_tests(void)
+{
+    float          small[] = { -0.5f, -0.5f, 0.5f, 0, 0, 2, 0.5f, -0.5f, 0.5f, 0, 0, 2, -0.5f, 0.5f, 0.5f, 0, 0, 2 };
+    float          big[]   = { -1, -1, 0.5f, 0, 0, 2, 3, -1, 0.5f, 0, 0, 2, -1, 3, 0.5f, 0, 0, 2 };
+    float          line[]  = { -0.5f, -1.0f / 256, 0.5f, 0, 0, 2, 0.5f, -1.0f / 256, 0.5f, 0, 0, 2 };
+    const uint32_t flat    = (SE_OGL & ~(3u << SE_DIFFUSE_SHIFT)) | (1u << SE_DIFFUSE_SHIFT);
+
+    tcl_light_open();
+    wr(TCL_UCP_BLEND, 0x90408801); /* LIGHT_TWOSIDE, CCW fronts */
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, small, 3, tcl_tri, 3);
+    CHECK(near565(px(96, 160), 153, 89, 255));
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, big, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 153, 89, 255));
+
+    wr(TCL_UCP_BLEND, 0x80408801); /* CW fronts */
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, small, 3, tcl_tri, 3);
+    CHECK(near565(px(96, 160), 25, 25, 0));
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, big, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 25, 25, 0));
+    tcl_draw_arrays(TCL_LINES, VF_Z | VF_N0 | VF_PKCOLOR, 6, line, NULL, 0, 2, tcl_tri, 2);
+    CHECK(near565(px(128, 128), 153, 89, 255));
+
+    for (unsigned v = 0; v < 3; v++)
+        small[v * 6 + 5] = big[v * 6 + 5] = -2.0f;
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, small, 3, tcl_tri, 3);
+    CHECK(near565(px(96, 160), 153, 89, 255));
+    wr(R3D_SE_CNTL, flat);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, big, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 153, 89, 255));
+    wr(R3D_SE_CNTL, SE_OGL);
+    wr(TCL_UCP_BLEND, 0x80408001); /* one-sided */
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, small, 3, tcl_tri, 3);
+    CHECK(near565(px(96, 160), 25, 25, 0));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -8207,6 +8260,7 @@ main(void)
     tcl_cull_tests();
     tcl_fog_tests();
     tcl_light_tests();
+    tcl_twoside_tests();
     tcl_blend_tests();
     tcl_tween_tests();
     tcl_texgen_tests();

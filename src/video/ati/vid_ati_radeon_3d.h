@@ -256,13 +256,15 @@ typedef struct radeon_vertex_t {
 } radeon_vertex_t;
 
 /* A vertex as the TCL hands it on: its position in clip space, its
-   position as fetched (user planes in model space test it), then the
-   setup engine's vertex of its attributes (x, y and z unused); every
-   float of it the clipper carries. */
+   position as fetched (user planes in model space test it), the setup
+   engine's vertex of its attributes (x, y and z unused), then the
+   colours a back face takes; every float of it the clipper carries. */
 typedef struct radeon_clip_vertex_t {
     float           pos[4];
     float           obj[4];
     radeon_vertex_t v;
+    float           back_color[4];
+    float           back_spec[4];
 } radeon_clip_vertex_t;
 
 /* The TCL's planes: the four that discard, then those that cut, x, y and
@@ -340,6 +342,7 @@ typedef struct radeon_tcl_t {
     unsigned           planes;
     unsigned           clip_planes; /* the first, tested in clip space; the rest on the position as fetched */
     uint32_t           cull; /* UCP_VERT_BLEND_CTL's CULL_FRONT_IS_CCW, CULL_FRONT and CULL_BACK */
+    int                twoside; /* its LIGHT_TWOSIDE */
     radeon_tcl_eye_t   eye;
     radeon_tcl_color_t color;
     radeon_tcl_tex_t   tex;
@@ -349,13 +352,17 @@ typedef struct radeon_tcl_t {
    y and z, and w) into clip space, with its colours, and returns its
    outcode on the planes; clip cuts a primitive of n vertices across a
    plane that cuts into out (room for n + RADEON_TCL_PLANES), returning
-   the vertices left, 0 for none; culled is 1 when the TCL culls the
-   triangle a, b, c by its winding in clip space. */
+   the vertices left, 0 for none; front is 1 when the triangle a, b, c
+   faces front by its winding in clip space, culled when the TCL culls a
+   triangle so facing, and face gives v the colours c leaves with on a
+   triangle so facing. */
 void     radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t);
 uint32_t radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out);
 unsigned radeon_tcl_clip(const radeon_tcl_t *t, const radeon_clip_vertex_t *in, unsigned n, radeon_clip_vertex_t *out);
-int      radeon_tcl_culled(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
-                           const radeon_clip_vertex_t *c);
+int      radeon_tcl_front(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
+                          const radeon_clip_vertex_t *c);
+int      radeon_tcl_culled(const radeon_tcl_t *t, int front);
+void     radeon_tcl_face(int front, const radeon_clip_vertex_t *c, radeon_vertex_t *v);
 
 /* vid_ati_radeon_tcl.c, eye space: eye_begin reads a draw's; position
    gives the vertex in's position there at w, all four rows of the
@@ -375,10 +382,11 @@ float radeon_tcl_dot3(const float *a, const float *b);
 void  radeon_tcl_normalise(float *v);
 
 /* vid_ati_radeon_tcl_color.c: color_begin reads a draw's colour work;
-   color gives out the colours and fog of the vertex in, at w. */
+   color gives out the colours and fog of the vertex in, at w, lit on its
+   front for side 1, on its back for -1. */
 void radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c);
 void radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w,
-                      radeon_vertex_t *out);
+                      float side, radeon_vertex_t *out);
 
 /* vid_ati_radeon_tcl_tex.c: tex_begin reads a draw's texture coordinate
    work; tex gives out every output set of the vertex in, at w. */

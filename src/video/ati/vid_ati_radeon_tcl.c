@@ -100,7 +100,10 @@
  *          over for a framebuffer object as it does SE_CNTL's direction
  *          [1]: the TCL sees the vertices before the viewport turns Y
  *          over (inferred). The triangle is culled whole, before it is
- *          cut (modelled).
+ *          cut (modelled). The same facing picks, under
+ *          UCP_VERT_BLEND_CTL's LIGHT_TWOSIDE [11] [1], the colours a
+ *          vertex is lit with for a back face, the normal reversed; a
+ *          point or a line faces front [5].
  *
  *          The colours a vertex leaves with, lit, and its fog are
  *          vid_ati_radeon_tcl_color.c's; its texture coordinates
@@ -132,6 +135,9 @@
  *              b3 MV3 v{0|1}, the normals through each MVn's inverse
  *              transpose.
  *
+ *          [5] M. Segal, K. Akeley, "The OpenGL Graphics System: A
+ *              Specification", version 1.2.1, 1999, 2.13.1.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -160,6 +166,7 @@
 #define UCP_POSITION_BLEND  0x00010000
 #define UCP_NORMAL_BLEND    0x00020000
 #define UCP_BLEND_SRC_SHIFT 18 /* VERTEX_BLEND_SRC_0 to _3 [21:18] */
+#define UCP_LIGHT_TWOSIDE   0x00000800
 #define UCP_WGT_MINUS_ONE   0x00400000
 #define UCP_FRONT_IS_CCW    0x10000000 /* CULL_FRONT_IS_CCW [28] */
 #define UCP_CULL_FRONT      0x20000000 /* [29] */
@@ -445,8 +452,9 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 
     for (unsigned n = 0; n < RADEON_TCL_BLENDS; n++)
         radeon_tcl_select(dev, R3D_TCL_MATRIX_SELECT_1, n, t->matrix[n]);
-    t->cull   = ucp & (UCP_FRONT_IS_CCW | UCP_CULL_FRONT | UCP_CULL_BACK);
-    t->planes = 0;
+    t->cull    = ucp & (UCP_FRONT_IS_CCW | UCP_CULL_FRONT | UCP_CULL_BACK);
+    t->twoside = !!(ucp & UCP_LIGHT_TWOSIDE);
+    t->planes  = 0;
     for (unsigned k = 0; k < sizeof(sides) / sizeof(sides[0]); k++)
         plane(&t->plane[t->planes++], sides[k][0], sides[k][1], sides[k][2], sides[k][3]);
     t->clip_planes = t->planes;
@@ -466,7 +474,8 @@ radeon_tcl_begin(const radeon_t *dev, radeon_tcl_t *t)
 uint32_t
 radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, radeon_clip_vertex_t *out)
 {
-    const unsigned model = t->planes - t->clip_planes;
+    const unsigned  model = t->planes - t->clip_planes;
+    radeon_vertex_t back;
 
     blend_position(&t->eye.blend, t->matrix, in, w, out->pos);
     out->obj[0] = in->x;
@@ -475,7 +484,12 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
     out->obj[3] = w;
     out->v      = *in;
     radeon_tcl_tex(&t->tex, &t->eye, in, w, &out->v);
-    radeon_tcl_color(&t->color, &t->eye, in, w, &out->v);
+    radeon_tcl_color(&t->color, &t->eye, in, w, 1.0f, &out->v);
+    back = out->v;
+    if (t->twoside)
+        radeon_tcl_color(&t->color, &t->eye, in, w, -1.0f, &back);
+    memcpy(out->back_color, back.color, sizeof(out->back_color));
+    memcpy(out->back_spec, back.spec, sizeof(out->back_spec));
     return gfx3d_clip_outcode(t->plane, t->clip_planes, out->pos)
         | (gfx3d_clip_outcode(&t->plane[t->clip_planes], model, out->obj) << t->clip_planes);
 }
@@ -486,15 +500,31 @@ radeon_tcl_vertex(const radeon_tcl_t *t, const radeon_vertex_t *in, float w, rad
    modelled). A front face winds as CULL_FRONT_IS_CCW says; a zero
    determinant is a back face, as in setup. */
 int
-radeon_tcl_culled(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
-                  const radeon_clip_vertex_t *c)
+radeon_tcl_front(const radeon_tcl_t *t, const radeon_clip_vertex_t *a, const radeon_clip_vertex_t *b,
+                 const radeon_clip_vertex_t *c)
 {
     const float *p = a->pos, *q = b->pos, *r = c->pos;
     const float  det = p[0] * (q[1] * r[3] - r[1] * q[3]) - p[1] * (q[0] * r[3] - r[0] * q[3])
         + p[3] * (q[0] * r[1] - r[0] * q[1]);
-    const int front = (t->cull & UCP_FRONT_IS_CCW) ? (det > 0.0f) : (det < 0.0f);
 
+    return (t->cull & UCP_FRONT_IS_CCW) ? (det > 0.0f) : (det < 0.0f);
+}
+
+int
+radeon_tcl_culled(const radeon_tcl_t *t, int front)
+{
     return !!(t->cull & (front ? UCP_CULL_FRONT : UCP_CULL_BACK));
+}
+
+/* A back face takes the colours lit for it, under LIGHT_TWOSIDE with the
+   normal reversed, else the front's. */
+void
+radeon_tcl_face(int front, const radeon_clip_vertex_t *c, radeon_vertex_t *v)
+{
+    if (front)
+        return;
+    memcpy(v->color, c->back_color, sizeof(v->color));
+    memcpy(v->spec, c->back_spec, sizeof(v->spec));
 }
 
 /* Exchanges the n vertices' clip-space and fetched positions, the

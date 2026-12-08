@@ -234,7 +234,7 @@ driver are under [Vector memory](#vector-memory).
 | [7:2] | UCP_ENABLE_0–5 | One bit per user plane, plane p at octword 116 + p | Mesa radeon_state.c; model |
 | [9:8] | TCL_FOG | 0 off, 1 EXP, 2 EXP2, 3 LINEAR | Mesa radeon_reg.h, radeon_state.c; 7189 D3D trace |
 | 10 | RNG_BASED_FOG | Fog by distance from the eye, not depth | Mesa radeon_reg.h; whitepaper; model |
-| 11 | LIGHT_TWOSIDE | Two-sided lighting | Mesa radeon_state.c |
+| 11 | LIGHT_TWOSIDE | Two-sided lighting: a back-facing triangle is lit with −N, the same material | Mesa radeon_state.c; GL 1.2.1 §2.13.1; model |
 | [14:12] | BLEND_OP_COUNT | Blend operations: the matrices blended less one | Mesa radeon_reg.h; XP 6.13.3276 D3D trace |
 | 15 | (none) | No name; both ATI Direct3D drivers set it on every draw | 7189 D3D and XP in-box traces |
 | 16, 17 | POSITION_BLEND_OP_ENABLE, NORMAL_BLEND_OP_ENABLE | Blend positions, normals | Mesa radeon_reg.h |
@@ -524,6 +524,10 @@ each channel clamped to [0, 1], times 255
 - ATI's Direct3D drivers premultiply. The 7189 D3D trace has light diffuse colours up to 3.5 and all sources PREMULT.
   The model does not clamp light colours before the sum.
 - Specular is gated by N·L > 0, as GL 1.2.1 eq. (2.2) gates it: f_i = 1 where n ⊙ VP ≠ 0, with d1 ⊙ d2 = max(d1·d2, 0).
+- Under LIGHT_TWOSIDE each vertex is lit twice, with N and with −N (GL 1.2.1 §2.13.1). A triangle facing back takes the
+  second colours, before it is cut; points and lines take the first. Its facing is the TCL culling's: the clip-space
+  winding against CULL_FRONT_IS_CCW. Mesa keeps the TCL for two-sided lighting only while the front and back materials
+  match (radeon_state.c check_twoside_fallback), so there is one material.
 
 ### Fog
 
@@ -890,6 +894,7 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_tween_tests` | The drivers' tween: a weight kept from the factor's draw (a 1-weight blend moves 48 pixels); t 0.25 to a second position 1 to the right moves 32; normals tweened give N.L 0.75 |
 | `tcl_texgen_tests` | Texture coordinates from the eye normal, through a TEXMAT, the reflection vector, LOCAL_VIEWER, and input set 0 with S and T swapped |
 | `tcl_light_tests` | The worked lighting example |
+| `tcl_twoside_tests` | LIGHT_TWOSIDE: a back face, by CULL_FRONT_IS_CCW, lit with −N, inside the planes, cut, and flat-shaded; a line keeps the front colours |
 
 `BOX_VIDEO_TRACE=1` logs every register and CP access, including each index and data port dword. The driver tables in
 this chapter come from such logs, read packet by packet. `RADEON_GFX3D` picks the gfx3d backend that rasterises TCL
@@ -923,7 +928,7 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - FOG_PARAM.R, the exact distance and clamping, and RNG_BASED_FOG.
 - The fourth input component of a TEXCOORD input, what an unknown TEXGEN input gives, and Mesa's reflection matrix.
 - TCL culling: before or after the cut, and the facing of a triangle across w = 0.
-- Two-sided lighting.
+- Two-sided lighting: whether the facing is the TCL's clip-space winding, and whether a degenerate triangle is a back face.
 - Whether the chip keeps other fields than the weights for vertices that lack them, and whether a draw without TCL
   sets the kept weights.
 - MMIO draws (`SE_VF_CNTL`) with TCL_ENABLE.
@@ -950,7 +955,7 @@ These are choices of the 86Box model, not established hardware behaviour.
     Z is 0, a missing W or Q is 1.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
   - Bits 15 and 31 of UCP_VERT_BLEND_CTL.
-  - LIGHT_TWOSIDE, LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
+  - LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
   - SPECULAR_THRESH, RANGE_CUTOFF and SS_LIGHT_DCD.
 - On an RV100 a TCL_ENABLE draw draws nothing.
 - Vertex inputs: each weight is kept from the last vertex that carried it, any draw; no other field is kept.
@@ -969,6 +974,7 @@ These are choices of the 86Box model, not established hardware behaviour.
   - Specular is gated by N·L > 0 and SPECULAR_LIGHTS.
   - The PREMULT emissive factor is 0. The PREMULT alpha is VS_GLOBAL_AMBIENT.w.
   - Light colours are not clamped; the outputs are clamped to [0, 1].
+  - Two-sided: the back colours are lit with −N; a triangle's facing is the TCL culling's; points and lines are front.
 - Fog:
   - It is computed under COMPUTE_SPECULAR whether or not lighting is on.
   - The eye position always comes through MODELVIEW_0, even under LIGHT_IN_MODELSPACE.

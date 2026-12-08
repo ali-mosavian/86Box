@@ -57,8 +57,11 @@
  *          keeps lighting on for it [1]. Without TCL_FOG the computed
  *          specular alpha is 1 (inferred: no draw reads it).
  *
- *          Not modelled, as no trace shows them: two-sided lighting,
- *          LIGHT_ALPHA, the DUAL_CONE ATI's driver sets on its
+ *          A back face is lit with the normal reversed, the same material
+ *          (GL 1.2.1 2.13.1 [3]; Mesa keeps the TCL for two-sided
+ *          lighting only while the front and back materials match [1]).
+ *
+ *          Not modelled, as no trace shows them: LIGHT_ALPHA, the DUAL_CONE ATI's driver sets on its
  *          directional lights, SPECULAR_THRESH and the range cutoff.
  *
  *          Relevant literature:
@@ -304,7 +307,7 @@ fog(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const float *pos)
 
 void
 radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const radeon_vertex_t *in, float w,
-                 radeon_vertex_t *out)
+                 float side, radeon_vertex_t *out)
 {
     const int lighting = (e->model & LM_LIGHTING) && (c->select & (SEL_DIFFUSE | SEL_SPECULAR));
     float     eye[4], diffuse[4], specular[3] = { 0 };
@@ -318,6 +321,8 @@ radeon_tcl_color(const radeon_tcl_color_t *c, const radeon_tcl_eye_t *e, const r
         float       n[3];
 
         radeon_tcl_eye_normal(e, in, model_space, n);
+        for (unsigned k = 0; k < 3; k++)
+            n[k] *= side;
         light(c, e, in, model_space ? p : eye, n, diffuse, specular);
         if (c->select & SEL_DIFFUSE)
             for (unsigned k = 0; k < 4; k++)
