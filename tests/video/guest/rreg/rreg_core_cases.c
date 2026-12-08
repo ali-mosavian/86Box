@@ -63,11 +63,29 @@ indirect(rr *r)
     rr_check(r, "SCRATCH_REG1 written by the IB", 0x52524931u, rd(r, SCRATCH_REG0 + 4));
 }
 
+static void
+sysmem(rr *r)
+{
+    if (!rr_case(r, "rreg-core-sysmem", "Linux pagemap: every locked page of the pool has a bus address"))
+        return;
+    volatile u8 *p = rr_sys_alloc(r, 4096);
+    if (!p) {
+        rr_skip(r, "no locked system memory");
+        return;
+    }
+    u32 missing = 0;
+    for (u32 i = 0; i < 1024; i++)
+        missing += !r->sys_bus[i];
+    rr_check(r, "pages without a bus address", 0, missing);
+    rr_info(r, "bus address of the first page", rr_sys_bus(r, p));
+}
+
 void
 rr_cases_core(rr *r)
 {
     board(r);
     vram(r);
+    sysmem(r);
     ring(r);
     indirect(r);
 }

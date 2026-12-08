@@ -19,8 +19,8 @@ against CPU references. Build with `sh build.sh OUTDIR`, which needs `gcc -m32`.
 | --- | --- |
 | `rreg.h`, `rreg_regs.h` | The API the cases use; the register names more than one block uses |
 | `rreg_linux.c` | System calls, mapping, the log (file, stdout, port E9h), `SHOT` requests, the entry point |
-| `rreg_core.c` | Formatting, cases and results, video memory, idle and reset, the CP ring and IBs, image checks |
-| `rreg_core_cases.c` | `rreg-core-*`: the board as POST left it, BAR0, the ring and an IB |
+| `rreg_core.c` | Formatting, cases and results, video memory, locked system memory and its bus addresses, idle and reset, the CP ring and IBs, image checks |
+| `rreg_core_cases.c` | `rreg-core-*`: the board as POST left it, BAR0, system memory, the ring and an IB |
 | `rreg_blocks.c` | The blocks in the order they run |
 | `rreg_<block>.c` | One block's cases (`rr_cases_<block>`) |
 | `job.sh` | The body of a job CD for the ATI Linux images |
@@ -30,8 +30,9 @@ against CPU references. Build with `sh build.sh OUTDIR`, which needs `gcc -m32`.
 Make the job CD with the ATI Linux tooling's `mkjob.sh NAME job.sh OUTDIR/rreg`. Then run it on a copy of the
 Debian squeeze base with a results disk (`vmrun.py --results-mb 32`).
 
-- The first boot blacklists radeon and radeonfb, then reboots.
-- The second boot runs `rreg` on the board as its video BIOS POSTed it.
+- On a base where radeon still binds the board, the first boot blacklists radeon and radeonfb, then reboots.
+- Then `rreg` runs on the board as its video BIOS POSTed it. A base made with radeon already blacklisted skips the
+  first boot.
 - Put `RREG_ONLY=prefix` in the job body to run some of the cases.
 
 Run the emulator with `BOX_VIDEO_TRACE=1` for trace proof. Each case opens with a write of `5252nnnnh` to

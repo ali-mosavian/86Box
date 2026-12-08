@@ -53,6 +53,7 @@ enum { SYS_EXIT         = 1,
        SYS_CLOSE        = 6,
        SYS_GETTIMEOFDAY = 78,
        SYS_IOPL         = 110,
+       SYS_LLSEEK       = 140,
        SYS_FSYNC        = 118,
        SYS_NANOSLEEP    = 162,
        SYS_MMAP2        = 192 };
@@ -65,6 +66,7 @@ enum { SYS_EXIT         = 1,
 #define O_SYNC     010000
 #define PROT_RW    3
 #define MAP_SHARED 1
+#define MAP_SYSMEM 0xa022 /* MAP_PRIVATE | MAP_ANONYMOUS | MAP_LOCKED | MAP_POPULATE */
 
 static volatile u8 *
 map(const char *path, u32 length)
@@ -296,6 +298,35 @@ run(int argc, char **argv)
     if (log_fd >= 0)
         sys3(SYS_FSYNC, log_fd, 0, 0);
     return 0;
+}
+
+/* Locked, populated pages for the chip to reach as a bus master, and each page's bus address from
+   /proc/self/pagemap (bits 54:0 the page frame, 63 present; Linux Documentation/vm/pagemap.txt). The 440BX has no
+   IOMMU, so the physical address is the bus address. */
+volatile u8 *
+plat_sysmem(u32 bytes, u32 *bus, u32 pages)
+{
+    long r = sys6(SYS_MMAP2, 0, (long) bytes, PROT_RW, MAP_SYSMEM, -1, 0);
+    if (r < 0 && r > -4096)
+        return 0;
+    volatile u8 *mem = (volatile u8 *) r;
+    for (u32 i = 0; i < pages; i++)
+        mem[i << 12] = 0;
+    long fd = sys3(SYS_OPEN, (long) "/proc/self/pagemap", O_RDONLY, 0);
+    if (fd < 0)
+        return 0;
+    u32       first = (u32) r >> 12;
+    long long at    = (long long) first * 8;
+    long long result;
+    sys6(SYS_LLSEEK, fd, (long) (at >> 32), (long) (u32) at, (long) &result, 0, 0);
+    static u32 entry[2 * 1024];
+    long       got = sys3(SYS_READ, fd, (long) entry, (long) (pages * 8));
+    sys3(SYS_CLOSE, fd, 0, 0);
+    if (got != (long) (pages * 8))
+        return 0;
+    for (u32 i = 0; i < pages; i++)
+        bus[i] = (entry[2 * i + 1] & 0x80000000u) ? entry[2 * i] << 12 : 0;
+    return mem;
 }
 
 /* The microcode file for rr_cp_start: 2048 bytes, 256 big-endian (DATAH, DATAL) pairs. */

@@ -140,6 +140,36 @@ rr_alloc(rr *r, u32 bytes, u32 align)
     return off;
 }
 
+#define SYS_POOL (4u << 20)
+
+volatile u8 *
+rr_sys_alloc(rr *r, u32 bytes)
+{
+    if (!r->sys) {
+        r->sys = plat_sysmem(SYS_POOL, r->sys_bus, SYS_POOL >> 12);
+        if (!r->sys) {
+            rr_logf("FATAL no locked system memory");
+            return 0;
+        }
+    }
+    u32 off = (r->sys_used + 4095) & ~4095u;
+    if (off + bytes > SYS_POOL) {
+        rr_logf("FATAL system memory pool exhausted in %s", r->case_id ? r->case_id : "-");
+        return 0;
+    }
+    r->sys_used = off + bytes;
+    for (u32 i = 0; i < bytes; i++)
+        r->sys[off + i] = 0;
+    return r->sys + off;
+}
+
+u32
+rr_sys_bus(rr *r, const volatile void *p)
+{
+    u32 off = (u32) ((const volatile u8 *) p - r->sys);
+    return r->sys_bus[off >> 12] + (off & 4095);
+}
+
 /* ---- cases and results ---- */
 
 static int
@@ -157,8 +187,9 @@ rr_case(rr *r, const char *id, const char *source)
         return 0;
     if (r->cp_on)
         rr_cp_wait(r, 2000); /* the last case's packets read before its memory goes back */
-    r->heap    = r->heap_base;
-    r->case_id = id;
+    r->heap     = r->heap_base;
+    r->sys_used = 0;
+    r->case_id  = id;
     r->case_no++;
     r->case_failed = 0;
     wr(r, BIOS_7_SCRATCH, 0x52520000u | (r->case_no & 0xffff));

@@ -35,6 +35,11 @@ typedef struct rr {
     /* video memory above what the cases keep, handed out by rr_alloc and reset at each case */
     u32 heap_base, heap;
 
+    /* system memory for bus mastering (rr_sys_alloc) */
+    volatile u8 *sys;
+    u32          sys_bus[1024];
+    u32          sys_used;
+
     /* the CP's ring in video memory (rr_cp_start) */
     u32 ring_off; /* offset of the ring in video memory */
     u32 ring_dw;  /* its size in dwords */
@@ -59,6 +64,9 @@ void plat_outb(u16 port, u8 value);
 int plat_write_file(const char *path, const void *data, u32 len);
 /* Reads up to size bytes of path into buf; the count, or -1. */
 long plat_read_fw(const char *path, u8 *buf, u32 size);
+/* bytes of locked system memory (pages = bytes / 4096, at most 1024); bus[i] gets page i's bus address (0 if the
+   kernel would not say). */
+volatile u8 *plat_sysmem(u32 bytes, u32 *bus, u32 pages);
 
 /* ---- formatting ---- */
 
@@ -132,6 +140,12 @@ rr_mc(rr *r, u32 off)
 {
     return r->fb_mc + off;
 }
+
+/* System memory the chip reaches as a bus master: a 4 MB pool of locked pages, handed out by rr_sys_alloc (page
+   aligned, zeroed) and reset at each rr_case like the heap. Pages are not contiguous on the bus: rr_sys_bus gives
+   the bus address of a byte, for the PCI GART's page table or a DMA descriptor per page. */
+volatile u8 *rr_sys_alloc(rr *r, u32 bytes);
+u32          rr_sys_bus(rr *r, const volatile void *p);
 
 /* ---- cases and results ---- */
 
