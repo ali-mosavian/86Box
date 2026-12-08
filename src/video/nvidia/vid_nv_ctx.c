@@ -183,6 +183,15 @@ nv4_graph_color_key_565(const nv_ctx_state_t *ctx, uint16_t *key)
     }
 }
 
+/* Whether a key off a 16-bit RGB surface has an alpha: on a surface of one byte a pixel in bits 15:8, where a
+   one-byte colour (X16A8Y8) holds it, else in bits 31:24. NVIDIA's DirectDraw sends the key ORed with FF00h at one
+   byte a pixel, FF000000h at four, and 0 for none (XP 29.57's bltSetSurfaces2D and bltSetBltState). */
+static int
+nv_ctx_key_alpha(uint32_t chroma, unsigned bytes)
+{
+    return bytes == 1 ? !!(chroma & 0xff00) : !!(chroma >> 24);
+}
+
 /* The chroma key of an object whose first context word is `context_a`, compared with the colors of `surface`: on a
    16-bit RGB surface in its format, on another its low 8, 16 or 24 bits. */
 void
@@ -192,7 +201,8 @@ nv_ctx_color_key(const nv_t *d, uint32_t context_a, const nv_2d_surface_t *surfa
     const unsigned        bytes = surface->bytes;
     const int             rgb16 = bytes == 2 && !surface->luma;
     uint16_t              key565 = 0;
-    key->enabled = (context_a & 0x1000) && (rgb16 ? nv4_graph_color_key_565(ctx, &key565) : !!(ctx->chroma >> 24));
+    key->enabled = (context_a & 0x1000) &&
+                   (rgb16 ? nv4_graph_color_key_565(ctx, &key565) : nv_ctx_key_alpha(ctx->chroma, bytes));
     key->color = !rgb16 ? ctx->chroma :
                  surface->rgb555 ? gfx3d_pack_color(GFX3D_FMT_XRGB1555, gfx3d_unpack_color(GFX3D_FMT_RGB565, key565, NULL)) :
                  key565;

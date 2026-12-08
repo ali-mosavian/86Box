@@ -1560,8 +1560,12 @@ where no NV15 measurement exists.
   ROP. On 16-bit surfaces a `57h` A16R5G6B5 key uses its low 16 bits, an
   X16A1R5G5B5 key is widened to R5G6B5 and an A8R8G8B8 key is narrowed; the
   key is active when its alpha (bit 15 for X16A1R5G5B5, bits 31:24 otherwise)
-  is nonzero. On 32-bit surfaces the low 24 bits are compared, on Y8 the low
-  8 bits.
+  is nonzero. On 32-bit surfaces the low 24 bits are compared and the alpha is
+  bits 31:24. On Y8 the low 8 bits are compared and the alpha is bits 15:8,
+  where a one-byte colour (X16A8Y8) holds it, whatever the FORMAT: XP
+  29.57's `bltSetSurfaces2D` sets `57h` FORMAT 3 at one and four bytes a
+  pixel and 1 at two, and `bltSetBltState` sends COLOR = the key ORed with
+  `FF00h`, `FFFF0000h` or `FF000000h` by bytes a pixel, 0 for no key.
 - Canvas: drawing is limited to `0 <= x < pitch/bytes_per_pixel` and
   `y >= 0` (raw Y32 rectangles excepted) and to the surface limit. A shape
   that would exceed the limit is refused and stays queued.

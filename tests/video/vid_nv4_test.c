@@ -860,6 +860,48 @@ test_2d_ifc_y8(void)
     nv3_rig_destroy(r);
 }
 
+#define H_CHROMA 0x1013u
+
+/* NVIDIA's DirectDraw keys blits with 57h's COLOR the key ORed with an alpha where the destination's pixels hold one,
+   and 0 for no key (XP 29.57's bltSetSurfaces2D and bltSetBltState: FORMAT 3 and FF00h at one byte a pixel, FORMAT 1
+   and FFFF0000h at two, FORMAT 3 and FF000000h at four). So on a Y8 surface the key is a one-byte colour, X16A8Y8:
+   its Y in bits 7:0 and its alpha in 15:8. An image's pixels equal to the key leave the destination alone. Before, a
+   Y8 key took its alpha from bits 31:24 and the 8-bit desktop's keyed blits copied the key colour. */
+static void
+test_2d_y8_color_key(void)
+{
+    static const struct {
+        uint32_t color;
+        uint8_t  stored[4];
+    } cases[] = {
+        { 0x0000ff02, { 0, 1, 0xee, 3 } }, /* key 2 */
+        { 0x00000000, { 0, 1, 2, 3 } },    /* no key */
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(1, 0x01019061, 0x0e00);
+        uint8_t   *vram;
+
+        nv4_ramht(r, H_CHROMA, 0x14800);
+        wr(r, NV4_PRAMIN + 0x14800, 0x57);
+        nv4_method(r, 2, 0, H_CHROMA);
+        nv4_method(r, 2, 0x300, 3);
+        nv4_method(r, 2, 0x304, cases[c].color);
+        memset(nv3_rig_vram(r) + SURFACE_PITCH, 0xee, 16);
+        nv4_method(r, 1, 0x304, 0x00010004);
+        nv4_method(r, 1, 0x308, 0x00010004);
+        nv4_method(r, 1, 0x30c, 0x00010004);
+        nv4_method(r, 1, 0x400, 0x03020100);
+        vram = nv3_rig_vram(r);
+        CHECK(!memcmp(vram + SURFACE_PITCH + 4, cases[c].stored, 4), "COLOR %08x: pixels %02x %02x %02x %02x",
+              cases[c].color, vram[SURFACE_PITCH + 4], vram[SURFACE_PITCH + 5], vram[SURFACE_PITCH + 6],
+              vram[SURFACE_PITCH + 7]);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "COLOR %08x: CACHE1 PUT %03x GET %03x", cases[c].color, rd(r, 0x3210),
+              rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The blit (class 5F) moves 32-bit pixels in an X8R8G8B8 surface pair. */
 static void
 test_2d_blit_32_bit(void)
@@ -6135,6 +6177,7 @@ static const test_t pfifo_tests[] = {
 static const test_t twod_tests[] = {
     { "IFC X8R8G8B8 into 32 bits", test_2d_ifc_xrgb_into_32_bit },
     { "IFC into Y8",               test_2d_ifc_y8               },
+    { "Y8 colour key",             test_2d_y8_color_key         },
     { "blit 32 bits",              test_2d_blit_32_bit          },
     { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
     { "line",                      test_2d_line                 },
