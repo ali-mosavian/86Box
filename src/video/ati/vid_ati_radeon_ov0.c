@@ -155,10 +155,15 @@ static const ati_ov0_field_t radeon_ov0_resets[] = {
 
 /* The registers that keep only their fields [1]; the other bits read 0. */
 static const ati_ov0_field_t radeon_ov0_fields[] = {
-    { ATI_OV0_Y_X_START, 0x1fff1fff      },
-    { ATI_OV0_Y_X_END,   0x1fff1fff      },
-    { OV0_PIPELINE_CNTL, DISP_PIPE_DELAY },
-    { OV0_BASE_ADDR,     0xffc00000      }, /* 4 MB aligned */
+    { ATI_OV0_Y_X_START,            0x1fff1fff      },
+    { ATI_OV0_Y_X_END,              0x1fff1fff      },
+    { OV0_PIPELINE_CNTL,            DISP_PIPE_DELAY },
+    { OV0_BASE_ADDR,                0xffc00000      }, /* 4 MB aligned */
+    { ATI_OV0_FOUR_TAP_COEF_0,      0x0f7f7f0f      }, /* the four taps */
+    { ATI_OV0_FOUR_TAP_COEF_0 + 4,  0x0f7f7f0f      },
+    { ATI_OV0_FOUR_TAP_COEF_0 + 8,  0x0f7f7f0f      },
+    { ATI_OV0_FOUR_TAP_COEF_0 + 12, 0x0f7f7f0f      },
+    { ATI_OV0_FOUR_TAP_COEF_0 + 16, 0x0f7f7f0f      },
 };
 
 static void radeon_ov0_update(void *priv);

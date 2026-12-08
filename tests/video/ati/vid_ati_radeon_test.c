@@ -2382,6 +2382,19 @@ overlay_base_addr_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_FOUR_TAP_COEF_0 to _4 keep their taps: [3:0], [14:8], [22:16] and
+   [27:24] (M6 RRG pp. 2-244, 2-245). */
+static void
+overlay_coef_fields_tests(void)
+{
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    for (uint32_t off = 0x04b0; off <= 0x04c0; off += 4) {
+        wr(off, 0xffffffff);
+        CHECK(rd(off) == 0x0f7f7f0f);
+    }
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -7511,6 +7524,7 @@ main(void)
     overlay_window_fields_tests();
     ov1_tests();
     overlay_base_addr_tests();
+    overlay_coef_fields_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();
