@@ -280,7 +280,11 @@ class's method table in the [2D chapter](nvidia-nv15-2d.md) or the
 | Celsius `56h`, `96h` | NOTIFY, WFI, WARNING, DMA_NOTIFY, DMA_TEX_A, DMA_TEX_B, DMA_VTX, DMA_STATE, DMA_SURF_COLOR, DMA_SURF_ZETA, CLIP_HV, SURF_3D_FORMAT, SURF_PITCH_2, SURF_OFFSET_COLOR, SURF_OFFSET_ZETA, TEX_OFFSET, TEX_FORMAT, TEX_CONTROL, TEX_PITCH, TEX_UNK238, TEX_RECT, TEX_FILTER, TEX_PALETTE, RC_IN_ALPHA, RC_IN_COLOR, RC_FACTOR, RC_OUT_ALPHA, RC_OUT_COLOR, RC_FINAL_0, RC_FINAL_1, CONFIG, LIGHT_MODEL |
 
 nouveau writes zero to `+0Ch`, so no method traps through this mechanism under
-nouveau.
+nouveau. Neither do NVIDIA's drivers: traced, 3.68, 5.32, 6.50, 71.84, 71.86 and
+71.89 write 0 to word T of every graphics object they create. The trap applies
+to methods the class takes; an invalid method raises ILLEGAL_MTHD whatever its
+bit. Which method has which bit, per class and chip, comes from envytools'
+hwtest method tests (their `trapbit`), generated into `vid_nv_methods.c`.
 
 ### Subchannels, the active context and the cache
 
@@ -1441,8 +1445,10 @@ where no NV15 measurement exists:
   MISSING_HW (`INTR` bit 4) and clear FIFO access. The context-object binds
   need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15.
   Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and `NSTATUS`.
-- The trap word T is loaded and saved only: its bits raise no MISSING_HW.
-  `PATCH_VALID` is not checked.
+- A method whose [trap bit](#trap-bits) is set in the object's word T raises
+  MISSING_HW and does not run (envytools' hwtest). It fails no data check, and
+  a trapped bind at `0180h`–`01FFh` gets no `STATE3D` exemption. Before, the
+  word was loaded and saved only. `PATCH_VALID` is not checked.
 - With `DEBUG_3` bit 27 set, a 3D class's method outside `0180h`–`01FFh` from
   an object that does not own `STATE3D` (see `STATE3D` above) waits in the
   queue and raises `INTR` bit 13 with FIFO access off (envytools'

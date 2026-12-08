@@ -230,11 +230,26 @@ typedef struct nv_method_list_t {
     uint8_t                  count;
 } nv_method_list_t;
 
+/* Methods `first` to `last`, `stride` bytes apart, that an NV10-family object traps: with bit `bit` of its word 3
+   (TRAPS) set they raise MISSING_HW and do not run (envytools' hwtest, each method test's trapbit). */
+typedef struct nv_method_trap_t {
+    uint16_t first, last;
+    uint8_t  stride, bit;
+} nv_method_trap_t;
+
+/* The trapped methods of a class on a chip, by first method. */
+typedef struct nv_trap_list_t {
+    const nv_method_trap_t *traps;
+    uint8_t                 count;
+} nv_trap_list_t;
+
 /* vid_nv_methods.c: each chip's lists, by class ID. */
 extern const nv_method_list_t nv4_methods[256];
 extern const nv_method_list_t nv5_methods[256];
 extern const nv_method_list_t nv10_methods[256];
 extern const nv_method_list_t nv15_methods[256];
+extern const nv_trap_list_t   nv10_traps[256];
+extern const nv_trap_list_t   nv15_traps[256];
 
 /* How PGRAPH takes one class on one chip. Each chip lists the classes it
    accepts; any other class only takes NOP, NOTIFY and method 0. */
@@ -475,6 +490,7 @@ typedef struct nv_chip_t {
     uint32_t graph_surface2d_bound;       /* object context bits, any of them: a 2D surface is bound (NV10+ draws) */
     uint8_t  graph_patch_check;           /* a 2D draw without PATCH_VALID raises PATCH_EXCEPTION (TNT family) */
     const nv_method_list_t *graph_methods; /* each class's methods by class ID (vid_nv_methods.c) */
+    const nv_trap_list_t   *graph_traps;   /* each class's trapped methods by class ID (NV10 family) */
     uint32_t graph_debug_mask[5];         /* writable DEBUG_0-DEBUG_4 bits (envytools' DEBUG_A-DEBUG_E) */
     uint8_t  graph_debug_0_resets;        /* DEBUG_0 bits 0 and 1 reset the vertex state, 0 and 4 the surfaces (NV4,
                                              NV5) */

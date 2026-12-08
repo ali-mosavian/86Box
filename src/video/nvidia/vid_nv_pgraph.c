@@ -105,6 +105,23 @@ nv_pgraph_method_kind(const nv_t *d, unsigned id, const nv_class_t *cls, unsigne
     return NV_METHOD_ILLEGAL;
 }
 
+/* Whether the bound object traps `method`: on the NV10 family, its word 3 (TRAPS) has the method's trap bit set
+   (envytools' hwtest MthdTest::mutate). */
+static int
+nv_pgraph_trapped(nv_t *d, unsigned id, unsigned subchannel, unsigned method)
+{
+    const uint32_t traps = d->chip->graph_traps ? nv_pgraph_object(d, subchannel)[4] : 0;
+    if (!traps)
+        return 0;
+    const nv_trap_list_t *list = &d->chip->graph_traps[nv_pgraph_class_id(d, id)];
+    for (unsigned i = 0; i < list->count; i++) {
+        const nv_method_trap_t *trap = &list->traps[i];
+        if (method >= trap->first && method <= trap->last && !((method - trap->first) % trap->stride))
+            return (traps >> trap->bit) & 1;
+    }
+    return 0;
+}
+
 static int
 nv4_graph_trap_address(const nv_t *d, unsigned channel, uint32_t entry)
 {
@@ -300,9 +317,11 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv_gfx3d_release(d);
     }
     const int kind = method ? nv_pgraph_method_kind(d, class_id, cls, method) : NV_METHOD_HARDWARE;
+    // A method the object traps is missing hardware like the ones envytools models as missing (MthdTest::mutate).
+    const int missing = kind == NV_METHOD_MISSING || (method && nv_pgraph_trapped(d, class_id, subchannel, method));
     // A 3D method of an object not owning STATE3D waits, but for the binds at 180h-1FFh; the driver hands STATE3D over
     // and turns FIFO access back on (envytools' MthdTest::mutate). The object's own bind is not checked.
-    if (method && ((method & 0x1f80) != 0x180 || kind == NV_METHOD_ILLEGAL || kind == NV_METHOD_MISSING) &&
+    if (method && ((method & 0x1f80) != 0x180 || kind == NV_METHOD_ILLEGAL || missing) &&
         !nv10_state3d_owned(d, channel, subchannel, class_id, cls)) {
         graph->intr |= NV10_PGRAPH_STATE3D_INTR;
         graph->access = 0;
@@ -311,7 +330,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     // DATA_CHECK_FORCE_FAIL fails the data check of every method but the bind, a DATA_ERROR under DATA_CHECK; the
     // method still runs, and one that checks its value stores nothing (envytools' hwtest MthdTest::mutate).
     const uint32_t force_fail = NV4_PGRAPH_DEBUG_3_DATA_CHECK | NV4_PGRAPH_DEBUG_3_FORCE_FAIL;
-    if (method && kind != NV_METHOD_MISSING && (graph->debug[3] & force_fail) == force_fail)
+    if (method && !missing && (graph->debug[3] & force_fail) == force_fail)
         nv_pgraph_error(d, NV4_PGRAPH_DATA_ERROR);
     if (method == 0) {
         nv_bind_load(d, subchannel, data);
@@ -320,8 +339,9 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         if (d->trace_errors)
             pclog("NV4 PGRAPH ILLEGAL class=%02x channel=%u subchannel=%u method=%04x data=%08x\n", class_id,
                   channel, subchannel, method, data);
-    } else if (kind == NV_METHOD_MISSING) {
-        // envytools' MthdMissing: PGRAPH_INTR bit 4, FIFO access off; the method is taken.
+    } else if (missing) {
+        // envytools' MthdMissing, or a method the object traps: PGRAPH_INTR bit 4, FIFO access off; the method is
+        // taken without running.
         graph->intr |= NV4_PGRAPH_MISSING_HW;
         graph->access = 0;
     } else if (kind == NV_METHOD_PERFMON) {

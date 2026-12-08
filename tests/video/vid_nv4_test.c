@@ -3436,6 +3436,14 @@ test_3d_state3d_check(void)
     nv3_rig_run_to(r, nv3_rig_now(r) + 100000);
     CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h CONTROL with D5: CACHE1 PUT %03x GET %03x, "
           "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+    /* A bind the object traps (184h, trap bit 2) is checked like any other method. */
+    wr(r, 0x40077c, 0);
+    wr(r, NV4_PRAMIN + 0x147ec, 1u << 2);
+    nv4_method(r, 1, 0, H_DRAW);
+    nv4_method(r, 1, 0x184, H_VRAM);
+    CHECK(rd(r, 0x3210) != rd(r, 0x3270) && rd(r, 0x400100) == 0x2000 && !rd(r, 0x400720),
+          "54h trapped 184h, not the owner: CACHE1 PUT %03x GET %03x, INTR %08x, access %u", rd(r, 0x3210),
+          rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400720));
     nv3_rig_destroy(r);
 }
 
@@ -4824,6 +4832,53 @@ test_2d_draws_without_state(void)
               vram16_at(r, 0), vram16_at(r, SURFACE_PITCH + 2));
         nv3_rig_destroy(r);
     }
+}
+
+/* An NV10-family object's word 3 (TRAPS, CTX_SWITCH_T at 40015Ch) holds a trap bit for each method of its class that
+   has one (envytools' hwtest: each method test's trapbit, checked in MthdTest::mutate): a method whose bit is set raises
+   MISSING_HW (PGRAPH_INTR bit 4) with FIFO access off and does not run, NSOURCE clear. On 5Ch, COLOR (304h) has bit
+   10, the line's first vertex (400h, 8 apart) bit 11 and its second (404h) bit 12; NOP has none. The TNT's objects
+   have no word 3. Before, the word was loaded and saved but never checked. */
+static void
+test_2d_trapped_method(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x5c, 0);
+
+    wr(r, NV4_PRAMIN + 0x147ec, 1u << 10 | 1u << 12);
+    nv4_method(r, 1, 0, H_DRAW);
+    const uint32_t color = rd(r, 0x40050c);
+    nv4_method(r, 1, 0x304, color ^ 0x123456);
+    if (tnt->board < NV3_RIG_GEFORCE256) {
+        CHECK(!rd(r, 0x400100) && rd(r, 0x40050c) == (color ^ 0x123456), "TNT COLOR: INTR %08x, colour %08x",
+              rd(r, 0x400100), rd(r, 0x40050c));
+        nv3_rig_destroy(r);
+        return;
+    }
+    CHECK(rd(r, 0x400100) == 0x10 && !rd(r, 0x400108) && !rd(r, 0x400720) && rd(r, 0x3210) == rd(r, 0x3270),
+          "COLOR with its trap bit: INTR %08x NSOURCE %08x FIFO %08x", rd(r, 0x400100), rd(r, 0x400108),
+          rd(r, 0x400720));
+    CHECK(rd(r, 0x40050c) == color, "COLOR with its trap bit ran: colour %08x, was %08x", rd(r, 0x40050c), color);
+    CHECK((rd(r, 0x400704) & 0x1ffc) == 0x304 && rd(r, 0x400708) == (color ^ 0x123456),
+          "trapped address %08x, data %08x", rd(r, 0x400704), rd(r, 0x400708));
+    wr(r, 0x400100, 0x10);
+    wr(r, 0x400720, 1);
+    static const struct {
+        uint32_t method;
+        int      trapped;
+    } methods[] = { { 0x408, 0 }, { 0x40c, 1 }, { 0x47c, 1 }, { 0x478, 0 }, { 0x100, 0 }, { 0x300, 0 } };
+    for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
+        nv4_method(r, 1, methods[i].method, methods[i].method == 0x300 ? 3 : 0x00020002);
+        CHECK(rd(r, 0x400100) == (methods[i].trapped ? 0x10u : 0) && rd(r, 0x400720) == !methods[i].trapped,
+              "method %03x: INTR %08x FIFO %08x", methods[i].method, rd(r, 0x400100), rd(r, 0x400720));
+        wr(r, 0x400100, rd(r, 0x400100));
+        wr(r, 0x400720, 1);
+    }
+    /* A trapped method skips the data check: DATA_CHECK_FORCE_FAIL raises no DATA_ERROR for it. */
+    wr(r, 0x40008c, rd(r, 0x40008c) | 3u << 20);
+    nv4_method(r, 1, 0x304, color);
+    CHECK(rd(r, 0x400100) == 0x10 && !rd(r, 0x400108), "COLOR trapped under a forced failure: INTR %08x NSOURCE %08x",
+          rd(r, 0x400100), rd(r, 0x400108));
+    nv3_rig_destroy(r);
 }
 
 /* envytools rnndb nv4_pgraph.xml: on the TNT and TNT2, a 2D object that draws without PATCH_VALID (word A bit 24)
@@ -7976,6 +8031,7 @@ static const test_t twod_tests[] = {
     { "format methods",          test_2d_format_methods         },
     { "draws without state",     test_2d_draws_without_state    },
     { "patch exception",         test_2d_patch_exception        },
+    { "trapped method",          test_2d_trapped_method         },
     { "surface methods",         test_2d_surface_methods        },
     { "operation values",        test_2d_operation_values       },
     { "PATCH",                   test_2d_patch                  },

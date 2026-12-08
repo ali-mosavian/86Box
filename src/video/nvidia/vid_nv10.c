@@ -237,6 +237,7 @@ const nv_chip_t nv10_chip = {
     .graph_2d_rop3               = 1,
     .graph_hw_classes            = nv10_hw_classes,
     .graph_methods               = nv10_methods,
+    .graph_traps                 = nv10_traps,
     .graph_error_intr            = NV10_PGRAPH_ERROR,
     .graph_nstatus_shift         = 12,
     .graph_nv1_chroma            = 0x17,
