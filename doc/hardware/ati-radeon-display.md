@@ -422,7 +422,8 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 | [31:24] | DAC_MASK | FFh | VGA pel mask mirror; no effect in extended mode |
 
 The Linux and DDX mode sets write DAC_CNTL with DAC_MASK FFh, DAC_VGA_ADR_EN and DAC_8BIT_EN, keeping RANGE and
-BLANKING (Linux radeon_legacy_encoders.c, DDX legacy_output.c). The model blanks the display while DAC_PDWN is set.
+BLANKING (Linux radeon_legacy_encoders.c, DDX legacy_output.c). The model blanks the display, border included, while
+DAC_PDWN is set, in VGA and extended modes alike.
 
 ### DAC_EXT_CNTL (MMIO 280h)
 
@@ -1283,6 +1284,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
+| `dac_pdwn_vga_tests` | DAC_PDWN blanking a VGA mode and its border; AR11's border back after it |
 | `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `vga_dac_gate_tests` | 3C7h to 3C9h closed in an extended mode without DAC_VGA_ADR_EN, open with it and in VGA modes; 3C6h open |
 | `palette_index_tests` | PALETTE_INDEX's one index: byte writes of either field, a write of both, data accesses moving it |

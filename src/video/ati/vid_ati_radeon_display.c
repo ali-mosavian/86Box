@@ -459,6 +459,11 @@ radeon_recalctimings(svga_t *svga)
         if (radeon_pixel_clock_ppll(dev) && ((hz = radeon_pixel_clock_hz(dev)) >= 1000000.0))
             svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
         htotal_slip(dev, svga);
+        /* DAC_PDWN powers the DAC down whatever drives it [1]: the core's
+           VGA renderer and AR11's border go black. */
+        svga->overscan_color = (dac & DAC_PDWN) ? 0 : svga->pallook[svga->attrregs[0x11]];
+        if (dac & DAC_PDWN)
+            svga->render = svga_render_blank;
         return;
     }
 

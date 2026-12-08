@@ -1453,6 +1453,24 @@ vga_start_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DAC_PDWN powers the DAC down in a VGA mode too: black, the border
+   with it [M6 RRG p. 2-151]. Powered up again, the border is AR11's
+   colour and the core's VGA renderer stays. */
+static void
+dac_pdwn_vga_tests(void)
+{
+    open_decoded(NULL);
+    dev->svga.attrregs[0x11] = 5;
+    dev->svga.pallook[5]     = 0x00123456;
+    dev->svga.render         = NULL;
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x8000);
+    CHECK(dev->svga.render == svga_render_blank && dev->svga.overscan_color == 0);
+    dev->svga.render = NULL;
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~0x8000);
+    CHECK(dev->svga.render == NULL && dev->svga.overscan_color == 0x00123456);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The VGA DAC ports and PALETTE_DATA reach one palette RAM of 8 bits a
    channel; with DAC_8BIT_EN clear a 6-bit write at 3C9h shifts left by
    2 and a read right by 2 [M6 RRG p. 2-152]. The harness stubs the
@@ -6544,6 +6562,7 @@ main(void)
     load_detect_tests();
     vga_port_tests();
     vga_start_tests();
+    dac_pdwn_vga_tests();
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
