@@ -192,7 +192,7 @@ BYTE_PIX_ORDER is set; a 32-pixel row is four such bytes in address order.
 | 10 | 8x8 colour, destination format | BRUSH_DATA0 on, 64 pixels packed; at 24 bpp one pixel in the low 3 bytes of each of 64 dwords | 16 × bytes-a-pixel dwords (64 at 24 bpp) | M6 RRG; model |
 | 11, 12 | 8x1 and 1x8 colour | 8 pixels packed | 2 × bytes-a-pixel dwords | DDX; R128 SDK |
 | 13 | Solid DP_BRUSH_FRGD_CLR | — | FRGD | M6 RRG |
-| 14 | Solid DP_BRUSH_FRGD_CLR, for lines | — | none; the model rejects the packet | M6 RRG |
+| 14 | Solid DP_BRUSH_FRGD_CLR, for lines | — | FRGD, as 13 | M6 RRG; R5xx Acceleration 6.2.2 |
 | 15 | None (DDX BRUSH_NONE); the M6 RRG says solid foreground | — | none | M6 RRG; DDX |
 
 "[BKGD]" is present for the even (background) types only. BRUSH_Y_X sets the pattern origin, added to the screen
@@ -915,6 +915,7 @@ running ctest):
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
 | `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
+| `brush_14_tests` | A PAINT_MULTI with brush 14 and one foreground dword fills |
 | `dp_cntl_tile_tests` | DP_CNTL [4:3] and DST_TILE set each other; a fill after DP_CNTL 0Bh is macro tiled and leaves DST_X |
 | `dst_line_tests` | DST_LINE_START clears the counter; DST_LINE_END draws without its end pixel and moves START; a dashed line from PATCOUNT 1 across two ENDs |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
@@ -946,7 +947,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3; tiled surfaces outside video memory. |
-| Brushes | Reserved types 2-5, 8, 9, 11 and 12 and type 14 on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
+| Brushes | Reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DP_SRC_ENDIAN and DP_DST_ENDIAN, DEFAULT2_*, BRUSH_SCALE, PD2_DATA. |
@@ -978,8 +979,9 @@ measurement exists:
 - Colour compare: on the R100 function 4 skips a pixel on equal and 5 on unequal, the reverse of the M6 RRG's text
   (Catalyst 6.11's keyed TRANS_BITBLT; `trans_blit_tests`). Function 7 stores the source XOR DP_SRC_FRGD_CLR cut
   to the pixel width; reserved functions and CLR_CMP_SRC 3 always draw.
-- Brush types 2-5, 8, 9, 11 and 12 follow the R128 SDK; type 14 is solid in registers and rejects a packet. The brush
-  origin is added to the screen coordinate. BRUSH_Y_X is read as x [4:0], y [12:8], line start [20:16].
+- Brush types 2-5, 8, 9, 11 and 12 follow the R128 SDK; type 14 is solid, its packet data one foreground dword as the
+  R5xx document gives it (a later generation). The brush origin is added to the screen coordinate. BRUSH_Y_X is read
+  as x [4:0], y [12:8], line start [20:16].
 - Datatype 5 draws 3-byte pixels; 7, 8, 11, 12, 14 and 15 take the DDX's formats; 0, 1, 2, 9, 10 and 13 draw as CI8.
 - Tiling 3 is drawn as macro tiled. A tiled surface outside video memory is not drawn; a linear one is copied in through
   the MC and written back.
@@ -1000,7 +1002,8 @@ measurement exists:
   DP_CNTL, GMC actions, AUX scissors and Bresenham registers.
 - ATI Technologies, "RAGE 128 Software Development Guide", SDK-G04000 Rev 0.01, August 1999: CCE packet layouts and
   brush data.
-- AMD, "Radeon R5xx Acceleration", Revision 1.5, 2010, LOAD_PALETTE (6.2.2.12), a later generation:
+- AMD, "Radeon R5xx Acceleration", Revision 1.5, 2010, BRUSH_TYPE (6.2.2) and LOAD_PALETTE (6.2.2.12), a later
+  generation:
   https://www.x.org/docs/AMD/old/R5xx_Acceleration_v1.5.pdf
 - xf86-video-ati 6.13.1 (radeon_reg.h, radeon_accel.c, radeon_accelfuncs.c, radeon_exa_funcs.c) and 6.9.0
   (radeon_reg.h AUX_SC_CNTL, radeon_commonfuncs.c): https://xorg.freedesktop.org/releases/individual/driver/ and

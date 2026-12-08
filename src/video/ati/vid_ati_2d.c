@@ -1271,8 +1271,9 @@ ati_2d_brush_latched(ati_2d_t *e, const uint8_t **mono, const uint8_t **col,
    DP_BRUSH_FRGD_CLR and the pattern dwords to BRUSH_DATA0 on, where an
    op drawn later from the latched state finds them (packets 0x11 and
    0x1d, or a register trigger); the pattern is then read back from
-   there (ati_2d_brush_regs). Returns 0 when the packet is too short
-   and for the reserved type 14. */
+   there (ati_2d_brush_regs). Type 14 takes the foreground as 13 does on
+   a chip whose brush_14_solid is set. Returns 0 when the packet is too
+   short and for a reserved type 14. */
 static int
 ati_2d_brush_data(ati_2d_t *e, uint32_t g, const uint32_t *pl,
                   uint32_t count, uint32_t *pp,
@@ -1284,6 +1285,8 @@ ati_2d_brush_data(ati_2d_t *e, uint32_t g, const uint32_t *pl,
     uint32_t bpp = (uint32_t) ati_2d_bpp(ATI_2D_GMC_DST_DATATYPE(g));
     uint32_t npat;
 
+    if ((bt == 14) && e->chip->brush_14_solid)
+        bt = 13;
     switch (bt) {
         case 15:
         case 13:

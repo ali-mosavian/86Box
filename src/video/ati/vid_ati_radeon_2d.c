@@ -58,6 +58,8 @@
  *            elsewhere, the PCI GART's window or the bus, is copied in
  *            and written back. A tiled surface outside video memory is
  *            not drawn (not modeled).
+ *          - Brush type 14 is a solid foreground ([1], p. 2-94); a packet
+ *            sends it in one dword, as type 13 [3].
  *          - DP_CNTL [4:3] is DST_TILE, written and read through either
  *            register [1], [2], not the Rage 128's DST_X_TILE and
  *            DST_Y_TILE, which move the position after an operation.
@@ -100,8 +102,8 @@
  *              RADEONSetTransparency, RADEONSubsequentSolidTwoPointLine,
  *              RADEONSubsequentDashedTwoPointLine).
  *
- *          [3] AMD, "Radeon R5xx Acceleration", v1.5, LOAD_PALETTE
- *              (6.2.2.12).
+ *          [3] AMD, "Radeon R5xx Acceleration", v1.5, BRUSH_TYPE
+ *              (6.2.2) and LOAD_PALETTE (6.2.2.12).
  *
  *          [4] Linux, include/video/radeon.h (radeonfb), the CLR_CMP_CNTL
  *              constants.
@@ -345,6 +347,7 @@ static const ati_2d_chip_t radeon_2d_chip = {
     .scissor_exclusive = 1,
     .clr_cmp_4_unequal = 1,
     .hostdata_ring     = 1,
+    .brush_14_solid    = 1,
     .host_word         = radeon_2d_host_word,
     .pitch_offset      = radeon_2d_pitch_offset,
     .window            = radeon_2d_window,

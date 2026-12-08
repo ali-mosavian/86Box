@@ -210,6 +210,11 @@ typedef struct ati_2d_chip_t {
        ati-tests' host_data_256_bit_buffer fixture), rather than drawing
        what came (the Rage 128: not measured). */
     int hostdata_ring;
+    /* Brush type 14 is a solid foreground, in a packet one dword as 13
+       (the R100: M6 RRG p. 2-94, "solid color for lines (use frgd)";
+       AMD R5xx Acceleration 6.2.2, BRUSH_TYPE), rather than reserved, its
+       packet rejected (the Rage 128: SDK Table F-2). */
+    int brush_14_solid;
     /* A dword written to HOST_DATA0-7 or HOST_DATA_LAST as the chip's
        byte swap for a big-endian host leaves it; NULL: as written. */
     uint32_t (*host_word)(ati_2d_t *e, uint32_t val);

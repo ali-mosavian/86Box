@@ -2213,6 +2213,33 @@ dp_cntl_tile_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Brush type 14, "solid color for lines (use frgd)" (M6 RRG p. 2-94),
+   carries one foreground dword in a packet, as 13 does (AMD R5xx
+   Acceleration 6.2.2, BRUSH_TYPE): a PAINT_MULTI with it fills. 8 bpp,
+   linear, 1024 bytes a line. */
+static void
+brush_14_tests(void)
+{
+    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), LINEAR, 0x00000000 | (0x16e8 >> 2), 0x1fff1fff,
+                               0xc0039a00, (GMC_FILL & ~0xf0u) | 0xe0, 0x5a, (3u << 16) | 2, (5u << 16) | 4 };
+    int            ok      = 1;
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    ring_end = 0;
+    memset(dev->svga.vram, 0, 8 * 1024);
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 12; x++)
+            ok &= dev->svga.vram[y * 1024 + x] == ((x >= 3 && x < 8 && y >= 2 && y < 6) ? 0x5a : 0);
+    CHECK(ok && rd(0x147c) == 0x5a);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -5277,6 +5304,7 @@ main(void)
     height_width_8_tests();
     dst_line_tests();
     dp_cntl_tile_tests();
+    brush_14_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();

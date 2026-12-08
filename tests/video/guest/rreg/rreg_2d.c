@@ -2246,7 +2246,9 @@ brush_solid(rr *r)
 static void
 brush_14(rr *r)
 {
-    if (!begin(r, "rreg-2d-brush-14", "M6 RRG p. 2-94 brush 14: solid colour for lines (use frgd); no packet brush data"))
+    if (!begin(r, "rreg-2d-brush-14",
+               "M6 RRG p. 2-94 brush 14: solid colour for lines (use frgd); R5xx Acceleration 6.2.2: one FRGRD_COLOR "
+               "dword in a packet"))
         return;
     if (!ring(r))
         return;
@@ -2257,11 +2259,11 @@ brush_14(rr *r)
     mmio_fill(r, gmc, 0x00141414, 2, 1, 12, 4);
     rr_flush_idle(r);
     t0(r, DP_BRUSH_FRGD_CLR, 0x00151515);
-    u32 set[] = { po(r, &s, 0) };
-    paint(r, gmc, set, 1, 2, 8, 12, 4);
+    u32 set[] = { po(r, &s, 0), 0x00161616 };
+    paint(r, gmc, set, 2, 2, 8, 12, 4);
     settle(r);
     ref_rect(ref, &s, 2, 1, 12, 4, 0x00141414);
-    ref_rect(ref, &s, 2, 8, 12, 4, 0x00151515);
+    ref_rect(ref, &s, 2, 8, 12, 4, 0x00161616);
     u8 *mask = rr_mask_buffer(s.w * s.h);
     for (u32 i = 0; i < s.w * s.h; i++)
         mask[i] = i < 6 * s.w;
