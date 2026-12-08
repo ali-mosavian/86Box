@@ -10,5 +10,6 @@ const rr_block rr_blocks[] = {
     { "2dpkt",  rr_cases_2dpkt  },
     { "3dgeom", rr_cases_3dgeom },
     { "3dtex",  rr_cases_3dtex  },
+    { "disp",   rr_cases_disp   },
     { 0,        0               }
 };
