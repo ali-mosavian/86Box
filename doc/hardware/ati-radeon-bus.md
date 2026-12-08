@@ -274,17 +274,17 @@ AP_SIZE says.
 | 0034h | BUS_CNTL1 | RW | 000000F0h (RRG) | PMI_IO/MEM/BM/INT_DISABLE [3:0], BUS2_STALE_DATA_TIMER [7:4], BUS2 coherency disables [11:8] (VGA register, VGA memory, HDP register, GUI initiator), MOBILE_PLATFORM_SEL [27:26], SEND_SBA_LATENCY [30:28], AGPCLK_VALID [31] |
 | 004Ch | HI_STAT | RW | 0 (RRG) | HI_STAT [2:0]; AGP_BUSY [3] R |
 | 0160h | BM_STATUS | R | 0 (RRG) | bus-master status (no fields given) |
-| 0164h | PAD_AGPINPUT_DELAY | RW | ? | AGP input pad delays |
-| 0168h | PAD_CTLR_STRENGTH | RW | ? | pad drive strength; both BIOSes clear [16] and set 1200h |
-| 016Ch | PAD_CTLR_UPDATE | RW | ? | |
+| 0164h | PAD_AGPINPUT_DELAY | RW | 0 (RRG) | AGP input pad delays [31:0] |
+| 0168h | PAD_CTLR_STRENGTH | RW | 00010000h (RRG) | N/P_STRENGTH_READ_BACK [7:0] R, N/P_MANUAL_STRENGTH [15:8], PAD_MANUAL_OVERRIDE [16], TEST_OUT [17] R, DUMMY_OUT [18] R, HI_IO controls and overrides [28:19]; both BIOSes clear [16] and set 1200h |
+| 016Ch | PAD_CTLR_UPDATE | RW | 08180616h (RRG) | UPDATE_RATE [4:0], SAMPLE_DELAY [12:8], INC_THRESHOLD [20:16], DEC_THRESHOLD [28:24] |
 | 0174h | AGP_CNTL | RW | 0 (RRG) | MAX_IDLE_CLK [7:0], HOLD_RD_FIFO [8], HOLD_RQ_FIFO [9], EN_2X_STBB [10], FORCE_FULL_SBA [11], SBA_DIS [12], AGP_REV_ID [13], REG_CRIPPLE_AGP4X [14], REG_CRIPPLE_AGP2X4X [15], FORCE_INT_VREF [16], PENDING_SLOTS_VAL [18:17], PENDING_SLOTS_SEL [19], EN_EXTENDED_AD_STB_2X [20], DIS_QUEUED_GNT_FIX [21], EN_RDATA2X4X_MULTIRESET [22], EN_RBFCALM [23], FORCE_EXT_VREF [24], DIS_RBF [25], AGP_MISC [31:26] |
 | 01C0h | SEPROM_CNTL1 | RW | 04FF0000h (RRG) | command bits [5:0], READY_BUSY [7] R, SEPROM_BUSY [8] R, BCNT_OVER_WTE_EN [9], RB_MASKB [10], SOFT_RESET [11], STATE_IDLEb [12] R, BYTE_CNT [23:16], SCK_PRESCALE [31:24]: serial ROM clock period = (prescale + 1) × 2 system clocks |
 | 0038h, 003Ch | MEM_VGA_WP_SEL, MEM_VGA_RP_SEL | RW | ? | the VGA window's write and read pages: two 32 KB page numbers, [11:0] for A0000h and [27:16] for A8000h; 00010000h on a dump |
 
 Sources: M6 RRG pp. 2-10 to 2-16, 2-336, 2-394; dumps; ROM tables; model (`bus_cntl1_tests`, `bus_cntl_tests`,
-`bios_dis_rom_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM unmaps the ROM
-BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS and SEPROM_CNTL1; AGP_BUSY, BM_STATUS and the serial
-ROM's status bits read 0, the bus and ROM idle. The others keep what is written, and bus mastering ignores
+`bios_dis_rom_tests`, `pad_tests`). The model declares BUS_CNTL (MSTR_RESET and FLUSH_BUF read 0; BIOS_DIS_ROM
+unmaps the ROM BAR), BUS_CNTL1 (writable mask FC000FFFh), HI_STAT, BM_STATUS, SEPROM_CNTL1 and the pad registers;
+AGP_BUSY, BM_STATUS, the serial ROM's status bits and the pad readbacks read 0, the bus and ROM idle. The others keep what is written, and bus mastering ignores
 COMMAND [2] and BUS_MASTER_DIS.
 
 Notes:
@@ -932,6 +932,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_cntl1_tests` | BUS_CNTL1 reset, the 7000's ASIC_INIT_2 update, writable mask |
 | `bus_cntl_tests` | BUS_CNTL reset and write-only bits, HI_STAT and BM_STATUS read-only fields |
 | `bios_dis_rom_tests` | BIOS_DIS_ROM hiding the ROM BAR and showing it again; SEPROM_CNTL1 reset and mask |
+| `pad_tests` | PAD_CTLR_STRENGTH, PAD_CTLR_UPDATE, PAD_AGPINPUT_DELAY resets and masks; the BIOSes' strength update |
 | `clock_tests` | the test counter as the BIOS delay routine polls it |
 | `ppll_tests` | PPLL resets, Catalyst's atomic update, vsync-synchronous update, VGA set selection, post code 5 |
 | `clk_pwrmgt_tests` | MC_BUSY 0 and DLL_READY 1, read only |
@@ -982,6 +983,8 @@ the renderer backend and does not affect this block.
 - MC_STATUS always reads 7; CLK_PWRMGT_CNTL MC_BUSY 0 and DLL_READY 1: emulated memory has nothing in flight.
 - PLL_PWRMGT_CNTL's APM_PWRSTATE_RD and TCL_CLOCK_ACTIVE_RD read 0: the chip stays in D0, its TCL clock idle.
 - Memory wraps by the channels reached; MEM_ADDR_MAPPING, timing and pad registers are stored without effect.
+- The pad readbacks read 0 and the ROM's pad strengths (71h, 72h) load nowhere: the pinout ties them to
+  PAD_CTLR_STRENGTH's override but names no field.
 - The FB window is tested before the AGP window; the PCI board's AGP window reads 0 and drops writes; AGP_BASE keeps
   all 32 bits.
 - The GART page table is read on every page access, no TLB.

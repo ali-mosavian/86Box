@@ -97,6 +97,9 @@
 #define RADEON_MC_STATUS         0x0150
 #define RADEON_MEM_SDRAM_MODE_REG      0x0158
 #define RADEON_BM_STATUS               0x0160
+#define RADEON_PAD_AGPINPUT_DELAY      0x0164
+#define RADEON_PAD_CTLR_STRENGTH       0x0168
+#define RADEON_PAD_CTLR_UPDATE         0x016c
 #define RADEON_SEPROM_CNTL1            0x01c0
 #define RADEON_AIC_CNTL                0x01d0 /* the PCI GART, to AIC_TLB_DATA */
 #define RADEON_AIC_STAT                0x01d4

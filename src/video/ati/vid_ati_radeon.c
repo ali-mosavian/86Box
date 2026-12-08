@@ -487,7 +487,9 @@ static const ati_regs_block_t bus_blocks[] = {
    BUS2_STALE_DATA_TIMER Fh; [25:12] are no fields. HI_STAT's AGP_BUSY
    and BM_STATUS read 0: the bus interface is idle (pp. 2-10 to 2-12).
    SEPROM_CNTL1 resets with BYTE_CNT FFh and SCK_PRESCALE 4; its status
-   bits read the serial ROM idle (p. 2-394). */
+   bits read the serial ROM idle (p. 2-394). PAD_CTLR_STRENGTH resets to
+   manual strengths, its readbacks [7:0] and [18:17] reading 0;
+   PAD_CTLR_UPDATE to its rate, delay and thresholds (pp. 2-15, 2-16). */
 static const ati_regs_def_t bus_defs[] = {
     { RADEON_MM_INDEX,            0,          0xffffffff               },
     { RADEON_BUS_CNTL,            0x880f4041, 0xfffffff9               },
@@ -495,6 +497,9 @@ static const ati_regs_def_t bus_defs[] = {
     { RADEON_HI_STAT,             0,          0x00000007               },
     { RADEON_BM_STATUS,           0,          0                        },
     { RADEON_SEPROM_CNTL1,        0x04ff0000, 0xffff0e3f               },
+    { RADEON_PAD_AGPINPUT_DELAY,  0,          0xffffffff               },
+    { RADEON_PAD_CTLR_STRENGTH,   0x00010000, 0x1ff9ff00               },
+    { RADEON_PAD_CTLR_UPDATE,     0x08180616, 0x1f1f1f1f               },
     { RADEON_BIOS_0_SCRATCH,      0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 4,  0,          0xffffffff               },
     { RADEON_BIOS_0_SCRATCH + 8,  0,          0xffffffff               },

@@ -485,6 +485,27 @@ bios_dis_rom_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The pad controller: PAD_CTLR_STRENGTH resets to manual strengths
+   (PAD_MANUAL_OVERRIDE), its readbacks [7:0] and [18:17] read only;
+   PAD_CTLR_UPDATE resets to its rate, delay and thresholds; both
+   BIOSes' ASIC_INIT_1 clears the override and sets strengths 12h (M6 RRG
+   pp. 2-15, 2-16). */
+static void
+pad_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(rd(RADEON_PAD_CTLR_STRENGTH) == 0x00010000 && rd(RADEON_PAD_CTLR_UPDATE) == 0x08180616);
+    CHECK(rd(RADEON_PAD_AGPINPUT_DELAY) == 0);
+    wr(RADEON_PAD_CTLR_STRENGTH, (rd(RADEON_PAD_CTLR_STRENGTH) & ~0x00010000u) | 0x1200);
+    CHECK(rd(RADEON_PAD_CTLR_STRENGTH) == 0x00001200);
+    wr(RADEON_PAD_CTLR_STRENGTH, 0xffffffff);
+    wr(RADEON_PAD_CTLR_UPDATE, 0xffffffff);
+    wr(RADEON_PAD_AGPINPUT_DELAY, 0xffffffff);
+    CHECK(rd(RADEON_PAD_CTLR_STRENGTH) == 0x1ff9ff00 && rd(RADEON_PAD_CTLR_UPDATE) == 0x1f1f1f1f);
+    CHECK(rd(RADEON_PAD_AGPINPUT_DELAY) == 0xffffffff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* An I2C master bit-banging a pad pair as the video BIOS does
    (c000:597b): both output bits 0, a pin pulled low by enabling its
    output, the data pin read in bit 8. */
@@ -6053,6 +6074,7 @@ main(void)
     bus_cntl1_tests();
     bus_cntl_tests();
     bios_dis_rom_tests();
+    pad_tests();
     ddc_tests();
     i2c_tests();
     clock_tests();
