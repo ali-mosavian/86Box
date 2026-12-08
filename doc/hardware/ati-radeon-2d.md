@@ -182,6 +182,13 @@ The brush is the pattern operand. GMC [7:4] (DP_DATATYPE [11:8]) selects it. The
 of them after the R128 SDK. Mono patterns are one bit a pixel, a byte a row, the leftmost pixel in bit 7 unless
 BYTE_PIX_ORDER is set; a 32-pixel row is four such bytes in address order.
 
+The sources disagree on the 8x8 mono brush of the R100 and RV100. The M6 RRG gives one pixel order for mono data,
+GMC [14] (p. 2-94), with no exception for the brush. The DDX writes its 8x8 brushes with GMC [14] clear, yet tells
+XAA the pattern's bits are LSB first on chips before the RV200 and MSB first from the RV200 on (DDX RADEONAccelInit,
+RADEONSetupForMono8x8PatternFill). The one mono brush in ATI's traced drivers, Catalyst 6.2's halftone drag outline,
+cannot tell the two apart without a frame from the hardware, and no hardware result exists, so the model keeps the M6
+RRG's order.
+
 | Type | Pattern | Held in | Packet brush data | Source |
 | --- | --- | --- | --- | --- |
 | 0 | 8x8 mono, 0 bits background | BRUSH_DATA0 rows 0-3, BRUSH_DATA1 rows 4-7, byte n = row n | DP_BRUSH_BKGD_CLR, DP_BRUSH_FRGD_CLR, 2 pattern dwords | M6 RRG; DDX accelfuncs |
@@ -957,7 +964,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | SMALLTEXT | What 7189's microcode takes from the second header. |
 | Destination position | Whether DST_WIDTH, DST_WIDTH_X and DST_WIDTH_X_INCY advance DST_Y as the RRG text says; ati-tests sees no advance after a host-data or memory blit. |
 | Tiling | The pitch and offset restrictions of tiled surfaces; the layout of tiling 3. |
-| Brushes | Reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
+| Brushes | The 8x8 mono brush's bit order with GMC [14] clear (M6 RRG: bit 7 leftmost; DDX: LSB first before the RV200); reserved types 2-5, 8, 9, 11 and 12, and type 14's packet data, on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's zero-error rule (the DDX sets the X server's zero-line bias to octants 5 to 8 to match the hardware), whether the counter goes on past a line, its reset; whether DST_BRES_* exist on the R100. |
 | Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DEFAULT2_*, BRUSH_SCALE, PD2_DATA; whether DP_SRC_ENDIAN swaps host data. |
