@@ -61,7 +61,8 @@
  *          releases it); with ENG_DISPLAY_SELECT it is the second
  *          CRTC's, which is not modelled and counts as met. The raster
  *          line, DMA, overlay and external conditions are not modelled
- *          and count as met, as does a WAIT_UNTIL the CPU writes.
+ *          and count as met, as does a WAIT_UNTIL the CPU writes. A
+ *          read gives 000FDBF1h, as boards read, not what was written.
  *          Windows XP's Direct3D driver starts each frame's indirect
  *          buffer with WAIT_CRTC_PFLIP after flipping from the ring:
  *          without the wait it clears and draws the buffer on show.
@@ -139,6 +140,7 @@
 #define RBBM_BUSY          0x80010000 /* RBBM_STATUS: GUI_ACTIVE, CP_CMDSTRM_BUSY */
 #define ENG_EV_BUSY        0x00008000
 #define WAIT_UNTIL_RW      0xc7ffdfff
+#define WAIT_UNTIL_READ    0x000fdbf1 /* what RV100 and M6 boards read */
 #define WAIT_CRTC_PFLIP    0x00000001
 #define WAIT_BOTH_PFLIP    0x40000000 /* WAIT_BOTH_CRTC_PFLIP */
 #define ENG_DISPLAY_SELECT 0x80000000 /* the second CRTC's PFLIP and VLINE */
@@ -490,6 +492,17 @@ cp_me_cntl_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t 
     return 1;
 }
 
+/* WAIT_UNTIL reads 000FDBF1h, not what was written: RV100 and M6 dumps
+   read it after drivers wrote other values, the RV100's with bits 3 or 10
+   set at times (hardware-evidence.md). What the bits report is not known,
+   so the model reads that value; a wait goes by what was written. */
+static int
+cp_wait_until_read(UNUSED(ati_regs_t *regs), UNUSED(uint32_t off), UNUSED(uint32_t mask), uint32_t *val)
+{
+    *val = WAIT_UNTIL_READ;
+    return 1;
+}
+
 static int
 cp_read_only(UNUSED(ati_regs_t *regs), UNUSED(uint32_t off), UNUSED(uint32_t val), UNUSED(uint32_t mask))
 {
@@ -581,6 +594,7 @@ static const ati_regs_block_t cp_blocks[] = {
     { RADEON_RBBM_STATUS_MIRROR, RADEON_RBBM_STATUS_MIRROR,                    cp_status_read,      cp_read_only         },
     { RADEON_RBBM_CNTL_MIRROR,   RADEON_RBBM_SOFT_RESET_MIRROR,                cp_rbbm_mirror_read, cp_rbbm_mirror_write },
     { RADEON_SCRATCH_REG0,       RADEON_SCRATCH_REG0 + 4 * (SCRATCH_REGS - 1), cp_stored_read,      cp_scratch_write     },
+    { RADEON_WAIT_UNTIL,         RADEON_WAIT_UNTIL,                            cp_wait_until_read,  NULL                 },
 };
 
 /* CP_CSQ_STAT's pointers read 0. */

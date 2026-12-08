@@ -1524,7 +1524,7 @@ cp_tests(void)
     CHECK(rd(RADEON_RBBM_SOFT_RESET) == 0);
     wr(RADEON_WAIT_UNTIL, 0xffffffff);
     wr(RADEON_ISYNC_CNTL, 0xffffffff);
-    CHECK(rd(RADEON_WAIT_UNTIL) == 0xc7ffdfff && rd(RADEON_ISYNC_CNTL) == 0x3f);
+    CHECK(rd(RADEON_WAIT_UNTIL) == 0x000fdbf1 && rd(RADEON_ISYNC_CNTL) == 0x3f);
 
     cp_setup();
     CHECK(rd(RADEON_SCRATCH_UMSK) == 0x3f);
@@ -1750,6 +1750,25 @@ eng_ev_busy_tests(void)
     CHECK(rd(RADEON_RBBM_STATUS) == 0x80018140);
     dev->svga.vsync_callback(&dev->svga);
     CHECK(rd(RADEON_CP_RB_RPTR) == 6 && rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* WAIT_UNTIL reads 000FDBF1h, not what the CPU or the stream wrote: the
+   RV100 and M6 dumps' value (bits 3 and 10 vary on the RV100). */
+static void
+wait_readback_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    CHECK(rd(RADEON_WAIT_UNTIL) == 0x000fdbf1);
+    wr(RADEON_WAIT_UNTIL, 0);
+    CHECK(rd(RADEON_WAIT_UNTIL) == 0x000fdbf1);
+    ring_put(0, 0x000005c8); /* WAIT_UNTIL: the KMS fence's 2D and 3D idle-clean */
+    ring_put(1, 0x00030000);
+    wr(RADEON_CP_RB_WPTR, 2);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 2 && rd(RADEON_WAIT_UNTIL) == 0x000fdbf1);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -5562,6 +5581,7 @@ main(void)
     cp_stat_tests();
     me_busy_tests();
     eng_ev_busy_tests();
+    wait_readback_tests();
     cp_wait_tests();
     twod_tests();
     gart_tiled_tests();

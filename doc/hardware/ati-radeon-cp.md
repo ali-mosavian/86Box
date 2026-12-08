@@ -281,7 +281,7 @@ Real boards read 140h when idle: an RV100 (dumps, and under ati-tests) and an M6
 
 | MMIO | Register | Access | Reset | Bits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| 1720h | WAIT_UNTIL | RW | 0 | below | Explicit sync: the write stalls at the bottom of the command FIFO until all its conditions hold (M6 RRG pp. 2-82 to 2-83) |
+| 1720h | WAIT_UNTIL | RW | 0 | below | Explicit sync: the write stalls at the bottom of the command FIFO until all its conditions hold (M6 RRG pp. 2-82 to 2-83). Reads 000FDBF1h, not what was written (dumps) |
 | E50h | NQWAIT_UNTIL | W | 0 | 0 WAIT_GUI_IDLE | Stalls at the top of the FIFO until 2D and 3D are idle and the FIFO is empty. Exists only in the CP's address space (p. 2-84) |
 | 1724h | ISYNC_CNTL | RW | 0 | below | Implicit sync (pp. 2-80 to 2-81) |
 
@@ -787,12 +787,13 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 
 | Test function | Checks |
 | --- | --- |
-| `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL and ISYNC_CNTL masks; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
+| `cp_tests` | Reset status (RBBM_STATUS 140h at both offsets, CP_STAT 0, ME_CNTL 40000000h); RBBM_SOFT_RESET and its mirror; WAIT_UNTIL's read value and ISYNC_CNTL's mask; scratch copies, including CPU writes; the ME RAM's 6-bit high part; type 0, type 2, NOP and an IB from the ring; nothing running before CSQ_MODE; partial packets waiting; ME_MODE 0; RB_RPTR_WR_ENA; wrap on an 8-dword ring; RB_NO_UPDATE; BUF_SWAP 2 |
 | `rbbm_cntl_tests` | RBBM_CNTL at ECh and E44h, Fh at reset, its fields only |
 | `cp_stat_tests` | CP_STAT's CSQ_PRIMARY_BUSY and CSQ_INDIRECT_BUSY while dwords wait behind a hold |
 | `csq_count_tests` | CP_CSQ_CNTL's counts: 0 for a queue that is off, 7Fh empty, less the dwords behind a wait in the ring or an IB |
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
+| `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
 | `cp_wait_tests` | WAIT_CRTC_PFLIP in an IB holds the IB and the ring (RBBM_STATUS 80018140h, CP_STAT C0001800h) until vertical sync takes the flip; a wait with no flip pending, and one on CRTC2, pass at once |
 | `engine_time_tests` | Engine time and the CP hold: the 129.3 µs fill, RBBM_STATUS 80070140h, the fence landing when the timer fires, the 3D busy bits, 32 bytes a clock on the R100 |
 | `dma_tests` | GUI and video DMA tables, DTAQ_AVAIL 2 and 8, register-space destinations, end-of-table interrupts |
@@ -871,7 +872,9 @@ Environment switches:
     The display releases the hold at vertical sync.
   - The engine idle conditions are already met, because the CP waits for the engines before every packet.
   - The CRTC2 flip, raster line, DMA, overlay, external and FIFO conditions count as met.
-  - A WAIT_UNTIL written by the CPU has no effect. It reads back what was written, masked with C7FFDFFFh.
+  - A WAIT_UNTIL written by the CPU has no effect.
+  - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
+    RV100's bits 3 and 10, set in some dumps, read 0.
 - **Stored only.** ISYNC_CNTL ([5:0]) and RBBM_GUICNTL ([1:0]) are kept but have no effect. RBBM_SOFT_RESET keeps
   [12:0] at both offsets and resets nothing.
 - **RBBM_CNTL** keeps its fields and has no effect: no write stalls long enough to abort.
