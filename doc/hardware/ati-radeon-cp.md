@@ -82,7 +82,7 @@ CP_RB_CNTL (M6 RRG p. 2-126; the model's writable mask is 880F3F3Fh):
 | --- | --- | --- |
 | [5:0] | RB_BUFSZ | log2 of the ring size in qwords: the ring holds N = 2^(RB_BUFSZ+1) dwords |
 | [13:8] | RB_BLKSZ | log2 of the qwords the CP reads between two updates of the read pointer copy |
-| [17:16] | BUF_SWAP | Byte swap of ring and IB dwords: 0 none; 1 bytes within each 16-bit half (AABBCCDDh → BBAADDCCh); 2 whole dword (→ DDCCBBAAh); 3 16-bit halves (→ CCDDAABBh). The RRG applies it to system memory only |
+| [17:16] | BUF_SWAP | Byte swap of ring and IB dwords: 0 none; 1 bytes within each 16-bit half (AABBCCDDh → BBAADDCCh); 2 whole dword (→ DDCCBBAAh); 3 16-bit halves (→ CCDDAABBh). Only for a buffer in system memory (RRG): dwords from video memory are not swapped |
 | [19:18] | MAX_FETCH | Largest CP read request: 0 = 16 bytes, 1 = 32, 2 = 64, 3 reserved |
 | 27 | RB_NO_UPDATE | 1 = do not write the read pointer copy; the host reads CP_RB_RPTR instead |
 | 31 | RB_RPTR_WR_ENA | 1 = each CP_RB_WPTR write first loads CP_RB_RPTR from CP_RB_RPTR_WR |
@@ -818,6 +818,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `irq_tests` | GEN_INT latching, enables, W1C and SW_INT_SET |
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |
 | `bus_master_gate_tests` | Bus mastering off: the ring in the GART held until BUS_MASTER_EN is set; from a ring in video memory, an IB in the GART and the ring behind it held until BUS_MASTER_DIS clears |
+| `buf_swap_vram_tests` | BUF_SWAP 2: a ring in video memory runs unswapped, the IB it starts in the GART swapped |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring |
 | `threed_setup_tests`, `threed_rect_tests`, `threed_pixel_tests`, `threed_depth_tests`, `threed_vertex_buffer_tests` | 3D packets 25h, 29h, 32h, 23h, 28h, 2Ah and 2Fh from the ring |
 | `trace_tests` | `BOX_VIDEO_TRACE` lines |
@@ -841,8 +842,7 @@ Environment switches:
   - 25h: its name and how it differs from 29h.
   - The non-GMC 2D forms 11h–1Ch on the R100.
   - What an unknown opcode does.
-- **RPTR copy.** Whether the R100 also writes it when the ring empties, as the R5xx guide has it. Whether BUF_SWAP
-  applies to a ring in video memory.
+- **RPTR copy.** Whether the R100 also writes it when the ring empties, as the R5xx guide has it.
 - **CP_RB_WPTR_DELAY.** What PRE_WRITE_TIMER and PRE_WRITE_LIMIT do.
 - **CP_CSQ_MODE (744h).** Whether the R100 has it at all; what 4D4Dh selects.
 - **ME RAM.** Width (38 or 40 bits) and read-back. Whether 7189's image and R100_cp.bin behave alike. A full
@@ -879,8 +879,8 @@ Environment switches:
   body cut short by the end of an IB runs with the dwords present.
 - **Ring registers.** The RPTR copy is written as a run reads past the end of an RB_BLKSZ block, with that block's
   end, and as the ring empties, with RPTR, as the R5xx guide has it; between, it keeps its value. MAX_FETCH and
-  CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to every fetch, including video memory, and an IB uses the
-  ring's BUF_SWAP.
+  CP_RB_WPTR_DELAY are stored only. BUF_SWAP applies to fetches outside video memory, through the GART or the AGP
+  window, and an IB uses the ring's BUF_SWAP.
 - **Bus mastering off.** A packet with a dword on the bus is not fetched; an IB held there counts its dwords in
   the indirect queue, as one held at a wait. The RPTR and scratch copies to the bus are lost.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream

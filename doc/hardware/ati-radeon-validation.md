@@ -35,6 +35,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `cp_tests`, `cp_wait_tests`, `ov0_flip_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL (the overlay flip too), scratch writeback |
 | `rptr_copy_tests` | The RPTR copy per RB_BLKSZ block and as the ring empties |
+| `buf_swap_vram_tests` | BUF_SWAP on system memory only: a ring in video memory unswapped, its IB in the GART swapped |
 | `rbbm_cntl_tests` | RBBM_CNTL at both offsets, its reset value and fields |
 | `csq_count_tests` | CP_CSQ_CNTL's free dwords of each queue |
 | `cp_stat_tests` | CP_STAT's queue busy bits |

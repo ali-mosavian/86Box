@@ -258,20 +258,23 @@ typedef struct stream_t {
     uint32_t        mask; /* where the dword index wraps */
     uint32_t        pos;  /* the next dword */
     uint32_t        end;  /* the write pointer, or the buffer's length */
-    unsigned        swap; /* BUF_SWAP */
+    unsigned        swap; /* BUF_SWAP, for dwords in system memory */
     const uint32_t *pio;  /* a queue's PIO dwords, by pos modulo 128; NULL: memory */
 } stream_t;
 
+/* BUF_SWAP swaps only a buffer in system memory [1]: a dword from video
+   memory comes as it is. */
 static uint32_t
 stream_dword(const stream_t *s, uint32_t pos)
 {
     const uint32_t addr = s->base + ((pos & s->mask) << 2);
     uint32_t       v;
+    uint32_t       vram;
 
     if (s->pio)
         return s->pio[pos & CSQ_PTR];
     radeon_mc_read(s->dev, addr, (uint8_t *) &v, 4);
-    return radeon_mc_swap(v, s->swap);
+    return radeon_mc_vram(s->dev, addr, &vram) ? v : radeon_mc_swap(v, s->swap);
 }
 
 /* Whether n dwords of a memory stream from pos wait on the bus while the

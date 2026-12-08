@@ -3121,6 +3121,30 @@ bus_master_gate_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* BUF_SWAP swaps only a buffer in system memory (M6 RRG p. 2-126): under
+   BUF_SWAP 2 a ring in video memory runs its dwords as they are, and the
+   indirect buffer it starts in the GART runs swapped. */
+static void
+buf_swap_vram_tests(void)
+{
+    /* SCRATCH_REG1, then the indirect buffer. */
+    const uint32_t vring[] = { 0x00000579, 0xcafe0001, 0x000101ce, GART_LO + 0x2000, 2 };
+
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_RB_CNTL, 0x000a0f0b);
+    wr(RADEON_CP_RB_BASE, 0xe0100000);
+    memcpy(&dev->svga.vram[0x100000], vring, sizeof(vring));
+    put32(IB, 0x7a050000);     /* 0000057Ah, SCRATCH_REG2, swapped */
+    put32(IB + 4, 0x0200efbe); /* BEEF0002h */
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_CP_RB_WPTR, 5);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 5 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0xbeef0002);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_CNTL: one register at ECh and E44h, its fields only, RB_SETTLE
    Fh at reset (M6 RRG p. 2-77). */
 static void
@@ -7828,6 +7852,7 @@ main(void)
     dma_tests();
     cp_tests();
     bus_master_gate_tests();
+    buf_swap_vram_tests();
     rbbm_cntl_tests();
     csq_count_tests();
     cp_stat_tests();
