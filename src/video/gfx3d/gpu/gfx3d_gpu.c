@@ -48,8 +48,8 @@
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil its depth's words do not hold apart or
  *          that a destination alpha drawn apart would run twice, a fog
- *          table, or alpha planes a blend or depth test reads, is
- *          refused, and the renderer draws it in memory, that draw
+ *          table, alpha planes a blend or depth test reads, or a raster
+ *          operation, is refused, and the renderer draws it in memory, that draw
  *          alone. A depth above other bits of its word, as 24 bits over
  *          a stencil byte, is written back into its bits alone; a
  *          stencil draw's copy holds the stencil byte too, and draws
@@ -2013,15 +2013,17 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_GPU_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
-        || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS))
+        || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY)
+        || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS))
         || !dither_drawable(st) || !combiner_drawable(st) || gfx3d_bumps(st)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
-           table, alpha planes read or tested, destination key, constant colour, blend rounding its sum once, dither or
-           combiner the shader has not, a bump map, nearest keys, split chains, buffers outside video memory, pixels
-           across pages, a target of 10 bits a channel, whose low bits software clears, or buffers of every other row */
+           table, alpha planes read or tested, destination key, constant colour, raster operation, blend rounding its
+           sum once, dither or combiner the shader has not, a bump map, nearest keys, split chains, buffers outside
+           video memory, pixels across pages, a target of 10 bits a channel, whose low bits software clears, or
+           buffers of every other row */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */

@@ -42,6 +42,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | `alpha_in_depth` that a blend or test reads (`planes_drawable`) | the alpha planes are the depth image | debt, G1 |
 | `dest_key` | the destination key | debt, G1 |
 | `color_constant` | | debt, G1 |
+| `rop` other than `GFX3D_ROP_SRCCOPY` | the shader has no raster operation | debt, G1 |
 | `blend_arithmetic` other than `GFX3D_BLEND_TERMS` | a sum rounded once | debt, G1 |
 | `GFX3D_DITHER_FULL_RANGE_GREEN`, `dither_red_max`, `GFX3D_DITHER_4X8` with a dither or `dither_subtract` (`dither_drawable`) | the dither tables | debt, G1 |
 | `combiner.select_bits`, a combine unit that is not plain, as a quantized operand (`combiner_drawable`) | | debt, G1 |

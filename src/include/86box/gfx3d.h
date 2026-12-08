@@ -802,6 +802,10 @@ typedef struct gfx3d_state_t {
     gfx3d_buffer_t color_buffer;
     gfx3d_format_t color_format;
     uint32_t       color_write_mask;        /* in the destination format */
+    /* a raster operation on each bit of the colour in the destination format, after the blend and dither (S), and
+       the destination as stored (D), as gfx3d_rop3 takes it with P 0, before color_write_mask; GFX3D_ROP_SRCCOPY by
+       gfx3d_state_reset. Not of constant_color */
+    uint8_t rop;
     /* a drawn pixel stores constant_color, in the destination format and through color_write_mask, in place of its
        colour: the colour's blend, destination alpha and dither do not apply, and the tests, the keys and the depth and
        stencil writes do as without it */
@@ -1420,6 +1424,8 @@ typedef struct gfx3d_line_pattern_t {
 #define GFX3D_ROP_P 4
 #define GFX3D_ROP_S 2
 #define GFX3D_ROP_D 1
+
+#define GFX3D_ROP_SRCCOPY 0xcc /* S alone */
 
 /* Work a host GPU costs: bytes copied between it and video memory, draw targets it switched to, state set in
    its driver, draws, and textures it took from emulated memory. */

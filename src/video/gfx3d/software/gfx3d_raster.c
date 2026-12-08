@@ -636,11 +636,13 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
     const uint32_t        caddr = pixel_address(flat, &st->color_buffer, x, y, cbpp);
     const int             dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
     const int             keeps = fixed && st->span_keep_equal;
+    const int             rop_d = gfx3d_rop_operands(st->rop) & GFX3D_ROP_D;
     const uint32_t        src_a = color >> 24;
     uint32_t              old   = 0;
     uint32_t              dst   = 0;
     uint32_t              kept  = 0;
     uint32_t              left;
+    uint32_t              out;
 
     if (cbpp == 0)
         return src_a;
@@ -648,7 +650,7 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
         write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
-    if (st->blend || dest || keeps) {
+    if (st->blend || dest || keeps || rop_d) {
         old = read_pixel(flat, cmem, caddr, cbpp);
         dst = gfx3d_unpack_color(st->color_format, old, NULL);
         if (st->dest_zero_extend)
@@ -681,7 +683,10 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
         write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
-    write_pixel(flat, cmem, caddr, cbpp, (gfx3d_pack_color(st->color_format, color) & ~kept) | (old & kept), st->color_write_mask);
+    out = gfx3d_pack_color(st->color_format, color);
+    if (st->rop != GFX3D_ROP_SRCCOPY)
+        out = gfx3d_rop3(st->rop, 0, out, old);
+    write_pixel(flat, cmem, caddr, cbpp, (out & ~kept) | (old & kept), st->color_write_mask);
     return left;
 }
 

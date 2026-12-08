@@ -22,6 +22,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `gfx3d_attr_t.w` | a W iterated apart from z | Voodoo | its own W iterator registers (startW, dWdX, dWdY) beside Z's |
 | `GFX3D_PRODUCT_TRUNCATE` | blend products rounded down | Voodoo; 3D Rage, Rage Pro | Glide 3.0 Reference Manual, grAlphaBlendFunction, gives the sum in 255ths; each term truncated as 86Box's Voodoo renderer and both its recompilers do (Voodoo); none cited (ATI) |
 | `GFX3D_BLEND_SUM_ONCE` | a blend's sum rounded once | 3D Rage, Rage Pro; the Mach64 scaler's blend | none cited |
+| `rop` | a raster operation of the colour as stored and the destination, after the blend and dither, before the write mask | Radeon R100 (RB3D_ROPCNTL); NV15 (COLOR_LOGIC_OP) | OpenGL's per-fragment order: blending, dithering, then the logical operation; ATI's XP driver 6.13.3276, decompiled: Direct3D's ROP2 and OpenGL's glLogicOp to RB3D_ROPCNTL |
 | `blend_wrap` | a blended channel wraps, not clamped | Rage 128, triangles and blits | Rage 128 SDK Table 6-17 |
 | `dest_zero_extend` | a destination under 8 bits widens with zero bits | Rage 128 | Rage 128 RRG DP_DATATYPE; how the chip widens is not documented |
 | `gfx3d_operand_t.quantize` | an operand weighs by its top 4 bits | Rage Pro composite modulate | fitted to 1352 RGB565 combinations; alpha not measured |

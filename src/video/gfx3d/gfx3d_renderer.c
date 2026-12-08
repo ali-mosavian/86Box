@@ -150,7 +150,8 @@ gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments)
     const gfx3d_texture_t *sampled[GFX3D_SAMPLED_TEXTURES];
     const unsigned int     textures = gfx3d_sampled_textures(state, sampled);
     gfx3d_coverage_t       c;
-    uint64_t               bytes = (uint64_t) color * (1 + (state->blend != 0)) + (uint64_t) depth * (reads + writes);
+    const unsigned int     dest  = state->blend || (gfx3d_rop_operands(state->rop) & GFX3D_ROP_D);
+    uint64_t               bytes = (uint64_t) color * (1 + dest) + (uint64_t) depth * (reads + writes);
 
     for (unsigned int i = 0; i < textures; i++) {
         const unsigned int texel = gfx3d_bytes_per_pixel(sampled[i]->format);

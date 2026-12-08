@@ -4399,6 +4399,62 @@ test_stipple_and_table_fog(void)
     }
 }
 
+/* A raster operation on each bit of the colour as stored (S) and the destination (D): every one of the sixteen of two
+   operands, after the blend and before the write mask. Its read of D counts in the coverage, and the compiled spans
+   leave it to the interpreter. */
+static void
+test_raster_operation(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff4080c0), vertex(16, 0, 0.5f, 0xff4080c0), vertex(0, 16, 0.5f, 0xff4080c0) };
+    const uint32_t       s    = gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff4080c0);
+    const uint32_t       d    = 0x5a3c;
+    uint8_t *const       at   = vram + (1 * WIDTH + 1) * 2;
+
+    state_rgb565(&st);
+    st.gouraud = 0;
+    for (unsigned int t = 0; t < 16; t++) {
+        uint32_t want = 0;
+
+        for (unsigned int b = 0; b < 16; b++)
+            want |= ((t >> ((((s >> b) & 1) << 1) | ((d >> b) & 1))) & 1u) << b;
+        st.rop = (uint8_t) (t * 0x11);
+        gfx3d_store_le(at, 2, d);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(at, 2) == want);
+    }
+
+    /* the blend keeps D, which the operation then takes from itself */
+    st.rop       = 0x66; /* S xor D */
+    st.blend     = 1;
+    st.blend_src = GFX3D_BLEND_ZERO;
+    st.blend_dst = GFX3D_BLEND_ONE;
+    gfx3d_store_le(at, 2, d);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(at, 2) == 0);
+
+    /* the write mask keeps D's bits outside green */
+    st.blend            = 0;
+    st.color_write_mask = 0x07e0;
+    gfx3d_store_le(at, 2, d);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(at, 2) == (((s ^ d) & 0x07e0) | (d & ~0x07e0u)));
+
+    st.color_write_mask = 0xffffffff;
+    CHECK(gfx3d_coverage_of(&st, 1).bytes == 2 + 2);
+    st.rop = 0x33; /* not S: D unread */
+    CHECK(gfx3d_coverage_of(&st, 1).bytes == 2);
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.rop = GFX3D_ROP_SRCCOPY;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* Glide's GR_BLEND_PREFOG_COLOR: the destination 0xff8040c0 weighed by the source as it was before the fog, 0x80 on
    each channel: 0x40, 0x20 and 0x60, its alpha by 0xff; the fog, all of a black fog colour, would weigh it by 0. */
 static void
@@ -10746,6 +10802,7 @@ main(void)
     test_register_combiner_draws();
     test_stencil();
     test_stipple_and_table_fog();
+    test_raster_operation();
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
