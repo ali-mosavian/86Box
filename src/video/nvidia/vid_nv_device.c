@@ -605,7 +605,9 @@ nv_device_update_mappings(nv_t *d)
 {
     const int powered = !d->pci[NV10_PCI_PM_CONTROL];
     const int memory = powered && (d->pci[4] & PCI_COMMAND_MEM);
-    if (memory)
+    // VGA_ENABLE (54h) bit 0 clear: no legacy VGA memory or ports; the BAR0 aliases of the VGA registers still work.
+    const int vga = !d->chip->pci_vga_enable || (d->pci[NV4_PCI_VGA_ENABLE] & 1);
+    if (memory && vga)
         mem_mapping_enable(&d->svga.mapping);
     else
         mem_mapping_disable(&d->svga.mapping);
@@ -629,7 +631,7 @@ nv_device_update_mappings(nv_t *d)
         mem_mapping_disable(&d->rom.mapping);
 
     io_removehandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
-    if (powered && (d->pci[4] & PCI_COMMAND_IO))
+    if (powered && vga && (d->pci[4] & PCI_COMMAND_IO))
         io_sethandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
 }
 
@@ -676,6 +678,8 @@ nv_device_power_on(nv_t *d)
     d->pci[0x3d] = PCI_INTA;
     d->pci[0x3e] = chip->pci_min_grant;
     d->pci[0x3f] = chip->pci_max_latency;
+    // The board starts as the boot VGA: the video BIOS's POST reaches the VGA ports before any write to 54h.
+    d->pci[NV4_PCI_VGA_ENABLE] = chip->pci_vga_enable;
     nv_pci_capabilities(d);
 }
 

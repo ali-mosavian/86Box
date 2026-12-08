@@ -336,6 +336,7 @@ typedef struct nv_chip_t {
     uint8_t  pci_max_latency;     /* 3Fh */
     uint8_t  pci_subsystem_alias; /* the subsystem IDs at 2Ch are written through these four bytes; 0: none */
     uint8_t  pci_rom_shadow;      /* ROM_SHADOW_ENABLE at 50h */
+    uint8_t  pci_vga_enable;      /* VGA_ENABLE at 54h: bit 0 decodes the legacy VGA ports and memory */
     uint16_t pci_status;          /* STATUS (06h) at reset, bit 4 set with a capability list */
     uint8_t  pci_pm;              /* a PM capability at 60h, first in the list; in D3 only BAR0 decodes */
     uint8_t  pci_agp_version;     /* an AGP capability at 44h of this version (10h AGP 1.0, 20h 2.0); 0: none */

@@ -128,6 +128,11 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
                 return;
             value &= 1;
             break;
+        case NV4_PCI_VGA_ENABLE:
+            if (!d->chip->pci_vga_enable)
+                return;
+            value &= 1;
+            break;
         case NV10_PCI_PM_CONTROL:
             if (!d->chip->pci_pm || ((value & 3) != 0 && (value & 3) != 3))
                 return;

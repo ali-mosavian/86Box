@@ -2619,6 +2619,25 @@ test_card_power_state(void)
     }
 }
 
+/* PCI 54h VGA_ENABLE bit 0 (envytools rnndb bus/pci.xml): clear, the board decodes no legacy VGA memory or ports;
+   set, it does again. NVIDIA's drivers set it by read-modify-write through the mirror at 1854h at start-up and on
+   resume (71.84 for Windows 98, 71.89 for XP, traced). Before, 54h read 0, ignored writes, and VGA always decoded. */
+static void
+test_card_vga_enable(void)
+{
+    nv3_rig_t *r = tnt_rig();
+
+    CHECK((nv3_rig_config_read(r, 0x54, 1) & 1) && nv3_rig_decodes(r, 2), "power-on: 54h %02x, VGA memory %d",
+          nv3_rig_config_read(r, 0x54, 1), nv3_rig_decodes(r, 2));
+    wr(r, 0x1854, 0);
+    CHECK(!nv3_rig_config_read(r, 0x54, 1) && !nv3_rig_decodes(r, 2), "54h cleared: reads %02x, VGA memory %d",
+          nv3_rig_config_read(r, 0x54, 1), nv3_rig_decodes(r, 2));
+    wr(r, 0x1854, 0xffffffff);
+    CHECK(rd(r, 0x1854) == 1 && nv3_rig_decodes(r, 2), "54h set: 1854h reads %08x, VGA memory %d", rd(r, 0x1854),
+          nv3_rig_decodes(r, 2));
+    nv3_rig_destroy(r);
+}
+
 /* 3D */
 
 #define H_SURFACE_3D 0x1006u
@@ -7088,6 +7107,7 @@ static const test_t card_tests[] = {
     { "reset",                 test_card_reset                },
     { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
     { "power state",           test_card_power_state          },
+    { "VGA enable",            test_card_vga_enable           },
     { "AGP",                   test_card_agp                  },
     { NULL,                    NULL                           }
 };

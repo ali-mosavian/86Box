@@ -125,6 +125,7 @@ const nv_chip_t nv4_chip = {
     .pci_max_latency     = 0,
     .pci_subsystem_alias = 0x40,
     .pci_rom_shadow      = 1,
+    .pci_vga_enable      = 1,
     .pci_status          = 0x0230,
     .pci_pm              = 1,
     .pci_agp_version     = 0x10,

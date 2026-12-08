@@ -130,7 +130,7 @@ AGP_COMMAND and `PCI 50h` through `MMIO 1804h`, `180Ch`, `184Ch` and
 | `40h` | SUBSYSTEM_ID_WR | RW | ? | Writable alias of `2Ch`: bits 15:0 vendor, 31:16 subsystem. |
 | `44h–4Fh` | AGP capability | — | — | [AGP capability](#agp-capability). |
 | `50h` | ROM_SHADOW_ENABLE | RW | ? | Bit 0 = 0: the ROM BAR and PROM read the EEPROM, and video output is off. Bit 0 = 1: the ROM BAR reads the shadow copy at PRAMIN 0, the EEPROM is disabled and PROM returns garbage. Configuration writes may not reach it; write `MMIO 1850h`. |
-| `54h` | VGA_ENABLE | RW | ? | Bit 0 = 1 enables legacy VGA I/O and memory decoding; 0 disables it. The BAR0 aliases of the VGA registers keep working. |
+| `54h` | VGA_ENABLE | RW | ? | Bit 0 = 1 enables legacy VGA I/O and memory decoding; 0 disables it. The BAR0 aliases of the VGA registers keep working. NVIDIA's drivers (71.84 for Windows 98, 71.89 for XP) set bit 0 by read-modify-write through `MMIO 1854h` at start-up and on resume. |
 | `60h–67h` | PM capability | — | — | [Power management capability](#power-management-capability). |
 
 Registers that NVIDIA added after the header are 32-bit little-endian
@@ -1403,7 +1403,10 @@ these choices where no NV15 measurement exists:
   MIN_GNT and MAX_LAT read 0. Subsystem IDs come from ROM `54h`; `PCI 40h`
   (SUBSYSTEM_ID_WR) is their writable alias on every chip, as envytools'
   `pci.xml` has it (before, only on the RIVA 128; `greg-pci-subsystem-alias`).
-  `PCI 54h` reads 0 and ignores writes.
+  `50h` keeps bit 0. `54h` keeps bit 0 and starts at 1, as the boot VGA must
+  decode before its BIOS runs; with it clear the VGA memory and ports go,
+  BAR0's VGA aliases stay. Before, `54h` read 0, ignored writes and VGA
+  always decoded.
 - `PMCSR` at `64h` accepts only D0 and D3hot. D3hot stops BAR1, the ROM,
   the VGA memory and ports, but leaves BAR0: 29.57's `mcPowerEnterL1/L2/L3`
   end with D3 at `1864h`, and `mcPowerResume` runs through BAR0 and writes

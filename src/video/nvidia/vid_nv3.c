@@ -104,6 +104,7 @@ static const uint32_t nv3_trace_registers[] = {
     .pci_max_latency     = 1,                             \
     .pci_subsystem_alias = 0x40,                          \
     .pci_rom_shadow      = 0,                             \
+    .pci_vga_enable      = 0,                             \
     .pbus_mirror_size    = 0x100,                         \
     .pbus_intr           = 1,                             \
     .prom_base           = 0x110000,                      \
