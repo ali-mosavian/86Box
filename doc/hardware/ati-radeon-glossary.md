@@ -35,6 +35,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | CRTC, CRTC1, CRTC2 | Timing generator and scanout fetch; CRTC2 exists on the RV100 only | [Display](ati-radeon-display.md#terms) |
 | CSQ | Command stream queue: the CP's internal queue | [CP](ati-radeon-cp.md#terms) |
 | Cube map | A texture of six square faces (+X, −X, +Y, −Y, +Z, −Z) sampled along a direction: the face of its largest component, then a 2D sample of that face. CUBIC_MAP_ENABLE on the R100 | [3D](ati-radeon-3d.md#cube-maps-and-border-colour) |
+| Current | A blend stage's argument: the unit before's output, the diffuse colour in the first unit | [3D](ati-radeon-3d.md#blend-stages) |
 | DAC | Digital-to-analogue converter: the primary DAC drives the VGA connector | [Display](ati-radeon-display.md#dac-and-palette) |
 | DDC | Display data channel: the I2C bus in the monitor cable that carries EDID | [Display](ati-radeon-display.md#ddc-and-i2c) |
 | DDX | The X server's device driver, here xf86-video-ati (`radeon_drv.so`) | [Drivers](ati-radeon-drivers.md#xf86-video-ati-6131) |
@@ -55,6 +56,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | Extended display | CRTC_EXT_DISP_EN set: the CRTC registers time the display, not the VGA core | [Display](ati-radeon-display.md#terms) |
 | Fallback | A state the chip path cannot draw (Mesa: a stencil with no stencil buffer), drawn by the CPU's software rasterizer instead | [Drivers](ati-radeon-drivers.md#mesa-771-under-ums-dri1) |
 | Fence | A value the stream writes to a scratch register, copied to memory, where the host reads how far the chip got | [CP](ati-radeon-cp.md#terms) |
+| Fold | A driver putting two or three Direct3D texture stages on one blend unit, colour and alpha apart | [Drivers](ati-radeon-drivers.md#3d-use-2) |
 | GART, GTT | Graphics address remapping table: a page table that makes scattered system pages one range for the chip. Linux calls that memory GTT | [Bus](ati-radeon-bus.md#pci-gart) |
 | GDI | Windows' 2D graphics interface; a display driver accelerates its calls | [Drivers](ati-radeon-drivers.md) |
 | gfx3d | This emulator's shared rasterizer; the model draws everything through it | [Overview](ati-radeon.md) |

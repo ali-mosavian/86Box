@@ -616,10 +616,12 @@ Stage n runs while PP_CNTL TEX_BLEND_n_ENABLE is set. PP_TXCBLEND_n (Mesa radeon
 | [20:18] | BLEND_CTL | 0 ADD, 1 SUBTRACT, 2 ADDSIGNED, 3 BLEND, 4 DOT3 |
 | [22:21] | SCALE | 0 ×1, 1 ×2, 2 ×4 |
 | 23 | CLAMP_TX | Clamp the result to 0.0-1.0 |
-| [27:24] | T0-T3_EQ_TCUR | No driver uses them; meaning unknown |
+| [27:24] | T0-T3_EQ_TCUR | ATI's Direct3D drivers set bits 24-26 for a TEMP result and for pixel shaders, as also writing the result to T0-T2 (decompiled, not traced); not modelled |
 
 PP_TXABLEND_n has 4-bit alpha arguments at [3:0], [7:4], [11:8] and the same COMP_ARG, BLEND_CTL, SCALE and CLAMP_TX
-bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-video-ati's and the kernel's.
+bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-video-ati's and the kernel's. ATI's
+Direct3D drivers set bit 12 in a DOTPRODUCT3 stage's alpha unit (00811001h), where Direct3D wants the dot product in
+alpha too (traces); what the chip does with it is unknown.
 
 | Colour code | Argument | Alpha code | Argument |
 | --- | --- | --- | --- |
@@ -633,9 +635,11 @@ bits. DOT_ALPHA_DONT_REPLICATE is bit 12 in Mesa's header and bit 9 in xf86-vide
 | 14, 15 | T2 colour, alpha | 7 | T2 alpha |
 | 16, 17 | T3 colour, alpha | 8 | T3 alpha |
 
-"Current" is the previous enabled stage's output, the diffuse colour in the first stage. PP_TFACTOR_n is the stage's
-constant, ARGB8888. Mesa's default stage is a pass-through: TXCBLEND 00800800h (C = current), TXABLEND 00800100h.
-Arithmetic: [Blend stage arithmetic](#blend-stage-arithmetic).
+"Current" is the previous enabled stage's output, the diffuse colour in the first stage; colour and alpha are two
+chains, so a colour stage's current alpha is the alpha stage before's (the model; ATI's drivers fold colour and alpha
+apart, [Drivers](ati-radeon-drivers.md#3d-use-2)). PP_TFACTOR_n is the stage's constant, ARGB8888. Mesa's default
+stage is a pass-through: TXCBLEND 00800800h (C = current), TXABLEND 00800100h. Arithmetic: [Blend stage
+arithmetic](#blend-stage-arithmetic).
 
 | TXCBLEND | Decoded | Driver |
 | --- | --- | --- |
@@ -643,6 +647,10 @@ Arithmetic: [Blend stage arithmetic](#blend-stage-arithmetic).
 | 00800182h | current × T1 colour | second stage of a lightmap |
 | 0081300Ah | T0 × 1 + T1 | 3DMark 2000 (13% of its draws) |
 | 0081080Eh | T2 × 1 + current | 3DMark 2000's multi-texturing fill rate test, stage 1 after 0081300Ah: T0 + T1 + T2 |
+| 0080308Ah | T0 × diffuse + T1 | ATI's Direct3D drivers: MODULATE, then ADD of CURRENT, in one unit |
+| 0080004Eh | T2 × current | their third Direct3D stage, on unit 1 |
+| 008C25C2h | current to T2 by TFACTOR alpha | their BLENDFACTORALPHA |
+| 00D0004Eh | DOT3 of T2 and current, ×4 | their DOTPRODUCT3 |
 | 0081000Ah | T0 × 1 | replace |
 | 00800800h | 0 × 0 + current | Mesa pass-through |
 | C = T0_COLOR, A = B = 0, CLAMP_TX | T0 | xf86-video-ati Xv, every planar stage |
@@ -1238,10 +1246,11 @@ The 3D functions:
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
-| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2 |
+| `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4 |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
 | `threed_three_units_tests` | 3DMark 2000's multi-texturing fill rate: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
+| `threed_three_stages_tests` | Three stages as ATI's drivers fold them, T1 read twice; a TFACTOR a stage, two values on combine units, three on register combiners |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
@@ -1303,9 +1312,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   stencil-op bug is not reproduced. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
   packet within the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
-- Pixel pipe: gfx3d draws the three textures, on its interpreter, and the first two enabled stages; stage 2 not at
-  all. SUBTRACT, DOT3 and specular arguments run on gfx3d's register combiners, which read two textures: the ones
-  the stages read go first, a third reads zero. DOT3 into alpha is not modelled.
+- Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular
+  arguments, a texture two units read and TFACTORs of three values run on gfx3d's register combiners, a stage each,
+  its TFACTOR its constant. DOT3 into alpha and TXABLEND bit 12 are not modelled.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
   the slot no texture takes (ATI's two-stage layout, and three sets); a map of a format other than 18 or 20 is not

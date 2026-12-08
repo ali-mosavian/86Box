@@ -495,6 +495,22 @@ RB2D_DSTCACHE_CTLSTAT's alias, and reads MMIO 3268h (traces).
   (T2 + current), PP_CNTL 00003070h, drawn opaque (RB3D_BLENDCNTL 01020000h); two passes of one unit (00001010h,
   0081000Ah) follow each, added (02020000h) (traces). Its frames brighten by the third layer once unit 2 is drawn;
   the emboss test's do not change.
+- Texture stages (6.13.3276 and 4.13.7189, 7200): both put Direct3D's stages on the blend units alike (traces of a
+  probe of 34 three-stage cases; 6.13.3276's `ati3d1ag.dll` decompiled). Colour and alpha take units apart, and
+  PP_CNTL enables as many as the longer needs, the shorter's spare units passing on (TXCBLEND 00800800h, TXABLEND
+  00800100h). A colour stage reading CURRENT folds into the unit before where the pair allows: after SELECTARG(X)
+  nearly any op, X in CURRENT's place; after MODULATE(a, b) an ADD, ADDSIGNED or SUBTRACT(CURRENT, x) as a·b + x
+  (0080308Ah: T0 × diffuse + T1); after MODULATE2X only ADDSIGNED2X. A SELECTARG of CURRENT takes no colour unit.
+  Alpha folds the same pairs but skips no stage, so three stages ending in a select of current alpha (00810001h)
+  take three alpha units and two colour units. With stage 2 BLENDCURRENTALPHA, colour unit 1 (008C0DC2h) then blends
+  by alpha unit 0's output, stage 0's alpha, where Direct3D wants stage 1's. DOTPRODUCT3 is DOT3 at ×4 (00D0004Eh)
+  with TXABLEND bit 12 in its alpha unit; BLENDFACTORALPHA is BLEND by TFACTOR alpha (008C25C2h). TEXTUREFACTOR goes
+  to all three PP_TFACTOR_n. ValidateDevice gives one pass or an error: it rejects MULTIPLYADD, LERP and
+  PREMODULATE, and counts SUBTRACT(x, CURRENT) after an unfolded stage twice, so DOTPRODUCT3, ADDSIGNED, SUBTRACT
+  fails with TOOMANYOPERATIONS though the driver draws it on three units (traces). Read in the decompile, not
+  traced: a change of COLORARG0 alone marks nothing to resend; MODULATE2X then ADDSIGNED2X folds to
+  2(a·b + c − ½), Direct3D's being 2(2a·b + c − ½); the fix-up for vertices without diffuse or specular scrambles
+  the alpha units' B and C.
 - DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
   so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
 

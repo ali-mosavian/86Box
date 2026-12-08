@@ -29,7 +29,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `cp_tests`, `cp_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL, scratch writeback |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D engine, LOAD_PALETTE, 32 bpp host data scissor, SMALLTEXT headers by microcode build |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
-| `threed_setup_tests` … `threed_vertex_buffer_tests` (17 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
+| `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
 | `tcl_port_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_guard_tests`, `tcl_fog_tests`, `tcl_light_tests` | TCL memories, transform, clipping, guard band, fog, lighting |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
 | `trace_tests` | `BOX_VIDEO_TRACE` output and loop folding |
@@ -48,10 +48,10 @@ driver facts come from these traces, read by packet and register tallies and by 
 | --- | --- | --- |
 | Video BIOS 113-85534-101 | 7000 | POST |
 | Windows 98 SE, Catalyst 6.2 | 7000 | Install boots, desktop at 8 bpp, Quake III demo four (OpenGL), 3DMark99 (Direct3D) |
-| Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe, the Direct3D 7 bump probe (pixel-pipe and palette writes), the Direct3D 7 cube map probe, the Direct3D 7 vertex blend probe, the Direct3D 8 tweening probe |
+| Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe, the Direct3D 7 bump probe (pixel-pipe and palette writes), the Direct3D 7 cube map probe, the Direct3D 7 vertex blend probe, the Direct3D 8 tweening probe, the Direct3D 7 three-stage probe |
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
-| Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws, a Direct3D 7 cube map probe (pre-transformed directions, the TCL's normal and reflection vector, point and linear filtering), a Direct3D 7 vertex blend probe (one to three weights, moves, a scale and a turn, lit normals, blending off with weights in the vertices), a Direct3D 8 tweening probe (tween factors 0 to 1.5, a world and a view, lit normals) |
+| Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws, a Direct3D 7 cube map probe (pre-transformed directions, the TCL's normal and reflection vector, point and linear filtering), a Direct3D 7 vertex blend probe (one to three weights, moves, a scale and a turn, lit normals, blending off with weights in the vertices), a Direct3D 8 tweening probe (tween factors 0 to 1.5, a world and a view, lit normals), a Direct3D 7 three-stage probe (34 cases: each Direct3D op on stage 2, stages without textures, alpha ops, four stages; ValidateDevice and the registers per case) |
 | Debian 6.0, radeon KMS, xf86-video-ati 6.13.1, Mesa 7.7.1 | 7000, 7200 | X at 16 and 24 bpp, Composite, Xv textured video, Quake III and Enemy Territory timedemos |
 | Debian 6.0, radeon UMS (`radeon.modeset=0`), xf86-video-ati 6.13.1 with XAA, Mesa 7.7.1 DRI1 | 7000, 7200 | X at 16 and 24 bpp, overlay and textured Xv, glxgears (7000); Enemy Territory timedemo (7200) |
 
@@ -87,6 +87,8 @@ Results on the current model unless a build is named. Scores are the guest's own
 | Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 7 vertex blend probe, 11 draws | The same registers and matrices as XP for every draw; each frame the reference's through one rising ramp a channel |
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 8 tweening probe, 9 draws | Each frame as the reference renders it from Direct3D's tween rule; ValidateDevice passes each. Before 509152bbd2 the quads stayed at their first positions |
 | Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 8 tweening probe, 9 draws | The same registers as XP, the factor's draw included; each frame the reference's through one rising ramp a channel |
+| WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 three-stage probe, 34 cases | Each frame as a reference renders it from Direct3D's stage rules, but case 1.10, which matches the units as the driver programs them (stage 2 BLENDCURRENTALPHA blends by stage 0's alpha, [Drivers](ati-radeon-drivers.md#3d-use-2)). Before 96659d0e67 the third stage was not drawn and T2 read zero, 6 cases right; before cd7582f818 DOT3 was 4 times too large |
+| Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 7 three-stage probe, 34 cases | The same registers as XP for every case; each frame the reference's through one rising ramp a channel, case 1.10 as on XP |
 | Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
 | Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
 | Debian 6.0, KMS, textured video | 7000 | Xv YUY2, UYVY, YV12, I420 at 16 and 24 bpp | Right; 320x240 frames at 640x480, 46 to 55 fps |
