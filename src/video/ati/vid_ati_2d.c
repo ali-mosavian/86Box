@@ -2568,6 +2568,14 @@ ati_2d_reg_write(ati_2d_t *e, uint32_t off, uint32_t val, uint32_t mask)
             e->gui_dst_h = ((val & mask) >> 16) & 0x3fff;
             ati_2d_gui_op(e, (int) e->gui_dst_w, (int) e->gui_dst_h);
             return 1;
+        /* Width [23:16] and height [31:24], 8 bits each, [15:0] reserved
+           (M6 RRG: DST_HEIGHT_WIDTH_8, p. 2-109; RAGE 128 VR/GL Register
+           Reference Manual p. 7-5). */
+        case ATI_2D_DST_HEIGHT_WIDTH_8:
+            e->gui_dst_w = ((val & mask) >> 16) & 0xff;
+            e->gui_dst_h = ((val & mask) >> 24) & 0xff;
+            ati_2d_gui_op(e, (int) e->gui_dst_w, (int) e->gui_dst_h);
+            return 1;
             /* Single-field registers: the same state the packed forms set,
                each with its own field mask. Setup registers only latch; the
                write-only registers below that carry a size start the op. */

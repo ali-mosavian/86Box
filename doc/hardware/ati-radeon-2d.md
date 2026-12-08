@@ -342,7 +342,7 @@ The M6 RRG gives DP_MIX's SRC_SOURCE as ignored when SCALE_3D_FCN is non-zero (M
 | 1438h | DST_Y_X | W | x [13:0], y [29:16] | No | M6 RRG p. 2-92 |
 | 143Ch | DST_HEIGHT_WIDTH | W | width [13:0], height [29:16] | Yes | M6 RRG p. 2-93 |
 | 1588h | DST_WIDTH_X | W | x [13:0], width [29:16] | Yes, with the latched height | M6 RRG p. 2-109 |
-| 158Ch | DST_HEIGHT_WIDTH_8 | W | width [23:16], height [31:24], 0 to 256 | Yes (RRG); not modelled | M6 RRG p. 2-109 |
+| 158Ch | DST_HEIGHT_WIDTH_8 | W | width [23:16], height [31:24]; the RRG's range text, "0 to 256 (ZERO extent)", is unclear, and 0 draws nothing in the model | Yes | M6 RRG p. 2-109; RAGE 128 RRG p. 7-5; model test `height_width_8_tests` |
 | 1590h | SRC_X_Y | W | y [13:0], x [29:16] | No | M6 RRG p. 2-109 |
 | 1594h | DST_X_Y | W | y [13:0], x [29:16] | No | M6 RRG p. 2-110 |
 | 1598h | DST_WIDTH_HEIGHT | W | height [13:0], width [29:16] | Yes | M6 RRG p. 2-110 |
@@ -907,6 +907,7 @@ running ctest):
 | `hostdata_ring_tests` | The host-data ring: an operation HOST_DATA_LAST ends short completes from the slots, against ati-tests' fixture |
 | `hostdata_swap_tests` | RBBM_GUICNTL's four host-data swaps on the RRG's example dword |
 | `host_big_endian_tests` | HOST_BIG_ENDIAN_EN at 32, 16 and 8 bpp |
+| `height_width_8_tests` | DST_HEIGHT_WIDTH_8 starts a 9x5 fill at DST_X and DST_Y |
 | `overlap_blit_tests` | Register-started copies over their own source in each DP_CNTL direction, against ati-tests' fixtures |
 | `trans_blit_tests` | Catalyst 6.11's TRANS_BITBLT: function 4 skips the key, 5 draws only the key, under a mask that leaves alpha out |
 | `engine_time_tests` | A 2D paint's engine time: RBBM_STATUS reads 80070140h until it is done |
@@ -939,7 +940,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Brushes | Reserved types 2-5, 8, 9, 11 and 12 and type 14 on the R100; BRUSH_Y_X width (M6 RRG [2:0] and [10:8]); the origin's direction. |
 | Datatypes | Destination datatype 5 and the DDX-only 7 to 15; source datatypes 6 and 7. |
 | Lines | DST_LINE_START and DST_LINE_END's pixel rule, last pixel and pattern; whether DST_BRES_* exist on the R100. |
-| Other registers | DST_HEIGHT_WIDTH_8, DP_XOP, the endian swaps, DEFAULT2_*, BRUSH_SCALE, PD2_DATA and DP_DATATYPE [29]. |
+| Other registers | DST_HEIGHT_WIDTH_8's zero extent, DP_XOP, DP_SRC_ENDIAN and DP_DST_ENDIAN, DEFAULT2_*, BRUSH_SCALE, PD2_DATA. |
 | Destination cache | DSTCACHE_MODE's fields and reset (300h after POST); whether 1714h and 342Ch are one register. |
 | Engine time | Real 2D throughput by operation and format. |
 
@@ -977,7 +978,7 @@ measurement exists:
 - The source CLUT index steps on SRC_CLUT_DATA writes and SRC_CLUT_DATA_RD reads. Source datatypes 4, 6 and 7, and a
   CLUT source onto an 8 bpp destination, are not drawn.
 - The forms 11h to 18h and 1Ah to 1Ch and the DST_BRES_* lines are taken from the Rage 128. DST_WIDTH_BW is a fill.
-- Not modelled, kept as written: DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, DST_HEIGHT_WIDTH_8, DP_XOP,
+- Not modelled, kept as written: DST_LINE_START, DST_LINE_END and DST_LINE_PATCOUNT, DP_XOP,
   DP_DST_ENDIAN, DP_SRC_ENDIAN, DEFAULT2_PITCH_OFFSET, DEFAULT2_SC_BOTTOM_RIGHT, DSTCACHE_MODE,
   the cache busy bits and sign-magnitude scissors.
 - Engine time is memory bytes at the MC's rate; no per-operation setup time.

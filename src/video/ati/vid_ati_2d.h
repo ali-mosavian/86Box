@@ -54,6 +54,7 @@
 #define ATI_2D_SRC_Y_X                  0x1434
 #define ATI_2D_DST_Y_X                  0x1438
 #define ATI_2D_DST_HEIGHT_WIDTH         0x143c /* h << 16 | w, starts the op (the X drivers' copies) */
+#define ATI_2D_DST_HEIGHT_WIDTH_8       0x158c /* h << 24 | w << 16, 8 bits each, starts the op */
 #define ATI_2D_DP_GUI_MASTER_CNTL       0x146c
 #define ATI_2D_BRUSH_Y_X                0x1474 /* x [4:0], y [12:8], the line pattern's start [20:16] */
 #define ATI_2D_DP_BRUSH_BKGD_CLR        0x1478

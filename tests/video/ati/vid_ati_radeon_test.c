@@ -2088,6 +2088,32 @@ hostdata_swap_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DST_HEIGHT_WIDTH_8 (158Ch) starts a register op of width [23:16] and
+   height [31:24] at DST_X and DST_Y (M6 RRG p. 2-109; RAGE 128 VR/GL
+   Register Reference Manual p. 7-5): a 9x5 solid fill at (3, 2), 8 bpp,
+   linear, 1024 bytes a line. */
+static void
+height_width_8_tests(void)
+{
+    int ok = 1;
+
+    open_decoded(NULL);
+    wr(RADEON_MC_FB_LOCATION, FB_LOC);
+    memset(dev->svga.vram, 0, 8 * 1024);
+    wr(0x146c, GMC_FILL);
+    wr(0x147c, 0x5a); /* DP_BRUSH_FRGD_CLR */
+    wr(0x16e0, LINEAR);
+    wr(0x16e8, 0x1fff1fff);
+    wr(0x1438, (2u << 16) | 3);
+    wr(0x158c, (5u << 24) | (9u << 16));
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 16; x++)
+            ok &= dev->svga.vram[y * 1024 + x] == ((x >= 3 && x < 12 && y >= 2 && y < 7) ? 0x5a : 0);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* DP_DATATYPE [29] HOST_BIG_ENDIAN_EN reverses the bytes of each 32 bpp
    host-data pixel and swaps those of each 16 bpp one (RAGE 128 VR/GL
    Register Reference Manual: DP_DATATYPE, p. 7-36), and leaves 8 bpp
@@ -4826,6 +4852,7 @@ main(void)
     hostdata_ring_tests();
     hostdata_swap_tests();
     host_big_endian_tests();
+    height_width_8_tests();
     smalltext_tests();
     trans_blit_tests();
     mpeg_tests();
