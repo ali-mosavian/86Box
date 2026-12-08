@@ -489,14 +489,14 @@ volatile: a volatile reset (see below) clears it.
 
 | MMIO | Name (nouveau / envytools) | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. |
+| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. Vertices 0–2 are the solid classes' points: lines take 0 and 1 in turn, triangles 0–2, rectangles and GDI rectangles 0. Vertices 3–7 hold an image's sizes and point (envytools' `MthdIfcSize`, `MthdVtxXy`): SIZE_IN at 3 (the width; Y the height negated) and the height again at 7's Y, POINT at 4, SIZE_OUT at 5. Where NV4 counts the image's pixels is not documented; the model keeps the next pixel's column and row at vertex 6. |
 | `400480h + 4*i` | ABS_Y_RAM / VTX_Y[i] | RW | ? | Absolute Y, as above, up to `4004FCh`. |
 | `400500h` | X_MISC / XY_D[0] | RW | ? | Mask `300000FFh`. X coordinate state. |
 | `400504h` | Y_MISC / XY_D[1] | RW | ? | Mask `300000FFh`. Y coordinate state. |
 | `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17. |
 | `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation. Write sets `VALID1` bit 16. |
 | `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. |
-| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh`. nouveau's initial channel value is `0001FFFFh`. |
+| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh`. Bits 31:28 name the vertex the next point goes to (envytools' `pgraph_vtxid`): a pair's first point sets 0, lines then toggle 0 and 1, triangle meshes run 0 to 2. nouveau's initial channel value is `0001FFFFh`. |
 | `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. |
 | `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. |
 | `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes. A volatile reset writes `55555555h`. |
@@ -1314,7 +1314,17 @@ where no NV15 measurement exists:
   saves with each channel: the vertex RAM, `MMIO 400500h`–`400538h`,
   `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
   masks in the register tables. `SOURCE_COLOR` and `MONO_COLOR0` set their
-  `VALID1` bits; `SOURCE_COLOR` is the colour the 2D classes draw with. Every
+  `VALID1` bits; `SOURCE_COLOR` is the colour the 2D classes draw with. The
+  solid classes draw from vertices 0–2 and `XY_A`, images from vertices 3–7,
+  so the resource manager's save and restore moves them with the channel, on
+  NV4 and NV5 too. Before, they were one copy for all channels and the saved
+  words were storage: a polyline went on from another channel's point and an
+  image's rows landed where another channel's image ended. 71.89 on the
+  GeForce 256 and 6.50, 5.32 and Linux 71.86 on the GeForce2 now keep two
+  channels' polylines and images apart (nvclass two-channel cases). Still one copy:
+  the GDI class's text and bitmap position and colours other than
+  `COLOR1_A`, blit points, stretched and scaled images, indexed images'
+  palette offset and which vertices a triangle mesh has. Every
   other offset, including `DEBUG_0`–`DEBUG_4`, `STATE3D`, the bundle words
   `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
   `MMIO 400F00h`–`400F48h`, reads 0 and ignores writes.

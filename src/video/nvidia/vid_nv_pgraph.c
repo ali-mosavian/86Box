@@ -452,9 +452,14 @@ nv_pgraph_init(nv_t *d)
 
     const uint16_t dma_pitch = d->chip->graph_dma_pitch;
     const uint16_t status = d->chip->graph_status;
+    nv4_graph_add_block(d, 0x400, 0x408, nv_shape_register_read, nv_shape_register_write);
+    nv4_graph_add_block(d, 0x480, 0x488, nv_shape_register_read, nv_shape_register_write);
+    nv4_graph_add_block(d, 0x40c, 0x418, nv_image_register_read, nv_image_register_write);
+    nv4_graph_add_block(d, 0x48c, 0x49c, nv_image_register_read, nv_image_register_write);
     nv4_graph_add_block(d, 0x434, 0x434, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x4b4, 0x4b4, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x50c, 0x50c, nv_shape_register_read, nv_shape_register_write);
+    nv4_graph_add_block(d, 0x514, 0x514, nv_shape_register_read, nv_shape_register_write);
     nv4_graph_add_block(d, 0x53c, 0x548, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x560, 0x56c, nv_gdi_register_read, nv_gdi_register_write);
     nv4_graph_add_block(d, 0x600, 0x60c, nv_ctx_register_read, nv_ctx_register_write);
@@ -488,20 +493,22 @@ nv4_graph_block(const nv_t *d, uint32_t addr)
 }
 
 /* Context words that only the driver's channel save and restore use. NVIDIA's
-   resource manager reads each one on save and writes it back on restore. */
+   resource managers read each one on save and write it back on restore. The
+   vertex RAM's vertices 0-6, vertex 7's Y and XY_A are the shape and image
+   modules'. */
 static uint32_t *
-nv10_graph_saved_word(nv_graph_t *graph, uint32_t addr, uint32_t *mask)
+nv_graph_saved_word(nv_graph_t *graph, uint32_t addr, uint32_t *mask)
 {
     static const struct {
         uint16_t first, last;
         uint32_t mask;
     } words[] = {
-        { 0x400, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
-        { 0x438, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
+        { 0x41c, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
+        { 0x438, 0x47c, UINT32_MAX },
+        { 0x4a0, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
         { 0x4b8, 0x4fc, UINT32_MAX },
         { 0x500, 0x504, 0x300000ff }, // X_MISC, Y_MISC
         { 0x510, 0x510, 0x00ffffff }, // MISC24_0
-        { 0x514, 0x514, 0xf113ffff }, // XY_LOGIC_MISC0
         { 0x518, 0x51c, 0x00111031 }, // XY_LOGIC_MISC1, _2
         { 0x520, 0x520, 0x7f7f1111 }, // XY_LOGIC_MISC3
         { 0x524, 0x530, UINT32_MAX }, // CLIPX_0, _1, CLIPY_0, _1
@@ -517,7 +524,7 @@ nv10_graph_saved_word(nv_graph_t *graph, uint32_t addr, uint32_t *mask)
     for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
         if (addr >= words[i].first && addr <= words[i].last && !(addr & 3)) {
             *mask = words[i].mask;
-            return &graph->saved_words[(addr - NV10_PGRAPH_SAVED_BASE) >> 2];
+            return &graph->saved_words[(addr - NV4_PGRAPH_SAVED_BASE) >> 2];
         }
     }
     return NULL;
@@ -551,9 +558,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
             *mask = 0xffff;
         return &graph->context[(addr >> 2) & 7][field];
     }
-    if (!chip->graph_saved_words)
-        return NULL;
-    return nv10_graph_saved_word(graph, addr, mask);
+    return nv_graph_saved_word(graph, addr, mask);
 }
 
 /* `completes` is set when the access reads the register's last byte. */

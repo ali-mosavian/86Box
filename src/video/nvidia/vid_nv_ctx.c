@@ -515,7 +515,6 @@ uint32_t
 nv_ctx_register_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_ctx_state_t *ctx = &d->graph.ctx;
-    const int color = d->chip->graph_color_registers;
     if (addr >= NV4_PGRAPH_PATTERN_COLOR && addr < NV4_PGRAPH_PATTERN_COLOR_END)
         return ctx->pattern.colors[(addr - NV4_PGRAPH_PATTERN_COLOR) >> 2];
     switch (addr) {
@@ -525,9 +524,9 @@ nv_ctx_register_read(nv_t *d, uint32_t addr, int completes)
         case NV3_UCLIP_YMIN: return ctx->clip_min[1];
         case NV3_UCLIP_XMAX: return ctx->clip_max[0];
         case NV3_UCLIP_YMAX: return ctx->clip_max[1];
-        case NV4_PGRAPH_BITMAP_MONO_COLOR0: return color ? ctx->mono_color0 : 0;
+        case NV4_PGRAPH_BITMAP_MONO_COLOR0: return ctx->mono_color0;
         case NV4_PGRAPH_ROP: return ctx->rop;
-        case NV4_PGRAPH_BETA1: return color ? ctx->beta : 0;
+        case NV4_PGRAPH_BETA1: return ctx->beta;
         case NV4_PGRAPH_BETA4: return ctx->beta4;
         case NV4_PGRAPH_PATTERN_MONO_COLOR0: return ctx->pattern.color[0];
         case NV4_PGRAPH_PATTERN_MONO_COLOR1: return ctx->pattern.color[1];
@@ -544,7 +543,6 @@ void
 nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_ctx_state_t *ctx = &d->graph.ctx;
-    const int color = d->chip->graph_color_registers;
     if (addr >= NV4_PGRAPH_PATTERN_COLOR && addr < NV4_PGRAPH_PATTERN_COLOR_END) {
         ctx->pattern.colors[(addr - NV4_PGRAPH_PATTERN_COLOR) >> 2] = value & 0xffffff;
         return;
@@ -557,16 +555,11 @@ nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV3_UCLIP_XMAX: ctx->clip_max[0] = value & 0x3ffff; return;
         case NV3_UCLIP_YMAX: ctx->clip_max[1] = value & 0x3ffff; return;
         case NV4_PGRAPH_BITMAP_MONO_COLOR0:
-            if (color) {
-                ctx->mono_color0 = value;
-                nv_pgraph_set_vertex_valid(d, 0, 1u << 17);
-            }
+            ctx->mono_color0 = value;
+            nv_pgraph_set_vertex_valid(d, 0, 1u << 17);
             return;
         case NV4_PGRAPH_ROP: ctx->rop = value; return;
-        case NV4_PGRAPH_BETA1:
-            if (color)
-                ctx->beta = nv_ctx_beta_factor(value);
-            return;
+        case NV4_PGRAPH_BETA1: ctx->beta = nv_ctx_beta_factor(value); return;
         case NV4_PGRAPH_BETA4: ctx->beta4 = value; return;
         case NV4_PGRAPH_PATTERN_MONO_COLOR0: ctx->pattern.color[0] = value; return;
         case NV4_PGRAPH_PATTERN_MONO_COLOR1: ctx->pattern.color[1] = value; return;

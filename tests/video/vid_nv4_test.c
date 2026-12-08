@@ -1610,6 +1610,102 @@ test_2d_polyline32(void)
     nv3_rig_destroy(r);
 }
 
+/* The 2D words NVIDIA's resource managers save with a channel on a context switch and write back when it returns
+   (nvHalGrUnloadChannelContext_NV04 and nvHalGrLoadChannelContext_NV04 in 29.57; the NV10 pair takes the same 2D
+   words): the vertex RAM, 400500h-400538h (VALID1, SOURCE_COLOR, the XY logic) and 400600h-40060Ch (MONO_COLOR0,
+   ROP3, BETA_AND, BETA_PREMULT). */
+static const struct {
+    uint32_t first, last;
+} rm_2d_ranges[] = {
+    { 0x400400, 0x4004fc },
+    { 0x400500, 0x400538 },
+    { 0x400600, 0x40060c },
+};
+
+#define RM_2D_WORDS (64 + 15 + 4)
+
+static void
+rm_2d_unload(nv3_rig_t *r, uint32_t *words)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
+        for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
+            words[n++] = rd(r, addr);
+}
+
+static void
+rm_2d_load(nv3_rig_t *r, const uint32_t *words)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
+        for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
+            wr(r, addr, words[n++]);
+}
+
+/* Two channels drawing 2D share PGRAPH; the resource manager's save and restore of the words above is all that keeps
+   them apart. A line's end point and colour, and the colour and beta registers, come back with the channel: its
+   polyline goes on from its own line. Before, the TNT and TNT2 kept no colour registers and no chip kept the line
+   in the vertex RAM, so the polyline started at the other channel's point in the other channel's colour. */
+static void
+test_2d_line_state_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101805c, 0x0e00);
+    uint32_t   saved[RM_2D_WORDS];
+
+    nv4_method(r, 1, 0x304, 0x00ff0000);
+    nv4_method(r, 1, 0x400, 0x00030002); /* (2, 3) */
+    nv4_method(r, 1, 0x404, 0x000a0015); /* to (21, 10) */
+    wr(r, 0x400600, 0x00123456);
+    wr(r, 0x400608, 0x3f800000);
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x304, 0x000000ff); /* the other channel's line */
+    nv4_method(r, 1, 0x400, 0x00100019);
+    nv4_method(r, 1, 0x404, 0x001c001e);
+    wr(r, 0x400600, 0x00654321);
+    wr(r, 0x400608, 0);
+    rm_2d_load(r, saved);
+    nv4_method(r, 1, 0x500, 0x001d0003); /* on to (3, 29) */
+    CHECK((vram32(r, 10 * SURFACE_PITCH + 21 * 4) & 0xffffff) == 0xff0000 &&
+              (vram32(r, 28 * SURFACE_PITCH + 4 * 4) & 0xffffff) == 0xff0000,
+          "the polyline from (21, 10): %08x .. %08x", vram32(r, 10 * SURFACE_PITCH + 21 * 4),
+          vram32(r, 28 * SURFACE_PITCH + 4 * 4));
+    CHECK(rd(r, 0x400600) == 0x00123456 && rd(r, 0x400608) == 0x3f800000, "MONO_COLOR0 %08x, BETA_AND %08x",
+          rd(r, 0x400600), rd(r, 0x400608));
+    nv3_rig_destroy(r);
+}
+
+/* An image from the CPU (61h) goes on where it stopped when its channel comes back, after another channel's image. */
+static void
+test_2d_image_cursor_across_switch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+    uint32_t   saved[RM_2D_WORDS];
+
+    nv4_method(r, 1, 0x304, 0x00040003); /* 2x3 at (3, 4) */
+    nv4_method(r, 1, 0x308, 0x00030002);
+    nv4_method(r, 1, 0x30c, 0x00030002);
+    nv4_method(r, 1, 0x400, 0x00111111);
+    nv4_method(r, 1, 0x404, 0x00222222);
+    rm_2d_unload(r, saved);
+    nv4_method(r, 1, 0x304, 0x00160014); /* the other channel's 1x1 at (20, 22) */
+    nv4_method(r, 1, 0x308, 0x00010001);
+    nv4_method(r, 1, 0x30c, 0x00010001);
+    nv4_method(r, 1, 0x400, 0x00999999);
+    rm_2d_load(r, saved);
+    for (unsigned i = 0; i < 4; i++)
+        nv4_method(r, 1, 0x408 + 4 * i, 0x00333333 + 0x00111111 * i);
+    CHECK((vram32(r, 22 * SURFACE_PITCH + 20 * 4) & 0xffffff) == 0x999999, "the other image %08x",
+          vram32(r, 22 * SURFACE_PITCH + 20 * 4));
+    for (unsigned i = 0; i < 4; i++) {
+        const uint32_t at = (5 + i / 2) * SURFACE_PITCH + (3 + i % 2) * 4;
+        CHECK((vram32(r, at) & 0xffffff) == 0x333333 + 0x111111 * i, "row %u pixel %u: %08x", 1 + i / 2, i % 2,
+              vram32(r, at));
+    }
+    nv3_rig_destroy(r);
+}
+
 /* The solid-shape forms envytools' hwtest gives classes 5Ch and 5Dh (pgraph_class_solid.cc) beside the 16-bit ones:
    5Ch's CPOLYLINE (600h + 8i the color, 604h + 8i the point it draws to); 5Dh's TRIANGLE32 (320h-334h, X then Y of three
    vertices, 334h draws), its 32-bit mesh (480h + 8i X, 484h + 8i Y, which draws), CTRIANGLE (500h + 10h·i the color,
@@ -5480,6 +5576,8 @@ static const test_t twod_tests[] = {
     { "line into Y8",              test_2d_line_y8                 },
     { "polyline",                  test_2d_polyline                },
     { "polyline32",                test_2d_polyline32              },
+    { "line state across a switch", test_2d_line_state_across_switch },
+    { "image cursor across a switch", test_2d_image_cursor_across_switch },
     { "solid shape forms",         test_2d_solid_shape_forms       },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },

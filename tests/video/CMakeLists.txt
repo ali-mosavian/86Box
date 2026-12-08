@@ -420,7 +420,8 @@ if(BUILD_TESTING)
         "2d:IFC into Y8" "2d:IFC A8R8G8B8 into A8R8G8B8" "2d:IFC X8R8G8B8 into 32 bits" "2d:blit 32 bits"
         "2d:GDI mono 32 bits" "2d:GDI rectangle into Y32" "2d:line" "2d:stretched image (class 76)"
         "2d:stretched image into Y8" "2d:GDI pattern ROP 32 bits" "2d:blit pattern ROP 32 bits"
-        "2d:transparent pattern" "2d:linear notifier PTE" "2d:line into Y8" "2d:polyline" "2d:polyline32" "2d:solid shape forms"
+        "2d:transparent pattern" "2d:linear notifier PTE" "2d:line into Y8" "2d:polyline" "2d:polyline32"
+        "2d:line state across a switch" "2d:image cursor across a switch" "2d:solid shape forms"
         "2d:transparent pattern on Y8" "2d:opaque pattern on Y8" "2d:context methods" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:patched surface" "2d:FIFO access at reset" "2d:beta1 class (12h)" "2d:absent class"
         "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait"
         "2d:indexed A8R8G8B8 palette into R5G6B5"
@@ -451,7 +452,7 @@ if(BUILD_TESTING)
     set(nv15_tests
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks"
-        "2d:patched surface"
+        "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "card:software interrupt" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "2d:FIFO access at reset"
         "pfifo:timeslice FLIP_WAIT" "pfifo:timeslice one channel" "pfifo:pushbuffer bus time"
         "pfifo:pushbuffer bus shared" "pfifo:manual switch DMA_CTL"

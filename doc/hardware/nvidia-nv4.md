@@ -172,6 +172,21 @@ none of them: there `64h`–`66h` are images ([NV5](nvidia-nv5.md)), and the
 others are absent. Neither chip has NV10's `62h`, `7Bh` or `89h` (envytools'
 `pgraph.cc`); the model took their binds and format methods before.
 
+Two channels drawing 2D share PGRAPH; the resource manager keeps them apart.
+On the context-switch interrupt 29.57's `nvHalGrUnloadChannelContext_NV04`
+reads 322 words of the outgoing channel and `nvHalGrLoadChannelContext_NV04`
+writes the incoming one's back. Its 2D words are `SOURCE_COLOR` (`40050Ch`),
+the vertex RAM (`400400h`–`4004FCh`), `400500h`–`400538h` (`VALID1` and the
+XY logic), `MONO_COLOR0` (`400600h`) and `BETA_AND` (`400608h`). The model
+keeps them and draws from them as on NV10
+([PGRAPH](nvidia-nv15-pgraph.md)): line and triangle points, an image's
+position and the solid colour. Before, the TNT and TNT2 read 0 there and
+dropped the restore, so a second channel's drawing changed the first's colour,
+its polyline's start and its image's next row. With the words kept, two
+channels' rectangles, GDI rectangles, polylines and images interleaved across
+switches draw as on one channel under 3.68 (Win98), 6.50 and 29.57 (XP) on
+the TNT and 71.84 and 72.14 on the TNT2 (nvclass two-channel cases, traced).
+
 ## Direct3D
 
 Classes 54h and 55h are the shared ones, drawn through gfx3d

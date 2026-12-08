@@ -396,14 +396,12 @@ typedef struct nv_chip_t {
     uint16_t graph_ctx_user;              /* CTX_USER register */
     uint16_t graph_ctx_current;           /* the current object's context words */
     uint16_t graph_ctx_cache;             /* CTX_CACHE: the subchannels' context words, up to 200h */
-    uint8_t  graph_saved_words;           /* context words only the driver saves and restores */
     uint8_t  graph_trap_channel_shift;    /* TRAP_ADDR: channel position */
     uint8_t  graph_trap_subchannel_shift; /* TRAP_ADDR: subchannel position */
     uint16_t graph_status;                /* SURFACE_TYPE; CTX_VALID and NOTIFY follow it */
     uint32_t graph_notify_mask;           /* writable NOTIFY bits */
     uint32_t graph_intr_mask;             /* writable INTR_EN bits */
     uint16_t graph_dma_pitch;             /* M2MF DMA_PITCH register */
-    uint8_t  graph_color_registers;       /* SOLID_COLOR, MONO_COLOR0 and BETA_AND registers */
     uint8_t  graph_busy;                  /* the STATUS busy bit and the busy time drawing takes */
     uint8_t  graph_pipes;                 /* pixel pipelines: a draw's core clocks are its fragments over them */
     uint8_t  graph_tmus_per_pipe;         /* texture units a pipeline: each more as many textures take a pass more */
@@ -499,13 +497,13 @@ typedef struct {
     uint32_t        beta, beta4, mono_color0;
 } nv_ctx_state_t;
 
-/* vid_nv_shape.c: the solid color and the vertices of lines and triangles,
-   which the GDI class shares. */
+/* vid_nv_shape.c: SOURCE_COLOR, vertices 0-2 of the vertex RAM and XY_A, whose
+   bits 31:28 pick the vertex written next; the GDI class shares the color and
+   vertex 0. `vertices` marks the vertices a triangle mesh has. */
 typedef struct {
-    uint32_t color, point;
-    int32_t  line[3], line_end[2];
-    int32_t  x[3], y[3];
-    unsigned next_vertex, vertices;
+    uint32_t color, xy_a;
+    int32_t  vertex[3][2]; /* X, Y */
+    unsigned vertices;
 } nv_shape_state_t;
 
 /* vid_nv_gdi.c: the bitmap of a monochrome expansion streams in 32-bit
@@ -674,7 +672,7 @@ typedef struct {
     uint32_t fifo_stage_method, fifo_stage_data;
     uint32_t current[5], context[8][5];
     uint32_t context_valid, vertex_valid;
-    uint32_t saved_words[NV10_GRAPH_SAVED_WORDS];
+    uint32_t saved_words[NV4_GRAPH_SAVED_WORDS];
 
     nv10_tile_t          tile[NV10_TILE_COUNT]; /* vid_nv_pfb.c */
     nv_surface_state_t   surface;
@@ -812,7 +810,7 @@ typedef struct {
     nv_gfx3d_frame_t  target; /* the last 3D color target */
 } nv_gfx3d_t;
 
-#define NV_PGRAPH_BLOCKS 17
+#define NV_PGRAPH_BLOCKS 22
 
 typedef struct nv_t {
     svga_t svga;
@@ -1353,6 +1351,8 @@ extern const nv_class_t nv3_surface_zeta_class;
 
 /* vid_nv_image.c */
 nv_2d_cursor_t         *nv_image_cursor(nv_t *d);
+uint32_t                nv_image_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_image_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv_iifc_class;
 extern const nv_class_t nv5_iifc64_class;
 extern const nv_class_t nv_ifc_class;

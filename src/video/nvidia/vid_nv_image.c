@@ -16,6 +16,49 @@ nv_image_cursor(nv_t *d)
     return &d->graph.image.cursor;
 }
 
+/* Sets the low (`half` 0) or high 16 bits of `word`. */
+static void
+nv_image_set_half(uint32_t *word, unsigned half, uint32_t value)
+{
+    const unsigned shift = half * 16;
+    *word = (*word & ~(0xffffu << shift)) | (value & 0xffff) << shift;
+}
+
+/* The image cursor as vertices 3-7 of the vertex RAM hold it (X at 40040Ch + 4i, Y at 40048Ch + 4i), after
+   envytools' MthdIfcSize and MthdVtxXy: SIZE_IN at vertex 3 (the width, the height negated) and the height again at
+   vertex 7's Y, POINT at vertex 4, SIZE_OUT at vertex 5. envytools leaves open where NV4 counts the pixels; the
+   emulator keeps the next one's column and row at vertex 6. NVIDIA's resource managers save these words with a
+   channel and write them back when it returns, so an image goes on where its channel stopped. */
+uint32_t
+nv_image_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    const nv_2d_cursor_t *cursor = &d->graph.image.cursor;
+    const unsigned        axis   = (addr >> 7) & 1;
+    nv_pgraph_settle(d);
+    switch ((addr >> 2) & 0x1f) {
+        case 3: return axis ? -(cursor->in_size >> 16) : cursor->in_size & 0xffff;
+        case 4: return (uint32_t) (int16_t) (cursor->point >> (axis * 16));
+        case 5: return (cursor->out_size >> (axis * 16)) & 0xffff;
+        case 6: return axis ? cursor->row : cursor->column;
+        default: return cursor->in_size >> 16; /* vertex 7's Y */
+    }
+}
+
+void
+nv_image_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_2d_cursor_t *cursor = &d->graph.image.cursor;
+    const unsigned  axis   = (addr >> 7) & 1;
+    nv_pgraph_settle(d);
+    switch ((addr >> 2) & 0x1f) {
+        case 3: nv_image_set_half(&cursor->in_size, axis, axis ? -value : value); return;
+        case 4: nv_image_set_half(&cursor->point, axis, value); return;
+        case 5: nv_image_set_half(&cursor->out_size, axis, value); return;
+        case 6: *(axis ? &cursor->row : &cursor->column) = value; return;
+        default: nv_image_set_half(&cursor->in_size, 1, value); return;
+    }
+}
+
 /* The pixels of an image that arrive in `format`: NV1's Y8 four to a word, as envytools' MthdIfcData swaps their
    bytes. */
 static unsigned

@@ -257,6 +257,11 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)); before, each free
   took the whole poll.
 
+- The 2D colour registers (`SOURCE_COLOR`, `MONO_COLOR0`, `BETA_AND`) and the
+  2D context words switch with each channel as on NV4
+  ([NV4 2D](nvidia-nv4.md#2d)); before, they read 0 and the resource
+  manager's restore was dropped.
+
 - `PMC_INTR_0` bit 31 is the software interrupt, which `PMC_INTR_EN_0` = 2
   lets reach INTA (`pmc_soft_intr`), as on NV4 (`nv4ref.h`; not isolated on a
   TNT2). NVIDIA's Linux 71.86, whose legacy branch covers the TNT2, tests the interrupt line that way in
