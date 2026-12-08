@@ -454,7 +454,7 @@ reprogram PGRAPH after it.
 | 11 | STATE_INVALID | Required state was not set. |
 | 12 | DOUBLE_NOTIFY | `0104h` arrived while a notifier was already armed. |
 | 13 | NOTIFY_IN_USE | `0180h` (DMA_NOTIFY) arrived while a Celsius WARNING (`0108h` 1 or 2, `NOTIFY` bit 24) was armed: PRAMIN takes the new notifier, the context cache keeps the old one; `NSTATUS` STATE_IN_USE (envytools' MthdDmaNotify, nvhw `nv04_pgraph_blowup`). |
-| 14 | METHOD_CNT | Method count error. |
+| 14 | METHOD_CNT | A Direct3D vertex's last word (`54h`/`55h`/`94h`/`95h`) arrived with some of the vertex's words missing while the vertex `VALID1` bits 19:16 name is not valid (see `VALID2`); `NSTATUS` INVALID_STATE (envytools' `MthdD3D56TlvUv`, nvhw `nv04_pgraph_blowup`). |
 | 15 | BFR_NOTIFICATION | Buffer notification. |
 | 16 | DMA_VTX_PROTECTION | A vertex fetch through the vertex DMA object violated it (NV10 family). |
 | 17 | DMA_WIDTH_A | DMA A width error (NV10 family). |
@@ -520,7 +520,7 @@ volatile: a volatile reset (see below) clears it.
 | `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. Set by the GDI's clip methods (a second point is the far corner), the stretched and scaled images' and the texture upload's (by axis), through the clip vertex as the user clip; each sets `VALID1` bit 20, on NV5 only while bit 29 is set (`nv04_pgraph_set_clip`). |
 | `400568h`, `40056Ch` | ABS_UCLIPA_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Object clip maximum; a volatile reset writes `FFFFh`. |
 | `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. A scaled image's source size in `MISC24_1`: the width in 10:0, the height in 21:11 (`MthdSifmSrcSize`). |
-| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh` (TNT family `1FFFFFFFh`). |
+| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh` (TNT family `1FFFFFFFh`). A Direct3D vertex word (`54h`, `55h`, `94h`, `95h`) sets its bit: X 5, Y 4, Z 3, RHW 2, COLOR 1, SPECULAR 0, U (U0) 6, and for `55h`/`95h` V0 7 and U1 8; every word but the last also clears vertex `i`'s `VALID1` bit `i`. The last word (V, V1) completes the vertex when bits 6:0 (8:0 for `55h`/`95h`) are all set: `VALID1` bit `i` set, `VALID1` bits 19:16 = `i`, those `VALID2` bits clear. Otherwise, if the vertex bits 19:16 name is not valid, it raises METHOD_CNT. The vertex is taken either way (envytools' `MthdD3D56TlvUv`). |
 | `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. `MISC32_1`: the GDI's set-bit colour (COLOR1_C to _G, `VALID1` bit 18), a pair's high data word, a scaled image's POINT. |
 | `400588h` | DIMX_TEXTURE | RW | ? | Mask `0000FFFFh`. Class `7Bh` state. |
 | `40058Ch` | WDIMX_TEXTURE | RW | ? | Mask `0001FFFFh`. Class `7Bh` state. |
@@ -1477,7 +1477,7 @@ where no NV15 measurement exists:
   traced workloads NVIDIA's drivers send flip data 0–3 only, so the stalls are
   not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and
   LIMIT_ZETA (the model clips to the surface instead), DMA_R/W_PROTECTION,
-  METHOD_CNT, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and
+  BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and
   `INTR` bits 8 and 9 (TLB_PRESENT_A/B): see
   [Open hardware checks](#open-hardware-checks).
 - With `DEBUG_3` bits 20 and 21 set, every method but `0000h` raises DATA_ERROR

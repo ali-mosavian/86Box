@@ -1342,6 +1342,8 @@ void                             nv_pgraph_warning_method(nv_t *d, unsigned subc
 const nv_class_t                *nv_pgraph_class(const nv_t *d, unsigned id);
 uint32_t                         nv_pgraph_vertex_valid(const nv_t *d);
 void                             nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set);
+uint32_t                         nv_pgraph_valid2(nv_t *d);
+void                             nv_pgraph_set_valid2(nv_t *d, uint32_t clear, uint32_t set);
 unsigned                         nv_pgraph_channel(const nv_t *d);
 int                              nv_pgraph_loaded(const nv_t *d);
 void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);

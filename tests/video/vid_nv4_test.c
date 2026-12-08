@@ -3579,8 +3579,8 @@ test_3d_vertex_format_exception(void)
             nv3_rig_t *r      = surface ? nv4_3d_setup(classes[c].id) : nv4_2d_setup(4, 0x01000000u | classes[c].id, 0);
 
             wr(r, 0x40008c, rd(r, 0x40008c) | (check ? 1u << 22 : 0));
-            nv4_method(r, 1, classes[c].last - 4, 0);
-            nv4_method(r, 1, classes[c].last, 0);
+            for (uint32_t m = 0x400; m <= classes[c].last; m += 4) /* a whole vertex: no METHOD_CNT */
+                nv4_method(r, 1, m, 0);
             CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (raised ? 0x200u : 0) &&
                       rd(r, 0x400104) == (raised ? tnt->error_status >> 2 : 0) &&
                       rd(r, 0x400100) == (raised ? tnt->error_intr : 0),
@@ -3589,6 +3589,53 @@ test_3d_vertex_format_exception(void)
                   rd(r, 0x400104), rd(r, 0x400100));
             nv3_rig_destroy(r);
         }
+}
+
+/* envytools' MthdD3D56Tlv*: each vertex word sets its VALID2 bit (X 5, Y 4, Z 3, RHW 2, COLOR 1, SPECULAR 0, U 6,
+   V 7, 55h's U1 8) and clears the vertex's VALID bit; the last word (54h's V, 55h's V1) completes the vertex when
+   VALID2 holds bits 6:0 (8:0 on 55h): VALID gets its bit and its index in bits 19:16, VALID2 loses those bits. An
+   incomplete vertex whose predecessor (VALID 19:16) is not valid either raises METHOD_CNT, NSTATUS INVALID_STATE; the
+   vertex is taken. Before, vertex words left VALID and VALID2 alone and raised nothing. */
+static void
+test_3d_vertex_method_count(void)
+{
+    static const struct {
+        uint32_t id, stride, mask;
+    } classes[] = { { 0x54, 0x20, 0x7f }, { 0x55, 0x28, 0x1ff } };
+
+    for (unsigned c = 0; c < 2; c++) {
+        nv3_rig_t     *r    = nv4_3d_setup(classes[c].id);
+        const uint32_t last = 0x400 + classes[c].stride - 4;
+
+        wr(r, 0x400508, 0);
+        wr(r, 0x400578, 0);
+        for (uint32_t m = 0x400; m < last; m += 4)
+            nv4_method(r, 1, m, 0);
+        CHECK((rd(r, 0x400578) & classes[c].mask) == classes[c].mask && !(rd(r, 0x400508) & 1),
+              "%02xh vertex 0 before its last word: VALID2 %08x, VALID %08x", classes[c].id, rd(r, 0x400578),
+              rd(r, 0x400508));
+        nv4_method(r, 1, last, 0);
+        CHECK(!(rd(r, 0x400578) & classes[c].mask) && (rd(r, 0x400508) & 0xf0001) == 1 && !rd(r, 0x400108),
+              "%02xh vertex 0 whole: VALID2 %08x, VALID %08x, NSOURCE %08x", classes[c].id, rd(r, 0x400578),
+              rd(r, 0x400508), rd(r, 0x400108));
+        for (uint32_t m = 0x400; m <= last; m += 4)
+            nv4_method(r, 1, m + classes[c].stride, 0);
+        CHECK((rd(r, 0x400508) & 0xf0003) == 0x10003 && !rd(r, 0x400108),
+              "%02xh vertex 1 whole: VALID %08x, NSOURCE %08x", classes[c].id, rd(r, 0x400508), rd(r, 0x400108));
+        nv4_method(r, 1, last + 2 * classes[c].stride, 0);
+        CHECK((rd(r, 0x400508) & 0xf0007) == 0x10003 && !rd(r, 0x400108),
+              "%02xh vertex 2's last word alone, vertex 1 named and valid: VALID %08x, NSOURCE %08x", classes[c].id,
+              rd(r, 0x400508), rd(r, 0x400108));
+        wr(r, 0x400508, 0x30008);
+        nv4_method(r, 1, 0x400 + 3 * classes[c].stride, 0); /* vertex 3's X clears its VALID bit */
+        nv4_method(r, 1, last + 3 * classes[c].stride, 0);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400508) & 8) && rd(r, 0x400108) == 0x4000 &&
+                  rd(r, 0x400104) == tnt->error_status >> 2 && rd(r, 0x400100) == tnt->error_intr,
+              "%02xh vertex 3's last word, vertex 3 named and not valid: CACHE1 PUT %03x GET %03x, VALID %08x, "
+              "NSOURCE %08x, NSTATUS %08x, INTR %08x", classes[c].id, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400508),
+              rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400100));
+        nv3_rig_destroy(r);
+    }
 }
 
 /* Utah-GLX leaves the 3D clip open (16384x16384) over surfaces that end sooner: their rows past the limit draw nothing.
@@ -8286,6 +8333,7 @@ static const test_t threed_tests[] = {
     { "D3D methods",         test_3d_d3d_methods         },
     { "STATE3D check",       test_3d_state3d_check       },
     { "vertex format exception", test_3d_vertex_format_exception },
+    { "vertex method count",   test_3d_vertex_method_count   },
     { "Celsius state methods", test_3d_celsius_state_methods },
     { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
     { "Celsius warning report", test_3d_celsius_warning_report },

@@ -85,6 +85,36 @@ nv_pgraph_error(nv_t *d, uint32_t source)
     (void) source;
 }
 
+uint32_t
+nv_pgraph_vertex_valid(const nv_t *d)
+{
+    (void) d;
+    return 0;
+}
+
+void
+nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set)
+{
+    (void) d;
+    (void) clear;
+    (void) set;
+}
+
+uint32_t
+nv_pgraph_valid2(nv_t *d)
+{
+    (void) d;
+    return 0;
+}
+
+void
+nv_pgraph_set_valid2(nv_t *d, uint32_t clear, uint32_t set)
+{
+    (void) d;
+    (void) clear;
+    (void) set;
+}
+
 uint32_t *
 nv_pgraph_object(nv_t *d, unsigned subchannel)
 {

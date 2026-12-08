@@ -468,11 +468,29 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
     return 1;
 }
 
-/* A vertex's last word (54h's V, 55h's V1) without a 3D colour format (SURFACE_FORMAT bits 11:8) raises
-   FORMAT_EXCEPTION under DEBUG_3 bit 22; the vertex is taken (envytools' MthdD3D56TlvUv). */
+/* Word `word` of vertex `vertex`, of 55h's ten-word vertices with `multi` (envytools' MthdD3D56Tlv*, MthdD3D56TlvUv):
+   each sets its VALID2 bit (X 5, Y 4, Z 3, RHW 2, COLOR 1, SPECULAR 0, U 6, V 7, 55h's U1 8), and each but the last
+   clears the vertex's VALID bit. The last word (54h's V, 55h's V1) completes the vertex when VALID2 holds bits 6:0
+   (8:0 on 55h): VALID gets the vertex's bit and its index in bits 19:16, and VALID2 loses those bits. An incomplete
+   vertex whose predecessor (VALID bits 19:16) is not valid either raises METHOD_CNT; one without a 3D colour format
+   (SURFACE_FORMAT bits 11:8) FORMAT_EXCEPTION under DEBUG_3 bit 22. The vertex is taken either way. */
 static void
-nv_d3d_vertex_end(nv_t *d)
+nv_d3d_vertex_word(nv_t *d, unsigned vertex, unsigned word, int multi)
 {
+    static const int8_t bits[10] = { 5, 4, 3, 2, 1, 0, 6, 7, 8, -1 };
+    const uint32_t      mask     = multi ? 0x1ff : 0x7f;
+    if (bits[word] >= 0)
+        nv_pgraph_set_valid2(d, 0, 1u << bits[word]);
+    if (word != (multi ? 9u : 7u)) {
+        nv_pgraph_set_vertex_valid(d, 1u << vertex, 0);
+        return;
+    }
+    const uint32_t valid = nv_pgraph_vertex_valid(d);
+    if ((nv_pgraph_valid2(d) & mask) == mask) {
+        nv_pgraph_set_vertex_valid(d, 0xf0000u, 1u << vertex | vertex << 16);
+        nv_pgraph_set_valid2(d, mask, 0);
+    } else if (!((valid >> ((valid >> 16) & 0xf)) & 1))
+        nv_pgraph_error(d, NV4_PGRAPH_METHOD_CNT);
     if ((d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_FORMAT_CHECK) && !(nv_surface_formats(d) & 0xf00))
         nv_pgraph_error(d, NV4_PGRAPH_FORMAT_EXCEPTION);
 }
@@ -513,8 +531,7 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     }
     if (method >= NV4_TTRI_TLVERTEX && method < NV4_TTRI_DRAWPRIMITIVE) {
         state->vertex[(method - NV4_TTRI_TLVERTEX) >> 5][(method >> 2) & 7] = data;
-        if (((method >> 2) & 7) == 7)
-            nv_d3d_vertex_end(d);
+        nv_d3d_vertex_word(d, (method - NV4_TTRI_TLVERTEX) >> 5, (method >> 2) & 7, 0);
         return 1;
     }
     if (method >= NV4_TTRI_DRAWPRIMITIVE && method < NV4_TTRI_DRAWPRIMITIVE_END)
@@ -580,8 +597,7 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     if (method >= NV4_MTRI_TLMTVERTEX && method < NV4_MTRI_DRAWPRIMITIVE) {
         const unsigned word = (method - NV4_MTRI_TLMTVERTEX) >> 2;
         state->vertex[word / 10][word % 10] = data;
-        if (word % 10 == 9)
-            nv_d3d_vertex_end(d);
+        nv_d3d_vertex_word(d, word / 10, word % 10, 1);
         return 1;
     }
     return method >= NV4_MTRI_DRAWPRIMITIVE && method < NV4_MTRI_DRAWPRIMITIVE_END &&

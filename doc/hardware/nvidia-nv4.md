@@ -443,6 +443,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`SURF_FORMAT` bits 11:8 = 0) raises FORMAT_EXCEPTION (`NSOURCE` `200h`,
   `NSTATUS` `1000h`) under `DEBUG_3` bit 22, which NVIDIA's drivers set; the
   vertex is taken (envytools' `MthdD3D56TlvUv`).
+- A `54h`/`55h` vertex's last word with some of the vertex's words missing
+  (`VALID2` bits 6:0, 8:0 for `55h`) raises METHOD_CNT (`NSOURCE` `4000h`,
+  `NSTATUS` `1000h`) when the vertex `VALID1` bits 19:16 name is not valid; a
+  whole vertex sets its `VALID1` bit and names itself there (envytools'
+  `MthdD3D56TlvUv`). See `VALID2` in [PGRAPH](nvidia-nv15-pgraph.md).
 - With `DEBUG_2` bit 28, which NVIDIA's drivers set (`11D5F071h`), every object
   switch (method 0, or a method of another subchannel) does a volatile reset:
   `XY_A`, `XY_B[0]`, `X_MISC`, `Y_MISC` and `MISC32_0` clear, `VALID` keeps

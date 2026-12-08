@@ -140,7 +140,8 @@ nv_pgraph_error(nv_t *d, uint32_t source)
     graph->source |= source;
     // NSTATUS by NSOURCE, as envytools' nv04_pgraph_blowup sets it.
     graph->status |= ((source & (NV4_PGRAPH_DOUBLE_NOTIFY | NV4_PGRAPH_NOTIFY_IN_USE) ? NV4_PGRAPH_STATE_IN_USE : 0) |
-                      (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION | NV4_PGRAPH_FORMAT_EXCEPTION) ?
+                      (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION | NV4_PGRAPH_FORMAT_EXCEPTION |
+                                 NV4_PGRAPH_METHOD_CNT) ?
                        NV4_PGRAPH_INVALID_STATE : 0) |
                       (source & NV4_PGRAPH_DATA_ERROR ? NV4_PGRAPH_BAD_ARGUMENT : 0) |
                       (source & NV4_PGRAPH_ILLEGAL_METHOD ? NV4_PGRAPH_PROTECTION_FAULT : 0) |
@@ -653,6 +654,20 @@ nv_graph_saved_word(nv_t *d, uint32_t addr, uint32_t *mask)
         return NULL;
     *mask = run->mask;
     return nv_graph_saved(d, addr);
+}
+
+/* VALID2 (VALID[1], 400578h): which words of the Direct3D vertex in flight are set (envytools' MthdD3D56Tlv*). */
+uint32_t
+nv_pgraph_valid2(nv_t *d)
+{
+    return *nv_graph_saved(d, 0x578);
+}
+
+void
+nv_pgraph_set_valid2(nv_t *d, uint32_t clear, uint32_t set)
+{
+    uint32_t *valid2 = nv_graph_saved(d, 0x578);
+    *valid2          = (*valid2 & ~clear) | set;
 }
 
 /* What a DEBUG_0 write with bit 0 or 1 leaves of the vertex state on the TNT and TNT2: VALID and VALID[1] clear, and

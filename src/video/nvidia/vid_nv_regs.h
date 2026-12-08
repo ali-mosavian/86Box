@@ -42,6 +42,7 @@
 #define NV4_PGRAPH_STATE_INVALID 0x800u /* NSOURCE: a method arrived without the state it needs */
 #define NV4_PGRAPH_DOUBLE_NOTIFY 0x1000u /* NSOURCE: a NOTIFY while one is armed */
 #define NV4_PGRAPH_NOTIFY_IN_USE 0x2000u /* NSOURCE: a DMA_NOTIFY while a Celsius warning is armed */
+#define NV4_PGRAPH_METHOD_CNT 0x4000u /* NSOURCE: a vertex ended incomplete after an invalid one */
 #define NV4_PGRAPH_STATE_IN_USE 0x0800u /* NSTATUS of a DOUBLE_NOTIFY or NOTIFY_IN_USE */
 #define NV4_PGRAPH_INVALID_STATE 0x1000u /* NSTATUS of a STATE_INVALID */
 #define NV4_PGRAPH_BAD_ARGUMENT 0x2000u /* NSTATUS of a DATA_ERROR */
