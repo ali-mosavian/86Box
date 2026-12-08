@@ -1304,8 +1304,8 @@ The emulator makes these choices where no NV15 measurement exists:
 | Raster and vblank | Whether RASTER bit 11 exists (NVIDIA's drivers mask 10:0), whether `600868h` exists on NV15, and the line on which INTR_0 bit 0 sets. |
 | Pixel clock | That `MISC` bits 3:2 have no effect while PLL_COEFF_SELECT bit 9 is set (Linux drivers imply it; NVIDIA's always select 2), and the clocks for selects 2 and 3 while it is clear; the meaning of VCLK_DB2; the VPLL VCO limits (NVIDIA's drivers use 252–418.5 MHz and M = 1); the board's crystal strap. |
 | DAC and palette | GENERAL_CONTROL bits 5:4 at 1 and 2, and bits 8, 16–19, 24, 28 and 29; `CR1A` bit 1 against GENERAL bit 20; whether the overlay and the cursor pass through the palette. |
-| Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits 7:3 (the shadow registers) and whether bits 2 and 0 read CONFIG; `CR22`'s latch byte; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`. |
-| Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4). |
+| Extended CRTC | The effect of `CR1A` bit 2 (envytools says it shifts the row offset); `CR1C`; `CR21` bits 7:3 (the shadow registers) and whether bits 2 and 0 read CONFIG; offset bit 11 location; `CR35`, which the VBIOS init script writes; whether `CR1F` reads 0, 1 and 3 as NVIDIA's drivers expect; read-back and reset values of `CR2B`, `CR2C` and `CR3A`; `CR3D`, `CR4A`, `MMIO 008088h` and `00808Ch`; what `CR22` (MEM_LATCH) returns: envytools names it only, and the model returns the value written. |
+| Cursor | Legacy cursor address precedence between `CR2F`–`CR31` and `60080Ch`; XOR of 16-bit A = 0 pixels; 32-bit alpha mode and CURSOR_CONFIG bit 28; 64 × 64 16-bit cursors on NV15; CURSYNC timing; whether `CR31` bit 1 alone double-scans a GeForce cursor (71.89 relies on it, nouveau also sets CURSOR_CONFIG bit 4); where the image comes from with CURSOR_CONFIG bit 8 clear (instance memory, as with `CR30` bit 7 clear). envytools names the bit, nouveau always sets it (ADDRESS_SPACE_PNVM), and NVIDIA's 45.23 and 71.86 drivers take it from their caller. The model draws no cursor with it clear. |
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
 | GPIO, DAC clock | Whether GPIO_EXT (`60081Ch`) and DACCLK (`68052Ch`) exist on NV10 and NV15, and what they read. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |
@@ -1313,6 +1313,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | FIFO | `CR1B` and `CR20` field widths on NV15 and the effect of underflow; CFG1's reset value and meaning on NV15 (only the Linux calculations read it). |
 | Load detection | The INP0 bit 4 trigger level, which channels it compares and how termination moves it; whether TEST_CONTROL bit 28 and TESTPOINT_DATA work on NV15. |
 | Engine enable | What PMC_ENABLE bit 24 does to scanout besides the interrupt. |
+| VGA retrace interrupt | Whether the VGA vertical retrace interrupt (`CR11` bit 5 clear enables it, bit 4 clears it, INP0 bit 7 shows it pending) works and reaches PCI INTA. Only the IBM VGA definition describes it; the model never raises it. |
 | Interlace | `CR39` behaviour on NV15. |
 
 ## Sources

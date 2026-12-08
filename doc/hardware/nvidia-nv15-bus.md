@@ -508,7 +508,9 @@ interrupts: 45.23 and 71.89 leave `1100h` and `1140h` alone, and 71.84
 writes `1140h = 0` when it turns interrupts off. Linux 71.86 has code that
 sets `1140h` bits 4 and 8 and acknowledges `1100h` bits 0, 4, 8 and 16
 (`nv008394rm`, `nv008348rm`, `nv002136rm`); which chips run it is not
-settled. It never touches `1104h` or `1144h`.
+settled. The same driver reads `1104h & 1144h` in its PBUS service and,
+when any bit is set, writes `03FF03FFh` to `1104h` (`nv008381rm`); it sets
+or clears `1144h` bit 9 or 25 for one GPIO line (`nv008349rm_0`).
 
 ## PTIMER: timer
 
@@ -1427,7 +1429,8 @@ these choices where no NV15 measurement exists:
 - BAR1 advertises 128 MiB and masks offsets to the installed VRAM.
 - PMC: BOOT_0 is `015000A3h` and ENABLE resets to 0. Clearing PMC bit 8,
   12 or 28 clears that engine's model state at once. PCRTC vblank and the
-  PTIMER alarm latch only while their enable bits are set. INTR_EN keeps
+  PTIMER alarm latch only while their enable bits are set. Bits 4 (PMEDIA)
+  and 20 (PFB) are kept and gate nothing. INTR_EN keeps
   bits 1:0. INTR bit 31, the software interrupt, is read-write and reaches
   INTA with INTR_EN = 2 (`pmc_soft_intr`), as on NV4, NV5 and NV10: NVIDIA's
   Linux 71.86 tests the interrupt line that way at start-up, and without it
@@ -1442,7 +1445,8 @@ these choices where no NV15 measurement exists:
   PMC bit 4, as on NV3. Nothing raises either: there are no bus errors,
   GPIO pins or media port. `1104h` and `1144h` are not modelled; NVIDIA's
   drivers do not use them.
-- PTIMER counts from NVPLL computed with a 13.5 MHz reference, and keeps
+- PTIMER counts from NVPLL computed from the crystal strap bit 6 selects
+  (13.5 MHz here: the straps read 0), and keeps
   counting while PMC bit 16 is clear (ForceWare 71.89's AGP reset polls
   TIME_LOW in that window). A divider or multiplier of 0 stops it. A
   second alarm cannot latch until INTR is acknowledged.
@@ -1499,7 +1503,7 @@ these choices where no NV15 measurement exists:
 | Straps | The board's strap value: RAMCFG, crystal, bus type, TV standard, panel width. Bit 15's polarity: envytools says 1 = 24-bit, nouveau names it FP_IFACE_12BIT. |
 | RMA | How addresses at and above `01000000h` decode (the ROM uses `88000000h + offset`; Bochs treats bit 31 as the VRAM select), DATA writes, DATA_PARTIAL reads, which lane completes an access, and `CR40`'s role in the ROM's delay loop. |
 | BAR1, PRAMIN | BAR1 above the installed VRAM size; the PRAMIN block size (16 or 64 bytes; NVIDIA's drivers cannot tell); whether PRAMIN, cursor and overlay accesses use tile regions; `CR1C` bit 7 mapping the VGA window onto RAMIN; PROM reads with the shadow on. |
-| PMC, PBUS | Whether disabled blocks vanish from MMIO, PTIMER counting with bit 16 clear, INTR_LN, the software interrupt, PBUS bus errors, GPIO interrupts at `1104h`/`1144h` (nouveau uses them on NV10; envytools lists them from NV31), and what raises each PMEDIA INTR bit. |
+| PMC, PBUS | Whether disabled blocks vanish from MMIO, PTIMER counting with bit 16 clear, INTR_LN, the software interrupt, PBUS bus errors, GPIO interrupts at `1104h`/`1144h` (nouveau uses them on NV10; envytools lists them from NV31; Linux 71.86 acknowledges bits 9:0 and 25:16; which board line raises which bit is unknown, so the model keeps neither register), and what raises each PMEDIA INTR bit. What clearing ENABLE bit 4 (PMEDIA) or 20 (PFB) does: envytools names the bits only, and the pulses NVIDIA's drivers make (see [Engine enables](#engine-enables)) leave both set. |
 | PTIMER | Writes to TIME_LOW and TIME_HIGH, and alarm timing. |
 | PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; whether `1002C0h`, `1002C4h` and `1002D0h` read back; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
 | Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. |

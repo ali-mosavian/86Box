@@ -1281,7 +1281,10 @@ The worked control example above runs as a scratch probe; the
   and arbitrated against CACHE1.
 - Scheduling: timer progression, arbitration and NEXT_CHANNEL behavior. The
   meaning of DMA_SUSPEND_BUSY, DEVICE and the timeslice SELECT and TIMEOUT
-  fields.
+  fields, and whether NV4 and NV5 count DMA_TIMESLICE at all: Detonator 3.68
+  (Windows 98) and 3.75 (Windows 2000) write `0101FFFFh` at PFIFO start and
+  0 before they drain a channel, as on NV10, but no source gives the unit or
+  the NV4 switcher's rule, so the model drops the writes on those chips.
 - The pusher's TLB tag (`3238h`): what it holds, and whether the pusher
   fetches a new PTE for each word or only when the tag misses. The drivers
   give no hint: NVIDIA's 29.57 for XP (`nvHalFifoFree_NV04` and `_NV10`)

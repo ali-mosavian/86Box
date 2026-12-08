@@ -530,6 +530,25 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   RMA, traced), so no guest reads the reset value.
 - What GREEN_0 (`1000C0h`) and RTL (`100300h`) read back, and the RTL fields
   other than bits 24 and 28.
+- PMC_ENABLE bits 8 and 12 held clear: whether PFIFO and PGRAPH stay in
+  reset and ignore register writes. envytools names the bits only; Windows
+  98 3.37's resource manager writes ENABLE `0` then `FFFFFFFFh`, a pulse,
+  which the model handles: it resets a block when its bit clears, and the
+  block keeps running while the bit stays clear.
+- PBUS INTR bit 0 (BUS_ERROR): what raises it. envytools names it only,
+  and the NT4 and Windows 98 3.37 drivers never access `1100h` or `1140h`;
+  the model has no source, so the bit stays 0.
+- PCI COMMAND bit 2 (bus master): what the DMA pusher and PGRAPH's
+  system-memory DMA do with it clear. The PCI specification forbids a
+  master from starting a transaction then, but no source says whether the
+  RIVA 128 stalls, faults or fetches anyway. The NV3 model ignores the bit;
+  NV4 to NV15 stall the pusher without it.
+- PCI COMMAND bit 5 (VGA palette snoop): writable; with one VGA device on
+  the bus it changes nothing visible, so the model only stores it.
+- The RIVA 128ZX with strap bit 3 set (device `0019h`): envytools says the
+  bit adds a power-management capability but gives neither its offset nor
+  its PMC value. The CT6730's straps leave bit 3 clear, and the model
+  offers no PM capability.
 
 ## Verify
 

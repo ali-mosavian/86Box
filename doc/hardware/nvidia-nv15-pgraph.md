@@ -1469,13 +1469,14 @@ where no NV15 measurement exists:
 | Tiles | `TSTATUS` (`MMIO 400B0Ch`) for an invalid pitch and for a disabled region; envytools checked only valid pitches on the PFB copy. |
 | Error reporting | Whether acknowledging ERROR clears `NSOURCE` and `NSTATUS` (the emulator clears them; envytools does not model it). The `INTR` bit (20) and `NSTATUS` follow envytools' NV10-family model and nouveau. NVIDIA's NV10-family handler accepts `NSOURCE` bit 6 under `INTR` bit 0 or 20 and never writes `NSOURCE`, so its drivers do not settle this. |
 | Interrupt bits | Causes of `INTR` bits 8, 9, 10, 13 and 24 on NV15 (for bit 24, what exactly `DEBUG_3` bit 8 makes PGRAPH do before NVIDIA's drivers see `INTR = 01000000h`); `NOTIFY` bits 8 and 25; `CTX_USER` bit 31; `CTX_SWITCH_A` bit 23 (SINGLE_STEP). |
-| `STATUS` | Per-bit meanings of `MMIO 400700h`. |
+| `STATUS` | Per-bit meanings of `MMIO 400700h`, and how long each bit stays set after a method. NVIDIA's drivers (3.68 and 45.23 for Windows 98, 29.57 for XP, 71.86 for Linux) poll it until it reads 0 before touching PGRAPH state; the model finishes each method before the next, so it reads 0 (searched: envytools `nv4_pgraph.xml`, nouveau's idle wait, those drivers). |
+| Context switch timer | Whether `CTX_CONTROL` MINIMUM_TIME (bits 1:0) counts and sets TIME (bit 8), and what sets CHANGE_AVAILABLE (bit 20) and SWITCHING_BUSY (bit 24). NVIDIA's 3.68, 29.57 and 71.86 drivers write only `10000000h`, `10000100h` and `10010100h` (3.68 also sets bit 16 by read-modify-write) and test only bit 16 of a read (71.86), so the model stores the register (searched: envytools `nv4_pgraph.xml` names, those drivers). |
 | Flip | `MMIO 40071Ch` bit 0 on the 2D bank, what a read returns, and a write with both bits set (NVIDIA's drivers only set bit 1); whether `0120h`–`0128h` reject data above 7 (drivers send 0–3). |
 | Stage 2 | Meaning of `MMIO 400764h` bits 25 and 27–29; whether the stage runs with `CTX_CONTROL` bit 16 clear. |
 | Queue | Use of the second data word (`FIFO_DATA` high, `ST2_DH`, `TRAPPED_DATA_HIGH`); `FIFO_MTHD` bits 20 and 24. |
 | Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults; CTXSW_NOTIFY reporting on NV15. |
 | `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check); no traced workload creates a `53h` or `93h` object, so NVIDIA's drivers do not exercise it. |
-| Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26). |
+| Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26), and what `DEBUG_3` bit 14 (reload the object on a subchannel switch) changes. NVIDIA's drivers leave both `DEBUG_3` bits clear, so the model stores them only. |
 | Patch | Whether NV15 computes PATCH_VALID itself, with which rule, and what `DEBUG_1` bit 20 and `DEBUG_3` bit 14 change on NV15. |
 | Registers | Meaning of `MMIO 400610h`/`400614h`, `MMIO 401030h`, `MMIO 4006BCh` (an NV3 trap register in envytools), and the `DEBUG_0`–`DEBUG_4` fields. |
 | Context switching | Physical timing of the context-switch interrupt, and the PIPE ranges a complete NV15 restore needs. |
