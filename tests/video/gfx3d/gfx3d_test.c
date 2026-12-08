@@ -6084,6 +6084,31 @@ cube_texel(unsigned int f, unsigned int l, unsigned int x, unsigned int y)
     return (uint16_t) (((f + 1) << 11) | (l << 5) | (4 * y + x));
 }
 
+/* A direction along each face, its face, and the scales each is drawn at: each samples its face's texel (1, 3). */
+static const struct {
+    float        d[3];
+    unsigned int face;
+} cube_faces[] = {
+    { { 1.0f, -0.75f, 0.25f },   0 }, /* +X: s -z, t -y */
+    { { -1.0f, -0.75f, -0.25f }, 1 }, /* -X: s z, t -y */
+    { { -0.25f, 1.0f, 0.75f },   2 }, /* +Y: s x, t z */
+    { { -0.25f, -1.0f, -0.75f }, 3 }, /* -Y: s x, t -z */
+    { { -0.25f, -0.75f, 1.0f },  4 }, /* +Z: s x, t -y */
+    { { 0.25f, -0.75f, -1.0f },  5 }, /* -Z: s -x, t -y */
+};
+static const float cube_scales[] = { 1.0f, 3.0f, 0.5f };
+
+#define CUBE_SCALES     (sizeof(cube_scales) / sizeof(cube_scales[0]))
+#define CUBE_DIRECTIONS (sizeof(cube_faces) / sizeof(cube_faces[0]) * CUBE_SCALES)
+
+/* Direction k of CUBE_DIRECTIONS, into d: face k / CUBE_SCALES's at scale k % CUBE_SCALES. */
+static void
+cube_direction(size_t k, float d[3])
+{
+    for (int i = 0; i < 3; i++)
+        d[i] = cube_faces[k / CUBE_SCALES].d[i] * cube_scales[k % CUBE_SCALES];
+}
+
 static void
 cube_map(gfx3d_texture_t *tex, gfx3d_layout_t layout)
 {
@@ -6175,17 +6200,6 @@ test_cube_map(void)
     static const struct {
         float        d[3];
         unsigned int face;
-    } faces[] = {
-        { { 1.0f, -0.75f, 0.25f },   0 }, /* +X: s -z, t -y */
-        { { -1.0f, -0.75f, -0.25f }, 1 }, /* -X: s z, t -y */
-        { { -0.25f, 1.0f, 0.75f },   2 }, /* +Y: s x, t z */
-        { { -0.25f, -1.0f, -0.75f }, 3 }, /* -Y: s x, t -z */
-        { { -0.25f, -0.75f, 1.0f },  4 }, /* +Z: s x, t -y */
-        { { 0.25f, -0.75f, -1.0f },  5 }, /* -Z: s -x, t -y */
-    };
-    static const struct {
-        float        d[3];
-        unsigned int face;
     } ties[] = {
         { { 1.0f, 1.0f, 0.5f },   0 },
         { { 1.0f, 1.0f, 1.0f },   0 },
@@ -6200,7 +6214,6 @@ test_cube_map(void)
     };
     static const float infinite[3] = { 0.0f, INFINITY, 0.0f }; /* which no plane carries to a pixel */
     static const float still[3]    = { 0.0f, 0.0f, 0.0f };
-    static const float scales[]    = { 1.0f, 3.0f, 0.5f };
     /* a row from (-0.875, -0.375, -0.375) to (0.1875, 0.125, 0.375), through -X and +Z: column, face, texel */
     static const struct {
         int          x;
@@ -6236,13 +6249,13 @@ test_cube_map(void)
             memset(vram, 0, sizeof(vram));
             cube_map(&st.texture[0], layout ? GFX3D_LAYOUT_MORTON : GFX3D_LAYOUT_ROWS);
             st.perspective = perspective;
-            for (size_t k = 0; k < sizeof(faces) / sizeof(faces[0]); k++)
-                for (size_t m = 0; m < sizeof(scales) / sizeof(scales[0]); m++) {
-                    const float d[3] = { faces[k].d[0] * scales[m], faces[k].d[1] * scales[m], faces[k].d[2] * scales[m] };
+            for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+                float d[3];
 
-                    wrong += cube_drawn(&st, d, &line) != cube_texel(faces[k].face, 0, 1, 3);
-                    wrong += line != cube_texel(faces[k].face, 0, 1, 3);
-                }
+                cube_direction(k, d);
+                wrong += cube_drawn(&st, d, &line) != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+                wrong += line != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+            }
             for (size_t k = 0; k < sizeof(ties) / sizeof(ties[0]); k++)
                 wrong += (cube_drawn(&st, ties[k].d, &line) >> 11) != (ties[k].face + 1);
             for (size_t k = 0; k < sizeof(none) / sizeof(none[0]); k++)
@@ -6330,6 +6343,55 @@ test_cube_map(void)
         CHECK(gfx3d_jit_covered(&st, &layout));
     }
 #endif
+}
+
+/* A cube stage beside a 2D stage with perspective, either first, as a 2D base and a cube environment map: the cube's
+   direction is taken as given, the 2D stage's s and t over its own w, and the texels add, the cube's in red and blue,
+   the 2D texture's (texel n green n + 1) in green. */
+static void
+test_cube_map_beside_texture(void)
+{
+    const uint32_t flat_map = CUBE + GFX3D_CUBE_FACES * CUBE_FACE;
+    const uint16_t flat_at  = (4 * 3 + 1 + 1) << 5; /* texel (1, 3)'s */
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[4];
+
+    for (unsigned int cube = 0; cube < 2; cube++) {
+        const unsigned int flat  = 1 - cube;
+        int                wrong = 0;
+
+        memset(vram, 0, sizeof(vram));
+        state_rgb565(&st);
+        st.textures    = 2;
+        st.perspective = 1;
+        cube_map(&st.texture[cube], GFX3D_LAYOUT_ROWS);
+        small_texture(&st.texture[flat], flat_map);
+        for (unsigned int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + flat_map + 2 * i, 2, (i + 1) << 5);
+        st.combine                 = 1;
+        st.combiner.stage[1].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        st.combiner.stage[0].rgb   = pass_of(GFX3D_SOURCE_NEXT_STAGE);
+        st.combiner.stage[0].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        st.combiner.color.rgb      = pass_of(GFX3D_SOURCE_TEXTURE);
+        for (int i = 0; i < 2; i++)
+            st.combiner.stage[i].alpha = st.combiner.stage[i].rgb;
+        st.combiner.color.alpha = st.combiner.color.rgb;
+        for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+            float d[3];
+
+            cube_direction(k, d);
+            memset(vram, 0, PITCH * HEIGHT);
+            for (int i = 0; i < 4; i++) {
+                v[i]                = vertex((float) ((i & 1) * 4), (float) ((i >> 1) * 4), 0.0f, 0xffffffff);
+                v[i].attr.tex[cube] = (gfx3d_coord_t) { d[0], d[1], d[2] };
+                v[i].attr.tex[flat] = (gfx3d_coord_t) { 0.375f, 0.875f, 0.5f }; /* texel (1, 3) */
+            }
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+            wrong += pixel(1, 1) != (cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3) | flat_at);
+        }
+        CHECK(!wrong);
+    }
 }
 
 /* A batch keeps each draw's own state: four squares, two by two, through four threads, each state differing from the
@@ -10530,6 +10592,7 @@ main(void)
     test_attr_pad_unread();
     test_three_textures();
     test_cube_map();
+    test_cube_map_beside_texture();
     test_batch_keeps_each_state();
     test_guard_drew_triangle();
     test_dither_full_range();
