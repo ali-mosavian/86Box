@@ -388,8 +388,9 @@ the offset under VSTAT_MODE 1x (or arms the take at the retrace's last line), la
 the CRTC_VLINE event; an offset taken at the last line lands them again.
 
 CRTC_EN clear holds the extended CRTC in reset: the horizontal counter at 0 and the vertical at CRTC_V_DISP (M6 RRG
-p. 2-211). With its counters stopped it latches none of bits 0 to 2, sets no VBLANK_SAVE and counts no frames;
-CRTC_CRNT_VLINE and CRTC_GUI_TRIG_VLINE's window read the held CRTC_V_DISP. Linux's
+p. 2-212). With its counters stopped it latches none of bits 0 to 2, sets no VBLANK_SAVE and counts no frames;
+CRTC_CRNT_VLINE, CRTC_GUI_TRIG_VLINE's window and CRTC_STATUS read the held CRTC_V_DISP: the display's end, so
+VBLANK_CUR reads 1. Linux's
 X server (xf86-video-ati, UMS) enables the vertical blank interrupt (GEN_INT_CNTL 02000001h), then selects the
 extended CRTC with it off (CRTC_GEN_CNTL 05000000h, CRTC_EXT_CNTL 700h) while the timing registers still hold their
 reset zeros: the console is VGA text, and the video BIOS that X's int10 module runs sets only the VGA CRTC. Before
@@ -1333,7 +1334,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ddc_tests` | Pad read-back, EDID by bit-banging the monitor's pad, the unused pad, the RW mask |
 | `i2c_tests` | The 7189 miniVDD's stop sequence, NACK with no device, a two-byte read from an EEPROM |
 | `clock_tests` | PLL_TEST_CNTL's counter as the BIOS delay routine uses it |
-| `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write); CRNT_VLINE and the GUI trigger at the held CRTC_V_DISP |
+| `crtc_reset_tests` | CRTC1 with every timing register at its reset zero: no blank, sync or line events, no frames, a blank 640x480 raster (the UMS X server's early CRTC_GEN_CNTL write); CRNT_VLINE, the GUI trigger and CRTC_STATUS at the held CRTC_V_DISP |
 | `ppll_tests` | PPLL resets, Catalyst 6.2's 640x480 sequence, atomic update with and without ATOMIC_UPDATE_SYNC, VGA sets, masks |
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
@@ -1399,7 +1400,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 | Graphics key at 8 bpp | Index or palette colour | The model and DDX use the index |
 | Video key | YCbCr range test | Not modelled |
 | GEN_INT_STATUS | Reset values of the display bits (an idle RV100 reads 00080C07h) | One hardware dump |
-| Held CRTC | What CRTC_STATUS's VBLANK_CUR reads while CRTC_EN holds the vertical counter at CRTC_V_DISP; whether a PPLL atomic update and an offset write wait for the CRTC to run again | Guide gives the counter values only |
+| Held CRTC | Whether a PPLL atomic update and an offset write wait for the CRTC to run again | Guide gives the counter values only |
 
 ## Model choices
 

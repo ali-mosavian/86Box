@@ -1281,17 +1281,25 @@ crtc_reset_tests(void)
     CHECK(rd(RADEON_CRTC_CRNT_FRAME) == frame && !timer_is_on(&dev->disp.vline_timer));
 
     /* The held vertical counter is CRTC_V_DISP, wherever the core's raster
-       is [M6 RRG p. 2-211]; the line trigger window sees it. */
+       is [M6 RRG p. 2-212]; the line trigger window sees it. Sitting at
+       the display's end, CRTC_STATUS reads it in vertical blank on an odd
+       line. */
     wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
-    dev->svga.vc = 100;
+    dev->svga.vc     = 100;
+    dev->svga.dispon = 1;
     CHECK(((rd(RADEON_CRTC_VLINE_CRNT_VLINE) >> 16) & 0xfff) == 479);
+    CHECK((rd(RADEON_CRTC_STATUS) & 5) == 5);
     wr(RADEON_CRTC_GUI_TRIG_VLINE, 0x01ea01d6);
     CHECK(rd(RADEON_CRTC_GUI_TRIG_VLINE) & 0x80000000);
     wr(RADEON_CRTC_GUI_TRIG_VLINE, 0x00c80000);
     CHECK(!(rd(RADEON_CRTC_GUI_TRIG_VLINE) & 0x80000000));
 
-    /* Running again, it raises them again. */
+    /* Running again, it raises them again, and the raster's line is
+       read. */
     wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    dev->svga.vc     = 100;
+    dev->svga.dispon = 1;
+    CHECK(!(rd(RADEON_CRTC_STATUS) & 5));
     dev->svga.vblank_start(&dev->svga);
     CHECK((rd(RADEON_GEN_INT_STATUS) & RADEON_INT_VBLANK) && harness_irq_level);
     ati_radeon7000_pci_device.close(dev);

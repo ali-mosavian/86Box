@@ -993,8 +993,10 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
         case RADEON_DAC_CNTL:
             return dac_cntl_read(dev, val);
         case RADEON_CRTC_STATUS:
-            *val = (svga->dispon ? 0 : CRTC_VBLANK_CUR) | (dev->disp.vblank_save ? CRTC_VBLANK_SAVE : 0)
-                | ((svga->vc & 1) ? CRTC_VLINE_SYNC : 0) | ((dev->disp.frame & 1) ? CRTC_FRAME : 0);
+            /* A held CRTC sits at the display's end: in vertical blank. */
+            *val = ((svga->dispon && !crtc_held(dev)) ? 0 : CRTC_VBLANK_CUR)
+                | (dev->disp.vblank_save ? CRTC_VBLANK_SAVE : 0) | ((vcount(dev) & 1) ? CRTC_VLINE_SYNC : 0)
+                | ((dev->disp.frame & 1) ? CRTC_FRAME : 0);
             return 1;
         case RADEON_PALETTE_DATA:
             *val = ati_palette_read(&dev->disp.palette, &dev->svga, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
