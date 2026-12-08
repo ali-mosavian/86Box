@@ -1,9 +1,10 @@
 // A screen's window's size. It hugs the picture while the window is a plain
 // one and the screen wants a fixed size, also when the window comes back
 // from full screen: a WindowHold holds the window there, or lets it go down
-// to its smallest size. It takes a size the screen asks for once, in one
-// step. The window asks it whether it is a plain window or a maximised one;
-// it tells the screen which. MachineWindow and ScreenWindow have one each.
+// to its smallest size, and to any in full screen. It takes a size the
+// screen asks for once, in one step. The window asks it whether it is a
+// plain window or a maximised one; it tells the screen which. MachineWindow
+// and ScreenWindow have one each.
 import QtQuick
 import Beigebox.Ui
 
@@ -40,6 +41,10 @@ Item {
     readonly property bool maximized: calledMaximized && !plain
 
     readonly property bool active: hugs && plain
+    // From asking for full screen until it is a window again, the window
+    // has no limits and changes none: the system sizes it then, and a
+    // limit changed midway has Qt set the frame's buttons again
+    readonly property bool unlimited: fullScreen || window.visibility === Window.FullScreen
 
     // Hidden or minimised, the screen keeps whether it was maximised
     function tellScreen() {
@@ -72,6 +77,6 @@ Item {
     WindowHold {
         window: root.window
         size: root.active ? root.huggingSize : Qt.size(0, 0)
-        smallest: root.smallest
+        smallest: root.unlimited ? Qt.size(0, 0) : root.smallest
     }
 }

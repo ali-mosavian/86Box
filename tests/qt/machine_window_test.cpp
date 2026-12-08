@@ -441,6 +441,27 @@ TEST_F(MachineWindowTest, AHeldWindowLetsGoAsTheSystemBeginsFullScreen)
     EXPECT_GT(window->maximumHeight(), 10000);
 }
 
+/* Full screen hides the bars: a held window was sized to its bare picture
+   on the way, which macOS called maximised, and that called the full
+   screen off before it was asked of the system */
+TEST_F(MachineWindowTest, FullScreenDoesntSizeTheWindowToItsBarePicture)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    ASSERT_GT(window->height(), 350);
+    WindowSizes sizes(window);
+    machine.setFullScreen(true);
+    settle(window);
+    ASSERT_EQ(window->visibility(), QWindow::FullScreen);
+    EXPECT_FALSE(sizes.seen.contains(QSize(640, 350))) << ::testing::PrintToString(sizes.seen);
+    sizes.seen.clear();
+    machine.setFullScreen(false);
+    settle(window);
+    ASSERT_EQ(window->visibility(), QWindow::Windowed);
+    EXPECT_FALSE(sizes.seen.contains(QSize(640, 350))) << ::testing::PrintToString(sizes.seen);
+}
+
 TEST_F(MachineWindowTest, AWindowSizedByTheUserMaximises)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
@@ -486,6 +507,42 @@ TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
     window->setProperty("full", true);
     EXPECT_EQ(window->visibility(), QWindow::Windowed);
     EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}
+
+/* From asking for full screen until it is a window again, the window has
+   no limits and changes none: the system sizes it then. The machine bar's
+   narrowest width changes as the frame's buttons leave, and Qt set the
+   buttons again midway */
+TEST(WindowHug, ChangesNoLimitsInFullScreen)
+{
+    Complaints  collecting;
+    const char *qml = "Window {\n"
+                      "    id: w\n"
+                      "    property size least: Qt.size(400, 200)\n"
+                      "    property bool full: false\n"
+                      "    WindowHug { window: w; smallest: w.least; fullScreen: w.full }\n"
+                      "}\n";
+    QQmlEngine  engine;
+    auto        object = create(engine, qml);
+    auto       *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->show();
+    settle(window);
+    ASSERT_EQ(window->minimumSize(), QSize(400, 200));
+    window->setProperty("full", true);
+    EXPECT_EQ(window->minimumSize(), QSize(0, 0));
+    window->showFullScreen();
+    settle(window);
+    ASSERT_EQ(window->visibility(), QWindow::FullScreen);
+    window->setProperty("least", QSizeF(500, 200));
+    EXPECT_EQ(window->minimumSize(), QSize(0, 0));
+    // Asked back, the limits wait for the window
+    window->setProperty("full", false);
+    EXPECT_EQ(window->minimumSize(), QSize(0, 0));
+    window->showNormal();
+    settle(window);
+    EXPECT_EQ(window->minimumSize(), QSize(500, 200));
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
 

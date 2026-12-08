@@ -21,7 +21,13 @@ Window {
     readonly property MachineScreen screen: machine && machine.screens.length > 0 ? machine.screens[0] : null
     readonly property bool full: machine !== null && machine.fullScreen
     readonly property bool barsShown: !full
-    readonly property real barsHeight: (bar.visible ? bar.height : 0) + (foot.visible ? foot.height : 0)
+    // The bars it shows as a plain window, which full screen hides
+    readonly property bool topBarWanted: machine !== null && machine.topBarShown
+    readonly property bool stripWanted: machine !== null && machine.stripShown
+    // Their room under the picture as a plain window, which is all the hug
+    // sizes: hidden for full screen, they don't size the window to its
+    // bare picture on the way
+    readonly property real barsHeight: (topBarWanted ? bar.implicitHeight : 0) + (stripWanted ? foot.implicitHeight : 0)
     // Whether it has its first size: hugging the machine's first picture,
     // or one the user gives it
     readonly property bool sized: screen !== null && (screen.resizable || (screen.wantedSize.width > 0 && screen.wantedSize.height > 0))
@@ -287,7 +293,7 @@ Window {
             id: bar
 
             Layout.fillWidth: true
-            visible: root.barsShown && root.machine !== null && root.machine.topBarShown
+            visible: root.barsShown && root.topBarWanted
             machine: root.machine
             screenshotTaken: cameraTick.running
             onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
@@ -318,7 +324,7 @@ Window {
             id: foot
 
             Layout.fillWidth: true
-            visible: root.barsShown && root.machine !== null && root.machine.stripShown
+            visible: root.barsShown && root.stripWanted
             machine: root.machine
             onScreensRequested: button => root.popupUnder(screensMenu, button)
         }
