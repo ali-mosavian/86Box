@@ -98,6 +98,10 @@
 #define OP_SET_SCISSORS  0x1e
 #define OP_LOAD_PALETTE  0x2c
 
+/* RB2D_DSTCACHE_MODE as the 2d block found it, read before its first case (rreg_2d.c): the block's engine set-up
+   writes 0 there, as radeonfb does, so the 2D packet block's POST check (D125) reads this. */
+extern u32 rr_2d_post_dstcache_mode;
+
 /* ---- helpers ---- */
 
 /* x [13:0], y [29:16]: the _Y_X registers' order (M6 RRG p. 2-92), SC_TOP_LEFT's and SC_BOTTOM_RIGHT's, and the

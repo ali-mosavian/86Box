@@ -438,7 +438,9 @@ clear and a driver's poll after Fh ends at once (radeonfb radeon_engine_flush). 
 registers, as it names the RB2D registers the 2D block writes, such as RB2D_WRITEMASK for DP_WRITE_MSK (M6 RRG pp. 2-80,
 2-118, 2-123). It does not make 1714h and 342Ch one register; reading 0, the two cannot differ in the model. Every
 driver flushes through 1714h. RB2D_DSTCACHE_MODE reads 300h after POST on an RV100 (radeontool dump, Launchpad bug
-272991); the video BIOS does not write it, so the model takes 300h as its reset on both boards.
+272991); the video BIOS does not write it (a register trace of the Radeon 7000's POST writes no 2D register), so the
+model takes 300h as its reset on both boards. Drivers write 0 there before drawing (radeonfb), so it shows 300h only
+until then.
 
 ## Packets
 

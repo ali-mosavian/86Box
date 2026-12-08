@@ -2434,10 +2434,13 @@ restore(rr *r)
     rr_idle(r, 2000);
 }
 
+u32 rr_2d_post_dstcache_mode;
+
 void
 rr_cases_2d(rr *r)
 {
     /* first, before anything writes them */
+    rr_2d_post_dstcache_mode = rd(r, RB2D_DSTCACHE_MODE);
     scissor_reset(r);
     write_mask(r);
     /* surfaces */

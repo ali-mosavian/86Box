@@ -1540,7 +1540,9 @@ dstcache_mode(rr *r)
     if (!open_case(r, "rreg-2d-dstcache-mode",
                    "M6 RRG p. 2-123; radeontool dump of an RV100 after POST (Launchpad 272991): RB2D_DSTCACHE_MODE 300h"))
         return;
-    u32 post = rd(r, RB2D_DSTCACHE_MODE);
+    /* Read at the 2d block's start: its eng_init writes 0 there, as radeonfb does, before this block runs. */
+    u32 post = rr_2d_post_dstcache_mode, now = rd(r, RB2D_DSTCACHE_MODE);
+    rr_note(r, "after POST: read before the 2d block's first case");
     if (r->tcl)
         rr_info(r, "RB2D_DSTCACHE_MODE after POST (no R100 dump)", post);
     else
@@ -1550,7 +1552,7 @@ dstcache_mode(rr *r)
     wr(r, RB2D_DSTCACHE_MODE, 0);
     rr_info(r, "RB2D_DSTCACHE_MODE after 0 (radeonfb)", rd(r, RB2D_DSTCACHE_MODE));
     rr_info(r, "DSTCACHE_MODE after 3428h = 0", rd(r, DSTCACHE_MODE));
-    wr(r, RB2D_DSTCACHE_MODE, post);
+    wr(r, RB2D_DSTCACHE_MODE, now);
 }
 
 static void
