@@ -85,8 +85,7 @@ nv4_bind_patch(nv_t *d, unsigned subchannel, uint32_t data)
         return;
     if (data < 2) {
         if (data || !(graph->debug[1] & NV4_PGRAPH_DEBUG_1_PATCH_RESET)) {
-            graph->intr |= NV4_PGRAPH_MISSING_HW;
-            graph->access = 0;
+            nv_pgraph_missing_hw(d);
             return;
         }
         context[0] &= ~NV4_PGRAPH_PATCH_VALID;

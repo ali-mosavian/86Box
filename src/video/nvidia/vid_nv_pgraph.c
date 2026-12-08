@@ -130,11 +130,13 @@ nv4_graph_trap_address(const nv_t *d, unsigned channel, uint32_t entry)
 }
 
 /* An error, as envytools' nv04_pgraph_blowup: NSOURCE takes `source` and NSTATUS its kind, the chip's error interrupt
-   is raised and FIFO access goes off until the driver turns it on again; the method is taken. */
+   is raised and FIFO access goes off until the driver turns it on again; the method is taken. NV4_TRACE logs it. */
 void
 nv_pgraph_error(nv_t *d, uint32_t source)
 {
     nv_graph_t *graph = &d->graph;
+    if (d->trace_errors)
+        pclog("NV4 PGRAPH ERROR nsource=%08x addr=%08x data=%08x\n", source, graph->trap_addr, graph->trap_data);
     graph->source |= source;
     // NSTATUS by NSOURCE, as envytools' nv04_pgraph_blowup sets it.
     graph->status |= ((source & (NV4_PGRAPH_DOUBLE_NOTIFY | NV4_PGRAPH_NOTIFY_IN_USE) ? NV4_PGRAPH_STATE_IN_USE : 0) |
@@ -147,6 +149,17 @@ nv_pgraph_error(nv_t *d, uint32_t source)
                      << d->chip->graph_nstatus_shift;
     graph->intr |= d->chip->graph_error_intr;
     graph->access = 0;
+}
+
+/* A method the chip leaves to the driver, as envytools' nv04_pgraph_missing_hw: PGRAPH_INTR bit 4 and FIFO access
+   off; the method is taken without running. NV4_TRACE logs it. */
+void
+nv_pgraph_missing_hw(nv_t *d)
+{
+    if (d->trace_errors)
+        pclog("NV4 PGRAPH MISSING_HW addr=%08x data=%08x\n", d->graph.trap_addr, d->graph.trap_data);
+    d->graph.intr |= NV4_PGRAPH_MISSING_HW;
+    d->graph.access = 0;
 }
 
 /* A method's value is not one it takes: DATA_ERROR with DEBUG_3 bit 20 set; without, PGRAPH takes it as it is
@@ -340,10 +353,8 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             pclog("NV4 PGRAPH ILLEGAL class=%02x channel=%u subchannel=%u method=%04x data=%08x\n", class_id,
                   channel, subchannel, method, data);
     } else if (missing) {
-        // envytools' MthdMissing, or a method the object traps: PGRAPH_INTR bit 4, FIFO access off; the method is
-        // taken without running.
-        graph->intr |= NV4_PGRAPH_MISSING_HW;
-        graph->access = 0;
+        // envytools' MthdMissing, or a method the object traps.
+        nv_pgraph_missing_hw(d);
     } else if (kind == NV_METHOD_PERFMON) {
         // PM_TRIGGER signals the performance counters, which PGRAPH's state does not include (envytools' MthdPmTrigger).
     } else if (kind == NV_METHOD_PATCH) {

@@ -1329,6 +1329,7 @@ uint32_t                        *nv_pgraph_object(nv_t *d, unsigned subchannel);
 uint32_t                         nv_pgraph_valid(const nv_t *d);
 void                             nv_pgraph_set_valid(nv_t *d, uint32_t clear, uint32_t set);
 void                             nv_pgraph_error(nv_t *d, uint32_t source);
+void                             nv_pgraph_missing_hw(nv_t *d);
 void                             nv_pgraph_data_error(nv_t *d);
 int                              nv_pgraph_data_valid(nv_t *d, int valid);
 void                             nv_pgraph_state_error(nv_t *d);
