@@ -57,11 +57,15 @@ nv10_celsius_stencil_op(uint32_t value)
     }
 }
 
-/* A blend factor as BLEND holds it: zero, one, then the source and destination colors and alphas, as GL lists them;
-   the constant color factors draw as one. */
+/* A blend factor as BLEND holds it: zero, one, then the source and destination colors and alphas, as GL lists them,
+   and from 0Ch the constant ones, which weigh by BLEND_COLOR; 0Bh, which no GL factor stores, draws as one. */
 static gfx3d_blend_t
 nv10_celsius_blend(unsigned value)
 {
+    static const gfx3d_blend_t constant[] = { GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_INV_CONST_COLOR,
+                                              GFX3D_BLEND_CONST_ALPHA, GFX3D_BLEND_INV_CONST_ALPHA };
+    if (value >= 12 && value < 16)
+        return constant[value - 12];
     return value <= 10 ? (gfx3d_blend_t) value : GFX3D_BLEND_ONE;
 }
 
@@ -339,6 +343,7 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     }
     st->blend_src = nv10_celsius_blend((raster->blend >> 4) & 15);
     st->blend_dst = nv10_celsius_blend((raster->blend >> 8) & 15);
+    st->blend_color = raster->blend_color;
     st->dither = raster->dither != 0;
     st->specular = raster->specular != 0;
     for (unsigned unit = 0; unit < 2; unit++) {

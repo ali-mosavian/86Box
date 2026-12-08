@@ -1178,6 +1178,26 @@ test_polygon_outline(void)
     free(d);
 }
 
+/* The constant blend factors, BLEND codes 0Ch-0Fh (GL's CONSTANT_COLOR 8001h to ONE_MINUS_CONSTANT_ALPHA 8004h at
+   0344h/0348h, as the 5.32 GL ICD sends glBlendFunc's), weigh by BLEND_COLOR (034Ch), A8R8G8B8. */
+static void
+test_constant_blend(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_draw_t draw;
+    memset(&raster, 0, sizeof(raster));
+    raster.color_mask = 0x01010101;
+    raster.blend_color = 0x80ff4000;
+    raster.blend = NV10_CELSIUS_BLEND_ENABLE | NV10_CELSIUS_BLEND_ADD | 12u << 4 | 15u << 8;
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 0, &draw) && draw.state.blend_src == GFX3D_BLEND_CONST_COLOR &&
+              draw.state.blend_dst == GFX3D_BLEND_INV_CONST_ALPHA && draw.state.blend_color == 0x80ff4000,
+          "codes 0Ch and 0Fh: %d %d, constant %08x", draw.state.blend_src, draw.state.blend_dst, draw.state.blend_color);
+    raster.blend = NV10_CELSIUS_BLEND_ENABLE | NV10_CELSIUS_BLEND_ADD | 13u << 4 | 14u << 8;
+    CHECK(nv10_celsius_translate(&raster, 5, 16, 0, &draw) && draw.state.blend_src == GFX3D_BLEND_INV_CONST_COLOR &&
+              draw.state.blend_dst == GFX3D_BLEND_CONST_ALPHA,
+          "codes 0Dh and 0Eh: %d %d", draw.state.blend_src, draw.state.blend_dst);
+}
+
 /* TEX_FORMAT wrap modes 1-5 (Mesa's nv10_state_tex.c: GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE,
    GL_CLAMP_TO_BORDER, GL_CLAMP): 5 clamps the coordinate to the map like 3, the border colour aside. */
 static void
@@ -1339,6 +1359,7 @@ main(void)
     test_dxt();
     test_translate_once();
     test_polygon_outline();
+    test_constant_blend();
     test_window_clip();
     test_texture_data_errors();
     test_context_load();

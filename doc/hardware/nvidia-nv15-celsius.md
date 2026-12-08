@@ -1978,7 +1978,11 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   modulated by the textures. The blend equations draw as gfx3d's blend
   operations, MIN and MAX without the factors as in GL; NVIDIA's Direct3D
   driver (`nvSetCelsiusMiscState`) writes D3DRS_BLENDOP into `0350h` through a
-  table. A draw with BLEND bits 2:0 of 5 to 7, or with a texture format it
+  table. The constant factors (codes `0Ch`–`0Fh`) weigh by BLEND_COLOR
+  (gfx3d's `blend_color`): the 5.32 GL ICD's glBlendFunc (`sub_69529350`) sends
+  GL's `8001h`–`8004h` and its glBlendColor (`sub_69529090`) `034Ch` as
+  A8R8G8B8, each channel clamped to [0, 1] and taken as c × 255 + 0.5; the
+  Direct3D driver sends no constant factor. A draw with BLEND bits 2:0 of 5 to 7, or with a texture format it
   cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
   and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
   context setup and never use the mux.
