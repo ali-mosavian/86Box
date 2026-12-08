@@ -63,40 +63,14 @@ enum {
     NV_SHAPE_POLY
 };
 
-/* The coordinates a vertex method gives: a packed point, or a 32-bit X or Y. */
-enum {
-    NV_SHAPE_X  = 1,
-    NV_SHAPE_Y  = 2,
-    NV_SHAPE_XY = 3
-};
-
-/* Writes `halves` of the vertex XY_A names, a shape of `count` vertices, as envytools' MthdVtxXy, MthdVtxX32 and
-   MthdVtxY32 do: a first X starts at vertex 0, clears VALID bits 15:0 and sets bit 21; a Y completes the vertex and
-   moves XY_A on, back to 0 after the last. A vertex continuing a polyline or mesh clears bit 21 once any of bits 3:0
-   and 11:8 is set, and one not continuing sets bits index (the X) and 8 + index (the Y). Each sets bits 4 + index and
-   12 + index likewise: those of bits 6:4 set are the vertices a mesh has. Returns the vertex written. */
+/* Takes `halves` (NV_VTX_X, NV_VTX_Y) of a shape's vertex as `kind` says, through the XY logic (nv_xy_take_vertex):
+   a Y completes the vertex and moves XY_A on, and VALID bits 6:4 are the vertices a mesh has. Returns the vertex
+   written. */
 static unsigned
-nv_shape_vertex(nv_t *d, unsigned kind, unsigned halves, unsigned count, int32_t x, int32_t y)
+nv_shape_vertex(nv_t *d, const nv_class_t *cls, unsigned kind, unsigned halves, int32_t x, int32_t y)
 {
-    if (kind == NV_SHAPE_FIRST && (halves & NV_SHAPE_X)) {
-        nv_xy_set_vertex_id(d, 0);
-        nv_pgraph_set_vertex_valid(d, 0xffff, 1u << 21);
-    }
-    const unsigned index  = nv_xy_vertex_id(d);
-    int32_t       *vertex = nv_xy_vertex(d, index);
-    const uint32_t bits   = (halves & NV_SHAPE_X ? 0x001u : 0) | (halves & NV_SHAPE_Y ? 0x100u : 0);
-    if (halves & NV_SHAPE_X)
-        vertex[0] = x;
-    if (halves & NV_SHAPE_Y) {
-        vertex[1] = y;
-        nv_xy_set_vertex_id(d, (index + 1) % count);
-    }
-    if (kind == NV_SHAPE_POLY && (nv_pgraph_vertex_valid(d) & 0xf0f))
-        nv_pgraph_set_vertex_valid(d, 1u << 21, 0);
-    if (kind != NV_SHAPE_POLY)
-        nv_pgraph_set_vertex_valid(d, 0, bits << index);
-    nv_pgraph_set_vertex_valid(d, 0, bits << (4 + (index & 3)));
-    return index;
+    const unsigned how = kind == NV_SHAPE_FIRST ? NV_VTX_FIRST : kind == NV_SHAPE_POLY ? NV_VTX_POLY : 0;
+    return nv_xy_take_vertex(d, cls, halves | how, x, y);
 }
 
 /* Takes `halves` of the line's next vertex: lines use vertices 0 and 1 in turn, and a completed vertex that draws runs
@@ -105,8 +79,8 @@ static int
 nv_shape_line_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned kind, unsigned halves, int32_t x,
                      int32_t y)
 {
-    const unsigned index = nv_shape_vertex(d, kind, halves, 2, x, y);
-    if (!(halves & NV_SHAPE_Y) || kind == NV_SHAPE_FIRST)
+    const unsigned index = nv_shape_vertex(d, cls, kind, halves, x, y);
+    if (!(halves & NV_VTX_Y) || kind == NV_SHAPE_FIRST)
         return 1;
 
     nv_2d_rect_t clip = { 0, 0, 0x8000, 0x8000 };
@@ -124,8 +98,8 @@ nv_shape_vertex_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsi
                        int (*take)(nv_t *, const nv_class_t *, unsigned, unsigned, unsigned, int32_t, int32_t))
 {
     if (stride == 4)
-        return take(d, cls, subchannel, kind, NV_SHAPE_XY, (int16_t) data, (int16_t) (data >> 16));
-    return take(d, cls, subchannel, kind, method & 4 ? NV_SHAPE_Y : NV_SHAPE_X, (int32_t) data, (int32_t) data);
+        return take(d, cls, subchannel, kind, NV_VTX_XY, (int16_t) data, (int16_t) (data >> 16));
+    return take(d, cls, subchannel, kind, method & 4 ? NV_VTX_Y : NV_VTX_X, (int32_t) data, (int32_t) data);
 }
 
 /* The line class: LINE point pairs at 400h + 8i, LINE32 at 480h + 10h·i (X and Y of two points), POLYLINE at
@@ -160,8 +134,8 @@ static int
 nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned kind, unsigned halves,
                          int32_t x, int32_t y)
 {
-    nv_shape_vertex(d, kind, halves, 3, x, y);
-    if (!(halves & NV_SHAPE_Y) || kind == NV_SHAPE_FIRST || kind == NV_SHAPE_NEXT ||
+    nv_shape_vertex(d, cls, kind, halves, x, y);
+    if (!(halves & NV_VTX_Y) || kind == NV_SHAPE_FIRST || kind == NV_SHAPE_NEXT ||
         (kind == NV_SHAPE_POLY && ((nv_pgraph_vertex_valid(d) >> 4) & 7) != 7))
         return 1;
 
@@ -213,7 +187,7 @@ nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsig
 }
 
 /* The rectangle class: COLOR, and sixteen POINT and SIZE pairs at 400h + 8i. POINT is vertex 0 (envytools'
-   MthdVtxXy). */
+   MthdVtxXy), and SIZE adds to it into vertex 1 (MthdRect), the far corner it fills to. */
 static int
 nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -224,12 +198,13 @@ nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     if (method < NV3_RECT_RECTANGLE || method >= NV3_RECT_RECTANGLE_END)
         return 0;
     if (!(method & 4)) {
-        nv_xy_set_point(d, 0, data);
+        nv_xy_take_point(d, cls, NV_VTX_FIRST, data);
         return 1;
     }
-    const int    left = nv_xy_vertex(d, 0)[0];
-    const int    top  = nv_xy_vertex(d, 0)[1];
-    nv_2d_rect_t rect = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
+    nv_xy_take_size(d, cls, 0, data);
+    const int32_t *from = nv_xy_vertex(d, 0);
+    const int32_t *to   = nv_xy_vertex(d, 1);
+    nv_2d_rect_t   rect = { from[0], from[1], to[0], to[1] };
     nv_2d_fill_t fill;
     nv4_graph_solid_clip(d, subchannel, &rect);
     nv_shape_fill(d, cls, subchannel, &fill);
@@ -245,6 +220,7 @@ const nv_class_t nv4_line_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv10_context_slots_solid,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH,
     .method           = nv_shape_line_method
 };
 
@@ -257,6 +233,7 @@ const nv_class_t nv10_line_class = {
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_solid,
     .operation_method  = 0x2fc,
+    .xy                = NV_XY_RENDER | NV_XY_MESH,
     .method            = nv_shape_line_method
 };
 
@@ -269,6 +246,7 @@ const nv_class_t nv4_triangle_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv10_context_slots_solid,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
     .method           = nv_shape_triangle_method
 };
 
@@ -281,6 +259,7 @@ const nv_class_t nv10_triangle_class = {
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_solid,
     .operation_method  = 0x2fc,
+    .xy                = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
     .method            = nv_shape_triangle_method
 };
 
@@ -321,6 +300,7 @@ const nv_class_t nv1_line_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv1_context_slots_solid,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH,
     .method           = nv_shape_line_method
 };
 
@@ -332,6 +312,7 @@ const nv_class_t nv1_triangle_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv1_context_slots_solid,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
     .method           = nv_shape_triangle_method
 };
 

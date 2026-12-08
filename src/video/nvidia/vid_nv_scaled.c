@@ -107,21 +107,15 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
 static int
 nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    int32_t *vertex;
     switch (method) {
-        case NV4_SIFM_CLIP_POINT: nv_ctx_set_clip(d, 1, 0, data); return 1;
-        case NV4_SIFM_CLIP_SIZE: nv_ctx_set_clip(d, 1, 2, data); return 1;
+        case NV4_SIFM_CLIP_POINT: nv_ctx_set_clip(d, cls, 1, 0, data); return 1;
+        case NV4_SIFM_CLIP_SIZE: nv_ctx_set_clip(d, cls, 1, 2, data); return 1;
         case NV4_SIFM_OUT_POINT:
-            nv_xy_vertex(d, 0)[0] = (int16_t) data;
-            nv_xy_vertex(d, 4)[1] = (int16_t) (data >> 16);
-            nv_xy_set_vertex_id(d, 1);
+            nv_xy_set_scaled_point(d, cls, data);
             nv_pgraph_set_vertex_valid(d, 0x80002u, 1u);
             return 1;
         case NV4_SIFM_OUT_SIZE:
-            vertex    = nv_xy_vertex(d, 1);
-            vertex[0] = nv_xy_vertex(d, 0)[0] + (int32_t) (data & 0xffff);
-            vertex[1] = (int32_t) (data >> 16);
-            nv_xy_set_vertex_id(d, (nv_xy_vertex_id(d) + 1) & 1);
+            nv_xy_set_scaled_size(d, cls, data);
             nv_pgraph_set_vertex_valid(d, 0, 2u);
             return 1;
         case NV4_SIFM_DU_DX:
@@ -195,6 +189,7 @@ const nv_class_t nv_sifm_class = {
     .context          = { 0x188, 0x194 },
     .context_slots    = nv4_context_slots_gdi,
     .operation_method = 0x304,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP,
     .method           = nv_scaled_method,
     .report           = nv_scaled_report
 };
@@ -210,6 +205,7 @@ const nv_class_t nv1_sifm_class = {
     .context          = { 0x188, 0x194 },
     .context_slots    = nv3_context_slots_gdi,
     .operation_method = 0x304,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP,
     .method           = nv_scaled_method,
     .report           = nv_scaled_report
 };
@@ -225,6 +221,7 @@ const nv_class_t nv_sifm63_class = {
     .context_slots     = nv4_context_slots_gdi,
     .conversion_method = 0x2fc,
     .operation_method  = 0x304,
+    .xy                = NV_XY_RENDER | NV_XY_OCLIP,
     .method            = nv_scaled_method,
     .report            = nv_scaled_report
 };
@@ -240,6 +237,7 @@ const nv_class_t nv10_sifm89_class = {
     .context_slots     = nv10_context_slots_image,
     .conversion_method = 0x2fc,
     .operation_method  = 0x304,
+    .xy                = NV_XY_RENDER | NV_XY_OCLIP,
     .method            = nv_scaled_method,
     .report            = nv_scaled_report
 };

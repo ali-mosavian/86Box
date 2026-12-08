@@ -6,18 +6,20 @@
 #include <stdio.h>
 #include "vid_nv.h"
 
-/* POINT_IN is vertex 0 and POINT_OUT vertex 1 (envytools' Blit, MthdVtxXy); SIZE copies from the one to the other. */
+/* POINT_IN is vertex 0 and POINT_OUT the next, vertex 1 (envytools' Blit, MthdVtxXy); SIZE adds to both
+   (MthdRect) and copies from the one to the other. */
 static int
 nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     if (method == NV3_BLIT_POINT_IN || method == NV3_BLIT_POINT_OUT) {
-        nv_xy_set_point(d, method == NV3_BLIT_POINT_OUT, data);
+        nv_xy_take_point(d, cls, method == NV3_BLIT_POINT_IN ? NV_VTX_FIRST : 0, data);
         return 1;
     }
     if (method == NV15_BLIT_UNK010C && cls->id == NV15_BLIT_CLASS)
         return 1; /* envytools lists 9Fh:010Ch as an untested method without effect; the drivers never send it */
     if (method != NV3_BLIT_SIZE)
         return 0;
+    nv_xy_take_size(d, cls, 0, data);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     nv_2d_blit_t blit = { .pixel = NULL, .as_copied = 0 };
     nv_ctx_combine(d, context_a, &blit.combine);
@@ -87,6 +89,7 @@ const nv_class_t nv_blit_class = {
     .context          = { 0x184, 0x198 },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_BLIT,
     .method           = nv_blit_method
 };
 
@@ -100,6 +103,7 @@ const nv_class_t nv1_blit_class = {
     .context          = { 0x184, 0x19c },
     .context_slots    = nv1_context_slots_blit,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_BLIT,
     .method           = nv_blit_method
 };
 
@@ -112,5 +116,6 @@ const nv_class_t nv15_blit_class = {
     .context          = { 0x184, 0x198 },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_BLIT,
     .method           = nv_blit_method
 };

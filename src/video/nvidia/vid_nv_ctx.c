@@ -41,63 +41,103 @@ const uint8_t nv3_context_slots_d3d0[3] = {
 };
 
 /* A corner of clip `which`, 0 the user clip and 1 the object clip (envytools' nv04_pgraph_set_clip): `corner` 0 its
-   point, 1 its far point (the GDI's second clip point) and 2 its size, which adds to the clip vertex both clips share.
-   On each axis the maximum becomes the minimum, and the coordinate, kept in the clip vertex, the maximum. The point
-   sets VALID bit 28 + which and clears 30 + which and 19; the others set 30 + which when 28 + which was clear, and
-   clear 28 + which. The object clip also sets bit 20, on NV5 only while bit 29 is set. */
+   point, 1 its far point (the GDI's second clip point) and 2 its size, which adds to the clip vertex both clips share,
+   held at INT32_MAX past an overflow. On each axis the maximum becomes the minimum, and the coordinate, kept in the
+   clip vertex, the maximum. The point sets VALID bit 28 + which and clears 30 + which and 19; the others set
+   30 + which when 28 + which was clear, and clear 28 + which. The object clip also sets bit 20, on NV5 only while bit
+   29 is set. Each coordinate's status against the clip as it was is kept under vertex 1 for a far corner, else 0,
+   out of range beyond 16 bits signed, with the size's carry and overflow. XY_B[`which`] loses bits 20, 16 and 12, and
+   4, 5, 8 and 9 for a far corner; XY_B[0] bit 0 clears but for a size; a point sets XY_B[1] bit 0 but for the
+   stretched image, and clears XY_C bit 8. */
 void
-nv_ctx_set_clip(nv_t *d, unsigned which, unsigned corner, uint32_t data)
+nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data)
 {
     nv_ctx_state_t *ctx    = &d->graph.ctx;
     int32_t        *vertex = nv_xy_vertex(d, d->chip->graph_clip_vertex);
     const uint32_t  origin = 0x10000000u << which;
     const uint32_t  extent = 0x40000000u << which;
-    for (unsigned axis = 0; axis < 2; axis++) {
-        const uint16_t component   = data >> (16 * axis);
-        const int64_t  coordinate  = corner == 2 ? (int64_t) vertex[axis] + component : (int16_t) component;
-        vertex[axis]               = coordinate > INT32_MAX ? INT32_MAX : (int32_t) coordinate;
-        ctx->clip_min[which][axis] = ctx->clip_max[which][axis] & 0xffff;
-        ctx->clip_max[which][axis] = vertex[axis] & 0x3ffff;
-    }
-    if (corner)
+    if (corner) {
         nv_pgraph_set_vertex_valid(d, origin | extent, (nv_pgraph_vertex_valid(d) & origin) ? 0 : extent);
-    else
+        nv_xy_change_b(d, which, 0x330, 0);
+    } else {
         nv_pgraph_set_vertex_valid(d, extent | 0x80000u, origin);
+        nv_xy_change_b(d, 1, 1, cls->xy & NV_XY_SIFC ? 0 : 1);
+        nv_xy_change_c(d, 0x100, 0);
+    }
+    if (corner != 2)
+        nv_xy_change_b(d, 0, 1, 0);
+    nv_xy_change_b(d, which, 0x111000, 0);
     if (which && (!d->chip->graph_oclip_valid_29 || (nv_pgraph_vertex_valid(d) & 0x20000000u)))
         nv_pgraph_set_vertex_valid(d, 0, 0x100000u);
+    for (unsigned axis = 0; axis < 2; axis++) {
+        const uint32_t component  = (data >> (16 * axis)) & 0xffff;
+        int32_t        coordinate = (int16_t) component;
+        int            carry      = 0;
+        int            overflow   = 0;
+        if (corner == 2) {
+            const uint32_t sum = (uint32_t) vertex[axis] + component;
+            carry              = sum < component;
+            overflow           = vertex[axis] >= 0 && (int32_t) sum < 0;
+            coordinate         = overflow ? INT32_MAX : (int32_t) sum;
+        }
+        vertex[axis]               = coordinate;
+        const unsigned status      = nv_xy_clip_status(d, cls, axis, coordinate);
+        ctx->clip_min[which][axis] = ctx->clip_max[which][axis] & 0xffff;
+        ctx->clip_max[which][axis] = coordinate & 0x3ffff;
+        nv_xy_set_status(d, cls, axis, corner ? 1 : 0, carry, coordinate >= 0x8000 || coordinate < -0x8000, overflow,
+                         status);
+    }
 }
 
-/* SURFACE_3D's CLIP_SIZE: the user clip becomes 0 to `data`, without an origin. */
+/* SURFACE_3D's CLIP_SIZE (envytools' MthdClipSize): the user clip becomes 0 to `data`, without an origin, and the clip
+   vertex `data`. Each coordinate's status against the clip as it was is kept under vertex 1; XY_B[0] loses bits 20,
+   16, 12, 5 and 4. */
 void
-nv_ctx_set_clip_size(nv_t *d, uint32_t data)
+nv_ctx_set_clip_size(nv_t *d, const nv_class_t *cls, uint32_t data)
 {
     nv_ctx_state_t *ctx    = &d->graph.ctx;
     int32_t        *vertex = nv_xy_vertex(d, d->chip->graph_clip_vertex);
+    vertex[0]              = data & 0xffff;
+    vertex[1]              = data >> 16;
+    for (unsigned axis = 0; axis < 2; axis++)
+        nv_xy_set_status(d, cls, axis, 1, 0, 0, 0, nv_xy_clip_status(d, cls, axis, vertex[axis]));
     ctx->clip_min[0][0] = ctx->clip_min[0][1] = 0;
-    vertex[0] = ctx->clip_max[0][0] = data & 0xffff;
-    vertex[1] = ctx->clip_max[0][1] = data >> 16;
+    ctx->clip_max[0][0] = vertex[0];
+    ctx->clip_max[0][1] = vertex[1];
     nv_pgraph_set_vertex_valid(d, 0x50000000u, 0);
+    nv_xy_change_b(d, 0, 0x111030, 0);
 }
 
 /* CLIP_HORIZONTAL (`axis` 0) and CLIP_VERTICAL (1) of SURFACE_3D, on the user clip, and of the texture upload, on the
    object clip: that axis of clip `which` becomes data[15:0] to that plus data[31:16], an extent the TNT family takes
    as signed (envytools' MthdClipHv). The clip vertex then holds the right edge in both coordinates after the
    horizontal one, and the top as y after the vertical one. VALID loses bits 19, 28 + which and 30 + which, and the
-   object clip sets bit 20. */
+   object clip sets bit 20. The minimum's status is kept under vertex 0, against the clip as it was; the TNT family
+   keeps the right edge's under vertex 1 on both axes, against a horizontal span from the old maximum to the minimum.
+   XY_B[`which`] loses bits 20, 16, 12 and 4 + axis, XY_B[0] bit 0 and XY_C bit 8 clear and XY_B[1] bit 0 sets. */
 void
-nv_ctx_set_clip_axis(nv_t *d, unsigned which, unsigned axis, uint32_t data)
+nv_ctx_set_clip_axis(nv_t *d, const nv_class_t *cls, unsigned which, unsigned axis, uint32_t data)
 {
     nv_ctx_state_t *ctx     = &d->graph.ctx;
     int32_t        *vertex  = nv_xy_vertex(d, d->chip->graph_clip_vertex);
     const uint32_t  minimum = data & 0xffff;
     const uint32_t  extent  = d->chip->celsius ? data >> 16 : (uint32_t) (int32_t) (int16_t) (data >> 16);
     const uint32_t  maximum = minimum + extent;
+    nv_xy_change_b(d, which, (0x10u << axis) | 0x111000, 0);
+    nv_xy_change_b(d, 1, 0, 1);
+    nv_xy_change_b(d, 0, 1, 0);
+    nv_xy_change_c(d, 0x100, 0);
+    vertex[axis] = (int32_t) minimum;
+    nv_xy_set_status(d, cls, axis, 0, 0, minimum >= 0x8000, 0, nv_xy_clip_status(d, cls, axis, (int32_t) minimum));
+    if (!axis) {
+        ctx->clip_min[which][0] = ctx->clip_max[which][0] & 0xffff;
+        ctx->clip_max[which][0] = minimum;
+        vertex[0] = vertex[1] = (int32_t) maximum;
+        for (unsigned edge = 0; !d->chip->celsius && edge < 2; edge++)
+            nv_xy_set_status(d, cls, edge, 1, 0, 0, 0, nv_xy_clip_status(d, cls, edge, (int32_t) maximum));
+    }
     ctx->clip_min[which][axis] = minimum;
     ctx->clip_max[which][axis] = maximum & 0x3ffff;
-    if (axis)
-        vertex[1] = (int32_t) minimum;
-    else
-        vertex[0] = vertex[1] = (int32_t) maximum;
     nv_pgraph_set_vertex_valid(d, (0x50000000u << which) | 0x80000u, which ? 0x100000u : 0);
 }
 
@@ -562,7 +602,7 @@ nv_ctx_clip_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned su
 {
     if (method != NV3_CLIP_POINT && method != NV3_CLIP_SIZE)
         return 0;
-    nv_ctx_set_clip(d, 0, method == NV3_CLIP_SIZE ? 2 : 0, data);
+    nv_ctx_set_clip(d, cls, 0, method == NV3_CLIP_SIZE ? 2 : 0, data);
     return 1;
 }
 

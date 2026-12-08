@@ -86,6 +86,7 @@ nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t
                    unsigned first, unsigned last)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
+    nv_xy_set_data(d, cls, 0, data, NV_XY_DATA_DRAWS | NV_XY_DATA_BITMAP);
     // The class's state cannot change while it holds words: anything else settles them first.
     if (gdi->held_words) {
         nv_gdi_hold(d, data);
@@ -227,14 +228,14 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         case NV4_GDI_CLIP_E_POINT0:
         case NV4_GDI_CLIP_F_POINT0:
         case NV4_GDI_CLIP_G_POINT0:
-            nv_ctx_set_clip(d, 1, 0, data);
+            nv_ctx_set_clip(d, cls, 1, 0, data);
             return 1;
         case NV4_GDI_CLIP_B_POINT1:
         case NV4_GDI_CLIP_C_POINT1:
         case NV4_GDI_CLIP_E_POINT1:
         case NV4_GDI_CLIP_F_POINT1:
         case NV4_GDI_CLIP_G_POINT1:
-            nv_ctx_set_clip(d, 1, 1, data);
+            nv_ctx_set_clip(d, cls, 1, 1, data);
             return 1;
         case NV4_GDI_FONT_F:
         case NV4_GDI_FONT_G:
@@ -250,17 +251,17 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             nv_gdi_set_color1(d, data);
             return 1;
         case NV4_GDI_SIZE_C:
-            nv_xy_set_size(d, NV_XY_SIZE_IN | NV_XY_SIZE_OUT, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_IN | NV_XY_SIZE_OUT | NV_XY_SIZE_BITMAP, data);
             return 1;
         case NV4_GDI_SIZE_IN_E:
-            nv_xy_set_size(d, NV_XY_SIZE_IN, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_IN | NV_XY_SIZE_BITMAP, data);
             return 1;
         case NV4_GDI_SIZE_OUT_E:
-            nv_xy_set_size(d, NV_XY_SIZE_OUT, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_OUT | NV_XY_SIZE_BITMAP, data);
             return 1;
         case NV4_GDI_POINT_C:
         case NV4_GDI_POINT_E:
-            nv_xy_set_point(d, 4, data);
+            nv_xy_take_point(d, cls, NV_VTX_FIRST | NV_VTX_IMAGE, data);
             return 1;
         default:
             break;
@@ -270,7 +271,7 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
     if (method >= NV4_GDI_CHARACTER_COLOR1_G_POINT && method < NV4_GDI_CHARACTER_COLOR1_G_END) {
         if (method & 4)
             return nv_gdi_character(d, subchannel, data, nv_xy_vertex(d, 4)[0], nv_xy_vertex(d, 4)[1]);
-        nv_xy_set_point(d, 4, data);
+        nv_xy_take_point(d, cls, NV_VTX_FIRST | NV_VTX_IMAGE, data);
         return 1;
     }
     if (method >= NV4_GDI_MONOCHROME_COLOR1_C && method < NV4_GDI_MONOCHROME_COLOR1_C_END)
@@ -279,17 +280,18 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         return nv4_graph_gdi_mono(d, cls, subchannel, data, 1, 1, 0xc00, 0xdfc);
     if (method >= NV4_GDI_UNCLIPPED_RECTANGLE_POINT && method < NV4_GDI_UNCLIPPED_RECTANGLE_END) {
         if (method & 4) {
-            const int x = nv_xy_vertex(d, 0)[0];
-            const int y = nv_xy_vertex(d, 0)[1];
-            nv_2d_fill_t fill;
+            nv_xy_take_size(d, cls, NV_VTX_NOCLIP, data);
+            const int32_t *from = nv_xy_vertex(d, 0);
+            const int32_t *to   = nv_xy_vertex(d, 1);
+            nv_2d_fill_t   fill;
             nv_shape_fill(d, cls, subchannel, &fill);
-            return nv_2d_fill(d, &fill, (nv_2d_rect_t) { x, y, x + (int) (data >> 16), y + (int) (data & 0xffff) });
+            return nv_2d_fill(d, &fill, (nv_2d_rect_t) { from[0], from[1], to[0], to[1] });
         }
-        nv_xy_set_point(d, 0, data >> 16 | data << 16);
+        nv_xy_take_point(d, cls, NV_VTX_FIRST | NV_VTX_NOCLIP, data);
         return 1;
     }
     if (method >= NV4_GDI_CLIPPED_RECTANGLE_POINT_0 && method < NV4_GDI_CLIPPED_RECTANGLE_END) {
-        nv_xy_set_point(d, method & 4 ? 1 : 0, data);
+        nv_xy_take_point(d, cls, method & 4 ? 0 : NV_VTX_FIRST, data);
         if (!(method & 4))
             return 1;
         const int32_t *from = nv_xy_vertex(d, 0);
@@ -351,6 +353,7 @@ const nv_class_t nv_gdi_class = {
     .context          = { 0x188, 0x194 },
     .context_slots    = nv4_context_slots_gdi,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP,
     .method           = nv_gdi_method
 };
 
@@ -363,5 +366,6 @@ const nv_class_t nv3_gdi_4b_class = {
     .context          = { 0x184, 0x190 },
     .context_slots    = nv3_context_slots_gdi,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP,
     .method           = nv3_gdi_4b_method
 };

@@ -58,7 +58,7 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 {
     nv_tfc_state_t *tfc = &d->graph.tfc;
     if (method >= NV10_TFC_COLOR)
-        nv_xy_set_misc32(d, (method >> 2) & 1, data);
+        nv_xy_set_data(d, cls, (method >> 2) & 1, data, method & 4 ? NV_XY_DATA_DRAWS : 0);
     // The class's state cannot change while it holds packets: anything else settles them first.
     if (method >= NV10_TFC_COLOR && tfc->held_packets) {
         if (!(method & 4))
@@ -67,14 +67,14 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     }
     switch (method) {
         case NV10_TFC_POINT:
-            nv_xy_set_point(d, 4, data);
+            nv_xy_take_point(d, cls, NV_VTX_FIRST | NV_VTX_IMAGE, data);
             return 1;
         case NV10_TFC_SIZE:
-            nv_xy_set_size(d, NV_XY_SIZE_IN | NV_XY_SIZE_OUT, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_IN | NV_XY_SIZE_OUT, data);
             return 1;
         case NV10_TFC_CLIP_HORIZONTAL:
         case NV10_TFC_CLIP_VERTICAL:
-            nv_ctx_set_clip_axis(d, 1, method == NV10_TFC_CLIP_VERTICAL, data);
+            nv_ctx_set_clip_axis(d, cls, 1, method == NV10_TFC_CLIP_VERTICAL, data);
             return 1;
         default:
             if (method < NV10_TFC_COLOR)
@@ -130,5 +130,6 @@ const nv_class_t nv10_tfc_class = {
     .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x184,
     .conversion_method = 0x2fc,
+    .xy                = NV_XY_RENDER | NV_XY_OCLIP,
     .method            = nv10_tfc_method
 };

@@ -506,8 +506,8 @@ nv_pgraph_init(nv_t *d)
 
     const uint16_t dma_pitch = d->chip->graph_dma_pitch;
     const uint16_t status = d->chip->graph_status;
-    nv4_graph_add_block(d, 0x400, 0x4fc, nv_xy_register_read, nv_xy_register_write);
-    nv4_graph_add_block(d, 0x50c, 0x514, nv_xy_register_read, nv_xy_register_write);
+    nv4_graph_add_block(d, 0x400, 0x504, nv_xy_register_read, nv_xy_register_write);
+    nv4_graph_add_block(d, 0x50c, 0x530, nv_xy_register_read, nv_xy_register_write);
     nv4_graph_add_block(d, 0x53c, 0x548, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x560, 0x56c, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x570, 0x574, nv_xy_register_read, nv_xy_register_write);
@@ -546,13 +546,9 @@ nv4_graph_block(const nv_t *d, uint32_t addr)
 /* Words with no behaviour of their own, and the bits each keeps (envytools' hwtest pgraph_state.cc,
    pgraph_vstate_regs and pgraph_dma_nv4_regs): context words that only the drivers' channel save and restore use
    (NVIDIA's resource managers read each one on save and write it back on restore), and state the model does not run.
-   The vertex RAM, MISC24, MISC32 and XY_A are the XY module's, the clips the context module's and DMA_PITCH,
-   DVD_FORMAT and SIFM_MODE the M2MF module's. */
+   The vertex RAM, XY_A to XY_D, the clip statuses, MISC24 and MISC32 are the XY module's, the clips the context
+   module's and DMA_PITCH, DVD_FORMAT and SIFM_MODE the M2MF module's. */
 static const nv_graph_saved_t nv_graph_saved_common[] = {
-    { 0x500, 0x504, 0x300000ff }, // XY_D (X_MISC, Y_MISC)
-    { 0x518, 0x51c, 0x00111031 }, // XY_B (XY_LOGIC_MISC1, _2)
-    { 0x520, 0x520, 0x7f7f1111 }, // XY_C (XY_LOGIC_MISC3)
-    { 0x524, 0x530, UINT32_MAX }, // XY_CLIP (CLIPX_0, _1, CLIPY_0, _1)
     { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
     { 0x1020, 0x1024, UINT32_MAX }, // M2MF data words
     { 0x1040, 0x1040, 0x0000ffff }, // DMA translation unit A: instance
@@ -621,27 +617,13 @@ nv_graph_saved_word(nv_t *d, uint32_t addr, uint32_t *mask)
     return nv_graph_saved(d, addr);
 }
 
-/* What a DEBUG_0 write with bit 0 or 1 leaves of the saved vertex state on the TNT and TNT2: each word keeps `keep`
-   and gains `set` (envytools' hwtest pgraph_state.cc, Nv4DebugARegister). */
+/* What a DEBUG_0 write with bit 0 or 1 leaves of the vertex state on the TNT and TNT2: VALID and VALID[1] clear, and
+   the XY logic resets (nv_xy_reset; envytools' hwtest pgraph_state.cc, Nv4DebugARegister). */
 static void
 nv_graph_reset_vertex_state(nv_t *d)
 {
-    static const struct {
-        uint16_t first, last;
-        uint32_t keep, set;
-    } words[] = {
-        { 0x500, 0x504, ~0xffu,   0          }, // XY_D: the low byte clears
-        { 0x518, 0x51c, 0,        0          }, // XY_B
-        { 0x520, 0x520, ~0x1100u, 0          }, // XY_C: bits 8 and 12 clear
-        { 0x524, 0x530, 0,        0x55555555 }, // XY_CLIP
-        { 0x578, 0x578, 0,        0          }, // VALID[1]
-    };
-    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++)
-        for (uint32_t addr = words[i].first; addr <= words[i].last; addr += 4) {
-            uint32_t *word = nv_graph_saved(d, addr);
-            *word          = (*word & words[i].keep) | words[i].set;
-        }
-    d->graph.vertex_valid = 0;
+    *nv_graph_saved(d, 0x578) = 0;
+    d->graph.vertex_valid     = 0;
     nv_xy_reset(d);
 }
 
@@ -733,7 +715,7 @@ nv_pgraph_write_debug(nv_t *d, unsigned index, uint32_t value)
             nv_surface_reset(d);
     }
     if (index == 1 && (value & 0x10))
-        *nv_graph_saved(d, NV3_XY_MISC_1) &= ~1u;
+        nv_xy_change_b(d, 0, 1, 0);
 }
 
 static void

@@ -2790,6 +2790,311 @@ test_2d_object_clip_registers(void)
     nv3_rig_destroy(r);
 }
 
+static nv3_rig_t *nv4_3d_setup(uint32_t id);
+
+/* Clears XY_B, XY_C, XY_D and the clip statuses (400500h-400504h, 400518h-400530h) and sets the user clip to (10, 20)
+   to (100, 200) and the object clip to (0, 0) to (50, 50). */
+static void
+xy_clear(nv3_rig_t *r)
+{
+    static const uint32_t clips[] = { 10, 20, 100, 200 };
+
+    wr(r, 0x400500, 0);
+    wr(r, 0x400504, 0);
+    for (uint32_t addr = 0x400518; addr <= 0x400530; addr += 4)
+        wr(r, addr, 0);
+    for (unsigned i = 0; i < 4; i++) {
+        wr(r, 0x40053c + 4 * i, clips[i]);
+        wr(r, 0x400560 + 4 * i, i < 2 ? 0 : 50);
+    }
+}
+
+/* What a vertex method leaves in the XY logic (envytools' hwtest MthdVtxXy, MthdVtxX32, MthdVtxY32, MthdRect and
+   pgraph_set_xy_d): each coordinate's clip status (1 below the minimum, 2 at it, 4 above the maximum, 8 at it) in its
+   vertex's nibble of CLIPX_0 and CLIPY_0, against the object clip for the GDI; for the classes envytools calls new
+   render classes the carry and out-of-16-bit-range bits in XY_D bits 3:0 and 7:4; a rectangle's or blit's size the
+   signs of vertex 8 doubled in XY_D bits 29:28, the unclipped GDI rectangle vertex 2's (X less 20h); XY_B[0] bit 0
+   and XY_C bit 8 clear and XY_B[1] bit 0 set. Before, each read back what was last written. */
+static void
+test_2d_xy_vertex_statuses(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+
+    wr(r, 0x400500, 0xffffffff);
+    wr(r, 0x400518, 0xffffffff);
+    wr(r, 0x400520, 0xffffffff);
+    CHECK(rd(r, 0x400500) == 0x300000ff && rd(r, 0x400518) == 0x00111031 && rd(r, 0x400520) == 0x7f7f1111,
+          "masks: XY_D %08x, XY_B[0] %08x, XY_C %08x", rd(r, 0x400500), rd(r, 0x400518), rd(r, 0x400520));
+    xy_clear(r);
+    wr(r, 0x400518, 1);
+    wr(r, 0x400520, 0x100);
+    nv4_method(r, 1, 0x400, 0x00140005); /* (5, 20): below, at the minimum */
+    nv4_method(r, 1, 0x404, 0x012c0064); /* (100, 300): at the maximum, above */
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x42 && rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 &&
+              rd(r, 0x400520) == 0,
+          "line: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400518),
+          rd(r, 0x40051c), rd(r, 0x400520));
+    nv4_method(r, 1, 0x480, 0x40005);    /* X out of range; its 18 bits, 5, below */
+    nv4_method(r, 1, 0x484, 0xffff0000); /* Y out of range, below */
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x41 && rd(r, 0x400500) == 0x10 && rd(r, 0x400504) == 0x10 &&
+              rd(r, 0x400514) >> 28 == 1,
+          "LINE32's first point: CLIPX_0 %x, CLIPY_0 %x, XY_D %x %x, XY_A %08x", rd(r, 0x400524), rd(r, 0x40052c),
+          rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514));
+    nv4_method(r, 1, 0x488, 50);
+    nv4_method(r, 1, 0x48c, 200);
+    CHECK(rd(r, 0x400524) == 0x01 && rd(r, 0x40052c) == 0x81 && rd(r, 0x400500) == 0x10 && rd(r, 0x400504) == 0x10,
+          "LINE32's second point: CLIPX_0 %x, CLIPY_0 %x, XY_D %x %x", rd(r, 0x400524), rd(r, 0x40052c),
+          rd(r, 0x400500), rd(r, 0x400504));
+    nv3_rig_destroy(r);
+
+    /* 5Eh is no new render class: XY_D keeps its low byte */
+    r = nv4_2d_setup(4, 0x0101805e, 0x0c00);
+    xy_clear(r);
+    wr(r, 0x400500, 0xff);
+    wr(r, 0x400420, (uint32_t) -5);
+    wr(r, 0x4004a0, 0x40000000);
+    nv4_method(r, 1, 0x400, 0x00140005);
+    wr(r, 0x40051c, 0);
+    nv4_method(r, 1, 0x404, 0x00b4005f); /* 95x180: (100, 200) */
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x82 && rd(r, 0x400500) == 0x100000ff &&
+              rd(r, 0x400504) == 0x10000000 && rd(r, 0x40051c) == 1 && rd(r, 0x400514) >> 28 == 0 &&
+              (rd(r, 0x400508) & 0x303) == 0x303,
+          "rectangle: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_B[1] %x, XY_A %08x, VALID %08x", rd(r, 0x400524),
+          rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x40051c), rd(r, 0x400514), rd(r, 0x400508));
+    wr(r, 0x400400, 0x7fffffff);
+    nv4_method(r, 1, 0x404, 0x00000020); /* past 7FFFFFFFh: held there, its status from the sum wrapped, 1Fh */
+    CHECK(rd(r, 0x400404) == 0x7fffffff && rd(r, 0x400524) == 0x01,
+          "rectangle past 32 bits: vertex 1's X %08x, CLIPX_0 %x", rd(r, 0x400404), rd(r, 0x400524));
+    nv3_rig_destroy(r);
+
+    /* triangles take vertices 0 to 2 */
+    r = nv4_2d_setup(1, 0x0101805d, 0x0e00);
+    nv4_method(r, 1, 0x310, 0x00140005);
+    nv4_method(r, 1, 0x314, 0x00140006);
+    CHECK(rd(r, 0x400514) >> 28 == 2, "triangle's second point: XY_A %08x", rd(r, 0x400514));
+    nv3_rig_destroy(r);
+
+    /* the blit's points are vertices 0 and 1 by XY_A, and its size adds into vertices 2 and 3 */
+    r = nv4_2d_setup(6, 0x0101805f, 0);
+    xy_clear(r);
+    wr(r, 0x400420, 3);
+    nv4_method(r, 1, 0x300, 0x0002ffff); /* (-1, 2) */
+    nv4_method(r, 1, 0x304, 0x0028001e); /* (30, 40) */
+    CHECK(rd(r, 0x400514) >> 28 == 2, "blit's POINT_OUT: XY_A %08x", rd(r, 0x400514));
+    nv4_method(r, 1, 0x308, 0x00050006); /* 6x5: a carry out of -1 + 6 */
+    CHECK(rd(r, 0x400524) == 0x0101 && rd(r, 0x40052c) == 0x0101 && rd(r, 0x400500) == 0x20000004 &&
+              rd(r, 0x400504) == 0 && rd(r, 0x400514) >> 28 == 0 && (rd(r, 0x400508) & 0xf0f) == 0xf0f &&
+              (int) rd(r, 0x400408) == 5 && rd(r, 0x40040c) == 36,
+          "blit: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, VALID %08x, vertices 2 and 3's X %d %d",
+          rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514), rd(r, 0x400508),
+          (int) rd(r, 0x400408), (int) rd(r, 0x40040c));
+    nv3_rig_destroy(r);
+
+    /* the unclipped GDI rectangle: X in the high half, the object clip */
+    r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+    xy_clear(r);
+    wr(r, 0x400408, 0x20);
+    wr(r, 0x400488, (uint32_t) -1);
+    nv4_method(r, 1, 0x400, 0x0005012c); /* (5, 300) */
+    nv4_method(r, 1, 0x404, 0x002d000a); /* 45x10: (50, 310) */
+    CHECK(rd(r, 0x400524) == 0x80 && rd(r, 0x40052c) == 0x44 && rd(r, 0x400500) == 0 &&
+              rd(r, 0x400504) == 0x10000000 && rd(r, 0x400408) == 0x20 && (rd(r, 0x400508) & 0x80303) == 0x80303,
+          "GDI A: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, vertex 2's X %x, VALID %08x", rd(r, 0x400524),
+          rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400408), rd(r, 0x400508));
+    nv3_rig_destroy(r);
+}
+
+/* What a size or a point of an image leaves (envytools' MthdIfcSize, MthdSifcDiff, MthdSifcXy): the signs of the
+   sizes in XY_D bits 29:28 (SIZE_OUT's from vertex 5, SIZE_IN's width from vertex 3 and height from vertex 7), XY_A
+   bit 20 when either sign is zero, XY_C bit 12 for a bitmap narrower than 20h, but under XY_A bit 24 of the GeForce;
+   the vertex id, XY_B[0] bit 0 and XY_C bit 8 cleared and XY_B[1] bit 0 set, the stretched image's clear. Its point's
+   clip status is its 12.4 integer part's. Before, a size left the XY logic as it was. */
+static void
+test_2d_xy_image_sizes(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+
+    xy_clear(r);
+    wr(r, 0x400518, 1);
+    wr(r, 0x400520, 0x100);
+    wr(r, 0x400514, 0x10000000);
+    nv4_method(r, 1, 0x30c, 0x00020003);
+    CHECK(rd(r, 0x400500) == 0x20000000 && rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) == 0 &&
+              rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 && rd(r, 0x400520) == 0,
+          "SIZE_IN: XY_D %08x %08x, XY_A %08x, XY_B %x %x, XY_C %x", rd(r, 0x400500), rd(r, 0x400504),
+          rd(r, 0x400514), rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520));
+    nv4_method(r, 1, 0x308, 0x00000004);
+    CHECK(rd(r, 0x400500) == 0x20000000 && rd(r, 0x400504) == 0, "SIZE_OUT 4x0: XY_D %08x %08x", rd(r, 0x400500),
+          rd(r, 0x400504));
+    nv4_method(r, 1, 0x30c, 0x00000003);
+    CHECK(rd(r, 0x400514) == 0x00100000, "SIZE_IN 3x0: XY_A %08x", rd(r, 0x400514));
+    nv4_method(r, 1, 0x304, 0x00320000); /* (0, 50): left of the user clip, inside it vertically */
+    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0 && rd(r, 0x400514) >> 28 == 1 &&
+              (rd(r, 0x400508) & 0x1010) == 0x1010,
+          "POINT: CLIPX_0 %x, CLIPY_0 %x, XY_A %08x, VALID %08x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400514),
+          rd(r, 0x400508));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+    wr(r, 0x400520, 0);
+    wr(r, 0x400514, 0);
+    nv4_method(r, 1, 0x7f8, 0x00080010);
+    CHECK(rd(r, 0x400520) == 0x1000, "GDI C 16x8: XY_C %x", rd(r, 0x400520));
+    nv4_method(r, 1, 0x7f8, 0x00080040);
+    CHECK(rd(r, 0x400520) == 0, "GDI C 64x8: XY_C %x", rd(r, 0x400520));
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        wr(r, 0x400514, 0x01000000);
+        nv4_method(r, 1, 0x7f8, 0x00080010);
+        CHECK(rd(r, 0x400520) == 0, "GDI C 16x8 under XY_A bit 24: XY_C %x", rd(r, 0x400520));
+    }
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018076, 0);
+    xy_clear(r);
+    wr(r, 0x400500, 0x11);
+    wr(r, 0x40051c, 1);
+    wr(r, 0x400520, 0x1000);
+    nv4_method(r, 1, 0x304, 0x00020003);
+    CHECK(rd(r, 0x40051c) == 0 && rd(r, 0x400520) == 0x1000, "SIFC SIZE_IN: XY_B[1] %x, XY_C %x", rd(r, 0x40051c),
+          rd(r, 0x400520));
+    wr(r, 0x400514, 0x10000000);
+    wr(r, 0x400518, 1);
+    wr(r, 0x40051c, 1);
+    nv4_method(r, 1, 0x308, 0x00100000);
+    CHECK(rd(r, 0x400514) == 0 && rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 0, "DX_DU: XY_A %08x, XY_B %x %x",
+          rd(r, 0x400514), rd(r, 0x400518), rd(r, 0x40051c));
+    wr(r, 0x400514, 0x10000000);
+    wr(r, 0x400520, 0x100);
+    nv4_method(r, 1, 0x318, 0x03200000); /* (0.0, 50.0) */
+    CHECK(rd(r, 0x400524) == 0x2 && rd(r, 0x40052c) == 0x8 && rd(r, 0x400500) == 0x20000000 &&
+              rd(r, 0x400504) == 0x10000000 && rd(r, 0x400514) == 0 && rd(r, 0x400520) == 0,
+          "POINT12D4: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c),
+          rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514), rd(r, 0x400520));
+    nv3_rig_destroy(r);
+}
+
+/* What a clip method leaves (envytools' nv04_pgraph_set_clip, MthdClipHv, MthdClipSize, MthdSifmXy and
+   MthdSifmRect): the coordinate's clip status against the clip as it was, a point's in vertex 0's nibble and a far
+   point's or size's in vertex 1's; a size's carry and, for the stretched image, its overflow in XY_D for the new
+   render classes, the others' out-of-range bit; XY_B bits 12, 16 and 20 of that clip cleared, a size's or far point's
+   bits 4, 5, 8 and 9 too, a point's or far point's XY_B[0] bit 0 and XY_C bit 8, a point setting XY_B[1] bit 0 but
+   for the stretched image. Before, the clip methods left all of them as they were. */
+static void
+test_2d_xy_clip_statuses(void)
+{
+    const int      geforce = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t vertex  = 0x400400 + 4 * (geforce ? 9 : 13);
+    nv3_rig_t     *r       = nv4_2d_setup(6, 0x19, 0);
+
+    xy_clear(r);
+    wr(r, 0x400518, 0x00111031);
+    wr(r, 0x400520, 0x100);
+    nv4_method(r, 1, 0x300, 0x0014ffff); /* (-1, 20) */
+    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0x2 && rd(r, 0x400518) == 0x30 && rd(r, 0x40051c) == 1 &&
+              rd(r, 0x400520) == 0,
+          "clip point: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c),
+          rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520));
+    wr(r, 0x400518, 0x00111031);
+    nv4_method(r, 1, 0x304, 0x00100010); /* 16x16: (15, 36), against (100, 200) to (-1, 20) */
+    CHECK(rd(r, 0x400524) == 0x51 && rd(r, 0x40052c) == 0x52 && rd(r, 0x400518) == 1 && rd(r, 0x400500) == 0,
+          "clip size: CLIPX_0 %x, CLIPY_0 %x, XY_B[0] %x, XY_D %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400518),
+          rd(r, 0x400500));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018076, 0);
+    xy_clear(r);
+    wr(r, 0x400500, 0xff);
+    wr(r, 0x40051c, 1);
+    nv4_method(r, 1, 0x310, 0xffffffff); /* (-1, -1) */
+    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0x1 && rd(r, 0x400500) == 0xee && rd(r, 0x40051c) == 0,
+          "SIFC clip point: CLIPX_0 %x, CLIPY_0 %x, XY_D %x, XY_B[1] %x", rd(r, 0x400524), rd(r, 0x40052c),
+          rd(r, 0x400500), rd(r, 0x40051c));
+    nv4_method(r, 1, 0x314, 0x00100010); /* (15, 15): carries */
+    CHECK(rd(r, 0x400524) == 0x51 && rd(r, 0x40052c) == 0x51 && rd(r, 0x400500) == 0xce && rd(r, 0x400504) == 0x02,
+          "SIFC clip size: CLIPX_0 %x, CLIPY_0 %x, XY_D %x %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400500),
+          rd(r, 0x400504));
+    wr(r, vertex, 0x10000);
+    nv4_method(r, 1, 0x314, 0x00000010); /* X 10010h: no overflow */
+    wr(r, vertex, 0x7ffffff0);
+    CHECK(!(rd(r, 0x400500) & 0x20), "SIFC clip size past 16 bits: XY_D %x", rd(r, 0x400500));
+    nv4_method(r, 1, 0x314, 0x00000020); /* X past 7FFFFFFFh: held there, an overflow */
+    CHECK((rd(r, 0x400500) & 0x20) && rd(r, vertex) == 0x7fffffff, "SIFC clip size overflowing: XY_D %x, vertex %x",
+          rd(r, 0x400500), rd(r, vertex));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018077, 0x1200);
+    xy_clear(r);
+    wr(r, vertex, 0x10000);
+    nv4_method(r, 1, 0x30c, 0x00000010);
+    CHECK(rd(r, 0x400500) & 0x20, "SIFM clip size past 16 bits: XY_D %x", rd(r, 0x400500));
+    wr(r, 0x400500, 0);
+    wr(r, 0x400524, 0);
+    wr(r, 0x40052c, 0);
+    wr(r, 0x400560, 0);
+    wr(r, 0x400564, 0);
+    wr(r, 0x400568, 50);
+    wr(r, 0x40056c, 50);
+    nv4_method(r, 1, 0x310, 0xfffdffff); /* (-1, -3) */
+    nv4_method(r, 1, 0x314, 0x00140010); /* 16x20: X 15, a carry */
+    CHECK(rd(r, 0x400524) == 0x01 && rd(r, 0x40052c) == 0x01 && rd(r, 0x400500) == 0x20000002 &&
+              rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) >> 28 == 0 && (int) rd(r, 0x400404) == 15 &&
+              rd(r, 0x400484) == 20,
+          "SIFM OUT_POINT and OUT_SIZE: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, vertex 1 (%d, %d)",
+          rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514),
+          (int) rd(r, 0x400404), (int) rd(r, 0x400484));
+    nv3_rig_destroy(r);
+
+    r = nv4_3d_setup(0x54);
+    xy_clear(r);
+    wr(r, 0x400518, 0x00111031);
+    nv4_method(r, 2, 0x304, 0x000a0064); /* CLIP_SIZE 100x10 */
+    CHECK(rd(r, 0x400524) == 0x80 && rd(r, 0x40052c) == 0x10 && rd(r, 0x400518) == 0x1,
+          "3D CLIP_SIZE: CLIPX_0 %x, CLIPY_0 %x, XY_B[0] %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400518));
+    if (tnt->board != NV3_RIG_TNT) {
+        wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 25));
+        xy_clear(r);
+        wr(r, 0x400518, 0x00111031);
+        wr(r, 0x400524, 0xf0);
+        wr(r, 0x40052c, 0xf0);
+        nv4_method(r, 2, 0x2f8, 0x0028001e); /* 30 to 70 */
+        CHECK(rd(r, 0x400524) == (geforce ? 0xf0u : 0x50u) && rd(r, 0x40052c) == (geforce ? 0xf0u : 0x00u) &&
+                  rd(r, 0x400518) == 0x20 && rd(r, 0x40051c) == 1,
+              "CLIP_HORIZONTAL: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x", rd(r, 0x400524), rd(r, 0x40052c),
+              rd(r, 0x400518), rd(r, 0x40051c));
+        nv4_method(r, 2, 0x2fc, 0x0010012c); /* 300 to 316 */
+        CHECK((rd(r, 0x40052c) & 0xf) == 4, "CLIP_VERTICAL: CLIPY_0 %x", rd(r, 0x40052c));
+    }
+    nv3_rig_destroy(r);
+}
+
+/* A data word clears XY_C bit 4 before it draws (envytools' MthdIfcData, MthdIifcData and MthdBitmapData): a
+   bitmap's only while XY_C bit 12 is clear, the stretched image's never. Before, the bit stayed. */
+static void
+test_2d_xy_data_words(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+
+    wr(r, 0x400520, 0x1010);
+    nv4_method(r, 1, 0x400, 0x00111111);
+    CHECK(rd(r, 0x400520) == 0x1000, "IFC: XY_C %x", rd(r, 0x400520));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x01018076, 0);
+    wr(r, 0x400520, 0x10);
+    nv4_method(r, 1, 0x400, 0x00111111);
+    CHECK(rd(r, 0x400520) == 0x10, "SIFC: XY_C %x", rd(r, 0x400520));
+    nv3_rig_destroy(r);
+
+    r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+    wr(r, 0x400520, 0x1010);
+    nv4_method(r, 1, 0x800, 0x80000000);
+    CHECK(rd(r, 0x400520) == 0x1010, "GDI C under XY_C bit 12: XY_C %x", rd(r, 0x400520));
+    wr(r, 0x400520, 0x10);
+    nv4_method(r, 1, 0x804, 0x80000000);
+    CHECK(rd(r, 0x400520) == 0, "GDI C: XY_C %x", rd(r, 0x400520));
+    nv3_rig_destroy(r);
+}
+
 /* The solid-shape forms envytools' hwtest gives classes 5Ch and 5Dh (pgraph_class_solid.cc) beside the 16-bit ones:
    5Ch's CPOLYLINE (600h + 8i the color, 604h + 8i the point it draws to); 5Dh's TRIANGLE32 (320h-334h, X then Y of three
    vertices, 334h draws), its 32-bit mesh (480h + 8i X, 484h + 8i Y, which draws), CTRIANGLE (500h + 10h·i the color,
@@ -7676,6 +7981,10 @@ static const test_t twod_tests[] = {
     { "mesh across a switch", test_2d_mesh_across_switch },
     { "image progress registers", test_2d_image_progress_registers },
     { "object clip registers", test_2d_object_clip_registers },
+    { "XY vertex statuses",    test_2d_xy_vertex_statuses    },
+    { "XY image sizes",        test_2d_xy_image_sizes        },
+    { "XY clip statuses",      test_2d_xy_clip_statuses      },
+    { "XY data words",         test_2d_xy_data_words         },
     { "solid shape forms",         test_2d_solid_shape_forms       },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },

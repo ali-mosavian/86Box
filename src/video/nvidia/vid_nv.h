@@ -195,6 +195,17 @@ enum {
 /* How the solid fills of a class draw. */
 #define NV_SOLID_Y32_PITCH  (1u << 3) /* Y32 fills run past the surface pitch */
 
+/* How a class's methods run PGRAPH's XY logic (envytools' nv04_pgraph_is_new_render_class, nv04_pgraph_is_oclip_class,
+   pgraph_is_class_sifc, pgraph_is_class_line and _tri, and pgraph_bump_vtxid). */
+#define NV_XY_RENDER    (1u << 0) /* XY_D keeps each vertex's carry and out-of-range bits */
+#define NV_XY_OCLIP     (1u << 1) /* clip statuses against the object clip, not the user clip */
+#define NV_XY_SIFC      (1u << 2) /* the stretched image: out of range is an overflow, its clip point clears XY_B[1] bit 0 */
+#define NV_XY_MESH      (1u << 3) /* lines and triangles: VALID keeps the shape's vertices */
+#define NV_XY_TRIANGLE  (1u << 4) /* vertex ids run 0 to 2 */
+#define NV_XY_BLIT      (1u << 5) /* vertex ids run 0 to 3 */
+#define NV_XY_IFC_8A    (1u << 6) /* under DEBUG_3's alternative classes, none of 8Ah's XY_D bits, vertex ids stay 0 and
+                                     a size keeps XY_B[0] bit 0 */
+
 /* How PGRAPH takes a method of a class (envytools' hwtest method tests). */
 enum {
     NV_METHOD_ILLEGAL,   /* not a method of the class: the illegal-method error */
@@ -233,6 +244,7 @@ typedef struct nv_class_t {
     uint8_t            flip_base;         /* SURFACE_TYPE bit of its flip state, with methods 120h-130h */
     uint16_t           rules;             /* NV_CLASS_* */
     uint8_t            solid;             /* NV_SOLID_* */
+    uint8_t            xy;                /* NV_XY_* */
     uint16_t           gpu_safe[2];       /* methods a host GPU runs without giving VRAM back to the CPU */
     uint16_t           surface2d_method;  /* where PGRAPH runs context methods, it rebinds the 2D surface with it */
     uint16_t           context[2];        /* there, the methods that bind 2D context objects */
@@ -557,10 +569,14 @@ typedef struct {
     uint32_t        beta, beta4, mono_color0;
 } nv_ctx_state_t;
 
-/* vid_nv_xy.c: the vertex RAM, XY_A, MISC24_0-2 and MISC32_0-3. */
+/* vid_nv_xy.c: the vertex RAM, XY_A to XY_D, the clip statuses, MISC24_0-2 and MISC32_0-3. */
 typedef struct {
     int32_t  vertex[32][2]; /* X, Y */
     uint32_t xy_a;          /* bits 31:28: the vertex written next */
+    uint32_t xy_b[2];       /* XY_LOGIC_MISC1 and _2 */
+    uint32_t xy_c;          /* XY_LOGIC_MISC3 */
+    uint32_t xy_d[2];       /* X_MISC, Y_MISC: by axis */
+    uint32_t clip[2][2];    /* CLIPX_0, _1, CLIPY_0, _1: by axis, a nibble a vertex */
     uint32_t misc24[3], misc32[4];
 } nv_xy_state_t;
 
@@ -1350,9 +1366,9 @@ int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigne
 void                    nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip);
 void                    nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip);
 void                    nv_ctx_clip_3d(const nv_t *d, int32_t clip[4]);
-void                    nv_ctx_set_clip(nv_t *d, unsigned which, unsigned corner, uint32_t data);
-void                    nv_ctx_set_clip_size(nv_t *d, uint32_t data);
-void                    nv_ctx_set_clip_axis(nv_t *d, unsigned which, unsigned axis, uint32_t data);
+void                    nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data);
+void                    nv_ctx_set_clip_size(nv_t *d, const nv_class_t *cls, uint32_t data);
+void                    nv_ctx_set_clip_axis(nv_t *d, const nv_class_t *cls, unsigned which, unsigned axis, uint32_t data);
 uint32_t                nv_ctx_bitmap_color0(const nv_t *d);
 void                    nv_ctx_set_bitmap_color0(nv_t *d, uint32_t color);
 void                    nv_ctx_bitmap_color0_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data);
@@ -1405,20 +1421,49 @@ extern const nv_class_t nv10_surface_3d_class;
 /* vid_nv_xy.c: nv_xy_set_size's sizes and nv_xy_cursor's forms. A joint size is one method's SIZE_IN and SIZE_OUT
    at once (GDI group C, the texture upload); a stretched image keeps its point in 12.4 in vertex 4's high halves. */
 enum {
-    NV_XY_SIZE_IN   = 1,
-    NV_XY_SIZE_OUT  = 2,
-    NV_XY_JOINT     = 1,
-    NV_XY_STRETCHED = 2
+    NV_XY_SIZE_IN     = 1,
+    NV_XY_SIZE_OUT    = 2,
+    NV_XY_SIZE_BITMAP = 4, /* a bitmap's: one narrower than 20h sets XY_C bit 12 */
+    NV_XY_JOINT       = 1,
+    NV_XY_STRETCHED   = 2
+};
+/* How a vertex method takes its point (envytools' VTX_FIRST, VTX_POLY, VTX_IFC and VTX_NOCLIP), with the coordinates
+   it gives: a packed point, or a 32-bit X or Y. */
+enum {
+    NV_VTX_X      = 1,
+    NV_VTX_Y      = 2,
+    NV_VTX_XY     = 3,
+    NV_VTX_FIRST  = 4,  /* starts a shape: the vertex id clears */
+    NV_VTX_POLY   = 8,  /* continues a polyline or mesh */
+    NV_VTX_IMAGE  = 16, /* an image's point, vertex 4 */
+    NV_VTX_NOCLIP = 32  /* the unclipped GDI rectangle: Y in bits 15:0, X in 31:16 */
+};
+/* What a data word does (nv_xy_set_data). */
+enum {
+    NV_XY_DATA_DRAWS  = 1, /* it draws: a pair's second word, or any other */
+    NV_XY_DATA_BITMAP = 2  /* a bitmap's */
 };
 int32_t                *nv_xy_vertex(nv_t *d, unsigned index);
-void                    nv_xy_set_point(nv_t *d, unsigned index, uint32_t point);
 unsigned                nv_xy_vertex_id(const nv_t *d);
 void                    nv_xy_set_vertex_id(nv_t *d, unsigned id);
+void                    nv_xy_change_b(nv_t *d, unsigned which, uint32_t clear, uint32_t set);
+void                    nv_xy_change_c(nv_t *d, uint32_t clear, uint32_t set);
+unsigned                nv_xy_clip_status(const nv_t *d, const nv_class_t *cls, unsigned axis, int32_t coordinate);
+void                    nv_xy_set_status(nv_t *d, const nv_class_t *cls, unsigned axis, unsigned index, int carry, int out,
+                                         int overflow, unsigned status);
+unsigned                nv_xy_take_vertex(nv_t *d, const nv_class_t *cls, unsigned how, int32_t x, int32_t y);
+unsigned                nv_xy_take_point(nv_t *d, const nv_class_t *cls, unsigned how, uint32_t point);
+void                    nv_xy_take_size(nv_t *d, const nv_class_t *cls, unsigned how, uint32_t size);
 uint32_t                nv_xy_misc24(const nv_t *d, unsigned index);
 void                    nv_xy_set_misc24(nv_t *d, unsigned index, uint32_t value);
 uint32_t                nv_xy_misc32(const nv_t *d, unsigned index);
 void                    nv_xy_set_misc32(nv_t *d, unsigned index, uint32_t value);
-void                    nv_xy_set_size(nv_t *d, unsigned sizes, uint32_t size);
+void                    nv_xy_set_size(nv_t *d, const nv_class_t *cls, unsigned sizes, uint32_t size);
+void                    nv_xy_set_step(nv_t *d, unsigned axis, uint32_t step);
+void                    nv_xy_set_stretched_point(nv_t *d, const nv_class_t *cls, uint32_t point);
+void                    nv_xy_set_scaled_point(nv_t *d, const nv_class_t *cls, uint32_t point);
+void                    nv_xy_set_scaled_size(nv_t *d, const nv_class_t *cls, uint32_t size);
+void                    nv_xy_set_data(nv_t *d, const nv_class_t *cls, unsigned which, uint32_t word, unsigned how);
 void                    nv_xy_progress(const nv_t *d, unsigned width, unsigned height, unsigned stride, unsigned *column,
                                        unsigned *row);
 void                    nv_xy_set_progress(nv_t *d, unsigned width, unsigned height, unsigned column, unsigned row);

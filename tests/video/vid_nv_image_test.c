@@ -150,9 +150,10 @@ nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set)
 }
 
 void
-nv_ctx_set_clip(nv_t *d, unsigned which, unsigned corner, uint32_t data)
+nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data)
 {
     (void) d;
+    (void) cls;
     (void) which;
     (void) corner;
     (void) data;
@@ -163,6 +164,12 @@ nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip)
 {
     (void) d;
     *clip = (nv_2d_rect_t) { 0, 0, 0x8000, 0x8000 };
+}
+
+void
+nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip)
+{
+    nv_ctx_object_clip(d, clip);
 }
 
 /* The engines around: no PGRAPH time, no tiling, no trace, no system memory. */

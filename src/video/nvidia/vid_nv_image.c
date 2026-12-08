@@ -158,13 +158,13 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     }
     switch (method - geometry) {
         case 0:
-            nv_xy_set_point(d, 4, data);
+            nv_xy_take_point(d, cls, NV_VTX_FIRST | NV_VTX_IMAGE, data);
             return 1;
         case 4:
-            nv_xy_set_size(d, NV_XY_SIZE_OUT, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_OUT, data);
             return 1;
         case 8:
-            nv_xy_set_size(d, NV_XY_SIZE_IN, data);
+            nv_xy_set_size(d, cls, NV_XY_SIZE_IN, data);
             return 1;
         default:
             if (method < NV4_IFC_COLOR)
@@ -174,7 +174,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     const int paired = (cls->rules & NV_CLASS_PAIRED) != 0;
     const unsigned half = paired && (method & 4);
     const uint32_t low = nv_xy_misc32(d, 0);
-    nv_xy_set_misc32(d, half, data);
+    nv_xy_set_data(d, cls, half, data, !paired || half ? NV_XY_DATA_DRAWS : 0);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
@@ -214,33 +214,29 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 static int
 nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    int32_t *steps = nv_xy_vertex(d, 5);
     switch (method) {
-        case NV4_SIFC_SIZE_IN: nv_xy_set_size(d, NV_XY_SIZE_IN, data); return 1;
+        case NV4_SIFC_SIZE_IN: nv_xy_set_size(d, cls, NV_XY_SIZE_IN, data); return 1;
         case NV4_SIFC_DX_DU:
         case NV4_SIFC_DY_DV: {
             const unsigned axis = method == NV4_SIFC_DY_DV;
-            steps[axis] = (int32_t) data;
+            nv_xy_set_step(d, axis, data);
             nv_pgraph_set_vertex_valid(d, 0, 0x20u << (8 * axis));
             return 1;
         }
-        case NV4_SIFC_CLIP_POINT: nv_ctx_set_clip(d, 1, 0, data); return 1;
-        case NV4_SIFC_CLIP_SIZE: nv_ctx_set_clip(d, 1, 2, data); return 1;
-        case NV4_SIFC_POINT12D4: {
-            int32_t *point = nv_xy_vertex(d, 4);
-            point[0] = (int32_t) ((data & 0xffff) << 16);
-            point[1] = (int32_t) (data & 0xffff0000u);
-            nv_xy_vertex(d, 3)[1] = -nv_xy_vertex(d, 7)[1];
+        case NV4_SIFC_CLIP_POINT: nv_ctx_set_clip(d, cls, 1, 0, data); return 1;
+        case NV4_SIFC_CLIP_SIZE: nv_ctx_set_clip(d, cls, 1, 2, data); return 1;
+        case NV4_SIFC_POINT12D4:
+            nv_xy_set_stretched_point(d, cls, data);
             nv_pgraph_set_vertex_valid(d, 0x80000u, 0x9018u);
             return 1;
-        }
         default:
             if (method < NV4_SIFC_COLOR)
                 return 0;
             break;
     }
 
-    nv_xy_set_misc32(d, 0, data);
+    nv_xy_set_data(d, cls, 0, data, NV_XY_DATA_DRAWS);
+    const int32_t *steps = nv_xy_vertex(d, 5);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
@@ -293,6 +289,7 @@ const nv_class_t nv1_sifc_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv1_context_slots_sifc,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP | NV_XY_SIFC,
     .method           = nv_image_stretched_method
 };
 
@@ -308,6 +305,7 @@ const nv_class_t nv_iifc_class = {
     .context          = { 0x188, 0x19c },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x3e4,
+    .xy               = NV_XY_RENDER,
     .method           = nv_image_method
 };
 
@@ -323,6 +321,7 @@ const nv_class_t nv5_iifc64_class = {
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x3e0,
     .operation_method  = 0x3e4,
+    .xy                = NV_XY_RENDER,
     .method            = nv_image_method
 };
 
@@ -335,6 +334,7 @@ const nv_class_t nv_ifc_class = {
     .context          = { 0x184, 0x198 },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER,
     .method           = nv_image_method
 };
 
@@ -349,6 +349,7 @@ const nv_class_t nv1_ifc_class = {
     .context          = { 0x184, 0x198 },
     .context_slots    = nv1_context_slots_ifc,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER,
     .method           = nv_image_method
 };
 
@@ -363,6 +364,7 @@ const nv_class_t nv5_ifc65_class = {
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
+    .xy                = NV_XY_RENDER,
     .method            = nv_image_method
 };
 
@@ -376,6 +378,7 @@ const nv_class_t nv10_ifc8a_class = {
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
+    .xy                = NV_XY_RENDER | NV_XY_IFC_8A,
     .method            = nv_image_method
 };
 
@@ -391,6 +394,7 @@ const nv_class_t nv5_sifc66_class = {
     .context_slots     = nv10_context_slots_image,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
+    .xy                = NV_XY_RENDER | NV_XY_OCLIP | NV_XY_SIFC,
     .method            = nv_image_stretched_method
 };
 
@@ -404,5 +408,6 @@ const nv_class_t nv_sifc76_class = {
     .context          = { 0x184, 0x194 },
     .context_slots    = nv10_context_slots_image,
     .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_OCLIP | NV_XY_SIFC,
     .method           = nv_image_stretched_method
 };
