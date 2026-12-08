@@ -62,6 +62,19 @@ nv10_celsius_blend(unsigned value)
     return value <= 10 ? (gfx3d_blend_t) value : GFX3D_BLEND_ONE;
 }
 
+/* BLEND bits 2:0, the equation, as the BLEND_EQUATION method stores GL's (envytools): 0 subtract, 1 reverse subtract,
+   2 add, 3 min, 4 max. Returns 0 for the codes no equation stores. */
+static int
+nv10_celsius_blend_op(unsigned code, gfx3d_blend_op_t *op)
+{
+    static const gfx3d_blend_op_t ops[] = { GFX3D_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_ADD,
+                                            GFX3D_BLEND_OP_MIN, GFX3D_BLEND_OP_MAX };
+    if (code >= sizeof(ops) / sizeof(ops[0]))
+        return 0;
+    *op = ops[code];
+    return 1;
+}
+
 /* A texture unit's registers into `out`, and in `offsets` each level's offset from its first texel, in `bytes` the
    bytes it reads, and in `size` what the pipeline divides its coordinates by: a rectangular texture's rows by their
    power-of-two size, a Morton-ordered one's levels one after another by 1. Returns 0 for a format or size gfx3d
@@ -176,7 +189,7 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     st->alpha_func = (gfx3d_compare_t) (raster->alpha_func & 7);
     st->alpha_ref = raster->alpha_ref;
     st->blend = (raster->blend & NV10_CELSIUS_BLEND_ENABLE) != 0;
-    if (st->blend && (raster->blend & 7) != NV10_CELSIUS_BLEND_ADD)
+    if (st->blend && !nv10_celsius_blend_op(raster->blend & 7, &st->blend_op))
         return 0;
     // NV15's logic op: gfx3d draws COPY only, so another operation leaves the draw refused.
     if ((raster->blend & NV15_CELSIUS_LOGIC_OP_ENABLE) &&

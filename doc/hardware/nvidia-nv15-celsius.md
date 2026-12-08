@@ -1835,10 +1835,13 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   act as `0800h/0801h`. Fog is applied after the combiners only when no
   combiner method has been written.
 - Until a combiner method is written, the fragment color is the primary color
-  modulated by the textures. A draw with a blend equation other than ADD, or
-  with a texture format it cannot decode, is refused. The combiner mux always
-  tests spare0 alpha ≥ 0.5 and ignores `96h:0284h` bit 27. NVIDIA's drivers
-  program the combiners at context setup, write only ADD, and never use the mux.
+  modulated by the textures. The blend equations draw as gfx3d's blend
+  operations, MIN and MAX without the factors as in GL; NVIDIA's Direct3D
+  driver (`nvSetCelsiusMiscState`) writes D3DRS_BLENDOP into `0350h` through a
+  table. A draw with BLEND bits 2:0 of 5 to 7, or with a texture format it
+  cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
+  and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
+  context setup and never use the mux.
 - Points draw as squares and lines with the programmed width; smoothing is
   ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
   write indices differ; otherwise PFIFO retries it.

@@ -277,8 +277,16 @@ test_translate(void)
     CHECK(nv10_celsius_translate(&raster, 0xc, 24, 0, &draw), "with the combiners");
     CHECK(draw.state.register_combine && !draw.state.fog && !draw.state.specular,
           "the combiners make the color, fog and specular included");
-    raster.blend = (raster.blend & ~7u) | 3;
-    CHECK(!nv10_celsius_translate(&raster, 0xc, 24, 0, &draw), "a blend equation but add does not draw");
+    /* BLEND bits 2:0 as BLEND_EQUATION stores GL's: 0 subtract, 1 reverse subtract, 2 add, 3 min, 4 max */
+    static const gfx3d_blend_op_t ops[] = { GFX3D_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_ADD,
+                                            GFX3D_BLEND_OP_MIN, GFX3D_BLEND_OP_MAX };
+    for (unsigned code = 0; code < 5; code++) {
+        raster.blend = (raster.blend & ~7u) | code;
+        CHECK(nv10_celsius_translate(&raster, 0xc, 24, 0, &draw) && draw.state.blend_op == ops[code],
+              "equation %u draws as gfx3d's %d", code, draw.state.blend_op);
+    }
+    raster.blend = (raster.blend & ~7u) | 7;
+    CHECK(!nv10_celsius_translate(&raster, 0xc, 24, 0, &draw), "code 7, no equation, does not draw");
     CHECK(!nv10_celsius_translate(&raster, 3, 16, 0, &draw), "X1R5G5B5 targets do not draw");
     raster.blend = 0;
     CHECK(nv10_celsius_translate(&raster, 5, 16, 0, &draw) && !draw.state.stencil_test && draw.state.depth_bits == 16,
@@ -543,7 +551,7 @@ test_refused_starts(void)
     d->chip = &chip;
     cls->method(d, cls, 0, 0, 0x3e8, 1);
     cls->method(d, cls, 0, 0, 0x304, 1);      /* blending */
-    cls->method(d, cls, 0, 0, 0x350, 0x800a); /* FUNC_SUBTRACT, which gfx3d is not given */
+    cls->method(d, cls, 0, 0, 0x350, 0x8009); /* 8009h, no equation */
     cls->method(d, cls, 0, 0, 0xdfc, 1);      /* points */
     begins = draws = 0;
     CHECK(!cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f)), "the refused point stalls the method");
