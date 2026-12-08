@@ -273,6 +273,8 @@ nv10_state3d_owned(nv_t *d, unsigned channel, unsigned subchannel, unsigned clas
     return owned;
 }
 
+static int nv_pgraph_volatile_reset(nv_t *d, int requested);
+
 int
 nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
@@ -330,6 +332,10 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         if (!nv_gfx3d_deferred(d) || !gpu_safe)
             nv_gfx3d_release(d);
     }
+    // An object switch: method 0, or a method of another subchannel. A notifier armed before it is still completed
+    // by this method: envytools' method tests start with none armed.
+    if (!method || subchannel != nv4_graph_subchannel(graph))
+        nv_pgraph_volatile_reset(d, 1);
     const int kind = method ? nv_pgraph_method_kind(d, class_id, cls, method) : NV_METHOD_HARDWARE;
     // A method the object traps is missing hardware like the ones envytools models as missing (MthdTest::mutate).
     const int missing = kind == NV_METHOD_MISSING || (method && nv_pgraph_trapped(d, class_id, subchannel, method));
@@ -659,6 +665,29 @@ nv_graph_reset_vertex_state(nv_t *d)
     nv_xy_reset(d);
 }
 
+/* An object switch, `requested` when it asks for a volatile reset: with the chip's enable bit set, PGRAPH drops the
+   volatile 2D state, VALID but for graph_volatile_valid's bits, VALID2 but for bits 31:30, the XY logic's
+   (nv_xy_volatile_reset) and on the NV10 family the object clip; DEBUG_1 bit 0 says whether it did (envytools' hwtest
+   nv04_pgraph_mthd, CtxSwitchARegister and pgraph_volatile_reset). Returns whether it did. */
+static int
+nv_pgraph_volatile_reset(nv_t *d, int requested)
+{
+    const nv_chip_t *chip  = d->chip;
+    nv_graph_t      *graph = &d->graph;
+    const int        reset = requested && (graph->debug[chip->graph_volatile_debug] & chip->graph_volatile_enable);
+    graph->debug[1] = (graph->debug[1] & ~NV4_PGRAPH_DEBUG_1_VOLATILE_RESET) |
+                      (reset ? NV4_PGRAPH_DEBUG_1_VOLATILE_RESET : 0);
+    if (!reset)
+        return 0;
+    nv_pgraph_settle(d);
+    *nv_graph_saved(d, 0x578) &= 0xc0000000u;
+    graph->vertex_valid &= chip->graph_volatile_valid;
+    nv_xy_volatile_reset(d);
+    if (chip->graph_volatile_clip)
+        nv_ctx_open_object_clip(d);
+    return 1;
+}
+
 static uint32_t *
 nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 {
@@ -767,6 +796,12 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
     uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context) {
         *context = value & mask;
+        // CTX_SWITCH_A's bit 31 is not stored: it asks for a volatile reset, which also clears NOTIFY bit 16.
+        if (context == &graph->current[0]) {
+            *context &= ~NV4_PGRAPH_CTX_SWITCH_A_VOLATILE_RESET;
+            if (nv_pgraph_volatile_reset(d, (value & NV4_PGRAPH_CTX_SWITCH_A_VOLATILE_RESET) != 0))
+                graph->notify &= ~NV4_NOTIFY_ARMED;
+        }
         if (context == &graph->ctx_control || context == &graph->ctx_user)
             nv_pfifo_service(d);
         return;

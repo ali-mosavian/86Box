@@ -527,3 +527,21 @@ nv_xy_reset(nv_t *d)
     for (unsigned i = 0; i < 3; i++)
         xy->misc24[i] = 0;
 }
+
+/* A volatile reset of the XY logic (envytools' hwtest pgraph_volatile_reset, NV4 and later): XY_A and XY_B[0] clear,
+   XY_B[1] keeps bit 0, XY_C loses bits 4 and 0, XY_D and MISC32_0 clear and the clip statuses become 55555555h. The
+   vertex RAM and the MISC24 words stay. */
+void
+nv_xy_volatile_reset(nv_t *d)
+{
+    nv_xy_state_t *xy = &d->graph.xy;
+    xy->xy_a = 0;
+    xy->xy_b[0] = 0;
+    xy->xy_b[1] &= 1;
+    xy->xy_c &= ~0x11u;
+    xy->misc32[0] = 0;
+    for (unsigned axis = 0; axis < 2; axis++) {
+        xy->xy_d[axis] = 0;
+        xy->clip[axis][0] = xy->clip[axis][1] = 0x55555555;
+    }
+}

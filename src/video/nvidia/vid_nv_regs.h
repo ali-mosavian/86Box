@@ -60,6 +60,10 @@
 #define NV5_PGRAPH_DEBUG_3_SURF3D_CLIP_METHODS (1u << 25) /* 53h's 2F8h and 2FCh on NV5; the NV10 family always */
 #define NV10_PGRAPH_DEBUG_3_PM_TRIGGER (1u << 15)
 #define NV4_PGRAPH_DEBUG_1_PATCH_RESET (1u << 8) /* PATCH 0 clears the cached word A's PATCH_VALID */
+#define NV4_PGRAPH_DEBUG_1_VOLATILE_RESET 1u /* the last object switch did a volatile reset */
+#define NV4_PGRAPH_DEBUG_2_VOLATILE_RESET (1u << 28) /* object switches do volatile resets (TNT family) */
+#define NV10_PGRAPH_DEBUG_3_VOLATILE_RESET (1u << 19) /* the same on the NV10 family */
+#define NV4_PGRAPH_CTX_SWITCH_A_VOLATILE_RESET (1u << 31) /* a CTX_SWITCH_A write asks for a volatile reset */
 #define NV4_PGRAPH_PATCH_VALID (1u << 24)
 #define NV10_PGRAPH_DEBUG_3_ALT_CLASSES (1u << 16) /* 85h, 82h, 67h, 87h, 79h for 56h, 62h, 63h, 89h, 7Bh */
 #define NV4_PGRAPH_DEBUG_3_DMA_CHECK (1u << 23) /* a bind of an object of the wrong class raises DATA_ERROR */

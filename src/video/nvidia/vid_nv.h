@@ -496,6 +496,10 @@ typedef struct nv_chip_t {
                                              NV5) */
     const nv_graph_saved_t *graph_saved;  /* the family's own context words that only channel switches use */
     uint32_t graph_xy_a_mask;             /* writable XY_A (400514h) bits */
+    uint8_t  graph_volatile_debug;        /* the DEBUG register whose bit graph_volatile_enable allows volatile resets */
+    uint32_t graph_volatile_enable;       /* DEBUG_2 bit 28 on the TNT family, DEBUG_3 bit 19 on the NV10's */
+    uint32_t graph_volatile_valid;        /* the VALID bits a volatile reset keeps */
+    uint8_t  graph_volatile_clip;         /* a volatile reset opens the object clip (NV10 family) */
     uint8_t  graph_debug_1_swapped;       /* DEBUG_1 keeps a write's bits 30 and 31 swapped (NV10 family) */
     uint8_t  graph_alt_classes;           /* DEBUG_3 bit 16 moves five classes to other IDs (NV10 family) */
     uint8_t  graph_bind_stores_first;     /* a wrong-class bind that DMA_CHECK refuses still writes RAMIN (NV5) */
@@ -1382,6 +1386,7 @@ nv_pgraph_settle(nv_t *d)
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
 void                    nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip);
 void                    nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip);
+void                    nv_ctx_open_object_clip(nv_t *d);
 void                    nv_ctx_clip_3d(const nv_t *d, int32_t clip[4]);
 void                    nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data);
 void                    nv_ctx_set_clip_size(nv_t *d, const nv_class_t *cls, uint32_t data);
@@ -1490,6 +1495,7 @@ void                    nv_xy_set_cursor(nv_t *d, const nv_2d_cursor_t *cursor);
 uint32_t                nv_xy_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value);
 void                    nv_xy_reset(nv_t *d);
+void                    nv_xy_volatile_reset(nv_t *d);
 
 /* vid_nv_shape.c */
 void                    nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill);

@@ -443,6 +443,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`SURF_FORMAT` bits 11:8 = 0) raises FORMAT_EXCEPTION (`NSOURCE` `200h`,
   `NSTATUS` `1000h`) under `DEBUG_3` bit 22, which NVIDIA's drivers set; the
   vertex is taken (envytools' `MthdD3D56TlvUv`).
+- With `DEBUG_2` bit 28, which NVIDIA's drivers set (`11D5F071h`), every object
+  switch (method 0, or a method of another subchannel) does a volatile reset:
+  `XY_A`, `XY_B[0]`, `X_MISC`, `Y_MISC` and `MISC32_0` clear, `VALID` keeps
+  bits 31:28 and `VALID2` none, the clip codes become `55555555h`; `DEBUG_1`
+  bit 0 says whether the last switch did it (envytools' hwtest
+  `nv04_pgraph_mthd`, `pgraph_volatile_reset`). See
+  [2D vertex and clip state](nvidia-nv15-pgraph.md#2d-vertex-and-clip-state).
 - A 2D draw by an object without PATCH_VALID (word A bit 24) raises
   PATCH_EXCEPTION (`INTR` bit 0, `NSOURCE` `400h`, `NSTATUS` `1000h`
   INVALID_STATE), clears FIFO access and draws nothing (envytools rnndb

@@ -3103,6 +3103,113 @@ test_2d_xy_data_words(void)
     nv3_rig_destroy(r);
 }
 
+/* Sets the volatile state to values a volatile reset changes, and three words it keeps. */
+static void
+volatile_fill(nv3_rig_t *r)
+{
+    static const uint32_t clips[] = { 5, 6, 70, 80 };
+
+    wr(r, 0x400514, 0x10000000);
+    wr(r, 0x400518, 0x00111031);
+    wr(r, 0x40051c, 0x00111031);
+    wr(r, 0x400520, 0x7f7f1111);
+    wr(r, 0x400500, 0x300000ff);
+    wr(r, 0x400504, 0x300000ff);
+    for (uint32_t addr = 0x400524; addr <= 0x400530; addr += 4)
+        wr(r, addr, 0);
+    for (unsigned i = 0; i < 4; i++)
+        wr(r, 0x400560 + 4 * i, clips[i]);
+    wr(r, 0x40050c, 0x12345678);
+    wr(r, 0x400508, 0xffffffff);
+    wr(r, 0x400578, 0xffffffff);
+    wr(r, 0x400400, 0x1234);
+    wr(r, 0x40057c, 0xabcd);
+    wr(r, 0x400510, 0x55);
+}
+
+/* Whether the state volatile_fill set was reset: each word as a volatile reset leaves it, else as filled. */
+static void
+volatile_check(nv3_rig_t *r, int reset, const char *when)
+{
+    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t valid   = reset ? (celsius ? 0x50000000 : 0xf0000000) : 0xf07fffff;
+    const uint32_t valid2  = celsius ? (reset ? 0xc0000000 : 0xdfffffff) : (reset ? 0 : 0x1fffffff);
+    const int      clip    = reset && celsius;
+    int            clips   = 1;
+
+    for (uint32_t addr = 0x400524; addr <= 0x400530; addr += 4)
+        clips &= rd(r, addr) == (reset ? 0x55555555 : 0);
+    CHECK(rd(r, 0x400514) == (reset ? 0 : 0x10000000) && rd(r, 0x400518) == (reset ? 0 : 0x00111031) &&
+              rd(r, 0x40051c) == (reset ? 1 : 0x00111031) && rd(r, 0x400520) == (reset ? 0x7f7f1100 : 0x7f7f1111) &&
+              rd(r, 0x400500) == (reset ? 0 : 0x300000ff) && rd(r, 0x400504) == (reset ? 0 : 0x300000ff) && clips,
+          "%s: XY_A %08x, XY_B %08x %08x, XY_C %08x, XY_D %08x %08x, CLIPX_0 %08x", when, rd(r, 0x400514),
+          rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400524));
+    CHECK(rd(r, 0x40050c) == (reset ? 0 : 0x12345678) && rd(r, 0x400508) == valid && rd(r, 0x400578) == valid2,
+          "%s: MISC32_0 %08x, VALID %08x (want %08x), VALID2 %08x (want %08x)", when, rd(r, 0x40050c),
+          rd(r, 0x400508), valid, rd(r, 0x400578), valid2);
+    CHECK(rd(r, 0x400560) == (clip ? 0 : 5) && rd(r, 0x400564) == (clip ? 0 : 6) &&
+              rd(r, 0x400568) == (clip ? 0xffff : 70) && rd(r, 0x40056c) == (clip ? 0xffff : 80),
+          "%s: object clip %x %x %x %x", when, rd(r, 0x400560), rd(r, 0x400564), rd(r, 0x400568), rd(r, 0x40056c));
+    CHECK(rd(r, 0x400400) == 0x1234 && rd(r, 0x40057c) == 0xabcd && rd(r, 0x400510) == 0x55 &&
+              (rd(r, 0x400084) & 1) == (uint32_t) reset,
+          "%s: vertex 0's X %x, MISC32_1 %x, MISC24_0 %x, DEBUG_1 %08x", when, rd(r, 0x400400), rd(r, 0x40057c),
+          rd(r, 0x400510), rd(r, 0x400084));
+}
+
+/* The volatile reset (envytools' hwtest pgraph_volatile_reset): with DEBUG_2 bit 28 on the TNT and TNT2, DEBUG_3 bit
+   19 on the NV10 family, a method of another subchannel or method 0 clears XY_A, XY_B[0], MISC32_0, XY_D and XY_C bits
+   4 and 0, keeps XY_B[1] bit 0, VALID bits 31:28 (30 and 28 on the NV10 family) and VALID2 bits 31:30, writes
+   55555555h to the clip statuses and on the NV10 family opens the object clip to 0-FFFFh; DEBUG_1 bit 0 says whether
+   the last switch did it (nv04_pgraph_mthd). A CTX_SWITCH_A write with bit 31 does it too, clears NOTIFY bit 16 and
+   stores no bit 31 (CtxSwitchARegister). NVIDIA's resource managers set the enable bit (DEBUG_2 11D5F071h on the TNT,
+   DEBUG_3 F5DE0830h on the NV10 family). Before, the state outlived every switch. */
+static void
+test_2d_volatile_reset(void)
+{
+    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t ctx_a   = celsius ? 0x40014c : 0x400160;
+    const uint32_t notify  = celsius ? 0x400718 : 0x400714;
+    nv3_rig_t     *r       = nv4_2d_setup(4, 0x0101805e, 0x0c00);
+    const uint32_t debug_3 = rd(r, 0x40008c);
+
+    if (celsius)
+        wr(r, 0x40008c, debug_3 | 1u << 19);
+    else
+        wr(r, 0x400088, 1u << 28);
+    volatile_fill(r);
+    nv4_method(r, 0, 0x100, 0);
+    volatile_check(r, 1, "another subchannel");
+    volatile_fill(r);
+    nv4_method(r, 0, 0x100, 0);
+    CHECK(rd(r, 0x400514) == 0x10000000 && (rd(r, 0x400084) & 1),
+          "the same subchannel: XY_A %08x, DEBUG_1 %08x", rd(r, 0x400514), rd(r, 0x400084));
+    nv4_method(r, 0, 0, H_SURFACE);
+    volatile_check(r, 1, "method 0");
+
+    if (celsius)
+        wr(r, 0x40008c, debug_3);
+    else
+        wr(r, 0x400088, 0);
+    volatile_fill(r);
+    nv4_method(r, 1, 0x100, 0);
+    volatile_check(r, 0, "a switch with the reset off");
+
+    if (celsius)
+        wr(r, 0x40008c, debug_3 | 1u << 19);
+    else
+        wr(r, 0x400088, 1u << 28);
+    wr(r, 0x400720, 0);
+    volatile_fill(r);
+    wr(r, ctx_a, rd(r, ctx_a));
+    volatile_check(r, 0, "CTX_SWITCH_A without bit 31");
+    wr(r, notify, 0x10000);
+    wr(r, ctx_a, rd(r, ctx_a) | 0x80000000);
+    volatile_check(r, 1, "CTX_SWITCH_A with bit 31");
+    CHECK(!(rd(r, notify) & 0x10000) && !(rd(r, ctx_a) & 0x80000000), "CTX_SWITCH_A bit 31: NOTIFY %08x, word A %08x",
+          rd(r, notify), rd(r, ctx_a));
+    nv3_rig_destroy(r);
+}
+
 /* A bitmap's data word reaches MISC32_0 (40050Ch) as envytools' pgraph_expand_mono gives it (MthdBitmapData): under
    the object's bitmap format 1 (CGA6, word 1 bits 1:0) each byte's bits reversed, under 2 (LE) as sent; 4Bh's
    words too. Before, MISC32_0 took the word as sent. */
@@ -8133,6 +8240,7 @@ static const test_t twod_tests[] = {
     { "XY image sizes",        test_2d_xy_image_sizes        },
     { "XY clip statuses",      test_2d_xy_clip_statuses      },
     { "XY data words",         test_2d_xy_data_words         },
+    { "volatile reset",        test_2d_volatile_reset        },
     { "bitmap data word",      test_2d_bitmap_data_word      },
     { "solid shape forms",         test_2d_solid_shape_forms       },
     { "unbound surfaces",          test_2d_unbound_surfaces        },

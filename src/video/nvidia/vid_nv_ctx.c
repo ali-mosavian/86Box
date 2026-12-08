@@ -166,6 +166,17 @@ nv_ctx_object_clip(const nv_t *d, nv_2d_rect_t *clip)
     nv_ctx_clip_rect(d, 1, clip);
 }
 
+/* A volatile reset's object clip on the NV10 family: 0 to FFFFh by axis (envytools' pgraph_volatile_reset). */
+void
+nv_ctx_open_object_clip(nv_t *d)
+{
+    nv_ctx_state_t *ctx = &d->graph.ctx;
+    for (unsigned axis = 0; axis < 2; axis++) {
+        ctx->clip_min[1][axis] = 0;
+        ctx->clip_max[1][axis] = 0xffff;
+    }
+}
+
 /* The clip as NV4 triangles take it: left, top, and the maximum as it is. */
 void
 nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])

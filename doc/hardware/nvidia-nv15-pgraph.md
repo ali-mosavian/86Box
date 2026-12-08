@@ -530,9 +530,20 @@ A volatile reset, per envytools' NV10-family model, sets `XY_LOGIC_MISC0` to 0,
 `SOURCE_COLOR` and `DVD_COLORFMT`, clears bits 0 and 4 of `XY_LOGIC_MISC3`,
 clears `X_MISC` and `Y_MISC`, keeps only bits 30 and 28 of `VALID1` and bits
 31:30 of `VALID2`, writes `55555555h` to the four clip-code registers, resets
-the object clip to 0..`FFFFh` and clears `NOTIFY` bit 16. It happens when
-`CTX_SWITCH_A` is written with bit 31 and `DEBUG_3` bit 19 is set; `DEBUG_1`
-bit 0 records it.
+the object clip to 0..`FFFFh` and clears `NOTIFY` bit 16. The TNT and TNT2 do
+the same but keep `VALID1` bits 31:28 and the object clip. It happens at every
+object switch, method 0 or a method of another subchannel than the last
+(hwtest `nv04_pgraph_mthd`), and on a `CTX_SWITCH_A` write with bit 31, while
+`DEBUG_3` bit 19 is set (`DEBUG_2` bit 28 on the TNT and TNT2); `DEBUG_1` bit 0
+says whether the last switch did it. NVIDIA's resource managers set the bit
+(`DEBUG_3` `F5DE0830h`, the TNT's `DEBUG_2` `11D5F071h`) and never write
+`CTX_SWITCH_A` bit 31, so their channels lose this state at each switch: a
+colour, clip or vertex has to be sent again on the subchannel that draws. The
+model does the reset. Two parts it leaves: `DVD_COLORFMT`, whose register goes
+with the DVD classes' state, and, at a method's switch, `NOTIFY` bit 16: a
+notifier armed before the switch is completed by the method that switches.
+envytools' method tests start with no notifier armed, so they leave that
+order untested.
 
 ### Pattern, ROP, beta and chroma
 
