@@ -25,6 +25,7 @@ add_library(ati OBJECT
     vid_ati_mpeg.c
     vid_ati_lane.c
     vid_ati_ov0.c
+    vid_ati_subpic.c
     vid_ati_stage.c
     vid_ati_pci.c
     vid_ati_regs.c

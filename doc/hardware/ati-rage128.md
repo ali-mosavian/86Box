@@ -170,13 +170,16 @@ model (a shadow set and an active set with the register-load lock
 between them) and a per-scanline compositor that scales the YUV or RGB
 source window onto the screen under the graphics and video color keys,
 with the brightness and saturation controls and the DVD subpicture
-blend. The Pro register guide describes only the color conversion
-register from this block; the field layouts come from the Multimedia
-Registers supplement and from what xf86-video-r128 writes for Xv, and
-the subpicture registers, which no public document lays out, are modeled
-from what ATI's Windows driver writes. The compositor is a model of the
-result, not of the chip's datapath. It runs the chip's filters: four-tap
-horizontally, four-tap or a two-tap blend vertically by OV0_STEP_BY,
+blend. The subpicture's registers live in `vid_ati_subpic.c`, which
+the Radeon shares. The Pro register guide describes only the color
+conversion register from this block; the field layouts come from the
+Multimedia Registers supplement and from what xf86-video-r128 writes for
+Xv, and the subpicture registers, which no Rage 128 document lays out,
+are modeled from what ATI's Windows driver writes; the Radeon's M6 guide
+gives the same offsets and colour, contrast and rectangle fields. The
+compositor is a model of the result, not of the chip's datapath. It
+runs the chip's filters: four-tap horizontally, four-tap or a two-tap
+blend vertically by OV0_STEP_BY,
 eight phases from OV0_FOUR_TAP_COEF_0 to 4 or the hard-coded set
 OV0_FILTER_CNTL picks, the vertical filter first. Packed 4:2:2 chroma
 takes the chroma kernels on the luma lines, at half the luma position

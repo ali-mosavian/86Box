@@ -9,11 +9,11 @@
  *          ATI Rage 128 Pro -- OV0 video overlay.
  *
  *          The overlay's register latch and scaler are the block the
- *          Radeon shares (vid_ati_ov0.c); this file gives the Rage 128's
- *          fields to it and adds what is the Rage 128's own: the colour
- *          controls of OV0_COLOUR_CNTL, the masked colour keys and the
- *          DVD subpicture registers, which blend into the overlay's
- *          pixels.
+ *          Radeon shares (vid_ati_ov0.c), as is the DVD subpicture unit
+ *          (vid_ati_subpic.c), which blends into the overlay's pixels;
+ *          this file gives the Rage 128's fields to both and adds what is
+ *          the Rage 128's own: the colour controls of OV0_COLOUR_CNTL and
+ *          the masked colour keys.
  *
  *          The Pro register guide describes only OV0_COL_CONV from this
  *          block. The field layouts come from the Multimedia Registers
@@ -22,9 +22,9 @@
  *          (R128DisplayVideo422, R128DisplayVideo420, R128ResetVideo).
  *          The DDX's register header names the registers and some fields
  *          as macros, such as R128_OV0_KEY_CNTL. Where the supplement and
- *          the DDX disagree, the comment at that spot says so. No public
- *          document gives the subpicture register layout; it is modeled
- *          from what the driver writes.
+ *          the DDX disagree, the comment at that spot says so. No Rage
+ *          128 document gives the subpicture register layout; it is
+ *          modeled from what the driver writes.
  *
  *          Relevant literature:
  *
@@ -183,118 +183,42 @@ rage128_ov0_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
     return ati_ov0_write(&dev->ov0, off, val, mask);
 }
 
+/* ------------------------------------------------------------------ */
+/* DVD subpicture block (vid_ati_subpic.c).                            */
+/* ------------------------------------------------------------------ */
+
+/* No Rage 128 document gives this block's register layout. The GCS lists
+   the unit: a 2 bpp DVD subpicture decoder with button support, and a
+   scaler (GCS: DVD Subpicture Decoder and Scaler, p. 4-4 / PDF 52). The
+   fields here are modeled from what the driver writes: every register
+   keeps all its bits, RAGE128_SUBPIC_CNTL_NEW_FRAME reads back clear like
+   a strobe that has been taken, the button highlight shows wherever its
+   rectangle is set, the pixel data is always RAGE128_SUBPIC_PXD_A's,
+   RAGE128_SUBPIC_PITCH_LENGTH's pitch is [15:0], and palette entries hold
+   Y [23:16], Cb [15:8] and Cr [7:0]. */
+static const ati_subpic_chip_t rage128_subpic_chip = {
+    .strobe = RAGE128_SUBPIC_CNTL_NEW_FRAME,
+    .pitch  = 0xffff,
+};
+
 void
 rage128_ov0_reset(rage128_t *dev)
 {
-    memset(&dev->subpic, 0, sizeof(dev->subpic));
+    ati_subpic_init(&dev->subpic, &rage128_subpic_chip);
+    dev->subpic_frame = 0;
     ati_ov0_init(&dev->ov0, &rage128_ov0_chip, dev);
 }
-
-/* ------------------------------------------------------------------ */
-/* DVD subpicture block (0x0540-0x0588).                               */
-/* ------------------------------------------------------------------ */
-
-/* No public document gives this block's register layout. The GCS lists
-   the unit: a 2 bpp DVD subpicture decoder with button support, and a
-   scaler (GCS: DVD Subpicture Decoder and Scaler, p. 4-4 / PDF 52). The
-   registers here are modeled from what the driver writes.
-
-   Reads return the programmed value. The driver read-modify-writes
-   RAGE128_SUBPIC_CNTL around each update, so a read that returned
-   anything else would make it drop the display enable. Writes collect in
-   subpic.regs, and the compositor copies them to subpic.active once per
-   frame. The supplement's OV0_LOCK text has the subpicture registers
-   updated at vertical blank along with the scaler's (Multimedia
-   supplement: OV0_REG_LOAD_CNTL), and the driver rewrites the pixel data
-   pointer and flips its double buffer mid-frame without a strobe, so
-   reading the registers live on each line would tear the subtitle.
-   RAGE128_SUBPIC_CNTL_NEW_FRAME reads back clear, like a strobe that has
-   been taken. */
 
 int
 rage128_subpic_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 {
-    if (off < RAGE128_SUBPIC_BLOCK_BASE || off > RAGE128_SUBPIC_BLOCK_END)
-        return 0;
-
-    if (off == RAGE128_SUBPIC_PALETTE_DATA)
-        *val = dev->subpic.pal[dev->subpic.regs[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PALETTE_INDEX)] & 0xf];
-    else if (off == RAGE128_SUBPIC_CNTL)
-        *val = dev->subpic.regs[0] & ~RAGE128_SUBPIC_CNTL_NEW_FRAME;
-    else
-        *val = dev->subpic.regs[RAGE128_SUBPIC_REG(off)];
-    return 1;
+    return ati_subpic_read(&dev->subpic, off, val);
 }
 
 int
 rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 {
-    uint32_t idx;
-
-    if (off < RAGE128_SUBPIC_BLOCK_BASE || off > RAGE128_SUBPIC_BLOCK_END)
-        return 0;
-
-    idx                   = RAGE128_SUBPIC_REG(off);
-    dev->subpic.regs[idx] = (dev->subpic.regs[idx] & ~mask) | (val & mask);
-
-    if (off == RAGE128_SUBPIC_PALETTE_DATA)
-        dev->subpic.pal[dev->subpic.regs[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PALETTE_INDEX)] & 0xf] = dev->subpic.regs[idx];
-
-    return 1;
-}
-
-/* Blend the subpicture into one video pixel, in YCbCr before the
-   conversion to RGB. Output pixel (out_x, out_row) maps into subpicture
-   space through the block's own 16.16 step and start registers; the
-   model takes the nearest subpicture pixel, where the GCS lists a
-   two-tap scaler. The pixel's 2 bpp class n picks a palette index from
-   bits [19+4n:16+4n] of RAGE128_SUBPIC_COLOR_CONTRAST and a contrast
-   from bits [3+4n:4n], so class 0 (background) is the low nibble of each
-   half, the order of the DVD subpicture color and contrast commands.
-   Contrast 0 to 15 is modeled as a linear blend from transparent to
-   opaque. */
-static void
-ov0_subpicture(const rage128_t *dev, gfx3d_subpicture_t *sp)
-{
-    const uint32_t *r     = dev->subpic.active;
-    const uint32_t  pitch = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PITCH_LENGTH)] & 0xffff;
-    const uint32_t  das   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_START)];
-    const uint32_t  dae   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_DAREA_END)];
-    const uint32_t  hlt   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_TOP)];
-    const uint32_t  hlb   = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_BOTTOM)];
-
-    memset(sp, 0, sizeof(*sp));
-    if (!(r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)] & RAGE128_SUBPIC_CNTL_DISPLAY_EN) || !pitch)
-        return;
-    /* 2 bpp, least significant pair first: pixel n of a byte is bits
-       [2n+1:2n]. This order is the one that decodes a captured subtitle
-       correctly; most significant first decodes solid menu rectangles
-       the same way but garbles text. RAGE128_SUBPIC_PXD_A points at the
-       display area's first row, y0, not at row 0: the driver's buffer
-       holds exactly the display-area rows and other data follows it, so
-       the row index is taken relative to y0. Button highlight: inside the
-       rectangle given by RAGE128_SUBPIC_HL_TOP and
-       RAGE128_SUBPIC_HL_BOTTOM, RAGE128_SUBPIC_HL_COLOR_CONTRAST replaces
-       the global color and contrast word. */
-    sp->enable         = 1;
-    sp->pixels.offset  = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_PXD_A)];
-    sp->pixels.pitch   = pitch;
-    sp->wrap           = 1;
-    sp->x_phase        = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_ACC)];
-    sp->x_step         = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_H_STEP)];
-    sp->y_phase        = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_ACC)];
-    sp->y_step         = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_V_STEP)];
-    sp->left           = (int) (das & 0x3ff);
-    sp->top            = (int) ((das >> 16) & 0x3ff);
-    sp->right          = (int) (dae & 0x3ff);
-    sp->bottom         = (int) ((dae >> 16) & 0x3ff);
-    sp->color_contrast = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_COLOR_CONTRAST)];
-    sp->highlight      = r[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_HL_COLOR_CONTRAST)];
-    sp->hl_left        = (int) (hlt & 0x3ff);
-    sp->hl_top         = (int) ((hlt >> 16) & 0x3ff);
-    sp->hl_right       = (int) (hlb & 0x3ff);
-    sp->hl_bottom      = (int) ((hlb >> 16) & 0x3ff);
-    memcpy(sp->palette, dev->subpic.apal, sizeof(sp->palette));
+    return ati_subpic_write(&dev->subpic, off, val, mask);
 }
 
 /* ------------------------------------------------------------------ */
@@ -448,12 +372,12 @@ rage128_overlay_draw(svga_t *svga, int displine)
         return;
     }
 
-    /* Copy the subpicture registers to the active set once per frame (see
-       the subpicture block above). */
-    if (dev->subpic.frame_stamp != dev->frame_count) {
-        dev->subpic.frame_stamp = dev->frame_count;
-        memcpy(dev->subpic.active, dev->subpic.regs, sizeof(dev->subpic.active));
-        memcpy(dev->subpic.apal, dev->subpic.pal, sizeof(dev->subpic.apal));
+    /* The subpicture registers into force once per frame. The
+       supplement's OV0_LOCK text has them updated at vertical blank along
+       with the scaler's (Multimedia supplement: OV0_REG_LOAD_CNTL). */
+    if (dev->subpic_frame != dev->frame_count) {
+        dev->subpic_frame = dev->frame_count;
+        ati_subpic_latch(&dev->subpic);
     }
     if (shown == ATI_OV0_EMPTY)
         return;
@@ -470,7 +394,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
     const int      bright = (int) ((int8_t) ((colour & 0x7f) << 1)) >> 1; /* sign-extend 7 bit */
 
     o.gains = (gfx3d_video_gains_t) { 1, bright, (int) ((colour >> 8) & 0x1f), (int) ((colour >> 16) & 0x1f), 4 };
-    ov0_subpicture(dev, &o.subpicture);
+    ati_subpic_describe(&dev->subpic, 0, &o.subpicture);
     ov0_keys(dev, &o.keys);
     gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp >> sh);
 }

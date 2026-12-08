@@ -12,10 +12,11 @@
  *          vertical blank that takes the double-buffered fields, the
  *          field flips and deinterlace pattern, and the scaler's window,
  *          source, steps and four-tap filters as gfx3d composes them.
- *          The chips keep their own colour conversion, keys and the
- *          Rage 128's DVD subpicture (vid_ati_rage128_ov0.c,
- *          vid_ati_radeon_ov0.c), and give their field widths and
- *          double-buffered fields in an ati_ov0_chip_t.
+ *          The chips keep their own colour conversion and keys
+ *          (vid_ati_rage128_ov0.c, vid_ati_radeon_ov0.c), and give their
+ *          field widths and double-buffered fields in an ati_ov0_chip_t;
+ *          the DVD subpicture unit beside the overlay is
+ *          vid_ati_subpic.c.
  *
  *          The Radeon's overlay is the Rage 128 Pro's with wider fields,
  *          a base address, a linear transform and gamma in place of the

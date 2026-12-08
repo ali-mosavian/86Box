@@ -208,24 +208,13 @@ typedef struct rage128_t {
        lock (SDK: Autonomous Update, p. 7-24 / PDF 194; xf86-video-r128
        r128_video.c R128DisplayVideo422); see ati_ov0_t for the latch. */
     ati_ov0_t ov0;
-    /* DVD subpicture block (vid_ati_rage128_ov0.c). Registers keep what
-       was written and read it back (only the new-frame strobe,
-       RAGE128_SUBPIC_CNTL_NEW_FRAME, reads as 0): the DVD driver's
-       subpicture parser
-       read-modify-writes them and would lose the display enable
-       otherwise. The palette RAM sits behind the index / data pair at
-       0x057c / 0x0580. */
-    struct {
-        uint32_t regs[19]; /* 0x0540-0x0588 as written; reads return these */
-        uint32_t pal[16];
-        /* Copy of regs and pal the compositor draws from, refreshed once
-           per scanout frame. The driver double-buffers the subpicture
-           pixel data and switches buffers in the middle of a scan, so
-           reading the live registers on every line tears the subtitle. */
-        uint32_t active[19];
-        uint32_t apal[16];
-        uint32_t frame_stamp; /* frame_count of the last commit */
-    } subpic;
+    /* DVD subpicture block (vid_ati_rage128_ov0.c over the shared unit in
+       vid_ati_subpic.c). Registers keep what was written and read it
+       back, only the new-frame strobe RAGE128_SUBPIC_CNTL_NEW_FRAME
+       reading 0. The compositor takes them into force once per scanout
+       frame, when frame_count moves past subpic_frame. */
+    ati_subpic_t subpic;
+    uint32_t     subpic_frame; /* frame_count of the last commit */
     uint32_t agp_cntl_b;
     uint32_t agp_base; /* AGP_BASE (0x170): physical base of the AGP
                           aperture; an engine address in the upper 32 MB

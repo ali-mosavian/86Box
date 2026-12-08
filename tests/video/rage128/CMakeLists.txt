@@ -51,6 +51,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/ati/vid_ati_mpeg.c
     ${R128_SRC}/video/ati/vid_ati_lane.c
     ${R128_SRC}/video/ati/vid_ati_ov0.c
+    ${R128_SRC}/video/ati/vid_ati_subpic.c
     ${R128_SRC}/video/ati/vid_ati_pci.c
     ${R128_SRC}/video/ati/vid_ati_timeline.c
     ${R128_SRC}/video/ati/vid_ati_vga.c

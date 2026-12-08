@@ -1045,4 +1045,63 @@ ati_ov0_surface_free(const ati_ov0_t *ov0)
     return !ov0->flip_low;
 }
 
+/* vid_ati_subpic.c: the DVD subpicture unit the Rage 128 Pro and the
+   Radeon share at 540h to 588h, beside the overlay: its registers, the
+   palette behind SUBPIC_PALETTE_INDEX and _DATA, the set in force the
+   chip latches, and that set as gfx3d's subpicture. Names are the M6
+   guide's; 548h is not one of them. */
+#define ATI_SUBPIC_BASE              0x0540
+#define ATI_SUBPIC_LAST              0x0588
+#define ATI_SUBPIC_REGS              19
+#define ATI_SUBPIC_REG(off)          (((off) - ATI_SUBPIC_BASE) >> 2)
+#define ATI_SUBPIC_CNTL              0x0540
+#define ATI_SUBPIC_DEFCOLCON         0x0544
+#define ATI_SUBPIC_Y_X_START         0x054c
+#define ATI_SUBPIC_Y_X_END           0x0550
+#define ATI_SUBPIC_V_INC             0x0554
+#define ATI_SUBPIC_H_INC             0x0558
+#define ATI_SUBPIC_BUF0_OFFSET       0x055c
+#define ATI_SUBPIC_BUF1_OFFSET       0x0560
+#define ATI_SUBPIC_LC0_OFFSET        0x0564
+#define ATI_SUBPIC_LC1_OFFSET        0x0568
+#define ATI_SUBPIC_PITCH             0x056c
+#define ATI_SUBPIC_BTN_HLI_COLCON    0x0570
+#define ATI_SUBPIC_BTN_HLI_Y_X_START 0x0574
+#define ATI_SUBPIC_BTN_HLI_Y_X_END   0x0578
+#define ATI_SUBPIC_PALETTE_INDEX     0x057c
+#define ATI_SUBPIC_PALETTE_DATA      0x0580
+#define ATI_SUBPIC_H_ACCUM_INIT      0x0584
+#define ATI_SUBPIC_V_ACCUM_INIT      0x0588
+#define ATI_SUBPIC_ON                0x00000001 /* SUBPIC_CNTL */
+
+/* What tells one chip's subpicture from another's. */
+typedef struct ati_subpic_chip_t {
+    const ati_ov0_field_t *fields; /* registers that keep only some bits: those bits, the rest read 0 */
+    unsigned int           nfields;
+    uint32_t               strobe;     /* SUBPIC_CNTL bits that read 0 */
+    uint32_t               hli_on;     /* SUBPIC_CNTL: the bit that shows the button highlight; 0: always shown */
+    uint32_t               buf_select; /* SUBPIC_CNTL: the bit that fetches from BUF1; 0: always BUF0 */
+    uint32_t               pitch;      /* SUBPIC_PITCH: the pixel data's pitch in bytes */
+    int                    cb_low;     /* palette entries hold Cb at [7:0], Cr at [15:8]; 0: the other way */
+} ati_subpic_chip_t;
+
+typedef struct ati_subpic_t {
+    const ati_subpic_chip_t *chip;
+    uint32_t                 keep[ATI_SUBPIC_REGS]; /* the bits each register keeps */
+    uint32_t                 regs[ATI_SUBPIC_REGS]; /* as written; reads return these */
+    uint32_t                 pal[16];
+    uint32_t                 active[ATI_SUBPIC_REGS]; /* the set in force, the compositor's */
+    uint32_t                 apal[16];
+} ati_subpic_t;
+
+void ati_subpic_init(ati_subpic_t *sp, const ati_subpic_chip_t *chip);
+/* A register of the block: 0 for an offset outside it. */
+int ati_subpic_read(const ati_subpic_t *sp, uint32_t off, uint32_t *val);
+int ati_subpic_write(ati_subpic_t *sp, uint32_t off, uint32_t val, uint32_t mask);
+/* The registers and the palette into force. */
+void ati_subpic_latch(ati_subpic_t *sp);
+/* The set in force as gfx3d's subpicture, its pixel data at video memory
+   offset base plus the buffer's offset. */
+void ati_subpic_describe(const ati_subpic_t *sp, uint32_t base, gfx3d_subpicture_t *out);
+
 #endif /*VIDEO_ATI_H*/
