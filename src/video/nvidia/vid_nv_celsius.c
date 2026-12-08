@@ -75,6 +75,62 @@ nv10_celsius_blend_op(unsigned code, gfx3d_blend_op_t *op)
     return 1;
 }
 
+/* Method values as the bundle and transform mode words hold them: code i for value[i] (envytools'
+   pgraph_class_celsius.cc). The state keeps a code no method value has as NV10_CELSIUS_BUNDLE_CODE | code, which
+   draws as an unknown value does. */
+#define NV10_CELSIUS_NO_VALUE 0xffffu
+#define NV10_CELSIUS_BUNDLE_CODE 0x80000000u
+
+typedef struct {
+    uint8_t  count;
+    uint16_t value[9];
+} nv10_celsius_codes_t;
+
+static const nv10_celsius_codes_t nv10_compare_codes = {
+    8, { NV10_3D_FUNC_NEVER, NV10_3D_FUNC_NEVER + 1, NV10_3D_FUNC_NEVER + 2, NV10_3D_FUNC_NEVER + 3,
+         NV10_3D_FUNC_NEVER + 4, NV10_3D_FUNC_NEVER + 5, NV10_3D_FUNC_NEVER + 6, NV10_3D_FUNC_NEVER + 7 }
+};
+static const nv10_celsius_codes_t nv10_stencil_op_codes = {
+    9, { NV10_CELSIUS_NO_VALUE, NV10_3D_STENCIL_OP_FAIL_KEEP, 0, NV10_3D_STENCIL_OP_FAIL_REPLACE,
+         NV10_3D_STENCIL_OP_FAIL_INCR, NV10_3D_STENCIL_OP_FAIL_DECR, NV10_3D_STENCIL_OP_FAIL_INVERT,
+         NV10_3D_STENCIL_OP_FAIL_INCR_WRAP, NV10_3D_STENCIL_OP_FAIL_DECR_WRAP }
+};
+static const nv10_celsius_codes_t nv10_fog_mode_codes = {
+    8, { NV10_3D_FOG_MODE_LINEAR, NV10_3D_FOG_MODE_EXP, NV10_CELSIUS_NO_VALUE, NV10_3D_GL_EXP2, NV10_CELSIUS_NO_VALUE,
+         NV10_3D_FOG_MODE_EXP_ABS, NV10_CELSIUS_NO_VALUE, NV10_3D_FOG_MODE_EXP2 }
+};
+static const nv10_celsius_codes_t nv10_texgen_codes = {
+    7, { 0, NV10_3D_TEX_GEN_MODE_EYE_LINEAR, NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR, NV10_3D_TEX_GEN_MODE_SPHERE_MAP,
+         NV10_3D_TEX_GEN_MODE_NORMAL_MAP, NV10_3D_TEX_GEN_MODE_REFLECTION_MAP, NV10_3D_TEX_GEN_MODE_EMBOSS_MAP }
+};
+static const nv10_celsius_codes_t nv10_shade_codes = { 2, { NV10_3D_SHADE_MODEL_FLAT, NV10_3D_SHADE_MODEL_FLAT + 1 } };
+
+/* The code of method value `value`, or -1 for a value the list does not have. */
+static int
+nv10_celsius_code(const nv10_celsius_codes_t *codes, uint32_t value)
+{
+    for (unsigned i = 0; i < codes->count; i++) {
+        if (codes->value[i] != NV10_CELSIUS_NO_VALUE && codes->value[i] == value)
+            return (int) i;
+    }
+    return -1;
+}
+
+/* A state value as its code, and back. A value no method stores, the state of a channel no method set, is code 0. */
+static uint32_t
+nv10_celsius_encode(const nv10_celsius_codes_t *codes, uint32_t value)
+{
+    const int code = nv10_celsius_code(codes, value);
+    return code >= 0 ? (uint32_t) code : (value & NV10_CELSIUS_BUNDLE_CODE) ? value & ~NV10_CELSIUS_BUNDLE_CODE : 0;
+}
+
+static uint32_t
+nv10_celsius_decode(const nv10_celsius_codes_t *codes, unsigned code)
+{
+    return code < codes->count && codes->value[code] != NV10_CELSIUS_NO_VALUE ? codes->value[code]
+                                                                                : NV10_CELSIUS_BUNDLE_CODE | code;
+}
+
 /* A texture unit's registers into `out`, and in `offsets` each level's offset from its first texel, in `bytes` the
    bytes it reads, and in `size` what the pipeline divides its coordinates by: a rectangular texture's rows by their
    power-of-two size, a Morton-ordered one's levels one after another by 1. Returns 0 for a format or size gfx3d
@@ -908,30 +964,23 @@ nv10_celsius_listed(uint32_t value, const uint16_t *list, unsigned count)
 static unsigned
 nv10_celsius_value_warning(unsigned method, uint32_t data)
 {
-    /* Coordinates S and T take every mode, R all but SPHERE_MAP, Q the linear ones. */
-    static const uint16_t texgen_modes[] = { 0, NV10_3D_TEX_GEN_MODE_EYE_LINEAR, NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR,
-                                             NV10_3D_TEX_GEN_MODE_NORMAL_MAP, NV10_3D_TEX_GEN_MODE_REFLECTION_MAP,
-                                             NV10_3D_TEX_GEN_MODE_EMBOSS_MAP, NV10_3D_TEX_GEN_MODE_SPHERE_MAP };
-    static const uint8_t  texgen_count[] = { 7, 7, 6, 3 };
-    static const uint16_t fog_modes[]    = { NV10_3D_FOG_MODE_EXP, NV10_3D_GL_EXP2, NV10_3D_FOG_MODE_EXP_ABS,
-                                             NV10_3D_FOG_MODE_EXP2, NV10_3D_FOG_MODE_LINEAR };
-    static const uint16_t stencil_ops[]  = { 0, NV10_3D_STENCIL_OP_FAIL_INVERT, NV10_3D_STENCIL_OP_FAIL_KEEP,
-                                             NV10_3D_STENCIL_OP_FAIL_REPLACE, NV10_3D_STENCIL_OP_FAIL_INCR,
-                                             NV10_3D_STENCIL_OP_FAIL_DECR, NV10_3D_STENCIL_OP_FAIL_INCR_WRAP,
-                                             NV10_3D_STENCIL_OP_FAIL_DECR_WRAP };
+    /* Coordinates S and T take every mode, R all but SPHERE_MAP (code 3), Q the linear ones: a bit for each code. */
+    static const uint8_t  texgen_codes[] = { 0x7f, 0x7f, 0x77, 0x07 };
     static const uint16_t cull_faces[]   = { NV10_3D_CULL_FACE_FRONT, NV10_3D_CULL_FACE_BACK,
                                              NV10_3D_CULL_FACE_FRONT_AND_BACK };
 
-    if (method >= NV10_3D_TEX_GEN_MODE && method < NV10_3D_TEX_GEN_MODE_END)
-        return !nv10_celsius_listed(data, texgen_modes, texgen_count[(method >> 2) & 3]);
+    if (method >= NV10_3D_TEX_GEN_MODE && method < NV10_3D_TEX_GEN_MODE_END) {
+        const int code = nv10_celsius_code(&nv10_texgen_codes, data);
+        return code < 0 || !((texgen_codes[(method >> 2) & 3] >> code) & 1);
+    }
     if ((method >= NV10_3D_ALPHA_FUNC_ENABLE && method <= NV10_3D_POLYGON_OFFSET_FILL_ENABLE) ||
         method == NV10_3D_TEX_MATRIX_ENABLE(0) || method == NV10_3D_TEX_MATRIX_ENABLE(1))
         return data > 1;
     if (method >= NV10_3D_STENCIL_OP_FAIL && method <= NV10_3D_STENCIL_OP_ZPASS)
-        return !nv10_celsius_listed(data, stencil_ops, sizeof(stencil_ops) / sizeof(stencil_ops[0]));
+        return nv10_celsius_code(&nv10_stencil_op_codes, data) < 0;
     switch (method) {
         case NV10_3D_COLOR_MATERIAL: return data > 15;
-        case NV10_3D_FOG_MODE: return !nv10_celsius_listed(data, fog_modes, sizeof(fog_modes) / sizeof(fog_modes[0]));
+        case NV10_3D_FOG_MODE: return nv10_celsius_code(&nv10_fog_mode_codes, data) < 0;
         case NV10_3D_FOG_COORD:
         case NV10_3D_UNK03F8: return data > 3;
         case NV10_3D_FOG_ENABLE:
@@ -1001,7 +1050,7 @@ static int
 nv10_celsius_warns(nv_t *d, const nv_class_t *cls, const nv10_celsius_t *celsius, unsigned method, uint32_t data)
 {
     const unsigned code = nv10_celsius_value_warning(method, data) |
-                          (celsius->primitive && nv10_celsius_primitive_state(cls, method) ? 4 : 0);
+                          (celsius->primitive_open && nv10_celsius_primitive_state(cls, method) ? 4 : 0);
     if (code)
         nv_pgraph_warning(d, code);
     return code != 0;
@@ -1420,7 +1469,8 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_VTXBUF_BEGIN_END:
         case NV10_3D_VTXBUF_DATA_BEGIN_END: {
             // A type past 10 warns 1, a BEGIN inside a primitive 4 (envytools' MthdCelsiusBeginEnd).
-            const unsigned code = (data > NV10_PRIMITIVE_POLYGON ? 1 : 0) | (celsius->primitive && (data & 0xf) ? 4 : 0);
+            const unsigned code = (data > NV10_PRIMITIVE_POLYGON ? 1 : 0) |
+                                  (celsius->primitive_open && (data & 0xf) ? 4 : 0);
             if (code) {
                 nv_pgraph_warning(d, code);
                 return 1;
@@ -1434,6 +1484,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
                 !nv10_graph_polygon_triangle(d, subchannel, celsius, 1))
                 return 0;
             celsius->primitive = data;
+            celsius->primitive_open = data != 0;
             celsius->pipe_vertex_state &= ~0x70000000u;
             celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
             return 1;
@@ -1614,6 +1665,122 @@ nv10_celsius_window_word(nv10_celsius_t *celsius, uint32_t addr)
     return &celsius->viewport_clip[index >> 3][index & 7];
 }
 
+/* The bundle words CONFIG_A to CONFIG_B (400E70h-400E7Ch) and the transform mode words and CONFIG_C (400F40h-400F48h)
+   as the state the methods set, packed as envytools' pgraph_class_celsius.cc packs it: `width` bits from `shift` of
+   the word at `addr` are the bits from `from` of the state word at `offset`, or with `codes` the code of its value.
+   A field two words hold (fog, point parameters; a unit's enable, also TEX_CONTROL_A bit 30) is one state word, which
+   the later write sets. */
+typedef struct {
+    uint16_t                    addr;
+    uint8_t                     shift, width, from;
+    uint32_t                    offset;
+    const nv10_celsius_codes_t *codes;
+} nv10_bundle_field_t;
+
+#define NV10_BUNDLE_BITS(addr, shift, width, field, from) \
+    { addr, shift, width, from, offsetof(nv10_celsius_t, field), NULL }
+#define NV10_BUNDLE_CODE(addr, shift, width, field, codes) \
+    { addr, shift, width, 0, offsetof(nv10_celsius_t, field), &codes }
+/* XF mode B's 14 bits of a texture unit: enable, matrix, RHW, then the texgen modes of S, T, R and Q */
+#define NV10_BUNDLE_UNIT(u)                                                            \
+    NV10_BUNDLE_BITS(0xf44, 14 * (u), 1, raster.texture[u].control_a, 30),             \
+    NV10_BUNDLE_BITS(0xf44, 14 * (u) + 1, 1, raster.texture_matrix_enable[u], 0),      \
+    NV10_BUNDLE_BITS(0xf44, 14 * (u) + 2, 1, raster.tl_mode, 1 + (u)),                 \
+    NV10_BUNDLE_CODE(0xf44, 14 * (u) + 3, 3, raster.texgen_mode[u][0], nv10_texgen_codes), \
+    NV10_BUNDLE_CODE(0xf44, 14 * (u) + 6, 3, raster.texgen_mode[u][1], nv10_texgen_codes), \
+    NV10_BUNDLE_CODE(0xf44, 14 * (u) + 9, 3, raster.texgen_mode[u][2], nv10_texgen_codes), \
+    NV10_BUNDLE_CODE(0xf44, 14 * (u) + 12, 2, raster.texgen_mode[u][3], nv10_texgen_codes)
+
+static const nv10_bundle_field_t nv10_bundle_fields[] = {
+    NV10_BUNDLE_BITS(0xe70, 0, 8, raster.alpha_ref, 0), /* CONFIG_A */
+    NV10_BUNDLE_CODE(0xe70, 8, 4, raster.alpha_func, nv10_compare_codes),
+    NV10_BUNDLE_BITS(0xe70, 12, 1, raster.alpha_enable, 0),
+    NV10_BUNDLE_BITS(0xe70, 14, 1, raster.depth_enable, 0),
+    NV10_BUNDLE_CODE(0xe70, 16, 4, raster.depth_func, nv10_compare_codes),
+    NV10_BUNDLE_BITS(0xe70, 22, 1, raster.dither, 0),
+    NV10_BUNDLE_BITS(0xe70, 23, 1, config, 16),
+    NV10_BUNDLE_BITS(0xe70, 24, 1, raster.depth_write, 0),
+    NV10_BUNDLE_BITS(0xe70, 25, 1, config, 0),
+    NV10_BUNDLE_BITS(0xe70, 26, 1, raster.color_mask, 24), /* A, R, G, B */
+    NV10_BUNDLE_BITS(0xe70, 27, 1, raster.color_mask, 16),
+    NV10_BUNDLE_BITS(0xe70, 28, 1, raster.color_mask, 8),
+    NV10_BUNDLE_BITS(0xe70, 29, 1, raster.color_mask, 0),
+    NV10_BUNDLE_BITS(0xe74, 0, 1, raster.raster_enables, 5), /* STENCIL_A */
+    NV10_BUNDLE_CODE(0xe74, 4, 4, raster.stencil[1], nv10_compare_codes),
+    NV10_BUNDLE_BITS(0xe74, 8, 8, raster.stencil[2], 0),
+    NV10_BUNDLE_BITS(0xe74, 16, 8, raster.stencil[3], 0),
+    NV10_BUNDLE_BITS(0xe74, 24, 8, raster.stencil[0], 0),
+    NV10_BUNDLE_CODE(0xe78, 0, 4, raster.stencil[4], nv10_stencil_op_codes), /* STENCIL_B */
+    NV10_BUNDLE_CODE(0xe78, 4, 4, raster.stencil[5], nv10_stencil_op_codes),
+    NV10_BUNDLE_CODE(0xe78, 8, 4, raster.stencil[6], nv10_stencil_op_codes),
+    NV10_BUNDLE_BITS(0xe7c, 0, 1, raster.provoking_vertex, 0), /* CONFIG_B */
+    NV10_BUNDLE_BITS(0xe7c, 2, 1, config, 24),
+    NV10_BUNDLE_BITS(0xe7c, 4, 1, bundle_kept[0], 4),
+    NV10_BUNDLE_BITS(0xe7c, 5, 1, raster.specular, 0),
+    NV10_BUNDLE_BITS(0xe7c, 6, 1, config, 20),
+    NV10_BUNDLE_CODE(0xe7c, 7, 1, raster.shade_model, nv10_shade_codes),
+    NV10_BUNDLE_BITS(0xe7c, 8, 1, raster.fog_enable, 0),
+    NV10_BUNDLE_BITS(0xe7c, 9, 1, raster.raster_enables, 0),
+    NV10_BUNDLE_BITS(0xe7c, 10, 4, config, 8),
+    NV10_BUNDLE_BITS(0xf40, 0, 16, raster.lights, 0), /* XF mode A */
+    NV10_BUNDLE_BITS(0xf40, 16, 2, raster.fog_source, 0),
+    NV10_BUNDLE_BITS(0xf40, 18, 1, raster.light_model, 2),
+    NV10_BUNDLE_BITS(0xf40, 19, 1, raster.light_model, 0),
+    NV10_BUNDLE_BITS(0xf40, 20, 1, raster.light_model, 1),
+    NV10_BUNDLE_BITS(0xf40, 21, 4, raster.color_material, 0),
+    NV10_BUNDLE_BITS(0xf40, 25, 1, raster.raster_enables, 0),
+    NV10_BUNDLE_BITS(0xf40, 27, 1, raster.raster_enables, 4),
+    NV10_BUNDLE_BITS(0xf40, 28, 1, raster.tl_mode, 0),
+    NV10_BUNDLE_BITS(0xf40, 29, 1, raster.bypass_offset_e, 0),
+    NV10_BUNDLE_UNIT(0), /* XF mode B */
+    NV10_BUNDLE_UNIT(1),
+    NV10_BUNDLE_BITS(0xf44, 28, 1, raster.light_model, 16),
+    NV10_BUNDLE_BITS(0xf44, 29, 1, raster.lighting, 0),
+    NV10_BUNDLE_BITS(0xf44, 30, 1, raster.normalize, 0),
+    NV10_BUNDLE_BITS(0xf44, 31, 1, raster.fog_enable, 0),
+    NV10_BUNDLE_CODE(0xf48, 0, 3, raster.fog_mode, nv10_fog_mode_codes), /* CONFIG_C */
+    NV10_BUNDLE_BITS(0xf48, 4, 1, viewport_clip_mode, 0),
+    NV10_BUNDLE_BITS(0xf48, 8, 1, primitive_open, 0),
+    NV10_BUNDLE_BITS(0xf48, 16, 11, bundle_kept[1], 16),
+    NV10_BUNDLE_BITS(0xf48, 28, 1, bundle_kept[1], 28),
+};
+
+static int
+nv10_celsius_bundle_word(uint32_t addr)
+{
+    return (addr >= NV10_PGRAPH_CONFIG_A && addr < NV10_PGRAPH_BLEND) ||
+           (addr >= NV10_PGRAPH_XF_MODE_A && addr < NV10_PGRAPH_CELSIUS_DMA);
+}
+
+static uint32_t
+nv10_celsius_bundle_read(nv10_celsius_t *celsius, uint32_t addr)
+{
+    uint32_t word = 0;
+    for (unsigned i = 0; i < sizeof(nv10_bundle_fields) / sizeof(nv10_bundle_fields[0]); i++) {
+        const nv10_bundle_field_t *field = &nv10_bundle_fields[i];
+        if (field->addr != addr)
+            continue;
+        const uint32_t value = *(const uint32_t *) ((const uint8_t *) celsius + field->offset);
+        const uint32_t bits  = field->codes ? nv10_celsius_encode(field->codes, value) : value >> field->from;
+        word |= (bits & ((1u << field->width) - 1)) << field->shift;
+    }
+    return word;
+}
+
+static void
+nv10_celsius_bundle_write(nv10_celsius_t *celsius, uint32_t addr, uint32_t word)
+{
+    for (unsigned i = 0; i < sizeof(nv10_bundle_fields) / sizeof(nv10_bundle_fields[0]); i++) {
+        const nv10_bundle_field_t *field = &nv10_bundle_fields[i];
+        if (field->addr != addr)
+            continue;
+        uint32_t      *value = (uint32_t *) ((uint8_t *) celsius + field->offset);
+        const uint32_t mask  = (1u << field->width) - 1, bits = (word >> field->shift) & mask;
+        *value = field->codes ? nv10_celsius_decode(field->codes, bits)
+                              : (*value & ~(mask << field->from)) | bits << field->from;
+    }
+}
+
 /* A Celsius register write into a channel's state; PIPE_DATA writes the PIPE word at `pipe_address`. */
 static void
 nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t *write)
@@ -1633,6 +1800,10 @@ nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t 
     if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END) {
         uint32_t *reg = nv10_celsius_texture_register(celsius, addr, &mask);
         *reg = value & mask;
+        return;
+    }
+    if (nv10_celsius_bundle_word(addr)) {
+        nv10_celsius_bundle_write(celsius, addr, value);
         return;
     }
     if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END) {
@@ -1684,7 +1855,8 @@ nv10_celsius_current(nv_t *d)
 }
 
 /* PGRAPH registers that hold Celsius state: the target clip, the texture,
-   combiner and blend words, the window clip, the DMA objects and the pipe window.
+   combiner, bundle and blend words, the window clip, the transform mode words,
+   the DMA objects and the pipe window.
    `completes` is set when the access reads the register's last byte. */
 uint32_t
 nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
@@ -1701,6 +1873,8 @@ nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
     if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
         return *nv10_celsius_combiner_word(&celsius->raster.combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2,
                                            &mask);
+    if (nv10_celsius_bundle_word(addr))
+        return nv10_celsius_bundle_read(celsius, addr);
     switch (addr) {
         case NV10_PGRAPH_BLEND: return celsius->raster.blend;
         case NV10_PGRAPH_BLEND_COLOR: return celsius->raster.blend_color;

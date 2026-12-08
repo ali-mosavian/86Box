@@ -1541,6 +1541,16 @@ pipeline as bundle command (address − `MMIO 400E00h`) / 4, as the methods do.
 A write to `MMIO 400F44h` also copies both XF mode words into the PIPE staging
 words at `PIPE 4478h/447Ch`.
 
+Enumerated fields hold codes, not method values (envytools'
+`pgraph_class_celsius.cc`): a comparison the low nibble of `0200h`–`0207h`,
+stencil ops as in their table, texgen modes 0, EYE_LINEAR, OBJECT_LINEAR,
+SPHERE_MAP, NORMAL_MAP, REFLECTION_MAP and EMBOSS as codes 0–6, fog modes as
+codes 0, 1, 3, 5, 7, SHADE_MODEL FLAT 0 and SMOOTH 1. `03E8h` bits 0, 1 and 2
+go to XF mode A bit 28 and XF mode B bits 2 and 16, and TEX_CONTROL_A bit 30
+also to XF mode B bit 0 or 14. NVIDIA's resource manager saves `400E70h`–
+`400E78h`, `400E80h` and `400F48h` for `010Ch` = 6 and writes them back for 7;
+its context switch moves all of them.
+
 ### PIPE map
 
 | PIPE | Contents |
@@ -1840,6 +1850,18 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - `96h:0D40h`/`0D44h` (COLOR_LOGIC_OP enable and operation) are kept in BLEND bits 16 and 15:12; an operation outside
   `1500h`–`150Fh` is refused. With bit 16 set a draw takes the operation as gfx3d's raster operation of S and D in
   place of the blend, after the dither, before the write mask; the blend equation is then not checked.
+- `MMIO 400E70h`–`400E7Ch` and `400F40h`–`400F48h` are the channel's method
+  state packed as [Bundle encoding](#bundle-encoding) gives it, and a write
+  sets that state. A field two words hold is one value, which the later write
+  sets: fog (`400E7Ch` bit 8, `400F44h` bit 31), point parameters (`400E7Ch`
+  bit 9, `400F40h` bit 25) and a unit's enable (`400F44h` bit 0 or 14,
+  TEX_CONTROL_A bit 30). A code no method value has (stencil op 0 or 9–15, fog
+  codes 2, 4 and 6, texgen code 7) is kept and draws as KEEP, no fog and the
+  vertex's coordinate. `400E7Ch` bit 4 and `400F48h` bits 16–26 and 28 (class
+  `55h`'s) are kept and do nothing; so is `400F40h` bit 29. `400F48h` bit 8 is
+  BEGIN_END's open flag, which the state methods' warning 4 tests; the
+  primitive itself is PIPE `0040h`'s. PIPE `0200h`–`02BFh` is not kept
+  ([PGRAPH](nvidia-nv15-pgraph.md)).
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
   target with color code 7, the max mip level (17:14) bits,

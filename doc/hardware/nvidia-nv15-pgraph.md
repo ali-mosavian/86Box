@@ -1338,8 +1338,9 @@ where no NV15 measurement exists:
   `STATUS` bit 0, `TRAPPED_ADDR`/`DATA`, `SURF_TYPE`, `CTX_VALID`, `NOTIFY`,
   `MMIO 40071Ch`, `FIFO`, `BPIXEL`, `FFINTFC_ST2`/`_DL`, `DMA_PITCH`, the
   pattern registers `MMIO 400800h`–`400814h`, `STORED_FMT`, `PATT_COLORRAM`, the
-  tile registers, the bundle registers `MMIO 400E00h`–`400E6Ch`, `MMIO 400E80h`,
-  `MMIO 400E84h`, `MMIO 400F4Ch`, PIPE, `MMIO 401000h`–`40100Ch`, the Celsius
+  tile registers, the bundle registers `MMIO 400E00h`–`400E84h`, the transform
+  mode words and `CONFIG_C` `MMIO 400F40h`–`400F48h`, `MMIO 400F4Ch`, PIPE,
+  `MMIO 401000h`–`40100Ch`, the Celsius
   target clip `MMIO 400550h`–`40055Ch`, and the 2D context words the driver
   saves with each channel: the vertex RAM, `MMIO 400500h`–`400538h`,
   `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
@@ -1364,9 +1365,8 @@ where no NV15 measurement exists:
   the GDI class's text and bitmap position and colours other than
   `COLOR1_A`, blit points, stretched and scaled images, indexed images'
   palette offset and which vertices a triangle mesh has. Every
-  other offset, including the bundle words
-  `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
-  `MMIO 400F40h`–`400F48h`, reads 0 and ignores writes.
+  other offset, including the bundle words `MMIO 400E88h`–`400EA8h`, reads 0
+  and ignores writes.
 - The model keeps Celsius state per channel instead of in one set of
   registers. Methods reach their own channel's copy; Celsius register and
   PIPE accesses with `CTX_CONTROL` bit 16 set reach `CTX_USER[28:24]`'s.
@@ -1460,7 +1460,18 @@ where no NV15 measurement exists:
   component counts. The current colours are kept as bytes: they read as
   byte / 255 and a write converts as LT does (below 0 gives 0, 1 or more 255,
   else rounded). Other PIPE words, among them the vertices under assembly
-  (`0200h`–`02BFh`) and the output ring, read 0 and ignore writes.
+  (`0200h`–`02BFh`) and the output ring, read 0 and ignore writes: the
+  hardware keeps transformed vertices and the rasterizer's command words there
+  (envytools' `pgraph_celsius_raw_icmd`), which the resource manager pushes
+  through bypass again after a `010Ch` restore or a `1648h` offset change; the
+  model keeps the vertices untransformed, so a primitive left open across
+  such a restore goes on from the vertices it last assembled.
+- `MMIO 400E70h`–`400E7Ch` and `400F40h`–`400F48h` read as the channel's
+  method state packed into their bits
+  ([bundle encoding](nvidia-nv15-celsius.md#bundle-encoding)), and a write sets
+  that state, so the resource manager's `010Ch` save and restore and its
+  context switch move it. `400F48h` bit 8 is BEGIN_END's open flag, which the
+  state methods' warning 4 tests, apart from the primitive in PIPE `0040h`.
 - `MMIO 40071Ch` bit 0 advances the 2D bank's read index; the hardware use of
   bit 0 is not confirmed, and NVIDIA's drivers only set bit 1. The model wraps
   an index when it reaches the modulus; NVIDIA's resource manager, updating a

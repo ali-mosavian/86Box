@@ -786,6 +786,79 @@ test_pipe_map(void)
     free(d);
 }
 
+/* MMIO 400E70h-400E7Ch and 400F40h-400F48h, the bundle and transform mode words NVIDIA's resource manager saves and
+   restores (010Ch = 6, 7: nvHalGrGetState_NV10, nvHalGrPutState_NV10; and its context switch), hold the state the
+   methods set, packed as envytools' pgraph_class_celsius.cc packs it: they read back as the methods left them, and
+   writing them back sets that state again. */
+static void
+test_bundle_words(void)
+{
+    static const struct {
+        uint16_t method;
+        uint32_t data;
+    } methods[] = {
+        { 0x33c, 0x204 }, { 0x340, 0x7f }, { 0x300, 1 }, { 0x30c, 1 }, { 0x354, 0x203 }, { 0x310, 1 },
+        { 0x290, 0x01110101 }, { 0x35c, 1 }, { 0x358, 0x01000101 },                        /* CONFIG_A */
+        { 0x32c, 1 }, { 0x364, 0x206 }, { 0x368, 0x80 }, { 0x36c, 0xf0 }, { 0x360, 0x0f }, /* STENCIL_A */
+        { 0x370, 0x150a }, { 0x374, 0x8507 }, { 0x378, 0x1e01 },                           /* STENCIL_B */
+        { 0x3f4, 1 }, { 0x3b8, 1 }, { 0x37c, 0x1d01 }, { 0x2a4, 1 }, { 0x318, 1 },         /* CONFIG_B */
+        { 0x3bc, 9 }, { 0x2a0, 2 }, { 0x294, 0x10005 }, { 0x298, 0xa }, { 0x328, 1 },      /* XF mode A */
+        { 0x3e8, 4 }, { 0x3e0, 1 }, { 0x3c0, 0x2400 }, { 0x3c4, 0x2402 }, { 0x3c8, 0x8512 }, { 0x3cc, 0x2401 },
+        { 0x3d0, 0x855f }, { 0x314, 1 }, { 0x3a4, 1 },                                     /* XF mode B */
+        { 0x29c, 0x801 }, { 0x2b4, 1 }, { 0xdfc, 5 },                                      /* CONFIG_C */
+    };
+    static const uint16_t address[7] = { 0xe70, 0xe74, 0xe78, 0xe7c, 0xf40, 0xf44, 0xf48 };
+    static const uint32_t expected[7] = { 0x37c3547f, 0x0ff08061, 0x00000376, 0x000007e5,
+                                          0x0b4e0009, 0xf00d2acb, 0x00000113 };
+    static const uint32_t masks[7] = { 0x3fcf5fff, 0xfffffff1, 0x00000fff, 0x00003ff5,
+                                       0x3bffffff, 0xffffffff, 0x17ff0117 };
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv_class_t *cls = &nv10_celsius_class;
+    nv_t *d = calloc(1, sizeof(nv_t));
+    nv10_celsius_t *c = &d->graph.celsius.channel[0], *before = malloc(sizeof(*before));
+    uint32_t words[7], primitive = 5;
+    d->chip = &chip;
+    d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 0 */
+    for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
+        cls->method(d, cls, 0, 0, methods[i].method, methods[i].data);
+    nv10_celsius_register_write(d, 0xe18, 0x40000000); /* TEX_CONTROL_A[0]: unit 0 enabled */
+    for (unsigned i = 0; i < 7; i++) {
+        words[i] = nv10_celsius_register_read(d, address[i], 1);
+        CHECK(words[i] == expected[i], "%06Xh packs the methods' state: %08x, not %08x", 0x400000 + address[i],
+              words[i], expected[i]);
+    }
+
+    memcpy(before, c, sizeof(*before));
+    for (unsigned i = 0; i < 7; i++) {
+        nv10_celsius_register_write(d, address[i], 0xffffffff);
+        const uint32_t read = nv10_celsius_register_read(d, address[i], 1);
+        CHECK(read == masks[i], "%06Xh keeps its writable bits: %08x", 0x400000 + address[i], read);
+    }
+    c->raster.shade_model = 0; /* as no SHADE_MODEL left it */
+    nv10_celsius_register_write(d, 0xe7c, 0x80);
+    CHECK(c->raster.shade_model == 0x1d01, "CONFIG_B bit 7 is SHADE_MODEL SMOOTH: %x", c->raster.shade_model);
+    nv10_celsius_register_write(d, 0xf48, 0);
+    CHECK(c->primitive == 5, "PIPE 0040h keeps the primitive the open flag no longer marks");
+    cls->method(d, cls, 0, 0, 0x340, 0x10);
+    CHECK(c->raster.alpha_ref == 0x10, "with 400F48h bit 8 clear, state methods take effect");
+
+    for (unsigned i = 0; i < 7; i++)
+        nv10_celsius_register_write(d, address[i], words[i]);
+    pipe_access(d, 0x40, &primitive, 1, 1);
+    CHECK(!memcmp(&c->raster, &before->raster, sizeof(c->raster)) && c->config == before->config &&
+              c->viewport_clip_mode == before->viewport_clip_mode && c->primitive == 5,
+          "writing the words back restores the state: alpha func %x, stencil fail %x, fog %x, texgen T %x",
+          c->raster.alpha_func, c->raster.stencil[4], c->raster.fog_mode, c->raster.texgen_mode[0][1]);
+    for (unsigned i = 0; i < 7; i++) {
+        const uint32_t read = nv10_celsius_register_read(d, address[i], 1);
+        CHECK(read == words[i], "%06Xh reads as saved: %08x", 0x400000 + address[i], read);
+    }
+    cls->method(d, cls, 0, 0, 0x340, 0x20);
+    CHECK(c->raster.alpha_ref == 0x7f, "the restored open flag makes state methods warn again");
+    free(before);
+    free(d);
+}
+
 /* A primitive its state refuses still starts on the bridge, which charges what was batched before it, as one drawn
    does. */
 static void
@@ -1035,6 +1108,7 @@ main(void)
     test_window_clip();
     test_context_load();
     test_pipe_map();
+    test_bundle_words();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -1424,7 +1424,8 @@ static void c_sw_material_emission(nvc *n)
 
 /* 010Ch = 6 then 7, which the GL ICDs send (5.32 sub_69643A60): the RM saves the current vertex (PIPE 4400h), the
    arrays and the raster words to its own memory and puts them back (_nvHalClass056GetState, nvHalGrGetState_NV10).
-   Green is current at the save, red after it; the restore makes green current for vertices that bring no colour. */
+   Green is current at the save, red after it, and COLOR_MASK writes nothing after it; the restore makes green current
+   for vertices that bring no colour and puts CONFIG_A (400E70h), which holds the colour mask, back. */
 static void c_sw_state(nvc *n)
 {
     static nvc_target t;
@@ -1437,6 +1438,7 @@ static void c_sw_state(nvc *n)
     nvc_m(n, OBJ, 0xC6C, rgba(green));
     nvc_m(n, OBJ, 0x10C, 6);
     nvc_m(n, OBJ, 0xC6C, rgba(0xFFFF0000u));
+    nvc_m(n, OBJ, 0x358, 0);
     nvc_m(n, OBJ, 0x10C, 7);
     nvc_m(n, OBJ, 0xDFC, 5);
     for (i = 0; i < 3; i++)

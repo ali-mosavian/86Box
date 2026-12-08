@@ -654,6 +654,8 @@ typedef struct {
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[4];
     uint32_t primitive, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
+    uint32_t primitive_open; /* 400F48h bit 8: BEGIN_END's flag, which state methods warn on */
+    uint32_t bundle_kept[2]; /* 400E7Ch bit 4 and 400F48h's class 55h bits: kept, of no known use here */
     unsigned vertex_count, odd_triangle;
     unsigned inline_words, inline_vertex_words;
     uint32_t inline_data[32];

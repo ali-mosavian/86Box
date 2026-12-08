@@ -228,10 +228,12 @@
 #define NV10_PGRAPH_TEX_END 0xe40u
 #define NV10_PGRAPH_COMBINER0_IN_ALPHA 0xe40u /* the first combiner word */
 #define NV10_PGRAPH_COMBINER_END 0xe70u
+#define NV10_PGRAPH_CONFIG_A 0xe70u /* CONFIG_A, STENCIL_A, STENCIL_B, CONFIG_B */
 #define NV10_PGRAPH_BLEND 0xe80u
 #define NV10_PGRAPH_BLEND_COLOR 0xe84u
 #define NV10_PGRAPH_WINDOW_CLIP 0xf00u /* eight horizontal, then eight vertical: VIEWPORT_CLIP_HORIZ and VERT */
 #define NV10_PGRAPH_WINDOW_CLIP_END 0xf40u
+#define NV10_PGRAPH_XF_MODE_A 0xf40u /* XF mode A, XF mode B, CONFIG_C */
 #define NV10_CELSIUS_WINDOW_CLIP_MASK 0x0fff0fffu
 
 /* PIPE words, through PGRAPH's PIPE_ADDRESS and PIPE_DATA. Transform rows are 10h apart from 6400h, light rows from
