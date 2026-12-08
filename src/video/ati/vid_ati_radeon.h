@@ -330,7 +330,7 @@ typedef struct radeon_t {
         uint32_t        csq_taken[2];          /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
         struct {
             uint32_t q[128]; /* by the dwords put, modulo 128 */
-            uint32_t put;    /* the dwords written to the aperture */
+            uint32_t put;    /* the dwords put on the queue, by PIO or the bus master */
         } pio[2];            /* the primary and indirect queues' PIO dwords */
         struct {
             uint32_t base, pos, end; /* its first dword's address, the next dword, its length */

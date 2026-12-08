@@ -46,6 +46,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY |
 | `me_step_tests` | ME_STEP in single-step mode |
 | `pio_tests` | The primary and indirect PIO streams through the CSQ apertures |
+| `pio_after_bus_master_tests` | The PIO streams after the bus master used the queues |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY |
 | `wait_readback_tests` | WAIT_UNTIL's read value |
 | `wait_vline_tests` | WAIT_UNTIL's VLINE level and edges |

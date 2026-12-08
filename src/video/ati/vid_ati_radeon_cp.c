@@ -422,6 +422,17 @@ static const ati_pm4_ops_t cp_ops = {
     .t0_reg      = 0x1fff
 };
 
+/* Dwords the bus master fetched and the micro engine took pass through
+   their stream's queue, which has one read and one write pointer however
+   it is fed [1]: both move, so that a PIO mode after them finds the queue
+   empty. */
+static void
+csq_fetched(radeon_t *dev, unsigned n, uint32_t dwords)
+{
+    dev->cp.pio[n].put += dwords;
+    dev->cp.csq_taken[n] += dwords;
+}
+
 /* The indirect buffer's packets from where it is, to its end or to a
    wait. Fed by PIO, its dwords are the indirect queue's from ib.base on,
    and a packet whose last dword has not come yet waits for it. */
@@ -452,7 +463,10 @@ ib_go(radeon_t *dev)
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
     }
-    dev->cp.csq_taken[1] += s.pos - at - dev->cp.ib.pos;
+    if (pio)
+        dev->cp.csq_taken[1] += s.pos - at - dev->cp.ib.pos;
+    else
+        csq_fetched(dev, 1, s.pos - dev->cp.ib.pos);
     dev->cp.ib.pos  = s.pos - at;
     dev->cp.ib.held = dev->cp.ib.pos != dev->cp.ib.end;
     dev->cp.ib_busy = 0;
@@ -579,7 +593,7 @@ ring_go(radeon_t *dev, unsigned packets)
         (void) stream_get(&s, &hdr);
         ati_pm4_packet(&cp_ops, dev, &src, hdr, dev->cp.pl, RADEON_CP_PAYLOAD);
         dev->cp.rptr = (dev->cp.rptr + size) & s.mask;
-        dev->cp.csq_taken[0] += size;
+        csq_fetched(dev, 0, size);
     }
     dev->cp.ring_busy = 0;
     rptr_copy(dev, cntl, from);

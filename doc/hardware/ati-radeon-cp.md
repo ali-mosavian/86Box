@@ -154,7 +154,9 @@ CSQ_MODE (M6 RRG p. 2-129; the encodings match the Rage 128's):
 
 The CSQ counts read 7Fh each after a driver writes 40000000h: CP_CSQ_CNTL reads 40007F7Fh in an RV100 dump under DRI
 and in an M6 dump under KMS. Under ati-tests on an RV100 they read 0 while the CSQ is disabled. A queue holds 7Fh dwords
-in the model, and a count reads its free dwords while CSQ_MODE has the queue on.
+in the model, and a count reads its free dwords while CSQ_MODE has the queue on. A stream has one queue with one read
+and one write pointer, whether the bus master or the aperture fills it (CP_CSQ_STAT), so a PIO mode after the ring or
+an IB finds the queue empty.
 The CP_CSQ_STAT fields are 8 bits in the RRG and in the headers; Linux KMS debugfs prints them as 10 bits.
 
 CP_STAT (M6 RRG p. 2-134):
@@ -803,6 +805,7 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `me_busy_tests` | CP_ME_CNTL's ME_BUSY while a hold has the stream, clear once it runs out |
 | `me_step_tests` | ME_MODE 0: each ME_STEP write runs the ring's next packet, an IB it starts whole; with ME_MODE 1 the ring runs free |
 | `pio_tests` | CSQ_MODE 1: aperture dwords run as whole packets, wait behind a hold, the queue's 7Fh limit, CP_CSQ_CNTL and CP_CSQ_STAT; mode 15: IBs from the indirect aperture |
+| `pio_after_bus_master_tests` | Modes 1 and 15 after a ring and an IB ran: both queues empty, the apertures' packets run |
 | `eng_ev_busy_tests` | RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL |
 | `wait_readback_tests` | WAIT_UNTIL reads 000FDBF1h after a CPU write and after one from the stream |
 | `cpu_wait_tests` | A WAIT_UNTIL the host writes holds the host's later writes to queued registers, MM_DATA's too, in order: on a pending flip until vertical sync, on VLINE edges from when it reaches the bottom, on the 2D engine's time (the DDX's 2D_IDLECLEAN); GUI_ACTIVE and ENG_EV_BUSY meanwhile; a write outside the queued range at once; a full FIFO lets the wait go |
@@ -875,7 +878,8 @@ Environment switches:
   each dword written to CP_CSQ_APER_PRIMARY goes on the primary queue, wherever in the window it lands, and the ME
   runs the queue's whole packets as they come. In mode 15 a CP_IB_BUFSZ write takes that many dwords from the
   dwords written to CP_CSQ_APER_INDIRECT; the primary waits for the IB's end. A dword for a full queue (7Fh waiting)
-  is lost. CP_STAT reads 0 once the PIO packets have run.
+  is lost. CP_STAT reads 0 once the PIO packets have run. Dwords the bus master fetches move the queue's write
+  pointer as the ME's reads move its read pointer, so the pointers stay together across a mode change.
 - **The CP runs at the write that gives it work.** That is a WPTR write, a CP_IB_BUFSZ write, or a CSQ_MODE or ME_MODE
   change, SOFT_RESET_CP clearing, or bus mastering opening. It runs only whole packets: one whose last dword is not yet before WPTR waits for the next write. A type-3
   body cut short by the end of an IB runs with the dwords present.

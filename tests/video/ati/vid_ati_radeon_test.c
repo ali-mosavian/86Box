@@ -3575,6 +3575,47 @@ pio_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A stream has one queue, with one read and one write pointer, whether
+   the bus master or the aperture fills it (CP_CSQ_STAT, M6 RRG p.
+   2-132): after the ring and an IB ran, the PIO modes find both queues
+   empty and run the apertures' packets. */
+static void
+pio_after_bus_master_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    ring_put(0, 0x0000057a); /* SCRATCH_REG2 */
+    ring_put(1, 0x21);
+    ring_put(2, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(3, GART_LO + 0x2000);
+    ring_put(4, 3);
+    put32(IB, 0x0000057b); /* SCRATCH_REG3 */
+    put32(IB + 4, 0x22);
+    put32(IB + 8, 0x80000000); /* type 2 */
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_CP_RB_WPTR, 5);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x21 && rd(RADEON_SCRATCH_REG0 + 12) == 0x22);
+    CHECK(rd(RADEON_CP_CSQ_STAT) == 0x03030505);
+
+    /* Mode 1: the primary queue empty, its packets run. */
+    wr(RADEON_CP_CSQ_CNTL, 0x10000000);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0x1000007f && rd(RADEON_CP_CSQ_STAT) == 0x03030505);
+    wr(0x1000, 0x0000057a);
+    wr(0x1004, 0x31);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 8) == 0x31 && rd(RADEON_CP_CSQ_STAT) == 0x03030707);
+
+    /* Mode 15: the indirect queue empty, an IB from its aperture. */
+    wr(RADEON_CP_CSQ_CNTL, 0xf0000000);
+    CHECK(rd(RADEON_CP_CSQ_CNTL) == 0xf0007f7f);
+    wr(0x1008, RADEON_CP_IB_BUFSZ >> 2);
+    wr(0x100c, 2);
+    wr(0x1300, 0x0000057b);
+    wr(0x1304, 0x32);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 12) == 0x32 && rd(RADEON_CP_CSQ_STAT) == 0x05050909);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_STATUS's ENG_EV_BUSY while the stream waits at a WAIT_UNTIL (M6
    RRG p. 2-79). */
 static void
@@ -8301,6 +8342,7 @@ main(void)
     rptr_copy_tests();
     me_step_tests();
     pio_tests();
+    pio_after_bus_master_tests();
     eng_ev_busy_tests();
     wait_readback_tests();
     soft_reset_tests();
