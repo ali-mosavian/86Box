@@ -293,6 +293,15 @@ Depth (trace):
 | Fog | the TCL's: UCP_VERT_BLEND_CTL 80408301h (LINEAR), VS_FOG_PARAM (0, 3, -1/150) for fog from 300 to 450, PP_FOG_COLOR 06B0B0B0h by the specular alpha, OUTPUT_VTX_SEL 5 (COMPUTE_SPECULAR) with lighting off on the commonest draws |
 | Shadow blend | DESTCOLOR by ZERO (01090000h) |
 
+Environment bump mapping (the Direct3D 7 bump probe): the same caps, the same single bump format (V8U8) and the same
+PP_CNTL, TXFORMAT_2, PP_ROT_MATRIX and PP_LUM_MATRIX values as XP's 6.13.3276 ([XP](#3d-use-2)) (traces).
+
+At the probe's 640x480x16 full-screen mode set the driver loads a ramp of its own through PALETTE_30_DATA, only at
+every fourth entry: the 5-6-5 pixel's channels indexed as DAC_EXPAND_MODE clear widens them (red and blue n·8,
+green m·4), each entry the bit-replicated channel scaled to reach 3FFh at red code 24 (of 31) and green and blue
+codes 53 and 26: linear, clipped, red steeper. Its full-screen frames are brighter than XP's, which loads an identity
+ramp (entry i = 4i on every channel) at every entry (traces). The 8 bpp desktop before it uses the palette as colours.
+
 Texture uploads use register host data at each level's own DST_OFFSET and DST_PITCH: the shadow (RGB565, micro tiled,
 DST_TILE 2, TXOFFSET E309F008h) at E309F000h with 32 bytes a line, then levels at E309F200h, F280h, F2C0h and F2E0h
 with 16. Of its DST_OFFSET writes 351 are 1 KB aligned and 87 only 32-byte aligned; 364 DST_PITCH writes are 10h

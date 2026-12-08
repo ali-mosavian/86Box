@@ -48,7 +48,7 @@ driver facts come from these traces, read by packet and register tallies and by 
 | --- | --- | --- |
 | Video BIOS 113-85534-101 | 7000 | POST |
 | Windows 98 SE, Catalyst 6.2 | 7000 | Install boots, desktop at 8 bpp, Quake III demo four (OpenGL), 3DMark99 (Direct3D) |
-| Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe |
+| Windows 98 SE, ATI 4.13.7189 | 7200 | Boot and the monitor wizard, Quake III demo four (OpenGL through the TCL), 3DMark 2000 Game 1 (Direct3D hardware T&L), a DirectDraw YUY2 overlay probe, the Direct3D 7 bump probe (pixel-pipe and palette writes) |
 | Windows XP SP3, in-box 6.14.10.6462 | 7000, 7200 | First and second boot, desktop, DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests |
 | Windows XP SP3, Catalyst 6.11 and 6.13.3276 | 7000, 7200 | Installs and first boots: every undeclared register touched |
 | Windows XP SP3, ATI 6.13.3276 | 7200 | 3DMark 2000 (its environment bump test), a Direct3D 7 bump mapping probe that sets known matrices and luminance values one per draw, with a dump of video memory while it draws |

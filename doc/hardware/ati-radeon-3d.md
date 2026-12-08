@@ -1275,8 +1275,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   is not modelled.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads its coordinates at the slot of a unit that reads its set alike (3DMark 2000's), else at
-  the slot no texture takes (ATI's two-stage layout); with three sets in use the draw is not bumped. PP_LUM_MATRIX is
-  not modelled. A stage sampling a du/dv texture reads du + 128 as red and dv + 128 as green.
+  the slot no texture takes (ATI's two-stage layout); with three sets in use the draw is not bumped, nor with a map
+  of a format other than 18 or 20. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
+  red and dv + 128 as green.
 - Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; I8 without ALPHA_IN_MAP is luminance; anisotropic filters
   as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
   NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
