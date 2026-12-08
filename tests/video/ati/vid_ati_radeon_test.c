@@ -2585,7 +2585,7 @@ threed_reads_tests(void)
    draws, where they fit: Catalyst's two modulating stages, a texture
    each, stage 0's texture on the texture stage evaluated first; 3DMark
    2000's stage adding two textures, the second passed on by a unit of
-   its own; BLEND and ADDSIGNED. SUBTRACT stays on the register
+   its own; BLEND and ADDSIGNED. SUBTRACT and DOT3 stay on the register
    combiners, which read the textures the stages read, the third unit's
    too. T0 is grey, T1 magenta, T2 white, the diffuse colour white,
    TFACTOR 40404040h. */
@@ -2633,6 +2633,11 @@ threed_combine_tests(void)
     wr(R3D_PP_TXCBLEND(0), 0x0085280e); /* SUBTRACT: T2 * 1 - T0 */
     d3d_textured_quad(16.0f, 1, off, 1.0f);
     CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x7f, 0x7f, 0x7f));
+    /* ATI's DOTPRODUCT3 of T0 (C0h, 80h, 80h) and the diffuse colour: 4 (40h / FFh)(7Fh / FFh) */
+    plain_texture(0, R3D_TEX, 0xffc08080);
+    wr(R3D_PP_TXCBLEND(0), 0x00d0008a);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(!st->combine && st->register_combine && near565(px(8, 8), 0x80, 0x80, 0x80));
     ati_radeon7000_pci_device.close(dev);
 }
 

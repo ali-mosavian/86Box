@@ -11,8 +11,9 @@
  *
  *          Stage n runs with PP_CNTL's TEX_BLEND_n: A * B + C (ADD),
  *          A * B - C (SUBTRACT), A * B + C - 1/2 (ADDSIGNED), A * (1 - C)
- *          + B * C (BLEND) or the dot of A and B expanded (DOT3), each
- *          argument complemented by COMP_ARG, scaled by SCALE [1].
+ *          + B * C (BLEND) or (A - 1/2) . (B - 1/2) over R, G and B
+ *          (DOT3), each argument complemented by COMP_ARG, scaled by
+ *          SCALE [1].
  *          CURRENT is the stage before's output, the diffuse colour in
  *          the first; TFACTOR the stage's own. PP_CNTL's SPECULAR adds
  *          the specular colour after them.
@@ -463,11 +464,12 @@ complement(gfx3d_rc_input_t in)
     return in;
 }
 
-/* An argument expanded to -1 to 1, as DOT3 reads it. */
+/* An argument less one half, as DOT3 reads it: its sum of products is
+   SCALE's to scale, not the expanded arguments' four times one [1]. */
 static gfx3d_rc_input_t
-expanded(gfx3d_rc_input_t in)
+half_biased(gfx3d_rc_input_t in)
 {
-    in.mapping = (in.mapping == GFX3D_RC_UNSIGNED_INVERT) ? GFX3D_RC_EXPAND_NEGATE : GFX3D_RC_EXPAND_NORMAL;
+    in.mapping = (in.mapping == GFX3D_RC_UNSIGNED_INVERT) ? GFX3D_RC_HALF_BIAS_NEGATE : GFX3D_RC_HALF_BIAS_NORMAL;
     return in;
 }
 
@@ -560,8 +562,8 @@ rc_half_of(const half_t *h, int alpha_half, unsigned k, const int8_t *slot, gfx3
             out->d = c;
             break;
         case OP_DOT3:
-            out->a      = expanded(a);
-            out->b      = expanded(b);
+            out->a      = half_biased(a);
+            out->b      = half_biased(b);
             out->ab_dot = !alpha_half;
             break;
         default: /* ADD */
