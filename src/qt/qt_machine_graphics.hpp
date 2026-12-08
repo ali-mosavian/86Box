@@ -24,6 +24,7 @@
 
 #include <QList>
 #include <QSGRendererInterface>
+#include <QSurfaceFormat>
 
 #include <functional>
 
@@ -41,9 +42,14 @@ using Host::thisSystem;
 QList<Api> candidates(const char *renderer);
 /* The first of them that available says this computer has */
 Api choose(const char *renderer, const std::function<bool(Api)> &available);
-/* Whether this computer draws with the API: it makes a context or a
-   Vulkan instance with a GPU */
+/* Whether this computer draws with the API: it makes a context Qt Quick
+   can draw with, or a Vulkan instance with a GPU */
 bool available(Api api);
+/* Whether Qt Quick draws with an OpenGL context of this format: its
+   renderer needs OpenGL or OpenGL ES 2.0. A window on a display without a
+   GPU driver, such as a virtual machine's or one over Remote Desktop, gets
+   Windows' own OpenGL 1.1. */
+bool drawsWithOpenGL(const QSurfaceFormat &context);
 /* Whether a window drawn with the API can go without VSync. On macOS, Qt
    Quick redraws a Metal layer, drawn with Metal or Vulkan, on the display's
    refresh alone: without VSync, a redraw it puts off while macOS draws the

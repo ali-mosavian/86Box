@@ -67,6 +67,22 @@ TEST(MachineGraphics, AMissingApiFallsBackToThePlatformsOwnThenSoftware)
     EXPECT_TRUE(MachineGraphics::available(QSGRendererInterface::Software));
 }
 
+/* Windows' own OpenGL 1.1, on a display without a GPU driver, made a
+   context that Qt Quick's renderer then crashed in */
+TEST(MachineGraphics, OpenGLBeforeTwoIsNotEnough)
+{
+    for (const auto type : { QSurfaceFormat::OpenGL, QSurfaceFormat::OpenGLES }) {
+        QSurfaceFormat context;
+        context.setRenderableType(type);
+        context.setVersion(1, 1);
+        EXPECT_FALSE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+        context.setVersion(2, 0);
+        EXPECT_TRUE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+        context.setVersion(4, 6);
+        EXPECT_TRUE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+    }
+}
+
 /* Each window starts with the swap interval: 1 waits for the display */
 TEST(MachineGraphics, VSyncIsTheSwapInterval)
 {

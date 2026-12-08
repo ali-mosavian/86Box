@@ -158,7 +158,7 @@ MachineGraphics::available(Api api)
             {
 #if QT_CONFIG(opengl)
                 QOpenGLContext context;
-                return context.create();
+                return context.create() && drawsWithOpenGL(context.format());
 #else
                 return false;
 #endif
@@ -176,6 +176,12 @@ MachineGraphics::available(Api api)
             /* Software always; Direct3D 11 and Metal wherever Qt 6 runs */
             return true;
     }
+}
+
+bool
+MachineGraphics::drawsWithOpenGL(const QSurfaceFormat &context)
+{
+    return context.majorVersion() >= 2;
 }
 
 void
