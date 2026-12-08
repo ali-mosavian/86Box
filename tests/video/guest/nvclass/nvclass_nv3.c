@@ -66,9 +66,9 @@ static int          stalled;
 static u32          bound[8];
 static unsigned     next_subc;
 static u32          sync_rect;
-static u32          case_objects[MAX_CASE_OBJECTS];
-static unsigned     case_count;
-static int          in_other; /* the second channel is current; its objects stay until the run ends */
+static u32          case_objects[MAX_CASE_OBJECTS], other_objects[MAX_CASE_OBJECTS];
+static unsigned     case_count, other_count;
+static int          in_other; /* the second channel is current */
 
 /* ---- RM calls ---- */
 
@@ -302,7 +302,8 @@ static const nvc_rm rm = { "nv3-vxd", fe_alloc, fe_free, fe_methods, fe_kick, fe
 
 /* ---- objects, patchcords and methods ---- */
 
-/* Allocates an object of class `cls`; it is freed at the end of the case unless `keep`. 0 when the RM refuses. */
+/* Allocates an object of class `cls`; it is freed at the end of the case unless `keep`, one of the second channel's
+   by free_other_objects. 0 when the RM refuses. */
 static u32 object(nvc *n, u32 cls, int keep)
 {
     u32 h, status;
@@ -319,20 +320,37 @@ static u32 object(nvc *n, u32 cls, int keep)
     }
     if (!keep && !in_other && case_count < MAX_CASE_OBJECTS)
         case_objects[case_count++] = h;
+    else if (!keep && in_other && other_count < MAX_CASE_OBJECTS)
+        other_objects[other_count++] = h;
     return h;
 }
 
-static void free_case_objects(nvc *n)
+/* Frees the objects of `list`, the newest first, in the current channel. */
+static void free_objects(u32 *list, unsigned *count)
 {
     unsigned s;
-    while (case_count) {
-        u32 h = case_objects[--case_count];
+    while (*count) {
+        u32 h = list[--*count];
         for (s = 0; s < 8; s++)
             if (bound[s] == h)
                 bound[s] = 0;
         rm_free(chan_handle, h);
     }
+}
+
+static void free_case_objects(nvc *n)
+{
+    free_objects(case_objects, &case_count);
     (void) n;
+}
+
+/* The second channel's objects of a case, freed while that channel is current and synced. Kept to the end of the
+   run, a fifth surface (3Eh) in that channel came back with RM status 5 from 3.37; and the RM drops an image to
+   memory's element of its DMA only while the object's channel has PGRAPH (grDeleteImageMem). */
+static void free_other_objects(void)
+{
+    if (in_other)
+        free_objects(other_objects, &other_count);
 }
 
 static unsigned subc_of(nvc *n, u32 h)
@@ -1634,6 +1652,7 @@ static void c_sifm_channels(nvc *n)
     sifm_out(n, o2, 2, 2, 4, 3, 2u << 20);
     sifm_in(n, o2, img);
     nv3_sync(n, "second channel");
+    free_other_objects();
     leave_other();
     sifm_in(n, o, img2);
     for (i = 0; i < 48; i++)
@@ -1685,6 +1704,7 @@ static void c_itm_channels(nvc *n)
     m(n, o2, 0x310, 64);
     m(n, o2, 0x314, test_off + u.offset + 12 * u.pitch);
     nv3_sync(n, "second channel");
+    free_other_objects();
     leave_other();
     m(n, o, 0x314, test_off + dst.offset + 1 * dst.pitch + 4 * 4);
     for (y = 0; y < 8; y++)
@@ -1697,12 +1717,120 @@ static void c_itm_channels(nvc *n)
     end_case(n, &dst);
 }
 
+/* R4. An image streaming in, split between two channels: the first channel's object sends its set-up and the first
+   two rows, the second channel draws an image of its own with an object of the same class, the first then sends the
+   last two rows, which land under the first two. The image in flight (point, sizes, cursor) is PGRAPH state the
+   RM's channel switch saves and restores. No sync in the first channel between: its object stays bound. */
+typedef struct image_split {
+    const char *id;
+    u32         cls;
+    void (*setup)(nvc *n, u32 o, int x, int y, int w, int h); /* the methods before the data */
+    u32 data_method;
+    unsigned per_row; /* data words a row */
+} image_split;
+
+static void ifc_setup(nvc *n, u32 o, int x, int y, int w, int h)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, xy16(x, y));
+    m(n, o, 0x308, xy16(w, h));
+    m(n, o, 0x30C, xy16(w, h));
+}
+
+/* SIFC at 1:1, the point in 12.4, clipped to the target. */
+static void sifc_setup(nvc *n, u32 o, int x, int y, int w, int h)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, xy16(w, h));
+    m(n, o, 0x308, 1u << 20);
+    m(n, o, 0x30C, 1u << 20);
+    m(n, o, 0x310, 0);
+    m(n, o, 0x314, xy16(40, 24));
+    m(n, o, 0x318, xy16(x * 16, y * 16));
+}
+
+/* GDI type D: a transparent monochrome image of colour 1 (0FF0h) clipped to the target, 32 bits a row, CGA6 bit
+   order as the display drivers set it (CTX_SWITCH bit 8 from 304h). */
+static void gdi_d_setup(nvc *n, u32 o, int x, int y, int w, int h)
+{
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 1);
+    m(n, o, 0xFE8, xy16(0, 0));
+    m(n, o, 0xFEC, xy16(40, 24));
+    m(n, o, 0xFF0, colors[1]);
+    m(n, o, 0xFF4, xy16(w, h));
+    m(n, o, 0xFF8, xy16(w, h));
+    m(n, o, 0xFFC, xy16(x, y));
+}
+
+static const image_split image_splits[] = {
+    { "21-ifc-two-channels",   0x21, ifc_setup,   0x400,  8 },
+    { "36-sifc-two-channels",  0x36, sifc_setup,  0x400,  8 },
+    { "4B-gdi-d-two-channels", 0x4B, gdi_d_setup, 0x1000, 1 },
+};
+
+static void c_image_channels(nvc *n, const image_split *c)
+{
+    static nvc_target t, u;
+    static const u32  bits[4] = { 0xF00FF00Fu, 0x81422418u, 0x00FF00FFu, 0x5AA5C33Cu };
+    nvc_pipe          p;
+    u32               s, o, s2, o2, data[32], data2[32], x, y;
+    const int         mono = c->per_row == 1, w = mono ? 32 : 8;
+    unsigned          i;
+    nvc_case_begin(n, "%s", c->id);
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_target_init(n, &u, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    for (i = 0; i < 32; i++) {
+        data[i]  = mono ? bits[i & 3] : image_pixel(i);
+        data2[i] = mono ? 0xFFFFFFFFu : 0x000080u | (i % 8) << 21 | (i / 8) << 13;
+    }
+    s = surface(n, &t);
+    o = object(n, c->cls, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    link(n, o, s, 0x204, 0x0E);
+    c->setup(n, o, 5, 4, w, 4);
+    m_data(n, o, c->data_method, 32, data, 2 * c->per_row);
+    if (!n->skipping && enter_other(n)) {
+        n->case_refused = 1;
+        skip_case(n, "second channel refused");
+        return;
+    }
+    s2 = surface(n, &u);
+    o2 = object(n, c->cls, 0);
+    link(n, o2, s2, 0x204, 0x0E);
+    c->setup(n, o2, 2, 2, w / 2, 2);
+    m_data(n, o2, c->data_method, 32, data2, mono ? 2 : 8);
+    nv3_sync(n, "second channel");
+    free_other_objects();
+    leave_other();
+    m_data(n, o, c->data_method, 32, data + 2 * c->per_row, 2 * c->per_row);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < (u32) w; x++) {
+            if (!mono)
+                nvc_ref_plot(&t, &p, 5 + (int) x, 4 + (int) y, 0xFF000000u | data[y * 8 + x]);
+            else if ((bits[y] >> ((x & ~7u) + 7 - (x & 7))) & 1)
+                nvc_ref_plot(&t, &p, 5 + (int) x, 4 + (int) y, 0xFF000000u | colors[1]);
+        }
+    t.note = "the last two rows under the first two";
+    nv3_sync(n, "first channel again");
+    end_case(n, &t);
+}
+
 static void s_chan(nvc *n, int phase)
 {
+    unsigned i;
     if (!phase)
         return;
     c_sifm_channels(n);
     c_itm_channels(n);
+    for (i = 0; i < sizeof(image_splits) / sizeof(image_splits[0]); i++)
+        c_image_channels(n, &image_splits[i]);
 }
 
 /* ---- the FIFO ---- */
