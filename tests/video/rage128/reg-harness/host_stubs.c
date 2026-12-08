@@ -836,7 +836,7 @@ svga_poll(void *priv)
 void
 svga_set_ramdac_type(svga_t *svga, int type)
 {
-    (void) svga; (void) type;
+    svga->ramdac_type = type;
     harness_svga_call(&harness_svga_ramdac_calls);
 }
 

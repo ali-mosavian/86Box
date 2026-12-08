@@ -407,7 +407,7 @@ DAC_MASK from the VGA pel mask. Model mask FF7EE70Fh. M6 RRG p. 2-151.
 | 3 | DAC_CMP_EN | 1 | Comparators on (monitor sense) |
 | [6:4] | DAC_CMP_OUT_R, _G, _B | 0 | Read-only: 1 = the channel sees a 37.5 Ω load |
 | 7 | DAC_CMP_OUTPUT | 0 | Read-only AND of the three |
-| 8 | DAC_8BIT_EN | 0 | 8-bit palette channels; 0 = 6-bit |
+| 8 | DAC_8BIT_EN | 0 | 8-bit palette channels at PALETTE_DATA and 3C9h; 0 = 6-bit, shifted by 2 |
 | 9 | DAC_4BPP_PIX_ORDER | 0 | Nibble order at 4 bpp |
 | 13 | DAC_VGA_ADR_EN | 0 | Palette reachable at the VGA DAC ports in extended mode |
 | 14 | DAC_EXPAND_MODE | 0 | Widening of 4-, 5- and 6-bit channels: 0 zeros, 1 repeat top bits |
@@ -486,8 +486,9 @@ of both indices leaves the write index in force, and that there is only one inte
 read and write indices apart and moves each on its own access; the open drivers write the index and then 256 data
 words in a row, or set R_INDEX then read (Linux radeon_display.c, DDX radeon_driver.c), which works either way.
 
-With DAC_8BIT_EN clear a 6-bit PALETTE_DATA channel goes into the RAM shifted left by 2 and reads back shifted right
-by 2 (Rage 128 RRG, model). The VGA ports 3C7h to 3C9h reach the same RAM.
+With DAC_8BIT_EN clear a 6-bit PALETTE_DATA or DAC_DATA (3C9h) channel goes into the RAM shifted left by 2 and reads
+back shifted right by 2 (M6 RRG p. 2-152). The VGA ports 3C7h to 3C9h reach the same RAM: the model gives the svga
+core an 8-bit RAMDAC and its shift flag while DAC_8BIT_EN is clear.
 
 ### Palette at each depth
 
@@ -1281,6 +1282,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
+| `vga_dac_tests` | The VGA DAC port's 8-bit RAMDAC and its 6-bit shift by DAC_8BIT_EN, from reset |
 | `display_fifo_tests` | GRPH_BUFFER_CNTL's reset and its hardwired bits |
 | `overlay_tests` | OV0 resets, the 7189 lock and flip sequence, its LIN_TRANS, the window delay, graphics keys at 8 and 16 bpp, the RV100's S3.8 coefficients |
 | `overlay_gamma_tests` (called from `overlay_tests`) | The 7189 gamma 1.1 segments through the overlay |

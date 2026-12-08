@@ -1431,6 +1431,26 @@ vga_port_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The VGA DAC ports and PALETTE_DATA reach one palette RAM of 8 bits a
+   channel; with DAC_8BIT_EN clear a 6-bit write at 3C9h shifts left by
+   2 and a read right by 2 [M6 RRG p. 2-152]. The harness stubs the
+   core's ports, so this checks what the core's 3C9h path acts on: an
+   8-bit RAMDAC, and its shift while DAC_8BIT_EN is clear, from reset. */
+static void
+vga_dac_tests(void)
+{
+    open_decoded(NULL);
+    CHECK(dev->svga.ramdac_type == RAMDAC_8BIT && (dev->svga.adv_flags & FLAG_RAMDAC_SHIFT));
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+    CHECK(dev->svga.ramdac_type == RAMDAC_8BIT && !(dev->svga.adv_flags & FLAG_RAMDAC_SHIFT));
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) & ~0x100);
+    CHECK(dev->svga.adv_flags & FLAG_RAMDAC_SHIFT);
+    wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+    ati_radeon7000_pci_device.reset(dev);
+    CHECK(dev->svga.adv_flags & FLAG_RAMDAC_SHIFT);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The display FIFO's GRPH_BUFFER_CNTL: the guide's field defaults at
    reset, no video BIOS write having been traced; START_REQ's and
    STOP_REQ's bits 1:0 are hardwired to 0 [M6 RRG p. 2-163]. */
@@ -6434,6 +6454,7 @@ main(void)
     display_tests();
     load_detect_tests();
     vga_port_tests();
+    vga_dac_tests();
     display_fifo_tests();
     crtc_reset_tests();
     overlay_tests();

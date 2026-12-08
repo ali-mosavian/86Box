@@ -633,6 +633,19 @@ dac_cntl_read(const radeon_t *dev, uint32_t *val)
     return 1;
 }
 
+/* The VGA DAC ports reach the palette RAM PALETTE_DATA does, of 8 bits a
+   channel: with DAC_8BIT_EN clear, 6-bit writes at 3C9h shift left by 2
+   and reads right by 2 [1]. The core's 8-bit RAMDAC with its shift, as
+   vid_bochs_vbe.c does. */
+static void
+dac_width(radeon_t *dev)
+{
+    if (stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN)
+        dev->svga.adv_flags &= ~FLAG_RAMDAC_SHIFT;
+    else
+        dev->svga.adv_flags |= FLAG_RAMDAC_SHIFT;
+}
+
 static int
 display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
 {
@@ -702,6 +715,7 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             ati_regs_store(regs, off, val, mask);
             if (mask & (0xffu << DAC_MASK_SHIFT))
                 svga->dac_mask = (uint8_t) (val >> DAC_MASK_SHIFT);
+            dac_width(dev);
             break;
         case RADEON_CRTC_STATUS:
             if (val & CRTC_VBLANK_SAVE)
@@ -840,6 +854,7 @@ radeon_display_init(radeon_t *dev)
     dev->svga.vsync_callback = radeon_vsync;
     dev->svga.line_callback  = radeon_line;
     dev->svga.hwcursor_draw  = radeon_cursor_draw;
+    svga_set_ramdac_type(&dev->svga, RAMDAC_8BIT);
     timer_add(&dev->disp.vline_timer, radeon_vline, dev, 0);
 }
 
@@ -858,5 +873,6 @@ radeon_display_reset(radeon_t *dev)
     dev->disp.frame             = 0;
     dev->disp.cur_en            = 0;
     dev->svga.dac_mask          = 0xff;
+    dac_width(dev);
     svga_recalctimings(&dev->svga);
 }
