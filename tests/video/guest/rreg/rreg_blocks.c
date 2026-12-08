@@ -4,5 +4,6 @@
 
 const rr_block rr_blocks[] = {
     { "core", rr_cases_core },
+    { "2d",   rr_cases_2d   },
     { 0,      0             }
 };

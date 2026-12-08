@@ -232,5 +232,6 @@ typedef struct rr_block {
 extern const rr_block rr_blocks[];
 
 void rr_cases_core(rr *r); /* rreg_core_cases.c: the board's identity and the core's own checks */
+void rr_cases_2d(rr *r);   /* rreg_2d.c: surfaces, coordinates, scissors, datatypes, ROP3, sources, brushes */
 
 #endif
