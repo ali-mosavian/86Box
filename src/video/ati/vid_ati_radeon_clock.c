@@ -157,23 +157,35 @@ radeon_clock_vsync(radeon_t *dev)
    the R100 boards' engine and memory clocks equal [7], and the Radeon
    7200's BIOS runs the engines from the MPLL (SCLK_CNTL 1FFF0007h)
    with memory at MPLL/2 (trace): so code 7 takes the other PLL as
-   its domain divides it, 182.25 MHz there. The other codes (the bus
-   clock, an external or test clock) are read as the PLL undivided, as
-   Linux reads them [6]. The Radeon 7000 PCI's BIOS writes 0142420Ch and
-   code 2 to both: 148.5 MHz from the 27 MHz reference (T1 trace). */
+   its domain divides it, 182.25 MHz there. MCLKA_SRC_SEL 0 is PCICLK
+   [1], the bus clock: 33 or 66 MHz PCI, or the AGP clock (M6 pinout
+   Tables 2-2, 2-4). The other codes (SCLK_SRC_SEL 0, which the RRG
+   calls "not PCICLK", an external or test clock) are read as the PLL
+   undivided, as Linux reads them [6]. The Radeon 7000 PCI's BIOS
+   writes 0142420Ch and code 2 to both: 148.5 MHz from the 27 MHz
+   reference (T1 trace). */
 #define PLL_REF_DIV       0xff
 #define MPLL_FB_DIV_SHIFT 8
 #define SPLL_FB_DIV_SHIFT 16
 #define CLK_SRC_SEL       0x7
+#define CLK_SRC_PCICLK    0
 #define CLK_SRC_OTHER     7
 
 typedef struct clock_domain_t {
     unsigned fb_shift; /* its PLL's feedback divider in M_SPLL_REF_FB_DIV */
     unsigned cntl;     /* the PLL register with its source select */
+    int      pciclk;   /* source code 0 is PCICLK */
 } clock_domain_t;
 
-static const clock_domain_t engine_domain = { SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL };
-static const clock_domain_t memory_domain = { MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL };
+static const clock_domain_t engine_domain = { SPLL_FB_DIV_SHIFT, RADEON_PLL_SCLK_CNTL, 0 };
+static const clock_domain_t memory_domain = { MPLL_FB_DIV_SHIFT, RADEON_PLL_MCLK_CNTL, 1 };
+
+/* The clock on the PCICLK pin: the AGP clock on an AGP board. */
+static double
+bus_clock_hz(const radeon_t *dev)
+{
+    return dev->agp ? cpu_agp_speed : cpu_pci_speed;
+}
 
 /* A PLL's output, undivided. */
 static double
@@ -206,7 +218,13 @@ divided_hz(const radeon_t *dev, const clock_domain_t *d)
 static double
 domain_hz(const radeon_t *dev, const clock_domain_t *own, const clock_domain_t *other)
 {
-    return (source(dev, own) == CLK_SRC_OTHER) ? divided_hz(dev, other) : divided_hz(dev, own);
+    const unsigned sel = source(dev, own);
+
+    if (sel == CLK_SRC_OTHER)
+        return divided_hz(dev, other);
+    if ((sel == CLK_SRC_PCICLK) && own->pciclk)
+        return bus_clock_hz(dev);
+    return divided_hz(dev, own);
 }
 
 double

@@ -21,7 +21,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `bus_cntl1_tests`, `bus_cntl_tests`, `bios_dis_rom_tests`, `pad_tests` | BUS_CNTL, BUS_CNTL1, HI_STAT, BM_STATUS, SEPROM_CNTL1, pad resets and masks; BIOS_DIS_ROM |
 | `register_tests`, `address_space_tests` | Register file, MM_INDEX, the aperture's repeats, the MC address space |
 | `mc_channel_tests`, `memory_tests` | MEM_CNTL channels, MC_STATUS, CONFIG_MEMSIZE as POST leaves it |
-| `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests` | PLL window, test counter, pixel PLL, clock power management, PLL resets and masks |
+| `clock_tests`, `ppll_tests`, `clk_pwrmgt_tests`, `pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`, `bus_clock_tests` | PLL window, test counter, pixel PLL, clock power management, PLL resets and masks |
 | `ddc_tests`, `i2c_tests` | Open-drain DDC pads and EDID, the hardware I2C master |
 | `surface_tests` | SURFACE_CNTL and SURFACE0-7: tiled CPU access (byte swaps are not translated) |
 | `hdp_scratch_tests` | SW_SEMAPHORE and HDP_DEBUG |

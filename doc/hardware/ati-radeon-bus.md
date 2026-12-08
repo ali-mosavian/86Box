@@ -385,13 +385,15 @@ the move waits for vertical sync (model). The Display chapter covers mode progra
 ```
 f_spll = 2 × f_ref × SPLL_FB_DIV / REF_DIV        (M_SPLL_REF_FB_DIV; Linux radeon_clocks.c, model)
 f_mpll = 2 × f_ref × MPLL_FB_DIV / REF_DIV
-SCLK   = f_spll / {1, 2, 4, 8} for SCLK_SRC_SEL 1-4;  0 PCICLK, 5 external/scan, 6 test, 7 MPLL (= MCLK in the model)
+SCLK   = f_spll / {1, 2, 4, 8} for SCLK_SRC_SEL 1-4;  0 "not PCICLK", 5 external/scan, 6 test, 7 MPLL (= MCLK in the model)
 MCLK   = f_mpll / {1, 2, 4, 8} for MCLKA_SRC_SEL 1-4; 0 PCICLK, 5 external, 6 test, 7 SPLL (= SCLK in the model)
                                                       (YCLKA_SRC_SEL alike)
 ```
 
-Sources: M6 RRG pp. 2-36, 2-46, 2-54. Linux and the model read codes 0, 5 and 6 as the PLL undivided; Linux reads 7
-that way too.
+Sources: M6 RRG pp. 2-36, 2-46, 2-54; M6 pinout Tables 2-2, 2-4 (PCICLK is the bus clock, 33 to 66 MHz by bus).
+The model reads MCLK code 0 as PCICLK: 33.33 MHz on the 7000, the 66.67 MHz AGP clock on the 7200
+(`bus_clock_tests`). The RRG calls SCLK code 0 "not PCICLK"; the model reads it and codes 5 and 6 as the PLL
+undivided, as Linux reads codes 0, 5, 6 and 7 in both domains.
 
 | Board | M_SPLL_REF_FB_DIV | f_spll, f_mpll | SCLK_CNTL | MCLK_CNTL | SCLK, MCLK | BIOS PLL table |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -941,6 +943,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `pll_reset_tests` | CLK_PIN_CNTL, SPLL_CNTL, SCLK_CNTL, MPLL_CNTL, MCLK_CNTL resets; the 7000 BIOS's CLK_PIN_CNTL byte write |
 | `pll_storage_tests` | AGP_PLL_CNTL reset and ROM gains, MCLK_MISC and test macro masks |
 | `pll_pwrmgt_tests` | PLL_PWRMGT_CNTL reset and its read-only readbacks |
+| `bus_clock_tests` | MCLK code 0 on the PCI and the AGP bus clock; SCLK code 0 undivided |
 | `memory_tests` | MC_STATUS 7, CONFIG_MEMSIZE high-word write and mask |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `irq_tests` | GUI_IDLE at reset, latching, W1C, SW_INT_SET, GEN_INT_CNTL mask |
@@ -994,7 +997,8 @@ the renderer backend and does not affect this block.
 - RBBM_SOFT_RESET is stored only, but for SOFT_RESET_CP ([CP](ati-radeon-cp.md)).
 - DMA tables run whole when written; DTAQ_AVAIL reads the full depth; the dword and 65,536-descriptor rules above.
 - SCLK and MCLK source code 7 (the other PLL) reads as that PLL divided by its own domain's code, so the 7200's
-  engines run at its memory clock; codes 0, 5 and 6 read as the PLL undivided, as Linux does.
+  engines run at its memory clock; MCLK code 0 is the bus clock; SCLK code 0 and codes 5 and 6 read as the PLL
+  undivided, as Linux does.
 - Engine time as in [Bandwidth](#bandwidth-model); no time while the clocks read 0.
 - The test counter counts XTALIN only and holds its whole count while PLL_MASK_READ_B is set.
 - BAR0 is 128 MB whatever AP_SIZE says; PMCSR is stored only.

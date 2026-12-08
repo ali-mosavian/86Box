@@ -764,6 +764,27 @@ pll_pwrmgt_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* MCLKA_SRC_SEL 0 is PCICLK (M6 RRG p. 2-54), the bus clock: PCI's on
+   the 7000, the AGP clock on the 7200 (M6 pinout Tables 2-2, 2-4). A 2D
+   fill's time follows it. SCLK_SRC_SEL 0 reads as its PLL undivided. */
+static void
+bus_clock_tests(void)
+{
+    open_decoded(NULL);
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0142420c);
+    pll_wr(RADEON_PLL_SCLK_CNTL, 0);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0);
+    CHECK(radeon_memory_clock_hz(dev) == cpu_pci_speed);
+    CHECK(fabs(radeon_engine_clock_hz(dev) - 297e6) < 1.0);
+    ati_radeon7000_pci_device.close(dev);
+
+    open_decoded_card(&ati_radeon7200_agp_device, NULL);
+    pll_wr(RADEON_PLL_M_SPLL_REF_FB_DIV, 0x0151510c);
+    pll_wr(RADEON_PLL_MCLK_CNTL, 0);
+    CHECK(radeon_memory_clock_hz(dev) == cpu_agp_speed);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The pixel clock PLL as Catalyst 6.2's Windows 98 mode set programs it
    for 640x480 (trace): the pixel clock on the CPU clock, the atomic update
    enabled, PPLL_REF_DIV 5 and PPLL_DIV_3 38038h then 78038h, the update
@@ -6099,6 +6120,7 @@ main(void)
     pll_reset_tests();
     pll_storage_tests();
     pll_pwrmgt_tests();
+    bus_clock_tests();
     memory_tests();
     surface_tests();
     display_tests();
