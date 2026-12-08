@@ -319,7 +319,6 @@ typedef struct nv_chip_t {
     uint8_t  pci_agp_version;     /* an AGP capability at 44h of this version (10h AGP 1.0, 20h 2.0); 0: none */
     uint32_t pci_agp_status;      /* its AGP_STATUS; AGP_COMMAND takes the rates, FW and SBA it offers */
     uint16_t pbus_mirror_size;    /* bytes of PCI configuration space PBUS mirrors at 1800h */
-    uint8_t  pbus_post;           /* the BIOS POST scratch registers at 1080h-10FFh */
     uint8_t  pbus_intr;           /* PBUS_INTR (1100h) and PBUS_INTR_EN (1140h), on PMC_INTR_0 bit 28 */
     uint32_t prom_base;           /* the video BIOS in BAR0 */
     uint32_t prom_window;         /* the bytes it spans there, the BIOS repeated */

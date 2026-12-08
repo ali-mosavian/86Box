@@ -232,6 +232,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   digests (their wakeup times) were regenerated for it; their drawing
   digests did not change.
 
+- PBUS `1080h`–`10FFh` keep what is written, as on the later chips
+  ([bus](nvidia-nv15-bus.md)). nv3rm 3.37 (Win9x) clears `1084h` bits 4:3
+  by read-modify-write, and it and NT4's `nv3_mini` write the
+  `PBUSOverride` registry value to `1084h`. Before, the block read 0 on
+  the RIVA 128 and dropped writes.
 - A machine reset returns every register to its power-on value, as on the
   other NV boards ([NV4 reference](nvidia-nv4.md)). The rig tests check the
   reset itself; no difference showed in Win98's frames with 3.37 between

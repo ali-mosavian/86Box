@@ -331,6 +331,23 @@ test_card_pbus_mirror(void)
     nv3_rig_destroy(r);
 }
 
+/* PBUS 1080h-10FFh keep what is written on the RIVA 128 too: nv3rm 3.37 clears 1084h bits 4:3 by read-modify-write,
+   and its PBUSOverride registry value goes to 1084h (both decompiled; NT4's nv3_mini does the same). Before, the
+   block read 0 on the RIVA 128. */
+static void
+test_card_pbus_registers(void)
+{
+    nv3_rig_t *r = nv3_rig_create(0, MB4, 0);
+
+    wr(r, 0x1084, 0x18);
+    wr(r, 0x10fc, 0x12345678);
+    CHECK(rd(r, 0x1084) == 0x18 && rd(r, 0x10fc) == 0x12345678, "1084h %08x, 10FCh %08x", rd(r, 0x1084),
+          rd(r, 0x10fc));
+    wr(r, 0x1084, rd(r, 0x1084) & ~0x18u);
+    CHECK(rd(r, 0x1084) == 0, "1084h after clearing bits 4:3: %08x", rd(r, 0x1084));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_byte_writes_clear_only_their_bits(void)
 {
@@ -2126,6 +2143,7 @@ static const test_t card_tests[] = {
     { "real mode access high half",   test_card_real_mode_access_high_half_first  },
     { "instance memory",             test_card_instance_memory                   },
     { "PBUS mirror",                  test_card_pbus_mirror                       },
+    { "PBUS registers",               test_card_pbus_registers                    },
     { "byte writes clear their bits", test_card_byte_writes_clear_only_their_bits },
     { "cursor position",              test_card_cursor_position_changes_display   },
     { NULL,                           NULL                                        }

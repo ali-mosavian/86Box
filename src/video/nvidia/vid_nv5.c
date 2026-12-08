@@ -48,7 +48,6 @@ const nv_chip_t nv5_chip = {
     .pci_agp_version     = 0x20,
     .pci_agp_status      = 0x1f000207,
     .pbus_mirror_size    = 0x100,
-    .pbus_post           = 1,
     .pbus_intr           = 0,
     .prom_base           = 0x300000,
     .prom_window         = 0x10000,

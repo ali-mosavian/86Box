@@ -44,7 +44,7 @@ nv_pbus_read(nv_t *d, uint32_t addr, int completes)
             data |= (uint32_t) nv_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
         return data;
     }
-    if (d->chip->pbus_post && addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
         return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
     if (d->chip->pbus_intr && addr == NV3_PBUS_INTR)
         return d->pbus_intr;
@@ -61,7 +61,7 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
         return;
     }
-    if (d->chip->pbus_post && addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
         d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
     else if (d->chip->pbus_intr && (addr == NV3_PBUS_INTR || addr == NV3_PBUS_INTR_ENABLE)) {
         if (addr == NV3_PBUS_INTR)
