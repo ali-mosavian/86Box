@@ -3673,28 +3673,28 @@ static u32 tm_origin_texel(u32 x, u32 y, const void *ctx)
     return y < 2 ? tm_rgbw[x] : x < 2 ? 0xF800u : 0x07E0u;
 }
 
-/* Where every reading of the origins agrees: the top rectangle (rows 0-1 of the texture, nearest) at pixels 1 and 2 of
-   each texel's eight, centered or cornered; the bottom one (rows 2-3, bilinear) red left of x 7 and green right of
-   x 20. */
+/* Centered origins as the model reads them, texel i centred at u x 4 = i, half a texel on from the corner grid: the
+   pixel centre x + 0.5 is at u x 4 = (x + 0.5) / 8. The top rectangle (rows 0-1 of the texture, nearest) takes texel
+   (x + 4) / 8, clamped; the bottom one (rows 2-3, bilinear) is red to x 7 and green from x 16, mixed between. The
+   corner grid would take texel x / 8, red to x 11 and green from x 20. */
 static int tm_origin_color(u32 x, u32 y, u32 under, const void *ctx, u32 *argb)
 {
     (void) under;
     (void) ctx;
     if (y < 16) {
-        if (x % 8 != 1 && x % 8 != 2)
-            return 0;
-        *argb = nvc_decode(NVC_S_R5G6B5, tm_rgbw[x / 8]);
+        *argb = nvc_decode(NVC_S_R5G6B5, tm_rgbw[(x + 4) / 8 < 3 ? (x + 4) / 8 : 3]);
         return 1;
     }
-    if (x > 6 && x < 21)
+    if (x > 7 && x < 16)
         return 0;
-    *argb = x <= 6 ? 0xFFFF0000u : 0xFF00FF00u;
+    *argb = x <= 7 ? 0xFFFF0000u : 0xFF00FF00u;
     return 1;
 }
 
-/* Both origins centered (1), which 3.68's DX5 state sends when its texel origin flag is clear: nearest in the top
-   rows, bilinear in the bottom ones. What centering moves is an open hardware check (NV10's translation keeps the
-   bits), so only the pixels every reading agrees on are compared; the boundary pixels are logged. */
+/* Both origins centered (1), which 3.68's DX5 state sends when its texel origin flag is clear and NVIDIA's later
+   drivers when TEXELALIGNMENT is: nearest in the top rows, bilinear in the bottom ones. Compared as the model reads
+   CENTER (half a texel on from CORNER, by rnndb's names; no source draws it), so a failure on the card says the
+   reading is wrong; the boundary pixels are logged. */
 static void tm_origin(nvc *n, u32 surf, u32 cls)
 {
     static const float top[4] = { -2.0f, -2.0f, 34.0f, 13.0f }, bottom[4] = { -2.0f, 19.0f, 34.0f, 34.0f };
@@ -3715,7 +3715,7 @@ static void tm_origin(nvc *n, u32 surf, u32 cls)
             nvc_target_get(n, &tnt_t, 3, 6), nvc_target_get(n, &tnt_t, 4, 6), nvc_target_get(n, &tnt_t, 5, 6),
             nvc_target_get(n, &tnt_t, 8, 26), nvc_target_get(n, &tnt_t, 12, 26), nvc_target_get(n, &tnt_t, 16, 26),
             nvc_target_get(n, &tnt_t, 20, 26));
-    tnt_t.note = "centered origins compared where every reading agrees";
+    tnt_t.note = "centered origins as half a texel on: an open hardware check";
     nvc_case_end(n, &tnt_t);
 }
 
