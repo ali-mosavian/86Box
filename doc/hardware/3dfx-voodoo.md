@@ -328,6 +328,15 @@ Where the specification is silent the choice is the model's:
 - A stipple position past its mask or its repeat count is undefined in
   the specification; gfx3d's line pattern wraps it.
 
+## Video in
+
+The Voodoo3 3500 TV's capture stores each row of a field into its video-in
+buffer, in rows or in 128-byte tile rows. Its stores go in as the CPU's
+writes do on gfx3d: what is drawn under them lands first, and the renderer
+is told of them, so a host GPU's later draws and copies of the buffer read
+the captured pixels. Upstream's capture did neither. `Voodoo.Gfx3D` holds
+the layout and both orders.
+
 ## Model choices
 
 - The detail factor saturates at max. MAME keeps the shifted factor in

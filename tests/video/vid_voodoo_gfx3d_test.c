@@ -457,6 +457,37 @@ check_held_drawing(voodoo_t *voodoo)
     voodoo_gfx3d_close(g);
 }
 
+/* On a renderer that holds draws back: a row the video-in port captures over a drawing lands on it, as a CPU write
+   does, and the drawing beside it stays. */
+static void
+check_video_in_held(voodoo_t *voodoo)
+{
+    voodoo_gfx3d_t *g      = voodoo_gfx3d_open(voodoo, "software");
+    const uint32_t  at     = address(0, 0, ROW_BYTES, 40, 30);
+    const uint8_t   row[4] = { 0x12, 0x34, 0x56, 0x78 };
+    voodoo_params_t params;
+    uint16_t        drawn;
+
+    params_triangle(&params);
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_triangle(voodoo, &params, 0);
+    drawn = load16(voodoo->fb_mem, at + 4);
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo->row_width = ROW_BYTES;
+    gfx3d_renderer_set_threads(voodoo_gfx3d_renderer(g), 4);
+    banshee_2d_begin(voodoo, g);
+
+    draw_into(voodoo, g, 0);
+    if (load16(voodoo->fb_mem, at) == 0x5555) { /* held: with no worker threads on this host nothing is */
+        voodoo_vin_store_row(voodoo, at, 0, row, sizeof(row), 30);
+        voodoo_gfx3d_synchronize(g);
+        if (memcmp(&voodoo->fb_mem[at], row, sizeof(row)) || (load16(voodoo->fb_mem, at + 4) != drawn))
+            fail("video in: a row captured over a held drawing was drawn over");
+    }
+    banshee_2d_end(voodoo);
+    voodoo_gfx3d_close(g);
+}
+
 /* A swap starts the read-back of the buffer it shows and does not wait for it, where the host GPU can start one; the
    retrace lands it, waiting, as it does what is drawn into the shown buffer with no swap. */
 static void
@@ -570,6 +601,43 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     }
     voodoo_gfx3d_scan_out(g, 0, 0);
     voodoo_gfx3d_show(g, voodoo, 0);
+    banshee_2d_end(voodoo);
+}
+
+/* A row the video-in port captures into a buffer is what the renderer reads of it after, on a host GPU that drew into
+   and copied the buffer before too: a triangle blended over it that keeps the destination leaves the row, and a copy
+   of the buffer, as a player's blit of each capture, carries it. */
+static void
+check_video_in_seen(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    const uint32_t  to      = 4 * ROW_BYTES * HEIGHT;
+    const uint32_t  at      = address(0, 0, ROW_BYTES, 40, 30);
+    const uint32_t  command = COMMAND_CMD_SCREEN_TO_SCREEN_BLT | COMMAND_INITIATE | (0xccu << 24);
+    const uint8_t   row[4]  = { 0x12, 0x34, 0x56, 0x78 };
+    voodoo_params_t keep;
+
+    banshee_2d_begin(voodoo, g);
+    voodoo_2d_reg_writel(voodoo, 0x10, to);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x0c, WIDTH | (HEIGHT << 16));
+    voodoo_2d_reg_writel(voodoo, 0x68, WIDTH | (HEIGHT << 16));
+
+    voodoo->row_width = ROW_BYTES;
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    draw_into(voodoo, g, 0);
+    voodoo_2d_reg_writel(voodoo, 0x70, command);
+    voodoo_vin_store_row(voodoo, at, 0, row, sizeof(row), 30);
+    params_triangle(&keep);
+    keep.alphaMode = (1 << 4) | (AFUNC_AZERO << 8) | (AFUNC_AONE << 12);
+    voodoo_gfx3d_triangle(g, voodoo, &keep);
+    voodoo_2d_reg_writel(voodoo, 0x70, command);
+    voodoo_gfx3d_synchronize(g);
+    if (memcmp(&voodoo->fb_mem[at], row, sizeof(row)))
+        fail("video in: a triangle keeping the destination drew over a captured row");
+    if (memcmp(&voodoo->fb_mem[to + at], row, sizeof(row)))
+        fail("video in: a copy of a buffer misses the row captured into it");
     banshee_2d_end(voodoo);
 }
 
@@ -2629,6 +2697,7 @@ main(int argc, char **argv)
     check_queued_releases_textures(voodoo, g, &params);
 
     check_copy(voodoo, g, host);
+    check_video_in_seen(voodoo, g);
     check_show_nothing(voodoo, g, host);
     check_desktop_flip(voodoo, g, host, !strcmp(backend, "vulkan"));
 
@@ -2961,6 +3030,7 @@ main(int argc, char **argv)
     }
     if (!host) { /* on a renderer of their own */
         check_held_drawing(voodoo);
+        check_video_in_held(voodoo);
         check_flip_at_retrace(voodoo);
         check_open_host_unasked(voodoo);
     }

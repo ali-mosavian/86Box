@@ -34,12 +34,14 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_voodoo_common.h>
+#include <86box/vid_voodoo_gfx3d.h>
 #include <86box/vid_voodoo_vin.h>
 
 #define TILE_ROW_BYTES 128u         /* a tile's row */
 #define TILE_BYTES     (128u * 32u) /* a tile */
 
-/* Stores n bytes at addr, those inside video memory. */
+/* Stores n bytes at addr, those inside video memory, as the CPU's writes go: after the drawing under them, and seen by
+   the renderer. */
 static void
 store_run(voodoo_t *voodoo, uint32_t addr, const uint8_t *bytes, uint32_t n)
 {
@@ -47,9 +49,13 @@ store_run(voodoo_t *voodoo, uint32_t addr, const uint8_t *bytes, uint32_t n)
         return;
     if (n > (voodoo->vram_max - addr))
         n = voodoo->vram_max - addr;
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, n);
     memcpy(&voodoo->vram[addr], bytes, n);
     for (uint32_t page = addr >> 12; page <= ((addr + n - 1) >> 12); page++)
         voodoo->changedvram[page] = changeframecount;
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_cpu_written(voodoo->gfx3d, voodoo, addr, n);
 }
 
 void
