@@ -81,13 +81,10 @@ static u32 celsius_object(nvc *n)
     return nvc_object_get(n, celsius_class(n), IDX);
 }
 
-/* Begins case `id` on a 32 x 32 X8R8G8B8 target with a rectangle object and a red rectangle drawn. 0 when the RM
+/* Sets up a case on a 32 x 32 X8R8G8B8 target with a rectangle object and a red rectangle drawn. 0 when the RM
    refused something (the case is then skipped). */
-static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
+static int setup(nvc *n, nvc_target *t, nvc_pipe *p)
 {
-    nvc_case_begin(n, "%s", id);
-    if (n->skipping)
-        return 0;
     nvc_target_init(n, t, NVC_S_X8R8G8B8, 32, 32, 0);
     nvc_pipe_init(p);
     if (!rect_object(n, t, IDX, 1)) {
@@ -97,6 +94,30 @@ static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
     rect(n, t, p, 2, 2, 12, 12, RED);
     nvc_sync(n, OBJ, "before");
     return 1;
+}
+
+/* Begins case `id` as setup() does. */
+static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
+{
+    nvc_case_begin(n, "%s", id);
+    return !n->skipping && setup(n, t, p);
+}
+
+/* Begins case `id` with an object of class `cls` made first, its handle in *h. Making a 3D object clears the RM's
+   copy of the channel, subchannel objects and 2D state included, and the copy reaches PGRAPH at the channel's next
+   load only if another channel holds PGRAPH (nvidia-nv15-pgraph.md, "The resource manager's copy of a channel"); the
+   case's own state, set after it, holds in either timing. */
+static int begin_with(nvc *n, const char *id, u32 cls, u32 *h, nvc_target *t, nvc_pipe *p)
+{
+    nvc_case_begin(n, "%s", id);
+    if (n->skipping)
+        return 0;
+    *h = nvc_object_get(n, cls, IDX);
+    if (!*h) {
+        nvc_case_skip(n, "object refused");
+        return 0;
+    }
+    return setup(n, t, p);
 }
 
 /* Ends an error case: when the channel went on after the refused method, a blue rectangle drawn after it, which
@@ -575,13 +596,8 @@ static void case_format_exception(nvc *n)
     static nvc_target t;
     nvc_pipe          p;
     u32               h, i;
-    if (!begin(n, "pg-format-exception", &t, &p))
+    if (!begin_with(n, "pg-format-exception", d3d5_class(n), &h, &t, &p))
         return;
-    h = nvc_object_get(n, d3d5_class(n), IDX);
-    if (!h) {
-        nvc_case_skip(n, "object refused");
-        return;
-    }
     nvc_use(n, CTX, h);
     for (i = 0; i < 8; i++)
         nvc_m(n, CTX, 0x400 + 4 * i, 0);
@@ -597,13 +613,8 @@ static void case_method_cnt(nvc *n)
     static nvc_target t;
     nvc_pipe          p;
     u32               h;
-    if (!begin(n, "pg-method-cnt", &t, &p))
+    if (!begin_with(n, "pg-method-cnt", d3d5_class(n), &h, &t, &p))
         return;
-    h = nvc_object_get(n, d3d5_class(n), IDX);
-    if (!h) {
-        nvc_case_skip(n, "object refused");
-        return;
-    }
     nvc_use(n, CTX, h);
     nvc_m(n, CTX, 0x41C, 0);
     end_after(n, &t, &p, nvc_sync_error(n, CTX, "a vertex's last word alone"));

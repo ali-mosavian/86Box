@@ -192,7 +192,7 @@ static const char *status_name(u32 status)
    (doc/hardware/nvidia-nv15-pgraph.md, "The resource manager's copy of a channel"). So these objects are made with
    PGRAPH on the other channel, and the copy reaches the chip: a case makes its Celsius object before it binds or sets
    what it uses. The NV10 family's 94h and 95h get the same reset (nvHalGrInitDx5_NV10), but no case needs their
-   defaults, and the pgraph suite's cases set 2D state before they make one. */
+   defaults, and the pgraph suite's cases make one before they set what they use (begin_with). */
 static int seeds_context(const nvc *n, u32 cls)
 {
     return n->chip >= 0x10 && (cls == 0x56 || cls == 0x96);
