@@ -19,6 +19,14 @@
 const device_t fdc_pc98_device        = { 0 };
 const device_t pc9801_video_device    = { 0 };
 const device_t pc9801bx4_video_device = { 0 };
+#ifndef _WIN32
+#    include <strings.h>
+int
+stricmp(const char *a, const char *b)
+{
+    return strcasecmp(a, b);
+}
+#endif
 int
 machine_pc9801vx_init(const machine_t *m)
 {
