@@ -171,6 +171,9 @@ Rectangle {
                     root.selectedId = shown.get(currentIndex, "id")
             }
 
+            // Letters jump to a name
+            Keys.onPressed: event => event.accepted = finder.take(event)
+
             delegate: MachineRow {
                 required property string id
 
@@ -191,5 +194,16 @@ Rectangle {
                 }
             }
         }
+    }
+
+    NameFinder {
+        id: finder
+
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 13
+        anchors.bottomMargin: 8
+        machines: shown
+        onFound: id => root.selectedId = id
     }
 }

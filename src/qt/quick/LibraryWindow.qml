@@ -269,6 +269,7 @@ Window {
         onWipeNvramRequested: id => window.ask(id, qsTr("Wipe the NVRAM of %1?"), qsTr("Its firmware forgets its settings, such as the BIOS's and the clock's, and starts from its defaults. Set them again in it."), qsTr("Wipe"), id => window.library.wipeNvram(id))
         onNewMachineRequested: plan => newMachine.openOn(plan)
         onImportRequested: importPicker.ask()
+        onShowRequested: id => list.select(id)
     }
 
     // Where the machines to bring in are
@@ -464,6 +465,7 @@ Window {
                 { key: "Ctrl A", text: qsTr("Select all") },
             ] : []).concat((window.view === "table" ? [commands.start] : [commands.start, commands.editHardware, commands.duplicate, commands.remove])
                            .map(command => ({ key: command.hint, text: Phrases.asHint(command.text({ "status": Library.Off })) })))
+                   .concat([{ key: [], text: qsTr("Type a name to jump to it") }])
 
             // How many machines there are, and how many run
             SortFilterModel {

@@ -27,6 +27,8 @@ QtObject {
     signal newMachineRequested(var plan)
     // The user asked to bring in machines; the window asks for the folder
     signal importRequested()
+    // The user asked to see a machine in the list, as from the palette
+    signal showRequested(string id)
 
     // A command with what it leaves out filled in
     function command(fields) {
@@ -53,6 +55,15 @@ QtObject {
         hint: "Enter",
         sequences: ["Return", "Enter"],
         run: machine => root.library.start(machine.id)
+    })
+
+    // Picks the machine in the list and starts nothing: the palette's, as
+    // a menu is opened on the machine already picked
+    readonly property var showInLibrary: command({
+        text: () => qsTr("Show in the Library"),
+        iconName: "list",
+        hint: "Tab",
+        run: machine => root.showRequested(machine.id)
     })
 
     readonly property var editHardware: command({

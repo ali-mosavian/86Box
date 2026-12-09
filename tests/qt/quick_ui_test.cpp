@@ -1832,6 +1832,8 @@ TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
     search("dup");
     EXPECT_TRUE(pressToClose(Qt::Key_Return));
     search("98 gaming");
+    /* Past Show in the Library, to Change hardware… */
+    EXPECT_TRUE(press(Qt::Key_Down));
     EXPECT_TRUE(press(Qt::Key_Down));
     EXPECT_TRUE(pressToClose(Qt::Key_Return));
     EXPECT_EQ(library.asked, QStringList({ "start a", "create machine=b", "editHardware a" }));

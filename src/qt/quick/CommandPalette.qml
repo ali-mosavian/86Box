@@ -21,6 +21,17 @@ Popover {
     // rows scroll
     readonly property var machineRoles: ["name", "spec", "parts", "notes", "folderName"]
 
+    // Shows the machine of the row the keys are on in the list: a found
+    // machine's, else the one whose commands show
+    function showCurrent() {
+        const entry = root.entries[list.currentIndex]
+        const id = entry && entry.kind === "machine" ? entry.id : target.values.id
+        if (!id)
+            return
+        root.commands.showInLibrary.run({ "id": id })
+        close()
+    }
+
     // Runs the row the keys are on
     function runCurrent() {
         const item = list.currentItem
@@ -87,8 +98,9 @@ Popover {
         if (target.row >= 0) {
             const section = qsTr("Do something with %1").arg(machine.name)
             const words = TextSearch.textOf(machineRoles.map(role => machine[role]))
-            // The machine's own row starts it
-            for (const command of commands.machineCommands)
+            // The machine's own row starts it; showing it in the list comes
+            // first
+            for (const command of [commands.showInLibrary].concat(commands.machineCommands))
                 if (command !== commands.start && command.can(machine) && TextSearch.matches(words + "\n" + command.text(machine), search, regex))
                     rows.push({ section: section, kind: "command", command: command, subject: machine })
         }
@@ -142,6 +154,7 @@ Popover {
                 Keys.onDownPressed: list.incrementCurrentIndex()
                 Keys.onReturnPressed: root.runCurrent()
                 Keys.onEnterPressed: root.runCurrent()
+                Keys.onTabPressed: root.showCurrent()
                 onTextChanged: list.currentIndex = 0
 
                 Label {
@@ -304,6 +317,7 @@ Popover {
             hints: [
                 { key: ["↑", "↓"], text: qsTr("Move") },
                 { key: "Enter", text: qsTr("Run") },
+                { key: root.commands.showInLibrary.hint, text: root.commands.showInLibrary.text() },
                 { key: "Esc", text: qsTr("Close") },
             ]
         }

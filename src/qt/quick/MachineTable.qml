@@ -164,7 +164,9 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+        if (finder.take(event)) {
+            // A letter of a name to jump to
+        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
             root.move(event.key === Qt.Key_Up ? -1 : 1, (event.modifiers & Qt.ShiftModifier) !== 0)
         } else if (event.key === Qt.Key_Space && root.currentId !== "") {
             root.toggle(root.currentId)
@@ -663,6 +665,20 @@ FocusScope {
                     color: Theme.fg3
                 }
             }
+        }
+    }
+
+    NameFinder {
+        id: finder
+
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 20
+        anchors.bottomMargin: 4
+        machines: shown
+        onFound: (id, row) => {
+            root.currentPicked(id)
+            scroller.reveal(row)
         }
     }
 }

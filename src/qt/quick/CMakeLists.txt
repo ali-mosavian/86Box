@@ -78,6 +78,7 @@ qt_add_qml_module(bbquick
         MachineFilter.qml
         ViewToggle.qml
         MachineList.qml
+        NameFinder.qml
         MachineTable.qml
         KeyValueRow.qml
         DriveRow.qml

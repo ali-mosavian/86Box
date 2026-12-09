@@ -138,6 +138,14 @@ typeItems(QQuickItem *within, const char *type)
     });
 }
 
+/* Types text into the window, a key at a time */
+void
+typeKeys(QQuickWindow *window, const QString &text)
+{
+    for (const QChar character : text)
+        QTest::keyClick(window, character.toLatin1());
+}
+
 /* Which of the machines named the window shows */
 QStringList
 machinesShown(QQuickWindow *window, const QStringList &names)
@@ -384,6 +392,75 @@ TEST_F(LibraryWindow, FavouritesAreStarredAndShownApart)
     window->setProperty("view", QStringLiteral("table"));
     settle(window);
     EXPECT_EQ(typeItems(typeItem(window, "MachineTable"), "FavouriteMark").size(), 1);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Letters typed in the list pick the first machine whose name starts with
+   them, or else has them in it, and show under the list until typing
+   pauses; then it starts afresh. The table takes them too; Enter still
+   starts, and the foot says so. */
+TEST_F(LibraryWindow, TypingANameJumpsToIt)
+{
+    library.add(machine("a", "Alpha"));
+    library.add(machine("b", "Boss"));
+    library.add(machine("o", "OS/2 Warp 4"));
+    library.add(machine("w", "Windows 95"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    EXPECT_TRUE(shownTexts(typeItem(window, "FootBar")).contains(QStringLiteral("Type a name to jump to it")));
+
+    QQuickItem *list = typeItem(window, "MachineList");
+    ASSERT_NE(list, nullptr);
+    typeKeys(window, QStringLiteral("os"));
+    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("o"));
+    EXPECT_TRUE(shownTexts(list).contains(QStringLiteral("os")));
+    EXPECT_TRUE(library.asked.isEmpty()) << qPrintable(library.asked.join(", "));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !shownTexts(list).contains(QStringLiteral("os")); }, 3000));
+
+    /* Afresh: only Boss has these, and not at its start */
+    typeKeys(window, QStringLiteral("ss"));
+    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_EQ(library.asked, QStringList({ "start b" }));
+
+    window->setProperty("view", QStringLiteral("table"));
+    settle(window);
+    EXPECT_TRUE(shownTexts(typeItem(window, "FootBar")).contains(QStringLiteral("Type a name to jump to it")));
+    QQuickItem *table = typeItem(window, "MachineTable");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !shownTexts(table).contains(QStringLiteral("ss")); }, 3000));
+    typeKeys(window, QStringLiteral("win"));
+    settle(window);
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("w"));
+    EXPECT_TRUE(shownTexts(table).contains(QStringLiteral("win")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The palette's machine offers Show in the Library first, and Tab does it:
+   the machine is picked in the list and nothing starts */
+TEST_F(LibraryWindow, ThePaletteShowsAMachineInTheLibrary)
+{
+    library.add(machine("a", "Alpha"));
+    library.add(machine("b", "Beta"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+    typeKeys(window, QStringLiteral("beta"));
+    settle(window);
+    const QStringList texts = popupTexts(window);
+    const int         section = texts.indexOf(QStringLiteral("Do something with Beta"));
+    ASSERT_GE(section, 0);
+    EXPECT_EQ(texts.value(section + 1), QStringLiteral("Show in the Library"));
+    /* The foot names the key */
+    EXPECT_EQ(texts.count(QStringLiteral("Show in the Library")), 2);
+    QTest::keyClick(window, Qt::Key_Tab);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
+    EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
+    EXPECT_TRUE(library.asked.isEmpty()) << qPrintable(library.asked.join(", "));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
