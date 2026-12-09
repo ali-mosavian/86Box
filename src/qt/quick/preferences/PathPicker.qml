@@ -13,6 +13,10 @@ Item {
     // A file to save to, rather than one that is there
     property bool saving: false
     property string title: ""
+    // Such as "Shader presets (*.glslp)"; every file when empty
+    property var nameFilters: []
+    // Where the file dialog opens, if not where it last did
+    property url currentFolder
 
     // The user picked one
     signal picked(url path)
@@ -36,6 +40,8 @@ Item {
 
         title: root.title
         fileMode: root.saving ? FileDialog.SaveFile : FileDialog.OpenFile
+        nameFilters: root.nameFilters
+        currentFolder: root.currentFolder
         onAccepted: root.picked(selectedFile)
     }
 }

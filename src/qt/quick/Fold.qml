@@ -8,6 +8,8 @@ Column {
     id: root
 
     property string text: ""
+    // A dim word after the heading, such as what the content needs
+    property string note: ""
     property bool open: false
     default property alias content: body.data
 
@@ -43,6 +45,14 @@ Column {
                 text: root.text
                 font.pixelSize: heading.font.pixelSize
                 font.weight: heading.font.weight
+            }
+
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.note !== ""
+                text: root.note
+                font.pixelSize: Theme.smallSize
+                color: Theme.fg3
             }
         }
 

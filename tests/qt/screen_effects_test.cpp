@@ -173,9 +173,12 @@ TEST_F(ScreenEffectsTest, ThePresetsToAddAreGroupedByTheirFolder)
     effects.findPresets();
     const QVariantList found = effects.found();
     ASSERT_EQ(found.size(), 4);
-    EXPECT_EQ(found.at(0).toMap().value("name").toString(), "crt-geom");
-    EXPECT_EQ(found.at(0).toMap().value("group").toString(), "crt");
-    EXPECT_EQ(found.at(2).toMap().value("group").toString(), "");
+    // Those in the folder itself first
+    EXPECT_EQ(found.at(0).toMap().value("name").toString(), "ntsc-composite");
+    EXPECT_EQ(found.at(0).toMap().value("group").toString(), "");
+    EXPECT_EQ(found.at(1).toMap().value("name").toString(), "crt-geom");
+    EXPECT_EQ(found.at(1).toMap().value("group").toString(), "crt");
+    EXPECT_EQ(found.at(1).toMap().value("kind").toString(), "OpenGL");
     EXPECT_TRUE(found.at(3).toMap().value("inUse").toBool());
 }
 

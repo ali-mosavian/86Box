@@ -12,6 +12,8 @@ T.ItemDelegate {
     property bool reserveIcon: false
     property bool mono: false
     property string detail: ""
+    // A second line under the text, such as where a file is
+    property string subtext: ""
     // The keys that do the same, such as "Ctrl D"
     property string hint: ""
     property bool detailMono: false
@@ -42,6 +44,7 @@ T.ItemDelegate {
         iconColor: control.selected ? Theme.fg : Theme.fg3
         reserveIcon: control.reserveIcon
         text: control.text
+        subtext: control.subtext
         textColor: control.dim ? control.detailColor : Theme.fg
         mono: control.mono
         detail: control.detail

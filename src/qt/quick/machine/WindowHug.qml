@@ -15,6 +15,8 @@ Item {
     property MachineScreen screen
     // The window's height around the screen area
     property real barsHeight: 0
+    // The window's width beside it, such as a panel's at its side
+    property real sideWidth: 0
     // The window's smallest size otherwise, for its own controls
     property size smallest: Qt.size(0, 0)
     // Set as the window is asked to fill the display, before it does
@@ -24,7 +26,7 @@ Item {
     // the window's size then: a hidden window takes it before it shows
     readonly property bool hugs: screen !== null && !screen.resizable && !fullScreen
                                  && screen.wantedSize.width > 0 && screen.wantedSize.height > 0
-    readonly property size huggingSize: hugs ? Qt.size(Math.max(smallest.width, screen.wantedSize.width),
+    readonly property size huggingSize: hugs ? Qt.size(Math.max(smallest.width, screen.wantedSize.width + Math.round(sideWidth)),
                                                        screen.wantedSize.height + Math.round(barsHeight))
                                              : Qt.size(0, 0)
 
@@ -69,7 +71,7 @@ Item {
         function onWindowSizeRequested(size) {
             if (!root.plain)
                 root.window.showNormal()
-            root.window.setGeometry(root.window.x, root.window.y, Math.max(root.smallest.width, size.width),
+            root.window.setGeometry(root.window.x, root.window.y, Math.max(root.smallest.width, size.width + Math.round(root.sideWidth)),
                                     size.height + Math.round(root.barsHeight))
         }
     }

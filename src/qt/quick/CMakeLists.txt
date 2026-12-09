@@ -351,6 +351,10 @@ qt_target_qml_sources(bbquick
         machine/ExactSizeDialog.qml
         machine/CompositeDialog.qml
         machine/LogPanel.qml
+        machine/ScreenEffectsPanel.qml
+        machine/EffectRow.qml
+        machine/EffectSetting.qml
+        machine/EffectPicker.qml
         machine/FullScreenBar.qml
         machine/TopEdgeReveal.qml
         machine/FullScreenHints.qml

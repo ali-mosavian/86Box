@@ -167,6 +167,7 @@ ScreenEffects::found() const
             { QStringLiteral("path"),   each.path                                                      },
             { QStringLiteral("group"),  parts.size() > 1 ? parts.first() : QString()                    },
             { QStringLiteral("detail"), relative                                                       },
+            { QStringLiteral("kind"),   each.needs                                                     },
             { QStringLiteral("needs"),  (each.needs.isEmpty() || store->draws(each.needs)) ? QString() : each.needs },
             { QStringLiteral("inUse"),  has(each.path)                                                 },
         });
@@ -178,8 +179,15 @@ void
 ScreenEffects::findPresets()
 {
     available = store->found();
-    std::stable_sort(available.begin(), available.end(), [root = QDir(store->folder())](const EffectPreset &a, const EffectPreset &b) {
-        return root.relativeFilePath(a.path).compare(root.relativeFilePath(b.path), Qt::CaseInsensitive) < 0;
+    /* Those in the folder itself first, then by their folder, by name */
+    const QDir root(store->folder());
+    const auto group = [&root](const EffectPreset &preset) {
+        const QString folder = QFileInfo(root.relativeFilePath(preset.path)).path();
+        return folder == QLatin1String(".") ? QString() : folder;
+    };
+    std::stable_sort(available.begin(), available.end(), [&group](const EffectPreset &a, const EffectPreset &b) {
+        const int byFolder = group(a).compare(group(b), Qt::CaseInsensitive);
+        return byFolder ? (byFolder < 0) : (QFileInfo(a.path).fileName().compare(QFileInfo(b.path).fileName(), Qt::CaseInsensitive) < 0);
     });
     emit foundChanged();
 }

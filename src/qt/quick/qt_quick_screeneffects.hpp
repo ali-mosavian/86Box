@@ -24,6 +24,7 @@
 #include <QHash>
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
@@ -105,15 +106,18 @@ class ScreenEffects : public QObject {
     Q_PROPERTY(int selected READ selected WRITE select NOTIFY selectedChanged)
     /* The selected effect's { id, text, from, to, step, value, standard } */
     Q_PROPERTY(QVariantList settings READ settings NOTIFY settingsChanged)
-    /* The presets there are to add: { name, path, group, detail, needs,
-       inUse } each, by group */
+    /* The presets there are to add: { name, path, group, detail, kind,
+       needs, inUse } each, by group: kind the drawing method the preset
+       needs, or empty for any, and needs that method where the machine
+       does not draw with it */
     Q_PROPERTY(QVariantList found READ found NOTIFY foundChanged)
     Q_PROPERTY(QString folder READ folder CONSTANT)
+    Q_PROPERTY(QUrl folderUrl READ folderUrl CONSTANT)
     /* The preset tried on the picture before it is added, or empty */
     Q_PROPERTY(QString previewing READ previewing NOTIFY previewingChanged)
     /* Whether the machine draws with OpenGL, which the picture given to
        the effects needs, and whether it will from its next start */
-    Q_PROPERTY(bool drawsOpenGL READ drawsOpenGL CONSTANT)
+    Q_PROPERTY(bool drawsOpenGL READ drawsOpenGL NOTIFY effectsChanged)
     Q_PROPERTY(bool openGLNext READ openGLNext NOTIFY openGLNextChanged)
     /* The picture given to the effects: times its size, and whether it is
        shaped 4:3 first, as a tube monitor's */
@@ -136,6 +140,7 @@ public:
     QVariantList       settings() const;
     QVariantList       found() const;
     QString            folder() const;
+    QUrl               folderUrl() const { return QUrl::fromLocalFile(folder()); }
     QString            previewing() const { return tried; }
     bool               drawsOpenGL() const;
     bool               openGLNext() const { return openGLLater; }
@@ -156,6 +161,8 @@ public:
     /* At the end of the list, selected; false when the list is full or
        already has it */
     Q_INVOKABLE bool add(const QString &path);
+    /* A preset file picked with the system's dialog */
+    Q_INVOKABLE bool addFile(const QUrl &file) { return add(file.isLocalFile() ? file.toLocalFile() : file.toString()); }
     Q_INVOKABLE void remove(int index);
     Q_INVOKABLE void move(int from, int to);
     Q_INVOKABLE void setOn(int index, bool on);

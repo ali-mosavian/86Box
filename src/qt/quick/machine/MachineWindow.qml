@@ -2,8 +2,9 @@
 // with the device strip; in full screen only the screen, with a bar at the
 // top edge. It carries out the app's commands, says why the machine is
 // paused, shows the emulator's notices and messages, asks before closing,
-// and opens a window for each other screen. On macOS its menus are in the
-// system's menu bar too (MacMenuBar). The app makes it with the machine.
+// and opens a window for each other screen. The Screen effects panel opens
+// at its side. On macOS its menus are in the system's menu bar too
+// (MacMenuBar). The app makes it with the machine.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -214,6 +215,7 @@ Window {
         window: root
         screen: root.screen
         barsHeight: root.barsHeight
+        sideWidth: effectsPanel.visible ? effectsPanel.width : 0
         smallest: Qt.size(bar.minimumWidth, 200)
     }
 
@@ -251,6 +253,11 @@ Window {
 
         function onWindowShowRequested() {
             back.bringBack()
+        }
+
+        function onScreenEffectsRequested() {
+            effectsPanel.visible = true
+            effectsPanel.forceActiveFocus()
         }
     }
 
@@ -332,11 +339,19 @@ Window {
             onMoreRequested: button => root.popupUnder(moreMenu, button)
         }
 
+        // Anchored, not a row layout: Qt 6.4's left the panel out when the
+        // window grew for it
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
         ScreenArea {
             id: area
 
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.left: parent.left
+            anchors.right: effectsPanel.visible ? effectsPanel.left : parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
             focus: true
             machine: root.machine
             screen: root.screen
@@ -350,6 +365,22 @@ Window {
                 else
                     event.accepted = false
             }
+        }
+
+        ScreenEffectsPanel {
+            id: effectsPanel
+
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: implicitWidth
+            visible: false
+            effects: root.machine ? root.machine.effects : null
+            onCloseRequested: {
+                visible = false
+                area.guest.forceActiveFocus()
+            }
+        }
         }
 
         MachineFootBar {

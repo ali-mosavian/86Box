@@ -11,6 +11,9 @@ Loader {
     // A folder, else a file
     property bool folder: true
     property string title: ""
+    // For a file: such as "Shader presets (*.glslp)", and where to look
+    property var nameFilters: []
+    property url currentFolder
 
     // The user picked one
     signal picked(url path)
@@ -28,6 +31,8 @@ Loader {
     onLoaded: {
         item.folder = Qt.binding(() => root.folder)
         item.title = Qt.binding(() => root.title)
+        item.nameFilters = Qt.binding(() => root.nameFilters)
+        item.currentFolder = Qt.binding(() => root.currentFolder)
     }
 
     Connections {
