@@ -716,6 +716,29 @@ TEST_F(MachineWindowTest, AScreenshotsCardOffersItAsThePicture)
     EXPECT_TRUE(shownSoon(QStringLiteral("This screenshot is now its picture")));
 }
 
+/* Each of the screenshot card's links shows whole inside it */
+TEST_F(MachineWindowTest, TheScreenshotCardsLinksFitInIt)
+{
+    QTemporaryDir folder;
+    const QString file = folder.filePath(QStringLiteral("msdos622-0015.png"));
+    QImage        picture(64, 48, QImage::Format_RGB32);
+    picture.fill(Qt::blue);
+    ASSERT_TRUE(picture.save(file));
+    emit        machine.saved.screenshotTaken(file, 0);
+    QQuickItem *card = findItem(window->contentItem(), [](const QQuickItem *item) {
+        return QString::fromLatin1(item->metaObject()->className()).startsWith(QStringLiteral("ScreenshotCard"));
+    });
+    ASSERT_NE(card, nullptr);
+    settle(window);
+    for (const char *link : { "Show in folder", "Copy", "Use as its picture" }) {
+        const QQuickItem *text = findItem(card, itemWith("QQuickText", "text", QString::fromLatin1(link)));
+        ASSERT_NE(text, nullptr) << link;
+        const QRectF shown = text->mapRectToItem(card, QRectF(0, 0, text->implicitWidth(), text->height()));
+        EXPECT_LE(shown.right(), card->width() - 8) << link;
+        EXPECT_LE(shown.bottom(), card->height()) << link;
+    }
+}
+
 TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
 {
     window->setWidth(1200);
@@ -1097,7 +1120,7 @@ TEST_F(MachineWindowTest, TheWindowTakesASizeTheMachineAsksForOnce)
     // A size the user may change later, such as an exact size not locked,
     // which it goes to in one step
     WindowSizes sizes(window);
-    emit machine.screen()->windowSizeRequested(QSize(1024, 700));
+    emit        machine.screen()->windowSizeRequested(QSize(1024, 700));
     settle(window);
     const QSize asked(1024, 700 + qRound(window->property("barsHeight").toReal()));
     EXPECT_EQ(sizes.seen, QList<QSize> { asked });

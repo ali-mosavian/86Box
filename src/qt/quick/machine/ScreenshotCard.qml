@@ -21,7 +21,8 @@ Item {
         lasting.restart()
     }
 
-    implicitWidth: 300
+    // As wide as its links need, the name cut short to fit
+    implicitWidth: Math.max(300, card.implicitWidth)
     implicitHeight: card.implicitHeight
     visible: shown
 
@@ -73,12 +74,14 @@ Item {
                 id: title
 
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 text: root.file !== "" ? qsTr("Screenshot saved") : qsTr("Screenshot copied")
                 font.weight: Theme.weightSemiBold
             }
 
             Label {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 visible: root.file !== ""
                 mono: true
                 text: root.file.slice(root.file.lastIndexOf("/") + 1)
