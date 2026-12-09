@@ -7082,14 +7082,22 @@ packet3(unsigned op, uint32_t n, const uint32_t *p)
     cp_put(n + 1, pkt);
 }
 
+/* Colour pixel (x, y), bytes wide, of the buffer at R3D_COLOR, 256
+   pixels a line, as video memory holds it. */
+static uint32_t
+color_of(int x, int y, unsigned bytes)
+{
+    uint32_t v = 0;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(&v, &dev->svga.vram[R3D_COLOR + (uint32_t) (y * 256 + x) * bytes], bytes);
+    return v;
+}
+
 static uint16_t
 px(int x, int y)
 {
-    uint16_t v;
-
-    gfx3d_guard_synchronize(dev->lane.guard);
-    memcpy(&v, &dev->svga.vram[R3D_COLOR + (y * 256 + x) * 2], 2);
-    return v;
+    return (uint16_t) color_of(x, y, 2);
 }
 
 /* Whether the open card writes its depth tiled: the R100 (7200) does
@@ -7798,6 +7806,123 @@ threed_w_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* DEPTH_FORMAT 5 and 3 store Z as a float: Mesa names them 32BIT_FLOAT_Z
+   and 24BIT_FLOAT_Z, nothing gives their layout, taken as the IEEE
+   single and its top 24 bits under the stencil byte, as the W buffer's
+   floats (inferred). Stored values order as Z does, so LESS keeps the
+   nearer of two triangles. */
+static void
+threed_float_z_tests(void)
+{
+    const uint32_t write = ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT); /* ALWAYS */
+    const uint32_t less  = ZS_Z_WRITE | (1u << ZS_Z_TEST_SHIFT);
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, write | 5);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000);
+    CHECK(depth32(20, 20) == 0x3f000000);
+    wr(R3D_RB3D_ZSTENCILCNTL, less | 5);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.25f, 0xff00ff00);
+    CHECK(px(20, 20) == 0x07e0 && depth32(20, 20) == 0x3e800000);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.75f, 0xff0000ff);
+    CHECK(px(20, 20) == 0x07e0 && depth32(20, 20) == 0x3e800000);
+
+    wr(R3D_RB3D_ZSTENCILCNTL, write | 3);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xffff0000);
+    CHECK((depth32(20, 20) & 0xffffff) == 0x3f0000);
+    wr(R3D_RB3D_ZSTENCILCNTL, less | 3);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.75f, 0xff0000ff);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.25f, 0xff00ff00);
+    CHECK(px(20, 20) == 0x07e0 && (depth32(20, 20) & 0xffffff) == 0x3e8000);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* DEPTHPITCH's DEPTH_ENDIAN [19:18] swaps the depth's bytes in memory,
+   1 within each 16-bit word, 2 end for end (Mesa radeon_reg.h; the M6
+   RRG's endian converters): the depth is stored swapped, read back
+   through the swap by the test, and the Z-mask's clear value too. */
+static void
+threed_depth_endian_tests(void)
+{
+    const uint32_t clear[] = { 0, 16 * 16, 0 };
+    const uint32_t write   = ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT); /* ALWAYS */
+    const uint32_t less    = 1u << ZS_Z_TEST_SHIFT;
+    uint16_t       d;
+    uint32_t       z;
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256 | (1u << 18));
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, write);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.25f, 0xffff0000);
+    d = (uint16_t) ((depth(20, 20) << 8) | (depth(20, 20) >> 8));
+    CHECK(d >= 0x3ffe && d <= 0x4000);
+    wr(R3D_RB3D_ZSTENCILCNTL, less);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff0000ff);
+    CHECK(px(20, 20) == 0xf800);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.125f, 0xff00ff00);
+    CHECK(px(20, 20) == 0x07e0);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0x1234);
+    packet3(0x32, 3, clear);
+    CHECK(depth(20, 20) == 0x3412);
+
+    wr(R3D_RB3D_DEPTHPITCH, 256 | (2u << 18));
+    wr(R3D_RB3D_ZSTENCILCNTL, write | 4);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.25f, 0xffff0000);
+    z = depth32(20, 20);
+    z = (z << 24) | ((z & 0xff00) << 8) | ((z >> 8) & 0xff00) | (z >> 24);
+    CHECK(z >= 0x3fff0000 && z <= 0x40000100);
+    wr(R3D_RB3D_ZSTENCILCNTL, less | 4);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.5f, 0xff0000ff);
+    CHECK(px(20, 20) == 0xf800);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* RB3D_ZPASS_DATA counts the pixels that pass the depth test from a write
+   that sets it, and a write to RB3D_ZPASS_ADDR stores the count there:
+   Mesa's occlusion query writes 0, draws, and gives the address of its
+   next dword at each flush, adding up the dwords stored
+   (radeon_queryobj.c, r100_emit_query_finish). The R3xx's ZB_ZPASS_DATA
+   takes the value written as its count. Draws after the store do not
+   count until the next write (modelled). */
+static void
+threed_zpass_tests(void)
+{
+    const uint32_t at   = 0x3f0000;
+    uint32_t       v[3] = { 0, 0, 0 };
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    for (unsigned i = 0; i < 256 * 256; i++)
+        memcpy(&dev->svga.vram[R3D_DEPTH + i * 2], &(uint16_t) { 0x8000 }, 2);
+    memset(&dev->svga.vram[at], 0xee, 12);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, 1u << ZS_Z_TEST_SHIFT); /* 16 bits, LESS */
+    wr(R3D_RB3D_ZPASS_DATA, 0);
+    d3d_rect(8, 8, 16, 16, 0.25f);  /* 64 pass */
+    d3d_rect(32, 8, 40, 16, 0.75f); /* 64 fail */
+    CHECK(rd(R3D_RB3D_ZPASS_DATA) == 64);
+    wr(R3D_RB3D_ZPASS_ADDR, FB + at);
+    d3d_rect(8, 8, 16, 16, 0.25f);
+    wr(R3D_RB3D_ZPASS_DATA, 5);
+    d3d_rect(0, 0, 4, 4, 0.25f);
+    wr(R3D_RB3D_ZPASS_ADDR, FB + at + 4);
+    wr(R3D_RB3D_ZPASS_DATA, 0);
+    wr(R3D_RB3D_ZSTENCILCNTL, 0); /* NEVER */
+    d3d_rect(8, 8, 16, 16, 0.25f);
+    wr(R3D_RB3D_ZPASS_ADDR, FB + at + 8);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    memcpy(v, &dev->svga.vram[at], 12);
+    CHECK(v[0] == 64 && v[1] == 21 && v[2] == 0);
+    CHECK(rd(R3D_RB3D_ZPASS_ADDR) == FB + at + 8);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Rectangle lists take three corners in any order. The 7189 GL
    driver's Z clear (ZSTENCILCNTL C0000070h: ALWAYS, written; packet
    25h, format 80000006h, VF_CNTL 30138h) lists (x1, y1), (x1, y2),
@@ -8293,6 +8418,43 @@ threed_color_format_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* COLORPITCH's COLOR_ENDIAN [19:18] swaps the colour's bytes in memory,
+   1 within each 16-bit word, 2 end for end (Mesa radeon_reg.h; the M6
+   RRG's endian converters), a blend reading the destination back
+   through the swap. An RGB565 pixel under the dword swap lies in the
+   other half of its dword, its bytes turned. */
+static void
+threed_color_endian_tests(void)
+{
+    static const uint32_t want[2][2] = {
+        { 0x40ff4040, 0x80ff8080 }, /* word swap: ARGB 40h, then 80h */
+        { 0x404040ff, 0x808080ff }  /* dword swap */
+    };
+    int ok = 1;
+
+    threed_open();
+    wr(R3D_RB3D_BLENDCNTL, 0x21210000); /* ONE, ONE */
+    for (unsigned k = 0; k < 2; k++) {
+        wr(R3D_RB3D_COLORPITCH, 256 | ((k + 1) << 18));
+        wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+        d3d_triangle(0.0f, 0.0f, 40.0f, 0.5f, 0xff404040);
+        ok &= color_of(10, 10, 4) == want[k][0];
+        wr(R3D_RB3D_CNTL, (6 << RB3D_FORMAT_SHIFT) | RB3D_ALPHA_BLEND);
+        d3d_triangle(0.0f, 0.0f, 40.0f, 0.5f, 0x7f404040);
+        ok &= color_of(10, 10, 4) == want[k][1];
+    }
+    CHECK(ok);
+
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 4);
+    d3d_rect(10, 10, 11, 11, 0.5f);
+    CHECK(px(10, 10) == 0 && px(11, 10) == 0xffff);
+    wr(R3D_RB3D_COLORPITCH, 256 | (1u << 18));
+    d3d_triangle(0.0f, 0.0f, 40.0f, 0.5f, 0xffff0000);
+    CHECK(px(5, 5) == 0x00f8);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* EXA's composite rectangle as the DDX sends it (radeon_exa_render.c,
    RadeonCompositeTile; trace VF_CNTL 004E01B8h): a 3D_DRAW_IMMD
    RECT_LIST of the corners (x0, y1), (x1, y1) and (x1, y0), each X, Y
@@ -8767,6 +8929,77 @@ plain_texture(unsigned u, uint32_t offset, uint32_t argb)
     wr(R3D_PP_TXFILTER(u), 0);
     wr(R3D_PP_TXFORMAT(u), 6 | (4u << 8) | (4u << 12));
     wr(R3D_PP_TXOFFSET(u), FB + offset);
+}
+
+/* TXFORMAT 7, RGBA8888: red in [31:24], alpha in [7:0] (Mesa
+   radeon_reg.h; radeon_tex.h maps A8B8G8R8 to it), into an ARGB8888
+   colour buffer. */
+static void
+threed_rgba8888_tests(void)
+{
+    const float off[1] = { 0.0f };
+
+    threed_open();
+    plain_texture(0, R3D_TEX, 0x11223344);
+    wr(R3D_PP_TXFORMAT(0), 7 | 0x40 | (4u << 8) | (4u << 12)); /* RGBA8888, ALPHA_IN_MAP, 16x16 */
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a); /* T0's colour */
+    wr(R3D_PP_TXABLEND(0), 0x00811005); /* and alpha */
+    wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(color_of(5, 5, 4) == 0x44112233);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* TXFORMAT's ENDIAN [27:26] and TXOFFSET's [1:0] swap the texels' bytes
+   as they are read: 1 within each 16-bit word, 2 end for end, 3 the
+   halves (Mesa radeon_reg.h; the M6 RRG's endian converters); both set,
+   one after the other (inferred). ARGB8888 texels of 11223344h stored
+   swapped read right, and RGB565 texels whose bytes are turned. */
+static void
+threed_texture_endian_tests(void)
+{
+    static const struct {
+        uint32_t format, offset; /* ENDIAN codes */
+        uint32_t stored;
+    } cases[] = {
+        { 2, 0, 0x44332211 },
+        { 3, 0, 0x33441122 },
+        { 0, 2, 0x44332211 },
+        { 1, 3, 0x44332211 },
+    };
+    const float off[1] = { 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned v = 0; v < 16; v++)
+        for (unsigned u = 0; u < 16; u++) {
+            const uint16_t texel = texel565(u, v, 16);
+
+            dev->svga.vram[R3D_TEX + v * 32 + u * 2]     = (uint8_t) (texel >> 8);
+            dev->svga.vram[R3D_TEX + v * 32 + u * 2 + 1] = (uint8_t) texel;
+        }
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (1u << TXFORMAT_ENDIAN_SHIFT));
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(level_drawn(16));
+
+    wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        plain_texture(0, R3D_TEX, cases[k].stored);
+        wr(R3D_PP_TXFORMAT(0), 6 | 0x40 | (4u << 8) | (4u << 12) | (cases[k].format << TXFORMAT_ENDIAN_SHIFT));
+        wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + cases[k].offset);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        ok &= color_of(5, 5, 4) == 0x11223344;
+    }
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
 }
 
 /* TXFILTER's BORDER_MODE [31] under the GL clamps: Mesa writes
@@ -12126,6 +12359,9 @@ main(void)
     threed_depth_tests();
     threed_zmask_window_tests();
     threed_w_buffer_tests();
+    threed_float_z_tests();
+    threed_depth_endian_tests();
+    threed_zpass_tests();
     threed_stencil_tests();
     threed_depth_tiling_tests();
     threed_zbias_tests();
@@ -12137,10 +12373,13 @@ main(void)
     threed_stipple_tests();
     threed_rop_tests();
     threed_color_format_tests();
+    threed_color_endian_tests();
     threed_a8_mask_tests();
     threed_line_pattern_tests();
     threed_anti_alias_tests();
     threed_texture_tests();
+    threed_rgba8888_tests();
+    threed_texture_endian_tests();
     threed_vertex_order_tests();
     threed_strip_winding_tests();
     threed_snap_tests();

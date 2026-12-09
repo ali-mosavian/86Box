@@ -422,6 +422,7 @@ typedef struct radeon_t {
         int8_t                slot[3];      /* each texture unit's gfx3d texture; -1: none */
         int8_t                bump_coord;   /* the slot the bump map's own coordinates take; -1: none */
         ati_stage_t           stage;        /* the textures outside video memory, copied in */
+        int                   counting;     /* draws add to RB3D_ZPASS_DATA's count, from its write to a store */
     } r3d;
 
     /* The setup engine's vertex input: the arrays LOAD_VBPNTR loads,
@@ -560,6 +561,9 @@ int radeon_mc_held(radeon_t *dev, uint32_t addr, uint32_t len);
 /* A dword's bytes as an engine's swap field turns them: 1 swaps within
    each half, 2 end for end, 3 the halves. */
 uint32_t radeon_mc_swap(uint32_t v, unsigned mode);
+/* The swap of a mode as the xor that moves each byte of a dword: gfx3d's
+   byte_xor of a buffer or texture the 3D engine swaps. */
+uint32_t radeon_mc_swap_xor(unsigned mode);
 
 /* vid_ati_radeon_gart.c: the PCI GART. A bus address the engines reach,
    as the GART passes it on: */

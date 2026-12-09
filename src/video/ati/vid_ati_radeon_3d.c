@@ -134,6 +134,12 @@
  *              SetupFogTable and Rad1SetRenderStateToHw (the fog
  *              table's load).
  *
+ *          [13] Mesa, src/mesa/drivers/dri/radeon/radeon_state_init.c
+ *              and radeon_context.c (r100_emit_query_finish): an
+ *              occlusion query's 0 to RB3D_ZPASS_DATA and the address
+ *              of its next dword to RB3D_ZPASS_ADDR; Linux
+ *              drivers/gpu/drm/radeon/r100.c relocates that address.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -1178,6 +1184,32 @@ port_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return 1;
 }
 
+/* The occlusion count (vid_ati_radeon_gfx3d.c): RB3D_ZPASS_DATA reads
+   the count and a write sets it; a write to RB3D_ZPASS_ADDR, kept,
+   stores the count there [13]. */
+static int
+zpass_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
+{
+    if (off != R3D_RB3D_ZPASS_DATA)
+        return 0;
+    *val = radeon_gfx3d_zpass((radeon_t *) regs->priv);
+    return 1;
+}
+
+static int
+zpass_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    radeon_t *dev = (radeon_t *) regs->priv;
+
+    if (off == R3D_RB3D_ZPASS_DATA) {
+        radeon_gfx3d_set_zpass(dev, val, mask);
+        return 1;
+    }
+    ati_regs_store(regs, off, val, mask);
+    radeon_gfx3d_store_zpass(dev, ati_regs_stored(regs, off));
+    return 1;
+}
+
 static const ati_regs_block_t r3d_blocks[] = {
     { R3D_RB3D_CLEAR_ALIAS, R3D_RB3D_CLEAR_ALIAS_LAST, alias_read, alias_write },
     { R3D_RE_MISC_ALIAS,    R3D_RE_MISC_ALIAS,         alias_read, alias_write },
@@ -1185,6 +1217,7 @@ static const ati_regs_block_t r3d_blocks[] = {
     { R3D_FOG_TABLE_INDEX,  R3D_FOG_TABLE_DATA,        ram_read,   ram_write   },
     { R3D_SE_PORT_DATA0,    R3D_SE_PORT_DATA0,         NULL,       port_write  },
     { R3D_SE_VF_CNTL,       R3D_SE_VF_CNTL,            NULL,       port_write  },
+    { R3D_RB3D_ZPASS_DATA,  R3D_RB3D_ZPASS_ADDR,       zpass_read, zpass_write },
 };
 
 /* The engine's state, as the drivers program it, reset to 0 but

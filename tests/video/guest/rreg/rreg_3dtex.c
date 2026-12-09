@@ -1990,7 +1990,7 @@ tex_endian(rr *r)
 {
     if (!rr_case(r, "rreg-e-tex-endian",
                  "Mesa radeon_reg.h TXFORMAT ENDIAN [27:26], TXOFFSET ENDIAN [1:0] (none, 16-bit, 32-bit, half-dword); "
-                 "bus doc's swap codes"))
+                 "bus doc's swap codes; both set, one after the other (inferred)"))
         return;
     t3   g;
     ctex t;
@@ -1998,19 +1998,19 @@ tex_endian(rr *r)
         return;
     tex_fill(&t, texl, 16, 16, &pk_8888, 93);
     static const struct {
-        u32         code, in_offset;
+        u32         code, format, offset; /* the swap stored, TXFORMAT's and TXOFFSET's ENDIAN */
         const char *what;
-    } k[3] = {
-        { 2, 0, "ARGB8888 stored byte-reversed, TXFORMAT ENDIAN 2"  },
-        { 3, 0, "ARGB8888 stored halves swapped, TXFORMAT ENDIAN 3" },
-        { 2, 1, "ARGB8888 stored byte-reversed, TXOFFSET ENDIAN 2"  },
+    } k[4] = {
+        { 2, 2, 0, "ARGB8888 stored byte-reversed, TXFORMAT ENDIAN 2"                        },
+        { 3, 3, 0, "ARGB8888 stored halves swapped, TXFORMAT ENDIAN 3"                       },
+        { 2, 0, 2, "ARGB8888 stored byte-reversed, TXOFFSET ENDIAN 2"                        },
+        { 2, 1, 3, "ARGB8888 stored byte-reversed, TXFORMAT ENDIAN 1, TXOFFSET 3 (inferred)" },
     };
-    for (u32 i = 0; i < 3; i++) {
+    for (u32 i = 0; i < 4; i++) {
         u32 off = rr_alloc(r, 4096, 4096);
         for (u32 j = 0; j < 256; j++)
             vwr32(r, off + 4 * j, swap32(texl[j], k[i].code));
-        t3_one(r, 0, 0, 6 | TXF_ALPHA | TXF_SIZE(4, 4) | (k[i].in_offset ? 0 : TXF_ENDIAN(k[i].code)),
-               rr_mc(r, off) | (k[i].in_offset ? k[i].code : 0));
+        t3_one(r, 0, 0, 6 | TXF_ALPHA | TXF_SIZE(4, 4) | TXF_ENDIAN(k[i].format), rr_mc(r, off) | k[i].offset);
         draw_sampled(r, &g, &t, st_unit, 0);
         t3_check(r, k[i].what, &g, 0, ALL, 0);
     }

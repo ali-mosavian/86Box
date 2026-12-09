@@ -203,6 +203,7 @@
 #define TXFORMAT_CUBIC       0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
 #define TXFORMAT_CHROMA_KEY  0x20000000 /* the unit's texels are keyed */
 #define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
+#define TXFORMAT_ENDIAN_SHIFT 26         /* [27:26] ENDIAN: the texels' swap, as TXOFFSET's [1:0] */
 
 /* PP_FOG_COLOR */
 #define FOG_TABLE     0x01000000 /* table fog, else vertex fog */
@@ -229,7 +230,7 @@
 #define RB3D_FORMAT_SHIFT 10
 
 /* RB3D_ZSTENCILCNTL */
-#define ZS_FORMAT_MASK         0x0000000f /* 0, 2, 4: 16, 24 (and 8 of stencil), 32 bits of Z; 7, 9, 11 of float W */
+#define ZS_FORMAT_MASK         0x0000000f /* 0, 2, 4: Z of 16, 24 (and stencil), 32 bits; 3, 5 float Z; 7, 9, 11 W */
 #define ZS_Z_TEST_SHIFT        4
 #define ZS_STENCIL_TEST_SHIFT  12
 #define ZS_STENCIL_FAIL_SHIFT  16
@@ -240,6 +241,7 @@
 #define PITCH_PIXELS           0x00001ff8 /* COLORPITCH and DEPTHPITCH [12:3] */
 #define COLOR_MACRO            0x00010000
 #define COLOR_MICRO            0x00020000
+#define PITCH_ENDIAN_SHIFT     18 /* COLORPITCH's COLOR_ENDIAN and DEPTHPITCH's DEPTH_ENDIAN [19:18] */
 
 /* A vertex as the setup engine leaves it: on the screen, in pixels; its
    depth after the viewport, 0 to 1; its colours 0 to 255; each set's
@@ -440,6 +442,11 @@ gfx3d_coverage_t radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *v);
 gfx3d_coverage_t radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom);
 /* Frees what the translation keeps, once nothing draws. */
 void radeon_gfx3d_close(radeon_t *dev);
+/* RB3D_ZPASS_DATA's count of the pixels passed, read and written in its
+   lanes, and RB3D_ZPASS_ADDR's store of it to an engine address. */
+uint32_t radeon_gfx3d_zpass(radeon_t *dev);
+void     radeon_gfx3d_set_zpass(radeon_t *dev, uint32_t val, uint32_t mask);
+void     radeon_gfx3d_store_zpass(radeon_t *dev, uint32_t addr);
 
 /* vid_ati_radeon_combine.c: the blend stages PP_CNTL enables as the
    state's colour model, and its specular; slot[u] texture unit u's gfx3d

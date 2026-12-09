@@ -395,3 +395,14 @@ radeon_mc_swap(uint32_t v, unsigned mode)
             return v;
     }
 }
+
+/* The same four swaps as moves of a dword's bytes: byte a of the
+   swapped dword is byte a xor this of the dword, 0 none, 1 within each
+   half, 3 end for end, 2 the halves (gfx3d's byte_xor). */
+uint32_t
+radeon_mc_swap_xor(unsigned mode)
+{
+    static const uint8_t xors[4] = { 0, 1, 3, 2 };
+
+    return xors[mode & 3];
+}

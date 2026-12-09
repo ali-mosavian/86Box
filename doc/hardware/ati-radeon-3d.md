@@ -138,7 +138,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 3254h | RB3D_ZCACHE_CTLSTAT | 0 | W; R bit 31 | Z cache flush, free, busy | [Caches](#caches-and-synchronisation) |
 | 3258h | RB3D_DSTCACHE_MODE | 300h | RW | Colour cache mode, shared with 2D | [Caches](#caches-and-synchronisation) |
 | 325Ch | RB3D_DSTCACHE_CTLSTAT | 0 | W; R bit 31 | Colour cache flush, free, busy; a 3D trigger | [Caches](#caches-and-synchronisation) |
-| 3290h | RB3D_ZPASS_DATA | 0 | RW | Occlusion count; write 0 to start | [Occlusion](#occlusion-count) |
+| 3290h | RB3D_ZPASS_DATA | 0 | RW | Occlusion count; a write sets it | [Occlusion](#occlusion-count) |
 | 3294h | RB3D_ZPASS_ADDR | 0 | W | Writing it stores the count to that MC address | [Occlusion](#occlusion-count) |
 | 1810h, 1814h, 181Ch | FOG_3D_TABLE_START, _END, _DENSITY | 0 | RW | Table fog (no driver writes them) | [Fog](#pp_misc-and-pp_fog_color) |
 | 1A14h, 1A18h | FOG_TABLE_INDEX, FOG_TABLE_DATA | 0 | RW | The Rage 128's fog table port (Mesa names); no R100 driver writes it | [Fog](#pp_misc-and-pp_fog_color) |
@@ -573,7 +573,7 @@ xf86-video-ati's Xv writes 11100003h: linear, clamp to the last texel, YUV_TO_RG
 | [19:16] | F5_WIDTH | log2 width of cube face 5 |
 | [23:20] | F5_HEIGHT | log2 height of cube face 5 |
 | [25:24] | ST_ROUTE | Coordinate set the unit reads: 0-2; Mesa and X write the unit number, X's planar U and V read set 1 |
-| [27:26] | ENDIAN | 0 none, 1 16-bit, 2 32-bit, 3 half-dword swap |
+| [27:26] | ENDIAN | 0 none, 1 16-bit, 2 32-bit, 3 half-dword swap of the texels' bytes, as the [endian swaps](#endian-swaps) |
 | 28 | ALPHA_MASK_ENABLE | |
 | 29 | CHROMA_KEY_ENABLE | The unit's texels are keyed ([PP_MISC](#pp_misc-and-pp_fog_color)) |
 | 30 | CUBIC_MAP_ENABLE | ATI's XP Direct3D driver sets it (C0555506h); Mesa: "fglrx does not set it" |
@@ -593,7 +593,7 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 4 | RGB565 | 2 | | drawn |
 | 5 | ARGB4444 | 2 | | drawn |
 | 6 | ARGB8888 | 4 | B in byte 0 | drawn |
-| 7 | RGBA8888 | 4 | Mesa maps A8B8G8R8 and R8G8B8A8 here | not drawn |
+| 7 | RGBA8888 | 4 | R in byte 3, A in byte 0; Mesa maps A8B8G8R8 and R8G8B8A8 here, but picks ARGB8888 for every 8888 texture ("r100 can only do this") | drawn (`threed_rgba8888_tests`) |
 | 8 | Y8 | 1 | (Y, Y, Y, 1) | drawn |
 | 9 | — | | KMS checker: invalid | not drawn |
 | 10 | VYUY422 | 2 | bytes Y0 U Y1 V; X uses it for YUY2 | drawn |
@@ -615,7 +615,7 @@ ALPHA_IN_MAP), radeon_reg.h (Y8) and radeon_textured_videofuncs.c (YUY2, UYVY); 
 
 | Bits | Field | Meaning (Mesa radeon_reg.h) |
 | --- | --- | --- |
-| [1:0] | ENDIAN | 0 none, 1 byte, 2 word, 3 half-dword swap |
+| [1:0] | ENDIAN | 0 none, 1 byte, 2 word, 3 half-dword swap: taken as TXFORMAT's codes (inferred) |
 | 2 | MACRO_TILE | Levels whose rows fill 256 bytes are macro tiled |
 | [4:3] | MICRO_TILE | 0 linear, 1 TILE_X2, 2 TILE_OPT: smaller levels are micro tiled |
 | [31:5] | OFFSET | MC address of level 0, 32-byte aligned |
@@ -851,7 +851,7 @@ dither, Z, RGB565, ZBLOCK16), 1801h (XP Catalyst 6.11: blend, ARGB8888), 8002h (
 | RB3D_COLORPITCH (1C48h) | [12:3] | Pitch in pixels, a multiple of 8 |
 | | 16 COLOR_TILE_ENABLE | Macro tiled |
 | | 17 COLOR_MICROTILE_ENABLE | Micro tiled |
-| | [19:18] COLOR_ENDIAN | 0 none, 1 word, 2 dword swap |
+| | [19:18] COLOR_ENDIAN | 0 none, 1 word, 2 dword swap; 3 unnamed ([endian swaps](#endian-swaps)) |
 
 | COLOR_FORMAT | Format | Bytes | Model |
 | --- | --- | --- | --- |
@@ -884,7 +884,7 @@ draws nothing when the format is not drawn or the colour offset lies outside MC_
 | RB3D_DEPTHOFFSET (1C24h) | [31:0] | MC address of the depth buffer |
 | RB3D_DEPTHPITCH (1C28h) | [12:3] | Pitch in pixels |
 | | [17:16] DEPTH_HYPERZ (3) | Mesa header only |
-| | [19:18] DEPTH_ENDIAN | 0 none, 1 word, 2 dword swap |
+| | [19:18] DEPTH_ENDIAN | 0 none, 1 word, 2 dword swap; 3 unnamed ([endian swaps](#endian-swaps)) |
 | RB3D_ZSTENCILCNTL (1C2Ch) | [3:0] DEPTH_FORMAT | 0 16-bit, 2 24-bit with 8-bit stencil, 3 24-bit float, 4 32-bit, 5 32-bit float, 7/9/11 16/24/32-bit float W |
 | | [6:4] Z_TEST | 0 never, 1 less, 2 lequal, 3 equal, 4 gequal, 5 greater, 6 nequal, 7 always |
 | | 8 Z_HIERARCHY_ENABLE | HiZ test (R100). Stored only: HiZ rejects only what fails the depth test, so the picture is the same (`threed_hiz_tests`) |
@@ -904,8 +904,10 @@ bits, 16-bit a 4-bit exponent biased by 7 over 12 mantissa bits, W from 2^-6 to 
 SE_COORD_FMT's W0_NORMALIZE set, W is divided by SE_W0_RANGE (1DBCh, float). The drivers write the W far plane there,
 or W far/256 for 16 bits when W far > 256; 16-bit W with W far ≤ 256 leaves the bit clear. Their clears write W far
 in the buffer's format: W 100 is D900h (16) and 4242C800h (24, the top byte the float's). Below 2^-6 the 16-bit
-form is the model's (W × 2^18). Float Z (3, 5) no driver writes; the model takes it as integer Z. In format 2 the
-depth is [23:0] and the stencil [31:24] (DRM clear value
+form is the model's (W × 2^18). Float Z (3, 5) no driver writes, and nothing gives its layout but Mesa's names
+(24BIT_FLOAT_Z, 32BIT_FLOAT_Z): the model stores Z as the W formats store W, the IEEE single in 5 and its top 24 bits
+(sign, 8 exponent, 15 mantissa bits, truncated) in 3, Z 0.5 as 3F000000h and 3F0000h (inferred;
+`threed_float_z_tests`). In formats 2 and 3 the depth is [23:0] and the stencil [31:24] (DRM clear value
 depth | stencil << 24). Stencil is 8 bits (SDK). On the R100, but not the RV200, decrement and increment-wrap both
 decrement with wrap, and decrement-wrap and invert both invert (Mesa radeon_state.c, radeonStencilOpSeparate; its
 radeon_screen.c flags QD to QG); the model does so on the 7200 (the chip's `stencil_bug`). Stencil codes 6 and 7 are
@@ -1016,9 +1018,33 @@ written, which the chip's Z-mask would leave alone.
 
 ### Occlusion count
 
-RB3D_ZPASS_DATA (3290h) counts pixels that pass the depth test; Mesa writes 0 to start a query. Writing an MC
-address to RB3D_ZPASS_ADDR (3294h) makes the chip store the count dword there (Mesa radeon_context.c, Linux r100.c
-relocates it). The model stores both and counts nothing.
+RB3D_ZPASS_DATA (3290h) counts pixels that pass the depth and stencil tests. Writing an MC address to RB3D_ZPASS_ADDR
+(3294h) makes the chip store the count dword there. Mesa's occlusion query writes 0 to ZPASS_DATA before its draws
+(radeon_state_init.c), and at each command buffer flush and at the query's end the address of its next dword to
+ZPASS_ADDR (radeon_context.c, r100_emit_query_finish), zeroing again after each flush; the result is the sum of the
+dwords stored (radeon_queryobj.c). Linux r100.c relocates the address. No register enables the count; the R3xx's
+ZB_ZPASS_DATA counts "since the last write to this location. Writing this location resets the count to the value
+written", and its ZB_ZPASS_ADDR takes a dword address [31:2] (Radeon R3xx 3D Register Reference Guide).
+
+The model is gfx3d's count of fragments passed (each pixel past the clip, stipple, keys, alpha, stencil and depth
+tests, written or not): a write to ZPASS_DATA sets the count to the value written (the R3xx's rule, inferred), a
+read gives it once the draws before are in memory, and a write to ZPASS_ADDR stores it, little-endian, at the
+address's [31:2] (`threed_zpass_tests`). Draws count from a ZPASS_DATA write to the next store, so draws outside a
+query keep gfx3d's span compilers (modelled: the chip may count always; a store made again without a write misses
+the draws between, which Mesa never does).
+
+### Endian swaps
+
+COLORPITCH's COLOR_ENDIAN, DEPTHPITCH's DEPTH_ENDIAN, TXFORMAT's ENDIAN and TXOFFSET's ENDIAN swap the bytes of the
+buffer or the texels in memory. Their codes are the chip's other endian converters' (M6 RRG p. 2-113, "for all the
+endian converters"): 1 a 16-bit swap (AABBCCDDh becomes BBAADDCCh), 2 a 32-bit swap (DDCCBBAAh), 3 a half-dword
+swap (CCDDAABBh). Mesa names 1 and 2 for the colour and depth (word, dword) and all three for TXFORMAT; 3 for the
+colour and depth and TXOFFSET's codes are taken as the same (inferred), and a unit whose TXFORMAT and TXOFFSET both
+swap swaps by one after the other (inferred). No driver sets any of them: Mesa writes ENDIAN_NO_SWAP and no swap in
+its pitches, the X server none. The model reads and writes every pixel through the swap, the blend's destination
+read and the Z-mask's clear too: an RGB565 pixel under the 32-bit swap lies in the other half of its dword, its bytes
+turned (gfx3d byte_xor; `threed_color_endian_tests`, `threed_depth_endian_tests`, `threed_texture_endian_tests`).
+The planes of a planar YUV texture must swap alike, else it is not drawn (modelled).
 
 ### Caches and synchronisation
 
@@ -1553,7 +1579,9 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - The anisotropic filter's taps, spacing and weights (modelled by the footprint rule), LOD selection,
   YUV_TEMPERATURE and the YUV matrix; planar chroma at odd sizes and of filters other than unit 0's.
 - Colour formats 2, 11, 12 and 14 (no driver draws them); which colour byte RGB8 keeps and the alpha a blend reads
-  of it; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian swaps.
+  of it; the float Z layouts of depth formats 3 and 5; the 16-bit W below 2^-6; endian code 3 of the colour and
+  depth, TXOFFSET's endian codes and both texture swaps at once; whether the occlusion count counts always, and
+  the alpha test's and keys' rejects.
 
 ## Model choices
 
@@ -1574,9 +1602,10 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   nothing; macro wins when both tile bits are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither
   for every mode; ROUND_ENABLE rounds.
 - Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
-  DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
-  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth of whole entries at
-  the packet, whatever the clip window; on the RV100 any mask bit keeps a tile.
+  DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4, 5 and 11 32-bit
+  (7, 9 and 11 W as a float, 3 and 5 Z as the same floats); stencil on the 24-bit formats. Z compression and HiZ
+  are not modelled; 3D_CLEAR_ZMASK fills the depth of whole entries at the packet, whatever the clip window; on the
+  RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
 - Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular
   arguments, a texture two units read and TFACTORs of three values run on gfx3d's register combiners, a stage each,
@@ -1590,7 +1619,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   plumbing, not the chip's; a map of a format other than 18 or 20 is not
   drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
-- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters by the footprint rule, MAX_ANISO
+- Textures: codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters by the footprint rule, MAX_ANISO
   5-7 as 16:1; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
   border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V subsampled 1, 2 or 4 on each axis,
@@ -1599,7 +1628,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
   buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare
-  and occlusion counts are stored, not drawn.
+  is stored, not drawn. The occlusion count counts from a ZPASS_DATA write to the next store.
 - Anti-aliasing: gfx3d's 4×4 coverage in the alpha ([Anti-aliasing](#anti-aliasing)); a smoothed line draws without
   the line pattern, which still moves on (gfx3d's smoothed lines are unstippled).
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
@@ -1619,14 +1648,17 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   DxDiag; Catalyst 6.11 and 6.13.3276 (Windows XP) under the desktop and 3DMark 2000; Debian 6.0 with Mesa 7.7.1 and
   xf86-video-ati 6.13.1 under Quake III, Enemy Territory, EXA composite and Xv.
 - ATI Technologies, "Mobility M6 Register Reference Guide", RRG-216M6-00-01OEM Rev 0.01, August 2000: RBBM_STATUS
-  pp. 2-78 to 2-79, ISYNC_CNTL pp. 2-80 to 2-81, WAIT_UNTIL pp. 2-82 to 2-83, CRTC_OFFSET_CNTL p. 2-205, CRTC_PITCH
-  p. 2-207, SURFACE registers pp. 2-357 to 2-370.
+  pp. 2-78 to 2-79, ISYNC_CNTL pp. 2-80 to 2-81, WAIT_UNTIL pp. 2-82 to 2-83, DP_DST_ENDIAN p. 2-113 (the endian
+  converters' codes), CRTC_OFFSET_CNTL p. 2-205, CRTC_PITCH p. 2-207, SURFACE registers pp. 2-357 to 2-370.
 - ATI Technologies, ATI Radeon SDK (2000), HTML pages RadeonPixelPipeline, Fog, Dither, Stencil and the blend
   factor page.
 - Steve Morein (ATI), "ATI Radeon HyperZ Technology", Hot 3D session, Graphics Hardware 2000.
+- AMD, "Radeon R3xx 3D Register Reference Guide", Revision 1.0, February 2008, p. 97: ZB_ZPASS_ADDR and
+  ZB_ZPASS_DATA, the R100's occlusion registers' successors.
 - Mesa 20.3.5 classic R100 driver, src/mesa/drivers/dri/radeon (server/radeon_reg.h, radeon_state.c,
-  radeon_state_init.c, radeon_tex.c, radeon_tex.h, radeon_texstate.c, radeon_swtcl.c, radeon_maos_vbtmp.h,
-  radeon_ioctl.c, radeon_sanity.c, radeon_mipmap_tree.c, radeon_fbo.c, radeon_screen.c, radeon_screen.h),
+  radeon_state_init.c, radeon_tex.c, radeon_tex.h, radeon_texstate.c, radeon_texture.c, radeon_swtcl.c,
+  radeon_maos_vbtmp.h, radeon_ioctl.c, radeon_sanity.c, radeon_mipmap_tree.c, radeon_fbo.c, radeon_screen.c,
+  radeon_screen.h, radeon_queryobj.c, radeon_context.c),
   https://gitlab.freedesktop.org/mesa/mesa/-/tree/mesa-20.3.5/src/mesa/drivers/dri/radeon; Mesa commits 4837ea30
   and 3d51c790 (texture and depth tiling).
 - Linux 2.6.32 DRM radeon (radeon_state.c, radeon_cp.c, radeon_drv.h, radeon_drm.h),

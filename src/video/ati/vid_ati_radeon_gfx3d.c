@@ -19,7 +19,9 @@
  *          8 Y8, 9 RGB8 (the colour's red byte, the X server's A8
  *          pictures), 15 ARGB4444. RB3D_PLANEMASK masks the colour
  *          writes with RB3D_CNTL's PLANE_MASK. A buffer outside video
- *          memory or of another format draws nothing.
+ *          memory or of another format draws nothing. COLORPITCH's
+ *          COLOR_ENDIAN [19:18] swaps the buffer's bytes as the chip's
+ *          endian converters swap a dword's (endian_swap).
  *
  *          Depth: RB3D_DEPTHOFFSET and RB3D_DEPTHPITCH (pixels [12:3]),
  *          in the depth tiles on the R100, which always tiles its depth,
@@ -27,16 +29,27 @@
  *          HyperZ [6][9] (vid_ati_radeon_surface.c); the RV100's HyperZ
  *          tiling is not described anywhere (modelled in rows whatever
  *          DEPTH_HYPERZ says). DEPTH_FORMAT 0 is 16 bits, 2 24
- *          bits under 8 of stencil, 4 32 bits; 7, 9 and 11 the same of
- *          the W buffer's float of W (gfx3d's W float), W divided by
- *          SE_W0_RANGE under SE_COORD_FMT's W0_NORMALIZE, as ATI's
- *          drivers set them for Direct3D's D3DZB_USEW [5]. RB3D_CNTL's
- *          Z_ENABLE tests and ZSTENCILCNTL's Z_WRITE_ENABLE writes.
+ *          bits under 8 of stencil, 4 32 bits; 3 and 5 the 24 and 32
+ *          bits of Z as a float (gfx3d's float Z, its layout inferred);
+ *          7, 9 and 11 the same of the W buffer's float of W (gfx3d's W
+ *          float), W divided by SE_W0_RANGE under SE_COORD_FMT's
+ *          W0_NORMALIZE, as ATI's drivers set them for Direct3D's
+ *          D3DZB_USEW [5]. RB3D_CNTL's Z_ENABLE tests and
+ *          ZSTENCILCNTL's Z_WRITE_ENABLE writes. DEPTHPITCH's
+ *          DEPTH_ENDIAN [19:18] swaps the buffer's bytes as COLOR_ENDIAN
+ *          swaps the colour's.
+ *
+ *          RB3D_ZPASS_DATA counts the pixels that pass the depth and
+ *          stencil tests, from a write that sets the count; a write to
+ *          RB3D_ZPASS_ADDR stores it to that address (gfx3d's count of
+ *          fragments passed; radeon_gfx3d_zpass).
  *
  *          Textures: a TXOFFSET in MC_FB_LOCATION's window is read in
  *          place; one elsewhere, in the AGP aperture or behind the PCI
  *          GART, is copied in through the memory controller at each draw
  *          packet that samples it (vid_ati_stage.c), its whole chain.
+ *          Either is read through the swap TXFORMAT's and TXOFFSET's
+ *          ENDIAN give its bytes (texel_swap).
  *          A cube map (CUBIC_MAP_ENABLE) is gfx3d's, its six faces'
  *          chains read as one span, its unit's S, T and Q the direction
  *          it looks along.
@@ -183,6 +196,27 @@
  *              and probably the derivative igps don't have depth tiling
  *              on all the time?".
  *
+ *          [10] ATI Technologies, "Mobility M6 Register Reference Guide",
+ *              RRG-216M6-00-01OEM Rev 0.01, August 2000, p. 2-113
+ *              (DP_DST_ENDIAN: the codes "for all the endian
+ *              converters", 1 a 16-bit swap, 2 a 32-bit swap, 3 a
+ *              half-dword swap).
+ *
+ *          [11] Mesa, src/mesa/drivers/dri/radeon/radeon_queryobj.c,
+ *              radeon_state_init.c and radeon_context.c
+ *              (r100_emit_query_finish): an occlusion query writes 0 to
+ *              RB3D_ZPASS_DATA before its draws, again after each
+ *              command buffer flushed, and the address of the query's
+ *              next dword to RB3D_ZPASS_ADDR at each flush and at its
+ *              end, then adds up the dwords stored.
+ *
+ *          [12] AMD, "Radeon R3xx 3D Register Reference Guide", 2008,
+ *              p. 97: ZB_ZPASS_DATA, "the number of passed Z components
+ *              since the last write to this location. Writing this
+ *              location resets the count to the value written", and
+ *              ZB_ZPASS_ADDR [31:2], whose write stores it there: the
+ *              R100's registers' successors.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -321,12 +355,15 @@ blending(const radeon_t *dev, gfx3d_state_t *st)
 }
 
 /* RB3D_ZSTENCILCNTL's DEPTH_FORMAT: the depth's bits, its word's bytes,
-   its stencil byte's place (0: none), where it comes from: Z, or the
-   W buffer's float of W (7, 9, 11; ATI's drivers under Direct3D's
-   D3DZB_USEW), and what indexes the fog table (fog_table): the same
-   depth, W over SE_W0_RANGE as to_gfx3d gives it. No driver writes the
-   float Z formats, 3 and 5, taken as integer Z; the codes not named are
-   16-bit Z. */
+   its stencil byte's place (0: none), where it comes from: Z, Z as a
+   float (3, 5), or the W buffer's float of W (7, 9, 11; ATI's drivers
+   under Direct3D's D3DZB_USEW), and what indexes the fog table
+   (fog_table): the same depth, W over SE_W0_RANGE as to_gfx3d gives it.
+   No driver writes the float Z formats, and nothing gives their layout
+   but Mesa's names, 24BIT_FLOAT_Z and 32BIT_FLOAT_Z [1]: gfx3d's float
+   depth of the IEEE single, its top 24 bits under the stencil byte in
+   format 3, as the W buffer's floats store W (inferred). The codes not
+   named are 16-bit Z. */
 typedef struct depth_format_t {
     uint8_t              bits;
     uint8_t              bytes;
@@ -338,9 +375,9 @@ typedef struct depth_format_t {
 static const depth_format_t depth_formats[16] = {
     [0]  = { 16, 2, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
     [2]  = { 24, 4, 24, GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
-    [3]  = { 24, 4, 24, GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [3]  = { 24, 4, 24, GFX3D_DEPTH_Z_FLOAT, GFX3D_FOG_TABLE_DEPTH  },
     [4]  = { 32, 4, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
-    [5]  = { 32, 4, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [5]  = { 32, 4, 0,  GFX3D_DEPTH_Z_FLOAT, GFX3D_FOG_TABLE_DEPTH  },
     [7]  = { 16, 2, 0,  GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
     [9]  = { 24, 4, 24, GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
     [11] = { 32, 4, 0,  GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
@@ -354,16 +391,31 @@ depth_format(const radeon_t *dev)
     return f->bits ? f : &depth_formats[0];
 }
 
+/* The swap of a buffer's bytes, gfx3d's byte_xor, by COLORPITCH's
+   COLOR_ENDIAN or DEPTHPITCH's DEPTH_ENDIAN [19:18] in pitch: Mesa names
+   0 none, 1 a word swap and 2 a dword swap [1], the 16-bit and 32-bit
+   swaps of the chip's other endian converters [10]; 3, unnamed, is
+   taken as their half-dword swap (inferred). No driver swaps a buffer:
+   Mesa and the X server leave the field 0. */
+static uint32_t
+endian_swap(uint32_t pitch)
+{
+    return radeon_mc_swap_xor(pitch >> PITCH_ENDIAN_SHIFT);
+}
+
 /* The depth buffer at off of bytes a pixel: in the depth tiles on a
-   chip that always tiles its depth, else in rows [6][9]. */
+   chip that always tiles its depth, else in rows [6][9]; its bytes
+   swapped by DEPTH_ENDIAN, for the Z-mask's clears too. */
 static void
 depth_buffer(const radeon_t *dev, gfx3d_buffer_t *b, uint32_t off, unsigned bytes)
 {
+    const uint32_t  pitch  = reg(dev, R3D_RB3D_DEPTHPITCH);
     radeon_tiling_t tiling = RADEON_TILE_LINEAR;
 
     if (dev->chip->depth_tiled)
         tiling = (bytes == 4) ? RADEON_TILE_DEPTH32 : RADEON_TILE_DEPTH16;
-    radeon_tile_buffer(b, tiling, off, (reg(dev, R3D_RB3D_DEPTHPITCH) & PITCH_PIXELS) * bytes);
+    radeon_tile_buffer(b, tiling, off, (pitch & PITCH_PIXELS) * bytes);
+    b->byte_xor = endian_swap(pitch);
 }
 
 /* The buffers, or 0 when the colour buffer is one the pipe cannot draw. */
@@ -381,6 +433,7 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
         return 0;
     radeon_tile_buffer(&st->color_buffer, color_tiling(cpitch), off,
                        (cpitch & PITCH_PIXELS) * gfx3d_bytes_per_pixel(st->color_format));
+    st->color_buffer.byte_xor = endian_swap(cpitch);
     if (cntl & RB3D_PLANE_MASK)
         st->color_write_mask = reg(dev, R3D_RB3D_PLANEMASK);
 
@@ -458,7 +511,10 @@ clipping(const radeon_t *dev, gfx3d_state_t *st)
 /* The gfx3d format of TXFORMAT's format; 0 for one it does not have. A
    format without ALPHA_IN_MAP reads opaque, but I8 reads (I, I, I, I)
    with or without it: the chip does not force its alpha [1]
-   (radeonUpdateTextureEnv). VYUY422 is bytes Y0 U Y1 V, YVYU422
+   (radeonUpdateTextureEnv). RGBA8888 (7) keeps red in [31:24] and alpha
+   in [7:0], Mesa's A8B8G8R8 (radeon_tex.h); Mesa's driver never picks
+   it, choosing ARGB8888 for every 8888 texture ("r100 can only do
+   this", radeon_texture.c). VYUY422 is bytes Y0 U Y1 V, YVYU422
    U Y0 V Y1, their names the dword's bytes from the top: the X server
    draws YUY2 with the first and UYVY with the second [2]. DUDV88 (18) and 20, under which ATI's
    XP driver keeps V8U8 texels (traces), are du/dv maps: a bump map's,
@@ -477,7 +533,7 @@ texel_format(unsigned f, gfx3d_format_t *out)
         { 1, GFX3D_FMT_RGB565   },
         { 1, GFX3D_FMT_ARGB4444 },
         { 1, GFX3D_FMT_ARGB8888 },
-        { 0, 0                  },
+        { 1, GFX3D_FMT_RGBA8888 },
         { 1, GFX3D_FMT_Y8       },
         { 0, 0                  },
         { 1, GFX3D_FMT_YUYV     },
@@ -753,6 +809,19 @@ npot_texture(radeon_t *dev, unsigned u, unsigned slot, unsigned bytes, gfx3d_tex
     return 1;
 }
 
+/* The swap of unit u's texels, gfx3d's byte_xor: TXFORMAT's ENDIAN
+   [27:26], 0 none, 1 16-bit, 2 32-bit, 3 half-dword swap [1], the codes
+   of the chip's other endian converters [10], and TXOFFSET's ENDIAN
+   [1:0], whose names Mesa gives as byte, word and half-dword swaps, the
+   same codes (inferred); both set, one swap after the other (inferred).
+   No driver swaps a texture: Mesa writes ENDIAN_NO_SWAP. */
+static uint32_t
+texel_swap(const radeon_t *dev, unsigned u)
+{
+    return radeon_mc_swap_xor(reg(dev, R3D_PP_TXFORMAT(u)) >> TXFORMAT_ENDIAN_SHIFT)
+        ^ radeon_mc_swap_xor(reg(dev, R3D_PP_TXOFFSET(u)));
+}
+
 /* PP_CNTL's PLANAR_YUV [20] with units 0 to 2 enabled: units 1 and 2
    give unit 0 its U and V [2], and only unit 0 is sampled. */
 static int
@@ -788,7 +857,8 @@ filters_linear(uint32_t filter)
    2, each Y8 of its own size and pitch, as one gfx3d planar texture, its
    three planes read as one span. U and V of one size are subsampled on
    each axis by its ratio to unit 0's, 1, 2 or 4, rounded up: the X
-   server's YV12 and I420 at half size [2], 4:2:0; others are not drawn.
+   server's YV12 and I420 at half size [2], 4:2:0; others are not drawn,
+   nor planes whose bytes swap unlike unit 0's (modelled).
    Units 1 and 2 linear, as the X server sets them [2], filter U and V in
    their own planes at Y's coordinates over that ratio, by unit 0's
    filters (gfx3d's chroma_filtered); else each texel takes the U and V
@@ -806,7 +876,7 @@ planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
     uint32_t    base;
 
     for (unsigned u = 0; u < 3; u++) {
-        if ((reg(dev, R3D_PP_TXFORMAT(u)) & 0x1f) != 8) /* Y8 */
+        if (((reg(dev, R3D_PP_TXFORMAT(u)) & 0x1f) != 8) /* Y8 */ || (texel_swap(dev, u) != t->byte_xor))
             return 0;
         unit_rows(dev, u, &p[u]);
         lo = MIN(lo, p[u].addr);
@@ -912,6 +982,7 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     t->log2_height = lh;
     t->levels      = MIN(((filter >> 16) & 0xf), MAX(lw, lh)) + 1;
     t->opaque      = !(format & 0x40) && (f != 0);
+    t->byte_xor    = texel_swap(dev, u);
     /* a 4:2:2 texel takes its own pair's chroma, as ATI's Rage 128 and
        Mach64 texels do (modelled); it converts by BT.601 whatever
        TXFILTER's YUV_TO_RGB [20] and YUV_TEMPERATURE [21] say, every
@@ -1196,6 +1267,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     st->alpha_func        = compares[(misc >> 8) & 7];
     st->alpha_ref         = (uint8_t) misc;
     st->smooth            = smoothing(pp);
+    st->count_pixels      = dev->r3d.counting;
     st->fog               = !!(pp & PP_FOG);
     st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
     fog_table(dev, st);
@@ -1399,4 +1471,50 @@ radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom
     gfx3d_guard_filled(dev->lane.guard, &fill);
     gfx3d_guard_give(dev->lane.guard);
     return gfx3d_fill_coverage(&fill);
+}
+
+/* RB3D_ZPASS_DATA's count, every draw before it in memory: the pixels
+   that passed the depth and stencil tests of the draws counted, gfx3d's
+   count of fragments passed, its low 32 bits. */
+uint32_t
+radeon_gfx3d_zpass(radeon_t *dev)
+{
+    uint32_t n;
+
+    gfx3d_guard_synchronize(dev->lane.guard);
+    gfx3d_guard_take(dev->lane.guard);
+    n = (uint32_t) gfx3d_renderer_passed(dev->lane.renderer);
+    gfx3d_guard_give(dev->lane.guard);
+    return n;
+}
+
+/* A write to RB3D_ZPASS_DATA sets the count to the value written in its
+   lanes, as the R3xx's ZB_ZPASS_DATA [12] (Mesa writes 0 [11]), and the
+   draws after it count. No enable of the chip's count is known; the
+   model counts from this write to the next store, which bracket each
+   count Mesa reads [11], so that a draw outside a query keeps gfx3d's
+   span compilers (modelled: a count read or stored again after a store,
+   without a write between, misses the draws after the store). */
+void
+radeon_gfx3d_set_zpass(radeon_t *dev, uint32_t val, uint32_t mask)
+{
+    const uint32_t n = radeon_gfx3d_zpass(dev);
+
+    gfx3d_guard_take(dev->lane.guard);
+    gfx3d_renderer_set_passed(dev->lane.renderer, (n & ~mask) | (val & mask));
+    gfx3d_guard_give(dev->lane.guard);
+    dev->r3d.counting = 1;
+}
+
+/* A write of addr to RB3D_ZPASS_ADDR: the count, a little-endian dword,
+   stored at addr's [31:2] [12], as Mesa reads it back (LE32_TO_CPU)
+   [11]; the count holds until the next write to RB3D_ZPASS_DATA. */
+void
+radeon_gfx3d_store_zpass(radeon_t *dev, uint32_t addr)
+{
+    const uint32_t n    = radeon_gfx3d_zpass(dev);
+    uint8_t        b[4] = { (uint8_t) n, (uint8_t) (n >> 8), (uint8_t) (n >> 16), (uint8_t) (n >> 24) };
+
+    radeon_mc_write(dev, addr & ~3u, b, 4);
+    dev->r3d.counting = 0;
 }

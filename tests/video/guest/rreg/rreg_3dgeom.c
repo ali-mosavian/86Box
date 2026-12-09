@@ -3121,19 +3121,22 @@ static void
 e_color_endian(rr *r)
 {
     g3 g;
+    static u32 (*const sw[3])(u32)   = { swap16, swap32, swaphalf };
+    static const char *const name[3] = { "word-swap", "dword-swap", "half-dword-swap (code 3 unnamed: inferred)" };
     if (!rr_case(r, "rreg-e-color-endian", "3D chapter Colour buffer: COLORPITCH COLOR_ENDIAN [19:18] 1 word, 2 dword "
-                                           "swap (Mesa radeon_reg.h)"))
+                                           "swap (Mesa radeon_reg.h), the M6 RRG endian converters' 16-bit, 32-bit "
+                                           "and half-dword swaps"))
         return;
     if (!g3_open(r, &g, 64, 64, CFMT_ARGB8888))
         return;
-    for (u32 k = 1; k <= 2; k++) {
+    for (u32 k = 1; k <= 3; k++) {
         g3_clear(r, &g, 0);
         reg(r, RB3D_COLORPITCH, 64u | (k << 18));
         g3_rect(r, -0.5f, -0.5f, 31.5f, 31.5f, 0.5f, 0xff336699u);
         g3_sync(r);
         ref_begin(&g.c, 0);
-        ref_box(0, 0, 31, 31, k == 1 ? swap16(0xff336699u) : swap32(0xff336699u));
-        ref_check(r, &g, k == 1 ? "word-swap" : "dword-swap");
+        ref_box(0, 0, 31, 31, sw[k - 1](0xff336699u));
+        ref_check(r, &g, name[k - 1]);
     }
     reg(r, RB3D_COLORPITCH, 64);
     g3_close(r);
@@ -3393,10 +3396,20 @@ e_zfloat(rr *r)
     zrect(r, 4, 36, 27, 59, 0.5f, 0xff0000ffu, F_LESS, 0);
     g3_sync(r);
     ref_check(r, &g, "float-less");
-    rr_note(r, "format 3 (24-bit float) is not described: its dword at a Z of 0.5 logged");
+    rr_note(r, "format 3 (24-bit float) is not described: its dword at a Z of 0.5 logged (the model's inferred "
+               "layout, the IEEE single's top 24 bits under the stencil byte, stores 3F0000h)");
     g3_depth(r, &g, 3, 0);
     g3_zfill(r, &g, 0.5f, 0, 0);
     rr_info(r, "format 3: depth dword at (10,10)", zread(r, &g, 10, 10));
+    rb3d(r, &g, RB_Z);
+    reg(r, RB3D_ZSTENCILCNTL, 3 | ZS_TEST(F_LESS));
+    ref_begin(&g.c, 0);
+    zref_fill(0.5f);
+    zrect(r, 4, 4, 27, 27, 0.25f, 0xff00ff00u, F_LESS, 0);
+    zrect(r, 36, 4, 59, 27, 0.75f, 0xffff0000u, F_LESS, 0);
+    zrect(r, 4, 36, 27, 59, 0.5f, 0xff0000ffu, F_LESS, 0);
+    g3_sync(r);
+    ref_check(r, &g, "float24-less");
     g3_close(r);
 }
 
@@ -4004,6 +4017,18 @@ e_zpass(rr *r)
     reg(r, RB3D_ZPASS_ADDR, rr_mc(r, at));
     g3_sync(r);
     rr_check(r, "the count stored at RB3D_ZPASS_ADDR", 64, vrd32(r, at));
+    reg(r, RB3D_ZPASS_DATA, 0);
+    reg(r, RB3D_ZSTENCILCNTL, ZS_TEST(F_NEVER));
+    g3_rect(r, 7.5f, 7.5f, 15.5f, 15.5f, 0.25f, 0xffffffffu);
+    g3_sync(r);
+    rr_check(r, "RB3D_ZPASS_DATA after a draw failing the depth test", 0, rd(r, RB3D_ZPASS_DATA));
+    reg(r, RB3D_ZPASS_DATA, 5);
+    reg(r, RB3D_ZSTENCILCNTL, ZS_TEST(F_LESS));
+    g3_rect(r, 7.5f, 7.5f, 15.5f, 15.5f, 0.25f, 0xffffffffu);
+    reg(r, RB3D_ZPASS_ADDR, rr_mc(r, at + 4));
+    g3_sync(r);
+    rr_check(r, "5 written, then 64 passing: the R3xx's ZB_ZPASS_DATA takes the value written (inferred)", 69,
+             vrd32(r, at + 4));
     g3_close(r);
 }
 
