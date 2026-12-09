@@ -144,7 +144,8 @@ nv_pgraph_error(nv_t *d, uint32_t source)
                                  NV4_PGRAPH_METHOD_CNT) ?
                        NV4_PGRAPH_INVALID_STATE : 0) |
                       (source & NV4_PGRAPH_DATA_ERROR ? NV4_PGRAPH_BAD_ARGUMENT : 0) |
-                      (source & NV4_PGRAPH_ILLEGAL_METHOD ? NV4_PGRAPH_PROTECTION_FAULT : 0) |
+                      // LIMIT_COLOR's as nouveau logs it on NV25, NV31 and G71 blits
+                      (source & (NV4_PGRAPH_ILLEGAL_METHOD | NV4_PGRAPH_LIMIT_COLOR) ? NV4_PGRAPH_PROTECTION_FAULT : 0) |
                       // INVALID_STATE on the NV10 family, whose NSTATUS sits higher
                       (source & NV4_PGRAPH_PROTECTION_ERROR ?
                        (d->chip->graph_nstatus_shift ? NV4_PGRAPH_INVALID_STATE : NV4_PGRAPH_PROTECTION_FAULT) : 0))

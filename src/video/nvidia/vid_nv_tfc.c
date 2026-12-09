@@ -29,7 +29,7 @@ nv10_tfc_settle(nv_t *d)
 }
 
 /* Holds a packet, and draws the packets held once they complete a row. A packet with a texel past the surface is
-   drawn alone, after those held, and refused there. */
+   drawn alone, after those held, and raises LIMIT_COLOR there. */
 static int
 nv10_tfc_hold(nv_t *d, uint64_t packet)
 {

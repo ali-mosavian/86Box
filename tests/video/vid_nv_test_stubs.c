@@ -7,8 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          Stubs shared by the NVIDIA NV4 to NV15 tests, for what the
- *          renderer bridge (vid_nv_gfx3d.c) reaches besides gfx3d:
- *          PFIFO's DMA state and PGRAPH's channel, and the host bus,
+ *          renderer bridge (vid_nv_gfx3d.c) and the 2D executor reach
+ *          besides gfx3d: PFIFO's DMA state, PGRAPH's channel and
+ *          errors, and the host bus,
  *          which these tests run without a clock for: they count the
  *          transfers it takes.
  */
@@ -84,4 +85,12 @@ nv_kept_write(nv_t *d, uint32_t addr, uint32_t value)
     (void) d;
     (void) addr;
     (void) value;
+}
+
+/* PGRAPH's errors (vid_nv_pgraph.c): these tests' chips, with no error interrupt, raise none. */
+void
+nv_pgraph_error(nv_t *d, uint32_t source)
+{
+    (void) d;
+    (void) source;
 }

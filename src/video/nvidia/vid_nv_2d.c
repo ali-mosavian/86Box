@@ -280,6 +280,21 @@ nv_2d_pixel_past(const nv_t *d, const nv_2d_surface_t *surface, int64_t x, int64
     return last > surface->limit || last + surface->base > d->svga.vram_mask;
 }
 
+/* A draw that reaches past its colour surface's limit or the end of video memory. From the TNT on PGRAPH raises
+   LIMIT_COLOR, NSTATUS PROTECTION_FAULT, and takes the method: nouveau logs it so for NV25, NV31 and G71 blits (class
+   9Fh at SIZE, 308h), and NVIDIA's RMs take it as any other error (3.68 and 29.57 go on, 71.86 stops the channel).
+   A fill or a blit draws none of its pixels, a line, a triangle or a texel stream those before the first past the
+   limit; what the hardware draws is not known. The RIVA 128, which has no NSOURCE here, refuses the draw. Returns
+   whether the method is taken. */
+static int
+nv_2d_past_limit(nv_t *d)
+{
+    if (!d->chip->graph_error_intr)
+        return 0;
+    nv_pgraph_error(d, NV4_PGRAPH_LIMIT_COLOR);
+    return 1;
+}
+
 /* Where a fill's pixels are drawn: inside `bounds` and, for an object that can fill, inside the surface's columns
    (and a swizzled surface's rows) and from its first row. */
 static nv_2d_rect_t
@@ -332,7 +347,7 @@ nv_2d_fill(nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect)
     if (box.left >= box.right || box.top >= box.bottom)
         return 1;
     if (nv_2d_pixel_past(d, surface, box.right - 1, box.bottom - 1))
-        return 0;
+        return nv_2d_past_limit(d);
 
     nv_2d_charge_fill(d, fill, (uint64_t) (box.right - box.left) * (box.bottom - box.top), 1);
     const nv_2d_combine_t *combine = &fill->combine;
@@ -447,7 +462,7 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
     }
     nv_2d_charge_fill(d, fill, 1, stop - begin);
     if (begin == stop)
-        return !refused;
+        return !refused || nv_2d_past_limit(d);
 
     gfx3d_blit_t op;
     if (length < INT32_MAX) {
@@ -488,7 +503,7 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
     }
 #undef NV_2D_LINE_X
 #undef NV_2D_LINE_Y
-    return !refused;
+    return !refused || nv_2d_past_limit(d);
 }
 
 void
@@ -550,7 +565,7 @@ nv_2d_triangle(nv_t *d, const nv_2d_fill_t *fill, const int32_t x[3], const int3
         nv_2d_fill_blit(&op, fill, triangle.box, &texel);
         nv_gfx3d_blit_triangle(d, &op, vertices);
     }
-    return triangle.refused == INT_MAX;
+    return triangle.refused == INT_MAX || nv_2d_past_limit(d);
 }
 
 /* Whether a blit copies its source's bytes: into a Y8, Y16 or Y32 surface, which keeps their low bits, from Y32, and
@@ -575,7 +590,7 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
         if (current->swizzled) {
             // The swizzled destination's pixels lie anywhere in it.
             if (nv_2d_pixel_past(d, current, (1 << current->log_width) - 1, (1 << current->log_height) - 1))
-                return 0;
+                return nv_2d_past_limit(d);
             address[surface] = current->base + current->offset;
             last[surface] = (uint32_t) (address[surface] + ((uint64_t) current->bytes << current->log_width
                                                                      << current->log_height) - 1);
@@ -586,7 +601,7 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
         const uint64_t limit = offset + (uint64_t) (blit->height - 1) * current->pitch +
                                blit->width * current->bytes - 1;
         if (!current->wrap && (limit > current->limit || limit + current->base > d->svga.vram_mask))
-            return 0;
+            return nv_2d_past_limit(d);
         address[surface] = current->base + offset;
         last[surface] = current->base + limit;
     }
@@ -1232,7 +1247,7 @@ nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, cons
             inside = 0;
         }
     }
-    return inside;
+    return inside || nv_2d_past_limit(d);
 }
 
 /* Pieces of a byte copy, each `length` bytes from `source` to `destination`: a system memory address, or a PGRAPH

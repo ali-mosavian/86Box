@@ -722,12 +722,14 @@ static void case_media_classes(nvc *n)
 }
 
 /* PGR018: a rectangle whose lower half lies past the end of the surface's DMA object (the 1 MB test VRAM object):
-   LIMIT_COLOR on the chip (NSOURCE bit 4), which the model does not raise; it holds the fill in CACHE1, so the channel
-   stops. The rows inside the object are compared where the channel goes on; the RM's answer is logged. */
+   LIMIT_COLOR (NSOURCE bit 4, NSTATUS PROTECTION_FAULT; nouveau's logs of NV25, NV31 and G71 blits), which the 71.x
+   RMs answer by stopping the channel and 3.68, 5.32 and 6.50 by going on. Which of the rectangle's pixels the chip
+   draws no source says: where the channel goes on they are logged, and the rest of the target is compared. */
 static void case_limit_color(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
+    u32               x, y;
     nvc_case_begin(n, "pg-limit-color");
     nvc_target_init(n, &t, NVC_S_X8R8G8B8, 32, 16, 0);
     t.offset = n->vram.size - t.pitch * t.h;
@@ -742,6 +744,10 @@ static void case_limit_color(nvc *n)
         nvc_case_end(n, 0);
         return;
     }
+    for (y = 8; y < t.h; y++)
+        for (x = 4; x < 24; x++)
+            t.care[y * t.w + x] = 0;
+    nvc_log(n, "  INFO the rectangle's pixel (10, 12) holds %08X", nvc_target_get(n, &t, 10, 12));
     nvc_case_end(n, &t);
 }
 

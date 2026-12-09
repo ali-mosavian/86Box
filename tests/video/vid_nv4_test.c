@@ -3024,6 +3024,9 @@ test_2d_xy_vertex_statuses(void)
               rd(r, 0x400520) == 0,
           "line: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400518),
           rd(r, 0x40051c), rd(r, 0x400520));
+    /* The line runs on to row 299, past the surface's limit from row 256: LIMIT_COLOR, which the RMs acknowledge. */
+    wr(r, 0x400100, rd(r, 0x400100));
+    wr(r, 0x400720, 1);
     nv4_method(r, 1, 0x480, 0x40005);    /* X out of range; its 18 bits, 5, below */
     nv4_method(r, 1, 0x484, 0xffff0000); /* Y out of range, below */
     CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x41 && rd(r, 0x400500) == 0x10 && rd(r, 0x400504) == 0x10 &&
@@ -7372,6 +7375,48 @@ test_2d_m2mf_fault(void)
     }
 }
 
+/* A fill or a blit whose pixels reach past its colour surface's limit (the surface DMA object ends at FFFFh, row 256
+   starts at 10000h) raises LIMIT_COLOR: NSOURCE bit 4, NSTATUS PROTECTION_FAULT, FIFO access off, the method taken
+   and nothing drawn. nouveau logs it so for NV25, NV31 and G71 blits (class 9Fh, SIZE). Before, the draw stayed in
+   CACHE1 with no interrupt, and the RMs' channel free waited on it for good (nvclass pg-limit-color). */
+static void
+test_2d_past_limit(void)
+{
+    static const struct {
+        uint32_t    object, format, from, to;
+        const char *what;
+    } cases[] = {
+        { 0x0101805e, 4, 0, 0x00ff0000, "5Eh rectangle" },
+        { 0x0101805f, 6, 0, 0x00ff0000, "5Fh blit into the last row" },
+        { 0x0101805f, 6, 0x00ff0000, 0, "5Fh blit from the last row" },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const int  fill = (cases[c].object & 0xff) == 0x5e;
+        nv3_rig_t *r    = nv4_2d_setup(cases[c].format, cases[c].object, fill ? 0x0c00 : 0);
+        uint8_t   *vram = nv3_rig_vram(r);
+
+        memset(vram, 0x5a, SURFACE_PITCH);
+        memset(vram + 255 * SURFACE_PITCH, 0x5a, SURFACE_PITCH);
+        if (fill) {
+            nv4_method(r, 1, 0x304, 0xf800);
+            nv4_method(r, 1, 0x400, cases[c].to);
+            nv4_method(r, 1, 0x404, 0x00020001);
+        } else {
+            nv4_method(r, 1, 0x300, cases[c].from);
+            nv4_method(r, 1, 0x304, cases[c].to);
+            nv4_method(r, 1, 0x308, 0x00020001);
+        }
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x10 &&
+                  rd(r, 0x400104) == tnt->error_status && !(rd(r, 0x400720) & 1),
+              "%s: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, NSTATUS %08x, FIFO %08x", cases[c].what,
+              rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
+        CHECK(vram32(r, 0) == 0x5a5a5a5a && vram32(r, 255 * SURFACE_PITCH) == 0x5a5a5a5a,
+              "%s: first row %08x, row 255 %08x", cases[c].what, vram32(r, 0), vram32(r, 255 * SURFACE_PITCH));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* M2MF's FORMAT (rnndb's INPUT_INC and OUTPUT_INC): byte i of a line moves from OFFSET_IN + i x the input increment
    to OFFSET_OUT + i x the output increment, LINE_LENGTH_IN bytes a line, and the bytes between stay. XP 29.57's
    vppConvert packs YV12's planes into YUY2 with 0201h (luma) and 0401h (chroma); vppColourControl takes the luma out
@@ -8871,6 +8916,7 @@ static const test_t twod_tests[] = {
     { "context notifier binds",    test_2d_context_notify_bind     },
     { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
     { "M2MF fault",                test_2d_m2mf_fault              },
+    { "past the limit",            test_2d_past_limit              },
     { "M2MF increments",           test_2d_m2mf_increments         },
     { "M2MF bus time",            test_2d_m2mf_bus_time           },
     { "palette bus time",          test_2d_palette_bus_time        },

@@ -444,7 +444,7 @@ reprogram PGRAPH after it.
 | 1 | DATA_ERROR | The method's data is invalid, for example `0104h` with a value above 1. |
 | 2 | PROTECTION_ERROR | Access violation: a surface DMA object whose base is off the surface's alignment or outside VRAM (envytools' MthdDmaSurf). `NSTATUS` INVALID_STATE on the NV10 family, PROTECTION_FAULT on NV4/NV5. |
 | 3 | RANGE_EXCEPTION | A value is out of range. |
-| 4 | LIMIT_COLOR | Drawing exceeded the color surface limit. |
+| 4 | LIMIT_COLOR | Drawing exceeded the color surface limit: a 2D draw past it (see [Model choices](#model-choices)); `NSTATUS` PROTECTION_FAULT. |
 | 5 | LIMIT_ZETA | Drawing exceeded the zeta surface limit. |
 | 6 | ILLEGAL_MTHD | The class has no such method, or the method is reserved for software. |
 | 7 | DMA_R_PROTECTION | A read through a DMA object violated it. The model raises it on the TNT and TNT2 for an M2MF copy past its input object ([2D](nvidia-nv15-2d.md), `39h`); no `NSTATUS` bit (nvhw `nv04_pgraph_blowup` maps none). |
@@ -1489,12 +1489,25 @@ where no NV15 measurement exists:
   DATA_ERROR. A valid method the model does not implement and an invalid flip
   method stay at the head of the queue instead of raising an error; in the
   traced workloads NVIDIA's drivers send flip data 0–3 only, so the stalls are
-  not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and
-  LIMIT_ZETA (the model clips a 3D draw to the surface and holds a 2D fill
-  that reaches past it), DMA_R/W_PROTECTION,
+  not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION and
+  LIMIT_ZETA (the model clips a 3D draw to the surface), DMA_R/W_PROTECTION,
   BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and
   `INTR` bits 8 and 9 (TLB_PRESENT_A/B): see
   [Open hardware checks](#open-hardware-checks).
+- A 2D fill, line, triangle, blit or texel upload whose pixels reach past its
+  colour surface's limit or the end of video memory raises LIMIT_COLOR
+  (`NSOURCE` bit 4, `NSTATUS` PROTECTION_FAULT) with FIFO access off, and the
+  method is taken. nouveau logs this for blits on NV25, NV31 and G71 (class
+  `9Fh` at SIZE, `308h`; freedesktop bugs 16911, 40485 and 48954). NVIDIA's
+  RMs take it as any error they do not handle: 3.68, 5.32 and 6.50 (and
+  29.57's handler) acknowledge it and go on; 71.84, 72.14 and Linux 71.86
+  write `DEAD000Dh` to the channel's error notifier and stop the channel
+  (nvclass `pg-limit-color`, traced on each). A fill or a blit draws nothing;
+  a line, a triangle or a texel upload draws its pixels up to the first one
+  past the limit. No source shows which pixels the hardware draws. Images and
+  GDI text still clip at the limit. Before, the method stayed in CACHE1 with
+  no interrupt, which also held up the display driver's channel: freeing the
+  channel hung Windows 98's 3.68 and 5.32, and XP at times restarted.
 - With `DEBUG_3` bits 20 and 21 set, every method but `0000h` raises DATA_ERROR
   before it runs, and a method that checks its value stores nothing
   (envytools' `MthdTest::mutate`; no driver sets bit 21). Before, bit 21 was
@@ -1556,7 +1569,7 @@ where no NV15 measurement exists:
 | Stage 2 | Meaning of `MMIO 400764h` bits 25 and 27–29; whether the stage runs with `CTX_CONTROL` bit 16 clear. |
 | Queue | Use of the second data word (`FIFO_DATA` high, `ST2_DH`, `TRAPPED_DATA_HIGH`); `FIFO_MTHD` bits 20 and 24. |
 | Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults or is too small for the record (envytools' `MthdNotify` leaves it untested). nvclass `notify-small` binds an 8-byte notifier object: 5.32 and 6.50 keep its limit 7, and the model writes no record and goes on; 71.84, 71.89 and 72.14 make the limit 107h, so the record fits. CTXSW_NOTIFY reporting on NV15. |
-| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none. It clips a 3D draw at the surface's limit and holds a 2D fill that reaches past it in CACHE1: nvclass `pg-limit-color` (a `5Eh` rectangle past the end of its surface's DMA object) stops the channel on every chip, with no interrupt for the RM, and Windows 98's 3.68 and 5.32 hang freeing that channel. |
+| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none of them. It clips a 3D draw at the surface's limit. LIMIT_COLOR is raised for a 2D draw past the colour surface's limit ([Model choices](#model-choices)); which of its pixels the hardware draws is open. |
 | `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check). NVIDIA's drivers' own 3D paths never send them; nvclass `pg-surf3d-clip` sends both to `53h` through the RMs: the NV10 family, and the TNT2 under 71.84 and 72.14 (`DEBUG_3` bit 25 set), take them without an error; the TNT, whose `DEBUG_3` has no bit 25, reports ILLEGAL_MTHD and its RM goes on. What the clip does to a draw is not checked. |
 | Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26), and what `DEBUG_3` bit 14 (reload the object on a subchannel switch) changes. NVIDIA's drivers leave both `DEBUG_3` bits clear, so the model stores them only. |
 | Patch | Whether NV15 computes PATCH_VALID itself, with which rule, and what `DEBUG_1` bit 20 and `DEBUG_3` bit 14 change on NV15. |

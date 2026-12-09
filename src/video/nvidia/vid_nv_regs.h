@@ -36,6 +36,7 @@
 #define NV4_PGRAPH_NOTIFICATION 1u
 #define NV4_PGRAPH_DATA_ERROR 0x2u /* NSOURCE: a method's value, or the class of the object it binds, is wrong */
 #define NV4_PGRAPH_PROTECTION_ERROR 0x4u /* NSOURCE: a surface DMA object PGRAPH cannot use */
+#define NV4_PGRAPH_LIMIT_COLOR 0x10u /* NSOURCE: a 2D draw reached past its colour surface's limit */
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_DMA_R_PROTECTION 0x80u /* NSOURCE: a DMA read past its object (rnndb, nouveau) */
 #define NV4_PGRAPH_DMA_W_PROTECTION 0x100u /* NSOURCE: a DMA write past its object */
@@ -48,7 +49,7 @@
 #define NV4_PGRAPH_STATE_IN_USE 0x0800u /* NSTATUS of a DOUBLE_NOTIFY or NOTIFY_IN_USE */
 #define NV4_PGRAPH_INVALID_STATE 0x1000u /* NSTATUS of a STATE_INVALID */
 #define NV4_PGRAPH_BAD_ARGUMENT 0x2000u /* NSTATUS of a DATA_ERROR */
-#define NV4_PGRAPH_PROTECTION_FAULT 0x4000u /* NSTATUS of an ILLEGAL_MTHD */
+#define NV4_PGRAPH_PROTECTION_FAULT 0x4000u /* NSTATUS of an ILLEGAL_MTHD or a LIMIT_COLOR */
 #define NV4_NOTIFY_PROTECTION_FAULT 0x4000u
 #define NV4_NOTIFY_ARMED 0x00010000u
 #define NV4_NOTIFY_AWAKEN 0x00100000u

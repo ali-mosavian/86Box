@@ -257,8 +257,9 @@ typedef struct {
    the operation is refused, which may come after part of it was drawn.
    Lines and triangles draw only inside `bounds`; a line leaves out its
    last pixel. A line or a triangle reaching past the surface's limit or the
-   end of VRAM draws its pixels, or its rows, up to the first that does and
-   is refused there. */
+   end of VRAM draws its pixels, or its rows, up to the first that does; a
+   fill or a blit draws none. From the TNT on that raises LIMIT_COLOR and
+   the operation is done; on the RIVA 128 it is refused. */
 uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
 uint32_t nv_2d_rgb555_to_rgb888(uint16_t color);
 uint16_t nv_2d_rgb888_to_rgb565(uint32_t color);
