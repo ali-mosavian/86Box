@@ -37,6 +37,8 @@ gfx3d_test(gfx3d_clip_tests gfx3d_clip_test.c)
 add_test(NAME Gfx3D.Clip COMMAND gfx3d_clip_tests)
 # the blitter's throughput, run by hand
 gfx3d_test(gfx3d_blit_bench gfx3d_blit_bench.c)
+# the scanout composite's, run by hand
+gfx3d_test(gfx3d_compose_bench gfx3d_compose_bench.c)
 
 # each host GPU backend against software
 set(gfx3d_tested software)

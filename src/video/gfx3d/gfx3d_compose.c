@@ -581,22 +581,122 @@ overlay_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const gfx3d_o
     return ok;
 }
 
+/* a / d rounded down, d above 0. */
+static int64_t
+floor_div(int64_t a, int64_t d)
+{
+    return (a >= 0) ? (a / d) : -((d - 1 - a) / d);
+}
+
+/* An axis walked along a line: at distance k its place, the accumulator over the denominator rounded down as
+   gfx3d_step_place gives it, and what is left; carried from k to k + 1 without a division, but afresh where an
+   accumulator that is not held wraps. */
+typedef struct overlay_walk_t {
+    const gfx3d_step_t *s;
+    int                 at; /* whether k is placed */
+    uint32_t            k;
+    uint32_t            acc; /* not held: the accumulator modulo 2^32 */
+    int64_t             place;
+    uint64_t            left;
+    uint64_t            den;
+    int                 den_log2; /* of a denominator a power of 2, else -1 */
+    int64_t             whole;    /* the step over den, rounded down, and what is left */
+    uint64_t            part;
+} overlay_walk_t;
+
+static void
+overlay_walk_init(overlay_walk_t *w, const gfx3d_step_t *s)
+{
+    const int64_t den  = s->denominator ? s->denominator : 1;
+    const int64_t step = s->clamp ? (int64_t) (int32_t) s->step : (int64_t) s->step;
+
+    w->s        = s;
+    w->at       = 0;
+    w->den      = (uint64_t) den;
+    w->den_log2 = -1;
+    for (int n = 0; n < 33; n++)
+        if (((int64_t) 1 << n) == den)
+            w->den_log2 = n;
+    w->whole = floor_div(step, den);
+    w->part  = (uint64_t) (step - w->whole * den);
+}
+
+/* Places distance k afresh, by division. */
+__attribute__((noinline)) static void
+overlay_walk_place(overlay_walk_t *w, uint32_t k)
+{
+    const gfx3d_step_t *s = w->s;
+
+    if (s->clamp) {
+        const int64_t acc = (int64_t) (int32_t) s->phase + (int64_t) k * (int32_t) s->step;
+
+        w->place = floor_div(acc, (int64_t) w->den);
+        w->left  = (uint64_t) (acc - w->place * (int64_t) w->den);
+    } else {
+        w->acc   = s->phase + k * s->step;
+        w->place = (int64_t) (w->acc / w->den);
+        w->left  = w->acc % w->den;
+    }
+    w->k  = k;
+    w->at = 1;
+}
+
+/* Places distance k: from k - 1 on, else afresh. */
+static inline void
+overlay_walk_to(overlay_walk_t *w, uint32_t k)
+{
+    const gfx3d_step_t *s = w->s;
+
+    if (w->at && (k == w->k))
+        return;
+    if (!w->at || (k != (w->k + 1)) || (!s->clamp && ((uint32_t) (w->acc + s->step) < w->acc))) {
+        overlay_walk_place(w, k);
+        return;
+    }
+    w->acc += s->step;
+    w->place += w->whole;
+    w->left += w->part;
+    if (w->left >= w->den) {
+        w->left -= w->den;
+        w->place++;
+    }
+    w->k = k;
+}
+
+/* The weight of 256 of the place's next texel, as gfx3d_step_weight gives it. */
+static uint32_t
+overlay_walk_weight(const overlay_walk_t *w)
+{
+    return (uint32_t) ((w->den_log2 >= 0) ? ((w->left << 8) >> w->den_log2) : ((w->left << 8) / w->den));
+}
+
 /* An axis's four taps at distance k with kernels: their texels and phase. */
 typedef struct overlay_taps_t {
     int          t[4];
     unsigned int phase;
 } overlay_taps_t;
 
+static inline overlay_taps_t
+overlay_walk_taps(overlay_walk_t *w, int origin, uint32_t k, unsigned int spacing)
+{
+    overlay_taps_t taps;
+    int64_t        n;
+
+    overlay_walk_to(w, k);
+    n          = w->place - 1;
+    taps.phase = overlay_walk_weight(w) >> 5;
+    for (int t = 0; t < 4; t++)
+        taps.t[t] = gfx3d_step_hold(w->s, origin + (n + t) * ((int64_t) 1 << spacing));
+    return taps;
+}
+
 static overlay_taps_t
 overlay_taps(const gfx3d_step_t *s, int origin, uint32_t k, unsigned int spacing)
 {
-    const int64_t  n = gfx3d_step_place(s, k) - 1;
-    overlay_taps_t taps;
+    overlay_walk_t w;
 
-    taps.phase = gfx3d_step_weight(s, k) >> 5;
-    for (int t = 0; t < 4; t++)
-        taps.t[t] = gfx3d_step_hold(s, origin + (n + t) * ((int64_t) 1 << spacing));
-    return taps;
+    overlay_walk_init(&w, s);
+    return overlay_walk_taps(&w, origin, k, spacing);
 }
 
 /* floor((s + 16) / 32) clamped to 0 to 255. */
@@ -625,12 +725,35 @@ typedef struct overlay_column_t {
     int32_t v[3];
 } overlay_column_t;
 
-/* A plane's columns filtered along y at rows of weights w, for the line's pixels to look up again. */
+/* A channel of a plane read a byte a texel: texel t of row r at base[r] + t * stride, its stored byte flipped by
+   flip, or blank[r] (not -1) where the row is blank. */
+typedef struct overlay_bytes_t {
+    unsigned int stride;
+    uint32_t     flip;
+    uint32_t     base[4];
+    int32_t      blank[4];
+} overlay_bytes_t;
+
+#define OVERLAY_SPAN 4096
+
+/* A plane's columns of the whole line filtered along y ahead of its pixels, texels lo to lo + n - 1; n 0 where the
+   line's taps reach further, or a texel lies outside memory. */
+typedef struct overlay_span_t {
+    int     lo;
+    int     n;
+    uint8_t v[2][OVERLAY_SPAN];
+} overlay_span_t;
+
+/* A plane's columns filtered along y at rows of weights w, for the line's pixels to look up again: a span of the
+   line's, or a cache. Its channels read a byte a texel where bytes is set. */
 typedef struct overlay_columns_t {
     overlay_plane_t  plane;
     unsigned int     spacing;
     int              rows[4];
     const int8_t    *w;
+    int              bytes;
+    overlay_bytes_t  ch[2];
+    overlay_span_t   span;
     overlay_column_t c[OVERLAY_COLUMNS];
 } overlay_columns_t;
 
@@ -668,6 +791,16 @@ overlay_plane_texel(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_p
     }
 }
 
+/* Channel b's texel t of row r, as overlay_luma, overlay_chroma and overlay_plane_byte read it. */
+static inline int32_t
+overlay_bytes_texel(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, const overlay_bytes_t *b, unsigned int r, int t,
+                    int *ok)
+{
+    if (b->blank[r] >= 0)
+        return b->blank[r];
+    return (int32_t) (overlay_read(m, b->base[r] + (uint32_t) t * b->stride, 1, o->source.wrap, ok) ^ b->flip);
+}
+
 /* Column t of a plane filtered along y, from its cache or read and filtered into it. */
 static const int32_t *
 overlay_column(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, int t, int *ok)
@@ -686,7 +819,11 @@ overlay_column(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_column
 
             if (!cols->w[r])
                 continue;
-            overlay_plane_texel(m, o, cols->plane, t, cols->rows[r], texel, &c->ok);
+            if (!cols->bytes)
+                overlay_plane_texel(m, o, cols->plane, t, cols->rows[r], texel, &c->ok);
+            else
+                for (unsigned int ch = 0; ch < n; ch++)
+                    texel[ch] = overlay_bytes_texel(m, o, &cols->ch[ch], r, t, &c->ok);
             for (unsigned int ch = 0; ch < n; ch++)
                 s[ch] += (int64_t) cols->w[r] * texel[ch];
         }
@@ -698,10 +835,10 @@ overlay_column(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_column
     return c->v;
 }
 
-/* A plane's values at x taps x of weights w, the columns filtered along y first. */
-static void
-overlay_kernel_value(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, const overlay_taps_t *x,
-                     const int8_t *w, int32_t out[3], int *ok)
+/* A plane's values at x taps x of weights w through its columns' cache. */
+__attribute__((noinline)) static void
+overlay_kernel_cached(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, const overlay_taps_t *x,
+                      const int8_t *w, int32_t out[3], int *ok)
 {
     const unsigned int n    = overlay_plane_values(cols->plane);
     int64_t            s[3] = { 0, 0, 0 };
@@ -719,10 +856,34 @@ overlay_kernel_value(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_
         out[ch] = overlay_kernel_round(s[ch]);
 }
 
-/* The line's columns of the overlay's planes with kernels: Y or RGB, and U and V, or U and V apart. */
+/* A plane's values at x taps x of weights w, the columns filtered along y first: from the line's span where the
+   taps lie in it, which every texel of read, else through the cache. */
+static inline void
+overlay_kernel_value(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, const overlay_taps_t *x,
+                     const int8_t *w, int32_t out[3], int *ok)
+{
+    const overlay_span_t *sp = &cols->span;
+    const uint32_t        n  = (uint32_t) sp->n;
+
+    if (((uint32_t) (x->t[0] - sp->lo) < n) && ((uint32_t) (x->t[1] - sp->lo) < n) && ((uint32_t) (x->t[2] - sp->lo) < n)
+        && ((uint32_t) (x->t[3] - sp->lo) < n)) {
+        for (unsigned int ch = 0; ch < overlay_plane_values(cols->plane); ch++) {
+            const uint8_t *v = sp->v[ch] - sp->lo;
+
+            out[ch] = overlay_kernel_round(w[0] * v[x->t[0]] + w[1] * v[x->t[1]] + w[2] * v[x->t[2]] + w[3] * v[x->t[3]]);
+        }
+        return;
+    }
+    overlay_kernel_cached(m, o, cols, x, w, out, ok);
+}
+
+/* The line's columns of the overlay's planes with kernels: Y or RGB, and U and V, or U and V apart; and its axes
+   along x, Y's and the chroma's. */
 typedef struct overlay_kernel_line_t {
     overlay_columns_t luma;
     overlay_columns_t chroma[2];
+    overlay_walk_t    x;
+    overlay_walk_t    c[2];
 } overlay_kernel_line_t;
 
 static void
@@ -733,28 +894,160 @@ overlay_columns_init(overlay_columns_t *cols, overlay_plane_t plane, unsigned in
     cols->plane   = plane;
     cols->spacing = spacing;
     cols->w       = kernel[rows->phase];
+    cols->bytes   = 0;
+    cols->span.n  = 0;
     memcpy(cols->rows, rows->t, sizeof(cols->rows));
 }
 
+/* Channel ch of a plane as bytes stride apart from byte at of buffer b's rows, its blank rows plane k's
+   (overlay_active_row) of value blank, its stored bytes flipped by flip. A buffer not of plain rows reads as its
+   plane does. */
 static void
-overlay_kernel_line_init(overlay_kernel_line_t *l, const gfx3d_overlay_t *o, uint32_t row)
+overlay_columns_bytes(overlay_columns_t *cols, const gfx3d_overlay_t *o, unsigned int ch, const gfx3d_buffer_t *b,
+                      unsigned int stride, uint32_t at, unsigned int k, int32_t blank, uint32_t flip)
 {
-    const gfx3d_overlay_kernels_t *kn   = o->kernels;
-    const overlay_taps_t           rows = overlay_taps(&o->step_y, o->src_y, row, 0);
+    overlay_bytes_t *c = &cols->ch[ch];
 
-    if (!overlay_yuv(o->source.format)) {
+    if ((b->layout != GFX3D_LAYOUT_ROWS) || (ch && !cols->bytes))
+        return;
+    cols->bytes = 1;
+    c->stride   = stride;
+    c->flip     = flip;
+    for (unsigned int r = 0; r < 4; r++) {
+        int v = cols->rows[r];
+
+        c->blank[r] = overlay_active_row(o, k, &v) ? -1 : blank;
+        c->base[r]  = gfx3d_address(b, 0, v, 1) + at;
+    }
+}
+
+/* The texels the taps of distances k0 to k1 along an axis read, as lo and hi: from its place at each end, which the
+   others lie between unless an accumulator that is not held wraps (their pixels then read through the cache), its
+   taps from place - 1 to place + 2 spacing apart, held. */
+static void
+overlay_reach(overlay_walk_t *w, int origin, unsigned int spacing, uint32_t k0, uint32_t k1, int *lo, int *hi)
+{
+    const gfx3d_step_t *s = w->s;
+    int64_t             p0;
+    int64_t             p1;
+
+    overlay_walk_to(w, k1);
+    p1 = w->place;
+    overlay_walk_to(w, k0);
+    p0 = w->place;
+    if (p0 > p1) {
+        const int64_t t = p0;
+
+        p0 = p1;
+        p1 = t;
+    }
+    *lo = gfx3d_step_hold(s, origin + (p0 - 1) * ((int64_t) 1 << spacing));
+    *hi = gfx3d_step_hold(s, origin + (p1 + 2) * ((int64_t) 1 << spacing));
+}
+
+/* A plane's span of texels lo to hi, filtered along y once for the line from its byte channels; none where it is
+   longer than a span holds or a texel it reads lies outside memory. */
+static void
+overlay_span_fill(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_columns_t *cols, int lo, int hi)
+{
+    const unsigned int n  = overlay_plane_values(cols->plane);
+    overlay_span_t    *sp = &cols->span;
+    int                ok = 1;
+    int32_t            sum[OVERLAY_SPAN];
+    int                count;
+
+    sp->n = 0;
+    if (!cols->bytes || (hi < lo) || (((int64_t) hi - lo) >= OVERLAY_SPAN))
+        return;
+    count = hi - lo + 1;
+    for (unsigned int ch = 0; ch < n; ch++) {
+        const overlay_bytes_t *b = &cols->ch[ch];
+
+        memset(sum, 0, sizeof(sum[0]) * (size_t) count);
+        for (unsigned int r = 0; r < 4; r++) {
+            const int32_t  w     = cols->w[r];
+            const uint32_t first = b->base[r] + (uint32_t) lo * b->stride;
+            const uint32_t at    = (o->source.wrap && m->size) ? (first & (m->size - 1)) : first;
+            const uint64_t bytes = (uint64_t) (count - 1) * b->stride + 1;
+
+            if (!w)
+                continue;
+            if (b->blank[r] >= 0) {
+                for (int t = 0; t < count; t++)
+                    sum[t] += w * b->blank[r];
+            } else if (!m->pages && (at < m->size) && (((uint64_t) m->size - at) >= bytes)) {
+                const uint8_t *p = m->base + at; /* the row's texels as they lie */
+
+                for (int t = 0; t < count; t++)
+                    sum[t] += w * (int32_t) (p[(size_t) t * b->stride] ^ b->flip);
+            } else
+                for (int t = 0; t < count; t++)
+                    sum[t] += w * overlay_bytes_texel(m, o, b, r, lo + t, &ok);
+        }
+        for (int t = 0; t < count; t++)
+            sp->v[ch][t] = (uint8_t) overlay_kernel_round(sum[t]);
+    }
+    if (ok) {
+        sp->lo = lo;
+        sp->n  = count;
+    }
+}
+
+/* The line's planes for its distances k0 to k1 along x of source memory m: their rows, their byte channels where
+   they read a byte a texel (planes of their own; a 4:2:2 source's bytes where it wraps, as its pairs then read byte
+   by byte), and their spans. */
+static void
+overlay_kernel_line_init(overlay_kernel_line_t *l, const gfx3d_memory_t *m, const gfx3d_overlay_t *o, uint32_t row, uint32_t k0,
+                         uint32_t k1)
+{
+    const gfx3d_overlay_kernels_t *kn     = o->kernels;
+    const overlay_taps_t           rows   = overlay_taps(&o->step_y, o->src_y, row, 0);
+    const gfx3d_format_t           f      = o->source.format;
+    const uint32_t                 flip   = (uint32_t) overlay_stored_chroma(o, 0);
+    const int                      packed = (f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY);
+    const uint32_t                 uyvy   = f == GFX3D_FMT_UYVY;
+    int                            lo;
+    int                            hi;
+
+    overlay_walk_init(&l->x, &o->step_x);
+    if (!overlay_yuv(f)) {
         overlay_columns_init(&l->luma, OVERLAY_PLANE_RGB, kn->x_spacing_log2[0], &rows, kn->taps[1][0]);
         return;
     }
     overlay_columns_init(&l->luma, OVERLAY_PLANE_Y, kn->x_spacing_log2[0], &rows, kn->taps[1][0]);
+    if (!packed)
+        overlay_columns_bytes(&l->luma, o, 0, &o->source.buffer, 1, 0, 0, overlay_blank(o, 0, 0), 0);
+    else if (o->source.wrap && m->size)
+        overlay_columns_bytes(&l->luma, o, 0, &o->source.buffer, 2, uyvy, 0, overlay_blank(o, 0, 0), 0);
+    overlay_reach(&l->x, o->src_x, kn->x_spacing_log2[0], k0, k1, &lo, &hi);
+    overlay_span_fill(m, o, &l->luma, lo, hi);
     if (overlay_planar_steps(o)) {
         const overlay_taps_t chroma_rows = overlay_taps(&o->planar_y, o->chroma_src_y, row, 0);
 
-        for (unsigned int p = 0; p < 2; p++)
+        for (unsigned int p = 0; p < 2; p++) {
             overlay_columns_init(&l->chroma[p], (overlay_plane_t) (OVERLAY_PLANE_U + p), kn->x_spacing_log2[1], &chroma_rows,
                                  kn->taps[1][1]);
-    } else
-        overlay_columns_init(&l->chroma[0], OVERLAY_PLANE_UV, kn->x_spacing_log2[1], &rows, kn->taps[1][1]);
+            overlay_columns_bytes(&l->chroma[p], o, 0, &o->chroma[p], 1, 0, 1, overlay_blank(o, 1, 1 + p), flip);
+            overlay_walk_init(&l->c[p], &o->planar_x[p]);
+            overlay_reach(&l->c[p], o->chroma_src_x[p], kn->x_spacing_log2[1], k0, k1, &lo, &hi);
+            overlay_span_fill(m, o, &l->chroma[p], lo, hi);
+        }
+        return;
+    }
+    overlay_columns_init(&l->chroma[0], OVERLAY_PLANE_UV, kn->x_spacing_log2[1], &rows, kn->taps[1][1]);
+    overlay_walk_init(&l->c[0], &o->chroma_x);
+    if (!packed || !o->source.wrap || !m->size)
+        return;
+    for (unsigned int c = 0; c < 2; c++) /* U, then V, of each pair */
+        overlay_columns_bytes(&l->chroma[0], o, c, &o->source.buffer, 4, 2 * c + !uyvy, 1, overlay_blank(o, 1, 1 + c), flip);
+    if (o->chroma_x.denominator)
+        overlay_reach(&l->c[0], overlay_pair_origin(o), kn->x_spacing_log2[1], k0, k1, &lo, &hi);
+    else { /* the pairs of Y's taps */
+        overlay_reach(&l->x, o->src_x, kn->x_spacing_log2[0], k0, k1, &lo, &hi);
+        lo >>= 1;
+        hi >>= 1;
+    }
+    overlay_span_fill(m, o, &l->chroma[0], lo, hi);
 }
 
 /* The overlay's pixel at pixel i of line j, k = i >> hold_log2, through its kernels; 0 where a texel it reads lies
@@ -764,7 +1057,7 @@ overlay_kernel_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const 
                       uint32_t j, overlay_kernel_line_t *l, overlay_pixel_t *px)
 {
     const gfx3d_overlay_kernels_t *kn = o->kernels;
-    const overlay_taps_t           x  = overlay_taps(&o->step_x, o->src_x, k, kn->x_spacing_log2[0]);
+    const overlay_taps_t           x  = overlay_walk_taps(&l->x, o->src_x, k, kn->x_spacing_log2[0]);
     int                            ok = 1;
     int32_t                        luma[3];
     int32_t                        uv[3];
@@ -776,7 +1069,7 @@ overlay_kernel_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const 
     }
     if (overlay_planar_steps(o)) {
         for (unsigned int p = 0; p < 2; p++) {
-            const overlay_taps_t c = overlay_taps(&o->planar_x[p], o->chroma_src_x[p], k, kn->x_spacing_log2[1]);
+            const overlay_taps_t c = overlay_walk_taps(&l->c[p], o->chroma_src_x[p], k, kn->x_spacing_log2[1]);
 
             overlay_kernel_value(m, o, &l->chroma[p], &c, kn->taps[0][1][c.phase], &uv[p], &ok);
         }
@@ -784,7 +1077,7 @@ overlay_kernel_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const 
         overlay_taps_t c = x;
 
         if (o->chroma_x.denominator)
-            c = overlay_taps(&o->chroma_x, overlay_pair_origin(o), k, kn->x_spacing_log2[1]);
+            c = overlay_walk_taps(&l->c[0], overlay_pair_origin(o), k, kn->x_spacing_log2[1]);
         else
             for (unsigned int t = 0; t < 4; t++)
                 c.t[t] = x.t[t] >> 1;
@@ -855,6 +1148,9 @@ gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
     uint32_t               r;
     overlay_tap_t          row;
     overlay_kernel_line_t  kernel_line;
+    overlay_pixel_t        px        = { 0, 0 };
+    int                    sampled   = -1;
+    uint32_t               sampled_k = 0;
     int                    x0;
     int                    x1;
 
@@ -864,21 +1160,25 @@ gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
     r   = (uint32_t) j >> overlay->y_shift;
     row = overlay_tap(overlay, &overlay->step_y, overlay->src_y, r, overlay->filter_y);
     if (overlay->kernels)
-        overlay_kernel_line_init(&kernel_line, overlay, r);
+        overlay_kernel_line_init(&kernel_line, src, overlay, r, ((uint32_t) x0 - (uint32_t) overlay->x) >> overlay->hold_log2,
+                                 ((uint32_t) (x1 - 1) - (uint32_t) overlay->x) >> overlay->hold_log2);
+    /* a pixel sampled when a column first needs it, once a distance k: the pixels it holds over show it all */
     for (int x = x0; x < x1; x++) {
-        const uint32_t  i       = (uint32_t) x - (uint32_t) overlay->x;
-        int             sampled = -1; /* when a column first needs it */
-        overlay_pixel_t px      = { 0, 0 };
+        const uint32_t i = (uint32_t) x - (uint32_t) overlay->x;
+        const uint32_t k = i >> overlay->hold_log2;
 
+        if (k != sampled_k)
+            sampled = -1;
         for (int n = 0; n < covers; n++) {
             uint32_t *d     = &line[x * covers + n];
             int       shows = 0;
 
             if (overlay->keys.enable || shows_over(&overlay->key, *d)) {
-                if (sampled < 0)
-                    sampled = overlay->kernels
-                        ? overlay_kernel_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, &kernel_line, &px)
-                        : overlay_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, r, &row, &px);
+                if (sampled < 0) {
+                    sampled   = overlay->kernels ? overlay_kernel_sample(mem, src, overlay, i, k, (uint32_t) j, &kernel_line, &px)
+                                                 : overlay_sample(mem, src, overlay, i, k, (uint32_t) j, r, &row, &px);
+                    sampled_k = k;
+                }
                 shows = sampled && overlay_shows(mem, overlay, x, y, *d, &px);
             }
             if (shows || (overlay->merge.mode == GFX3D_MERGE_KEY_ALPHA))
