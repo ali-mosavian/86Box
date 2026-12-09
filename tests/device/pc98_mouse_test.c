@@ -53,6 +53,18 @@ timer_stop(pc_timer_t *timer)
 {
     timer_disable(timer);
 }
+void
+fdc_set_irq(fdc_t *fdc, int irq)
+{
+    (void) fdc;
+    (void) irq;
+}
+void
+fdc_set_dma_ch(fdc_t *fdc, int dma_ch)
+{
+    (void) fdc;
+    (void) dma_ch;
+}
 int
 device_get_instance(void)
 {
