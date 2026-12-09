@@ -2,7 +2,9 @@
 // the file's name, and Show in folder, Copy and Use as its picture, which
 // makes it the machine's picture in the Library. A copied screenshot says
 // "Screenshot copied" with no name. It goes after four seconds, or once the
-// mouse leaves it. show() brings it.
+// mouse leaves it; while the mouse is captured, when the pointer can't get
+// there, it says what frees the mouse and stays until four seconds after
+// that. show() brings it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -14,11 +16,21 @@ Item {
     // The saved file, or empty for a copy
     property string file: ""
     property bool shown: false
+    // How long it stays, in milliseconds, once the pointer can reach it
+    property int lasting: 4000
+    readonly property bool held: machine !== null && machine.mouse.captured
+    readonly property string freeKeys: machine ? (machine.keys.release_mouse || "") : ""
 
     function show(file) {
         root.file = file
         shown = true
-        lasting.restart()
+        timer.restart()
+    }
+
+    objectName: "screenshotCard"
+    onHeldChanged: {
+        if (!held && shown)
+            timer.restart()
     }
 
     // As wide as its links need, the name cut short to fit
@@ -30,16 +42,16 @@ Item {
     Accessible.name: title.text
 
     Timer {
-        id: lasting
+        id: timer
 
-        interval: 4000
-        onTriggered: if (!hover.hovered) root.shown = false
+        interval: root.lasting
+        onTriggered: if (!hover.hovered && !root.held) root.shown = false
     }
 
     HoverHandler {
         id: hover
 
-        onHoveredChanged: if (!hovered && !lasting.running) root.shown = false
+        onHoveredChanged: if (!hovered && !timer.running && !root.held) root.shown = false
     }
 
     PopoverFrame {
@@ -109,6 +121,32 @@ Item {
                     text: qsTr("Use as its picture")
                     font.pixelSize: Theme.smallSize
                     onClicked: root.machine.files.useAsPicture(root.file)
+                }
+            }
+
+            // The pointer can't reach the card while the mouse is held
+            Row {
+                Layout.topMargin: 4
+                visible: root.held && root.freeKeys !== ""
+                spacing: 6
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Stays until")
+                    font.pixelSize: Theme.smallSize
+                    color: Theme.fg3
+                }
+
+                KeyHint {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.freeKeys
+                }
+
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("frees the mouse")
+                    font.pixelSize: Theme.smallSize
+                    color: Theme.fg3
                 }
             }
         }

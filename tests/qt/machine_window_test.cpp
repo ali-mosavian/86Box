@@ -760,6 +760,43 @@ TEST_F(MachineWindowTest, ASavedScreenshotShowsItsCard)
     EXPECT_TRUE(machine.calls.contains("copyPicture:" + file));
 }
 
+/* While the mouse is captured the pointer can't reach the card in time:
+   it says what frees the mouse and stays until a while after that */
+TEST_F(MachineWindowTest, AScreenshotsCardStaysWhileTheMouseIsCaptured)
+{
+    machine.shortcuts.insert(QStringLiteral("release_mouse"), QStringLiteral("Ctrl End"));
+    emit machine.keysChanged();
+    /* Hidden until it shows, so found among every item */
+    QQuickItem                       *card = nullptr;
+    std::function<void(QQuickItem *)> look = [&](QQuickItem *item) {
+        if (item->objectName() == QStringLiteral("screenshotCard"))
+            card = item;
+        for (QQuickItem *child : item->childItems())
+            look(child);
+    };
+    look(window->contentItem());
+    ASSERT_NE(card, nullptr);
+    card->setProperty("lasting", 150);
+    machine.pointer.isCaptured = true;
+    emit machine.pointer.capturedChanged();
+    QTemporaryDir folder;
+    const QString file = folder.filePath(QStringLiteral("msdos622-0015.png"));
+    QImage        picture(64, 48, QImage::Format_RGB32);
+    picture.fill(Qt::blue);
+    ASSERT_TRUE(picture.save(file));
+    emit machine.saved.screenshotTaken(file, 0);
+    QStringList shown = texts();
+    for (const char *text : { "Screenshot saved", "Stays until", "Ctrl End", "frees the mouse" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
+    QTest::qWait(500);
+    EXPECT_TRUE(texts().contains("Screenshot saved"));
+
+    machine.pointer.isCaptured = false;
+    emit machine.pointer.capturedChanged();
+    EXPECT_TRUE(texts().contains("Screenshot saved"));
+    EXPECT_TRUE(gone(window, QStringLiteral("Screenshot saved")));
+}
+
 /* More makes the screen as it is now the machine's picture; the notice
    says so and offers Undo while it shows */
 TEST_F(MachineWindowTest, MoreUsesTheScreenAsItsPictureWithUndo)
