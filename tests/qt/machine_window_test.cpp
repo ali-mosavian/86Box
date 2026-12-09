@@ -137,6 +137,43 @@ TEST_F(MachineWindowTest, NoSpeedShowsBeforeItIsMeasured)
     EXPECT_TRUE(shown.contains("MS-DOS 6.22"));
 }
 
+/* The speed is a bare figure while the machine keeps up; under the pointer
+   it says what the figure is */
+TEST_F(MachineWindowTest, TheSpeedSaysWhatItIsUnderThePointer)
+{
+    EXPECT_TRUE(texts().contains("100%"));
+    hover(window, findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("100%"))));
+    EXPECT_TRUE(shownSoon(QStringLiteral("100% speed"))) << texts().join(", ").toStdString();
+}
+
+/* When it drops, the words come first */
+TEST_F(MachineWindowTest, ASlowMachineSaysSoBeforeItsSpeed)
+{
+    machine.percent = 62;
+    emit              machine.speedChanged();
+    const QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Slow, 62%")) << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("62%"));
+}
+
+/* The way back says where it goes, and is the first to shorten: a bar a
+   little too narrow for every name keeps all but it */
+TEST_F(MachineWindowTest, TheWayBackIsNamedLibraryAndShortensFirst)
+{
+    window->setWidth(1200);
+    ASSERT_TRUE(texts().contains("Library")) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Library")));
+    EXPECT_TRUE(machine.calls.contains("showLibrary"));
+    int width = 1200;
+    while (width > window->minimumWidth() && texts().contains("Library"))
+        window->setWidth(width -= 4);
+    const QStringList shown = texts();
+    EXPECT_FALSE(shown.contains("Library"));
+    for (const char *named : { "Send keys", "Pause", "Power", "100%", "MS-DOS 6.22" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(named))) << named << " at " << width;
+    EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("grid"))), nullptr);
+}
+
 TEST_F(MachineWindowTest, TheMachineHasTheKeyboardFromTheStart)
 {
     window->requestActivate();
@@ -772,8 +809,10 @@ TEST_F(MachineWindowTest, AMergedFramesButtonsWidenTheNarrowestWindow)
     open();
     NativeFrame::pretend(nullptr, nullptr);
 
-    /* Three round buttons 24 wide, 8 apart and 8 from the bar's end */
-    EXPECT_NEAR(window->minimumWidth(), systemFrame + 3 * 24 + 2 * 8 + 2 * 8, 1);
+    /* Three round buttons 24 wide, 8 apart and 8 from the bar's end, and
+       the divider before them, 8 from each side, in place of the bar's
+       padding of 8 */
+    EXPECT_NEAR(window->minimumWidth(), systemFrame + 3 * 24 + 2 * 8 + 2 * 8 + 1 + 8, 1);
     window->setWidth(window->minimumWidth());
     settle(window);
     const QQuickItem *minimize = findItem(window->contentItem(), itemWith("QQuickAbstractButton", "modelData", QStringLiteral("minimize")));
@@ -784,6 +823,35 @@ TEST_F(MachineWindowTest, AMergedFramesButtonsWidenTheNarrowestWindow)
     ASSERT_NE(name, nullptr);
     EXPECT_LE(more->mapToScene(QPointF(more->width(), 0)).x(), minimize->mapToScene({}).x());
     EXPECT_GE(name->width(), 59);
+}
+
+/* A slip on More can't minimise the window: 16 px and the bar's divider
+   stand between the bar's last control and the system's buttons */
+TEST_F(MachineWindowTest, ADividerKeepsTheSystemsButtonsApart)
+{
+    const Host::System   other = Host::System::Other;
+    FramePolicy::Desktop desktop;
+    frameSetting = int(FramePolicy::Choice::Automatic);
+    NativeFrame::pretend(&other, &desktop);
+    open();
+    NativeFrame::pretend(nullptr, nullptr);
+
+    for (const int width : { 1200, window->minimumWidth() }) {
+        window->setWidth(width);
+        settle(window);
+        const QQuickItem *minimize = findItem(window->contentItem(), itemWith("QQuickAbstractButton", "modelData", QStringLiteral("minimize")));
+        const QQuickItem *more     = findItem(window->contentItem(), itemWith("QQuickItem", "name", QStringLiteral("more")));
+        const QQuickItem *divider  = findItem(window->contentItem(), itemWith("QQuickItem", "objectName", QStringLiteral("systemDivider")));
+        ASSERT_NE(minimize, nullptr);
+        ASSERT_NE(more, nullptr);
+        ASSERT_NE(divider, nullptr) << width;
+        const qreal moreEnd  = more->mapToScene(QPointF(more->width(), 0)).x();
+        const qreal line     = divider->mapToScene(QPointF(divider->width() / 2, 0)).x();
+        const qreal buttons  = minimize->mapToScene({}).x() - 8;
+        EXPECT_GE(buttons - moreEnd, 16) << width;
+        EXPECT_GT(line, moreEnd) << width;
+        EXPECT_LT(line, buttons) << width;
+    }
 }
 
 /* From the narrowest up, the bar's controls stay in it and the name keeps
@@ -1158,6 +1226,30 @@ TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)
     other->close();
     settle(window);
     EXPECT_FALSE(machine.screen(1)->shown());
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}
+
+/* Another screen's window has the divider before the system's buttons too */
+TEST(MachineWindowScreens, AnotherScreensBarHasTheDividerToo)
+{
+    Complaints           collecting;
+    FakeMachine          machine(2);
+    QQmlEngine           engine;
+    const Host::System   other = Host::System::Other;
+    FramePolicy::Desktop desktop;
+    NativeFrame::readSettingWith([] { return int(FramePolicy::Choice::Automatic); });
+    NativeFrame::pretend(&other, &desktop);
+    auto object = create(engine, "ScreenWindow {}\n", {
+                                                          { "machine", QVariant::fromValue<QObject *>(&machine)              },
+                                                          { "screen",  QVariant::fromValue<QObject *>(machine.screen(1)) }
+    });
+    NativeFrame::pretend(nullptr, nullptr);
+    NativeFrame::readSettingWith({});
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->show();
+    settle(window);
+    EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickItem", "objectName", QStringLiteral("systemDivider"))), nullptr);
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
 

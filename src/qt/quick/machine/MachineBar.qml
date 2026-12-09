@@ -1,10 +1,11 @@
 // The machine window's top bar, its title bar where the frame is merged
-// (TitleBar). It keeps every button however narrow the window: short of
-// room, Send keys shows only its icon first, then Pause and Power, then the
-// speed and the name shorten. Copies of its content that nobody sees tell
-// how much room each step needs, and minimumWidth is the room its buttons
-// need at the last step, the name a stub, with the frame's. MachineWindow
-// holds it.
+// (TitleBar), with 16 px and a divider before the system's buttons. It
+// keeps every button however narrow the window: short of room, it takes
+// MachineBarContent's steps one at a time, the way back to its icon first,
+// and the name shortens last. Copies of its content that nobody sees, one
+// for each step, tell how much room each needs, and minimumWidth is the
+// room its buttons need at the last step, the name a stub, with the
+// frame's. MachineWindow holds it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -17,11 +18,25 @@ TitleBar {
     property bool screenshotTaken: false
 
     // The room each step needs; the name may shrink below the last
-    readonly property real fullRoom: full.implicitWidth + chrome
-    readonly property real sendKeysRoom: fullRoom - (full.sendKeysWidth - shortened.sendKeysWidth)
-    readonly property real shortRoom: shortened.implicitWidth + chrome
-    readonly property int shortness: width >= fullRoom ? 0 : width >= sendKeysRoom ? 1 : width >= shortRoom ? 2 : 3
-    readonly property real minimumWidth: shortest.implicitWidth + chrome - shortest.nameSlack
+    readonly property var rooms: {
+        const rooms = []
+        for (let step = 0; step < measures.count; step++) {
+            const measure = measures.itemAt(step)
+            rooms.push(measure ? measure.implicitWidth + chrome : 0)
+        }
+        return rooms
+    }
+    readonly property int lastStep: content.lastStep
+    readonly property int shortness: {
+        for (let step = 0; step < lastStep && step < rooms.length; step++)
+            if (width >= rooms[step])
+                return step
+        return lastStep
+    }
+    readonly property real minimumWidth: {
+        const last = measures.count > lastStep ? measures.itemAt(lastStep) : null
+        return last ? last.implicitWidth + chrome - last.nameSlack : 0
+    }
 
     signal sendKeysRequested(Item button)
     signal powerRequested(Item button)
@@ -30,8 +45,11 @@ TitleBar {
     leftPadding: 8
     rightPadding: 8
     spacing: 0
+    systemDivider: true
 
     MachineBarContent {
+        id: content
+
         Layout.fillWidth: true
         Layout.fillHeight: true
         machine: root.machine
@@ -48,27 +66,18 @@ TitleBar {
     Item {
         visible: false
 
-        MachineBarContent {
-            id: full
+        Repeater {
+            id: measures
 
-            enabled: false
-            machine: root.machine
-        }
+            model: content.lastStep + 1
 
-        MachineBarContent {
-            id: shortened
+            delegate: MachineBarContent {
+                required property int index
 
-            enabled: false
-            machine: root.machine
-            shortness: 2
-        }
-
-        MachineBarContent {
-            id: shortest
-
-            enabled: false
-            machine: root.machine
-            shortness: 3
+                enabled: false
+                machine: root.machine
+                shortness: index
+            }
         }
     }
 }

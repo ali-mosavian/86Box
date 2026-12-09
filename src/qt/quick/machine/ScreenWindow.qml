@@ -210,6 +210,7 @@ Window {
             leftPadding: 10
             rightPadding: 8
             spacing: 4
+            systemDivider: true
             visible: root.visibility !== Window.FullScreen
 
             Icon {

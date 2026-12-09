@@ -11,9 +11,6 @@ Row {
     property bool shortSendKeys: false
     property bool shortPause: false
 
-    // For the bar's room: the Send keys button's width as shown
-    readonly property real sendKeysWidth: sendKeys.implicitWidth
-
     signal sendKeysRequested(Item button)
 
     readonly property bool paused: machine !== null && machine.paused

@@ -1,9 +1,10 @@
 // What the machine window's top bar holds, left to right: back to the
 // library, the machine's name and how it runs, its main actions, a
 // screenshot, full screen, and the Power and More menus. shortness says how
-// short of room it is: 1 shows Send keys by its icon, 2 also Pause and
-// Power, 3 also the speed; the name gives way last, and Full screen keeps
-// its name. MachineBar holds it.
+// short of room it is, one step at a time up to lastStep: 1 shows the way
+// back by its icon, 2 also Send keys, 3 also Pause and Power, 4 shows the
+// speed by its dot; the name gives way last, to a stub it keeps to be read
+// and dragged by, and Full screen keeps its name. MachineBar holds it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -18,8 +19,8 @@ RowLayout {
 
     // The narrowest the name gets before the bar stops giving way
     readonly property int nameMinimum: 60
-    // For the bar's room
-    readonly property real sendKeysWidth: run.sendKeysWidth
+    // Its last step, the one it is narrowest at
+    readonly property int lastStep: 4
     readonly property real nameSlack: Math.max(0, name.implicitWidth - nameMinimum)
 
     signal sendKeysRequested(Item button)
@@ -32,7 +33,9 @@ RowLayout {
         visible: root.machine !== null && root.machine.supervised
         size: "small"
         kind: "quiet"
+        compact: root.shortness >= 1
         iconName: "grid"
+        text: qsTr("Library")
         Accessible.name: qsTr("Back to the library")
         onClicked: root.machine.showLibrary()
     }
@@ -54,7 +57,7 @@ RowLayout {
     RunStatus {
         Layout.leftMargin: 6
         machine: root.machine
-        brief: root.shortness >= 3
+        brief: root.shortness >= 4
     }
 
     Item {
@@ -65,8 +68,8 @@ RowLayout {
         id: run
 
         machine: root.machine
-        shortSendKeys: root.shortness >= 1
-        shortPause: root.shortness >= 2
+        shortSendKeys: root.shortness >= 2
+        shortPause: root.shortness >= 3
         onSendKeysRequested: button => root.sendKeysRequested(button)
     }
 
@@ -99,7 +102,7 @@ RowLayout {
 
         size: "small"
         kind: "quiet"
-        compact: root.shortness >= 2
+        compact: root.shortness >= 3
         iconName: "power"
         trailingIconName: "down"
         text: qsTr("Power")

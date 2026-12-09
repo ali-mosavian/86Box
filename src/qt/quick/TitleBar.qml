@@ -5,7 +5,10 @@
 // control moves the window, a double-click does what the system says, a
 // right-click opens the system's window menu, the system's own buttons have
 // their room and Beigebox draws the ones the system leaves to it; it dims
-// with the window. Elsewhere it sits under the system's title bar.
+// with the window. Elsewhere it sits under the system's title bar. A bar
+// whose last control is one a slip must not swap for Minimise sets
+// systemDivider: 16 px and the bar's own divider then stand before the
+// system's buttons at its right.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
@@ -21,6 +24,9 @@ Rectangle {
     property real ownHeight: tall ? 49 : 41
     property real leftPadding: 12
     property real rightPadding: 12
+    // 16 px and a divider between the row and the system's buttons at the
+    // right, in place of the right padding, where the frame is merged
+    property bool systemDivider: false
     property alias spacing: row.spacing
     default property alias content: row.data
     readonly property alias frame: frame
@@ -28,6 +34,7 @@ Rectangle {
     // paddings
     readonly property real chrome: row.anchors.leftMargin + row.anchors.rightMargin
     readonly property bool dimmed: frame.merged && !root.Window.active
+    readonly property bool dividerShown: systemDivider && frame.merged && (frame.rightInset > 0 || frame.rightButtons.length > 0)
 
     implicitHeight: frame.barHeight > 0 ? frame.barHeight : ownHeight
     color: Theme.panel
@@ -87,10 +94,29 @@ Rectangle {
 
         anchors.fill: parent
         anchors.leftMargin: frame.leftInset + leftButtons.width + root.leftPadding
-        anchors.rightMargin: frame.rightInset + rightButtons.width + root.rightPadding
+        anchors.rightMargin: frame.rightInset + rightButtons.width + (root.dividerShown ? divider.width + 16 : root.rightPadding)
         anchors.bottomMargin: 1
         spacing: 12
         opacity: root.dimmed ? 0.5 : 1
+    }
+
+    // Halfway between the row and the system's buttons
+    Item {
+        id: divider
+
+        objectName: "systemDivider"
+        anchors.right: rightButtons.left
+        anchors.rightMargin: frame.rightInset + 8
+        anchors.verticalCenter: row.verticalCenter
+        visible: root.dividerShown
+        width: 1
+        height: 18
+        opacity: root.dimmed ? 0.5 : 1
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.line
+        }
     }
 
     WindowButtons {
