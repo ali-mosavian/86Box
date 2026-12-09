@@ -44,6 +44,7 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_regs.h>
+#include <86box/vid_voodoo_blitter.h>
 /* shorthands of the renderer that name gfx3d fields */
 #undef alpha_func
 #undef dither
@@ -1016,15 +1017,12 @@ fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, i
 void
 voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params)
 {
-    const uint32_t fbz    = params->fbzMode;
-    int            low_y  = params->clipLowY;
-    int            high_y = params->clipHighY;
+    const uint32_t fbz = params->fbzMode;
+    int            low_y;
+    int            high_y;
     gfx3d_buffer_t b;
 
-    if (fbz & FBZ_Y_ORIGIN) {
-        low_y  = y_origin_of(voodoo) + 1 - params->clipHighY;
-        high_y = y_origin_of(voodoo) + 1 - params->clipLowY;
-    }
+    voodoo_fastfill_rows(voodoo, params, &low_y, &high_y);
     gfx3d_guard_take(g->guard);
     if (fbz & FBZ_RGB_WMASK) {
         const uint32_t r  = (params->color1 >> 19) & 0x1f;
@@ -1040,7 +1038,7 @@ voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
     if (fbz & FBZ_DEPTH_WMASK) {
         buffer_of(&b, params->aux_offset, voodoo->aux_row_width, voodoo->aux_tiled);
         sli_rows_of(voodoo, &b);
-        fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, params->zaColor & 0xffff);
+        fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, voodoo_fastfill_aux(params));
     }
     gfx3d_guard_give(g->guard);
 }

@@ -413,21 +413,54 @@ voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
 }
 
 void
-voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params)
+voodoo_fastfill_rows(const voodoo_t *voodoo, const voodoo_params_t *params, int *low_y, int *high_y)
 {
-    int y;
-    int low_y;
-    int high_y;
-
-    if (params->fbzMode & (1 << 17)) {
+    if (params->fbzMode & FBZ_Y_ORIGIN) {
         int y_origin = (voodoo->type >= VOODOO_BANSHEE) ? (voodoo->y_origin_swap + 1) : voodoo->v_disp;
 
-        high_y = y_origin - params->clipLowY;
-        low_y  = y_origin - params->clipHighY;
+        *high_y = y_origin - params->clipLowY;
+        *low_y  = y_origin - params->clipHighY;
     } else {
-        low_y  = params->clipLowY;
-        high_y = params->clipHighY;
+        *low_y  = params->clipLowY;
+        *high_y = params->clipHighY;
     }
+}
+
+/* Glide's grBufferClear loads zaColor's alpha byte to clear the alpha planes and its depth half to clear the depth
+   buffer (5.23 names only the depth); the planes hold the alpha as a triangle writes it, in the low byte. */
+uint16_t
+voodoo_fastfill_aux(const voodoo_params_t *params)
+{
+    return (params->fbzMode & FBZ_ALPHA_ENABLE) ? (params->zaColor >> 24) : (params->zaColor & 0xffff);
+}
+
+/* fbiPixelsOut counts a FASTFILL's pixels whatever the RGB mask (5.35): the clip's, a board of an SLI pair the rows
+   of it it keeps. */
+uint32_t
+voodoo_fastfill_pixels(const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    const int phase = (voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) ? 1 : 0;
+    int       low_y;
+    int       high_y;
+    uint32_t  rows = 0;
+
+    if (params->clipRight <= params->clipLeft)
+        return 0;
+    voodoo_fastfill_rows(voodoo, params, &low_y, &high_y);
+    for (int y = low_y; y < high_y; y++)
+        rows += !SLI_ENABLED || (y & 1) == phase;
+    return rows * (uint32_t) (params->clipRight - params->clipLeft);
+}
+
+void
+voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params)
+{
+    int            y;
+    int            low_y;
+    int            high_y;
+    const uint16_t aux = voodoo_fastfill_aux(params);
+
+    voodoo_fastfill_rows(voodoo, params, &low_y, &high_y);
 
     if (params->fbzMode & FBZ_RGB_WMASK) {
         int      r;
@@ -474,7 +507,7 @@ voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params)
                 uint16_t *abuf = (uint16_t *) &voodoo->fb_mem[(params->aux_offset + (y >> 1) * voodoo->row_width) & voodoo->fb_mask];
 
                 for (int x = params->clipLeft; x < params->clipRight; x++)
-                    abuf[x] = params->zaColor & 0xffff;
+                    abuf[x] = aux;
             }
         } else {
             for (y = low_y; y < high_y; y++) {
@@ -483,13 +516,13 @@ voodoo_fastfill(voodoo_t *voodoo, voodoo_params_t *params)
 
                     for (int x = params->clipLeft; x < params->clipRight; x++) {
                         int x2   = (x & 63) | ((x >> 6) * 128 * 32 / 2);
-                        abuf[x2] = params->zaColor & 0xffff;
+                        abuf[x2] = aux;
                     }
                 } else {
                     uint16_t *abuf = (uint16_t *) &voodoo->fb_mem[(params->aux_offset + y * voodoo->aux_row_width) & voodoo->fb_mask];
 
                     for (int x = params->clipLeft; x < params->clipRight; x++)
-                        abuf[x] = params->zaColor & 0xffff;
+                        abuf[x] = aux;
                 }
             }
         }

@@ -2626,8 +2626,10 @@ check_sli(voodoo_t *voodoo, voodoo_gfx3d_t *g)
         snprintf(name, sizeof(name), "SLI board %d%s: textured", board, up ? ", y origin" : "");
         check(voodoo, g, name, &params);
     }
-    for (int n = 0; n < 48; n++) {
-        static const uint32_t masks[3] = { FBZ_RGB_WMASK | FBZ_DEPTH_WMASK, FBZ_RGB_WMASK, FBZ_DEPTH_WMASK };
+    for (int n = 0; n < 64; n++) {
+        /* the alpha planes take zaColor's alpha */
+        static const uint32_t masks[4] = { FBZ_RGB_WMASK | FBZ_DEPTH_WMASK, FBZ_RGB_WMASK, FBZ_DEPTH_WMASK,
+                                           FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE };
         const int             board    = n & 1;
         const uint32_t        mask     = masks[n >> 4];
         int                   top;
@@ -2641,7 +2643,7 @@ check_sli(voodoo_t *voodoo, voodoo_gfx3d_t *g)
         params.clipLowY  = 10 + ((n >> 2) & 1);
         params.clipHighY = 40 + ((n >> 3) & 1);
         params.color1    = 0x00c08040;
-        params.zaColor   = 0x1234;
+        params.zaColor   = 0x5a001234;
         top              = (n & 2) ? (HEIGHT - params.clipHighY) : params.clipLowY;
         bottom           = (n & 2) ? (HEIGHT - params.clipLowY) : params.clipHighY;
         memset(expected, 0x55, FB_SIZE);
@@ -2654,8 +2656,8 @@ check_sli(voodoo_t *voodoo, voodoo_gfx3d_t *g)
                     expected[at + 1] = colour >> 8;
                 }
                 if (mask & FBZ_DEPTH_WMASK) {
-                    expected[params.aux_offset + at]     = 0x34;
-                    expected[params.aux_offset + at + 1] = 0x12;
+                    expected[params.aux_offset + at]     = (mask & FBZ_ALPHA_ENABLE) ? 0x5a : 0x34;
+                    expected[params.aux_offset + at + 1] = (mask & FBZ_ALPHA_ENABLE) ? 0x00 : 0x12;
                 }
             }
         memset(voodoo->fb_mem, 0x55, FB_SIZE);

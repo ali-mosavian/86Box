@@ -172,6 +172,18 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
+    # The Voodoo register file, which the test includes with the blitter it starts fills by.
+    add_executable(voodoo_reg_tests vid_voodoo_reg_test.c)
+    target_include_directories(voodoo_reg_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(voodoo_reg_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Reg COMMAND voodoo_reg_tests)
+
     # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
     find_package(Threads REQUIRED)
     add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c

@@ -88,6 +88,18 @@ established.
 - Clipping (`FBZ_CLIP`). Off, only the triangle's vertices limit the rows
   drawn, whatever the display height. Glide's probe draws before it sets
   a display mode.
+- Fast fill. It fills the clip with color1, and the aux buffer with
+  zaColor's depth, or with its alpha (bits 31:24) when the alpha planes
+  are on. SST-1 spec 5.23 names only the depth, but Glide's
+  `grBufferClear` loads the alpha byte to clear the planes. The renderer
+  and gfx3d wrote the depth half to the planes.
+- Pixel counters. nopCMD clears them only with bit 0 set (SST-1 spec
+  5.22). Glide writes 0 to it to wait for idle, between a triangle and
+  `grSstPerfStats`, and that write cleared them. A fast fill counts its
+  pixels in fbiPixelsOut whatever the RGB mask (5.35), an SLI board the
+  rows it keeps; it counted none. Found by the DOS Glide guest cases on
+  a Voodoo Graphics. The recompilers still count only fbiPixelsIn, and
+  gfx3d counts nothing.
 
 ## SLI
 
@@ -412,6 +424,8 @@ the layout and both orders.
 - `Voodoo.Gfx3D.<backend>` compares the renderer with gfx3d on software,
   Vulkan and OpenGL: triangles, and pixels written through the pixel
   pipeline over random register states, byte for byte.
+- `Voodoo.Reg` holds register writes to the specifications: the pixel
+  counters' clear and a fast fill's count and values.
 
 ## Driver behaviour
 
