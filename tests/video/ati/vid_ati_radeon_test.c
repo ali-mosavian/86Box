@@ -7103,6 +7103,38 @@ threed_depth_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* A Z-mask clear is no draw: the clip window does not bound it. Under
+   3DMark 2000 Game 2 Catalyst 6.2 (Windows 98) and 6.11 (XP) on the
+   RV100 clear each 1024x768 frame with 32h (0, C00h, 0) while the last
+   frame's scissored draw is still in PP_CNTL 3032h, RE_TOP_LEFT
+   01C70000h and RE_WIDTH_HEIGHT 020F0015h, then draw the whole frame
+   under LEQUAL with ZSTENCILCNTL C0007020h; the in-box XP driver clears
+   with the whole window set (traces). Here on a 256x256 buffer. */
+static void
+threed_zmask_window_tests(void)
+{
+    const uint32_t clear[] = { 0, 16 * 16, 0 };
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_DEPTHCLEARVALUE, 0xffff);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, 0xc0007020);
+    memset(&dev->svga.vram[R3D_DEPTH], 0x11, 256 * 256 * 2);
+    wr(R3D_PP_CNTL, 0x3032);
+    wr(R3D_RE_TOP_LEFT, 0x01c70000);
+    wr(R3D_RE_WIDTH_HEIGHT, 0x020f0015);
+    packet3(0x32, 3, clear);
+    CHECK(depth(0, 0) == 0xffff && depth(100, 37) == 0xffff && depth(255, 255) == 0xffff);
+
+    wr(R3D_PP_CNTL, 0);
+    wr(R3D_RE_WIDTH_HEIGHT, (255u << 16) | 255);
+    d3d_triangle(0.0f, 0.0f, 100.0f, 0.9f, 0xffff0000);
+    CHECK(px(20, 20) == 0xf800);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Z_HIERARCHY_ENABLE, RB3D_ZSTENCILCNTL [8] (Mesa radeon_reg.h), turns on
    the R100's hierarchical Z, which rejects blocks whose pixels would all
    fail the depth test (Morein, "ATI Radeon HyperZ Technology"): it skips
@@ -11565,6 +11597,7 @@ main(void)
     threed_threads_tests();
     threed_reads_tests();
     threed_depth_tests();
+    threed_zmask_window_tests();
     threed_w_buffer_tests();
     threed_stencil_tests();
     threed_depth_tiling_tests();

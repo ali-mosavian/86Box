@@ -428,6 +428,7 @@ writes the width and height themselves, one pixel past. RE_TOP_LEFT is ignored w
 02FF03FFh, and expect the whole 1024×768 frame (traces). The xf86-video-ati r200 code clears SCISSOR_ENABLE to avoid
 writing RE_TOP_LEFT (commit 9243791322). Mesa sets SCISSOR_ENABLE in every PP_CNTL and writes both. The Linux DRM's
 depth clear writes RE_TOP_LEFT with PP_CNTL 0, which suggested RE_TOP_LEFT always clips; the traces decide.
+Neither register bounds 3D_CLEAR_ZMASK ([HyperZ](#hyperz)).
 
 ### Auxiliary scissors
 
@@ -986,7 +987,15 @@ get lots of lockups with q3", and leaves Z_HIERARCHY_ENABLE off for "slight rend
 radeon_state_init.c). The Z-mask RAM, its size and the compressed tile format are not documented. No driver clears
 the R100's HiZ with 37h. ATI's Windows 98 drivers read registry values DisableHyperZ, DisableHierarchicalZ,
 FastZClearEnabled and ZMaskEnable. The model keeps depth uncompressed in its layout and fills a cleared tile's depth with
-RB3D_DEPTHCLEARVALUE at the packet, clipped to the clip window.
+RB3D_DEPTHCLEARVALUE at the packet.
+
+The clip window does not bound the clear. Under 3DMark 2000 Game 2 on the RV100, Catalyst 6.2 (Windows 98) and 6.11 (XP)
+send each frame's (0, C00h, 0) for 1024×768 with the last frame's scissored draw still set (PP_CNTL 3032h, RE_TOP_LEFT
+01C70000h, RE_WIDTH_HEIGHT 020F0015h), then set the whole window and draw the frame under LEQUAL (ZSTENCILCNTL
+C0007020h); the XP in-box driver clears with the whole window set (traces). Clipped to the window, the clear left the
+earlier frames' depth in place, the scene failed the depth test and drew mostly black from 4 s on. The model fills whole
+entries, so a buffer whose height is no multiple of the entry's (800×600: 38 rows of 16 lines) gets the lines past it
+written, which the chip's Z-mask would leave alone.
 
 ### Occlusion count
 
@@ -1513,7 +1522,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - The edge weights of CLAMP 6 and 7 (modelled as GL_CLAMP: half the border), and 4 and 5 under BORDER_MODE.
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
-  are the same flip-flops as 3230h-3234h.
+  are the same flip-flops as 3230h-3234h; what memory past a buffer's last full entry row the chip writes.
 - Catalyst's unknown registers 1D60h, 2D64h, 3260h.
 - The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, MC_ENABLE.
@@ -1547,8 +1556,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   for every mode; ROUND_ENABLE rounds.
 - Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
   DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
-  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the
-  packet within the clip window; on the RV100 any mask bit keeps a tile.
+  5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth of whole entries at
+  the packet, whatever the clip window; on the RV100 any mask bit keeps a tile.
 - Blend: factor codes outside 1-13 and 32-42 read as zero; clamped and unclamped forms alike.
 - Pixel pipe: gfx3d draws the three textures and the three stages, on its interpreter. SUBTRACT, DOT3, specular
   arguments, a texture two units read and TFACTORs of three values run on gfx3d's register combiners, a stage each,

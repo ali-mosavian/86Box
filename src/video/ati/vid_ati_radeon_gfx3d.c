@@ -1347,23 +1347,21 @@ radeon_gfx3d_point(radeon_t *dev, const radeon_vertex_t *p)
     return c;
 }
 
-/* Inside the rasterizer's window only: nothing draws outside it, and the
-   memory past a buffer the Z-mask's last tiles reach may hold other
-   data, which the chip's Z-mask leaves alone. */
+/* The Z-mask's clear is no draw: the clip window does not bound it.
+   Catalyst clears each frame with the last frame's scissored draw still
+   in the window and draws the whole frame on it (traces). */
 gfx3d_coverage_t
 radeon_gfx3d_clear_depth(radeon_t *dev, int left, int top, int right, int bottom)
 {
     const depth_format_t *zf = depth_format(dev);
     gfx3d_fill_t          fill;
     uint32_t              off;
-    int                   r, b;
 
     memset(&fill, 0, sizeof(fill));
-    window(dev, &fill.left, &fill.top, &r, &b);
-    fill.left   = MAX(fill.left, left);
-    fill.top    = MAX(fill.top, top);
-    fill.right  = MIN(r, right);
-    fill.bottom = MIN(b, bottom);
+    fill.left   = left;
+    fill.top    = top;
+    fill.right  = right;
+    fill.bottom = bottom;
     if ((fill.left >= fill.right) || (fill.top >= fill.bottom)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_DEPTHOFFSET) & ~0xfu, &off))
         return (gfx3d_coverage_t) { 0, 0 };

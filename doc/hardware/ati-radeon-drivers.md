@@ -621,6 +621,7 @@ on Windows 98's 4.13.7189 and XP's 6.13.3276: the same registers on both
 | PERSPECTIVE_ENABLE in every TXFORMAT | Catalyst 6.2 OpenGL and Direct3D, 7189 | traces |
 | Blend factors in D3DBLEND encoding from Direct3D, GL encoding from OpenGL | Catalyst 6.2, 7189 | traces |
 | PP_CNTL SCISSOR_ENABLE cleared with a small draw's corner left in RE_TOP_LEFT, the scene drawn after it | 3DMark 2000 Game 2 under the XP in-box driver, Catalyst 6.11 and 6.13.3276 on the 7200, and 7189 on Windows 98 (7200) | traces |
+| 3D_CLEAR_ZMASK (32h) sent with the last frame's scissored draw still in PP_CNTL, RE_TOP_LEFT and RE_WIDTH_HEIGHT, the whole depth buffer expected cleared | 3DMark 2000 Game 2 under Catalyst 6.2 (Windows 98) and 6.11 (XP) on the 7000 | traces |
 | Depth clear value at 1C30h | 7189 (only there), Catalyst 6.2 (also 3230h) | traces |
 | Overlay gamma 1.1 and DISP_MERGE_CNTL FF000000h | 7189 | trace |
 | Transparent blits keyed with colour compare function 4 (CLR_CMP_CNTL 01000004h) | XP in-box, Catalyst 6.11 | traces |
@@ -631,6 +632,13 @@ SCISSOR_ENABLE, the scene would draw only below and right of that corner; it did
 run, until RE_TOP_LEFT applied only under SCISSOR_ENABLE. The DDX relies on the same rule: xf86-video-ati commit
 9243791322 clears SCISSOR_ENABLE so as not to write RE_TOP_LEFT, and its R100 EXA and textured-video paths write
 RE_TOP_LEFT 0 with PP_CNTL lacking SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
+
+On the 7000 Catalyst ends each Game 2 frame with seven draws under PP_CNTL 3032h and a window that moves with the
+scene (e.g. RE_TOP_LEFT 01C70000h, RE_WIDTH_HEIGHT 020F0015h: x 0-21, y 455-527), then flips and sends the next
+frame's 32h (0, C00h, 0) before it writes the window again. The in-box driver's clear comes after PP_CNTL 3030h and
+RE_WIDTH_HEIGHT 02FF03FFh. While the model clipped the clear to the window, the Adventure scene drew mostly black from
+4 s on under both Catalyst releases and right under the in-box driver; the Z-mask clear has no window
+([HyperZ](ati-radeon-3d.md#hyperz)).
 
 Speed: 3DMark 2000 at 1024x768x16 with hardware T&L scores 2667 3DMarks on the 7200 under Catalyst 6.11 (462
 emulated seconds), 2533 under 6.13.3276 (466) and 2668 under the in-box driver (462); on the 7000, software T&L, 937
