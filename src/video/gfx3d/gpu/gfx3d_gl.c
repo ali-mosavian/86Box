@@ -72,6 +72,7 @@
     X(void, GenTextures, (GLsizei n, GLuint * textures)) \
     X(void, GenVertexArrays, (GLsizei n, GLuint * arrays)) \
     X(void, GetProgramiv, (GLuint program, GLenum pname, GLint * params)) \
+    X(const GLubyte *, GetString, (GLenum name)) \
     X(void, GetShaderiv, (GLuint shader, GLenum pname, GLint * params)) \
     X(GLuint, GetUniformBlockIndex, (GLuint program, const GLchar *name)) \
     X(GLint, GetUniformLocation, (GLuint program, const GLchar *name)) \
@@ -633,8 +634,10 @@ gl_close(void *dev)
     free(g);
 }
 
+/* The device on the host's OpenGL; with hardware, not where the renderer rasterizes on the CPU, as GL_RENDERER
+   names it. */
 static void *
-gl_open(const char *driver)
+gl_open(const char *driver, int hardware)
 {
     gl_t *g = (gl_t *) calloc(1, sizeof(gl_t));
     int   ok;
@@ -653,7 +656,8 @@ gl_open(const char *driver)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
     g->window  = SDL_CreateWindow("gfx3d", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     g->context = g->window ? SDL_GL_CreateContext(g->window) : NULL;
-    ok         = g->context && load_api(&g->gl) && create_objects(g);
+    ok         = g->context && load_api(&g->gl)
+        && !(hardware && gfx3d_sdl_cpu_device((const char *) g->gl.GetString(GL_RENDERER))) && create_objects(g);
     if (g->context)
         SDL_GL_MakeCurrent(g->window, NULL);
     if (!ok) {

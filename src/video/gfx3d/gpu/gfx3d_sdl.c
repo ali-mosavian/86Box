@@ -43,3 +43,19 @@ gfx3d_sdl_stop(void)
 {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
+
+int
+gfx3d_sdl_cpu_device(const char *name)
+{
+    /* as the drivers name themselves: Mesa's GL_RENDERER and VkPhysicalDeviceProperties strings, SDL_gpu's own list
+       of device names (SDL_GetGPUDeviceProperties), WARP as Direct3D's Basic Render Driver */
+    static const char *const cpu[] = {
+        "llvmpipe", "softpipe", "Software Rasterizer", "SwiftShader", "Basic Render Driver", "GDI Generic",
+        "Software Renderer"
+    };
+
+    for (size_t i = 0; name && (i < (sizeof(cpu) / sizeof(cpu[0]))); i++)
+        if (SDL_strstr(name, cpu[i]))
+            return 1;
+    return 0;
+}

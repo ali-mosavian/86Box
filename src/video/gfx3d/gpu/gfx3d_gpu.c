@@ -2779,9 +2779,10 @@ gpu_close(void *priv)
     free(v);
 }
 
-/* The backend on a device of a driver it names; NULL when the host cannot run it. */
+/* The backend on a device of a driver it names; NULL when the host cannot run it, or with hardware when the device
+   rasterizes on the CPU. */
 static void *
-gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *driver)
+gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *driver, int hardware)
 {
     gpu_t *v = (gpu_t *) calloc(1, sizeof(gpu_t));
 
@@ -2790,7 +2791,7 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
     v->mem            = *mem;
     v->device         = device;
     v->batch_vertices = (float *) malloc(GPU_BATCH_FLOATS * sizeof(float));
-    v->dev            = v->batch_vertices ? device->open(driver) : NULL;
+    v->dev            = v->batch_vertices ? device->open(driver, hardware) : NULL;
     if (!v->dev) {
         gpu_close(v);
         return NULL;
@@ -2816,21 +2817,21 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
     }
 
 static void *
-vulkan_init(const gfx3d_memory_t *mem)
+vulkan_init(const gfx3d_memory_t *mem, int hardware)
 {
-    return gpu_init(mem, &gfx3d_sdl_gpu_device, "vulkan");
+    return gpu_init(mem, &gfx3d_sdl_gpu_device, "vulkan", hardware);
 }
 
 static void *
-metal_init(const gfx3d_memory_t *mem)
+metal_init(const gfx3d_memory_t *mem, int hardware)
 {
-    return gpu_init(mem, &gfx3d_sdl_gpu_device, "metal");
+    return gpu_init(mem, &gfx3d_sdl_gpu_device, "metal", hardware);
 }
 
 static void *
-opengl_init(const gfx3d_memory_t *mem)
+opengl_init(const gfx3d_memory_t *mem, int hardware)
 {
-    return gpu_init(mem, &gfx3d_gl_device, NULL);
+    return gpu_init(mem, &gfx3d_gl_device, NULL, hardware);
 }
 
 const gfx3d_backend_ops_t gfx3d_vulkan_ops = GPU_OPS(vulkan_init);

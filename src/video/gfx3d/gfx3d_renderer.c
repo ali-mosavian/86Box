@@ -9,7 +9,7 @@
  *          Triangle pipeline: the renderer, which runs one backend out
  *          of the table of those built in: the one asked for, or the
  *          first after it in the order of GFX3D_BACKEND_AUTO that the
- *          host runs. Every draw goes to that one backend. A draw, a
+ *          host runs on a GPU. Every draw goes to that one backend. A draw, a
  *          blit or a line of one it refuses is drawn in memory, that one
  *          alone, once what the backend drew over the bytes it reads and
  *          writes is there, and the backend is told of the bytes it
@@ -49,7 +49,7 @@ static const struct {
     [GFX3D_BACKEND_METAL]    = { "metal",    GFX3D_METAL_OPS     }
 };
 
-/* The order backends are tried in, each when the one before cannot start. */
+/* The order backends are tried in, each when the one before cannot start on a GPU. */
 static const gfx3d_backend_t order[] = {
 #ifdef __APPLE__
     GFX3D_BACKEND_METAL,
@@ -60,13 +60,14 @@ static const gfx3d_backend_t order[] = {
     GFX3D_BACKEND_SOFTWARE
 };
 
-/* Opens a backend on the renderer; 0 when it is not built or the host cannot run it. */
+/* Opens a backend on the renderer; 0 when it is not built, the host cannot run it, or with hardware its device
+   rasterizes on the CPU. */
 static int
-open_backend(gfx3d_renderer_t *renderer, const gfx3d_memory_t *mem, gfx3d_backend_t backend)
+open_backend(gfx3d_renderer_t *renderer, const gfx3d_memory_t *mem, gfx3d_backend_t backend, int hardware)
 {
     if (!backends[backend].ops)
         return 0;
-    renderer->priv = backends[backend].ops->init(mem);
+    renderer->priv = backends[backend].ops->init(mem, hardware);
     if (!renderer->priv)
         return 0;
     renderer->backend = backend;
@@ -84,14 +85,15 @@ gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend)
     if (!renderer)
         return NULL;
     renderer->mem = *mem;
-    if ((backend < GFX3D_BACKEND_COUNT) && open_backend(renderer, mem, backend))
+    /* the one asked for by name on any device it has */
+    if ((backend < GFX3D_BACKEND_COUNT) && open_backend(renderer, mem, backend, 0))
         return renderer;
-    /* the asked for one's successors in the order, or all of it */
+    /* the asked for one's successors in the order, or all of it, on a GPU */
     for (size_t i = 0; i < (sizeof(order) / sizeof(order[0])); i++)
         if (order[i] == backend)
             first = i + 1;
     for (size_t i = first; i < (sizeof(order) / sizeof(order[0])); i++)
-        if (open_backend(renderer, mem, order[i]))
+        if (open_backend(renderer, mem, order[i], 1))
             return renderer;
     free(renderer);
     return NULL;

@@ -46,11 +46,13 @@ apply_threads(software_t *sw)
     sw->batch = gfx3d_batch_create(&sw->mem, (sw->jit_mode == GFX3D_JIT_VERIFY) ? 1 : sw->threads);
 }
 
+/* hardware is for the host GPU backends: this one is the CPU's */
 static void *
-software_init(const gfx3d_memory_t *mem)
+software_init(const gfx3d_memory_t *mem, int hardware)
 {
     software_t *sw = (software_t *) calloc(1, sizeof(software_t));
 
+    (void) hardware;
     if (sw)
         sw->mem = *mem;
     return sw;

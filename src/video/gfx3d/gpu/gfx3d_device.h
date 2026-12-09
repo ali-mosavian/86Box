@@ -86,8 +86,9 @@ typedef struct gfx3d_batch_t {
 
 typedef struct gfx3d_device_t {
     int y_up; /* clip space y runs from the last row of an image up to its first */
-    /* The device on a driver it names, or NULL when the host cannot run it. */
-    void *(*open)(const char *driver);
+    /* The device on a driver it names, or NULL when the host cannot run it, or with hardware when it rasterizes on
+       the host CPU. */
+    void *(*open)(const char *driver, int hardware);
     void (*close)(void *dev);
     void *(*image)(void *dev, gfx3d_image_kind_t kind, int width, int height);
     void (*release)(void *dev, void *image);

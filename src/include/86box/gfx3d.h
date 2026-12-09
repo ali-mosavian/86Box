@@ -1675,14 +1675,16 @@ typedef enum gfx3d_backend_t {
     GFX3D_BACKEND_VULKAN,
     GFX3D_BACKEND_METAL,
     GFX3D_BACKEND_COUNT,
-    GFX3D_BACKEND_AUTO = GFX3D_BACKEND_COUNT /* Metal on Apple hosts, Vulkan on others, then OpenGL, then software */
+    GFX3D_BACKEND_AUTO = GFX3D_BACKEND_COUNT /* Metal on Apple hosts, Vulkan on others, then OpenGL, each on a GPU,
+                                                then software */
 } gfx3d_backend_t;
 
 /* Draws into emulated video memory through one backend. */
 typedef struct gfx3d_renderer_t gfx3d_renderer_t;
 
 /* A renderer over the memory on the backend, or on the first after it in the order of GFX3D_BACKEND_AUTO that the
-   build has and the host runs. A draw the backend cannot run is drawn in memory, that draw alone, between what the
+   build has and the host runs on a GPU, not on a device that rasterizes on the CPU, as Mesa's lavapipe and llvmpipe:
+   those are slower than the software backend. A backend asked for by name takes any device it has. A draw the backend cannot run is drawn in memory, that draw alone, between what the
    backend draws before and after it. The memory must outlive the renderer. */
 extern gfx3d_renderer_t *gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend);
 extern void              gfx3d_renderer_close(gfx3d_renderer_t *renderer);

@@ -31,8 +31,9 @@ typedef struct gfx3d_extent_t {
 } gfx3d_extent_t;
 
 typedef struct gfx3d_backend_ops_t {
-    /* The backend's state over the memory; NULL when the host cannot run it. */
-    void *(*init)(const gfx3d_memory_t *mem);
+    /* The backend's state over the memory; NULL when the host cannot run it, or with hardware when its device
+       rasterizes on the host CPU, as Mesa's lavapipe and llvmpipe do: the software backend is faster. */
+    void *(*init)(const gfx3d_memory_t *mem, int hardware);
     void (*close)(void *priv);
     /* 0 when the backend cannot draw the triangle */
     int (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,

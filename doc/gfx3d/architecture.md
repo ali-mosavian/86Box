@@ -25,7 +25,7 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 | Path | Does |
 |---|---|
 | `src/include/86box/gfx3d.h` | The API: descriptions, the renderer, the guard, compose |
-| `gfx3d_renderer.c` | Picks a backend (Metal or Vulkan, then OpenGL, then software); draws a refused operation in memory |
+| `gfx3d_renderer.c` | Picks a backend (Metal or Vulkan, then OpenGL, each on a GPU, then software); draws a refused operation in memory |
 | `gfx3d_guard.c` | Orders the CPU's accesses with the drawing a backend holds |
 | `gfx3d_compose.c` | Scan-out layers: a frame, a video overlay, a hardware cursor |
 | `gfx3d_scanout.c` | Overlay lines composed on worker threads, so the emulation thread only describes them |
@@ -115,6 +115,7 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | `Gfx3D.Blit` | random blits and lines, against a reference written pixel by pixel from `gfx3d.h` |
 | `Gfx3D.<backend>` | each GPU backend's bytes against software's; skipped where the host cannot run it |
 | `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer |
+| `Gfx3D.Auto.CPU` | that auto takes software where Vulkan and OpenGL rasterize on the CPU (Mesa's lavapipe and llvmpipe, made the only devices), and a backend named still opens there |
 | `Gfx3D.Backends` | that every backend built has its test |
 | `Gfx3D.Boundary` | against `tests/video/gfx3d/gfx3d_boundary.txt`: lines in gfx3d that name a chip, chip register names in the API, and enum values and fields no test names; a count may fall, never rise |
 | `Gfx3D.Boundary.Chip` | the script's chip mode, which a chip's own table runs over its code (host graphics calls, stores into video memory), on a file of what it counts and what it must not |

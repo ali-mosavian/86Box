@@ -1192,8 +1192,35 @@ create_objects(sdl_gpu_t *s)
     return 1;
 }
 
+/* The device on the driver; with hardware, not one of the CPU's: Vulkan leaves those out where SDL can tell it to
+   (SDL 3.4), and any device is checked by the name its driver gives. */
+static SDL_GPUDevice *
+create_device(const char *driver, int hardware)
+{
+    const SDL_PropertiesID props  = SDL_CreateProperties();
+    SDL_GPUDevice         *device = NULL;
+
+    if (!props)
+        return NULL;
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
+#ifdef SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN, hardware != 0);
+#endif
+    device = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (device && hardware
+        && gfx3d_sdl_cpu_device(SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device), SDL_PROP_GPU_DEVICE_NAME_STRING, NULL))) {
+        SDL_DestroyGPUDevice(device);
+        device = NULL;
+    }
+    return device;
+}
+
 static void *
-sdl_open(const char *driver)
+sdl_open(const char *driver, int hardware)
 {
     sdl_gpu_t *s = (sdl_gpu_t *) calloc(1, sizeof(sdl_gpu_t));
 
@@ -1201,7 +1228,7 @@ sdl_open(const char *driver)
         return NULL;
     s->started = gfx3d_sdl_start();
     if (s->started)
-        s->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, driver);
+        s->device = create_device(driver, hardware);
     if (!s->device || !create_objects(s)) {
         sdl_close(s);
         return NULL;

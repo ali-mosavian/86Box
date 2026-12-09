@@ -1072,7 +1072,7 @@ test_copy_to_a_position(gfx3d_backend_t backend)
     const int                 x       = 5;
     const int                 y       = 6;
     const gfx3d_device_t     *device  = (backend == GFX3D_BACKEND_OPENGL) ? &gfx3d_gl_device : &gfx3d_sdl_gpu_device;
-    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL));
+    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL), 0);
     uint8_t                   from[SIZE * SIZE * 4];
     uint8_t                   to[SIZE * SIZE * 4];
     void                     *source;
