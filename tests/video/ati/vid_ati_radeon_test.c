@@ -2028,6 +2028,15 @@ vga_page_tests(void)
     vga_wb(0xa8018, 0x5a);
     CHECK(dev->svga.vram[0x6 * 0x8000 + 0x18] == 0x5a);
 
+    /* An extended mode as the 7000 BIOS's VBE 4F02h leaves it once the
+       CR12 probe has found the mirror: CRTC_EXT_CNTL 00088048h (the
+       7200's 00080048h), paged. */
+    wr(RADEON_CRTC_EXT_CNTL, 0x00088048);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000400);
+    vga_wb(0xa8019, 0x5b);
+    CHECK(dev->svga.vram[0x6 * 0x8000 + 0x19] == 0x5b);
+    wr(RADEON_CRTC_GEN_CNTL, 0);
+
     wr(RADEON_CRTC_EXT_CNTL, ext & ~0x8u);
     CHECK(!dev->svga.packed_chain4 && !dev->svga.fast);
     vga_wb(0xa0010, 0x77);
