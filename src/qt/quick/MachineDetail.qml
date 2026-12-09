@@ -1,5 +1,6 @@
-// One machine in full: its state, what is wrong with it, its newest screen,
-// its notes, its folder, its parts and its drives, with the actions on it.
+// One machine in full: its state, what is wrong with it, its picture and
+// screenshots, its notes, its folder, its parts and its drives, with the
+// actions on it.
 // LibraryWindow shows it beside MachineList. In a large window it keeps to
 // a block of at most 1200 px, centred, its picture growing to 560 and its
 // rows to 600; in a small one its margins and then its picture give way.
@@ -195,35 +196,11 @@ Flickable {
                 Layout.preferredWidth: root.pictureWidth
                 spacing: 8
 
-                ScreenPicture {
+                DetailPicture {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: width * 3 / 4
-                    source: root.machine.screenshot || ""
-                    radius: Theme.radiusControl
-                    edgeColor: Theme.screenEdge
-
-                    Accessible.role: Accessible.Graphic
-                    Accessible.name: qsTr("Newest screenshot of %1").arg(root.machine.name || "")
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Label {
-                        Layout.fillWidth: true
-                        text: root.machine.screenshots > 0 ? qsTr("Newest screenshot, %1").arg(Format.moment(root.machine.screenshotTime))
-                                                           : qsTr("No screenshots yet")
-                        font.pixelSize: Theme.smallSize
-                        color: Theme.fg3
-                    }
-
-                    LinkButton {
-                        visible: root.machine.screenshots > 0
-                        text: qsTr("%n screenshot(s)", "", root.machine.screenshots || 0)
-                        font.pixelSize: Theme.smallSize
-                        onClicked: root.commands.openScreenshots.run(root.machine)
-                    }
+                    library: root.library
+                    commands: root.commands
+                    machine: root.machine
                 }
 
                 ColumnLayout {

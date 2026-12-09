@@ -60,8 +60,8 @@ public:
                      .arg(maximized ? QStringLiteral("maximized") : QStringLiteral("windowed"))
                      .arg(listWidth);
     }
-    QString             lastSelectedId() const override { return last; }
-    void                setLastSelectedId(const QString &id) override
+    QString lastSelectedId() const override { return last; }
+    void    setLastSelectedId(const QString &id) override
     {
         if (id != last) {
             last = id;
@@ -82,6 +82,11 @@ public:
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
     void openPrinterFolder(const QString &id) override { asked << "openPrinterFolder " + id; }
+    void keepPicture(const QString &id) override { asked << "keepPicture " + id; }
+    void takePictureAgain(const QString &id) override { asked << "takePictureAgain " + id; }
+    void usePicture(const QString &id, const QUrl &file) override { asked << "usePicture " + id + " " + file.toLocalFile(); }
+    void copyPicture(const QUrl &file) override { asked << "copyPicture " + file.toLocalFile(); }
+    void showFile(const QUrl &file) override { asked << "showFile " + file.toLocalFile(); }
     void importMachines(const QUrl &folder) override { asked << "importMachines " + folder.toLocalFile(); }
     /* Says the plan as "create" or "customise", then key=value by key */
     void create(const QVariantMap &plan, bool customise) override
@@ -102,7 +107,7 @@ public:
 
     QStringList asked;
     QString     last;
-    bool        toTrash = true;
+    bool        toTrash    = true;
     bool        regex      = false;
     bool        asksToQuit = false;
     QVariantMap kept;

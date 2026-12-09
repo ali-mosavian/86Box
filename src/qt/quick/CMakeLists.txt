@@ -65,6 +65,7 @@ qt_add_qml_module(bbquick
         ScrollIndicator.qml
         BringBack.qml
         MachineStatus.qml
+        PictureTile.qml
         ScreenRowContent.qml
         MachineRow.qml
         PictureRow.qml
@@ -80,6 +81,7 @@ qt_add_qml_module(bbquick
         KeyValueRow.qml
         DriveRow.qml
         FixedWindow.qml
+        DetailPicture.qml
         MachineDetail.qml
         Measure.qml
         CommandField.qml

@@ -21,16 +21,22 @@
 #include "qstring_print.hpp"
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
+#include "qt_quick_format.hpp"
 #include "qt_quick_romset.hpp"
 #include "qt_quick_textsearch.hpp"
 #include "quick_test_items.hpp"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QtQml/QQmlExtensionPlugin>
 
@@ -235,8 +241,8 @@ protected:
         return texts;
     }
 
-    QtMessageHandler         previous = nullptr;
-    FakeLibrary              library;
+    QtMessageHandler previous = nullptr;
+    FakeLibrary      library;
     /* More properties the window opens with */
     QVariantMap              more;
     ReadyRoms                roms;
@@ -476,6 +482,208 @@ TEST_F(LibraryWindow, TheDetailShowsTheFolder)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+namespace {
+
+/* A picture file of a machine, made in a folder the tests share, by its
+   name there */
+QString
+pictureFile(const QString &name)
+{
+    static QTemporaryDir folder;
+    const QString        file = folder.filePath(name);
+    if (!QFile::exists(file)) {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QImage picture(64, 48, QImage::Format_RGB32);
+        picture.fill(Qt::darkCyan);
+        picture.save(file);
+    }
+    return file;
+}
+
+QUrl
+pictureUrl(const QString &name)
+{
+    return QUrl::fromLocalFile(pictureFile(name));
+}
+
+/* A machine whose picture is of a kind, with screenshots taken a day
+   apart, oldest first */
+QVariantMap
+withPicture(const QString &kind, int screenshots = 0)
+{
+    QVariantList files;
+    for (int i = 1; i <= screenshots; i++)
+        files << QVariantMap {
+            { "file", pictureUrl(QStringLiteral("screenshots/Monitor_1_%1.png").arg(i)) },
+            { "time", QDateTime(QDate(2026, 12, i), QTime(19, 5)) },
+        };
+    return {
+        { "picture", kind.isEmpty() ? QUrl() : pictureUrl("picture.png") },
+        { "pictureKind", kind },
+        { "pictureTime", QDateTime(QDate(2026, 12, 8), QTime(21, 40)) },
+        { "screenshots", screenshots },
+        { "screenshotFiles", files },
+    };
+}
+
+/* The picture the detail shows */
+QUrl
+detailPicture(QQuickWindow *window)
+{
+    QQuickItem *detail  = findItem(window->contentItem(), itemHaving("objectName", QStringLiteral("detailBlock")));
+    QQuickItem *picture = detail ? findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); }) : nullptr;
+    return picture ? picture->property("source").toUrl() : QUrl();
+}
+
+/* Clicks one of the picture's arrows: "back" for older, "right" for newer */
+bool
+step(QQuickWindow *window, const char *arrow)
+{
+    QQuickItem *button = findItem(window->contentItem(), itemHaving("iconName", QString::fromLatin1(arrow)));
+    if (!button || !button->isVisible() || !clickItem(window, button))
+        return false;
+    settle(window);
+    return true;
+}
+
+}
+
+/* The picture Beigebox took says so, and keeps the link to the screenshots */
+TEST_F(LibraryWindow, TheDetailSaysWhoseThePictureIs)
+{
+    library.add(machine("a", "Alpha", withPicture("taken", 14)));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const QStringList texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("Its picture, %1").arg(Format::moment(QDateTime(QDate(2026, 12, 8), QTime(21, 40))))))
+        << qPrintable(texts.join(", "));
+    EXPECT_EQ(detailPicture(window), pictureUrl("picture.png"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("14 screenshot(s)")));
+    EXPECT_EQ(library.asked, QStringList({ "openScreenshots a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A picture the user chose says so, with the way back */
+TEST_F(LibraryWindow, AChosenPictureOffersTheWayBack)
+{
+    library.add(machine("a", "Alpha", withPicture("chosen", 2)));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Picture you chose, %1").arg(Format::moment(QDateTime(QDate(2026, 12, 8), QTime(21, 40))))));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Take it by itself again")));
+    EXPECT_EQ(library.asked, QStringList({ "takePictureAgain a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A machine with no picture shows its icon and says one comes by itself,
+   in the detail and in its row */
+TEST_F(LibraryWindow, NoPictureShowsTheIconAndSaysOneComes)
+{
+    library.add(machine("a", "Alpha", withPicture("")));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const QStringList texts = shownTexts(window);
+    EXPECT_TRUE(texts.contains(QStringLiteral("No picture yet. Beigebox takes one by itself once the machine has finished starting.")))
+        << qPrintable(texts.join(", "));
+    EXPECT_FALSE(texts.contains(QStringLiteral("No screenshots yet")));
+    const auto chips = findItems(window->contentItem(), [](const QQuickItem *item) {
+        return item->isVisible() && item->inherits("Icon") && (item->property("name") == QStringLiteral("chip"));
+    });
+    EXPECT_GE(chips.size(), 2);
+    EXPECT_FALSE(findItem(window->contentItem(), itemHaving("iconName", QStringLiteral("back"))));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The arrows step back through the screenshots and round to the picture;
+   a screenshot stepped to can be made the picture */
+TEST_F(LibraryWindow, TheArrowsStepThroughTheScreenshots)
+{
+    library.add(machine("a", "Alpha", withPicture("taken", 3)));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(step(window, "back"));
+    const QString third = QStringLiteral("Screenshot 3 of 3, %1").arg(Format::moment(QDateTime(QDate(2026, 12, 3), QTime(19, 5))));
+    EXPECT_TRUE(shownTexts(window).contains(third)) << qPrintable(shownTexts(window).join(", "));
+    EXPECT_EQ(detailPicture(window), pictureUrl("screenshots/Monitor_1_3.png"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Use as its picture")));
+    EXPECT_EQ(library.asked, QStringList({ "usePicture a " + pictureFile("screenshots/Monitor_1_3.png") }));
+
+    ASSERT_TRUE(step(window, "right"));
+    EXPECT_EQ(detailPicture(window), pictureUrl("picture.png"));
+    ASSERT_TRUE(step(window, "right"));
+    EXPECT_EQ(detailPicture(window), pictureUrl("screenshots/Monitor_1_1.png"));
+    ASSERT_TRUE(step(window, "back"));
+    EXPECT_EQ(detailPicture(window), pictureUrl("picture.png"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The picture's own menu: keep the one taken, or take it again for a
+   chosen one; copy it; open the screenshots */
+TEST_F(LibraryWindow, ThePicturesMenuKeepsCopiesAndOpensTheScreenshots)
+{
+    library.add(machine("a", "Alpha", withPicture("taken", 14)));
+    library.add(machine("b", "Beta", withPicture("chosen", 1)));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const auto pictureMenu = [&] {
+        QQuickItem *detail  = findItem(window->contentItem(), itemHaving("objectName", QStringLiteral("detailBlock")));
+        QQuickItem *picture = findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); });
+        return clickItem(window, picture, Qt::RightButton) && (settle(window), true);
+    };
+    ASSERT_TRUE(pictureMenu());
+    EXPECT_NE(menuItem(window, QStringLiteral("Open the screenshots folder")), nullptr);
+    EXPECT_EQ(menuItem(window, QStringLiteral("Take it by itself again")), nullptr);
+    pick(window, {}, QStringLiteral("Keep this picture"));
+    ASSERT_TRUE(pictureMenu());
+    pick(window, {}, QStringLiteral("Copy the picture"));
+    ASSERT_TRUE(pictureMenu());
+    pick(window, {}, QStringLiteral("Open the screenshots folder"));
+    EXPECT_EQ(library.asked, QStringList({ "keepPicture a", "copyPicture " + pictureFile("picture.png"), "openScreenshots a" }));
+
+    library.asked.clear();
+    library.setLastSelectedId(QStringLiteral("b"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Beta")));
+    settle(window);
+    ASSERT_TRUE(pictureMenu());
+    EXPECT_EQ(menuItem(window, QStringLiteral("Keep this picture")), nullptr);
+    pick(window, {}, QStringLiteral("Take it by itself again"));
+    EXPECT_EQ(library.asked, QStringList({ "takePictureAgain b" }));
+
+    library.asked.clear();
+    ASSERT_TRUE(step(window, "back"));
+    ASSERT_TRUE(pictureMenu());
+    pick(window, {}, QStringLiteral("Use as its picture"));
+    ASSERT_TRUE(pictureMenu());
+    pick(window, {}, QStringLiteral("Copy the screenshot"));
+    ASSERT_TRUE(pictureMenu());
+    pick(window, {}, QStringLiteral("Show in folder"));
+    const QString first = pictureFile("screenshots/Monitor_1_1.png");
+    EXPECT_EQ(library.asked, QStringList({ "usePicture b " + first, "copyPicture " + first, "showFile " + first }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The rows show the machine's picture */
+TEST_F(LibraryWindow, TheRowsShowThePicture)
+{
+    library.add(machine("a", "Alpha", withPicture("taken")));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    QQuickItem *list = typeItem(window, "MachineList");
+    ASSERT_NE(list, nullptr);
+    EXPECT_NE(findItem(list, itemWith("ScreenPicture", "source", pictureUrl("picture.png"))), nullptr);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* Quitting while machines run asks first when the setting says so, naming
    how many run; the answer can keep the Library open */
 TEST_F(LibraryWindow, QuittingWhileMachinesRunAsksFirst)
@@ -590,7 +798,7 @@ TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
         ASSERT_NE(block, nullptr);
         EXPECT_EQ(block->width(), 1200) << width;
         EXPECT_NEAR(block->x() + block->width() / 2, detail->width() / 2, 1) << width;
-        const QQuickItem *picture = findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); });
+        const QQuickItem *picture = typeItems(detail, "PictureTile").value(0);
         ASSERT_NE(picture, nullptr);
         EXPECT_EQ(picture->width(), 560) << width;
         for (const QQuickItem *row : typeItems(detail, "KeyValueRow"))
@@ -616,7 +824,7 @@ TEST_F(LibraryWindow, AtItsSmallestThePictureThenTheListGiveWay)
     EXPECT_EQ(typeItem(window, "MachineList")->width(), 336);
     QQuickItem *detail = typeItem(window, "MachineDetail");
     ASSERT_NE(detail, nullptr);
-    const QQuickItem *picture = findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); });
+    const QQuickItem *picture = typeItems(detail, "PictureTile").value(0);
     const QQuickItem *row     = typeItem(window, "KeyValueRow");
     ASSERT_NE(picture, nullptr);
     ASSERT_NE(row, nullptr);

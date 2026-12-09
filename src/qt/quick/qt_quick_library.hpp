@@ -84,7 +84,13 @@ public:
        parts is a map of each part's value in hardware by a key for code:
        board, processor, memory, graphics, sound, network, input. memorySize
        and diskSize are in bytes, diskSize of every hard disk together.
-       folder is the path of the machine's folder, folderName its name. */
+       folder is the path of the machine's folder, folderName its name.
+       picture is the machine's picture, a URL, with pictureTime and
+       pictureKind: "taken" by Beigebox itself, "chosen" by the user, or
+       "screenshot" when it has none and its newest screenshot stands in;
+       empty for none. screenshots is how many screenshots it has, and
+       screenshotFiles each of them as { file (a URL), time }, oldest
+       first. */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -93,9 +99,11 @@ public:
         Spec,
         Problem,
         Notice,
-        Screenshot,
-        ScreenshotTime,
+        Picture,
+        PictureTime,
+        PictureKind,
         Screenshots,
+        ScreenshotFiles,
         Notes,
         Hardware,
         Drives,
@@ -168,6 +176,15 @@ public:
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
     /* Opens the folder its printers print into, made if need be */
     Q_INVOKABLE virtual void openPrinterFolder(const QString &id) = 0;
+    /* Its picture: keeps the one Beigebox took, so it is not replaced; lets
+       Beigebox take it by itself again, from the next start; makes one of
+       its screenshots the picture, kept */
+    Q_INVOKABLE virtual void keepPicture(const QString &id)                     = 0;
+    Q_INVOKABLE virtual void takePictureAgain(const QString &id)                = 0;
+    Q_INVOKABLE virtual void usePicture(const QString &id, const QUrl &picture) = 0;
+    /* Copies a picture to the clipboard; shows a file in its folder */
+    Q_INVOKABLE virtual void copyPicture(const QUrl &picture) = 0;
+    Q_INVOKABLE virtual void showFile(const QUrl &file)       = 0;
     /* Brings in the machines in a folder the user picked, and in the
        folders inside it */
     Q_INVOKABLE virtual void importMachines(const QUrl &folder) = 0;

@@ -238,7 +238,7 @@ Popover {
                         ScreenRowContent {
                             Layout.fillWidth: true
                             spacing: 10
-                            picture: found.values.screenshot ?? ""
+                            picture: found.values.picture ?? ""
                             pictureSize: Qt.size(40, 30)
                             name: found.values.name ?? ""
                             nameSize: Theme.textSize

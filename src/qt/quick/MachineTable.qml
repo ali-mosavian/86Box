@@ -415,7 +415,7 @@ FocusScope {
                         required property int status
                         required property string problem
                         required property var lastUsed
-                        required property url screenshot
+                        required property url picture
                         required property var parts
                         required property var diskSize
 
@@ -510,12 +510,12 @@ FocusScope {
                                         visible: cell.face === this
                                         spacing: 10
 
-                                        ScreenPicture {
+                                        PictureTile {
                                             Layout.preferredWidth: 40
                                             Layout.preferredHeight: 30
-                                            source: nameFace.visible ? row.screenshot : ""
+                                            source: nameFace.visible ? row.picture : ""
                                             radius: 3
-                                            edgeColor: Theme.screenEdge
+                                            iconSize: 12
                                         }
 
                                         Label {

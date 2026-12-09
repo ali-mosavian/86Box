@@ -1,4 +1,5 @@
-// What a row for a machine or a setup shows: a picture of its screen, its name
+// What a row for a machine or a setup shows: a picture of its screen, or its
+// icon while it has none, its name
 // with whatever comes after it, such as its state, and its main parts in one
 // line. PictureRow, SetupCard and the palette's machine rows lay out their
 // content with it.
@@ -21,12 +22,10 @@ RowLayout {
 
     spacing: 12
 
-    ScreenPicture {
+    PictureTile {
         Layout.preferredWidth: root.pictureSize.width
         Layout.preferredHeight: root.pictureSize.height
         source: root.picture
-        radius: Theme.radiusSmall
-        edgeColor: Theme.screenEdge
     }
 
     ColumnLayout {

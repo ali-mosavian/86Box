@@ -14,9 +14,7 @@ PictureRow {
     required property int status
     required property string problem
     required property var lastUsed
-    required property url screenshot
-
-    picture: screenshot
+    required picture
 
     trailing: MachineStatus {
         status: control.status

@@ -19,8 +19,11 @@
 #define QT_VMMANAGER_LIBRARY_HPP
 
 #include "qt_quick_library.hpp"
+#include "qt_vmmanager_picturewatch.hpp"
 
 #include <QIdentityProxyModel>
+
+#include <functional>
 
 class VMManagerModel;
 class VMManagerSetups;
@@ -28,7 +31,8 @@ class VMManagerStore;
 class VMManagerSystem;
 
 /* The VM manager's model with the roles the Library names, each read from
-   the machine's VMManagerSystem */
+   the machine's VMManagerSystem, and its picture and screenshots read again
+   when they change in its folder */
 class VMManagerRows final : public QIdentityProxyModel {
     Q_OBJECT
 
@@ -40,9 +44,15 @@ public:
 
     /* Every row may say something new, as after the ROM set changed */
     void refresh();
+    /* The picture or screenshots of the machine in that folder changed */
+    void picturesChanged(const QString &folder);
 
 private:
+    /* Watches the folders of the machines there are now */
+    void watchFolders();
+
     VMManagerModel *manager;
+    PictureWatch    pictures;
 };
 
 /* The Library on the VM manager's store: its machines and what the window
@@ -77,6 +87,11 @@ public:
     void openFolder(const QString &id) override;
     void openScreenshots(const QString &id) override;
     void openPrinterFolder(const QString &id) override;
+    void keepPicture(const QString &id) override;
+    void takePictureAgain(const QString &id) override;
+    void usePicture(const QString &id, const QUrl &picture) override;
+    void copyPicture(const QUrl &picture) override;
+    void showFile(const QUrl &file) override;
     void importMachines(const QUrl &folder) override;
 
     void    create(const QVariantMap &plan, bool customise) override;
@@ -96,6 +111,9 @@ private:
     /* Makes a machine from a configuration, empty for none, to show as name;
        with customise, in its settings */
     void make(const QString &name, const QString &config, bool customise);
+    /* Changes a machine's picture in its folder; says failure, with the
+       machine's name for %1, when the change answers false */
+    void changePicture(const QString &id, const std::function<bool(const QString &)> &change, const QString &failure);
 
     VMManagerStore          *store;
     VMManagerRows           *rows;

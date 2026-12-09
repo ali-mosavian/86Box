@@ -24,12 +24,16 @@
 #include "qt_vmmanager_hardware.hpp"
 #include "qt_vmmanager_keptwindow.hpp"
 #include "qt_vmmanager_librarystate.hpp"
+#include "qt_machinepicture.hpp"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_setups.hpp"
 #include "qt_vmmanager_store.hpp"
 #include "qt_vmmanager_system.hpp"
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
 #include <QUrl>
 
 extern "C" {
@@ -103,14 +107,49 @@ firstFailure(const VMManagerSystem *system, const QString &key)
     return {};
 }
 
-QFileInfo
-newestScreenshot(VMManagerSystem *system)
+/* The machine's screenshots, oldest first */
+QFileInfoList
+screenshotsOf(VMManagerSystem *system)
 {
-    QFileInfo newest;
-    for (const auto &file : system->getScreenshots())
-        if (!newest.exists() || (file.lastModified() > newest.lastModified()))
-            newest = file;
-    return newest;
+    QFileInfoList files = system->getScreenshots();
+    std::stable_sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
+    return files;
+}
+
+QVariantList
+screenshotFiles(VMManagerSystem *system)
+{
+    QVariantList files;
+    for (const auto &file : screenshotsOf(system))
+        files << QVariantMap {
+            { QStringLiteral("file"), QUrl::fromLocalFile(file.absoluteFilePath()) },
+            { QStringLiteral("time"), file.lastModified()                          },
+        };
+    return files;
+}
+
+/* The picture the Library shows: the machine's own, or its newest
+   screenshot while it has none */
+struct Picture {
+    QString   kind;
+    QUrl      file;
+    QDateTime time;
+};
+
+Picture
+pictureOf(VMManagerSystem *system)
+{
+    const MachinePicture::Shown shown = MachinePicture::shown(system->config_dir);
+    if (shown.kind != MachinePicture::None) {
+        /* Named by its time too, so a picture written over is read again */
+        QUrl file = QUrl::fromLocalFile(shown.file);
+        file.setQuery(QStringLiteral("t=%1").arg(shown.time.toMSecsSinceEpoch()));
+        return { shown.kind == MachinePicture::Chosen ? QStringLiteral("chosen") : QStringLiteral("taken"), file, shown.time };
+    }
+    const QFileInfoList shots = screenshotsOf(system);
+    if (shots.isEmpty())
+        return {};
+    return { QStringLiteral("screenshot"), QUrl::fromLocalFile(shots.last().absoluteFilePath()), shots.last().lastModified() };
 }
 
 Library::MachineState
@@ -126,6 +165,33 @@ VMManagerRows::VMManagerRows(VMManagerModel *manager, QObject *parent)
     , manager(manager)
 {
     setSourceModel(manager);
+
+    /* A running machine writes its picture and screenshots */
+    for (const auto rowsChanged : { &QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved })
+        connect(this, rowsChanged, this, &VMManagerRows::watchFolders);
+    connect(this, &QAbstractItemModel::modelReset, this, &VMManagerRows::watchFolders);
+    connect(&pictures, &PictureWatch::changed, this, &VMManagerRows::picturesChanged);
+    watchFolders();
+}
+
+void
+VMManagerRows::watchFolders()
+{
+    QStringList folders;
+    for (int row = 0; row < rowCount(); row++)
+        folders << manager->getConfigObjectForIndex(mapToSource(index(row, 0)))->config_dir;
+    pictures.watch(folders);
+}
+
+void
+VMManagerRows::picturesChanged(const QString &folder)
+{
+    for (int row = 0; row < rowCount(); row++) {
+        const VMManagerSystem *system = manager->getConfigObjectForIndex(mapToSource(index(row, 0)));
+        if (QDir(system->config_dir).absolutePath() == folder)
+            emit dataChanged(index(row, 0), index(row, 0),
+                             { Library::Picture, Library::PictureTime, Library::PictureKind, Library::Screenshots, Library::ScreenshotFiles });
+    }
 }
 
 QHash<int, QByteArray>
@@ -157,12 +223,16 @@ VMManagerRows::data(const QModelIndex &index, int role) const
             return firstFailure(system, QStringLiteral("problem"));
         case Library::Notice:
             return firstFailure(system, QStringLiteral("notice"));
-        case Library::Screenshot:
-            return QUrl::fromLocalFile(newestScreenshot(system).absoluteFilePath());
-        case Library::ScreenshotTime:
-            return newestScreenshot(system).lastModified();
+        case Library::Picture:
+            return pictureOf(system).file;
+        case Library::PictureTime:
+            return pictureOf(system).time;
+        case Library::PictureKind:
+            return pictureOf(system).kind;
         case Library::Screenshots:
             return int(system->getScreenshots().size());
+        case Library::ScreenshotFiles:
+            return screenshotFiles(system);
         case Library::Notes:
             return system->notes;
         case Library::Hardware:
@@ -412,6 +482,54 @@ VMManagerLibrary::openScreenshots(const QString &id)
     const QDir folder(QDir(system->config_dir).filePath(QStringLiteral("screenshots")));
     QDir().mkpath(folder.path());
     QDesktopServices::openUrl(QUrl::fromLocalFile(folder.path()));
+}
+
+void
+VMManagerLibrary::changePicture(const QString &id, const std::function<bool(const QString &)> &change, const QString &failure)
+{
+    VMManagerSystem *system = machine(id);
+    if (!system)
+        return;
+    if (!change(system->config_dir))
+        emit failed(failure.arg(system->displayName));
+    /* Shown at once, before the folder's watch hears of it */
+    rows->picturesChanged(QDir(system->config_dir).absolutePath());
+}
+
+void
+VMManagerLibrary::keepPicture(const QString &id)
+{
+    changePicture(id, MachinePicture::keep, tr("The picture of \"%1\" could not be kept."));
+}
+
+void
+VMManagerLibrary::takePictureAgain(const QString &id)
+{
+    changePicture(id, MachinePicture::release, tr("The picture of \"%1\" could not be given back to Beigebox."));
+}
+
+void
+VMManagerLibrary::usePicture(const QString &id, const QUrl &picture)
+{
+    changePicture(
+        id, [&picture](const QString &folder) { return !MachinePicture::chooseFile(folder, picture.toLocalFile()).isNull(); },
+        tr("That screenshot could not be made the picture of \"%1\"."));
+}
+
+void
+VMManagerLibrary::copyPicture(const QUrl &picture)
+{
+    const QImage image(picture.toLocalFile());
+    if (image.isNull())
+        emit failed(tr("%1 could not be read").arg(QDir::toNativeSeparators(picture.toLocalFile())));
+    else
+        QGuiApplication::clipboard()->setImage(image);
+}
+
+void
+VMManagerLibrary::showFile(const QUrl &file)
+{
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file.toLocalFile()).absolutePath()));
 }
 
 void
