@@ -38,9 +38,19 @@ extern const gfx3d_jit_compile_t gfx3d_jit_host_compile;
 
 typedef struct gfx3d_jit_t gfx3d_jit_t;
 
+/* The spans a cache keeps compiled at once. */
+#define GFX3D_JIT_BLOCKS 512
+
 /* A cache of compiled spans; NULL without a compiler or executable memory. */
 extern gfx3d_jit_t *gfx3d_jit_create(gfx3d_jit_compile_t compile);
 extern void         gfx3d_jit_close(gfx3d_jit_t *jit);
+
+/* Runs every span its caller still holds, as a batch the workers have not drawn yet holds them. */
+typedef void (*gfx3d_jit_run_held_t)(void *priv);
+
+/* A caller that runs spans after later lookups gives the cache run_held: the cache calls it before it compiles over a
+   block whose span it handed out since it last called it, so that no span runs code compiled for another state. */
+extern void gfx3d_jit_set_holder(gfx3d_jit_t *jit, gfx3d_jit_run_held_t run_held, void *priv);
 
 /* The span compiled for the state, or NULL to use the interpreter. Call it from one thread only: the one that
    draws, or the one that fills a batch. */

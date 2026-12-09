@@ -4385,6 +4385,59 @@ test_unread_stages(void)
     gfx3d_jit_close(jit);
 }
 
+static unsigned int held_runs;
+
+static void
+count_held_run(void *priv)
+{
+    (void) priv;
+    held_runs++;
+}
+
+/* A draw a batch holds runs the span compiled for its state, though the states drawn after it fill the span cache and
+   the next takes its block: four threads draw a red triangle, then a state for each block, each its own write mask
+   that leaves red alone, below it; the triangle is red. The cache has the held spans run once a turn of it, as it
+   first compiles over a block handed out since they last ran, not at each block it compiles over. */
+static void
+test_jit_keeps_held_spans(void)
+{
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0, 0xffff0000), vertex(16, 0, 0, 0xffff0000), vertex(0, 16, 0, 0xffff0000) };
+    const gfx3d_vertex_t below[3] = { vertex(0, 24, 0, 0xffffffff), vertex(4, 24, 0, 0xffffffff), vertex(0, 28, 0, 0xffffffff) };
+    gfx3d_jit_t         *jit      = gfx3d_jit_create(compile_to_interpreter);
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        st;
+    gfx3d_state_t        other;
+
+    CHECK(jit != NULL);
+    if (jit) {
+        gfx3d_jit_set_holder(jit, count_held_run, NULL);
+        held_runs = 0;
+        state_rgb565(&st);
+        for (unsigned int i = 0; i < 3 * GFX3D_JIT_BLOCKS; i++) { /* the blocks filled, then two turns */
+            st.color_write_mask = i;
+            (void) gfx3d_jit_span(jit, &st);
+        }
+        CHECK(held_runs == 2);
+        gfx3d_jit_close(jit);
+    }
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+    gfx3d_renderer_set_threads(renderer, 4);
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    other = st;
+    for (unsigned int i = 0; i < GFX3D_JIT_BLOCKS; i++) {
+        other.color_write_mask = 0x0400 | i;
+        gfx3d_draw(renderer, &other, &below[0], &below[1], &below[2], 0.5f);
+    }
+    gfx3d_synchronize(renderer);
+    CHECK(pixel(2, 2) == 0xf800);
+    gfx3d_renderer_close(renderer);
+}
+
 /* Verify finds a span whose bytes differ from the interpreter's and keeps the interpreter's. */
 static void
 test_jit_verify(void)
@@ -14367,6 +14420,7 @@ main(void)
     test_batch_keeps_palettes_of_many_states();
     test_jit_cache();
     test_unread_stages();
+    test_jit_keeps_held_spans();
     test_jit_verify();
     test_compiled_rows();
     test_texel_fast_path();

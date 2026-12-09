@@ -58,6 +58,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 ![A pixel](img/pixel.svg)
 
 - `gfx3d_shade_span` defines each step. The JIT compiles it per state. `GFX3D_JIT=verify` runs both and compares.
+- The JIT's cache holds `GFX3D_JIT_BLOCKS` spans. Before it compiles over a span a batch still holds, the batch is
+  drawn (`gfx3d_jit_set_holder`); a held span would otherwise run another state's code.
 - A pixel samples up to three texture stages (`GFX3D_MAX_TEXTURES`), as the Radeon R100's units. The JIT and the GPU
   draw two and leave a draw of more to the interpreter.
 - A stage may sample a cube map (`gfx3d_texture_t`'s `cube`): its coordinates are a direction, never divided by w;

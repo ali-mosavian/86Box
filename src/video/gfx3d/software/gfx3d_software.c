@@ -236,6 +236,8 @@ software_set_jit(void *priv, gfx3d_jit_mode_t mode)
     apply_threads(sw);
     gfx3d_jit_close(sw->jit);
     sw->jit = (sw->jit_mode == GFX3D_JIT_OFF) ? NULL : gfx3d_jit_create(gfx3d_jit_host_compile);
+    if (sw->jit)
+        gfx3d_jit_set_holder(sw->jit, software_synchronize, sw); /* the batch holds its draws' spans */
 }
 
 const gfx3d_backend_ops_t gfx3d_software_ops = {
