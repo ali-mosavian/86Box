@@ -12,7 +12,7 @@ static unsigned checks, failures;
     } while (0)
 
 typedef struct {
-    unsigned messages, sysex;
+    unsigned messages, sysex, sysex_pos;
 } receiver_t;
 
 void
@@ -46,14 +46,44 @@ device_get_internal_name(const device_t *dev)
     (void) dev;
     abort();
 }
+const device_t opl4_midi_device = { .name = "OPL4", .internal_name = "opl4" };
+uint64_t       TIMER_USEC;
 void
-closeal(void)
+sound_output_close(void)
 {
     abort();
 }
 void
-inital(void)
+sound_output_init(void)
 {
+    abort();
+}
+void
+timer_add(pc_timer_t *timer, void (*callback)(void *), void *priv, int start)
+{
+    (void) timer;
+    (void) callback;
+    (void) priv;
+    (void) start;
+    abort();
+}
+void
+timer_on_auto(pc_timer_t *timer, double period)
+{
+    (void) timer;
+    (void) period;
+    abort();
+}
+/* midi_in_poll() re-arms its timer; the test calls it directly. */
+void
+timer_enable(pc_timer_t *timer)
+{
+    (void) timer;
+}
+void
+timer_disable(pc_timer_t *timer)
+{
+    (void) timer;
     abort();
 }
 uint32_t
@@ -91,12 +121,17 @@ other_receive(void *priv, uint8_t *msg, uint32_t len)
 {
     receive(priv, msg, len);
 }
+/* SysEx arrives one byte per poll, as on the wire. */
 static int
 receive_sysex(void *priv, uint8_t *msg, uint32_t len, int abort)
 {
-    receiver_t *r = priv;
-    CHECK(!abort && len == 2 && msg[0] == 0xf0 && msg[1] == 0xf7);
-    r->sysex++;
+    static const uint8_t expected[] = { 0xf0, 0xf7 };
+    receiver_t          *r          = priv;
+    CHECK(!abort && len == 1 && r->sysex_pos < sizeof(expected) && msg[0] == expected[r->sysex_pos]);
+    if (++r->sysex_pos == sizeof(expected)) {
+        r->sysex_pos = 0;
+        r->sysex++;
+    }
     return 0;
 }
 static int
@@ -120,6 +155,10 @@ dispatch(void)
     uint8_t message[] = { 0x90, 60, 100 }, sysex[] = { 0xf0, 0xf7 };
     midi_in_msg(message, sizeof(message));
     midi_in_sysex(sysex, sizeof(sysex));
+    /* Input is queued; the emulation thread's poll delivers it. */
+    for (unsigned polls = 0; polls < 16; polls++)
+        midi_in_poll(NULL);
+    CHECK(midi_in_queue_head == midi_in_queue_tail);
 }
 static void
 check_chain(receiver_t **expected, unsigned count)
