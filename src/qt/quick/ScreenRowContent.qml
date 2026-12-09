@@ -41,10 +41,11 @@ RowLayout {
             spacing: 8
 
             // The name as wide as it is, giving way when short of room,
-            // with the star right after it
+            // with the star right after it; whole pixels, as layouts round
+            // a fraction down and cut the name short
             Label {
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 text: root.name
                 font.pixelSize: root.nameSize
                 font.weight: Theme.weightSemiBold

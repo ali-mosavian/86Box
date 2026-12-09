@@ -524,7 +524,7 @@ FocusScope {
 
                                         Label {
                                             Layout.fillWidth: true
-                                            Layout.maximumWidth: implicitWidth
+                                            Layout.maximumWidth: Math.ceil(implicitWidth)
                                             text: row.name
                                             font.weight: Theme.weightSemiBold
                                         }

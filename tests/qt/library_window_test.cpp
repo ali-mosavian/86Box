@@ -346,6 +346,30 @@ TEST_F(LibraryWindow, TheFootNamesEachKeyAsItsCommand)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A name with room beside it is shown whole, in the list and the table,
+   whatever fraction of a pixel its text measures */
+TEST_F(LibraryWindow, NamesWithRoomAreShownWhole)
+{
+    const QStringList names { "95 office", "98 games", "Woody 3D", "Squeeze desktop", "XP workstation", "Il", "Mmm" };
+    for (const QString &name : names)
+        library.add(machine(name, name));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    for (const bool table : { false, true }) {
+        if (table)
+            window->setProperty("view", QStringLiteral("table"));
+        settle(window);
+        QQuickItem *view = typeItem(window, table ? "MachineTable" : "MachineList");
+        ASSERT_NE(view, nullptr);
+        for (const QString &name : names) {
+            QQuickItem *label = textItem(view, name);
+            ASSERT_NE(label, nullptr) << qPrintable(name);
+            EXPECT_FALSE(label->property("truncated").toBool()) << qPrintable(name) << (table ? " in the table" : " in the list");
+        }
+    }
+}
+
 /* A favourite has a star after its name in the list and the table, and
    Favourites over the list, or in the View menu, shows only those. The
    machine's menu, the palette and the star in its details make it one or
