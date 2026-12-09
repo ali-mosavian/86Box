@@ -104,6 +104,7 @@ qt_add_qml_module(bbquick
         SetupCard.qml
         ChoiceCard.qml
         FirstRun.qml
+        InstallDiscRow.qml
         LibraryWindow.qml
         Entries.js
         MachineStates.js

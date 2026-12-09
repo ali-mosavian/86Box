@@ -18,7 +18,11 @@ Loader {
     // The user picked one
     signal picked(url path)
 
+    // Asked and not yet picked
+    property bool waiting: false
+
     function ask() {
+        root.waiting = true
         root.active = true
         if (root.item)
             root.item.open()
@@ -40,6 +44,7 @@ Loader {
         ignoreUnknownSignals: true
 
         function onPicked(path) {
+            root.waiting = false
             root.picked(path)
         }
     }

@@ -88,6 +88,28 @@ TEST(MachineDrives, ReadsTheDrivesTheMachineHas)
     EXPECT_TRUE(drives[2].path.isEmpty());
 }
 
+/* An install disc goes in the first CD-ROM drive, a floppy image in the
+   first floppy drive; a machine without such a drive takes none */
+TEST(MachineDrives, PutsAnInstallImageInTheDriveThatTakesIt)
+{
+    const QString config = QStringLiteral("[Machine]\nmachine = ax6bc\n\n[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\n"
+                                          "fdd_02_type = none\ncdrom_01_parameters = 1, atapi\n\n[Sound]\nsndcard = sb16\n");
+
+    const QString withDisc = MachineDrives::withImage(config, QStringLiteral("/discs/Win98 SE.iso"));
+    const auto    cd       = MachineDrives::read(MachineDrives::parse(withDisc), QDir());
+    ASSERT_EQ(names(cd), QStringList({ "CD-ROM", "Floppy" }));
+    EXPECT_EQ(cd[0].image, QStringLiteral("/discs/Win98 SE.iso"));
+    EXPECT_TRUE(cd[1].image.isEmpty());
+    EXPECT_TRUE(withDisc.contains(QStringLiteral("sndcard = sb16")));
+
+    const auto floppy = MachineDrives::read(MachineDrives::parse(MachineDrives::withImage(config, QStringLiteral("/disks/boot.img"))), QDir());
+    EXPECT_TRUE(floppy[0].image.isEmpty());
+    EXPECT_EQ(floppy[1].image, QStringLiteral("/disks/boot.img"));
+
+    const QString noCd = QStringLiteral("[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\n");
+    EXPECT_TRUE(MachineDrives::withImage(noCd, QStringLiteral("/discs/setup.iso")).isEmpty());
+}
+
 /* The second drive of a kind and later ones are numbered */
 TEST(MachineDrives, NumbersMoreDrivesOfAKind)
 {

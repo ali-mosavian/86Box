@@ -33,19 +33,21 @@ Popover {
         switcher.currentIndex = ways.indexOf(plan.machine ? copying : readyMade)
         nameTyped = false
         nameField.text = suggestedName
+        disc.image = ""
         open()
     }
 
     // The ways to start. A way with picks makes a machine from the picked
     // row, which its plan names by planKey. named says whether it asks for a
-    // name, customise whether its hardware can open first; primary is its
-    // main action.
+    // name, customise whether its hardware can open first, disc whether it
+    // takes an install disc; primary is its main action.
     readonly property var readyMade: ({
         text: qsTr("Ready-made"),
         picks: setupPicks,
         planKey: "setup",
         named: true,
         customise: true,
+        disc: true,
         primary: { text: qsTr("Create and start"), iconName: "play", run: () => root.createAndStart(root.plan) }
     })
     readonly property var copying: ({
@@ -79,7 +81,10 @@ Popover {
     // What the machine starts from, and what the dialog makes now, as
     // Library.create takes them
     readonly property var start: way.picks ? { [way.planKey]: way.picks.chosenId } : {}
-    readonly property var plan: Object.assign({ name: nameField.text }, start)
+    readonly property var plan: {
+        const plan = Object.assign({ name: nameField.text }, start)
+        return way.disc ? disc.planWith(plan) : plan
+    }
 
     // The name follows what the machine starts from until the user types one
     property bool nameTyped: false
@@ -368,6 +373,36 @@ Popover {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // The install disc, under its heading
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: root.way.disc === true
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Install disc")
+                                font.weight: Theme.weightMedium
+                            }
+
+                            Label {
+                                text: qsTr("Optional. You can insert one later.")
+                                font.pixelSize: Theme.smallSize
+                                color: Theme.fg3
+                            }
+                        }
+
+                        InstallDiscRow {
+                            id: disc
+
+                            Layout.fillWidth: true
+                            implicitHeight: 64
                         }
                     }
 

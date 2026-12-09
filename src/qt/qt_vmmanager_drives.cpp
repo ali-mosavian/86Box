@@ -21,6 +21,7 @@
 #include <QMap>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <numeric>
 
 namespace MachineDrives {
@@ -129,6 +130,8 @@ read(const Config &config, const QDir &machineDir)
             drive.name     = QCoreApplication::translate("MachineDrives", family.name);
             drive.image    = section.value(stem + QLatin1String(family.imageKey));
             drive.geometry = geometry(section, family, stem);
+            drive.section  = QLatin1String(family.section);
+            drive.imageKey = stem + QLatin1String(family.imageKey);
             drive.capacity = qint64(drive.geometry.sectors) * drive.geometry.heads * drive.geometry.cylinders * 512;
             if (!drive.image.isEmpty())
                 drive.path = QFileInfo(machineDir, drive.image).absoluteFilePath();
@@ -158,5 +161,51 @@ hardDiskBytes(const QList<Drive> &drives)
     return std::accumulate(drives.cbegin(), drives.cend(), qint64(0), [](qint64 sum, const Drive &drive) {
         return (drive.kind == QStringLiteral("hdd")) ? sum + drive.capacity : sum;
     });
+}
+
+Config
+parse(const QString &text)
+{
+    Config  config;
+    QString section;
+    for (const QString &raw : text.split(QLatin1Char('\n'))) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char(';')) || line.startsWith(QLatin1Char('#')))
+            continue;
+        if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+            section = line.mid(1, line.size() - 2);
+            config[section];
+            continue;
+        }
+        const int equals = line.indexOf(QLatin1Char('='));
+        if (equals > 0)
+            config[section].insert(line.left(equals).trimmed(), line.mid(equals + 1).trimmed());
+    }
+    return config;
+}
+
+QString
+withImage(const QString &text, const QString &image)
+{
+    /* The images a CD-ROM drive reads; the others are floppy images */
+    static const QStringList discs { "iso", "cue", "bin", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "chd", "aaruf", "aaruformat" };
+    const QString kind = discs.contains(QFileInfo(image).suffix().toLower()) ? QStringLiteral("cd") : QStringLiteral("floppy");
+
+    const QList<Drive> drives = read(parse(text), QDir());
+    const auto         drive  = std::find_if(drives.cbegin(), drives.cend(), [&kind](const Drive &drive) { return drive.kind == kind; });
+    if (drive == drives.cend())
+        return {};
+
+    /* Its line goes first in its section, in place of one there was */
+    QStringList   lines  = text.split(QLatin1Char('\n'));
+    const QString header = QStringLiteral("[%1]").arg(drive->section);
+    const QString line   = QStringLiteral("%1 = %2").arg(drive->imageKey, image);
+    lines.removeIf([&drive](const QString &other) { return other.section(QLatin1Char('='), 0, 0).trimmed() == drive->imageKey; });
+    const qsizetype at = lines.indexOf(header);
+    if (at < 0)
+        lines << header << line;
+    else
+        lines.insert(at + 1, line);
+    return lines.join(QLatin1Char('\n'));
 }
 }

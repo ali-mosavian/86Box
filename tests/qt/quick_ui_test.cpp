@@ -359,9 +359,12 @@ pickPath(QQuickWindow *window, const char *picker, const QString &path)
 {
     QObject *dialog = nullptr;
     QTest::qWaitFor([&] {
-        for (QObject *loader : window->findChildren<QObject *>(QLatin1String(picker)))
-            if ((dialog = loader->property("item").value<QObject *>()))
-                return true;
+        /* The one asked, where several have the name */
+        const auto loaders = window->findChildren<QObject *>(QLatin1String(picker));
+        for (const bool waiting : { true, false })
+            for (QObject *loader : loaders)
+                if ((!waiting || loader->property("waiting").toBool()) && (dialog = loader->property("item").value<QObject *>()))
+                    return true;
         return false;
     },
                     2000);
@@ -1956,7 +1959,7 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     const QStringList texts = shownTexts(window);
     for (const char *text : { "Getting the ROM set", "The firmware every emulated machine needs. 62% done.", "Pick a computer to start with",
                               "The first PC", "1981", "The first PC spec", "Windows 98 with 3D", "1999",
-                              "You need your own win98. The machine starts as soon as the ROM set is ready.", "Create and start",
+                              "You need your own win98. Give it under Install disc and the machine starts from it. The machine starts as soon as the ROM set is ready.", "Create and start",
                               "Change hardware…", "Bring in machines from 86Box or a folder…", "Start with an empty machine" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_FALSE(texts.contains(QStringLiteral("Duplicate")));
@@ -1972,13 +1975,50 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
 
     ASSERT_TRUE(clickText(window, QStringLiteral("The first PC")));
     settle(window);
-    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own pc. The machine starts as soon as the ROM set is ready.")));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own pc. Give it under Install disc and the machine starts from it. The machine starts as soon as the ROM set is ready.")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
     ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));
     EXPECT_EQ(library.asked, QStringList({ "customise setup=pc", "customise", "importMachines /old/machines" }));
     EXPECT_EQ(roms.asked, QStringList());
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* First run and New machine's ready-made page take an install disc, by
+   its picker: the machine is made with it in its drive and starts from it */
+TEST_F(QuickUi, AnInstallDiscGoesInTheNewMachine)
+{
+    FakeLibrary library;
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999, true));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+
+    for (const char *text : { "Install disc", "Drop a CD or floppy image here", "Optional. You can insert one later.", "Insert an image…" })
+        EXPECT_TRUE(shownTexts(window).contains(QString::fromUtf8(text))) << text;
+    ASSERT_TRUE(clickText(window, QStringLiteral("Insert an image…")));
+    ASSERT_TRUE(pickPath(window, "discPicker", QStringLiteral("/discs/win98.iso")));
+    settle(window);
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("win98.iso")));
+    EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own win98. The machine starts from win98.iso.")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Create and start")));
+    EXPECT_EQ(library.asked, QStringList({ "create disc=file:///discs/win98.iso setup=win98" }));
+    library.asked.clear();
+
+    /* New machine's ready-made page, once there are machines */
+    library.add(machine("a", "First"));
+    settle(window);
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Install disc")); }, 2000));
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Insert an image…"))));
+    ASSERT_TRUE(pickPath(window, "discPicker", QStringLiteral("/disks/boot.img")));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("boot.img")));
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));
+    EXPECT_EQ(library.asked, QStringList({ "create disc=file:///disks/boot.img name=Windows 98 with 3D setup=win98" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

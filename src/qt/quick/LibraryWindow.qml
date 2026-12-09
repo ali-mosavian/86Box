@@ -388,7 +388,7 @@ Window {
             visible: window.firstRun
             library: window.library
             romSet: window.romSet
-            onCreateAndStart: setupId => window.createAndStart({ setup: setupId })
+            onCreateAndStart: plan => window.createAndStart(plan)
             onImportRequested: importPicker.ask()
         }
 

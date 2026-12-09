@@ -598,7 +598,18 @@ VMManagerLibrary::create(const QVariantMap &plan, bool customise)
         emit failed(tr("There is no such setup."));
         return;
     }
-    make(name, setup->config(), customise);
+
+    /* An install disc goes in its drive, and the machine starts from it */
+    QString       config = setup->config();
+    const QString disc   = plan.value(QStringLiteral("disc")).toUrl().toLocalFile();
+    if (!disc.isEmpty()) {
+        config = MachineDrives::withImage(config, QDir::toNativeSeparators(disc));
+        if (config.isEmpty()) {
+            emit failed(tr("%1 has no drive for %2.").arg(setup->translatedName(), QFileInfo(disc).fileName()));
+            return;
+        }
+    }
+    make(name, config, customise);
 }
 
 QString

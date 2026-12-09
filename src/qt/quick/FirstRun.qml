@@ -12,8 +12,9 @@ Flickable {
     // The setup picked: the one suggested until the user picks another
     property string setupId: suggested.count > 0 ? suggested.get(0, "id") : ""
 
-    // Makes a machine from the picked setup and starts it
-    signal createAndStart(string setupId)
+    // Makes a machine as a plan of Library.create says, from the picked
+    // setup with the install disc given, and starts it
+    signal createAndStart(var plan)
     // The user asked to bring in machines; the window asks for the folder
     signal importRequested()
 
@@ -94,9 +95,17 @@ Flickable {
                     width: (setups.width - setups.columnSpacing * (setups.columns - 1)) / setups.columns
                     selected: id === root.setupId
                     onClicked: root.setupId = id
-                    onDoubleClicked: root.createAndStart(id)
+                    onDoubleClicked: root.createAndStart(disc.planWith({ "setup": id }))
                 }
             }
+        }
+
+        InstallDiscRow {
+            id: disc
+
+            Layout.fillWidth: true
+            title: qsTr("Install disc")
+            note: qsTr("Optional. You can insert one later.")
         }
 
         RowLayout {
@@ -105,7 +114,9 @@ Flickable {
 
             Label {
                 Layout.fillWidth: true
-                text: [root.setup.note || "", root.romSet.state !== RomSet.Ready ? qsTr("The machine starts as soon as the ROM set is ready.") : ""].join(" ").trim()
+                text: [root.setup.note || "",
+                       disc.given ? qsTr("The machine starts from %1.").arg(disc.fileName) : qsTr("Give it under Install disc and the machine starts from it."),
+                       root.romSet.state !== RomSet.Ready ? qsTr("The machine starts as soon as the ROM set is ready.") : ""].join(" ").trim()
                 color: Theme.fg2
                 wrapMode: Text.Wrap
                 elide: Text.ElideNone
@@ -115,7 +126,7 @@ Flickable {
                 size: "large"
                 enabled: root.setupId !== ""
                 text: Phrases.changeHardware()
-                onClicked: root.library.create({ setup: root.setupId }, true)
+                onClicked: root.library.create(disc.planWith({ setup: root.setupId }), true)
             }
 
             Button {
@@ -124,7 +135,7 @@ Flickable {
                 enabled: root.setupId !== ""
                 iconName: "play"
                 text: qsTr("Create and start")
-                onClicked: root.createAndStart(root.setupId)
+                onClicked: root.createAndStart(disc.planWith({ "setup": root.setupId }))
             }
         }
 

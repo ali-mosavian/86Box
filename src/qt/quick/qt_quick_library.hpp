@@ -196,6 +196,9 @@ public:
          setup:   the id of the setup it starts from
          machine: the id of a machine it copies
          name:    the name to show; empty for defaultName()
+         disc:    an install disc for a setup's machine, a file URL: it
+                  goes in its first CD-ROM drive, or a floppy image in
+                  its first floppy drive
        With neither setup nor machine it is empty, and its hardware opens
        first. With customise, a setup's hardware opens first, and the machine
        is made only when that is saved; a copy's opens once it is made. */
