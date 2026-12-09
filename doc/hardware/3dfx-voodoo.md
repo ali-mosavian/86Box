@@ -13,6 +13,14 @@ above draws them.
 What each stage does, as the emulator models it, and how that was
 established.
 
+- Coverage. A pixel is drawn when its centre lies in the triangle: left
+  edges and the top in, right edges and the bottom out (Glide
+  Programming Guide, chapter 4). The renderer takes each edge's x at the
+  row's centre exactly, rounded up to 16.16, and the first pixel at or
+  past x - 1/2. It rounded x by 7/16, a rounding for y's 4 fractional
+  bits, and stepped a truncated slope down the rows, so an edge within
+  1/16 of a centre missed or took a pixel. Found by the tdglide guest
+  program's triangles; gfx3d drew them right.
 - Depth. The pixel's depth is `Z >> 12`, or with `FBZ_W_BUFFER` the
   16-bit float of W. `FBZ_DEPTH_BIAS` adds zaColor[15:0] as a signed
   value and holds the sum to 16 bits. `FBZ_DEPTH_SOURCE` tests

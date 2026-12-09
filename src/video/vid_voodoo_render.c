@@ -852,6 +852,23 @@ voodoo_codegen_alpha_used(const voodoo_params_t *params)
 int voodoo_recomp = 0;
 #endif
 
+/*Where an edge from (x0, y0) down to (x1, y1) crosses the row at y, all 12.4: 16.16, rounded up from the exact value,
+  so that a pixel centre on the edge is found on it. Stepping a truncated slope down the rows missed or took such
+  pixels.*/
+static inline int
+voodoo_edge_x(int x0, int y0, int x1, int y1, int y)
+{
+    const int64_t num = (int64_t) (y - y0) * ((int64_t) (x1 - x0) * 4096);
+    const int64_t den = y1 - y0;
+    int64_t       q;
+
+    if (den <= 0)
+        return x0 * 4096;
+    q = num / den;
+    if ((num % den) > 0)
+        q++;
+    return (int) (x0 * 4096 + q);
+}
 static void
 voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int ystart, int yend, int odd_even)
 {
@@ -1022,12 +1039,12 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         state->tmu1_w = state->tmu[1].base_w;
         state->w      = state->base_w;
 
-        x = (state->vertexAx << 12) + ((state->dxAC * (real_y - state->vertexAy)) >> 4);
+        x = voodoo_edge_x(state->vertexAx, state->vertexAy, state->vertexCx, state->vertexCy, real_y);
 
         if (real_y < state->vertexBy)
-            x2 = (state->vertexAx << 12) + ((state->dxAB * (real_y - state->vertexAy)) >> 4);
+            x2 = voodoo_edge_x(state->vertexAx, state->vertexAy, state->vertexBx, state->vertexBy, real_y);
         else
-            x2 = (state->vertexBx << 12) + ((state->dxBC * (real_y - state->vertexBy)) >> 4);
+            x2 = voodoo_edge_x(state->vertexBx, state->vertexBy, state->vertexCx, state->vertexCy, real_y);
 
         if (params->fbzMode & (1 << 17))
             real_y = y_origin - (real_y >> 4);
@@ -1044,13 +1061,15 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
 
         start_x = x;
 
+        /*A pixel is drawn when its centre lies on or right of the left edge and left of the right one (Glide's fill
+          rule): from the first pixel at or past edge - 1/2 to the last one before it.*/
         if (state->xdir > 0)
             x2 -= (1 << 16);
         else
             x -= (1 << 16);
-        dx = ((x + 0x7000) >> 16) - (((state->vertexAx << 12) + 0x7000) >> 16);
-        x  = (x + 0x7000) >> 16;
-        x2 = (x2 + 0x7000) >> 16;
+        dx = ((x + 0x7fff) >> 16) - (((state->vertexAx << 12) + 0x7fff) >> 16);
+        x  = (x + 0x7fff) >> 16;
+        x2 = (x2 + 0x7fff) >> 16;
 
         voodoo_render_log("%03i:%03i : Ax=%08x start_x=%08x  dSdX=%016llx dx=%08x  s=%08x -> ", x, state->y, state->vertexAx << 8, start_x, params->tmu[0].dTdX, dx, state->tmu0_t);
 

@@ -558,6 +558,68 @@ test_detail_factor(voodoo_t *voodoo)
 /* TREXINIT1_SEND_CONFIG, which Glide sets while it probes a board, sends the TMU configuration in place of a texel, a
    byte to a channel, blue lowest. The interpreter put the whole word in blue, so that a Voodoo2's 8D1h read as a blue
    of FFh. */
+/* Whether a pixel's centre (x + 1/2, y + 1/2) is right of an edge from p to q, q below p, or on it; all in 16ths. */
+static int
+right_of(const int p[2], const int q[2], int x, int y)
+{
+    return (int64_t) (x * 16 + 8 - p[0]) * (q[1] - p[1]) >= (int64_t) (y * 16 + 8 - p[1]) * (q[0] - p[0]);
+}
+
+/* Whether Glide's rule draws a pixel of a triangle whose vertices, in 16ths, run down from v[0] to v[2]: its centre in
+   the triangle, left edges and the top in, right edges and the bottom out (Glide Programming Guide, chapter 4). */
+static int
+centre_drawn(const int v[3][2], int x, int y)
+{
+    const int  centre = y * 16 + 8;
+    const int *p      = (centre < v[1][1]) ? v[0] : v[1];
+    const int *q      = (centre < v[1][1]) ? v[1] : v[2];
+    const int  b_left = (int64_t) (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) < (int64_t) (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
+
+    if ((centre < v[0][1]) || (centre >= v[2][1]))
+        return 0;
+    if (b_left)
+        return right_of(p, q, x, y) && !right_of(v[0], v[2], x, y);
+    return right_of(v[0], v[2], x, y) && !right_of(p, q, x, y);
+}
+
+/* Spans hold the pixels whose centres the triangle covers. They took a pixel 7/16 left of the edge, rounding the
+   edges' 16.16 x as if it had the 4 fractional bits of y: an edge 1/16 past a centre missed or took a pixel. */
+static void
+test_spans_cover_pixel_centres(voodoo_t *voodoo)
+{
+    static const int tris[][3][2] = {
+        { { 69 * 16, 67 * 16 }, { 124 * 16, 84 * 16 }, { 86 * 16, 125 * 16 } }, /* B right of AC */
+        { { 69 * 16, 67 * 16 }, { 14 * 16, 84 * 16 },  { 52 * 16, 125 * 16 } }, /* mirrored */
+        { { 53, 41 },           { 652, 279 },          { 193, 815 }          }, /* corners off the pixel grid */
+        { { 700, 41 },          { 101, 279 },          { 560, 815 }          }
+    };
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_COLOR1;
+    params.color1       = 0xffffffff;
+    for (int t = 0; t < (int) (sizeof(tris) / sizeof(tris[0])); t++)
+        for (int recompiled = 0; recompiled < 2; recompiled++) {
+            const int(*v)[2] = tris[t];
+            int wrong        = 0;
+
+            params.vertexAx = v[0][0], params.vertexAy = v[0][1];
+            params.vertexBx = v[1][0], params.vertexBy = v[1][1];
+            params.vertexCx = v[2][0], params.vertexCy = v[2][1];
+            params.sign = (int64_t) (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) < (int64_t) (v[1][1] - v[0][1]) * (v[2][0] - v[0][0]);
+            draw(voodoo, &params, recompiled);
+            for (int y = 0; y < 136; y++)
+                for (int x = 0; x < 136; x++)
+                    if ((pixel(voodoo, x, y) != 0xaaaa) != centre_drawn(v, x, y)) {
+                        if (!wrong)
+                            fprintf(stderr, "triangle %d%s: pixel %d,%d %s\n", t, recompiled ? " recompiled" : "", x, y,
+                                    centre_drawn(v, x, y) ? "missed" : "drawn");
+                        wrong++;
+                    }
+            CHECK(wrong == 0);
+        }
+}
+
 static void
 test_tmu_config_takes_the_texel(voodoo_t *voodoo)
 {
@@ -733,6 +795,7 @@ main(void)
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
     test_detail_factor(voodoo);
     test_tmu_config_takes_the_texel(voodoo);
+    test_spans_cover_pixel_centres(voodoo);
     test_recompiled_pixel_counters(voodoo);
 #    ifndef _WIN32
     test_render_threads_count_every_pixel(voodoo);
