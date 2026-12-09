@@ -3990,50 +3990,44 @@ static void s_tnt_errors(nvc *n, int phase)
 
 /* ---- NV3 Direct3D 5 class 48h ---- */
 
-/* Surfaces 5Ah (color) and 5Bh (zeta) take the 58h methods, from the TNT on with a DMA object (184h). The texture and
-   the vertices are pure green, so the texture function and the fog leave green whatever their reading. The GeForce2
+/* Surfaces 5Ah (color) and 5Bh (zeta) take the 58h methods, from the TNT on with a DMA object (184h). The GeForce2
    GTS has no 48h in PGRAPH (envytools' hwtest, test_invalid_class): its RMs grant the object, and its first method
    raises ILLEGAL_MTHD, which stops the channel. From the TNT on the triangles clip to the user clip, which 48h's 188h
-   loads from a 19h object: unbound, the last case's clip stays, so the case binds one over the target. */
-static void nv3_d3d(nvc *n)
+   loads from a 19h object: unbound, the last case's clip stays, so the case binds one over the target. Sets up a 32x32
+   X1R5G5B5 target `t` with 48h bound to it in OBJ; 0 when the case is skipped. */
+static int d48_begin(nvc *n, nvc_target *t)
 {
-    static nvc_target t;
-    u32               h, hc, hz, clip = 0, zeta, tex, green = 0xFF00FF00u, words[8], i;
-    nvc_case_begin(n, "48-flat");
-    nvc_target_init(n, &t, NVC_S_X1R5G5B5, 32, 32, 0);
-    nvc_target_pattern(n, &t);
-    for (i = 0; i < 8; i++)
-        words[i] = 0x03E003E0u;
-    tex = nvc_vram_alloc(n, sizeof(words), 256);
-    nvc_vram_write(n, tex, words, sizeof(words));
-    zeta = nvc_vram_alloc(n, t.pitch * t.h, 256);
+    u32 h, hc, hz, clip = 0, zeta;
+    nvc_target_init(n, t, NVC_S_X1R5G5B5, 32, 32, 0);
+    nvc_target_pattern(n, t);
+    zeta = nvc_vram_alloc(n, t->pitch * t->h, 256);
     h    = nvc_object_get(n, 0x48, 0);
     hc   = nvc_object_get(n, 0x5A, 0);
     if (!h || !hc) {
         nvc_case_skip(n, "class refused");
-        return;
+        return 0;
     }
     if (n->chip >= 0x15) {
         nvc_case_skip(n, "no 48h in NV15's PGRAPH: its methods raise ILLEGAL_MTHD");
-        return;
+        return 0;
     }
-    /* The RMs after 3.68 give one of 5Ah and 5Bh per channel. The case neither tests nor writes Z, so from the TNT2
-       on it then draws without a zeta surface. */
+    /* The RMs after 3.68 give one of 5Ah and 5Bh per channel. The cases neither test nor write Z, so from the TNT2
+       on they then draw without a zeta surface. */
     hz = nvc_object_try(n, 0x5B, 0);
     if (!hz)
-        t.note = "no zeta surface: the RM gives one of 5Ah and 5Bh per channel";
+        t->note = "no zeta surface: the RM gives one of 5Ah and 5Bh per channel";
     nvc_use(n, SURF, hc);
     if (n->chip >= 4)
         nvc_m(n, SURF, 0x184, n->vram.handle);
     nvc_m(n, SURF, 0x300, 0x01000000u);
-    nvc_m(n, SURF, 0x308, t.pitch);
-    nvc_m(n, SURF, 0x30C, t.offset);
+    nvc_m(n, SURF, 0x308, t->pitch);
+    nvc_m(n, SURF, 0x30C, t->offset);
     if (hz) {
         nvc_use(n, CTX, hz);
         if (n->chip >= 4)
             nvc_m(n, CTX, 0x184, n->vram.handle);
         nvc_m(n, CTX, 0x300, 0x01010001u);
-        nvc_m(n, CTX, 0x308, t.pitch);
+        nvc_m(n, CTX, 0x308, t->pitch);
         nvc_m(n, CTX, 0x30C, zeta);
     }
     if (n->chip >= 4)
@@ -4041,7 +4035,7 @@ static void nv3_d3d(nvc *n)
     if (clip) {
         nvc_use(n, CTX, clip);
         nvc_m(n, CTX, 0x300, 0);
-        nvc_m(n, CTX, 0x304, t.h << 16 | t.w);
+        nvc_m(n, CTX, 0x304, t->h << 16 | t->w);
     }
     nvc_use(n, OBJ, h);
     nvc_m(n, OBJ, 0x184, n->vram.handle);
@@ -4056,8 +4050,23 @@ static void nv3_d3d(nvc *n)
     if (n->chip == 4 && !hz) {
         nvc_sync(n, OBJ, "binds");
         nvc_case_skip(n, "no zeta surface: NV4's RM sets PATCH_VALID only with both 5Ah and 5Bh bound");
-        return;
+        return 0;
     }
+    return 1;
+}
+
+/* A green triangle through a green texture, so the texture function and the fog leave green whatever their reading. */
+static void nv3_d3d(nvc *n)
+{
+    static nvc_target t;
+    u32               tex, green = 0xFF00FF00u, words[8], i;
+    nvc_case_begin(n, "48-flat");
+    for (i = 0; i < 8; i++)
+        words[i] = 0x03E003E0u;
+    tex = nvc_vram_alloc(n, sizeof(words), 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    if (!d48_begin(n, &t))
+        return;
     nvc_m(n, OBJ, 0x304, tex);
     nvc_m(n, OBJ, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
     nvc_m(n, OBJ, 0x30C, 0);
@@ -4078,6 +4087,72 @@ static void nv3_d3d(nvc *n)
     }
     nvc_sync(n, OBJ, "draw");
     ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* CONFIG bits 1:0, the interpolator, through the TNT's 48h (as nvclass3's 48-origin-* on NV3): ZOH_MS (0) and ZOH (1)
+   sample the nearest texel, FOH (2) bilinear. CONFIG sets ORIGIN_ZOH's corner bit for ZOH_MS alone and TEXTURE_FORMAT
+   clears ORIGIN_FOH's (envytools' pgraph_class_d3d56.cc; NV10's pgraph_class_emu_d3d56.cc alike), PGRAPH's bit
+   CORNER 1, CENTER 0 (NVIDIA's NV4 reference): ZOH_MS samples Direct3D's grid, ZOH and FOH centre texel i at
+   u x 4 = i. A 4x4 texture, rows 0 and 1 red, green, blue, white by column, rows 2 and 3 red, red, green, green,
+   across the target at 8 pixels a texel, u = (x + 1/4) / 32, so that no pixel, sampled at its corner or its centre,
+   lies on a texel's edge; v 1/4 for the nearest filters, 3/4 for FOH. ZOH_MS takes texel x / 8, ZOH (x + 4) / 8,
+   clamped; FOH is red to x 7 and green from x 16, mixed between. Fog bytes 0 leave the colour as it is. The rows at
+   the rectangle's edges are left out. */
+static void d48_origin(nvc *n, u32 interpolator)
+{
+    static const char *const names[3] = { "zoh-ms", "zoh", "foh" };
+    static const u32         rgbw[4]  = { 0x7C00u, 0x03E0u, 0x001Fu, 0x7FFFu };
+    static const u32         fog_tri[4] = { 0x000000u, 0x111111u, 0x222012u, 0x333123u };
+    static const float       xs[2] = { -8.25f, 39.75f }, ys[2] = { 4.0f, 28.0f }, us[2] = { -0.25f, 1.25f };
+    static nvc_target        t;
+    const float              v = interpolator == 2 ? 0.75f : 0.25f;
+    u32                      tex, words[8] = { 0 }, x, y, i;
+    nvc_case_begin(n, "48-origin-%s", names[interpolator]);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 4; x++) {
+            const u32 k = nvc_morton(x, y, 2, 2);
+            words[k / 2] |= (y < 2 ? rgbw[x] : rgbw[x / 2]) << 16 * (k & 1);
+        }
+    tex = nvc_vram_alloc(n, sizeof(words), 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    if (!d48_begin(n, &t))
+        return;
+    nvc_m(n, OBJ, 0x304, tex);
+    nvc_m(n, OBJ, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
+    nvc_m(n, OBJ, 0x30C, 0);
+    nvc_m(n, OBJ, 0x310, 0);
+    nvc_m(n, OBJ, 0x314, 0x440811F0u | interpolator); /* clamp, normal source, no cull, Z ALWAYS no write, color always */
+    nvc_m(n, OBJ, 0x318, 0x800);
+    /* (-8.25, 4)-(39.75, 28) at u -1/4 to 5/4: slot 2 closes triangle (2,1,0), slot 3 (3,2,1). */
+    for (i = 0; i < 4; i++) {
+        u32 m = 0x1000 + 0x20 * i;
+        nvc_m(n, OBJ, m, fog_tri[i]);
+        nvc_m(n, OBJ, m + 4, 0xFFFFFFFFu);
+        nvc_mf(n, OBJ, m + 8, xs[i & 1]);
+        nvc_mf(n, OBJ, m + 12, ys[i >> 1]);
+        nvc_mf(n, OBJ, m + 16, 0.5f);
+        nvc_mf(n, OBJ, m + 20, 1.0f);
+        nvc_mf(n, OBJ, m + 24, us[i & 1]);
+        nvc_mf(n, OBJ, m + 28, v);
+    }
+    nvc_sync(n, OBJ, "draw");
+    for (y = 3; y <= 28; y++)
+        for (x = 0; x < t.w; x++) {
+            const u32 k = y * t.w + x;
+            if (y < 5 || y > 26 || (interpolator == 2 && x > 7 && x < 16))
+                t.care[k] = 0;
+            else if (interpolator == 0)
+                t.ref[k] = rgbw[x / 8];
+            else if (interpolator == 1)
+                t.ref[k] = rgbw[(x + 4) / 8 < 3 ? (x + 4) / 8 : 3];
+            else
+                t.ref[k] = rgbw[x < 8 ? 0 : 1];
+        }
+    nvc_log(n, "  INFO row 16 at x 3, 4, 7, 8, 11, 12, 16, 19: %04X %04X %04X %04X %04X %04X %04X %04X",
+            nvc_target_get(n, &t, 3, 16), nvc_target_get(n, &t, 4, 16), nvc_target_get(n, &t, 7, 16),
+            nvc_target_get(n, &t, 8, 16), nvc_target_get(n, &t, 11, 16), nvc_target_get(n, &t, 12, 16),
+            nvc_target_get(n, &t, 16, 16), nvc_target_get(n, &t, 19, 16));
     nvc_case_end(n, &t);
 }
 
@@ -4187,9 +4262,12 @@ static void s_legacy_rest(nvc *n, int phase)
 
 static void s_nv3_d3d(nvc *n, int phase)
 {
+    u32 interpolator;
     if (phase != (n->chip == 3 ? 0 : 1))
         return;
     nv3_d3d(n);
+    for (interpolator = 0; interpolator < 3; interpolator++)
+        d48_origin(n, interpolator);
     /* The RMs after 3.68 refuse 93h in a channel that holds 5Ah, as they refuse 5Bh (6.50 status 6, 71.84
        02010106h), so the 93h cases after this suite get the channel without them. */
     nvc_object_free(n, 0x48);

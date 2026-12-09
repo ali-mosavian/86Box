@@ -440,8 +440,8 @@ test_translate_dx5(void)
 }
 
 /* FORMAT's texel origins, ORIGIN_ZOH (5:4) for nearest and ORIGIN_FOH (7:6) for bilinear: CORNER (2), which NVIDIA's
-   drivers send, keeps gfx3d's grid, CENTER (1) moves it half a texel; with mixed filters the magnify filter's decides,
-   and 0 (48h's CONFIG) keeps the corner grid. */
+   drivers send, keeps gfx3d's grid, CENTER (1) moves it half a texel; with mixed filters the magnify filter's decides.
+   PGRAPH keeps the corner bits 5 and 7 alone, so 0, which 48h's CONFIG gives ZOH and FOH, is centred. */
 static void
 test_texel_origins(void)
 {
@@ -451,7 +451,7 @@ test_texel_origins(void)
     } cases[] = {
         { 0xa0, 1, 1, 0.0f }, { 0xa0, 2, 2, 0.0f }, { 0x50, 1, 1, 0.5f }, { 0x50, 2, 2, 0.5f },
         { 0x90, 1, 1, 0.5f }, { 0x90, 6, 2, 0.0f }, { 0x60, 3, 1, 0.0f }, { 0x60, 2, 2, 0.5f },
-        { 0x90, 2, 1, 0.5f }, { 0x00, 1, 1, 0.0f },
+        { 0x90, 2, 1, 0.5f }, { 0x00, 1, 1, 0.5f },
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         nv4_triangle_state_t state;

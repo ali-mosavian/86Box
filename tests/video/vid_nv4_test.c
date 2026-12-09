@@ -3828,14 +3828,11 @@ test_3d_swizzled_target(void)
    blue fog colour. The TNT's RM runs 188h-190h itself (29.57's class048SetContextSurfaceColor) and sets PATCH_VALID
    (class048Validate); the TNT2 and the GeForce 256 bind in PGRAPH. Before, the class's methods raised ILLEGAL_MTHD on
    every chip, and the 3.68 RM's channel stopped there. */
-static void
-test_3d_d3d0_triangle(void)
+static nv3_rig_t *
+d3d0_setup(void)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
-    const int          software = !tnt->context_methods;
+    const int software = !tnt->context_methods;
 
-    if (tnt->board == NV3_RIG_GEFORCE2)
-        return; /* no 48h: "hardware class lists" */
     nv3_rig_t *r = nv4_2d_setup(4, software ? 0x01000048u : 0x48u, 0);
     if (!software) /* IGNORE_PATCHVALID, as NVIDIA's drivers set DEBUG_3 (FAD4FF31h, F5DE0830h) */
         wr(r, 0x40008c, tnt->context_methods | tnt->operation_method | 0x80000000u);
@@ -3851,14 +3848,24 @@ test_3d_d3d0_triangle(void)
     nv4_method(r, 3, 0, H_D3D0_CLIP);
     nv4_method(r, 3, 0x300, 0);
     nv4_method(r, 3, 0x304, 64 << 16 | 64);
-    for (unsigned texel = 0; texel < 16; texel += 2)
-        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
-
     nv4_method(r, 1, 0x184, H_VRAM);
     if (!software) {
         nv4_method(r, 1, 0x188, H_D3D0_CLIP);
         nv4_method(r, 1, 0x18c, H_SURFACE_3D);
     }
+    return r;
+}
+
+static void
+test_3d_d3d0_triangle(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h: "hardware class lists" */
+    nv3_rig_t *r = d3d0_setup();
+    for (unsigned texel = 0; texel < 16; texel += 2)
+        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
     nv4_method(r, 1, 0x304, 0x8000);
     nv4_method(r, 1, 0x308, 1u << 20 | 2u << 24 | 2u << 28);
     nv4_method(r, 1, 0x30c, 0);
@@ -3884,6 +3891,69 @@ test_3d_d3d0_triangle(void)
     CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "INTR %08x, CACHE1 PUT %03x GET %03x", rd(r, 0x400100),
           rd(r, 0x3210), rd(r, 0x3270));
     nv3_rig_destroy(r);
+}
+
+/* 48h's texel grids, CONFIG's interpolator through the TNT's translation (envytools' pgraph_class_d3d56.cc, and
+   pgraph_class_emu_d3d56.cc on the GeForce 256): ZOH_MS (0) sets ORIGIN_ZOH's corner bit, ZOH (1) and FOH (2) clear it,
+   and TEXTURE_FORMAT clears ORIGIN_FOH's, so only ZOH_MS samples Direct3D's grid; the others centre texel i at i, as
+   NV3 draws them. A 4x4 X1R5G5B5 texture, rows 0-1 red, green, blue, white by column, rows 2-3 red, red, green,
+   green, across the target at 8 pixels a texel with u = (x + 1/4) / 32; v 1/4, or 3/4 for FOH. Row 16: ZOH_MS takes
+   texel x / 8, ZOH (x + 4) / 8, clamped, FOH red to x 7 and green from x 16. Before, ZOH and FOH sampled the corner
+   grid. */
+static void
+test_3d_d3d0_origins(void)
+{
+    static const uint16_t rgbw[4] = { 0x7c00, 0x03e0, 0x001f, 0x7fff };
+    static const float    corners[4][2] = { { -8.25f, 4 }, { 39.75f, 4 }, { -8.25f, 28 }, { 39.75f, 28 } };
+    static const char    *names[3] = { "ZOH_MS", "ZOH", "FOH" };
+
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h: "hardware class lists" */
+    for (unsigned interpolator = 0; interpolator < 3; interpolator++) {
+        const float v = interpolator == 2 ? 0.75f : 0.25f;
+        nv3_rig_t *r = d3d0_setup();
+        uint16_t   texels[16];
+        for (unsigned y = 0; y < 4; y++)
+            for (unsigned x = 0; x < 4; x++) /* Morton order */
+                texels[(x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2] = y < 2 ? rgbw[x] : rgbw[x / 2];
+        for (unsigned k = 0; k < 16; k += 2)
+            put32(r, 0x8000 + k * 2, (uint32_t) texels[k + 1] << 16 | texels[k]);
+        nv4_method(r, 1, 0x304, 0x8000);
+        nv4_method(r, 1, 0x308, 1u << 20 | 2u << 24 | 2u << 28);
+        nv4_method(r, 1, 0x30c, 0);
+        nv4_method(r, 1, 0x310, 0);
+        nv4_method(r, 1, 0x314, 0x440811f0 | interpolator);
+        nv4_method(r, 1, 0x318, 0x800);
+        for (unsigned c = 0; c < 4; c++) {
+            const uint32_t base = 0x1000 + (c & 3) * 0x20;
+            static const uint32_t fog_tri[4] = { 0, 0x111111, 0x222012, 0x333123 }; /* slot 2 closes (2,1,0), 3 (3,2,1) */
+            nv4_method(r, 1, base, fog_tri[c]);
+            nv4_method(r, 1, base + 4, 0xffffffff);
+            nv4_method(r, 1, base + 8, f32(corners[c][0]));
+            nv4_method(r, 1, base + 12, f32(corners[c][1]));
+            nv4_method(r, 1, base + 16, f32(0.5f));
+            nv4_method(r, 1, base + 20, f32(1.0f));
+            nv4_method(r, 1, base + 24, f32(c & 1 ? 1.25f : -0.25f));
+            nv4_method(r, 1, base + 28, f32(v));
+        }
+        unsigned wrong = 0, first = 0;
+        for (unsigned x = 0; x < 32; x++) {
+            uint16_t want;
+            if (interpolator == 0)
+                want = rgbw[x / 8];
+            else if (interpolator == 1)
+                want = rgbw[(x + 4) / 8 < 3 ? (x + 4) / 8 : 3];
+            else if (x > 7 && x < 16)
+                continue;
+            else
+                want = x < 8 ? rgbw[0] : rgbw[1];
+            if (vram16_at(r, 16 * 128 + x * 2) != want && !wrong++)
+                first = x;
+        }
+        CHECK(!wrong, "%s: %u pixels of row 16 wrong, first x %u: %04x", names[interpolator], wrong, first,
+              vram16_at(r, 16 * 128 + first * 2));
+        nv3_rig_destroy(r);
+    }
 }
 
 /* The GeForce 256 has the TNT's triangle classes under its own numbers too: 94h (D3D5) and 95h (D3D6) beside 54h and 55h
@@ -8616,6 +8686,7 @@ static const test_t threed_tests[] = {
     { "open clip",           test_3d_open_clip           },
     { "swizzled target",     test_3d_swizzled_target     },
     { "D3D0 triangle",       test_3d_d3d0_triangle       },
+    { "D3D0 texel origins",  test_3d_d3d0_origins        },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "STATE3D check",       test_3d_state3d_check       },
