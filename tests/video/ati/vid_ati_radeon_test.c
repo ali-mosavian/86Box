@@ -9209,6 +9209,69 @@ threed_mixed_level_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Anisotropic filtering: TXFILTER's MIN_FILTER 8-11 under MAX_ANISO
+   [7:5], 0-4 for 1:1 to 16:1, as Mesa writes them for
+   EXT_texture_filter_anisotropic [radeon_tex.c radeonSetTexFilter],
+   drawn by gfx3d's footprint rule. A 64x16 ARGB8888 map on a 16x16
+   quad, s 4 texels a pixel across and t 1 down; level 0 red of 10h,
+   10h, 10h and F0h a column in turn, level 1 green, level 2 blue. At 1:1
+   a pixel reads level 2 (log2 4), at 2:1 level 1, at 4:1 and 16:1 level
+   0, the mean of the four texels it spans, 48h; the bilinear 9, of one
+   level, reads 10h, columns 1 and 2, in one sample. A plain filter
+   takes no anisotropy whatever MAX_ANISO says. */
+static void
+threed_anisotropy_tests(void)
+{
+    static const uint8_t red[4] = { 0x10, 0x10, 0x10, 0xf0 };
+    static const struct {
+        uint32_t min;
+        uint32_t aniso;
+        uint16_t want;
+    } cases[] = {
+        { 10, 0, 0x001f }, /* ANISO_NEAREST_MIP_NEAREST */
+        { 10, 1, 0x07e0 },
+        { 10, 2, 0x4800 },
+        { 10, 4, 0x4800 },
+        { 2,  2, 0x001f }, /* NEAREST_MIP_NEAREST */
+        { 9,  0, 0x1000 }, /* ANISO_LINEAR */
+        { 9,  2, 0x4800 },
+        { 11, 0, 0x001f }, /* ANISO_NEAREST_MIP_LINEAR */
+        { 11, 2, 0x4800 },
+    };
+    const float off[1] = { 0.0f };
+
+    threed_open();
+    for (unsigned l = 0; l < 3; l++) {
+        const radeon_level_t lv = radeon_3d_level(6, 6, 4, 0, l);
+
+        for (unsigned v = 0; v < (16u >> l); v++)
+            for (unsigned u = 0; u < (64u >> l); u++) {
+                const uint32_t texel = l ? ((l == 1) ? 0xff00ff00 : 0xff0000ff) : (0xff000000u | ((uint32_t) red[u & 3] << 16));
+
+                memcpy(&dev->svga.vram[R3D_TEX + lv.offset + v * lv.pitch + u * 4], &texel, 4);
+            }
+    }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFORMAT(0), 6 | (6u << 8) | (4u << 12)); /* ARGB8888, 64x16, in rows */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        int ok = 1;
+
+        wr(R3D_PP_TXFILTER(0), (cases[k].min << 1) | (cases[k].aniso << 5) | (2u << 16)); /* to level 2, repeating */
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        for (unsigned y = 0; y < 16; y++)
+            for (unsigned x = 0; x < 16; x++)
+                ok &= px((int) x, (int) y) == cases[k].want;
+        if (!ok)
+            fprintf(stderr, "anisotropy: MIN_FILTER %u, MAX_ANISO %u: (0, 0) %04x\n", cases[k].min, cases[k].aniso, px(0, 0));
+        CHECK(ok);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Corners (10, 10), (50, 10), (10, 50), (50, 50) at R3D_VTX, Direct3D
    vertices in red, and a draw's VF_CNTL of a triangle list: its count,
    its walk (1 indices, 2 a list), TCL. */
@@ -11299,6 +11362,7 @@ main(void)
     threed_cube_map_tests();
     threed_planar_yuv_texture_tests();
     threed_level_tests();
+    threed_anisotropy_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
     threed_r200_packets_tests();

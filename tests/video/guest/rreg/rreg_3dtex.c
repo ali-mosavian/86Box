@@ -1016,17 +1016,30 @@ aniso(rr *r)
     const struct {
         u32         filter, level;
         const char *what;
-    } k[4] = {
-        { TXL_MIN(2) | TXL_ANISO(0),  2, "MIN 2, 1:1: level 2 (LOD of the major axis)" },
-        { TXL_MIN(10) | TXL_ANISO(2), 0, "MIN 10, MAX_ANISO 4:1: level 0"              },
-        { TXL_MIN(10) | TXL_ANISO(1), 1, "MIN 10, MAX_ANISO 2:1: level 1"              },
-        { TXL_MIN(8) | TXL_ANISO(2),  0, "MIN 8 (no mips), MAX_ANISO 4:1: level 0"     },
+    } k[8] = {
+        { TXL_MIN(2) | TXL_ANISO(0),  2, "MIN 2, 1:1: level 2 (LOD of the major axis)"                },
+        { TXL_MIN(10) | TXL_ANISO(2), 0, "MIN 10, MAX_ANISO 4:1: level 0"                             },
+        { TXL_MIN(10) | TXL_ANISO(1), 1, "MIN 10, MAX_ANISO 2:1: level 1"                             },
+        { TXL_MIN(8) | TXL_ANISO(2),  0, "MIN 8 (no mips), MAX_ANISO 4:1: level 0"                    },
+        { TXL_MIN(10) | TXL_ANISO(0), 2, "MIN 10, MAX_ANISO 1:1: level 2"                             },
+        { TXL_MIN(10) | TXL_ANISO(4), 0, "MIN 10, MAX_ANISO 16:1: level 0 (N held to Pmax / Pmin, 4)" },
+        { TXL_MIN(11) | TXL_ANISO(2), 0, "MIN 11 (linear mips), MAX_ANISO 4:1: level 0"               },
+        { TXL_MIN(2) | TXL_ANISO(2),  2, "MIN 2, MAX_ANISO 4:1: level 2 (Mesa's plain codes on cube maps)" },
     };
-    for (u32 i = 0; i < 4; i++) {
+    for (u32 i = 0; i < 8; i++) {
         t3_one(r, 0, k[i].filter | TXL_MAXMIP(6), 6 | TXF_SIZE(6, 4), rr_mc(r, off));
         draw_lod(r, &g, 16, lv_color[k[i].level]);
         t3_check(r, k[i].what, &g, 1, ALL, 0);
     }
+    /* the taps: level 0 of columns 10h, 10h, 10h and F0h red in turn at 4:1; the footprint rule's four samples a
+       texel apart read their mean, 48h, but no source gives the chip's taps, spacing or weights */
+    for (u32 y = 0; y < 16; y++)
+        for (u32 x = 0; x < 64; x++)
+            vwr32(r, off + y * lay_pitch(LIN, 64 * 4) + 4 * x, ((x & 3) == 3) ? 0xfff00000 : 0xff100000);
+    t3_one(r, 0, TXL_MIN(10) | TXL_ANISO(2) | TXL_MAXMIP(6), 6 | TXF_SIZE(6, 4), rr_mc(r, off));
+    draw_lod(r, &g, 16, 0xff480000);
+    rr_info(r, "MIN 10, MAX_ANISO 4:1 over level 0's columns: pixel (8, 8) (footprint rule ff480000)",
+            got_px(r, &g, 8, 8));
     t3_close(r);
 }
 

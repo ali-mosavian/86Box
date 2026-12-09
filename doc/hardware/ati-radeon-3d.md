@@ -529,7 +529,7 @@ Unit n's six registers are at 1C54h + 18h·n (TXFILTER, TXFORMAT, TXOFFSET, TXCB
 | --- | --- | --- |
 | 0 | MAG_FILTER | 0 nearest, 1 linear |
 | [4:1] | MIN_FILTER | [Filter codes](#filters-lod-and-wraps) |
-| [7:5] | MAX_ANISO | 0 1:1, 1 2:1, 2 4:1, 3 8:1, 4 16:1 |
+| [7:5] | MAX_ANISO | 0 1:1, 1 2:1, 2 4:1, 3 8:1, 4 16:1; read with MIN_FILTER 8-11 ([anisotropy](#filters-lod-and-wraps)) |
 | [15:8] | LOD_BIAS | Signed; −1.0 to just under 4.0 ([LOD bias](#filters-lod-and-wraps)) |
 | [19:16] | MAX_MIP_LEVEL | Levels beyond the base (Mesa writes the level count − 1) |
 | 20 | YUV_TO_RGB | Convert 4:2:2 or planar YUV texels to RGB |
@@ -1210,6 +1210,16 @@ ZBIAS_CONSTANT.
 Mesa's names put the filter between levels first; GL names it last, so codes 3 and 6 read swapped (Mesa
 radeon_tex.c). The level count is min(MAX_MIP_LEVEL, max(w, h)) + 1 with a mip filter, else 1 (model).
 
+Anisotropy: Mesa's radeonSetTexFilter writes codes 8-11 when MAX_ANISO is above 1:1 and the plain codes at 1:1 and
+on cube maps, MAX_ANISO left set (radeon_tex.c). ATI's XP Direct3D driver writes D3DTSS_MAXANISOTROPY into MAX_ANISO
+and, for D3DTEXF_ANISOTROPIC with linear mips, MIN_FILTER 11 above 1 and 7 at 1 (6.13.3276's ati3d1ag.dll,
+SetTexFilter0-2, Rend2Reg_ANISOTROPY and MinFilterOverride, decompiled). The model reads MAX_ANISO only under codes
+8-11, each its plain kin's texel and mip filters (8 and 9 of one level, 10 of nearest mips, 11 of linear mips), 5-7 as
+16:1. It draws them by EXT_texture_filter_anisotropic's footprint rule (gfx3d's max_aniso): with Pmax and Pmin the
+longer and shorter pixel derivatives in texels, N = min(ceil(Pmax / Pmin), MAX_ANISO's ratio) samples along the
+longer one at LOD log2(Pmax / N), their mean. No source gives the chip's taps, spacing or weights; the rule is an
+approximation (`threed_anisotropy_tests`).
+
 LOD bias: the byte is signed, −1.0 ≤ bias < 4.0; Mesa maps [−1, 0] onto [−128, 0] and [0, 4] onto [0, 127]
 (radeon_tex.c). The model reads a byte v as v·2/255 when negative and v·8/255 otherwise. ATI's OpenGL driver (Catalyst
 6.5, Windows XP) reports a maximum anisotropy of 16 and a maximum LOD bias of 1 on both boards (vgamuseum caps dumps).
@@ -1444,6 +1454,7 @@ The 3D functions:
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_dxt35_tests` | DXT23 and DXT45 blocks: four colours with c0 < c1, DXT3's 4-bit alpha, DXT5's eight-level alpha |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
+| `threed_anisotropy_tests` | MIN_FILTER 9-11 at MAX_ANISO 1:1 to 16:1 on a 4:1 minified map: the level and the samples' mean; a plain filter ignores MAX_ANISO |
 | `threed_npot_texture_tests` | NON_POWER2 size and pitch |
 | `threed_perspective_tests` | PERSPECTIVE_ENABLE on and off |
 | `threed_stipple_tests` | The polygon stipple RAM through RE_STIPPLE_ADDR/DATA, RE_MISC offsets, little and big bit order, the 1CC4h alias |
@@ -1501,7 +1512,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
   dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; anti-aliasing; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it (modelled so).
-- Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
+- The anisotropic filter's taps, spacing and weights (modelled by the footprint rule), LOD selection,
+  YUV_TEMPERATURE and the YUV matrix.
 - Colour formats 2, 11, 12 and 14 (no driver draws them); which colour byte RGB8 keeps and the alpha a blend reads
   of it; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian swaps.
 
@@ -1540,8 +1552,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   plumbing, not the chip's; a map of a format other than 18 or 20 is not
   drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
-- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters
-  as their plain kin; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
+- Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters by the footprint rule, MAX_ANISO
+  5-7 as 16:1; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
   border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from

@@ -59,7 +59,8 @@
  *          specular or diffuse alpha, or under FOG_TABLE by the fog
  *          table at the pixel's depth, Z or the W buffer's W over
  *          SE_W0_RANGE. Each texture unit is a gfx3d texture, its
- *          CLAMP codes gfx3d's wraps, but under PP_CNTL's PLANAR_YUV
+ *          CLAMP codes gfx3d's wraps, its anisotropic MIN_FILTER codes
+ *          gfx3d's footprint anisotropy, but under PP_CNTL's PLANAR_YUV
  *          [20] units 1 and 2 give unit 0 its U and V (the X server's
  *          planar video [2]), one gfx3d planar YUV texture, and under
  *          its BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its
@@ -129,7 +130,10 @@
  *              line pattern's top byte, BORDER_MODE on every
  *              TXFILTER); InitD3DDevice and SetTexFilter0-2
  *              (D3DTEXTUREADDRESS WRAP, MIRROR, CLAMP, BORDER and
- *              MIRRORONCE as CLAMP codes 0, 1, 2, 6 and 3);
+ *              MIRRORONCE as CLAMP codes 0, 1, 2, 6 and 3;
+ *              D3DTSS_MAXANISOTROPY into MAX_ANISO); Rend2Reg_ANISOTROPY
+ *              and MinFilterOverride (MIN_FILTER 11 for an anisotropic
+ *              filter of linear mips, 7 at 1:1);
  *              Rend2Reg_ROP2; Rend2Reg_FOGTABLEMODE, SetupFogTable and
  *              Rad1SetRenderStateToHw (table fog, by W under the W
  *              buffer); Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
@@ -154,7 +158,8 @@
  *
  *          [8] Mesa, src/mesa/drivers/dri/radeon/radeon_tex.c
  *              (radeonSetTexWrap: the GL wraps' CLAMP codes and
- *              BORDER_MODE_D3D).
+ *              BORDER_MODE_D3D; radeonSetTexFilter: MIN_FILTER 8-11
+ *              above MAX_ANISO 1:1, the plain codes on cube maps).
  *
  *          [9] xf86-video-ati 6.9.0, src/radeon_driver.c
  *              RADEONChangeSurfaces: no depth surface on the RV100, "rv100
@@ -499,6 +504,54 @@ wrap(unsigned clamp, int border_mode)
     return modes[!!border_mode][clamp & 7];
 }
 
+/* TXFILTER's MIN_FILTER [4:1] [1]: the texel filter and the filter
+   between levels, Mesa's <mip>_MIP_<texel> from 2; 4, 5 and 12-15, which
+   no driver writes, at the nearest level, nearest (modelled). 8-11 are
+   the anisotropic ones, their plain kin's filters taking anisotropy:
+   Mesa writes them for EXT_texture_filter_anisotropic above 1:1 [8], and
+   ATI's Direct3D driver 11 for an anisotropic filter of linear mips, 7
+   at D3DTSS_MAXANISOTROPY 1 [5]. */
+static const struct {
+    gfx3d_filter_t     texel;
+    gfx3d_mip_filter_t mip;
+    int                aniso;
+} min_filters[16] = {
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NONE,    0 },
+    { GFX3D_FILTER_LINEAR,  GFX3D_MIP_NONE,    0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_LINEAR,  GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  0 },
+    { GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NONE,    1 },
+    { GFX3D_FILTER_LINEAR,  GFX3D_MIP_NONE,    1 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 1 },
+    { GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  1 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+    { GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0 },
+};
+
+/* TXFILTER's texel filters, MAG_FILTER [0] and MIN_FILTER's, into t. An
+   anisotropic MIN_FILTER takes MAX_ANISO [7:5], 0-4 for 1:1 to 16:1
+   [1][8], as gfx3d's footprint anisotropy at the footprint's level of
+   detail; 5-7 are read as 16:1 (modelled). The chip's taps, their
+   spacing and weights are documented nowhere: EXT_texture_filter_
+   anisotropic's footprint rule stands for them (modelled). */
+static void
+texel_filters(uint32_t filter, gfx3d_texture_t *t)
+{
+    const unsigned min = (filter >> 1) & 0xf;
+
+    t->mag_filter = (filter & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    t->min_filter = min_filters[min].texel;
+    t->mip_filter = min_filters[min].mip;
+    t->lod_rule   = GFX3D_LOD_FOOTPRINT;
+    t->max_aniso  = min_filters[min].aniso ? (1u << MIN((filter >> 5) & 7, 4)) : 0;
+}
+
 /* TXFILTER's LOD_BIAS: a signed byte, -1 at -128 and 4 at 127 [1]. */
 static float
 lod_bias(uint32_t filter)
@@ -798,7 +851,6 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     const unsigned f      = format & 0x1f;
     const unsigned lw     = (format >> 8) & 0xf;
     const unsigned lh     = (format >> 12) & 0xf;
-    const unsigned min    = (filter >> 1) & 0xf;
     int            block;
     const unsigned bytes = radeon_3d_texel_bytes(f, &block);
     uint32_t       addr[GFX3D_CUBE_FACES];
@@ -821,13 +873,7 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
        TXFILTER's YUV_TO_RGB [20] and YUV_TEMPERATURE [21] say, every
        driver traced setting YUV_TO_RGB with it (not modelled) */
     t->pair_chroma = (t->format == GFX3D_FMT_YUYV) || (t->format == GFX3D_FMT_UYVY);
-    t->mag_filter  = (filter & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    /* MIN_FILTER: <texel>, or <mip>_MIP_<texel> from 2, the anisotropic
-       ones from 8 as their plain kin (modelled) */
-    t->min_filter = ((min == 1) || (min == 3) || (min == 7) || (min == 9) || (min == 11)) ? GFX3D_FILTER_LINEAR
-                                                                                          : GFX3D_FILTER_NEAREST;
-    t->mip_filter = ((min == 6) || (min == 7) || (min == 11)) ? GFX3D_MIP_LINEAR
-                                                              : (((min >= 2) && (min != 8) && (min != 9)) ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE);
+    texel_filters(filter, t);
     if (t->mip_filter == GFX3D_MIP_NONE)
         t->levels = 1;
     t->lod_bias     = lod_bias(filter);
