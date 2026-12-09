@@ -169,9 +169,10 @@ nv10_cursor_draw(svga_t *svga, int displine)
     if (!nv10_cursor_alike(latch, &d->cursor.described))
         nv10_cursor_describe(d, latch, &cursor);
     cursor.x_shift = nv_pixel_shift(d);
+    const int origin = nv_scanout_origin(svga);
     nv_gfx3d_compose_cursor(d, &cursor, nv10_cursor_row(latch, latch->cur_ysize - svga->hwcursor_on),
-                            target->line[target_y] + svga->x_add, MAX(0, -svga->x_add) >> cursor.x_shift,
-                            MIN(svga->hdisp, target->w - svga->x_add) >> cursor.x_shift);
+                            target->line[target_y] + origin, MAX(0, -origin) >> cursor.x_shift,
+                            MIN(svga->hdisp, target->w - origin) >> cursor.x_shift);
 }
 
 int

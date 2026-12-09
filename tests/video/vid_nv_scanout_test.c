@@ -257,9 +257,10 @@ key_16bpp(void)
 }
 
 /* Composes line `row` of an 8x8 YUYV overlay at (x, 0), each source row its own grey, with POINT_IN and DT_DY, over a
-   line of 11111111h; doubled, in a 320-pixel mode the svga core draws on 640 columns. */
+   line of 11111111h; doubled, in a 320-pixel mode the svga core draws on 640 columns; in a line the svga core pans by
+   `pan` pixels. */
 static void
-overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled)
+overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled, int pan)
 {
     svga_t *svga = &nv.svga;
 
@@ -284,21 +285,24 @@ overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled)
     nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
     nv10_pvideo_latch(&nv);
     svga->overlay_latch = svga->overlay;
-    svga->x_add         = 0;
+    svga->x_add         = -pan;
+    svga->scrollcache   = pan;
     svga->y_add         = 0;
     svga->hdisp         = doubled ? 640 : LINE_W;
     nv.line_pixels      = doubled ? 320 : 0;
     target.w            = LINE_W;
     target.h            = 2048;
     nv10_pvideo_draw(svga, row);
-    nv.line_pixels = 0;
+    nv.line_pixels    = 0;
+    svga->x_add       = 0;
+    svga->scrollcache = 0;
 }
 
 /* The first pixel of line `row` of that overlay at (0, 0). */
 static uint32_t
 overlay_row(uint32_t point_in, uint32_t dt_dy, int row)
 {
-    overlay_line(point_in, dt_dy, 0, row, 0);
+    overlay_line(point_in, dt_dy, 0, row, 0, 0);
     return line[0] & 0xffffff;
 }
 
@@ -381,9 +385,46 @@ doubled_line(void)
     nv10_cursor_draw(svga, 0);
     failed += columns_hold("a cursor at 8 in a doubled line", 16, 80, 0x0000ff, 0x11111111);
     nv.line_pixels = 0;
-    overlay_line(0, 1u << 20, 8, 0, 1);
+    overlay_line(0, 1u << 20, 8, 0, 1, 0);
     failed += columns_hold("an overlay at 8 in a doubled line", 16, 32, line[16], 0x11111111);
     failed += line[16] == 0x11111111;
+    return failed;
+}
+
+/* A pel pan moves the picture, not the cursor or the overlay, which the chip places on the screen: the svga core
+   draws a line panned 3 pixels from x_add -3. The model placed them from x_add, 3 columns left. Returns the
+   failures. */
+static unsigned
+panned_line(void)
+{
+    svga_t  *svga   = &nv.svga;
+    unsigned failed = 0;
+
+    seed_world(0x3a9);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        vram[0x2000 + 2 * i]     = 0x1f; /* row 0: A1R5G5B5 801Fh, opaque blue */
+        vram[0x2000 + 2 * i + 1] = 0x80;
+    }
+    nv10_cursor_write(&nv, NV10_CURSOR_OFFSET, 0x2000);
+    nv10_cursor_write(&nv, NV10_CURSOR_POSITION, 8);
+    nv10_cursor_write(&nv, NV10_CURSOR_CONFIG, 0x02000101);
+    svga->hwcursor_latch = svga->hwcursor;
+    svga->hwcursor_on    = 32;
+    svga->x_add          = -3;
+    svga->scrollcache    = 3;
+    svga->hdisp          = 640;
+    target.w             = LINE_W;
+    target.h             = 2048;
+    for (unsigned x = 0; x < LINE_W; x++)
+        line[x] = 0x11111111;
+    nv10_cursor_draw(svga, 0);
+    svga->x_add       = 0;
+    svga->scrollcache = 0;
+    failed += columns_hold("a cursor at 8 in a line panned 3", 8, 40, 0x0000ff, 0x11111111);
+    overlay_line(0, 1u << 20, 8, 0, 0, 3);
+    failed += columns_hold("an overlay at 8 in a line panned 3", 8, 16, line[8], 0x11111111);
+    failed += line[8] == 0x11111111;
     return failed;
 }
 
@@ -489,6 +530,7 @@ main(void)
     }
     failed += point_in_rows();
     failed += doubled_line();
+    failed += panned_line();
     for (uint32_t stop = 1; stop <= 0x11; stop += 0xf) {
         failed += stop_interrupt(stop);
         failed += stop_queued_interrupt(stop);

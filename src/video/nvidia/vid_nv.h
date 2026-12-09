@@ -924,6 +924,7 @@ typedef struct nv_t {
     uint8_t  start_pending; /* the start address the HSYNC selects waits for the frame's last line */
     /* a tiled aperture's scanout address remap (nv10_scanout_address), put over the svga core's own */
     uint32_t (*scanout_remap)(svga_t *s, uint32_t address);
+    int scanout_pan; /* the frame's byte pan through that remap, in pixels the svga core pans by (scrollcache) */
     uint32_t cursor_offset, cursor_config, cursor_position, cursor_sync;
     nv10_cursor_t cursor;
     uint16_t ptimer_div, ptimer_mul;
@@ -1219,6 +1220,7 @@ void     nv_vga_frame_start(svga_t *s);
 void     nv_vga_vsync(svga_t *s);
 void     nv_vga_line(svga_t *s);
 void     nv_vga_scanout_remap(svga_t *s);
+void     nv_vga_scanout_line(svga_t *s);
 void     nv_vga_recalctimings(nv_t *d);
 uint8_t  nv_vga_in(uint16_t port, void *priv);
 void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
@@ -1258,6 +1260,13 @@ static inline unsigned
 nv_pixel_shift(const nv_t *d)
 {
     return d->line_pixels > 0 && d->svga.hdisp >= 2 * d->line_pixels;
+}
+/* Where the screen's first pixel lands in the svga core's line: a pel pan (scrollcache) draws the picture that far
+   left of it; the cursor and the overlay are placed on the screen. */
+static inline int
+nv_scanout_origin(const svga_t *s)
+{
+    return s->x_add + s->scrollcache;
 }
 int  nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value);
 int  nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value);

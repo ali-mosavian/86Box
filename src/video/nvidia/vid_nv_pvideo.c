@@ -235,8 +235,9 @@ nv10_pvideo_draw(svga_t *svga, int displine)
     shown.y = window->y;
     shown.width = window->cur_xsize;
     shown.x_shift = nv_pixel_shift(d);
-    nv_gfx3d_compose_overlay(d, &shown, d->pvideo.limit, y, target->line[displine] + svga->x_add,
-                             -(svga->x_add >> shown.x_shift), MIN(svga->hdisp, target->w - svga->x_add) >> shown.x_shift);
+    const int origin = nv_scanout_origin(svga);
+    nv_gfx3d_compose_overlay(d, &shown, d->pvideo.limit, y, target->line[displine] + origin,
+                             -(origin >> shown.x_shift), MIN(svga->hdisp, target->w - origin) >> shown.x_shift);
 }
 
 const nv_overlay_t nv10_pvideo = { nv10_pvideo_reset, nv10_pvideo_latch, NULL };

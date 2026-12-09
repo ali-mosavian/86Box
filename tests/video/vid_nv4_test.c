@@ -8468,6 +8468,53 @@ test_display_window_tiles(void)
     nv3_rig_destroy(r);
 }
 
+/* A byte pan in extended scanout through a tile region: the CRTC fetches whole dwords through the tile map and drops
+   the pan's bytes. NVIDIA's Windows 98 drivers leave a tile region on for the full-screen DOS box, and the BIOS's VBE
+   display start pans by bytes there (gsys-desk step 3: 101h, a 1024-byte line, (3, 2)). The frame starts in the
+   start address's dword and the svga core pans the line by the pan's pixels. Before, scanout started at the panned
+   byte and read four bytes through the tile map from there: the last one to three pixels before each 256-byte block
+   came from the wrong place, a red column at 253-255 on 71.84. */
+static void
+test_display_tiled_byte_panning(void)
+{
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+    uint32_t          line[640];
+
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        wr(r, 0x100200, 0x08b11110); /* CFG0 as 71.84 finds it on these boards */
+        wr(r, 0x100244, 0x0012ffff);
+        wr(r, 0x100248, 0x400);
+        wr(r, 0x100240, 0x80000000);
+        for (uint32_t i = 0; i < 0x800; i += 4) {
+            uint32_t value = 0;
+            for (unsigned b = 0; b < 4; b++)
+                value |= (uint32_t) (((i + b) * 37 + ((i + b) >> 8) * 101) & 0xff) << (8 * b);
+            nv3_rig_bar1_write(r, i, value, 4);
+        }
+        crtc_write(r, 0x01, 0x4f);
+        crtc_write(r, 0x0c, 0x00);
+        crtc_write(r, 0x0d, 0x00);
+        crtc_write(r, 0x17, 0xe3);
+        crtc_write(r, 0x28, 1); /* 8 bpp extended scanout */
+        CHECK(nv3_rig_window_vram(r, 0x100) != nv3_rig_window_vram(r, 0xff) + 1, "%s: 256-byte blocks not moved",
+              tnt->name);
+        for (unsigned pan = 0; pan < 4; pan++) {
+            unsigned wrong = 0, first = 0;
+            ar13_write(r, (uint8_t) (pan << 1));
+            nv3_rig_display(r, &display);
+            nv3_rig_scan_line(r, line, 640);
+            for (unsigned x = 0; x < 640; x++) {
+                if (line[x] != (((pan + x) * 37 + ((pan + x) >> 8) * 101) & 0xff) && !wrong++)
+                    first = x;
+            }
+            CHECK(display.frame_start == 0 && !wrong, "%s: pan %u from %xh, %u pixels wrong, the first at %u",
+                  tnt->name, pan, display.frame_start, wrong, first);
+        }
+    }
+    nv3_rig_destroy(r);
+}
+
 /* The video overlay as NVIDIA's Linux 71.86 drives it for Xv: its resource manager starts with both buffers free
    (OE_STATE 01000000h, SU_STATE 110000h), programs a buffer and hands it over by toggling its SU_STATE bit, sets the
    OVERLAY bits one read-modify-write at a time, and takes the buffer's end from the interrupt and the OE_STATE bits that
@@ -8992,6 +9039,7 @@ static const test_t display_tests[] = {
     { "CRTC lock",        test_display_crtc_lock        },
     { "PRMVGA",           test_display_prmvga           },
     { "window tiles",     test_display_window_tiles     },
+    { "tiled byte panning", test_display_tiled_byte_panning },
     { "CURSYNC",          test_display_cursync          },
     { "raster position",  test_display_raster_position  },
     { "crystal strap",    test_display_crystal_strap    },

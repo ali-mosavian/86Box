@@ -665,10 +665,23 @@ svga_write(uint32_t addr, uint8_t val, void *priv)
     vga_window_written[addr] = 1;
 }
 
+/* As vid_svga_render.c's 8 bpp renderer draws a line: from x_add, which a pel pan (scrollcache) puts left of the
+   screen, hdisp + scrollcache pixels, a dword for each four read through the remap where there is one, each byte its
+   palette index here. */
 void
 svga_render_8bpp_highres(svga_t *svga)
 {
-    (void) svga;
+    if (!svga->monitor->target_buffer || svga->displine + svga->y_add < 0)
+        return;
+    uint32_t *p         = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    svga->lastline_draw = svga->displine;
+    for (int x = 0; x <= svga->hdisp + svga->scrollcache; x += 4) {
+        const uint32_t addr = svga->remap_required ? svga->remap_func(svga, svga->memaddr) : svga->memaddr;
+        const uint32_t dat  = *(const uint32_t *) &svga->vram[addr & svga->vram_display_mask];
+        for (int i = 0; i < 4; i++)
+            *p++ = (dat >> (8 * i)) & 0xff;
+        svga->memaddr += 4;
+    }
 }
 
 void

@@ -162,15 +162,23 @@ nv_vga_byte_panning(const nv_t *d)
     return (d->svga.crtc[0x28] & 3) ? (d->ar13 >> 1) & 3 : 0;
 }
 
-/* A frame's scanout starts: extended scanout moves on by its byte pan, in the bytes it reads rather than in the
-   pixels it draws, so no line starts before its buffer. With deferred 3D, the frame's bytes are synchronized. */
+/* A frame's scanout starts: extended scanout moves on by its byte pan. Through a tile region the CRTC still fetches
+   whole dwords through the tile map and drops the pan's bytes, so a pan of whole pixels stays in the start address's
+   dword and the svga core pans each line by them (nv_vga_scanout_line); elsewhere the frame starts that many bytes on.
+   With deferred 3D, the frame's bytes are synchronized. */
 void
 nv_vga_frame_start(svga_t *s)
 {
-    nv_t          *d   = s->priv;
-    const unsigned pan = nv_vga_byte_panning(d);
-    s->memaddr += pan;
-    s->memaddr_backup += pan;
+    nv_t          *d     = s->priv;
+    const unsigned pan   = nv_vga_byte_panning(d);
+    const unsigned bytes = (s->bpp + 7) / 8;
+    d->scanout_pan       = 0;
+    if (d->scanout_remap && pan && !(pan % bytes))
+        d->scanout_pan = (int) (pan / bytes) << nv_pixel_shift(d);
+    else {
+        s->memaddr += pan;
+        s->memaddr_backup += pan;
+    }
     if (d->chip->pvideo && d->chip->pvideo->frame)
         d->chip->pvideo->frame(d);
     if (nv_gfx3d_deferred(d))
@@ -207,13 +215,26 @@ nv_vga_recalctimings(nv_t *d)
     nv_vga_scanout_remap(&d->svga);
 }
 
+/* The line the svga core draws next: the tiled aperture's remap, and its byte pan as the line's pel pan, over the 0
+   the core latches from AR13 in extended scanout. */
+void
+nv_vga_scanout_line(svga_t *s)
+{
+    const nv_t *d = s->priv;
+    nv_vga_scanout_remap(s);
+    if (d->scanout_pan && d->scanout_remap) {
+        s->scrollcache = d->scanout_pan;
+        s->x_add       = s->left_overscan - s->scrollcache;
+    }
+}
+
 /* Each scan line, once the svga core has counted it. At the frame's last line, a start address the HSYNC selects
    (latched at vertical sync then, or selected since) is latched for the frame that starts, as at vertical sync. */
 void
 nv_vga_line(svga_t *s)
 {
     nv_t *d = s->priv;
-    nv_vga_scanout_remap(s);
+    nv_vga_scanout_line(s);
     if (s->vc != s->vtotal)
         return;
     if (d->start_pending || nv_pcrtc_start_at_frame(d)) {
@@ -239,8 +260,9 @@ nv_vga_render_off(svga_t *s)
     if (s->firstline_draw == 2000)
         s->firstline_draw = s->displine;
     s->lastline_draw = s->displine;
-    const int x = MAX(s->x_add, 0);
-    const int width = s->hdisp + s->x_add - x;
+    const int origin = nv_scanout_origin(s);
+    const int x = MAX(origin, 0);
+    const int width = s->hdisp + origin - x;
     if (width > 0)
         memset(&s->monitor->target_buffer->line[line][x], 0, (size_t) width * sizeof(uint32_t));
 }

@@ -356,6 +356,32 @@ nv3_rig_frame(nv3_rig_t *rig)
 }
 
 void
+nv3_rig_scan_line(nv3_rig_t *rig, uint32_t *line, unsigned width)
+{
+    svga_t   *s      = &rig->d->svga;
+    bitmap_t *buffer = calloc(1, sizeof(bitmap_t));
+    uint32_t *store  = calloc(BITMAP_GUARD + 2048 + 64, sizeof(uint32_t));
+
+    buffer->w     = 2048 + 64;
+    buffer->h     = 1;
+    buffer->guard = BITMAP_GUARD;
+    buffer->dat = buffer->line[0] = store + BITMAP_GUARD;
+    s->monitor->target_buffer     = buffer;
+    s->displine = s->y_add = 0;
+    s->lastline_draw = 0;
+    s->scrollcache   = 0; /* the svga core's latch of AR13 in extended scanout */
+    s->x_add         = s->left_overscan;
+    nv_gfx3d_finish(rig->d); /* video memory as scanout reads it */
+    nv_vga_scanout_line(s); /* the remap and the pel pan, as each line has them */
+    s->render(s);
+    memcpy(line, buffer->line[0], width * sizeof(uint32_t));
+    s->monitor->target_buffer = NULL;
+    s->scrollcache            = 0;
+    free(store);
+    free(buffer);
+}
+
+void
 nv3_rig_overlay_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width)
 {
     const hwcursor_t *window = &rig->d->svga.overlay;

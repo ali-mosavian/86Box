@@ -294,7 +294,13 @@ which counts dwords; the pixels themselves are not panned. `AR13` reads back
 as written. rivafb (Linux 2.4.18) and xf86-video-nv 2.1.17 write the start's
 low two bits there (`riva_hw.c`, `SetStartAddress`: `(start & 3) << 1`). The NV4 BIOS's VBE display start writes 2 × (x mod 4) in
 its 8 bpp modes and 4 × (x mod 2) in its 16 bpp modes. NVIDIA's Linux 71.86
-leaves 8, from text mode, which moves nothing.
+leaves 8, from text mode, which moves nothing. Through a tile region the CRTC
+still fetches whole dwords, each through the tile map, and drops the pan's
+bytes: the model keeps the frame's start in its dword and has the svga core
+pan each line by the pan's whole pixels, drawn left of the screen. The
+cursor and the overlay stay where they are on the screen. Before, it read
+four bytes through the tile map from the panned byte, and the last one to
+three pixels before each 256-byte block came from the wrong place.
 
 The TNT and GeForce BIOSes do the same for a VBE display start (`4F07h`)
 in a full-screen DOS box, with `CR0C`–`0D` for the dwords (gsys-desk: mode
@@ -302,7 +308,8 @@ in a full-screen DOS box, with `CR0C`–`0D` for the dwords (gsys-desk: mode
 it hands the chip to the BIOS, so the whole start reaches scanout. 3.68,
 5.32 and the XP drivers (29.57, 6.50, 71.89) leave CONFIG 1 and the BIOS
 never writes it, so its extended mode scans out from START and only the
-byte pan moves the picture (traced, all four chips).
+byte pan moves the picture (traced, all four chips): gsys-desk shows the two
+hidden lines at the top and the picture two lines down, driver state.
 
 `CR1A` bits 7:6 turn the horizontal and vertical syncs off: DPMS standby
 (`80h`), suspend (`40h`) and off (`C0h`), as nouveau's `nv_crtc_dpms` and

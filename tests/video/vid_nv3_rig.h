@@ -132,6 +132,10 @@ void nv3_rig_cursor_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width);
 void nv3_rig_frame(nv3_rig_t *rig);
 void nv3_rig_overlay_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width);
 
+/* The screen's first line as scanout draws it from where nv3_rig_display left the address, into a buffer with
+   create_bitmap's band before it: at 8 bpp, each pixel its palette index. */
+void nv3_rig_scan_line(nv3_rig_t *rig, uint32_t *line, unsigned width);
+
 /* The interrupt line, asserted or not. */
 int nv3_rig_irq(const nv3_rig_t *rig);
 
