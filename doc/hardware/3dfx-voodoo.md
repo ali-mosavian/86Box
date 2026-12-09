@@ -64,8 +64,8 @@ established.
   With `FBZ_DEPTH_WMASK` the pixel's alpha is written to the aux buffer in
   place of its depth, with or without `FBZ_DEPTH_ENABLE`. The alpha blend
   only weighs by 0 or 1 (`AFUNC_AONE`), so the alpha written is 0, the
-  source's, the destination's, or their sum. A depth test still reads
-  the aux words as depths.
+  source's, the destination's, or their sum held to 255. A depth test
+  still reads the aux words as depths.
 - Stipple (`FBZ_STIPPLE`). In pattern mode (`FBZ_STIPPLE_PATT`) a pixel
   draws where bit `7 - (x & 7)` of byte `y & 3` of the stipple register
   is set, with x and y the frame buffer's column and row (Voodoo2
@@ -380,9 +380,6 @@ the layout and both orders.
   8 bits before comparing it with max, so it wraps past 255.
 - On gfx3d a TMU's levels start at whole map lod_min, and tLOD's lod_min
   and lod_max are kept to whole maps. Glide never sets fractional ones.
-- The alpha planes' sum of source and destination alpha is held to 255,
-  as Glide's `min(255, ...)` has it. The renderer and both recompilers
-  store the 9-bit sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
 - On a host GPU a blend that only truncates is the device's own blending,
@@ -472,6 +469,10 @@ the layout and both orders.
   a window it covers the window, under the window's clip. Found by
   logging the swap command and every 2D launch during Quake III and
   glxgears.
+- Every Glide 2 and 3, SST-1 to Voodoo3, sends an alpha factor of the
+  alpha channel other than zero or one as one (source) or zero
+  (destination); the SST-1 spec lists the full table for it. Found in
+  grAlphaBlendFunction of each Glide's decompile.
 - 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
   (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
   through the overlay, for Direct3D and OpenGL alike. Under Need for

@@ -324,6 +324,35 @@ test_alpha_planes_without_alpha_test_or_blend(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* With both alpha factors one the alpha planes take the source and destination alphas' sum held to 255, as the
+   Glide reference's blend equation has it: FFh over AAh stays FFh, with the colour blended or not. The interpreter
+   and both recompilers stored the 9-bit sum. */
+static void
+test_alpha_planes_hold_a_sum_to_255(voodoo_t *voodoo)
+{
+    static const uint32_t colour[] = { (AFUNC_AONE << 8) | (AFUNC_AZERO << 12), (AFUNC_ASRC_ALPHA << 8) | (AFUNC_AOMSRC_ALPHA << 12) };
+    voodoo_params_t       params;
+    int                   drawn = 0;
+    int                   wrong = 0;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_ITER_RGB;
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    for (int c = 0; c < 2; c++)
+        for (int recompiled = 0; recompiled < 2; recompiled++) {
+            params.alphaMode = (1 << 4) | colour[c] | (AFUNC_AONE << 16) | (AFUNC_AONE << 20);
+            draw(voodoo, &params, recompiled);
+            for (int y = 0; y < TRI_HEIGHT; y++)
+                for (int x = 0; x < TRI_WIDTH; x++)
+                    if (pixel(voodoo, x, y) != 0xaaaa) {
+                        drawn++;
+                        wrong += aux_pixel(voodoo, x, y) != 0x00ff;
+                    }
+        }
+    CHECK(drawn >= TRI_PIXELS);
+    CHECK(wrong == 0);
+}
+
 /* The alpha mask test drops pixels whose a_other is even. The arm64 recompiler only ran
    it together with the alpha test or alpha blending. */
 static void
@@ -694,6 +723,7 @@ main(void)
     test_untextured_texture_colour_is_black(voodoo);
     test_dest_alpha_is_low_byte_of_aux(voodoo);
     test_alpha_planes_without_alpha_test_or_blend(voodoo);
+    test_alpha_planes_hold_a_sum_to_255(voodoo);
     test_alpha_mask_without_alpha_test_or_blend(voodoo);
     test_colour_factor_aother_is_a_other(voodoo);
     test_dither_matches_interpreter(voodoo);

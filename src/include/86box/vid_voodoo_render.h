@@ -347,12 +347,14 @@ voodoo_dest_alpha(const voodoo_params_t *params, uint16_t aux)
     return (params->fbzMode & FBZ_ALPHA_ENABLE) ? (uint8_t) aux : 0xff;
 }
 
-/* The alpha a blend leaves: the source's, the destination's or their sum, as alphaMode's alpha factors are one or
-   zero. */
+/* The alpha a blend leaves: the source's, the destination's or their sum held to 255, as alphaMode's alpha factors
+   are one or zero (every Glide sends only those). */
 static inline int
 voodoo_blend_alpha(const voodoo_params_t *params, int src_a, int dest_a)
 {
-    return (((dest_aafunc == AFUNC_AONE) ? dest_a * 256 : 0) + ((src_aafunc == AFUNC_AONE) ? src_a * 256 : 0)) >> 8;
+    const int a = ((dest_aafunc == AFUNC_AONE) ? dest_a : 0) + ((src_aafunc == AFUNC_AONE) ? src_a : 0);
+
+    return (a > 0xff) ? 0xff : a;
 }
 
 /* What a drawn pixel leaves in the auxiliary buffer, under its write mask: its alpha with the alpha planes on, else

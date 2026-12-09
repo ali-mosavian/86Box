@@ -3359,8 +3359,18 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xc1); /* SHR EAX, 8 */
             addbyte(0xc8);
             addbyte(0x08);
-            addbyte(0x89); /* MOV EDX, EAX */
-            addbyte(0xC2);
+            if (dest_aafunc == 4 && src_aafunc == 4) {
+                addbyte(0xba); /* MOV EDX, 0xff: the sum held to 255 */
+                addlong(0xff);
+                addbyte(0x39); /* CMP EAX, EDX */
+                addbyte(0xd0);
+                addbyte(0x0f); /* CMOVB EDX, EAX */
+                addbyte(0x42);
+                addbyte(0xd0);
+            } else {
+                addbyte(0x89); /* MOV EDX, EAX */
+                addbyte(0xC2);
+            }
         }
     }
 
