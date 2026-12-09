@@ -111,6 +111,7 @@ recorded driver runs (boot, mode sets, standby, overlay).
 | PME interrupts | NV3 | 3.37, 3.43 | 4Dh and 4Fh granted, 4Eh refused (5); 4Dh capture and 4Fh's media port interrupt need a device on the media port, which the boards lack; 4Fh `318h` sets INTR_EN bit 16 and no record follows (`4F-media-interrupt-notify`) | PMC002, N3M002 |
 | planar overlay (UVPLANE) | NV10, NV15: Win98, XP, Linux | 3.68, 5.32, 71.84; 6.50, 71.89; 71.86 | a YV12 overlay is granted and shown, but PVIDEO gets packed YUY2: FORMAT bit 0 clear, no 8800h-880Ch write (gsys-desk, gsys-lx-xv) | PVI023 |
 | BT.709 overlay matrix | NV10, NV15: Win98, XP | 3.68, 5.32, 71.84; 6.50, 71.89 | PVIDEO FORMAT bit 24 never set, also for a 1280x720 YUY2 overlay (00010A00h, gsys-desk); Linux 71.86 sets it for XV_ITURBT_709 (gsys-lx-xv) | PVI021 |
+| PMC_ENABLE reset value | NV3: all | none reach it: the board's video BIOS writes it at POST | a boot with no disk, traced from power-on to the BIOS's F1 prompt: the first access to 000200h is the ELSA BIOS's real-mode access write `NV4 BAR0 WRITE 00000200 00000000 size 1` (trace line 58; bytes 00 01 00 01, then 00 01 10 01: 01000100h, 01100100h); `greg-nv3-pmc-enable-boot` reads 01100100h | N3M012 |
 
 ## Reading it
 

@@ -569,8 +569,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`4F-media-write-read`). Its `318h` sets `INTR_EN` bit 16; the interrupts
   need a device on the media port, which the boards lack.
 - PMC `ENABLE` (`200h`) at reset: the ELSA BIOS writes it at POST (through
-  RMA, a byte at a time, traced), so no guest reads the reset value:
-  `greg-nv3-pmc-enable-boot` finds `01100100h` under Linux.
+  RMA, a byte at a time: `01000100h`, then `01100100h`), before any other
+  access to it, so no guest reads the reset value: `greg-nv3-pmc-enable-boot`
+  finds `01100100h` under Linux. Method: a boot with no disk, traced from
+  power-on to the system BIOS's setup prompt.
 - What GREEN_0 (`1000C0h`) and RTL (`100300h`) read back, and the RTL fields
   other than bits 24 and 28.
 - PMC_ENABLE bits 8 and 12 held clear: whether PFIFO and PGRAPH stay in
