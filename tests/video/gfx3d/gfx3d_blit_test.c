@@ -736,6 +736,8 @@ ref_pack(gfx3d_format_t format, uint32_t argb)
     unsigned int bits[4];
     uint32_t     raw = 0;
 
+    if (format == GFX3D_FMT_Y8) /* its luma, as gfx3d_pack_color weighs it */
+        return ((((argb >> 16) & 0xff) * 77) + (((argb >> 8) & 0xff) * 151) + ((argb & 0xff) * 28)) >> 8;
     if (!ref_layout(format, shift, bits))
         return 0;
     for (int c = 0; c < 4; c++)
@@ -6105,6 +6107,143 @@ test_stepped_path(void)
     summary("stepped path");
 }
 
+/* An axis of whole texels a pixel, or at times none (with still), over a denominator of 65536, any or none; its phase
+   past a texel at times, or wrapping its accumulator; its limit, which a linear filter holds its next texel at,
+   inside the canvas at times. */
+static void
+predict_step(gfx3d_step_t *s, int still)
+{
+    const uint32_t den = (next() % 3) ? 65536 : ((next() % 2) ? (uint32_t) range(2, 5000) : 1);
+
+    memset(s, 0, sizeof(gfx3d_step_t));
+    s->denominator = den;
+    s->step        = (still && !(next() % 6)) ? 0 : den;
+    s->phase       = (next() % 13) ? (next() % (3 * den)) : (0u - (uint32_t) range(1, 70000));
+    s->limit       = (next() % 5) ? INT32_MAX : range(0, CANVAS_W);
+}
+
+/* PREDICT: Y8 from Y8 by its channels, as the ATI MPEG engines predict a block (vid_ati_mpeg.c): nearest texels or
+   a linear filter rounded once, at whole or still steps; a residual at whole or still steps, in vram or in memory of
+   its own; stored or averaged, rounded or not; displaced, into tiles at times, and clipped; and in place (from tiles,
+   the generic path), the destination's own pixels and
+   a residual added over them, or a texel off. A step away: a luma matrix of its own, another raster operation, a
+   filter not rounded once or of fewer bits, a step of no whole texel, a key, an average in pieces, a source of
+   another format, or one in tiles leave the path. */
+static void
+test_predict_path(void)
+{
+    static const gfx3d_rgb_yuv_matrix_t none = { 0 };
+    gfx3d_blit_t                        op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 2400; i++) {
+        const int   linear   = i % 2;
+        const int   in_place = (i % 9) == 7;
+        const int   residual = ((i / 2) % 2) || !(i % 8) || in_place;
+        const int   average  = (i / 4) % 2;
+        const char *taken;
+
+        random_blit(&op, GFX3D_FMT_Y8);
+        random_rects(&op, range(1, RECTS + 1), 20, 18);
+        memset(&op.source, 0, sizeof(op.source));
+        memset(&op.source_key, 0, sizeof(op.source_key));
+        memset(&op.dest_key, 0, sizeof(op.dest_key));
+        op.pattern.transparent = 0;
+        op.source.kind         = GFX3D_BLIT_SRC_SURFACE;
+        op.source.convert      = GFX3D_CONVERT_CHANNELS;
+        place(&op.source.surface, GFX3D_FMT_Y8, 0);
+        predict_step(&op.source.x, 1);
+        predict_step(&op.source.y, 1);
+        if (linear) {
+            op.source.filter      = GFX3D_FILTER_LINEAR;
+            op.source.round       = 1;
+            op.source.round_once  = 1;
+            op.source.weight_bits = (next() % 2) ? 8 : 0;
+        }
+        if (residual) {
+            op.source.residual.enable = 1;
+            place(&op.source.residual.surface, GFX3D_FMT_RGB565, 0); /* two bytes a texel */
+            if (next() % 2) {
+                op.source.residual.surface.buffer.memory = &other_mem;
+                op.source.residual.surface.buffer.offset %= OTHER / 2;
+            }
+            predict_step(&op.source.residual.x, 1);
+            predict_step(&op.source.residual.y, 1);
+        }
+        op.outcome[0].action = average ? GFX3D_BLIT_STORE_AVERAGE : GFX3D_BLIT_STORE_ROP;
+        op.outcome[0].rop    = 0xcc;
+        op.average_round     = next() % 2;
+        op.average_breaks    = next() & ~0x7fu; /* past a pixel's bits */
+        op.write_mask        = open_mask(1);
+        displace(&op.dst, i / 2);
+        if ((i % 11) == 4) {
+            op.source.surface.buffer.offset = VRAM - (uint32_t) range(1, 4000);
+            op.source.surface.wrap          = next() % 2;
+        }
+        if (in_place) { /* the destination's own pixels, or a texel off */
+            const int off = (i / 9) % 3;
+
+            op.source.surface        = op.dst;
+            op.source.surface.format = GFX3D_FMT_Y8;
+            op.source.filter         = GFX3D_FILTER_NEAREST;
+            op.source.x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+            op.source.y              = op.source.x;
+            for (unsigned int k = 0; k < op.rect_count; k++) {
+                rects[k].src_x = rects[k].left + ((off == 1) ? 1 : 0);
+                rects[k].src_y = rects[k].top + ((off == 2) ? 1 : 0);
+            }
+        }
+        random_clip_rects(&op);
+        compare_path("predict path", &op, (op.source.surface.buffer.layout == GFX3D_LAYOUT_ROWS) ? "predict" : NULL);
+
+        switch (i % 9) {
+            case 0:
+                random_rgb_yuv(&op.to_yuv);
+                if (!memcmp(&op.to_yuv, &none, sizeof(none)))
+                    op.to_yuv.shift = 8;
+                break;
+            case 1:
+                op.outcome[0].action = GFX3D_BLIT_STORE_ROP;
+                op.outcome[0].rop    = 0x33;
+                break;
+            case 2:
+                op.source.filter     = GFX3D_FILTER_LINEAR;
+                op.source.round      = 1;
+                op.source.round_once = 0;
+                break;
+            case 3:
+                op.source.filter      = GFX3D_FILTER_LINEAR;
+                op.source.round       = 1;
+                op.source.round_once  = 1;
+                op.source.weight_bits = 4;
+                break;
+            case 4:
+                op.source.x.step = op.source.x.denominator + 1;
+                break;
+            case 5:
+                op.source_key.mode = GFX3D_KEY_EQUAL;
+                op.source_key.key  = next();
+                op.source_key.mask = 0xff;
+                break;
+            case 6:
+                op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+                op.average_breaks    = 0x0f;
+                break;
+            case 7:
+                op.source.surface.format = GFX3D_FMT_RGB332;
+                break;
+            default:
+                place(&op.source.surface, GFX3D_FMT_Y8, 1 + (int) (next() % 2));
+                break;
+        }
+        taken = gfx3d_blit_path(&vram_mem, &op, NULL, NULL);
+        CHECK(!taken || strcmp(taken, "predict"));
+        compare("predict path near", &op);
+    }
+    summary("predict path");
+}
+
 /* LINE: lines of fixed S, read once as copied, each P storing a value or keeping D. */
 static void
 test_line_path(void)
@@ -6479,6 +6618,7 @@ test_verify(void)
     test_mono_path();
     test_stretch_path();
     test_stepped_path();
+    test_predict_path();
     test_line_path();
     test_overlap_paths();
     test_overlap();
@@ -9241,6 +9381,7 @@ main(void)
     test_mono_path();
     test_stretch_path();
     test_stepped_path();
+    test_predict_path();
     test_line_path();
     test_overlap_paths();
     test_aliased_memories();

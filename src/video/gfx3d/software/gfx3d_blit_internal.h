@@ -35,7 +35,8 @@ typedef enum path_t {
     PATH_BLEND,    /* nearest texels blended over D and stored as they come, through a source key at most */
     PATH_ROP,      /* the raw texels along x or a fixed S, every outcome working bit by bit on P, S and D */
     PATH_SELECTED, /* the generic path's, each pixel by its selected branch */
-    PATH_STEPPED   /* same-format nearest texels at steps along x that are not 16.16, stored as they are */
+    PATH_STEPPED,  /* same-format nearest texels at steps along x that are not 16.16, stored as they are */
+    PATH_PREDICT   /* Y8 from Y8 as MPEG motion compensation predicts a block: fixed weights, a residual, averaged */
 } path_t;
 
 /* A blit, with the sizes it draws with resolved. */
