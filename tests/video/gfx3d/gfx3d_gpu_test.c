@@ -2445,7 +2445,7 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
-   operation, and one fogged from a table at W. The device runs the other two
+   operation, one held to a map short of its level, and one fogged from a table at W. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2733,6 +2733,17 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dither         = GFX3D_DITHER_TRUNCATED;
     refused.dither_red_max = 6;
     refused_draw_lands_in_memory(backend, "refused red limit", &st, &refused, 0);
+
+    /* a coordinate held to a map short of its level */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].wrap_s           = GFX3D_WRAP_CLAMP_GL;
+    refused                        = st;
+    refused.texture[0].clamp_width = 20;
+    refused_draw_lands_in_memory(backend, "refused short clamp gl", &st, &refused, 0);
 
     /* fog from the depth table's rule at W */
     reset_memory();
@@ -3515,6 +3526,32 @@ main(int argc, char **argv)
         other                         = st;
         other.texture[0].border_color = 0xff20e060;
         check(gpu, "texture border", &st, &other, 1);
+
+        /* mirrored once, then the edge texel or the border, of the map the clamp keeps to */
+        reset_memory();
+        st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE;
+        st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+        check_on_device(gpu, "texture mirror once", &st, NULL, 1);
+        reset_memory();
+        st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+        st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE;
+        check_on_device(gpu, "texture mirror once border", &st, NULL, 1);
+
+        /* held to the map, the level, the border weighing in at its edges; |s| first; nearest and bilinear */
+        st.texture[0].clamp_width  = 0;
+        st.texture[0].clamp_height = 0;
+        for (int nearest = 0; nearest < 2; nearest++) {
+            st.texture[0].mag_filter = nearest ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+            st.texture[0].min_filter = st.texture[0].mag_filter;
+            reset_memory();
+            st.texture[0].wrap_s = GFX3D_WRAP_CLAMP_GL;
+            st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE_GL;
+            check_on_device(gpu, nearest ? "texture nearest clamp gl" : "texture clamp gl", &st, NULL, 1);
+            reset_memory();
+            st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE_GL;
+            st.texture[0].wrap_t = GFX3D_WRAP_CLAMP_GL;
+            check_on_device(gpu, nearest ? "texture nearest mirror once gl" : "texture mirror once gl", &st, NULL, 1);
+        }
 
         /* the same bytes with the base level in tiles, and in rows */
         reset_memory();

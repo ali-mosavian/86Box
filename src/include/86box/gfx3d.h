@@ -499,6 +499,8 @@ typedef enum gfx3d_parity_t {
     GFX3D_PARITY_EVEN
 } gfx3d_parity_t;
 
+/* How a texture's coordinates read past its map. The last four's map is GFX3D_WRAP_CLAMP's: clamp_width by
+   clamp_height texels of the level where they are set, else the level. */
 typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_REPEAT,
     GFX3D_WRAP_MIRROR,
@@ -506,7 +508,16 @@ typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_BORDER, /* a texel outside the map is the texture's border_color */
     /* the odd repeats complemented in whole 4096ths of the map, s becoming -(floor(4096 s) + 1) / 4096, then
        repeated: a filter's taps wrap rather than mirror, as the 3dfx TMU mirrors its S and T */
-    GFX3D_WRAP_MIRROR_COMPLEMENT
+    GFX3D_WRAP_MIRROR_COMPLEMENT,
+    /* mirrored once about 0: a texel c below 0 is texel -1 - c (s read as |s|), and one past the map the edge texel */
+    GFX3D_WRAP_MIRROR_ONCE,
+    /* mirrored once about 0 as _MIRROR_ONCE, and a texel past the map border_color */
+    GFX3D_WRAP_MIRROR_ONCE_BORDER,
+    /* OpenGL 1.0's clamp: the coordinate held to the map before the filter, 0 to its texels (s 0 to 1 when the map is
+       the level); the nearest texel is then GFX3D_WRAP_CLAMP's, and a bilinear tap outside the map reads border_color,
+       so at the map's edge the edge texel and the border weigh half each */
+    GFX3D_WRAP_CLAMP_GL,
+    GFX3D_WRAP_MIRROR_ONCE_GL /* s read as |s|, then _CLAMP_GL's */
 } gfx3d_wrap_t;
 
 /* Telling of bytes written into a memory, at base + offset, after they were written. */
@@ -745,7 +756,8 @@ typedef struct gfx3d_texture_t {
     gfx3d_format_t       format;
     unsigned int         log2_width;
     unsigned int         log2_height;
-    uint32_t             clamp_width; /* texels GFX3D_WRAP_CLAMP keeps to on the base level; 0: the map size */
+    uint32_t             clamp_width; /* texels GFX3D_WRAP_CLAMP keeps to on the base level, as the wraps after
+                                         GFX3D_WRAP_MIRROR_COMPLEMENT do; 0: the map size */
     uint32_t             clamp_height;
     unsigned int         levels;
     uint32_t             level_offset[GFX3D_MAX_LEVELS];

@@ -132,16 +132,24 @@ coord_of(int stage)
     return (stage == 0) ? v_coord0 : v_coord1;
 }
 
-/* the texel c wraps to, or -1 for the border */
+/* whether a wrap holds s to the map before the filter */
+bool
+held(int mode)
+{
+    return (mode == SH_WRAP_CLAMP_GL) || (mode == SH_WRAP_MIRROR_ONCE_GL);
+}
+
+/* the texel c wraps to, or -1 for the border: mirrored once, c below 0 is -1 - c; a held wrap's tap outside the map
+   is a bilinear filter's */
 int
 wrap_coord(int c, int n, int mode)
 {
-    int m;
+    int m = ((mode == SH_WRAP_MIRROR_ONCE) || (mode == SH_WRAP_MIRROR_ONCE_BORDER)) && (c < 0) ? (-1 - c) : c;
 
-    if (mode == SH_WRAP_CLAMP)
-        return clamp(c, 0, n - 1);
-    if (mode == SH_WRAP_BORDER)
-        return ((c >= 0) && (c < n)) ? c : -1;
+    if ((mode == SH_WRAP_CLAMP) || (mode == SH_WRAP_MIRROR_ONCE))
+        return clamp(m, 0, n - 1);
+    if ((mode == SH_WRAP_BORDER) || (mode == SH_WRAP_MIRROR_ONCE_BORDER) || held(mode))
+        return ((m >= 0) && (m < n)) ? m : -1;
     if (mode == SH_WRAP_MIRROR) {
         m = c & (2 * n - 1);
         return (m >= n) ? (2 * n - 1 - m) : m;
@@ -149,12 +157,24 @@ wrap_coord(int c, int n, int mode)
     return c & (n - 1);
 }
 
-/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 */
+/* the texel of a nearest filter at c: under a held wrap SH_WRAP_CLAMP's */
+int
+nearest_tap(int c, int n, int mode)
+{
+    return held(mode) ? clamp(c, 0, n - 1) : c;
+}
+
+/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096; under a
+   held wrap 0 to 1, NaN 0, SH_WRAP_MIRROR_ONCE_GL's |s| first */
 float
 axis_coord(int mode, float s)
 {
     float r = floor(s);
 
+    if (held(mode)) {
+        s = (mode == SH_WRAP_MIRROR_ONCE_GL) ? abs(s) : s;
+        return (s > 1.0) ? 1.0 : ((s > 0.0) ? s : 0.0);
+    }
     return ((mode == SH_WRAP_MIRROR_COMPLEMENT) && (abs(r) < 1073741824.0) && ((int(r) & 1) != 0)) ? (-(floor(s * 4096.0) + 1.0) / 4096.0)
                                                                                                        : s;
 }
@@ -224,7 +244,8 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
     st   = vec2(axis_coord(u.sampling[stage].x, st.x), axis_coord(u.sampling[stage].y, st.y));
     f    = st * vec2(size) + vec2(u.stage_lod[stage].z); /* the texel offset */
     if (mode == SH_FILTER_NEAREST)
-        return fetch(stage, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
+        return fetch(stage, level, size, nearest_tap(int(floor(f.x)), size.x, u.sampling[stage].x),
+                     nearest_tap(int(floor(f.y)), size.y, u.sampling[stage].y), keyed);
 
     g     = f - 0.5;
     i     = ivec2(floor(g));

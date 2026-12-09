@@ -277,10 +277,17 @@ test_depth_keeps_nearer(void)
     }
 }
 
+/* A 4x1 Y8 map, 10h 20h 30h 40h, its border C0h, past its edges. Mirrored once, texel -2 is texel 1 and texel -6 is
+   texel 5, past the map: the edge texel, or the border. Held to the map, a bilinear s of 1 or 2 reads the edge texel
+   and the border half each, where a clamp reads the edge texel, and s of -0.25 the border and texel 0; |s| first, s of
+   -1 reads the same as 1, and -0.25 texels 0 and 1; a nearest s of 1 or -1 is the clamp's edge texel. Of a map of 3
+   texels (clamp_width), texel 5 or -5 mirrored once is texel 2, texel 3 is past the map, and s of 0.75 and 1 held to
+   it read texel 2 and the border half each. */
 static void
 test_wrap_modes(void)
 {
     gfx3d_texture_t tex;
+    int             keyed;
 
     memset(vram, 0, sizeof(vram));
     for (int i = 0; i < 4; i++)
@@ -294,6 +301,70 @@ test_wrap_modes(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff202020);
     tex.wrap_s = GFX3D_WRAP_MIRROR;
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
+
+    tex.border_color = 0xffc0c0c0;
+    tex.wrap_s       = GFX3D_WRAP_MIRROR_ONCE;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -2, 0, NULL) == 0xff202020);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -6, 0, NULL) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -2, 0, NULL) == 0xff202020);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -6, 0, NULL) == 0xffc0c0c0);
+
+    tex.wrap_t     = GFX3D_WRAP_CLAMP;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    tex.wrap_s     = GFX3D_WRAP_CLAMP;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_CLAMP_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 2.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, -0.25f, 0.5f, 0.0f, &keyed) == 0xff686868);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, -1.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, -0.25f, 0.5f, 0.0f, &keyed) == 0xff181818);
+    tex.mag_filter = GFX3D_FILTER_NEAREST;
+    tex.min_filter = GFX3D_FILTER_NEAREST;
+    CHECK(gfx3d_sample_texture(&mem, &tex, -1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_CLAMP_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+
+    tex.clamp_width = 3;
+    tex.wrap_s      = GFX3D_WRAP_MIRROR_ONCE;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -5, 0, NULL) == 0xff303030);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xffc0c0c0);
+    tex.wrap_s     = GFX3D_WRAP_CLAMP_GL;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.75f, 0.5f, 0.0f, &keyed) == 0xff787878);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff787878);
+}
+
+/* The span compilers leave a texture of a wrap past GFX3D_WRAP_MIRROR_COMPLEMENT to the interpreter, on either axis,
+   as they take one that repeats. */
+static void
+test_jit_refuses_wraps(void)
+{
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    static const gfx3d_wrap_t wraps[] = { GFX3D_WRAP_MIRROR_ONCE, GFX3D_WRAP_MIRROR_ONCE_BORDER, GFX3D_WRAP_CLAMP_GL,
+                                          GFX3D_WRAP_MIRROR_ONCE_GL };
+    gfx3d_jit_layout_t        layout;
+    gfx3d_state_t             st;
+
+    state_rgb565(&st);
+    st.textures = 1;
+    small_texture(&st.texture[0], PITCH * HEIGHT);
+    CHECK(gfx3d_jit_covered(&st, &layout));
+    for (size_t i = 0; i < (sizeof(wraps) / sizeof(wraps[0])); i++) {
+        st.texture[0].wrap_s = wraps[i];
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].wrap_s = GFX3D_WRAP_REPEAT;
+        st.texture[0].wrap_t = wraps[i];
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
+    }
+#endif
 }
 
 /* The 3dfx TMU's mirror: in an odd repeat the coordinate s samples as a repeat samples -(floor(4096 s) + 1) / 4096,
@@ -4279,6 +4350,10 @@ test_texel_fast_path(void)
                 tex.level_memory[l] = &own;
         if ((next_random(&seed) % 6) == 0)
             tex.wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        if ((next_random(&seed) % 4) == 0) { /* mirrored once, or held to the map */
+            tex.wrap_s = (gfx3d_wrap_t) (GFX3D_WRAP_MIRROR_ONCE + next_random(&seed) % 4);
+            tex.wrap_t = (gfx3d_wrap_t) (GFX3D_WRAP_MIRROR_ONCE + next_random(&seed) % 4);
+        }
         tex.filter_rule  = (next_random(&seed) & 1) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
         tex.lod_rule     = (gfx3d_lod_rule_t) (next_random(&seed) % (GFX3D_LOD_TRIANGLE_W + 1));
         tex.key_nearest  = (next_random(&seed) % 6) == 0;
@@ -10742,7 +10817,7 @@ test_spans_pack_as_the_3d_rage(void)
 /* Only gfx3d_draw_spans draws a span state, and it draws only a span state it can: a span state draws nothing through
    gfx3d_draw, gfx3d_point, gfx3d_line or gfx3d_wide_line, and gfx3d_draw_spans draws nothing of a triangle state or
    of a span state with specular, a register combiner, a stencil, a stipple or table fog, two textures, or a texture
-   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT,
+   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits, a wrap past GFX3D_WRAP_BORDER,
    or a cube map; it reads no perspective. */
 static void
 test_span_states_refused(void)
@@ -10775,7 +10850,7 @@ test_span_states_refused(void)
         CHECK(!c[i].fragments && !c[i].bytes);
     CHECK(!memcmp(vram, zeros, sizeof(vram)));
 
-    for (int refusal = 0; refusal < 15; refusal++) {
+    for (int refusal = 0; refusal < 19; refusal++) {
         gfx3d_texture_t *tex = &st.texture[0];
 
         span_state(&st);
@@ -10833,6 +10908,18 @@ test_span_states_refused(void)
                 break;
             case 14:
                 tex->cube = 1;
+                break;
+            case 15:
+                tex->wrap_s = GFX3D_WRAP_MIRROR_ONCE;
+                break;
+            case 16:
+                tex->wrap_t = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+                break;
+            case 17:
+                tex->wrap_s = GFX3D_WRAP_CLAMP_GL;
+                break;
+            case 18:
+                tex->wrap_t = GFX3D_WRAP_MIRROR_ONCE_GL;
                 break;
         }
         c[4] = gfx3d_draw_spans(renderer, &st, &s, 1, NULL);
@@ -12506,6 +12593,7 @@ main(void)
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
     test_wrap_modes();
+    test_jit_refuses_wraps();
     test_wrap_mirror_complement();
     test_rgb565_round_trip();
     test_fill();

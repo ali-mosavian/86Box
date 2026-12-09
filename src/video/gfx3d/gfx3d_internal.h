@@ -853,15 +853,46 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
    whole bands of rows, a cube map's level its six faces' from the first's to past the last's. */
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
 
-/* Texels across a level that wrapping keeps to on an axis: the level's size, or for clamping the extent it
-   holds. */
+/* Whether a wrap keeps to clamp_width and clamp_height: GFX3D_WRAP_CLAMP and the four after
+   GFX3D_WRAP_MIRROR_COMPLEMENT. */
+static inline int
+gfx3d_wrap_clamps(gfx3d_wrap_t mode)
+{
+    switch (mode) {
+        case GFX3D_WRAP_CLAMP:
+        case GFX3D_WRAP_MIRROR_ONCE:
+        case GFX3D_WRAP_MIRROR_ONCE_BORDER:
+        case GFX3D_WRAP_CLAMP_GL:
+        case GFX3D_WRAP_MIRROR_ONCE_GL:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Whether a wrap holds the coordinate to the map before the filter: GFX3D_WRAP_CLAMP_GL and _MIRROR_ONCE_GL. */
+static inline int
+gfx3d_wrap_held(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_CLAMP_GL) || (mode == GFX3D_WRAP_MIRROR_ONCE_GL);
+}
+
+/* Whether a wrap is one the span compilers and spans sample: GFX3D_WRAP_REPEAT, _MIRROR, _CLAMP or _BORDER. */
+static inline int
+gfx3d_wrap_plain(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_REPEAT) || (mode == GFX3D_WRAP_MIRROR) || (mode == GFX3D_WRAP_CLAMP) || (mode == GFX3D_WRAP_BORDER);
+}
+
+/* Texels across a level that wrapping keeps to on an axis: the level's size, or for the wraps that clamp
+   (gfx3d_wrap_clamps) the extent it holds. */
 static inline unsigned int
 gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level, gfx3d_wrap_t mode)
 {
     const unsigned int size = gfx3d_level_size(log2_size, level);
     uint32_t           extent;
 
-    if ((mode != GFX3D_WRAP_CLAMP) || !clamp_size)
+    if (!gfx3d_wrap_clamps(mode) || !clamp_size)
         return size;
     extent = clamp_size >> level;
     return (extent == 0) ? 1 : ((extent < size) ? extent : size);

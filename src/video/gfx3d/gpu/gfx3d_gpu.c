@@ -112,6 +112,10 @@ GPU_SAME(SH_WRAP_MIRROR, GFX3D_WRAP_MIRROR);
 GPU_SAME(SH_WRAP_MIRROR_COMPLEMENT, GFX3D_WRAP_MIRROR_COMPLEMENT);
 GPU_SAME(SH_WRAP_CLAMP, GFX3D_WRAP_CLAMP);
 GPU_SAME(SH_WRAP_BORDER, GFX3D_WRAP_BORDER);
+GPU_SAME(SH_WRAP_MIRROR_ONCE, GFX3D_WRAP_MIRROR_ONCE);
+GPU_SAME(SH_WRAP_MIRROR_ONCE_BORDER, GFX3D_WRAP_MIRROR_ONCE_BORDER);
+GPU_SAME(SH_WRAP_CLAMP_GL, GFX3D_WRAP_CLAMP_GL);
+GPU_SAME(SH_WRAP_MIRROR_ONCE_GL, GFX3D_WRAP_MIRROR_ONCE_GL);
 GPU_SAME(SH_CMP_NEVER, GFX3D_CMP_NEVER);
 GPU_SAME(SH_CMP_LESS, GFX3D_CMP_LESS);
 GPU_SAME(SH_CMP_EQUAL, GFX3D_CMP_EQUAL);
@@ -1763,15 +1767,23 @@ passes_again(gfx3d_compare_t func)
     return (func == GFX3D_CMP_ALWAYS) || (func == GFX3D_CMP_EQUAL) || (func == GFX3D_CMP_LESS_EQUAL) || (func == GFX3D_CMP_GREATER_EQUAL);
 }
 
+/* Whether the shader holds an axis's coordinate to its map: the level, unless a GL wrap keeps to less of it. */
+static int
+held_drawable(gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size)
+{
+    return !gfx3d_wrap_held(wrap) || (gfx3d_wrap_size(log2_size, clamp_size, 0, wrap) == gfx3d_level_size(log2_size, 0));
+}
+
 /* Whether the shaders sample a texture as gfx3d does: not one keyed on the nearest texel alone or by a key rule of its
    own, nor one whose chain is split between memories, nor one of a filter, level of detail or mipmap rule of its own
-   (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map. */
+   (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map, nor one whose GL wrap holds its coordinate short of the level. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
     return !((tex->key_nearest || (tex->key_rule != GFX3D_KEY_RULE_ZERO)) && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex)
         && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
-        && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube;
+        && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube && held_drawable(tex->wrap_s, tex->log2_width, tex->clamp_width)
+        && held_drawable(tex->wrap_t, tex->log2_height, tex->clamp_height);
 }
 
 static int

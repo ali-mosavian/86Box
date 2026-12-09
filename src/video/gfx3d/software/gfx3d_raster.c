@@ -1998,12 +1998,12 @@ shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
         gfx3d_shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
 }
 
-/* Whether a span state's texture samples from the spans' fixed-point coordinates: not a cube map. */
+/* Whether a span state's texture samples from the spans' fixed-point coordinates: of a plain wrap, not a cube map. */
 static int
 span_texture(const gfx3d_texture_t *tex)
 {
     return (tex->lod_rule == GFX3D_LOD_MAX_DERIVATIVE) && (tex->span_coord_shift >= 8) && (tex->span_coord_shift <= 32) && !tex->weight_bits
-        && (tex->wrap_s != GFX3D_WRAP_MIRROR_COMPLEMENT) && (tex->wrap_t != GFX3D_WRAP_MIRROR_COMPLEMENT) && !tex->cube;
+        && gfx3d_wrap_plain(tex->wrap_s) && gfx3d_wrap_plain(tex->wrap_t) && !tex->cube;
 }
 
 int

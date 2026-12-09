@@ -36,6 +36,10 @@
 #define SH_WRAP_CLAMP        2
 #define SH_WRAP_BORDER       3
 #define SH_WRAP_MIRROR_COMPLEMENT 4
+#define SH_WRAP_MIRROR_ONCE  5
+#define SH_WRAP_MIRROR_ONCE_BORDER 6
+#define SH_WRAP_CLAMP_GL     7
+#define SH_WRAP_MIRROR_ONCE_GL 8
 
 #define SH_CMP_NEVER         0
 #define SH_CMP_LESS          1

@@ -47,7 +47,8 @@ typedef struct tap_t {
     int      keyed;
 } tap_t;
 
-/* The texel c wraps to, or -1 for the border. */
+/* The texel c wraps to, or -1 for the border. The GL wraps' coordinate is held to the map already (level_texels), so
+   a tap outside it is a bilinear filter's, which reads the border. */
 static int
 wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 {
@@ -58,13 +59,28 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
         case GFX3D_WRAP_CLAMP:
             return (c < 0) ? 0 : ((c >= n) ? (n - 1) : c);
         case GFX3D_WRAP_BORDER:
+        case GFX3D_WRAP_CLAMP_GL:
+        case GFX3D_WRAP_MIRROR_ONCE_GL:
             return ((c >= 0) && (c < n)) ? c : -1;
         case GFX3D_WRAP_MIRROR:
             m = c & (2 * n - 1);
             return (m >= n) ? (2 * n - 1 - m) : m;
+        case GFX3D_WRAP_MIRROR_ONCE:
+            m = (c < 0) ? (-1 - c) : c;
+            return (m >= n) ? (n - 1) : m;
+        case GFX3D_WRAP_MIRROR_ONCE_BORDER:
+            m = (c < 0) ? (-1 - c) : c;
+            return (m < n) ? m : -1;
         default:
             return c & (n - 1);
     }
+}
+
+/* Whether a wrap reads border_color past the map. */
+static int
+wraps_to_border(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_BORDER) || (mode == GFX3D_WRAP_MIRROR_ONCE_BORDER) || gfx3d_wrap_held(mode);
 }
 
 /* The place of a level's texel (u, v) in its order. */
@@ -495,7 +511,7 @@ reads_alone(const gfx3d_texture_t *tex, unsigned int level)
             break;
     }
     return gfx3d_texel_fast && !gfx3d_block_bytes(tex->format) && !gfx3d_level_tiled(tex, level) && !gfx3d_texture_keyed(tex)
-        && (tex->order || !gfx3d_layout_morton(tex->layout)) && (tex->wrap_s != GFX3D_WRAP_BORDER) && (tex->wrap_t != GFX3D_WRAP_BORDER);
+        && (tex->order || !gfx3d_layout_morton(tex->layout)) && !wraps_to_border(tex->wrap_s) && !wraps_to_border(tex->wrap_t);
 }
 
 /* Such a level's place, taken once for the taps sample_level reads of it. */
@@ -625,16 +641,25 @@ linear_cell(const gfx3d_texture_t *tex, float c, uint32_t *weight)
     return (int) (m >> bits);
 }
 
-/* s in texels of a level, on an axis of log2_size that wraps by wrap, moved on by the texture's texel offset; in
-   GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first. */
+/* s in texels of a level, on an axis of log2_size and clamp_size that wraps by wrap, moved on by the texture's texel
+   offset: in GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first; under the GL wraps held
+   to 0 to the map's texels before the offset, NaN to 0, GFX3D_WRAP_MIRROR_ONCE_GL's |s| first. */
 static float
-level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, unsigned int level)
+level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size, unsigned int level)
 {
     const float r = floorf(s);
+    float       c;
 
     if ((wrap == GFX3D_WRAP_MIRROR_COMPLEMENT) && (fabsf(r) < (float) GFX3D_TEXEL_LIMIT) && ((int32_t) r & 1))
         s = -(floorf(s * 4096.0f) + 1.0f) / 4096.0f;
-    return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
+    c = s * (float) gfx3d_level_size(log2_size, level);
+    if (gfx3d_wrap_held(wrap)) {
+        const float n = (float) gfx3d_wrap_size(log2_size, clamp_size, level, wrap);
+
+        c = (wrap == GFX3D_WRAP_MIRROR_ONCE_GL) ? fabsf(c) : c;
+        c = (c > n) ? n : ((c > 0.0f) ? c : 0.0f);
+    }
+    return c + tex->texel_offset;
 }
 
 /* The texel nearest a coordinate in texels, as the filter reads it: GFX3D_FILTER_RULE_CELLS takes the one of the two
@@ -653,6 +678,21 @@ nearest_coord(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter)
     return u + (weight >= 128);
 }
 
+/* The texel nearest a coordinate c in texels on an axis, as the filter reads it (nearest_coord); under the GL wraps
+   GFX3D_WRAP_CLAMP's, within the map. */
+static int
+nearest_tap(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, unsigned int log2_size,
+            uint32_t clamp_size, unsigned int level)
+{
+    const int u = nearest_coord(tex, c, filter);
+    int       n;
+
+    if (!gfx3d_wrap_held(wrap))
+        return u;
+    n = (int) gfx3d_wrap_size(log2_size, clamp_size, level, wrap);
+    return (u < 0) ? 0 : ((u >= n) ? (n - 1) : u);
+}
+
 /* Whether the keys match texel (u, v) of a level, wrapped, the border colour included. */
 static int
 cell_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
@@ -669,8 +709,11 @@ static int
 nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
               gfx3d_filter_t filter)
 {
-    return cell_keyed(mem, tex, level, nearest_coord(tex, level_texels(tex, s, tex->wrap_s, tex->log2_width, level), filter),
-                      nearest_coord(tex, level_texels(tex, t, tex->wrap_t, tex->log2_height, level), filter));
+    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
+    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
+
+    return cell_keyed(mem, tex, level, nearest_tap(tex, fu, filter, tex->wrap_s, tex->log2_width, tex->clamp_width, level),
+                      nearest_tap(tex, fv, filter, tex->wrap_t, tex->log2_height, tex->clamp_height, level));
 }
 
 /* The texel a filter makes of a level's texels from (u0, v0): that texel for the nearest filter, else it and the three
@@ -728,8 +771,8 @@ static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, level);
-    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, level);
+    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
+    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
     float       uu;
     float       vv;
     float       one;
@@ -743,7 +786,8 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
         return 0;
     }
     if (filter == GFX3D_FILTER_NEAREST)
-        return filter_cell(mem, tex, level, filter, nearest_coord(tex, fu, filter), nearest_coord(tex, fv, filter), 0, 0, keyed);
+        return filter_cell(mem, tex, level, filter, nearest_tap(tex, fu, filter, tex->wrap_s, tex->log2_width, tex->clamp_width, level),
+                           nearest_tap(tex, fv, filter, tex->wrap_t, tex->log2_height, tex->clamp_height, level), 0, 0, keyed);
     uu = fu - 0.5f;
     vv = fv - 0.5f;
     if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) {
