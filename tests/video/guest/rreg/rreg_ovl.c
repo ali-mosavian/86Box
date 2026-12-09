@@ -1472,8 +1472,11 @@ static void
 bypass(rr *r)
 {
     if (!rr_case(r, "rreg-ov0-bypass",
-                 "M6 RRG pp. 2-229, 2-248: LIN_TRANS_BYPASS skips the colour conversion; SWAP_UV also swaps R and B in "
-                 "RGB modes; DDX radeon_reg.h DISP_MERGE_CNTL bit 9 LIN_TRANS_BYPASS"))
+                 "M6 RRG pp. 2-231, 2-248: LIN_TRANS_BYPASS skips the colour conversion, any source; SWAP_UV also "
+                 "swaps R and B in RGB modes; pp. 2-246, 2-247: the lanes Cr or red, Y or green, Cb or blue, keyed "
+                 "before the transform and gamma; display doc: an RGB source through the transform as Cr red, Y green, "
+                 "Cb blue, bypassed each lane on its own channel, gamma after the filters; DDX radeon_reg.h "
+                 "DISP_MERGE_CNTL bit 9 LIN_TRANS_BYPASS"))
         return;
     begin(r);
     ovl c;
@@ -1494,12 +1497,29 @@ bypass(rr *r)
     ov_show(r, &c);
     ov_shot(r, "bypass-rgb-swap", &c);
     cfg_std(r, &c);
+    src_rgb(r, &c, FMT_ARGB8888);
+    c.v[O_SCALE] &= ~SC_LIN_TRANS_BYPASS;
+    set6(&c, O_LT0, LT_ROTATE);
+    c.v[O_TEST] = TEST_SWAP_UV;
+    ov_show(r, &c);
+    ov_shot(r, "bypass-rgb-off-swap", &c);
+    cfg_std(r, &c);
+    src_rgb(r, &c, FMT_RGB565);
+    c.v[O_VINC] = VINC(0x800);
+    win(&c, 100, 80, 160, 240);
+    set6(&c, O_G0, G_PROG);
+    ov_show(r, &c);
+    ov_shot(r, "bypass-rgb-gamma", &c);
+    cfg_std(r, &c);
     set6(&c, O_LT0, LT_7189);
     c.v[O_MERGE] |= 0x200;
     ov_show(r, &c);
     ov_shot(r, "merge-bit9", &c);
-    rr_note(r, "bypass-yuv, bypass-rgb-off decided as 'not the other path's picture'; bypass-rgb-swap decided (R and "
-               "B swapped); merge-bit9 INFO (the guide has no bit 9)");
+    rr_note(r, "bypass-yuv, bypass-rgb-off decided as 'not the other path's picture' (the model: Cr, Y, Cb straight on "
+               "R, G, B; the transform on G as Y, B as Cb, R as Cr); bypass-rgb-swap, bypass-rgb-off-swap decided (R "
+               "and B swapped, bypassed and through ROTATE); bypass-rgb-gamma decided (RGB565 2:1 down the lines, the "
+               "programmed segments on the filtered value); merge-bit9 INFO (the guide has no bit 9: closed, the DDX "
+               "header's graphics transform)");
 }
 
 static void

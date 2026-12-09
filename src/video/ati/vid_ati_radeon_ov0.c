@@ -29,14 +29,23 @@
  *          - The linear transform OV0_LIN_TRANS_A to _F, YCbCr to RGB in
  *            10-bit space: coefficients at [31:17] and [15:1], S3.11 on
  *            the R100, of which the RV100 keeps S3.8 ([31:20], [15:4]),
- *            and offsets at [12:0], S11.1 [1][2].
+ *            and offsets at [12:0], S11.1 [1][2]. Its three lanes are
+ *            "Cr or red", "Y or green" and "Cb or blue" (the video key's
+ *            limits [1]): an RGB source goes through it too, its red as
+ *            Cr, green as Y and blue as Cb, unless OV0_LIN_TRANS_BYPASS
+ *            takes each lane straight to its channel, for any source [1];
+ *            the DDX bypasses RGB sources only [2]. OV0_TEST's
+ *            OV0_SWAP_UV swaps the Cb and Cr lanes, an RGB source's blue
+ *            and red [1].
  *          - OV0_SIGNED_UV, "the signed UV source format needed by Apple"
  *            [1]: Cb and Cr two's complement, as Apple's 'yuv2' stores
  *            them, read with the top bit flipped ahead of the filters (the
  *            encoding and the place inferred). No PC driver sets it.
  *          - The gamma unit after the transform: OV0_GAMMA_SEL's curve
  *            with the programmable end segments OV0_GAMMA_0_F to
- *            _3C0_3FF [1], as gfx3d's overlay palette ramp. Catalyst
+ *            _3C0_3FF [1], as gfx3d's overlay palette ramp, for RGB
+ *            sources too, so after the filters: the guide's order is
+ *            filter, key, transform, gamma [1]. Catalyst
  *            selects gamma 1.1 with the DDX's segments for it [3]; the
  *            DDX leaves it linear.
  *          - Range keys: OV0_GRPH_KEY_CLR_LOW and _HIGH on the frame's
@@ -48,7 +57,7 @@
  *            the DDX keys it at 8 bpp [2].
  *          - OV0_P1_BLANK_LINES_AT_TOP and _P23_: blank source lines
  *            above and below the surface's, scaled with them [1], each
- *            YCbCr black (inferred).
+ *            the source's black, YCbCr or RGB (inferred).
  *          - DISP_MERGE_CNTL's merge [1]: key mode shows the overlay
  *            where the key mix is true; per-pixel alpha mode weighs the
  *            graphics over it by the frame's alpha (aRGB 1555, 4444,
@@ -78,11 +87,8 @@
  *
  *          Not modelled: the video key (it compares YCbCr before the
  *          transform, which gfx3d's overlay does not have; neither driver
- *          uses it), OV0_LIN_TRANS_BYPASS of a YCbCr source and an
- *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
- *          OV0_SUBPIC_ONLY on an RGB source (on YCbCr SWAP_UV swaps Cb
- *          and Cr ahead of the transform [1]), the subpicture on an RGB
- *          source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay OV1.
+ *          uses it), OV0_TEST's OV0_SUBPIC_ONLY and the subpicture on an
+ *          RGB source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay OV1.
  *          With BOX_VIDEO_TRACE set, the first use of each logs.
  *
  *          Relevant literature:
@@ -337,20 +343,36 @@ lin_coef(const radeon_t *dev, uint32_t reg, unsigned int shift)
     return (int32_t) (((reg >> shift) & keep) ^ 0x4000) - 0x4000;
 }
 
-/* OV0_LIN_TRANS_A to _F as gfx3d's matrix on 8-bit Y, Cb and Cr. The unit
+/* OV0_LIN_TRANS_BYPASS's transform as OV0_LIN_TRANS_A to _F would hold
+   it: each lane at 1.0 on its own channel, Cr or red on red, Y or green
+   on green, Cb or blue on blue (the lanes the video key names [1]), no
+   offsets. */
+static const uint32_t lin_trans_lanes[6] = { 0, 0x10000000, 0x10000000, 0, 0x00001000, 0 };
+
+/* Register k of OV0_LIN_TRANS_A to _F as the transform in force has it:
+   the lane identity under OV0_LIN_TRANS_BYPASS, for any source [1]. */
+static uint32_t
+lin_reg(const radeon_t *dev, uint32_t scale, int k)
+{
+    return (scale & LIN_TRANS_BYPASS) ? lin_trans_lanes[k] : stored(dev, OV0_LIN_TRANS_A + 4 * k);
+}
+
+/* The transform as gfx3d's matrix on 8-bit Y, Cb and Cr, or an RGB
+   source's green, blue and red in their lanes (rgb_matrix). The unit
    works in 10-bit space, each input four times the 8-bit one, the output
    four times the 8-bit one too, so a coefficient carries over and an S11.1
    offset o adds o / 8 [1]. Its offsets fold in the inputs' biases: the
    DDX gives them as the black level less each coefficient times 64 for Y
-   and 512 for Cb and Cr [2]. OV0_SWAP_UV swaps Cb and Cr. */
+   and 512 for Cb and Cr [2]. OV0_SWAP_UV swaps the Cb and Cr lanes, "and
+   also the R and B components in RGB modes" [1]. */
 static void
-lin_trans(const radeon_t *dev, gfx3d_yuv_matrix_t *m)
+lin_trans(const radeon_t *dev, uint32_t scale, gfx3d_yuv_matrix_t *m)
 {
     const int swap = !!(active(dev, OV0_TEST) & SWAP_UV);
 
     for (int c = 0; c < 3; c++) {
-        const uint32_t a   = stored(dev, OV0_LIN_TRANS_A + 8 * c);
-        const uint32_t b   = stored(dev, OV0_LIN_TRANS_A + 8 * c + 4);
+        const uint32_t a   = lin_reg(dev, scale, 2 * c);
+        const uint32_t b   = lin_reg(dev, scale, 2 * c + 1);
         const int32_t  off = (int32_t) ((b & 0x1fff) ^ 0x1000) - 0x1000;
 
         m->coef[c][0]        = lin_coef(dev, a, 17);
@@ -703,12 +725,13 @@ static const blank_reg_t blank_regs[2] = {
    them all [1]: its taps reach across the edges. P23 holds a planar
    source's U and V; a packed source's chroma lies in its P1 lines (the
    DDX writes P23 7FFh for YUY2 [2], 7189 007707FFh). The guide says
-   "black": YCbCr black, which the transform makes black, and black
-   through the gamma unit for an RGB source (inferred). */
+   "black": the source's black in the lanes, YCbCr black, which the
+   transform makes black, or RGB 0, which bypassed stays black (inferred);
+   either goes on through the transform and gamma as a texel. */
 static void
 blank_lines(const radeon_t *dev, gfx3d_overlay_t *o, int yuv)
 {
-    const uint32_t black = yuv ? YUV_BLACK : (o->palette ? (o->palette[0] & 0xffffff) : 0);
+    const uint32_t black = yuv ? YUV_BLACK : 0;
 
     for (int k = 0; k < 2; k++) {
         const blank_reg_t *b    = &blank_regs[k && o->planar_steps];
@@ -870,18 +893,18 @@ radeon_ov0_draw(svga_t *svga, int displine)
     /* The display's line under it: none while the display is blank. */
     if (!keys(dev, &o.keys))
         return;
-    if (yuv)
-        lin_trans(dev, &o.yuv);
+    /* Every source takes the guide's order: filters, key, transform,
+       gamma [1]; an RGB source enters the transform in its lanes. */
+    lin_trans(dev, scale, &o.yuv);
+    o.rgb_matrix    = 1;
     o.palette       = gamma_ramp(dev, scale);
     o.signed_chroma = !!(scale & SIGNED_UV);
     blank_lines(dev, &o, yuv);
-    if (!yuv != !!(scale & LIN_TRANS_BYPASS))
-        unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
     ati_subpic_describe(&dev->subpic, scan.base, &o.subpicture);
     if (yuv && (test & SUBPIC_ONLY))
         subpic_only(&o);
-    if (!yuv && (test & (SUBPIC_ONLY | SWAP_UV)))
-        unmodelled(dev, 4, "OV0_TEST on an RGB source", test);
+    if (!yuv && (test & SUBPIC_ONLY))
+        unmodelled(dev, 4, "OV0_SUBPIC_ONLY on an RGB source", test);
     if (!yuv && o.subpicture.enable)
         unmodelled(dev, 6, "SUBPIC_CNTL on an RGB source", dev->subpic.active[ATI_SUBPIC_REG(ATI_SUBPIC_CNTL)]);
     merge(dev, &o);

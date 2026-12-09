@@ -939,7 +939,7 @@ M6 RRG p. 2-229, plus DDX names marked.
 | 24 | DOUBLE_BUFFER_REGS | Latch the double-buffered fields at vblank; clear, they go into force at unlock | Yes |
 | 26 | BANDWIDTH | Read-only bandwidth status, 0 NORMAL (p. 2-231) | Reads 0 |
 | 27 | DIS_LIMIT (DDX) | | Stored |
-| 28 | LIN_TRANS_BYPASS | Skip the colour transform (RGB sources) | Mismatch logged |
+| 28 | LIN_TRANS_BYPASS | Bypass the colour conversion, for any source (p. 2-231); the DDX sets it for RGB sources only | Yes: each lane on its own channel, see [Colour](#colour-transform) (`overlay_bypass_tests`) |
 | 29 | INT_EMU | Interrupt emulation | Stored |
 | 30 | OVERLAY_EN | Overlay on | Yes |
 | 31 | SOFT_RESET | Scaler held in reset; reset 1 | Yes |
@@ -1004,7 +1004,8 @@ A held bus master reads 0; more than 64 MB of buffers is not shown and is logged
 | 13 | Two-plane YUV12 | Y plane, interleaved UV plane | Logged, not shown |
 
 Formats 3, 4 and 6 are the guide's (M6 RRG p. 2-230); the DDX shows them with LIN_TRANS_BYPASS set (radeon_video.c
-RADEONDisplayVideo). The guide does not say how RGB15/16 widen; the model repeats the top bits, as the Mach64's
+RADEONDisplayVideo). Without it an RGB source goes through the transform, red as Cr, green as Y and blue as Cb (see
+[Colour](#colour-transform)). The guide does not say how RGB15/16 widen; the model repeats the top bits, as the Mach64's
 SCALE_PIX_EXPAND does when set. overlay_rgb_format_tests checks the three layouts, not the widening.
 
 ### OV0_AUTO_FLIP_CNTRL and deinterlace
@@ -1130,8 +1131,8 @@ For DVD letterboxing the scaler shows BLNK_LN_AT_TOP_M1 + 1 blank source lines, 
 the surface, then blank lines to the window's end, scaling them all (M6 RRG p. 2-233); a value below −1 starts the
 surface that many lines in. P23 is for a planar source's U and V: a packed source's chroma lies in its P1 lines, and
 the DDX writes P23 7FFh (one active line) for YUY2, 7189 007707FFh, both showing colour on every line. The guide says
-only "black": the model's blank is YCbCr black, Y 10h and Cb Cr 80h, which the drivers' transforms make black, and
-black through the gamma unit for an RGB source (inferred). The vertical filter weighs a blank line as any other, so
+only "black": the model's blank is the source's black in the lanes, YCbCr black (Y 10h, Cb Cr 80h), which the
+drivers' transforms make black, or RGB 0, black bypassed, each through the transform and gamma as a texel (inferred). The vertical filter weighs a blank line as any other, so
 the line under the surface's last one blends into black when its taps reach past it (a planar source's last luma line
 at 1:1); above the first line the taps hold at it (`overlay_blank_lines_tests`, `overlay_gart_tests`).
 
@@ -1177,7 +1178,17 @@ Coefficients are S3.11 at [31:17] and [15:1] on the R100 and S3.8 at [31:20] and
 drops the R100's three low bits on the RV100. Offsets are S11.1 at [12:0] (DDX radeon_video.c, model). The M6 RRG
 (an RV100-class part) gives S3.8 for both. The DDX writes `(int)(v × 2048) & 7FFFh` at << 17 or << 1 for
 CHIP_FAMILY_RADEON and `(int)(v × 256) & FFFh` at << 20 or << 4 otherwise. ATI's 7189 driver on the R100 writes
-coefficients with non-zero S3.11 low bits (B: CA3h at [31:17]). OV0_TEST.SWAP_UV swaps Cb and Cr.
+coefficients with non-zero S3.11 low bits (B: CA3h at [31:17]).
+
+The pipe has three lanes, which the video key's limits name "Cr or red" [29:20], "Y or green" [19:10] and "Cb or
+blue" [9:0] (M6 RRG pp. 2-246, 2-247). Every source goes through the transform in them: a YUV source's Cr, Y and Cb,
+an RGB source's red, green and blue (model, from the lane names; overlay_bypass_tests). OV0_SCALE_CNTL.
+LIN_TRANS_BYPASS bypasses the conversion for any source (p. 2-231): each lane shows on its own channel, Cr or red on
+red, Y or green on green, Cb or blue on blue, as LIN_TRANS_A to _F of 0, 10000000h, 10000000h, 0, 1000h, 0 would.
+OV0_TEST.SWAP_UV swaps "the U and V components (and also the R and B components in RGB modes)" (p. 2-248): the model
+swaps the Cb and Cr columns of the transform, an RGB source's blue and red, bypassed or not. The guide does not place
+the swap in the pipe; the video key, ahead of the transform, sees the lanes unswapped (model). Order: filters, key,
+transform, gamma (p. 2-246: the key is on "the data before color conversion or gamma adjustment").
 
 DDX offsets (Loff 64, Coff 512, contrast c, brightness b, the gamma's OvGammaCont g):
 
@@ -1209,7 +1220,8 @@ Y = 16 gives about 0.
 
 ### Gamma
 
-The gamma unit follows the transform, on its 10-bit output. Inputs 80h to 37Fh follow the curve OV0_SCALE_CNTL.
+The gamma unit follows the transform, on its 10-bit output, for every source: an RGB source meets it after the
+filters, halfway between black and white rows at 128 shows 136 under gamma 1.1 (`overlay_bypass_tests`). Inputs 80h to 37Fh follow the curve OV0_SCALE_CNTL.
 GAMMA_SEL picks; the rest follow six programmable segments, each an offset at its base input and a slope (M6 RRG
 pp. 2-250 to 2-252).
 
@@ -1277,7 +1289,7 @@ The model turns the unit into an 8-bit ramp for gfx3d: `ramp[c] = min((out(4c) �
 | | 2 DISP_ALPHA_INV | Per-pixel: the graphics' alpha is its transparency, 1 − alpha | p. 2-143 |
 | | 3 DISP_ALPHA_PREMULT | Per-pixel: graphics + (1 − alpha) overlay | p. 2-144 |
 | | 8 DISP_RGB_OFFSET_EN | Mixing pipe in −1.5 to 1.5, unclamped for YCbCr or YPbPr outputs; RGB outputs are clamped | p. 2-144 |
-| | 9 LIN_TRANS_BYPASS (DDX) | | DDX radeon_reg.h |
+| | 9 LIN_TRANS_BYPASS (DDX) | Not modelled, not kept: named only in the DDX's header, beside the graphics transform DISP_LIN_TRANS_GRPH_A-F (D80h-D94h), which only R200 code under `#if 0` writes; no source gives its coefficients, formats or reset | DDX radeon_reg.h |
 | | [23:16] DISP_GRPH_ALPHA | Graphics alpha; reset FFh | p. 2-143 |
 | | [31:24] DISP_OV0_ALPHA | Overlay alpha; reset FFh | p. 2-143 |
 
@@ -1348,15 +1360,15 @@ set, and ATI's XP multimedia player writes only 0 to it.
 | --- | --- | --- | --- |
 | OV0_TEST | 1 MIN_OFFSET_EN | | Stored |
 | | 3 SUBPIC_ONLY | Show only the subpicture | YUV sources, see [Subpicture](#subpicture); logged for RGB |
-| | 5 SWAP_UV | Swap Cb and Cr | YUV sources; logged for RGB |
+| | 5 SWAP_UV | Swap Cb and Cr, and R and B in RGB modes | Yes: the Cb and Cr lanes, an RGB source's blue and red, see [Colour](#colour-transform) |
 | | 6 NOROUNDUP | | Stored |
 | | [13:12] ADAPTIVE_DEINT_ADJ | | Stored |
 | | [22:16] READ_BEHIND_SCAN_MARGIN | | Stored |
 | OV0_FLAG_CNTRL | [3:0] HI_PRI_MCREQ (reset 8), 8 FORCE, 12 LUMA_10BIT, 13 CHROMA_10BIT | Fetch priority, 10-bit sources | Stored |
 | OV0_SLICE_CNTL | | | Stored |
 
-Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, a
-LIN_TRANS_BYPASS that does not match the source, SWAP_UV, SUBPIC_ONLY or the subpicture with an RGB source,
+Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, SUBPIC_ONLY or the
+subpicture with an RGB source,
 CRTC_SEL 1 and OV1, more than 64 MB of buffers outside video memory, and unknown formats.
 
 ### Worked example: DDX register values
@@ -1518,6 +1530,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_subpic_tests` | The subpicture over the overlay: taken at an unlocked vertical blank, palette order, BTN_HLI_ON, SP_BUF_SELECT, OV0_SUBPIC_ONLY |
 | `overlay_untiled_tests` | BUFn's tiling bits, SKIP_LINES and PITCH_IN_TILES_LSBS leaving the source in place |
 | `overlay_rgb_format_tests` | Formats 3, 4 and 6's channel layouts through LIN_TRANS_BYPASS |
+| `overlay_bypass_tests` | LIN_TRANS_BYPASS and SWAP_UV on YUY2 and aRGB8888: the lanes through the transform or straight; an RGB source's gamma after the filters |
 | `overlay_deinterlace_tests` | SOFT_BUF_NUM taken on the toggle, bob directives 2 and 3, DEINT_PAT_PNTR stepping and wrapping, the software port's repeats, the DDX's EEEEEh pattern |
 | `overlay_ecp_div_tests` | ECP_DIV 1 repeating each output over two pixels |
 | `overlay_vscan_tests` | The vertical accumulator per field line under interlace, per line under double scan |
@@ -1594,9 +1607,10 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
 - OV0: hard-coded taps are the DDX's 1:1 set; phases 5 to 7 mirror phases 3 to 1; two-tap blend 32 − 4f and 4f;
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   PREDWNSC as a 2:1 drop;
-  window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
+  window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; an RGB source through the transform as Cr red,
+  Y green, Cb blue, from the lane names; SWAP_UV at the transform, after the video key; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
   switch; the alpha modes unkeyed, rounding down, global mode's GRPH_ALPHA on every pixel while the overlay is off; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
-  lines YCbCr black (Y 10h, Cb Cr 80h), weighed by the filter, the taps held above the first line; filter sums in
+  lines the source's black (YCbCr Y 10h, Cb Cr 80h; RGB 0), weighed by the filter, the taps held above the first line; filter sums in
   32nds rounded to nearest and clamped to a byte.
 
 ## Sources

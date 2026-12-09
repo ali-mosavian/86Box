@@ -3743,6 +3743,68 @@ overlay_rgb_format_tests(void)
     }
 }
 
+/* Pixel 20 of line 10 on the ramp's transform (G = Y, B = Cb, R 0) under
+   OV0_SCALE_CNTL's colour bits and OV0_TEST. */
+static uint32_t
+overlay_colour(uint32_t scale, uint32_t test)
+{
+    wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0x10000000u) | scale);
+    wr(0x04f8, test);
+    return overlay_line(10)[20] & 0xffffff;
+}
+
+/* Every source goes through the transform, or with OV0_LIN_TRANS_BYPASS
+   (28) past it (M6 RRG p. 2-231), an RGB source's red, green and blue in
+   the lanes of Cr, Y and Cb, as the video key names them (pp. 2-246,
+   2-247): bypassed, each lane shows on its own channel. OV0_SWAP_UV swaps
+   Cb and Cr, "and also the R and B components in RGB modes" (p. 2-248).
+   Pixel 20 of the ramp is Y 14h, Cb 0Ah, Cr 80h; aRGB8888 12 34 56h. The
+   gamma unit follows the transform, so an RGB source meets it after the
+   filters (the guide's order: filter, key, transform, gamma): halfway
+   between rows of black and white, scaled up 2:1, at 128 it shows 136
+   under the 7189 driver's gamma 1.1, not the mean of 0 and 255. */
+static void
+overlay_bypass_tests(void)
+{
+    static const uint32_t want[2][4] = {
+        { 0x00140a, 0x80140a, 0x001480, 0x0a1480 }, /* YUY2 */
+        { 0x003456, 0x123456, 0x003412, 0x563412 }, /* aRGB8888 */
+    };
+    bitmap_t *bm;
+    uint32_t *p;
+
+    for (int rgb = 0; rgb < 2; rgb++) {
+        overlay_ramp_open();
+        bm = target_alloc();
+        if (rgb) {
+            for (uint32_t a = 0x70000; a < 0x70000 + 256 * 640; a += 4)
+                *(uint32_t *) &dev->svga.vram[a] = 0x00123456;
+            wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xf00u) | 0x600);
+            wr(0x0484, 0);
+        }
+        dev->svga.vblank_start(&dev->svga);
+        for (int c = 0; c < 4; c++)
+            CHECK(overlay_colour((c & 1) ? 0x10000000 : 0, (c & 2) ? 0x20 : 0) == want[rgb][c]);
+        target_free(bm);
+        ati_radeon7200_agp_device.close(dev);
+    }
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    for (uint32_t y = 0; y < 240; y++)
+        for (p = (uint32_t *) &dev->svga.vram[0x70000 + y * 640]; p < (uint32_t *) &dev->svga.vram[0x70000 + y * 640 + 640]; p++)
+            *p = (y & 1) ? 0x00ffffff : 0;
+    wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xfe0u) | 0x10000640);
+    for (int s = 0; s < 6; s++)
+        wr(OV0_GAMMA_0_F + 4 * s, ov0_gamma_7189[s]);
+    wr(0x0484, 0);
+    wr(0x0424, 0x00080000);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK((overlay_line(11)[20] & 0xffffff) == 0x888888);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* One field submitted on the software port: OV0_AUTO_FLIP_CNTRL with
    flip's buffer and flags and OV0_SOFT_EOF_TOGGLE changed, taken at the
    vertical blank. Returns OV0_DEINT_PAT_PNTR. */
@@ -11935,6 +11997,7 @@ main(void)
     overlay_subpic_tests();
     overlay_untiled_tests();
     overlay_rgb_format_tests();
+    overlay_bypass_tests();
     overlay_deinterlace_tests();
     overlay_ecp_div_tests();
     overlay_vscan_tests();
