@@ -504,6 +504,13 @@ TEST_F(LibraryWindow, ThePaletteShowsAMachineInTheLibrary)
     QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
     typeKeys(window, QStringLiteral("beta"));
     settle(window);
+
+    /* It opens over the foot of the bar, so a machine's lines fit */
+    QQuickItem *bar   = typeItem(window, "TopBar");
+    QQuickItem *field = window->activeFocusItem();
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(field, nullptr);
+    EXPECT_LT(field->mapToScene({}).y(), bar->mapToScene({}).y() + bar->height() + 16);
     const QStringList texts = popupTexts(window);
     const int         section = texts.indexOf(QStringLiteral("Do something with Beta"));
     ASSERT_GE(section, 0);

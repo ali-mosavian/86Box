@@ -48,7 +48,9 @@ Popover {
 
     parent: T.Overlay.overlay
     x: Math.round((parent.width - width) / 2)
-    y: 88
+    // Over the foot of the bar, under the search field it opens from, so a
+    // machine's lines and the app's fit
+    y: 44
     width: Math.min(640, parent.width - 32)
     padding: 0
     modal: true
