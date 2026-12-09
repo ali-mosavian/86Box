@@ -88,8 +88,8 @@ typedef struct sent_t {
 
 typedef struct sdl_gpu_t {
     SDL_GPUDevice           *device;
-    SDL_GPUShader           *draw_vert, *draw_frag, *clear_vert, *clear_color_frag, *clear_depth_frag;
-    SDL_GPUGraphicsPipeline *clear_color, *clear_depth;
+    SDL_GPUShader           *draw_vert, *draw_frag, *clear_vert, *clear_color_frag, *clear_depth_frag, *mc_vert, *mc_frag;
+    SDL_GPUGraphicsPipeline *clear_color, *clear_depth, *mc;
     SDL_GPUSampler          *sampler;
     image_t                 *no_texture;
     image_t                 *no_destination;
@@ -858,13 +858,28 @@ record_copy(pass_t *p, const gfx3d_op_t *op)
     SDL_CopyGPUTextureToTexture(copy_pass(p), &from, &to, (Uint32) (op->r.right - op->r.left), (Uint32) (op->r.bottom - op->r.top), 1, false);
 }
 
+/* The samplers of a motion-compensation draw: its sources', then its residuals'. */
+static Uint32
+mc_samplers(const sdl_gpu_t *s, const gfx3d_batch_t *b, SDL_GPUTextureSamplerBinding *textures)
+{
+    for (int i = 0; i < GFX3D_MC_SOURCES; i++) {
+        textures[i].texture = b->source[i] ? ((const image_t *) b->source[i])->texture : s->no_destination->texture;
+        textures[i].sampler = s->sampler;
+    }
+    textures[GFX3D_MC_SOURCES].texture = b->texture[0] ? ((const image_t *) b->texture[0])->texture : s->no_texture->texture;
+    textures[GFX3D_MC_SOURCES].sampler = s->sampler;
+    return GFX3D_MC_SOURCES + 1;
+}
+
 static void
 record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
 {
     const gfx3d_batch_t         *b     = &op->batch;
     const image_t               *color = (const image_t *) b->color;
-    SDL_GPUGraphicsPipeline     *pipe  = draw_pipeline(s, &b->pipeline, depth_format((const image_t *) b->depth));
-    SDL_GPUTextureSamplerBinding textures[GFX3D_GPU_TEXTURES + 1]; /* the stages', then the destination's */
+    const int                    mc    = b->program == GFX3D_PROGRAM_MC;
+    SDL_GPUGraphicsPipeline     *pipe  = mc ? s->mc : draw_pipeline(s, &b->pipeline, depth_format((const image_t *) b->depth));
+    SDL_GPUTextureSamplerBinding textures[GFX3D_MC_SOURCES + 1]; /* the stages', then the destination's; or mc_samplers' */
+    Uint32                       ntextures = GFX3D_GPU_TEXTURES + 1;
     SDL_GPUBufferBinding         vertices;
 
     if (!pipe)
@@ -880,13 +895,17 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
     if (gfx3d_pipeline_constant(&b->pipeline))
         SDL_SetGPUBlendConstants(p->render, constant_of(b->pipeline.blend_constant));
     viewport_of(p->render, color->width, color->height, &b->clip);
-    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
-        textures[i].texture = b->texture[i] ? ((const image_t *) b->texture[i])->texture : s->no_texture->texture;
-        textures[i].sampler = s->sampler;
+    if (mc)
+        ntextures = mc_samplers(s, b, textures);
+    else {
+        for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
+            textures[i].texture = b->texture[i] ? ((const image_t *) b->texture[i])->texture : s->no_texture->texture;
+            textures[i].sampler = s->sampler;
+        }
+        textures[GFX3D_GPU_TEXTURES].texture = b->destination ? ((const image_t *) b->destination)->texture : s->no_destination->texture;
+        textures[GFX3D_GPU_TEXTURES].sampler = s->sampler;
     }
-    textures[GFX3D_GPU_TEXTURES].texture = b->destination ? ((const image_t *) b->destination)->texture : s->no_destination->texture;
-    textures[GFX3D_GPU_TEXTURES].sampler = s->sampler;
-    SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_GPU_TEXTURES + 1);
+    SDL_BindGPUFragmentSamplers(p->render, 0, textures, ntextures);
     vertices.buffer = s->vertex_buffer;
     vertices.offset = SDL_VERTEX_GUARD;
     SDL_BindGPUVertexBuffers(p->render, 0, &vertices, 1);
@@ -1128,11 +1147,14 @@ sdl_close(void *dev)
         sdl_release(s, s->no_destination);
         SDL_ReleaseGPUGraphicsPipeline(s->device, s->clear_color);
         SDL_ReleaseGPUGraphicsPipeline(s->device, s->clear_depth);
+        SDL_ReleaseGPUGraphicsPipeline(s->device, s->mc);
         SDL_ReleaseGPUShader(s->device, s->draw_vert);
         SDL_ReleaseGPUShader(s->device, s->draw_frag);
         SDL_ReleaseGPUShader(s->device, s->clear_vert);
         SDL_ReleaseGPUShader(s->device, s->clear_color_frag);
         SDL_ReleaseGPUShader(s->device, s->clear_depth_frag);
+        SDL_ReleaseGPUShader(s->device, s->mc_vert);
+        SDL_ReleaseGPUShader(s->device, s->mc_frag);
         SDL_ReleaseGPUSampler(s->device, s->sampler);
         SDL_ReleaseGPUBuffer(s->device, s->vertex_buffer);
         SDL_ReleaseGPUTransferBuffer(s->device, s->vertex_transfer.buffer);
@@ -1154,6 +1176,7 @@ create_objects(sdl_gpu_t *s)
     static const uint16_t         zero[4] = { 0, 0, 0, 0 };
     static const gfx3d_rect_t     one     = { 0, 0, 1, 1 };
     SDL_GPUColorTargetDescription color;
+    SDL_GPUColorTargetDescription both[2];
     SDL_GPUDepthStencilState      depth;
     SDL_GPUSamplerCreateInfo      sampler;
 
@@ -1162,7 +1185,9 @@ create_objects(sdl_gpu_t *s)
     s->clear_vert       = shader(s, SHADER_CODE(clear_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
     s->clear_color_frag = shader(s, SHADER_CODE(clear_color_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);
     s->clear_depth_frag = shader(s, SHADER_CODE(clear_depth_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);
-    if (!s->draw_vert || !s->draw_frag || !s->clear_vert || !s->clear_color_frag || !s->clear_depth_frag)
+    s->mc_vert          = shader(s, SHADER_CODE(mc_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    s->mc_frag          = shader(s, SHADER_CODE(mc_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, GFX3D_MC_SOURCES + 1);
+    if (!s->draw_vert || !s->draw_frag || !s->clear_vert || !s->clear_color_frag || !s->clear_depth_frag || !s->mc_vert || !s->mc_frag)
         return 0;
 
     memset(&color, 0, sizeof(color));
@@ -1173,6 +1198,16 @@ create_objects(sdl_gpu_t *s)
     depth.enable_depth_test  = true;
     depth.enable_depth_write = true;
     s->clear_depth           = pipeline(s, s->clear_vert, s->clear_depth_frag, NULL, 0, &depth, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, 0);
+    /* motion compensation: every channel of the colour and of what it wrote, no depth */
+    memset(both, 0, sizeof(both));
+    for (int i = 0; i < 2; i++) {
+        both[i].format                              = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        both[i].blend_state.color_write_mask        = components(15);
+        both[i].blend_state.enable_color_write_mask = true;
+    }
+    memset(&depth, 0, sizeof(depth));
+    depth.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+    s->mc            = pipeline(s, s->mc_vert, s->mc_frag, both, 2, &depth, SDL_GPU_TEXTUREFORMAT_INVALID, 1);
 
     memset(&sampler, 0, sizeof(sampler));
     sampler.min_filter     = SDL_GPU_FILTER_NEAREST;
@@ -1184,7 +1219,7 @@ create_objects(sdl_gpu_t *s)
     s->sampler             = SDL_CreateGPUSampler(s->device, &sampler);
     s->no_texture          = (image_t *) sdl_image(s, GFX3D_IMAGE_TEXELS, 1, 1);
     s->no_destination      = (image_t *) sdl_image(s, GFX3D_IMAGE_DESTINATION, 1, 1);
-    if (!s->clear_color || !s->clear_depth || !s->sampler || !s->no_texture || !s->no_destination)
+    if (!s->clear_color || !s->clear_depth || !s->mc || !s->sampler || !s->no_texture || !s->no_destination)
         return 0;
     sdl_upload(s, s->no_texture, &one, zero);
     sdl_upload(s, s->no_destination, &one, zero);

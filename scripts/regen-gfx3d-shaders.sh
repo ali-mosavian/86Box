@@ -15,11 +15,11 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/gfx3dshaders.XXXXXX")
 NEW="$OUT.new"
 trap 'rm -rf "$WORK" "$NEW"' EXIT
 
-# name, source, stage; the draw shaders are also OpenGL's
+# name, source, stage; the draw and motion-compensation shaders are also OpenGL's
 SHADERS="draw_vert:gfx3d_draw.vert:vertex draw_frag:gfx3d_draw.frag:fragment
 clear_vert:gfx3d_clear.vert:vertex clear_color_frag:gfx3d_clear_color.frag:fragment
 clear_depth_frag:gfx3d_clear_depth.frag:fragment ds_upload_frag:gfx3d_ds_upload.frag:fragment
-ds_download_frag:gfx3d_ds_download.frag:fragment"
+ds_download_frag:gfx3d_ds_download.frag:fragment mc_vert:gfx3d_mc.vert:vertex mc_frag:gfx3d_mc.frag:fragment"
 
 # a C array of the bytes of a file
 array() {
@@ -53,7 +53,7 @@ string() {
         array "gfx3d_${name}_spv" "$WORK/$name.spv"
         string "gfx3d_${name}_msl" "$WORK/$name.msl"
         case $name in
-            draw_*)
+            draw_*|mc_*)
                 # OpenGL 4.1 core: no include directive, no line directives naming files
                 $GLSLC -E -DGFX3D_GL -I "$DIR" "$DIR/$source" \
                     | sed -e '/^#extension GL_GOOGLE_include_directive/d' -e '/^#line/d' -e '/^[[:space:]]*$/d' -e 's/^#version 450$/#version 410 core/' \

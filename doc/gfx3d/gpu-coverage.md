@@ -23,9 +23,34 @@ A phase lands only with its exact path: a draw the GPU takes today is never refu
 | `gfx3d_draw_spans` | never | by design: spans step wide fixed point sums, and X error diffusion reads the pixel before |
 | `gfx3d_wide_line`, `gfx3d_stippled_wide_line` | never | debt, G1: every NV10 and NV15 Celsius line; as the runs of pixels the walk covers, as a thin line is drawn |
 | `gfx3d_fill` | into memory when no copy overlaps; into the one overlapping copy of the same buffer and pixel size when it holds the value exactly | refused: G2; into an interleaved buffer that a copy overlaps: debt, until SLI draws on the GPU; into a buffer whose bytes swap (`byte_xor`) that a copy overlaps: debt, as for draws |
-| `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; from or into a buffer whose bytes swap (`byte_xor`): debt, as for draws; any other blit: G2 |
+| `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks; a blit of motion compensation (`mc_shaped`, below) | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; from or into a buffer whose bytes swap (`byte_xor`): debt, as for draws; any other blit: G2 |
 | `gfx3d_blit_line`, `gfx3d_blit_triangle` | never: the backend has no such operation | G2 |
 | `gfx3d_compose_*` | never: compose runs on the CPU | G3 |
+
+## Blits of motion compensation
+
+Only a blit that asks for a residual, `GFX3D_BLIT_STORE_AVERAGE` or a linear filter with `round` and `round_once` is
+looked at, so no other blit changes path. `gfx3d_mc.frag` draws one as a block: Y8 rows in video memory, one rect
+inside the clip, rop `0xcc` or an average with `average_breaks` 0, from a Y8 source in video memory at a texel a pixel,
+nearest or linear, or from one byte of the caller's; the residual's int16 values from the caller's memory. Blocks are
+held until something needs what they write, a draw for each copy they write.
+
+| Refused | Why | Kind |
+|---|---|---|
+| steps other than a texel a pixel, `clamp`, a `limit` with a linear filter | the scaler's stretches and held edges | G2 |
+| `weight_bits` 1 to 7, `rows_first` | the scaler's 4-bit weights, along y first | G2 |
+| a YUV conversion, `to_yuv`, a reduction, a dither | the scaler's colour paths | G3 |
+| keys, `key_taps`, `key_after_blend`, an alpha mask, a pattern, a selector, a boundary, triples, a blend, depth | not motion compensation | G2 |
+| `clip_rects`, more than one rect, a rect the clip cuts | | G2 |
+| an average with `average_breaks`, as the scaler's YUV422 average | the breaks stop the carry between pieces | G2 |
+| an average with a residual | | by design: the engine adds it in a blit of its own |
+| `GFX3D_BLIT_WALKED` with a source over the destination but not on it | each pixel reads those before | by design |
+| a buffer that interleaves, swaps bytes or lies in paged memory; a row that crosses the end of a pitch | copies hold rows of video memory | by design |
+| a source or residual outside its memory | | by design |
+
+A copy that grows left of or above what it holds moves into new images on the device, its old ones released at the
+next submit. A region of another pitch over a copy holding drawing, as a frame picture's over a field picture's,
+writes that copy back first: a device finish. Both settle once a decoder's pictures have their copies.
 
 ## Draws refused
 

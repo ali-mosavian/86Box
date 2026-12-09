@@ -70,9 +70,23 @@ gfx3d_pipeline_constant(const gfx3d_pipeline_t *p)
    interpreter's. */
 #define GFX3D_GPU_TEXTURES 2
 
+/* The destination images a motion-compensation draw reads, at most, as gfx3d_mc.frag's samplers. */
+#define GFX3D_MC_SOURCES 8
+
+/* The shaders a draw runs. */
+typedef enum gfx3d_program_t {
+    GFX3D_PROGRAM_TRIANGLES, /* gfx3d_draw.vert and gfx3d_draw.frag */
+    /* gfx3d_mc.vert and gfx3d_mc.frag: blocks of motion compensation, each a rectangle of two triangles whose
+       vertices carry the block (gfx3d_mc.vert), into a colour image and its written image, with no depth; their
+       uniforms the Mc block of gfx3d_mc.glsl, texture[0] the residuals, 16-bit values four a texel, and source the
+       images the blocks read */
+    GFX3D_PROGRAM_MC
+} gfx3d_program_t;
+
 /* Triangles into a colour image, the image recording what they wrote, and a depth image, with or without a stencil,
    or NULL, all one size. */
 typedef struct gfx3d_batch_t {
+    gfx3d_program_t  program;
     void            *color, *written, *depth;
     gfx3d_rect_t     clip;
     gfx3d_pipeline_t pipeline;
@@ -80,6 +94,7 @@ typedef struct gfx3d_batch_t {
     size_t           uniform_bytes;               /* at most GFX3D_MAX_UNIFORMS */
     void            *texture[GFX3D_GPU_TEXTURES]; /* the texel image each stage samples, or NULL */
     void            *destination;                 /* the destination image a shader blend reads, or NULL */
+    void            *source[GFX3D_MC_SOURCES];    /* GFX3D_PROGRAM_MC: the destination images it reads, or NULL */
     const float     *vertices;
     unsigned int     vertex_count;
 } gfx3d_batch_t;

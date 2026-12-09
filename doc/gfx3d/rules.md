@@ -74,6 +74,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `key_after_blend` | the source key compares the blended, packed pixel | Mach64 scaler, CLR_CMP_SRC 1 | none cited |
 | `GFX3D_BLIT_STORE_AVERAGE` | (S + D) / 2 in pieces | Mach64 2D mix 17h; Mach64 scaler; Rage 128 MPEG | Mach64 RRG 3-35 and 3-37; ATI DirectDraw driver (macxdd32 4.11); ATI MPEG driver (atimcraa.dll), rounded up |
 | `gfx3d_blit_residual_t` | adds IDCT blocks to a prediction | Rage XL, Rage 128 | XL/XC RRG ALPHA_TST_CNTL 5-19; ATI MPEG drivers (atimcrae.dll, atimcraa.dll) |
+| `round_once` (blit) | a linear filter's four texels weighed in one sum, rounded once | Rage XL, Rage 128 MPEG | MPEG-2's half-pel prediction, (a + b + c + d + 2) / 4; a host GPU draws it, the residual and the average as Y8 blocks (`gpu-coverage.md`) |
 | `gfx3d_blit_select_t` | a mono bit picks each pixel's source and mix | Mach64 2D | none cited; the same form as S3's foreground and background mixes, not used by S3 code |
 | `gfx3d_blit_boundary_t` | polygon fill by a boundary's bits | Mach64 2D | Rage Pro PRG 2-43 |
 | `gfx3d_blit_triples_t` | packed 24 bpp a byte a pixel | Mach64 2D, DST_24_ROT_EN | Rage Pro PRG 4-7 |

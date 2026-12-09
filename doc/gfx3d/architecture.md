@@ -88,7 +88,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 - **A host GPU** keeps copies of the colour and depth that a batch's draws reach within their clip. A copy with
   nothing drawn uploads the rows that changed since its snapshot. A synchronize writes back the rectangle drawn since
   the last one: colour through its written mask, depth whole. A texture is decoded once and checked against the bytes
-  and palette it came from.
+  and palette it came from. Blits of motion compensation are held as blocks in copies of Y8 rows, which grow and
+  join on the device, and draw a draw per copy when something needs what they write or read.
 - **A refused operation**, one the backend cannot draw, is drawn in memory between what the backend drew before and
   after it: its bytes are synchronized first, and `gfx3d_cpu_written` tells the copies after.
 - **The CPU** goes through the guard. It keeps two hulls of what a backend holds: the bytes held drawing writes and
@@ -114,7 +115,8 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | `Gfx3D` | the rasterizer, texel fetch, fills, compose and the choice of backend, against reference models and random cases |
 | `Gfx3D.Blit` | random blits and lines, against a reference written pixel by pixel from `gfx3d.h` |
 | `Gfx3D.<backend>` | each GPU backend's bytes against software's; skipped where the host cannot run it |
-| `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer |
+| `Gfx3D.MC.<backend>` | seeded MPEG motion-compensation sequences, frame and field, byte for byte against software, held on the device in few draws |
+| `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer, `Gfx3D.MC.vulkan.Validation` too |
 | `Gfx3D.Auto.CPU` | that auto takes software where Vulkan and OpenGL rasterize on the CPU (Mesa's lavapipe and llvmpipe, made the only devices), and a backend named still opens there |
 | `Gfx3D.Backends` | that every backend built has its test |
 | `Gfx3D.Boundary` | against `tests/video/gfx3d/gfx3d_boundary.txt`: lines in gfx3d that name a chip, chip register names in the API, and enum values and fields no test names; a count may fall, never rise |

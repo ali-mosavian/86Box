@@ -200,4 +200,9 @@
 #define SH_MIX_LUMA      1 /* one value of their weighted sum */
 #define SH_MIX_INTENSITY 2 /* one value taken from red */
 
+/* What a block of motion compensation holds (gfx3d_mc.frag). */
+#define SH_MC_SAMPLED  1 /* its first prediction from a source; else a constant */
+#define SH_MC_AVERAGED 2 /* a second prediction averaged in */
+#define SH_MC_RESIDUAL 4 /* a residual added, held to 0 to 255 */
+
 #endif /*VIDEO_GFX3D_SHADER_H*/

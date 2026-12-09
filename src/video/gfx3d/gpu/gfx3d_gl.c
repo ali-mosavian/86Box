@@ -20,6 +20,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -116,7 +117,7 @@ typedef struct gl_t {
     SDL_Window   *window;
     SDL_GLContext context;
     gl_api_t      gl;
-    GLuint        program, framebuffer, read_framebuffer, vertex_array, vertex_buffer, uniform_buffer;
+    GLuint        program, mc_program, framebuffer, read_framebuffer, vertex_array, vertex_buffer, uniform_buffer;
     image_t       no_texture;
     image_t       no_destination;
     int           stencil_attached[2]; /* the draw and the read framebuffer have a stencil */
@@ -455,12 +456,24 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
     g->gl.Disablei(GL_BLEND, 1);
     color_mask(g, 0, p->color_mask);
     color_mask(g, 1, p->written_mask);
-    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
-        g->gl.ActiveTexture(GL_TEXTURE0 + i);
-        g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->texture[i] ? (image_t *) b->texture[i] : &g->no_texture));
+    if (b->program == GFX3D_PROGRAM_MC) {
+        /* the sources, then the residuals, as create_program set the samplers */
+        g->gl.UseProgram(g->mc_program);
+        for (int i = 0; i < GFX3D_MC_SOURCES; i++) {
+            g->gl.ActiveTexture(GL_TEXTURE0 + i);
+            g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->source[i] ? (image_t *) b->source[i] : &g->no_destination));
+        }
+        g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_MC_SOURCES);
+        g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->texture[0] ? (image_t *) b->texture[0] : &g->no_texture));
+    } else {
+        g->gl.UseProgram(g->program);
+        for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) {
+            g->gl.ActiveTexture(GL_TEXTURE0 + i);
+            g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->texture[i] ? (image_t *) b->texture[i] : &g->no_texture));
+        }
+        g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_GPU_TEXTURES);
+        g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->destination ? (image_t *) b->destination : &g->no_destination));
     }
-    g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_GPU_TEXTURES);
-    g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->destination ? (image_t *) b->destination : &g->no_destination));
     g->gl.ActiveTexture(GL_TEXTURE0);
     g->gl.BufferData(GL_UNIFORM_BUFFER, (GLsizeiptr) b->uniform_bytes, b->uniforms, GL_STREAM_DRAW);
     g->gl.DrawArrays(GL_TRIANGLES, (GLint) op->at, (GLsizei) b->vertex_count);
@@ -518,31 +531,55 @@ compile(gl_t *g, GLenum type, const char *source)
     return shader;
 }
 
-static int
-create_program(gl_t *g)
+/* A program of a vertex and a fragment shader, its uniform block named block at binding 0; 0 when it does not link. */
+static GLuint
+link_program(gl_t *g, const char *vertex, const char *fragment, const char *block)
 {
-    const GLuint vert = compile(g, GL_VERTEX_SHADER, gfx3d_draw_vert_glsl);
-    const GLuint frag = compile(g, GL_FRAGMENT_SHADER, gfx3d_draw_frag_glsl);
-    GLint        ok   = 0;
+    const GLuint vert    = compile(g, GL_VERTEX_SHADER, vertex);
+    const GLuint frag    = compile(g, GL_FRAGMENT_SHADER, fragment);
+    GLuint       program = 0;
+    GLint        ok      = 0;
 
     if (vert && frag) {
-        g->program = g->gl.CreateProgram();
-        g->gl.AttachShader(g->program, vert);
-        g->gl.AttachShader(g->program, frag);
-        g->gl.LinkProgram(g->program);
-        g->gl.GetProgramiv(g->program, GL_LINK_STATUS, &ok);
+        program = g->gl.CreateProgram();
+        g->gl.AttachShader(program, vert);
+        g->gl.AttachShader(program, frag);
+        g->gl.LinkProgram(program);
+        g->gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
     }
     if (vert)
         g->gl.DeleteShader(vert);
     if (frag)
         g->gl.DeleteShader(frag);
-    if (!ok)
+    if (!ok) {
+        if (program)
+            g->gl.DeleteProgram(program);
         return 0;
-    g->gl.UniformBlockBinding(g->program, g->gl.GetUniformBlockIndex(g->program, "Draw"), 0);
+    }
+    g->gl.UniformBlockBinding(program, g->gl.GetUniformBlockIndex(program, block), 0);
+    return program;
+}
+
+static int
+create_program(gl_t *g)
+{
+    char name[16];
+
+    g->program    = link_program(g, gfx3d_draw_vert_glsl, gfx3d_draw_frag_glsl, "Draw");
+    g->mc_program = link_program(g, gfx3d_mc_vert_glsl, gfx3d_mc_frag_glsl, "Mc");
+    if (!g->program || !g->mc_program)
+        return 0;
     g->gl.UseProgram(g->program);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage0"), 0);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage1"), 1);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_destination"), GFX3D_GPU_TEXTURES);
+    g->gl.UseProgram(g->mc_program);
+    for (int i = 0; i < GFX3D_MC_SOURCES; i++) {
+        snprintf(name, sizeof(name), "u_source%d", i);
+        g->gl.Uniform1i(g->gl.GetUniformLocation(g->mc_program, name), i);
+    }
+    g->gl.Uniform1i(g->gl.GetUniformLocation(g->mc_program, "u_residual"), GFX3D_MC_SOURCES);
+    g->gl.UseProgram(g->program);
     return 1;
 }
 
@@ -611,6 +648,8 @@ gl_close(void *dev)
             g->gl.DeleteTextures(1, &g->no_destination.texture);
         if (g->program)
             g->gl.DeleteProgram(g->program);
+        if (g->mc_program)
+            g->gl.DeleteProgram(g->mc_program);
         if (g->framebuffer)
             g->gl.DeleteFramebuffers(1, &g->framebuffer);
         if (g->read_framebuffer)

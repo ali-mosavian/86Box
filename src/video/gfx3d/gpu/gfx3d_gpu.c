@@ -61,6 +61,15 @@
  *          widens with zero bits has a copy of its own that holds its
  *          pixels so.
  *
+ *          Blits of MPEG motion compensation, Y8 blocks of a prediction,
+ *          an average of two and a residual, are held as blocks and drawn
+ *          a draw per copy they write by gfx3d_mc.frag, from destination
+ *          images copied from the copies they read, their residuals
+ *          uploaded in one texel image. A copy of Y8 rows grows to the
+ *          blocks beside it on the device; field blocks lie every other
+ *          row of a frame's copy. Blocks draw before one that reads what
+ *          they write, and before anything else is drawn or synchronized.
+ *
  *          Approximate: dithering comes before the blend, which is
  *          fixed function at 8 bits a channel, and 32-bit depth keeps 24
  *          bits.
@@ -244,6 +253,9 @@ typedef struct surface_t {
     size_t         snapshot_size;
     void          *image;
     void          *written; /* colour: r g b a set where byte 0 1 2 3 of the pixel was written */
+    void          *mc_copy; /* colour: the destination image blocks of motion compensation read it from */
+    int            mc_copy_width, mc_copy_height;
+    rect_t         mc_written[3]; /* colour: what blocks not yet drawn write: every row, the even rows, the odd */
 } surface_t;
 
 /* The Draw block of gfx3d_draw.glsl, std140. */
@@ -323,6 +335,34 @@ typedef struct setup_t {
     rect_t     since_copy;             /* what the batch drew since the copy, which no draw after may meet */
 } setup_t;
 
+#define GPU_MC_DEAD 16 /* images of moved copies that wait for a submit */
+
+/* A block of motion compensation not yet drawn: the pixels it writes in its copy, every rows'th row of r, and as
+   gfx3d_mc.vert takes them what it holds (SH_MC_*), its constant, its rounding, each source's index, first texel,
+   rows apart and weights, and its residual's first value. */
+typedef struct mc_block_t {
+    surface_t *dst;
+    rect_t     r;
+    int        rows, mode, constant, round;
+    int        source[2], x[2], y[2], step[2], wx[2], wy[2];
+    int        residual;
+} mc_block_t;
+
+/* The blocks of motion compensation not yet drawn, and what they read. */
+typedef struct mc_t {
+    mc_block_t  *blocks;
+    int          n;
+    surface_t   *source[GFX3D_MC_SOURCES]; /* the copies they read */
+    rect_t       read[GFX3D_MC_SOURCES];   /* and the pixels of each */
+    int          sources;
+    uint16_t    *values; /* their residuals, block after block */
+    size_t       nvalues;
+    void        *residual;          /* the texel image the values go to */
+    unsigned int epoch;             /* at the first block */
+    void        *dead[GPU_MC_DEAD]; /* images of moved copies, released at the next submit */
+    int          ndead;
+} mc_t;
+
 /* A read-back: the copies it takes, each with the rectangle taken and where its bytes start. */
 typedef struct pending_t {
     surface_t *surface[GPU_MAX_SURFACES];
@@ -362,6 +402,8 @@ typedef struct gpu_t {
     pending_t         pending; /* a read-back in flight, its bytes in pending_bytes; its copies stay dirty until it lands */
     uint8_t          *pending_bytes;
     size_t            pending_bytes_size;
+
+    mc_t mc;
 } gpu_t;
 
 /* ---- Rectangles and spans ---- */
@@ -635,11 +677,13 @@ alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
 
 /* ---- Commands ---- */
 
-/* Runs what the device was given and waits for it. */
+/* Runs what the device was given and waits for it; images put by while it might use them go then. */
 static void
 submit(gpu_t *v)
 {
     v->device->finish(v->dev);
+    while (v->mc.ndead)
+        v->device->release(v->dev, v->mc.dead[--v->mc.ndead]);
 }
 
 /* A buffer of the backend's own of at least size bytes; NULL when it cannot grow. */
@@ -849,10 +893,14 @@ free_images(gpu_t *v, surface_t *s)
 {
     v->device->release(v->dev, s->image);
     v->device->release(v->dev, s->written);
-    s->image   = NULL;
-    s->written = NULL;
-    s->width   = 0;
-    s->height  = 0;
+    v->device->release(v->dev, s->mc_copy);
+    s->image          = NULL;
+    s->written        = NULL;
+    s->mc_copy        = NULL;
+    s->width          = 0;
+    s->height         = 0;
+    s->mc_copy_width  = 0;
+    s->mc_copy_height = 0;
 }
 
 /* Makes the images at least width by height and hold r, with what they held lost. */
@@ -1884,7 +1932,7 @@ draw_batch(gpu_t *v, gfx3d_batch_t *b, draw_t *draw, const gfx3d_pipeline_t *pip
 }
 
 static void
-flush(gpu_t *v)
+flush_batch(gpu_t *v)
 {
     const setup_t       *setup = &v->setup;
     const gfx3d_state_t *st    = &v->batch_state;
@@ -1942,6 +1990,16 @@ flush(gpu_t *v)
             draw_batch(v, &b, &draw, &alpha, w.shader);
     }
     v->batch_floats = 0;
+}
+
+static void mc_flush(gpu_t *v);
+
+/* Draws what waits: the blocks of motion compensation, and the batch. */
+static void
+flush(gpu_t *v)
+{
+    mc_flush(v);
+    flush_batch(v);
 }
 
 /* Nothing waits any more: video memory may change behind the copies from here on. */
@@ -2618,6 +2676,884 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     return GFX3D_BLIT_HELD;
 }
 
+/* ---- Motion compensation ---- */
+
+#define GPU_MC_BLOCKS 4096                           /* blocks a draw holds */
+#define GPU_MC_WIDTH  1024                           /* texels a row of the residual image, four values each */
+#define GPU_MC_VALUES ((size_t) GPU_MC_BLOCKS * 256) /* residual values the image holds */
+#define GPU_MC_REACH  64                             /* rows past what a copy holds that it grows by to take a region */
+
+_Static_assert((GPU_MC_BLOCKS * 6 * GFX3D_VERTEX_FLOATS) <= GPU_BATCH_FLOATS, "a draw of blocks fits the batch's vertices");
+_Static_assert(GFX3D_VERTEX_FLOATS == 26, "gfx3d_mc.vert takes 26 floats a vertex");
+
+/* The Mc block of gfx3d_mc.glsl, std140. */
+typedef struct mc_uniforms_t {
+    float size[2];
+    float y_dir;
+    float unused;
+} mc_uniforms_t;
+
+/* Bytes of a buffer: n from first, on each of rows rows pitch bytes apart. */
+typedef struct mc_region_t {
+    int64_t first, n, rows, pitch;
+} mc_region_t;
+
+/* Where a region lies in a copy: its pixels r, every rows'th row of them. */
+typedef struct mc_spot_t {
+    surface_t *s;
+    rect_t     r;
+    int        rows;
+} mc_spot_t;
+
+/* A blit of motion compensation: the bytes it writes, w by h pixels; S averaged with D, or stored; S a byte of the
+   caller's, or texels of video memory with the next along x and y weighed in by wx and wy of 256; and its residual's
+   values, pitch bytes a row, or none. */
+typedef struct mc_blit_t {
+    mc_region_t    dst;
+    int            w, h;
+    int            average, round;
+    int            still, value;
+    mc_region_t    src;
+    int            wx, wy;
+    const uint8_t *residual;
+    int64_t        residual_pitch;
+} mc_blit_t;
+
+static int64_t
+mc_end(const mc_region_t *g)
+{
+    return g->first + (g->rows - 1) * g->pitch + g->n;
+}
+
+/* The first texel an axis reads from origin, and the weight a linear filter gives the next; 0 when its steps are not
+   a texel a pixel, unheld, or its accumulator wraps across n pixels. */
+static int
+mc_axis(const gfx3d_step_t *s, int origin, int n, int linear, int64_t *first, int *weight)
+{
+    const uint64_t den = s->denominator ? s->denominator : 1;
+
+    if (s->clamp || (s->step != den) || (linear && (s->limit != INT32_MAX))
+        || (((uint64_t) s->phase + (uint64_t) (n - 1) * s->step) > UINT32_MAX))
+        return 0;
+    *first  = (int64_t) origin + (int64_t) (s->phase / den);
+    *weight = linear ? (int) (((uint64_t) (s->phase % den) << 8) / den) : 0;
+    return *first >= 0;
+}
+
+/* Whether a buffer lies in rows a pixel a byte, of memory of the caller's when callers says so, else of video memory. */
+static int
+mc_buffer(const gfx3d_buffer_t *b, int callers)
+{
+    return (b->layout == GFX3D_LAYOUT_ROWS) && !b->log2_interleave && !b->byte_xor
+        && (callers ? (b->memory && !b->memory->pages) : !b->memory);
+}
+
+/* Whether a blit is one of motion compensation, which blocks draw, and what it reads and writes: Y8 pixels of a
+   rectangle the clip leaves whole, in rows of video memory, stored or averaged with what they hold, (S + D + round)
+   / 2, S of Y8 texels of video memory at unit steps, the nearest or the linear filter's four weighed in one sum and
+   rounded once, or a byte of the caller's at every pixel; and a residual of the caller's added and held to 0 to
+   255, but not to an average. No key, mask, pattern, blend, reduction, selector or boundary. The blit must ask for
+   what motion compensation alone does, a residual, an average or a filter rounded once, so that no other blit
+   changes path. */
+static int
+mc_shaped(const gfx3d_blit_t *op, mc_blit_t *m)
+{
+    const gfx3d_blit_source_t   *src    = &op->source;
+    const gfx3d_blit_residual_t *res    = &src->residual;
+    const gfx3d_buffer_t        *sb     = &src->surface.buffer;
+    const gfx3d_blit_rect_t     *r      = op->rects;
+    const int                    linear = src->filter == GFX3D_FILTER_LINEAR;
+    int64_t                      u;
+    int64_t                      t;
+
+    memset(m, 0, sizeof(mc_blit_t));
+    m->average = op->outcome[0].action == GFX3D_BLIT_STORE_AVERAGE;
+    if (!res->enable && !m->average && !(linear && src->round && src->round_once))
+        return 0;
+    if ((op->rect_count != 1) || op->clip_rects || (r->left < 0) || (r->top < 0) || (r->right <= r->left) || (r->bottom <= r->top)
+        || (r->left < op->clip_left) || (r->top < op->clip_top) || (r->right > op->clip_right) || (r->bottom > op->clip_bottom)
+        || (op->dst.format != GFX3D_FMT_Y8) || !mc_buffer(&op->dst.buffer, 0) || !op->dst.buffer.pitch
+        || (src->kind != GFX3D_BLIT_SRC_SURFACE) || (src->surface.format != GFX3D_FMT_Y8) || (src->convert != GFX3D_CONVERT_CHANNELS)
+        || src->bounded || src->zero_extend || src->key_after_blend || (src->key_taps != GFX3D_KEY_TAPS_NONE)
+        || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF)
+        || (linear && (!src->round || !src->round_once || src->rows_first || (src->weight_bits && (src->weight_bits < 8))))
+        || (op->precision != GFX3D_BLIT_STORED) || ((op->write_mask & 0xff) != 0xff)
+        || ((op->pattern.kind == GFX3D_PATTERN_MONO) && op->pattern.transparent) || (op->source_key.mode != GFX3D_KEY_OFF)
+        || (op->dest_key.mode != GFX3D_KEY_OFF) || (op->result_key.mode != GFX3D_KEY_OFF) || op->result_clear || op->result_set
+        || op->blend.enable || op->depth.enable || (op->select.kind != GFX3D_SELECT_NONE) || op->boundary.enable
+        || op->triples.enable || (gfx3d_rgb_yuv_matrix_of(&op->to_yuv) == &op->to_yuv) || (op->reduce.dither != GFX3D_DITHER_NONE)
+        || op->reduce.diffuse || op->reduce.round
+        || (m->average ? ((op->average_breaks & 0x7f) || res->enable)
+                       : ((op->outcome[0].action != GFX3D_BLIT_STORE_ROP) || (op->outcome[0].rop != 0xcc))))
+        return 0;
+    m->w         = r->right - r->left;
+    m->h         = r->bottom - r->top;
+    m->round     = op->average_round != 0;
+    m->dst.first = (int64_t) op->dst.buffer.offset + (int64_t) r->top * op->dst.buffer.pitch + r->left;
+    m->dst.n     = m->w;
+    m->dst.rows  = m->h;
+    m->dst.pitch = op->dst.buffer.pitch;
+    if (!src->x.step && !src->y.step) {
+        /* the same byte at every pixel */
+        const uint32_t dx = src->x.denominator;
+        const uint32_t dy = src->y.denominator;
+
+        u = (int64_t) r->src_x + ((dx > 1) ? (src->x.phase / dx) : src->x.phase);
+        t = (int64_t) r->src_y + ((dy > 1) ? (src->y.phase / dy) : src->y.phase);
+        if (!mc_buffer(sb, 1) || linear || src->x.clamp || src->y.clamp || (u < 0) || (t < 0)
+            || (((int64_t) sb->offset + t * sb->pitch + u) >= (int64_t) sb->memory->size))
+            return 0;
+        m->still = 1;
+        m->value = sb->memory->base[sb->offset + t * sb->pitch + u];
+    } else {
+        if (!mc_buffer(sb, 0) || !sb->pitch || !mc_axis(&src->x, r->src_x, m->w, linear, &u, &m->wx)
+            || !mc_axis(&src->y, r->src_y, m->h, linear, &t, &m->wy))
+            return 0;
+        m->src.first = (int64_t) sb->offset + t * sb->pitch + u;
+        m->src.n     = m->w + (m->wx != 0);
+        m->src.rows  = m->h + (m->wy != 0);
+        m->src.pitch = sb->pitch;
+        /* walked, a source over the destination but not on it reads what the pixels before wrote */
+        if ((op->order == GFX3D_BLIT_WALKED) && (m->src.first < mc_end(&m->dst)) && (m->dst.first < mc_end(&m->src))
+            && ((m->src.first != m->dst.first) || (m->src.pitch != m->dst.pitch) || m->wx || m->wy))
+            return 0;
+    }
+    if (res->enable) {
+        const gfx3d_buffer_t *rb = &res->surface.buffer;
+        int                   w;
+
+        if (!mc_buffer(rb, 1) || !mc_axis(&res->x, 0, m->w, 0, &u, &w) || !mc_axis(&res->y, 0, m->h, 0, &t, &w) || u || t
+            || (((int64_t) rb->offset + (int64_t) (m->h - 1) * rb->pitch + 2 * (int64_t) m->w) > (int64_t) rb->memory->size)
+            || (((size_t) m->w * (size_t) m->h) > GPU_MC_VALUES))
+            return 0;
+        m->residual       = rb->memory->base + rb->offset;
+        m->residual_pitch = rb->pitch;
+    }
+    return 1;
+}
+
+/* Whether a copy holds Y8 pixels in rows of video memory, as blocks draw them. */
+static int
+mc_kind(const surface_t *s)
+{
+    return s->in_use && !s->is_depth && (s->format == GFX3D_FMT_Y8) && !s->zero_extend && mc_buffer(&s->buffer, 0) && s->buffer.pitch;
+}
+
+/* Where a region lies in a copy, its rows 1 or 2 of the copy's apart; 0 when they lie otherwise, or it crosses the
+   end of a row. */
+static int
+mc_lies(surface_t *s, const mc_region_t *g, mc_spot_t *at)
+{
+    const int64_t p    = s->buffer.pitch;
+    const int64_t d    = g->first - (int64_t) s->buffer.offset;
+    const int64_t y    = (d >= 0) ? (d / p) : -((p - 1 - d) / p);
+    const int64_t x    = d - y * p;
+    const int64_t rows = (g->rows == 1) ? 1 : (g->pitch / p);
+
+    if (((g->rows > 1) && (g->pitch != p) && (g->pitch != (2 * p))) || ((x + g->n) > p) || (y < -GFX3D_DEVICE_MAX_SIZE)
+        || ((y + rows * (g->rows - 1)) >= GFX3D_DEVICE_MAX_SIZE))
+        return 0;
+    at->s    = s;
+    at->rows = (int) rows;
+    at->r    = (rect_t) { (int) x, (int) y, (int) (x + g->n), (int) (y + rows * (g->rows - 1) + 1) };
+    return 1;
+}
+
+/* Rows an image of a copy takes to grow to a bottom row without growing again soon. */
+static int
+mc_room(int bottom)
+{
+    if (bottom < 128)
+        return 256;
+    return ((2 * bottom) <= GFX3D_DEVICE_MAX_SIZE) ? (2 * bottom) : bottom;
+}
+
+/* The region of one pitch that holds regions a and b, both of it: their rows from the column where the shortest run
+   of columns that holds both begins; 0 when no run within a row does. */
+static int
+mc_unite(const mc_region_t *a, const mc_region_t *b, mc_region_t *out)
+{
+    const int64_t p      = a->pitch;
+    const int64_t ab     = ((b->first % p) - (a->first % p) + p) % p; /* b's first column from a's */
+    const int64_t ba     = (p - ab) % p;
+    const int64_t from_a = (a->n > (ab + b->n)) ? a->n : (ab + b->n);
+    const int64_t from_b = (b->n > (ba + a->n)) ? b->n : (ba + a->n);
+    const int     at_a   = from_a <= from_b;
+    const int64_t ra     = a->first - (at_a ? 0 : ba);
+    const int64_t rb     = b->first - (at_a ? ab : 0);
+    const int64_t first  = (ra < rb) ? ra : rb;
+    const int64_t last   = ((ra + (a->rows - 1) * p) > (rb + (b->rows - 1) * p)) ? (ra + (a->rows - 1) * p) : (rb + (b->rows - 1) * p);
+
+    if (((at_a ? from_a : from_b) > p) || (first < 0))
+        return 0;
+    out->first = first;
+    out->n     = at_a ? from_a : from_b;
+    out->rows  = (last - first) / p + 1;
+    out->pitch = p;
+    return 1;
+}
+
+/* A region as one of pitch p, its own or half of it, its rows then every other row of p; 0 when a row is wider. */
+static int
+mc_as(const mc_region_t *g, int64_t p, mc_region_t *out)
+{
+    *out       = *g;
+    out->pitch = p;
+    if ((g->n > p) || ((g->rows > 1) && (g->pitch != p) && (g->pitch != (2 * p))))
+        return 0;
+    if ((g->rows > 1) && (g->pitch != p))
+        out->rows = 2 * g->rows - 1;
+    return 1;
+}
+
+/* What a copy holds, as a region. */
+static mc_region_t
+mc_held(const surface_t *s)
+{
+    mc_region_t h;
+
+    h.first = (int64_t) s->buffer.offset + (int64_t) s->valid.top * s->buffer.pitch + s->valid.left;
+    h.n     = s->valid.right - s->valid.left;
+    h.rows  = s->valid.bottom - s->valid.top;
+    h.pitch = s->buffer.pitch;
+    return h;
+}
+
+/* Whether a copy holds bytes of span. */
+static int
+mc_over(const surface_t *s, const span_t *span)
+{
+    const span_t ss = surface_span(s, &s->valid);
+
+    return s->in_use && !rect_empty(&s->valid) && span_overlaps(&ss, span);
+}
+
+/* Rows of pitch p between two spans; 0 when they meet. */
+static int64_t
+mc_gap(const span_t *a, const span_t *b, int64_t p)
+{
+    if (a->end <= b->begin)
+        return (int64_t) (b->begin - a->end) / p;
+    if (b->end <= a->begin)
+        return (int64_t) (a->begin - b->end) / p;
+    return 0;
+}
+
+static rect_t
+mc_moved(const rect_t *r, int dx, int dy)
+{
+    return rect_empty(r) ? *r : (rect_t) { r->left + dx, r->top + dy, r->right + dx, r->bottom + dy };
+}
+
+static int
+mc_reads(const mc_t *mc, const surface_t *s)
+{
+    for (int k = 0; k < mc->sources; k++)
+        if (mc->source[k] == s)
+            return 1;
+    return 0;
+}
+
+/* Whether blocks not yet drawn read or write a copy. */
+static int
+mc_refers(const mc_t *mc, const surface_t *s)
+{
+    for (int i = 0; i < mc->n; i++)
+        if (mc->blocks[i].dst == s)
+            return 1;
+    return mc_reads(mc, s);
+}
+
+/* Blocks not yet drawn take what they read and write of copy from at (dx, dy) of copy to. */
+static void
+mc_retarget(mc_t *mc, surface_t *from, surface_t *to, int dx, int dy)
+{
+    rect_t written[3];
+
+    for (int i = 0; i < mc->n; i++) {
+        mc_block_t *b = &mc->blocks[i];
+
+        for (int j = 0; j < 2; j++)
+            if ((b->mode & (j ? SH_MC_AVERAGED : SH_MC_SAMPLED)) && (mc->source[b->source[j]] == from)) {
+                b->x[j] += dx;
+                b->y[j] += dy;
+            }
+        if (b->dst == from) {
+            b->dst = to;
+            b->r   = mc_moved(&b->r, dx, dy);
+        }
+    }
+    for (int k = 0; k < mc->sources; k++)
+        if (mc->source[k] == from) {
+            mc->source[k] = to;
+            mc->read[k]   = mc_moved(&mc->read[k], dx, dy);
+        }
+    /* an odd move swaps the even rows and the odd */
+    for (int c = 0; c < 3; c++)
+        written[(c && (dy & 1)) ? (3 - c) : c] = mc_moved(&from->mc_written[c], dx, dy);
+    for (int c = 0; c < 3; c++) {
+        from->mc_written[c] = (rect_t) { 0, 0, 0, 0 };
+        to->mc_written[c]   = rect_cover(&to->mc_written[c], &written[c]);
+    }
+}
+
+/* Releases an image once the device is done with it: at the next submit, or now when too many wait. */
+static void
+mc_bury(gpu_t *v, void *image)
+{
+    if (!image)
+        return;
+    if (v->mc.ndead == GPU_MC_DEAD)
+        submit(v);
+    v->mc.dead[v->mc.ndead++] = image;
+}
+
+/* Lets a copy's slot go, its images released once the device is done with them. */
+static void
+mc_free(gpu_t *v, surface_t *s)
+{
+    mc_bury(v, s->image);
+    mc_bury(v, s->written);
+    mc_bury(v, s->mc_copy);
+    free(s->snapshot);
+    memset(s, 0, sizeof(surface_t));
+}
+
+/* Takes the copies of members, the first the base, into one copy of pitch p at offset o that holds want: video
+   memory's bytes uploaded where the base held none, the pixels of members that hold drawing copied on the device,
+   and blocks not yet drawn moved with them. The base keeps its images where want fits them unmoved; with no members,
+   a copy is made. */
+static surface_t *
+mc_take_in(gpu_t *v, surface_t **members, int count, int p, uint32_t o, const rect_t *want)
+{
+    static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    mc_t              *mc      = &v->mc;
+    surface_t         *base    = count ? members[0] : NULL;
+    rect_t             at[GPU_MAX_SURFACES];
+    int                reads = 0;
+    int                fresh;
+    int                width;
+    int                height;
+    void              *image   = NULL;
+    void              *written = NULL;
+    void              *copy    = NULL;
+
+    land(v); /* a read-back in flight may take the members */
+    for (int i = 0; i < count; i++) {
+        const int64_t d = mc_held(members[i]).first - (int64_t) o;
+        const int     x = (int) (d % p);
+        const int     y = (int) (d / p);
+
+        at[i] = (rect_t) { x, y, x + members[i]->valid.right - members[i]->valid.left, y + members[i]->valid.bottom - members[i]->valid.top };
+        reads |= mc_reads(mc, members[i]);
+    }
+    if (!base) {
+        surface_t *oldest = NULL;
+
+        /* the copy slot() lets go of, when none is free, as it picks it: blocks may read it */
+        for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+            surface_t *s = &v->surfaces[i];
+
+            if (!s->in_use) {
+                oldest = NULL;
+                break;
+            }
+            if (!s->dirty && (!oldest || (s->used < oldest->used)))
+                oldest = s;
+        }
+        if (oldest && mc_refers(mc, oldest))
+            mc_flush(v);
+        base = slot(v);
+        if (!base)
+            return NULL;
+        drop(base);
+    } else if (!base->dirty)
+        refresh(v, base);
+    fresh  = !count || memcmp(&at[0], &base->valid, sizeof(rect_t)) || (want->right > base->width) || (want->bottom > base->height);
+    width  = fresh ? next_pow2(want->right) : base->width;
+    height = fresh ? next_pow2(mc_room(want->bottom)) : base->height;
+    if ((width > GFX3D_DEVICE_MAX_SIZE) || (height > GFX3D_DEVICE_MAX_SIZE))
+        return NULL;
+    if (fresh) {
+        image   = v->device->image(v->dev, GFX3D_IMAGE_COLOR, width, height);
+        written = v->device->image(v->dev, GFX3D_IMAGE_COLOR, width, height);
+    }
+    if (reads && (fresh || !base->mc_copy))
+        copy = v->device->image(v->dev, GFX3D_IMAGE_DESTINATION, width, height);
+    if ((fresh && (!image || !written)) || (reads && (fresh || !base->mc_copy) && !copy)) {
+        v->device->release(v->dev, image);
+        v->device->release(v->dev, written);
+        v->device->release(v->dev, copy);
+        return NULL;
+    }
+    if (fresh) {
+        const rect_t all = { 0, 0, width, height };
+
+        v->device->clear(v->dev, written, &all, zero);
+        if (count) {
+            v->device->copy(v->dev, base->image, image, &base->valid, at[0].left, at[0].top);
+            v->device->copy(v->dev, base->written, written, &base->valid, at[0].left, at[0].top);
+        }
+        mc_bury(v, base->image);
+        mc_bury(v, base->written);
+        mc_bury(v, base->mc_copy);
+        base->image          = image;
+        base->written        = written;
+        base->mc_copy        = NULL;
+        base->mc_copy_width  = 0;
+        base->mc_copy_height = 0;
+        base->width          = width;
+        base->height         = height;
+    }
+    if (copy) {
+        base->mc_copy        = copy;
+        base->mc_copy_width  = width;
+        base->mc_copy_height = height;
+    }
+    memset(&base->buffer, 0, sizeof(base->buffer));
+    base->buffer.offset = o;
+    base->buffer.pitch  = (uint32_t) p;
+    base->buffer.layout = GFX3D_LAYOUT_ROWS;
+    base->in_use        = 1;
+    base->is_depth      = 0;
+    base->bytes         = 1;
+    base->format        = GFX3D_FMT_Y8;
+    base->zero_extend   = 0;
+    base->reach         = (rect_t) { 0, 0, 0, 0 };
+    if (count) {
+        const rect_t *r0      = &at[0];
+        const rect_t  band[4] = {
+            { want->left, want->top,  want->right, r0->top      },
+            { want->left, r0->bottom, want->right, want->bottom },
+            { want->left, r0->top,    r0->left,    r0->bottom   },
+            { r0->right,  r0->top,    want->right, r0->bottom   }
+        };
+
+        for (int i = 0; i < 4; i++)
+            if (!rect_empty(&band[i])) {
+                upload(v, base, &band[i]);
+                v->device->clear(v->dev, base->written, &band[i], zero);
+            }
+        base->drawn = mc_moved(&base->drawn, r0->left - base->valid.left, r0->top - base->valid.top);
+        mc_retarget(mc, base, base, r0->left - base->valid.left, r0->top - base->valid.top);
+    } else
+        upload(v, base, want);
+    for (int i = 1; i < count; i++) {
+        surface_t   *m     = members[i];
+        const rect_t drawn = mc_moved(&m->drawn, at[i].left - m->valid.left, at[i].top - m->valid.top);
+
+        if (m->dirty) {
+            v->device->copy(v->dev, m->image, base->image, &m->valid, at[i].left, at[i].top);
+            v->device->copy(v->dev, m->written, base->written, &m->valid, at[i].left, at[i].top);
+        }
+        base->dirty |= m->dirty;
+        base->drawn = rect_cover(&base->drawn, &drawn);
+        base->blended |= m->blended;
+        base->write_mask |= m->write_mask;
+        mc_retarget(mc, m, base, at[i].left - m->valid.left, at[i].top - m->valid.top);
+        mc_free(v, m);
+    }
+    base->valid = *want;
+    if (!base->dirty) {
+        snap(v, base);
+        base->checked = v->epoch;
+    }
+    base->used = v->epoch;
+    return base;
+}
+
+/* The copy that holds a region, and where the region lies there; 0 when none can. A region of rows a field's goes
+   into the copy of its frame, a row into a copy of any pitch. The copy takes in those of its pitch near the region
+   where one run of columns within a row holds them all, moved when the run begins left of or above them, and every
+   other copy over its bytes goes into video memory first. */
+static int
+mc_hold(gpu_t *v, const mc_region_t *g, mc_spot_t *at)
+{
+    const span_t gs = { (uint64_t) g->first, (uint64_t) mc_end(g) };
+    surface_t   *members[GPU_MAX_SURFACES];
+    surface_t   *base;
+    int          count = 0;
+    int64_t      p     = g->pitch;
+    mc_region_t  u;
+    span_t       span;
+    rect_t       want;
+    uint32_t     o;
+
+    if (gs.end > v->mem.size)
+        return 0;
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        surface_t *s = &v->surfaces[i];
+
+        if (mc_kind(s) && !rect_empty(&s->valid) && mc_lies(s, g, at) && (at->r.top >= 0) && rect_contains(&s->valid, &at->r)) {
+            refresh(v, s);
+            s->used = v->epoch;
+            return 1;
+        }
+    }
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        const surface_t *s  = &v->surfaces[i];
+        const span_t     ss = surface_span(s, &s->valid);
+
+        if (mc_kind(s) && !rect_empty(&s->valid) && (g->n <= (int64_t) s->buffer.pitch)
+            && ((g->rows == 1) || (g->pitch == (2 * (int64_t) s->buffer.pitch))) && span_overlaps(&ss, &gs)) {
+            p = s->buffer.pitch;
+            break;
+        }
+    }
+    if (!mc_as(g, p, &u))
+        return 0;
+    for (int more = 1; more;) {
+        more = 0;
+        for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+            surface_t        *s    = &v->surfaces[i];
+            const span_t      us   = { (uint64_t) u.first, (uint64_t) mc_end(&u) };
+            const mc_region_t held = mc_held(s);
+            span_t            ss;
+            mc_region_t       both;
+            int               j = 0;
+
+            while ((j < count) && (members[j] != s))
+                j++;
+            if ((j < count) || !mc_kind(s) || rect_empty(&s->valid) || (s->buffer.pitch != p))
+                continue;
+            ss = surface_span(s, &s->valid);
+            if ((mc_gap(&ss, &us, p) <= GPU_MC_REACH) && mc_unite(&u, &held, &both)) {
+                u                = both;
+                members[count++] = s;
+                more             = 1;
+            }
+        }
+    }
+    /* the base holds most */
+    for (int j = 1; j < count; j++)
+        if (rect_pixels(&members[j]->valid) > rect_pixels(&members[0]->valid)) {
+            base       = members[0];
+            members[0] = members[j];
+            members[j] = base;
+        }
+    span = (span_t) { (uint64_t) u.first, (uint64_t) mc_end(&u) };
+    if ((span.end > v->mem.size) || ((u.rows + GPU_MC_REACH) > GFX3D_DEVICE_MAX_SIZE))
+        return 0;
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        surface_t *s = &v->surfaces[i];
+        int        j = 0;
+
+        while ((j < count) && (members[j] != s))
+            j++;
+        if ((j == count) && mc_over(s, &span)) {
+            const span_t ss = surface_span(s, &s->valid);
+
+            if (mc_refers(&v->mc, s))
+                mc_flush(v);
+            write_back(v, &ss, 0);
+            drop(s);
+            if (mc_kind(s))
+                mc_free(v, s); /* no target comes back for it */
+        }
+    }
+    want = (rect_t) { 0, 0, 0, 0 };
+    o    = 0;
+    if (count) {
+        /* where the base lies, when the run fits there */
+        const int64_t d = u.first - (int64_t) members[0]->buffer.offset;
+        const int64_t y = (d >= 0) ? (d / p) : -((p - 1 - d) / p);
+        const int64_t x = d - y * p;
+        mc_spot_t     spot;
+
+        if ((y >= 0) && ((x + u.n) <= p)) {
+            want = (rect_t) { (int) x, (int) y, (int) (x + u.n), (int) (y + u.rows) };
+            o    = members[0]->buffer.offset;
+        } else if ((count == 1) && mc_lies(members[0], g, &spot) && (spot.r.top >= 0)) {
+            const rect_t c = rect_cover(&members[0]->valid, &spot.r);
+
+            if ((c.right - c.left) <= u.n) {
+                want = c;
+                o    = members[0]->buffer.offset;
+            }
+        }
+    }
+    if (rect_empty(&want)) {
+        /* rows above it to grow into */
+        const int64_t above = ((u.first / p) < GPU_MC_REACH) ? (u.first / p) : GPU_MC_REACH;
+
+        o    = (uint32_t) (u.first - above * p);
+        want = (rect_t) { 0, (int) above, (int) u.n, (int) (above + u.rows) };
+    }
+    base = mc_take_in(v, members, count, (int) p, o, &want);
+    return base && mc_lies(base, g, at) && (at->r.top >= 0) && rect_contains(&base->valid, &at->r);
+}
+
+/* Whether blocks not yet drawn write pixels that a read of every rows'th row of r of copy s takes. */
+static int
+mc_meets(const surface_t *s, const rect_t *r, int rows)
+{
+    for (int c = 0; c < 3; c++) {
+        const rect_t met = rect_intersect(&s->mc_written[c], r);
+
+        if (!rect_empty(&met) && ((rows == 1) || !c || ((c - 1) == (r->top & 1))))
+            return 1;
+    }
+    return 0;
+}
+
+/* Whether a block, or what merges into the last, goes with the blocks not yet drawn: none of them writes what it
+   reads, its sources fit beside theirs, and it fits their blocks and values. */
+static int
+mc_fits(const gpu_t *v, const mc_blit_t *m, const mc_spot_t *d, const mc_spot_t *s, int merge)
+{
+    const mc_t *mc    = &v->mc;
+    const int   self  = m->average && !merge;                /* reads the destination */
+    const int   reads = !m->still && (m->average || !merge); /* reads the source */
+    const int   more  = (reads && !mc_reads(mc, s->s)) + (self && !mc_reads(mc, d->s) && (!reads || (d->s != s->s)));
+
+    if ((reads && mc_meets(s->s, &s->r, s->rows)) || (self && mc_meets(d->s, &d->r, d->rows)))
+        return 0;
+    return (merge || (mc->n < GPU_MC_BLOCKS)) && (!m->residual || ((mc->nvalues + (size_t) m->w * (size_t) m->h) <= GPU_MC_VALUES))
+        && ((mc->sources + more) <= GFX3D_MC_SOURCES);
+}
+
+/* The index the blocks read copy s by, its destination image made; -1 when none is free or can be made. */
+static int
+mc_source(gpu_t *v, surface_t *s)
+{
+    mc_t *mc = &v->mc;
+
+    for (int k = 0; k < mc->sources; k++)
+        if (mc->source[k] == s)
+            return k;
+    if (mc->sources == GFX3D_MC_SOURCES)
+        return -1;
+    if (!s->mc_copy || (s->mc_copy_width != s->width) || (s->mc_copy_height != s->height)) {
+        v->device->release(v->dev, s->mc_copy);
+        s->mc_copy        = v->device->image(v->dev, GFX3D_IMAGE_DESTINATION, s->width, s->height);
+        s->mc_copy_width  = s->mc_copy ? s->width : 0;
+        s->mc_copy_height = s->mc_copy ? s->height : 0;
+        if (!s->mc_copy)
+            return -1;
+    }
+    mc->source[mc->sources] = s;
+    mc->read[mc->sources]   = (rect_t) { 0, 0, 0, 0 };
+    return mc->sources++;
+}
+
+/* Source i of a block: the index k, the spot it reads at and the weights. */
+static void
+mc_take(mc_t *mc, mc_block_t *b, int i, int k, const mc_spot_t *at, int wx, int wy)
+{
+    b->source[i] = k;
+    b->x[i]      = at->r.left;
+    b->y[i]      = at->r.top;
+    b->step[i]   = at->rows;
+    b->wx[i]     = wx;
+    b->wy[i]     = wy;
+    mc->read[k]  = rect_cover(&mc->read[k], &at->r);
+}
+
+/* The blocks' memory and residual image, made at the first. */
+static int
+mc_ready(gpu_t *v)
+{
+    mc_t *mc = &v->mc;
+
+    if (!mc->blocks)
+        mc->blocks = (mc_block_t *) malloc(GPU_MC_BLOCKS * sizeof(mc_block_t));
+    if (!mc->values)
+        mc->values = (uint16_t *) calloc(GPU_MC_VALUES, sizeof(uint16_t));
+    if (!mc->residual && mc->blocks && mc->values)
+        mc->residual = v->device->image(v->dev, GFX3D_IMAGE_TEXELS, GPU_MC_WIDTH, (int) (GPU_MC_VALUES / (4 * GPU_MC_WIDTH)));
+    return mc->residual != NULL;
+}
+
+/* A block's two triangles, every vertex carrying the block, as gfx3d_mc.vert takes them; past them. */
+static float *
+mc_vertices(const mc_block_t *b, float *out)
+{
+    static const int corner[6][2] = {
+        { 0, 0 },
+        { 1, 0 },
+        { 0, 1 },
+        { 1, 0 },
+        { 1, 1 },
+        { 0, 1 }
+    };
+    const float block[GFX3D_VERTEX_FLOATS] = {
+        0.0f, 0.0f, (float) b->r.left, (float) b->r.top,
+        (float) b->rows, (float) b->mode, (float) b->constant, (float) b->round,
+        (float) b->source[0], (float) b->x[0], (float) b->y[0], (float) b->step[0],
+        (float) b->wx[0], (float) b->wy[0], 0.0f,
+        (float) b->wx[1], (float) b->wy[1], 0.0f,
+        (float) b->source[1], (float) b->x[1], (float) b->y[1], (float) b->step[1],
+        (float) b->residual, (float) (b->r.right - b->r.left), 0.0f, 0.0f
+    };
+
+    for (int i = 0; i < 6; i++, out += GFX3D_VERTEX_FLOATS) {
+        memcpy(out, block, sizeof(block));
+        out[0] = (float) (corner[i][0] ? b->r.right : b->r.left);
+        out[1] = (float) (corner[i][1] ? b->r.bottom : b->r.top);
+    }
+    return out;
+}
+
+/* Draws the blocks not yet drawn: the pixels they read copied into the destination images of their copies, their
+   residuals uploaded, then a draw into each copy they write. */
+static void
+mc_flush(gpu_t *v)
+{
+    mc_t         *mc = &v->mc;
+    mc_uniforms_t u;
+    gfx3d_batch_t b;
+
+    if (!mc->n)
+        return;
+    for (int k = 0; k < mc->sources; k++) {
+        const rect_t *r = &mc->read[k];
+
+        if (rect_empty(r))
+            continue;
+        v->device->copy(v->dev, mc->source[k]->image, mc->source[k]->mc_copy, r, r->left, r->top);
+        v->transfers.copies++;
+        v->transfers.copied += (uint64_t) rect_pixels(r);
+    }
+    if (mc->nvalues) {
+        const rect_t rows = { 0, 0, GPU_MC_WIDTH, (int) ((mc->nvalues + 4 * GPU_MC_WIDTH - 1) / (4 * GPU_MC_WIDTH)) };
+
+        v->device->upload(v->dev, mc->residual, &rows, mc->values);
+    }
+    for (int i = 0; i < mc->n; i++) {
+        surface_t *dst = mc->blocks[i].dst;
+        float     *out = v->batch_vertices;
+
+        if (!dst)
+            continue;
+        for (int j = i; j < mc->n; j++)
+            if (mc->blocks[j].dst == dst) {
+                out               = mc_vertices(&mc->blocks[j], out);
+                mc->blocks[j].dst = NULL;
+            }
+        u.size[0] = (float) dst->width;
+        u.size[1] = (float) dst->height;
+        u.y_dir   = v->device->y_up ? -1.0f : 1.0f;
+        u.unused  = 0.0f;
+        memset(&b, 0, sizeof(b));
+        b.program               = GFX3D_PROGRAM_MC;
+        b.color                 = dst->image;
+        b.written               = dst->written;
+        b.clip                  = (rect_t) { 0, 0, dst->width, dst->height };
+        b.pipeline.color_mask   = 15;
+        b.pipeline.written_mask = 15;
+        b.uniforms              = &u;
+        b.uniform_bytes         = sizeof(u);
+        b.texture[0]            = mc->residual;
+        b.vertices              = v->batch_vertices;
+        b.vertex_count          = (unsigned int) ((out - v->batch_vertices) / GFX3D_VERTEX_FLOATS);
+        for (int k = 0; k < mc->sources; k++)
+            b.source[k] = mc->source[k]->mc_copy;
+        v->device->draw(v->dev, &b);
+        v->transfers.draws++;
+    }
+    mc->n       = 0;
+    mc->sources = 0;
+    mc->nvalues = 0;
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        for (int c = 0; c < 3; c++)
+            v->surfaces[i].mc_written[c] = (rect_t) { 0, 0, 0, 0 };
+}
+
+/* A blit of motion compensation as a block, held with those before it until something needs what they draw. The
+   copies it writes and reads are found, grown or made; what it reads must not be what blocks not yet drawn write,
+   which draw first. An average or a residual in place over the block before it, at its pixels, joins that block,
+   as a decoder's three blits of a block of two references become one. */
+static int
+mc_blit(gpu_t *v, const gfx3d_blit_t *op)
+{
+    mc_t       *mc = &v->mc;
+    mc_blit_t   m;
+    mc_spot_t   d;
+    mc_spot_t   s;
+    mc_spot_t   again;
+    mc_block_t *b;
+    int         merge  = 0;
+    int         first  = -1;
+    int         second = -1;
+
+    if (!mc_shaped(op, &m) || !mc_ready(v))
+        return 0;
+    flush_batch(v);
+    v->batch = 0;
+    if (mc->n && (mc->epoch != v->epoch))
+        mc_flush(v);
+    memset(&s, 0, sizeof(s));
+    /* holding the source may move the destination's copy: once more then */
+    for (int round = 0;; round++) {
+        if (!mc_hold(v, &m.dst, &d) || (!m.still && !mc_hold(v, &m.src, &s)))
+            return 0;
+        if (mc_kind(d.s) && mc_lies(d.s, &m.dst, &again) && !memcmp(&again.r, &d.r, sizeof(rect_t)) && rect_contains(&d.s->valid, &d.r))
+            break;
+        if (round)
+            return 0;
+    }
+    for (int tries = 0;; tries++) {
+        const mc_block_t *last     = mc->n ? &mc->blocks[mc->n - 1] : NULL;
+        const int         same     = last && (last->dst == d.s) && !memcmp(&last->r, &d.r, sizeof(rect_t)) && (last->rows == d.rows);
+        const int         in_place = !m.still && (s.s == d.s) && !memcmp(&s.r, &d.r, sizeof(rect_t)) && (s.rows == d.rows);
+
+        merge = same && (m.average ? !(last->mode & (SH_MC_AVERAGED | SH_MC_RESIDUAL)) : (in_place && m.residual && !(last->mode & SH_MC_RESIDUAL)));
+        if (mc_fits(v, &m, &d, &s, merge))
+            break;
+        if (tries)
+            return 0;
+        mc_flush(v);
+    }
+    if (!merge && !m.still)
+        first = mc_source(v, m.average ? d.s : s.s);
+    if (m.average)
+        second = mc_source(v, s.s);
+    if ((!merge && !m.still && (first < 0)) || (m.average && (second < 0)))
+        return 0;
+    if (merge)
+        b = &mc->blocks[mc->n - 1];
+    else {
+        if (!mc->n)
+            mc->epoch = v->epoch;
+        b = &mc->blocks[mc->n++];
+        memset(b, 0, sizeof(mc_block_t));
+        b->dst  = d.s;
+        b->r    = d.r;
+        b->rows = d.rows;
+        if (m.still)
+            b->constant = m.value;
+        else {
+            b->mode = SH_MC_SAMPLED;
+            mc_take(mc, b, 0, first, m.average ? &d : &s, m.average ? 0 : m.wx, m.average ? 0 : m.wy);
+        }
+    }
+    if (m.average) {
+        b->mode |= SH_MC_AVERAGED;
+        b->round = m.round;
+        mc_take(mc, b, 1, second, &s, m.wx, m.wy);
+    }
+    if (m.residual) {
+        b->mode |= SH_MC_RESIDUAL;
+        b->residual = (int) mc->nvalues;
+        for (int j = 0; j < m.h; j++)
+            for (int i = 0; i < m.w; i++) {
+                const uint8_t *p = m.residual + j * m.residual_pitch + 2 * i;
+
+                mc->values[mc->nvalues++] = (uint16_t) (p[0] | (p[1] << 8));
+            }
+    }
+    {
+        const int c = (d.rows == 1) ? 0 : (1 + (d.r.top & 1));
+
+        d.s->mc_written[c] = rect_cover(&d.s->mc_written[c], &d.r);
+    }
+    mark_drawn(d.s, &d.r);
+    d.s->write_mask |= 0xffffffff;
+    d.s->used = v->epoch;
+    v->live   = 1;
+    return GFX3D_BLIT_HELD;
+}
+
 static int
 step_of_one(const gfx3d_step_t *s)
 {
@@ -2656,8 +3592,9 @@ plain_copy(const gfx3d_blit_t *op)
 }
 
 /* A plain copy from a buffer whose copy holds drawing video memory lacks goes from that copy's image into the
-   destination's on the device, held as a fill into a copy is, and waits for no read-back. Any other blit is refused,
-   and drawn in memory after what it reads and writes over. */
+   destination's on the device, held as a fill into a copy is, and waits for no read-back. A blit of motion
+   compensation is a block (mc_blit). Any other blit is refused, and drawn in memory after what it reads and writes
+   over. */
 static int
 gpu_blit(void *priv, const gfx3d_blit_t *op)
 {
@@ -2675,7 +3612,7 @@ gpu_blit(void *priv, const gfx3d_blit_t *op)
     span_t                   from_span;
 
     if (!plain_copy(op))
-        return 0;
+        return mc_blit(v, op);
     to.left   = (r->left > op->clip_left) ? r->left : op->clip_left;
     to.top    = (r->top > op->clip_top) ? r->top : op->clip_top;
     to.right  = (r->right < op->clip_right) ? r->right : op->clip_right;
@@ -2764,8 +3701,13 @@ gpu_close(void *priv)
         for (int i = 0; i < GPU_MAX_PAGES; i++)
             free_page(v, &v->pages[i]);
         v->device->release(v->dev, v->destination);
+        v->device->release(v->dev, v->mc.residual);
+        while (v->mc.ndead)
+            v->device->release(v->dev, v->mc.dead[--v->mc.ndead]);
         v->device->close(v->dev);
     }
+    free(v->mc.blocks);
+    free(v->mc.values);
     while (v->cache.oldest) {
         texture_t *t = (texture_t *) v->cache.oldest;
 

@@ -160,6 +160,9 @@ gfx3d_queue_uses(const gfx3d_queue_t *q, const void *image)
         for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_GPU_TEXTURES); k++)
             if (b->texture[k] == image)
                 return 1;
+        for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_MC_SOURCES); k++)
+            if (b->source[k] == image)
+                return 1;
     }
     return 0;
 }
