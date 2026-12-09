@@ -61,6 +61,19 @@ set_target_properties(machine_sound_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_sound_tests PRIVATE bbquick Qt6::Core Qt6::Gui GTest::gtest)
 add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
 
+# The GLSL presets run over a guest's picture, with OpenGL where there is
+# one: a display, or Xvfb; they skip without
+find_package(Qt6 COMPONENTS OpenGL REQUIRED)
+add_executable(shader_chain_tests shader_chain_test.cpp shader_chain_stubs.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_shaderchain.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_standalonescale.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_glsl_parser.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/ini.c ${CMAKE_SOURCE_DIR}/src/network/utils/getline.c
+    ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
+target_include_directories(shader_chain_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_BINARY_DIR}/src/include)
+target_link_libraries(shader_chain_tests PRIVATE Qt6::Gui Qt6::OpenGL GTest::gtest)
+add_test(NAME ShaderChain.Base COMMAND shader_chain_tests)
+set_tests_properties(ShaderChain.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The running machine's window, on fake frames, input and machines
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
     machine_window_strip_test.cpp mac_menu_bar_test.cpp machine_screenwindow_test.cpp quick_menu_test.cpp quick_windowplace_test.cpp quick_windowhold_test.cpp

@@ -204,6 +204,10 @@ target_sources(ui PRIVATE
     qt_softwarerenderer.hpp
     qt_openglrenderer.cpp
     qt_openglrenderer.hpp
+    qt_shaderchain.cpp
+    qt_shaderchain.hpp
+    qt_standalonescale.cpp
+    qt_standalonescale.hpp
     qt_glsl_parser.cpp
     qt_vulkanwindowrenderer.hpp
     qt_vulkanwindowrenderer.cpp
