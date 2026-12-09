@@ -382,7 +382,7 @@ N3C170	nv3-class	NV3	17h 1014h TLVERTEX RHW: 1/w for perspective (25 bits kept)	
 N3C171	nv3-class	NV3	17h 1018h TLVERTEX TU: float to 12.4 texels of the texture's size	envytools nvhw/pgraph_d3d_nv3.c	implemented	48-flat 48-flat-alpha 48-flat-switch	nvc	n3:17:1018-1018
 N3C172	nv3-class	NV3	17h 101Ch TLVERTEX TV: stores the vertex in its slot and draws SPECULAR's triangles	envytools hwtest/pgraph_class_d3d0.cc, nvhw/pgraph_d3d_nv3.c; 3.37 nv3dd32 sub_B00D4130	implemented	48-flat 48-flat-alpha 48-flat-switch	nvc	n3:17:101C-101C
 N3C173	nv3-class	NV3	17h clip rectangles: exclude mode ignored, a triangle drawn once per include rectangle	nvidia-nv3.md "Model choices"; not reachable through NVIDIA's drivers on NV3 (MATRIX.md)	not-modelled: exclude-mode clip rectangles ignored		nvc	r:400690-4006A0
-N3C174	nv3-class	NV3	17h vertex words after a mid-primitive kick land on 1Ch (1000h-101Ch): trap, draw nothing	nvidia-nv3.md "Driver behaviour"	implemented		drv	n3:1C:1000-101C
+N3C174	nv3-class	NV3	17h vertex words after a mid-primitive kick land on 1Ch (1000h-101Ch): trap, draw nothing	nvidia-nv3.md "Driver behaviour"	implemented	drv-nv3-d3d-midprim	drv	n3:1C:1000-101C
 N3C175	nv3-class	NV3	18h 0304h CONFIG: D3D0_CONFIG & F77FBDF3h, VALID bit 26: Z function, write conditions, blend	nvidia-nv3.md "Model choices"; NT4 nv3_mini class71ControlOut	implemented	47-zpoint	nvc	n3:18:0304-0304
 N3C176	nv3-class	NV3	18h 0308h ALPHA: D3D0_ALPHA, alpha test on the colour's top byte	nvidia-nv3.md "Model choices"	implemented	47-zpoint-alpha-test	nvc	n3:18:0308-0308
 N3C177	nv3-class	NV3	18h 07FCh POINT: vertex 0, VALID bit 21	NT4 nv3_mini class71Point	implemented	47-zpoint	nvc	n3:18:07FC-07FC

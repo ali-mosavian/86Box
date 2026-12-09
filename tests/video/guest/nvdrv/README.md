@@ -15,8 +15,8 @@ written and what the emulator must have answered.
 | `case` | case id, as the matrix's `cases` column names it |
 | `rows` | the matrix rows it covers |
 | `chips` | the chips it applies to |
-| `cells` | tokens of the cell names it applies to (`w98`, `xp`, `lx`), `*` for all |
-| `action` | what makes the driver do it: `boot` (start-up and the first mode set), `dpm`, `ovl`, `pwr` (the `nvdisp` programs), `lx` (the Linux job), `restart` (XP's Restart at the end of the batch) |
+| `cells` | tokens of the cell names it applies to (`w98`, `xp`, `lx`; `w98-337-3dm` names the 3DMark2000 run on 3.37), `*` for all |
+| `action` | what makes the driver do it: `boot` (start-up and the first mode set), `dpm`, `ovl`, `pwr` (the `nvdisp` programs), `lx` (the Linux job), `restart` (XP's Restart at the end of the batch), `3dm` (3DMark2000's Helicopter) |
 | `expect` | clauses, separated by ` ; ` |
 | `source` | the driver function and version that does it, and the source of the expected answer |
 

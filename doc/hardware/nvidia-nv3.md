@@ -159,7 +159,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   GDI drawing goes by PIO into channel 0's user area at `800000h`, mostly
   long image-from-CPU runs (methods `400h`–`47Ch`). DirectDraw only: the
   display driver has no Direct3D callbacks and names an OpenGL ICD,
-  `nv3oglnt.dll`, that XP does not ship. Its first gamma ramp sets
+  `nv3oglnt.dll`, that XP does not ship. 3DMark2000 stops at "requires a
+  DirectX 7 compatible 3D-accelerator", and the DMA pusher never kicks
+  (no `DMA_STATE` write). Its first gamma ramp sets
   `GENERAL_CONTROL` bits 5:4, which show it
   ([DAC ports and palette](nvidia-nv15-display.md#dac-ports-and-palette)).
   DirectDraw reports an overlay (stretched, one visible, seven FOURCCs)
@@ -234,7 +236,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   until the next draw sends its state. 3DMark2000's Helicopter High shows it
   as dark terrain tiles: the second pass of 3 to 7 runs a frame is lost.
   Traced on `nv3_pci` (60 of 60 full buffers, 0 of 920 others; every word
-  kicked reached PGRAPH). The driver's own code; a real board running it
+  kicked reached PGRAPH; the RM reads 961 such traps in Helicopter's first
+  21 s, `drv-nv3-d3d-midprim`). The driver's own code; a real board running it
   would do the same (inferred).
   Its texture filter is CONFIG's interpolator, from the larger of the
   minify and magnify filters (`sub_B00C2120`, and at each draw
