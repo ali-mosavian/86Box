@@ -1112,6 +1112,36 @@ constants in `6400h`–`6C2Fh` and `7000h`–`712Fh` (`nv10_gr_create_pipe`).
 NVIDIA's 45.23 driver seeds a new channel with the same `400E88h`, `400E9Ch`,
 `400E10h`/`14h` and `400E30h`/`34h` values but leaves `XY_LOGIC_MISC0` at 0.
 
+### The resource manager's copy of a channel
+
+NVIDIA's RMs keep each channel's context in their own memory (5244 bytes on
+3.68, 5144 on 5.32 and 6.50) and save and load it at every switch, the PIPE
+ranges only for a channel that holds a 3D object. Making a 3D object (`56h`,
+`96h`; `94h` and `95h` on the NV10 family) clears that copy and seeds the
+class's defaults in it (`nvHalGrInitCelsius_NV10`, `nvHalGrInitDx5_NV10`):
+for Celsius the PIPE values of
+[nouveau's initial context](nvidia-nv15-celsius.md#pipe-map), among them
+transform rows `35h`–`37h` and `3Ah`, which no method writes.
+
+3.68, 5.32 and 6.50 leave the copy for the channel's next load. If the channel
+holds PGRAPH when the object is made, the next save reads the PIPE over the
+seeds first, and the channel keeps what PGRAPH held: the last loaded channel's
+PIPE, or with none the chip's contents. Traced on 3.68, 5.32 and 6.50 (nvclass
+with 2D cases before the Celsius ones on the same channel): the save after the
+`96h` object reads 0 for transform rows `34h`–`38h` and `3Ah`, every later load
+writes 0 back, and fog from a plane (factor `k0 × row 36h Z` lost) and vertex
+weighting (`k` = 0) come out wrong. The 71.84 RM saves, resets and reloads a
+channel that holds PGRAPH right away, so the seeds reach the chip either way.
+
+The clear covers the whole copy, and 6.50's load writes all of it back: the
+subchannel cache (`CTX_CACHE1`–`5`), `CTX_SWITCH1`–`5` and the 2D state. A
+channel whose copy reaches the chip finds every object bound before the 3D
+object at class 0 and its surfaces reset. Traced on 3.68: with a `94h` object
+made while another channel held PGRAPH, the next methods on the `5Eh`
+subchannel bound before it raised illegal class 0 errors until the guest hung.
+A program that needs the seeds makes its 3D objects while another channel holds
+PGRAPH, then binds and sets what it uses; nvclass does for `56h` and `96h`.
+
 ### The staged method
 
 Celsius method `018Ch` (vertex DMA) changes internal state that MMIO cannot
@@ -1423,6 +1453,11 @@ where no NV15 measurement exists:
   on Windows 98 5.32 and XP 71.89, about 780 Celsius writes a load;
   nouveau's `nv10_gr_load_context` keeps the order). A fresh channel's
   load carries the GL fog plane (0, 0, 1, 0) and blend 0, logic op off.
+  The one set and the copies differ where the RM loads a channel without
+  its PIPE (one with no 3D object): the chip keeps the last loaded channel's
+  PIPE, the model the channel's own copy, 0 where nothing wrote it. Only a
+  save after a 3D object is made on the channel PGRAPH holds reads that
+  ([the resource manager's copy](#the-resource-managers-copy-of-a-channel)).
   The load reads no Celsius register, and the save runs while the channel
   is held, so reads with bit 16 clear reach `CTX_USER`'s copy. Windows 98
   71.84 loads with the channel already held. A new channel does not get

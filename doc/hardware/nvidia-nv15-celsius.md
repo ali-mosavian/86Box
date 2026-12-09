@@ -1661,7 +1661,11 @@ nouveau initializes a new context's PIPE to zero except: transform row `34h`
 word 3 = 1.0, row `35h` = (2, 2, 2, 2), row `36h` = (0, 0, 1, 0), row `37h` =
 (0.5, 0.5, 0, 0), row `38h` = (0, 0, 1, 0), row `3Ah` = (1, 1, 1, 1); light row
 `28h` = (0, 0, 1); SA[1] = −1.0; SB[3]–SB[10] = `7149F2CAh` (about 10^30, a
-very large light range).
+very large light range). NVIDIA's RMs seed the same values in their copy of a
+channel's context each time a `56h` or `96h` object is made
+(`_nvHalGrInitCelsius_NV10`); the chip gets them at the channel's next load,
+which before 71.84 they lose when the channel held PGRAPH
+([the resource manager's copy](nvidia-nv15-pgraph.md#the-resource-managers-copy-of-a-channel)).
 [nouveau NV10 PGRAPH context](https://raw.githubusercontent.com/torvalds/linux/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c) · [Envytools Celsius state save and restore](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 
 ### Restore order
