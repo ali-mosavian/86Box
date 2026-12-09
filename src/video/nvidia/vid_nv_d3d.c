@@ -174,18 +174,21 @@ nv_d3d_wrap(unsigned mode)
     }
 }
 
-/* FORMAT's texel origins, bits 5:4 (ORIGIN_ZOH, nearest) and 7:6 (ORIGIN_FOH, bilinear), as the grid of a texture
-   whose filters are set. CORNER (2) is Direct3D's and OpenGL's grid, texel i centred at u x size = i + 0.5: NVIDIA's
-   Direct3D sends it unless TEXELALIGNMENT says otherwise (5.32's default 3, 29.57's nvSetDX6TextureState), and its
-   OpenGL ICDs send it in Celsius TEX_FORMAT, where NV10's translation puts these bits. CENTER (1) centres texel i at
-   i, half a texel on, as rnndb's names read and as 3.68's one centred draw (sub_B00D3500, a nearest copy on whole
-   pixels) needs. 0, which 48h's CONFIG gives ZOH_MS and FOH, keeps the corner grid. gfx3d takes one offset a
+/* FORMAT's texel origins as the grid of a texture whose filters are set. PGRAPH keeps one bit an origin, bit 5
+   ORIGIN_ZOH (nearest) and bit 7 ORIGIN_FOH (bilinear), CORNER 1 and CENTER 0 (NVIDIA's NV4 reference, FORMAT0/1;
+   the TNT's FORMAT method stores the word less bits 0, 3, 4 and 6, envytools' pgraph_class_d3d56.cc): 54h's and
+   55h's CORNER (2) sets it, CENTER (1) leaves it clear. CORNER is Direct3D's and OpenGL's grid, texel i centred at
+   u x size = i + 0.5: NVIDIA's Direct3D sends it unless TEXELALIGNMENT says otherwise (5.32's default 3, 29.57's
+   nvSetDX6TextureState), and its OpenGL ICDs send it in Celsius TEX_FORMAT, where NV10's translation puts these
+   bits. CENTER centres texel i at i, half a texel on, as rnndb's names read and as 3.68's one centred draw
+   (sub_B00D3500, a nearest copy on whole pixels) needs. 48h's CONFIG sets the ZOH bit for ZOH_MS alone and its
+   TEXTURE_FORMAT clears the FOH bit, so 48h's ZOH and FOH are centred, as NV3 draws them. gfx3d takes one offset a
    texture, so where the two filters differ the magnify filter's origin decides. */
 static void
 nv_d3d_origin(gfx3d_texture_t *texture, uint32_t format)
 {
-    const unsigned origin = (format >> (texture->mag_filter == GFX3D_FILTER_LINEAR ? 6 : 4)) & 3;
-    texture->texel_offset = origin == 1 ? 0.5f : 0.0f;
+    const unsigned corner = (format >> (texture->mag_filter == GFX3D_FILTER_LINEAR ? 7 : 5)) & 1;
+    texture->texel_offset = corner ? 0.0f : 0.5f;
 }
 
 /* A texture's FORMAT and FILTER into `texture`, and in `offsets` each level's offset from its first texel: levels

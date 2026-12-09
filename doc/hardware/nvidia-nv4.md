@@ -314,12 +314,17 @@ on and log the rest:
   (`sub_B00D3500`, a nearest copy on whole pixels) samples in place under
   that reading, not under one half a texel the other way. No source draws
   it; `*-origin-center` compares it. gfx3d takes one offset a texture, so
-  with mixed filters and origins the magnify filter's decides. `48h`'s
-  CONFIG gives CORNER for ZOH_MS (0) and origin 0 for ZOH (1) and FOH (2)
-  (`pgraph_class_d3d56.cc`), which NV3 draws centred
-  ([NV3 model choices](nvidia-nv3.md#model-choices)). Open: the model keeps
-  0 on the corner grid, but NVIDIA's NV4 reference keeps one bit an origin,
-  CENTER 0 and CORNER 1, which reads 0 as center.
+  with mixed filters and origins the magnify filter's decides.
+  PGRAPH keeps one bit an origin, bit 5 (ZOH) and bit 7 (FOH), CENTER 0
+  and CORNER 1 (NVIDIA's NV4 reference, FORMAT0/1); the FORMAT method
+  stores the word less bits 0, 3, 4 and 6 (`pgraph_class_d3d56.cc`), so
+  the class's 1 leaves the bit clear and 2 sets it. `48h`'s CONFIG writes 2
+  for ZOH_MS (0) and 0 for ZOH (1) and FOH (2), and its TEXTURE_FORMAT
+  clears bit 7; NV10's translation does the same to its bits 4 and 6
+  (`pgraph_class_emu_d3d56.cc`). So `48h` draws ZOH_MS on the corner grid
+  and ZOH and FOH centred, as NV3 does
+  ([NV3 model choices](nvidia-nv3.md#model-choices)). In the traced nvclass
+  runs no driver sends `48h` itself. `48-origin-*` compare the three.
 - Address mode 4 (border): what the TNT takes outside the map; the classes
   have no border color. NV10 translates it to clamp, and so does the model.
   No driver sends it.
