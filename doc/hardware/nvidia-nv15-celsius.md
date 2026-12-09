@@ -1438,7 +1438,8 @@ COLOR in a vertex is B [7:0], G [15:8], R [23:16], A [31:24]; SPECULAR holds
 B, G, R and the fog factor in [31:24]. Write every word of a vertex slot;
 `54h:041Ch + 20h*n` (TV) or `55h:0424h + 28h*n` (TV1) completes the slot.
 NV4 PGRAPH stores TU, TV and RHW with the low 6 bits cleared; envytools' NV10
-model stores them unchanged.
+model stores them unchanged. NV4 PGRAPH keeps the state and vertices in its own
+registers ([NV4](nvidia-nv4.md#direct3d)).
 
 A draw word holds two index triples in its low 24 bits (I0 [3:0] to I5
 [23:20]). The least significant nibble of each 12-bit group is the first vertex.

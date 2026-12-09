@@ -9,7 +9,7 @@
  *          Tests of the NVIDIA NV4 Direct3D classes 54h and 55h on gfx3d:
  *          the gfx3d state their methods translate to, class 55h's two
  *          combiner stages on the register combiner, and translating
- *          again only when a method changed the state.
+ *          again only when the state changed.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -113,6 +113,61 @@ nv_pgraph_set_valid2(nv_t *d, uint32_t clear, uint32_t set)
     (void) d;
     (void) clear;
     (void) set;
+}
+
+/* The XY vertex RAM and MISC words, as PGRAPH's XY module keeps them. */
+int32_t *
+nv_xy_vertex(nv_t *d, unsigned index)
+{
+    return d->graph.xy.vertex[index & 0x1f];
+}
+
+uint32_t
+nv_xy_misc32(const nv_t *d, unsigned index)
+{
+    return d->graph.xy.misc32[index];
+}
+
+void
+nv_xy_set_misc32(nv_t *d, unsigned index, uint32_t value)
+{
+    d->graph.xy.misc32[index] = value;
+}
+
+uint32_t
+nv_xy_misc24(const nv_t *d, unsigned index)
+{
+    return d->graph.xy.misc24[index];
+}
+
+void
+nv_xy_set_misc24(nv_t *d, unsigned index, uint32_t value)
+{
+    d->graph.xy.misc24[index] = value & 0xffffff;
+}
+
+unsigned
+nv_xy_clip_status(const nv_t *d, const nv_class_t *cls, unsigned axis, int32_t coordinate)
+{
+    (void) d;
+    (void) cls;
+    (void) axis;
+    (void) coordinate;
+    return 0;
+}
+
+void
+nv_xy_set_status(nv_t *d, const nv_class_t *cls, unsigned axis, unsigned index, int carry, int out, int overflow,
+                 unsigned status)
+{
+    (void) d;
+    (void) cls;
+    (void) axis;
+    (void) index;
+    (void) carry;
+    (void) out;
+    (void) overflow;
+    (void) status;
 }
 
 uint32_t *
@@ -741,7 +796,8 @@ test_combiner_complement(void)
           (pixel & 0xffffff) == 0xff0000, "LSB, complemented alpha C0h selects a * b: %08x", pixel);
 }
 
-/* A draw method translates the state once, again only after a method changed it or the target's format changed. */
+/* A draw translates the state again only when it or the target's format changed, whatever changed it: a method, or a
+   write of its register, as a resource manager's context load makes. */
 static void
 test_translate_once(void)
 {
@@ -755,17 +811,21 @@ test_translate_once(void)
     cls->method(d, cls, 0, 0, 0x314, 0x40u | (1u << 20)); /* ALPHA_REF 40h, no culling */
     draws = 0;
     CHECK(cls->method(d, cls, 0, 0, 0x600, 0x210) == 1 && draws == 1 && drawn.alpha_ref == 0x40, "first draw");
-    /* behind the methods' back: the translation stays as it was */
-    d->graph.d3d.channel[0].control = 0x50u | (1u << 20);
+    /* behind the state's back: the translation is kept while the state stays */
+    d->graph.d3d.draw.state.alpha_ref = 0x11;
     cls->method(d, cls, 0, 0, 0x600, 0x210);
-    CHECK(draws == 2 && drawn.alpha_ref == 0x40, "no method changed the state: alpha ref %02x", drawn.alpha_ref);
+    CHECK(draws == 2 && drawn.alpha_ref == 0x11, "an unchanged state translates again: alpha ref %02x",
+          drawn.alpha_ref);
     cls->method(d, cls, 0, 0, 0x420, float_word(1.0f));
     cls->method(d, cls, 0, 0, 0x600, 0x210);
-    CHECK(drawn.alpha_ref == 0x40, "a vertex is not state");
+    CHECK(drawn.alpha_ref == 0x11, "a vertex is not state");
     cls->method(d, cls, 0, 0, 0x314, 0x60u | (1u << 20));
     cls->method(d, cls, 0, 0, 0x600, 0x210);
     CHECK(drawn.alpha_ref == 0x60, "CONTROL translates again: alpha ref %02x", drawn.alpha_ref);
-    d->graph.d3d.channel[0].control = 0x70u | (1u << 20);
+    nv4_d3d_register_write(d, 0x818, 0x70u | (1u << 20)); /* CONFIG, as a context load writes it */
+    cls->method(d, cls, 0, 0, 0x600, 0x210);
+    CHECK(drawn.alpha_ref == 0x70, "CONFIG written translates again: alpha ref %02x", drawn.alpha_ref);
+    d->graph.d3d.draw.state.alpha_ref = 0x11;
     surface_format = 0xc << 8;
     cls->method(d, cls, 0, 0, 0x600, 0x210);
     CHECK(drawn.alpha_ref == 0x70 && drawn.color_format == GFX3D_FMT_ARGB8888, "a new target format translates again");
@@ -791,6 +851,7 @@ test_stencil_draw(void)
         cls->method(d, cls, 0, 0, 0x404 + v * 0x28, float_word(corners[v][1]));
         cls->method(d, cls, 0, 0, 0x40c + v * 0x28, float_word(1.0f));
         cls->method(d, cls, 0, 0, 0x410 + v * 0x28, 0xff00ff00);
+        cls->method(d, cls, 0, 0, 0x424 + v * 0x28, 0); /* V1, which stores the vertex */
     }
     cls->method(d, cls, 0, 0, 0x320, 0x2404050c);            /* diffuse alpha and colour */
     cls->method(d, cls, 0, 0, 0x324, 0x2404050c);
@@ -803,8 +864,10 @@ test_stencil_draw(void)
     CHECK(cls->method(d, cls, 0, 0, 0x540, 0x210) == 1 && draws == 1, "the stencil pass draws: %u", draws);
     memcpy(&zeta, &vram[32768 + (1 * 64 + 1) * 4], sizeof(zeta));
     CHECK(zeta == 0xabcdef5a, "stencil 5Ah below depth ABCDEFh: %08x", zeta);
-    for (unsigned v = 0; v < 3; v++)
+    for (unsigned v = 0; v < 3; v++) {
         cls->method(d, cls, 0, 0, 0x410 + v * 0x28, 0xffff0000);
+        cls->method(d, cls, 0, 0, 0x424 + v * 0x28, 0);
+    }
     cls->method(d, cls, 0, 0, 0x340, 0xffff5a61); /* NOTEQUAL 5Ah */
     cls->method(d, cls, 0, 0, 0x540, 0x210);
     memcpy(&pixel, &vram[(1 * 64 + 1) * 4], sizeof(pixel));
@@ -967,6 +1030,7 @@ w_buffer_pixel(int celsius, uint32_t target, uint32_t format, int w, uint32_t *z
             cls->method(d, cls, 0, 0, 0x408 + v * 32, float_word(tris[t].z));
             cls->method(d, cls, 0, 0, 0x40c + v * 32, float_word(tris[t].rhw));
             cls->method(d, cls, 0, 0, 0x410 + v * 32, tris[t].color);
+            cls->method(d, cls, 0, 0, 0x41c + v * 32, 0); /* V, which stores the vertex */
         }
         cls->method(d, cls, 0, 0, 0x600, 0x210);
     }

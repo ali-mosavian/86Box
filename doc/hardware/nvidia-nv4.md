@@ -247,6 +247,23 @@ family `pgraph_class_emu_d3d56.cc`):
   toward zero, held to −2048..2047.9375) and clears the low 6 bits of TU,
   TV and RHW; SZ stays a float (envytools' `pgraph_class_d3d56.cc`). The
   model converts the words so as it draws; the NV10 family keeps the floats.
+- State: on the TNT family the methods write PGRAPH's Direct3D registers,
+  each keeping envytools' bits (`pgraph_d3d56_regs`): the combiners
+  (`400590h`–`40059Ch`), texture formats and filters (`4005A8h`–`4005B4h`),
+  the TLV words (`4005C0h`–`4005E0h`), CONFIG, STENCIL_FUNC, STENCIL_OP and
+  BLEND (`400818h`–`400824h`). The texture offsets go to MISC32_0 and _1,
+  `54h`'s colour key to MISC32_2, `55h`'s combine factor to MISC32_3, the
+  fog colour to MISC24_0 and CONTROL bit 13 to DVD_FORMAT bit 0. FORMAT
+  loses bits 0, 3, 4, 6 and 11 (bit 1 picks B) and `54h`'s Y8 is stored as
+  colour 0. A vertex's last word stores it: X, Y and the colour in XY vertex
+  n, Z and the specular word in vertex 16 + n (`55h`: 8 + n, with U1 and
+  V1), U, V and RHW in the vertex RAM at `400D00h`, `400D40h`, `400D80h`.
+  Under `DEBUG_3` bit 5, which NVIDIA's drivers set, the second half goes to
+  the vertex `VALID1` bits 19:16 name. An MMIO write of a combiner, CONFIG,
+  STENCIL or BLEND word sets its method's `VALID2` bit. NVIDIA's resource
+  managers save and load all of these with a channel (6.50
+  `nvHalGrLoadChannelContext_NV04`). The volatile reset clears MISC32_0, the
+  texture 0 offset, at each object switch.
 - W buffer (CONTROL bit 23): the depth is 1/RHW, not SZ, in unsigned fixed
   point over the zeta's range, held to 1. For D3DZB_USEW `nvSetDX6State`
   and `nvSetDx5TriangleState` (XP 29.57; 3.68 `sub_B00DC170`) set bit 23
@@ -291,24 +308,28 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
 
 - `304h` takes any texture offset. `308h` FORMAT gives NV3's colour format
   (bits 23:20) as 54h's 2-5, the colour key bit, the levels from bits
-  31:28 down to 27:24 and a 2^(bits 31:28) square. `30Ch` FILTER keeps bits
-  4:1 and 12:9 and the LOD bias of bits 23:17. `310h` is the fog colour.
+  31:28 down to 27:24 and a 2^(bits 31:28) square, and clears bit 1, so the
+  texture comes through DMA object A; the TNT keeps the word in MISC32_2.
+  `30Ch` FILTER keeps bits 4:1 and 12:9 and the LOD bias of bits 23:17.
+  `310h` is the fog colour.
 - `314h` CONFIG sets the origin, filters and address modes (0 becomes 9)
   of both textures, BLEND's shading and factors, and CONTROL's Z test and
   write, compare, cull, dithering and colour writes; CONTROL1 and 2 become
-  `80h` and `222h`. `318h` ALPHA sets CONTROL bits 11:0 and the alpha test.
+  `80h` and `222h`; the TNT keeps the word in MISC32_3. `318h` ALPHA sets
+  CONTROL bits 11:0 and the alpha test.
 - The vertex words (`1000h` on, `20h` each) go to the TLV registers;
   FOG_TRI is 54h's specular word with the fog byte inverted. The last word
-  stores them in slot FOG_TRI bits 3:0 and draws the triangles of its bits
-  23:0, two of three indices as 54h's draw word.
+  stores them in slot FOG_TRI bits 3:0, its bits 23:0 in MISC24_1, and
+  draws the triangles of its bits 23:0, two of three indices as 54h's draw
+  word.
 - `188h`-`190h` bind the clip, the colour surface (`5Ah`, word A bit 25,
   bit 14 for a swizzled `52h`) and the zeta (`5Bh`, bit 26) where PGRAPH
   runs context methods. On the TNT they trap and the RM runs them (29.57
   `class048SetContextSurfaceColor`, `...Zeta`, `...Clip`);
   `class048Validate` sets PATCH_VALID once both surfaces are bound, the
   rule nouveau's NV4 code keeps.
-- Model choices, as envytools leaves the draw untested: the texture comes
-  through DMA object A, its map is MODULATEALPHA (NV10's emulation
+- Model choices, as envytools leaves the draw untested: the texture map is
+  MODULATEALPHA (NV10's emulation
   combines texture times diffuse, `08040000h`, as NV3 draws the class),
   and the surfaces are 5Ah's and 5Bh's in rows, swizzled only under word A
   bit 14, whatever 53h's SURFACE_TYPE holds.
@@ -549,6 +570,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`SURF_FORMAT` bits 11:8 = 0) raises FORMAT_EXCEPTION (`NSOURCE` `200h`,
   `NSTATUS` `1000h`) under `DEBUG_3` bit 22, which NVIDIA's drivers set; the
   vertex is taken (envytools' `MthdD3D56TlvUv`).
+- Classes `54h` and `55h` keep their state in PGRAPH's Direct3D registers
+  (see Direct3D), which the resource managers' context save and load move.
+  Before, the model kept it by channel ID outside them: the registers read
+  0, and a channel's draw after a switch took no state the RM loaded
+  (`3d:D3D state across a switch`). Not modelled, as NVIDIA's drivers leave
+  both bits clear: the X and Y shift under `DEBUG_0` bit 14 and NV5's RHW
+  clamp under `DEBUG_2` bit 9. `48h`'s vertex words keep no `VALID` bits,
+  as envytools leaves its last word untested.
 - A `54h`/`55h` vertex's last word with some of the vertex's words missing
   (`VALID2` bits 6:0, 8:0 for `55h`) raises METHOD_CNT (`NSOURCE` `4000h`,
   `NSTATUS` `1000h`) when the vertex `VALID1` bits 19:16 name is not valid; a

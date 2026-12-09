@@ -2467,9 +2467,11 @@ test_2d_polyline32(void)
    object clips); 400600h-40060Ch (MONO_COLOR0, ROP3, BETA_AND, BETA_PREMULT); the DMA registers 401000h-40100Ch; and
    DMA_PITCH, DVD_FORMAT and SIFM_MODE, which are at 400760h on the TNT and TNT2 and at 400770h from the GeForce 256
    on (a first address of 0 below). */
-static const struct {
+typedef struct {
     uint32_t first, last;
-} rm_2d_ranges[] = {
+} rm_range_t;
+
+static const rm_range_t rm_2d_ranges[] = {
     { 0x400400, 0x4004fc },
     { 0x400500, 0x400584 },
     { 0x400600, 0x40060c },
@@ -2479,30 +2481,55 @@ static const struct {
 
 #define RM_2D_WORDS (64 + 34 + 4 + 4 + 3)
 
+/* The TNT family's Direct3D words the resource managers save and load besides those (nvHalGrLoadChannelContext_NV04
+   in 6.50): the combiners, texture formats and filters (400590h-4005B4h), the TLV words (4005C0h-4005E0h), CONFIG,
+   STENCIL_FUNC, STENCIL_OP and BLEND (400818h-400824h) and the vertex RAM's U, V and RHW (400D00h-400DBCh). */
+static const rm_range_t rm_d3d_ranges[] = {
+    { 0x400590, 0x40059c },
+    { 0x4005a8, 0x4005b4 },
+    { 0x4005c0, 0x4005e0 },
+    { 0x400818, 0x400824 },
+    { 0x400d00, 0x400dbc },
+};
+
+#define RM_D3D_WORDS (4 + 4 + 9 + 4 + 48)
+
 static uint32_t
-rm_2d_address(unsigned range, uint32_t offset)
+rm_address(const rm_range_t *range, uint32_t offset)
 {
-    return rm_2d_ranges[range].first ? offset : (tnt->board >= NV3_RIG_GEFORCE256 ? 0x400770 : 0x400760) + offset;
+    return range->first ? offset : (tnt->board >= NV3_RIG_GEFORCE256 ? 0x400770 : 0x400760) + offset;
+}
+
+static void
+rm_unload(nv3_rig_t *r, const rm_range_t *ranges, unsigned count, uint32_t *words)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < count; i++)
+        for (uint32_t addr = ranges[i].first; addr <= ranges[i].last; addr += 4)
+            words[n++] = rd(r, rm_address(&ranges[i], addr));
+}
+
+static void
+rm_load(nv3_rig_t *r, const rm_range_t *ranges, unsigned count, const uint32_t *words)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < count; i++)
+        for (uint32_t addr = ranges[i].first; addr <= ranges[i].last; addr += 4)
+            wr(r, rm_address(&ranges[i], addr), words[n++]);
 }
 
 static void
 rm_2d_unload(nv3_rig_t *r, uint32_t *words)
 {
-    unsigned n = 0;
-
-    for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
-        for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
-            words[n++] = rd(r, rm_2d_address(i, addr));
+    rm_unload(r, rm_2d_ranges, sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]), words);
 }
 
 static void
 rm_2d_load(nv3_rig_t *r, const uint32_t *words)
 {
-    unsigned n = 0;
-
-    for (unsigned i = 0; i < sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]); i++)
-        for (uint32_t addr = rm_2d_ranges[i].first; addr <= rm_2d_ranges[i].last; addr += 4)
-            wr(r, rm_2d_address(i, addr), words[n++]);
+    rm_load(r, rm_2d_ranges, sizeof(rm_2d_ranges) / sizeof(rm_2d_ranges[0]), words);
 }
 
 /* Two channels drawing 2D share PGRAPH; the resource manager's save and restore of the words above is all that keeps
@@ -2855,8 +2882,9 @@ test_2d_scaled_image_across_switch(void)
           vram32(r, SURFACE_PITCH + 12), vram32(r, SURFACE_PITCH + 16), vram32(r, SURFACE_PITCH + 20),
           vram32(r, 2 * SURFACE_PITCH + 8), vram32(r, 2 * SURFACE_PITCH + 12), vram32(r, 2 * SURFACE_PITCH + 16),
           vram32(r, 2 * SURFACE_PITCH + 20), rd(r, 0x3210), rd(r, 0x3270));
-    CHECK(rd(r, rm_2d_address(4, 0)) == 0x00080008 && rd(r, rm_2d_address(4, 8)) == 0x00020000,
-          "DMA_PITCH %08x, SIFM_MODE %08x", rd(r, rm_2d_address(4, 0)), rd(r, rm_2d_address(4, 8)));
+    const uint32_t dma_pitch = rd(r, rm_address(&rm_2d_ranges[4], 0));
+    const uint32_t sifm_mode = rd(r, rm_address(&rm_2d_ranges[4], 8));
+    CHECK(dma_pitch == 0x00080008 && sifm_mode == 0x00020000, "DMA_PITCH %08x, SIFM_MODE %08x", dma_pitch, sifm_mode);
     nv3_rig_destroy(r);
 }
 
@@ -3690,6 +3718,21 @@ nv4_3d_setup(uint32_t id)
     return r;
 }
 
+/* Vertex `vertex` of a 54h (`words` 8) or 55h (10) object on subchannel 1: at `x`, `y`, Z 0.5 and RHW 1 in
+   `color`, every word sent as a driver sends them, the last, which stores the vertex, too. */
+static void
+nv4_d3d_vertex(nv3_rig_t *r, unsigned vertex, uint32_t words, float x, float y, uint32_t color)
+{
+    const uint32_t base = 0x400 + vertex * words * 4;
+    nv4_method(r, 1, base, f32(x));
+    nv4_method(r, 1, base + 4, f32(y));
+    nv4_method(r, 1, base + 8, f32(0.5f));
+    nv4_method(r, 1, base + 12, f32(1.0f));
+    nv4_method(r, 1, base + 16, color);
+    for (unsigned word = 5; word < words; word++)
+        nv4_method(r, 1, base + word * 4, 0); /* specular and texture coordinates */
+}
+
 /* A class 54h triangle from (8, 8) to (40, 8) and (8, 40), red, on subchannel 1 of nv4_3d_setup's channel: the
    object of class `id` with its CONTROL method at `control`, `words` words a vertex and its draw method at `draw`. */
 static void
@@ -3698,14 +3741,8 @@ nv4_d3d_triangle(nv3_rig_t *r, uint32_t control, uint32_t words, uint32_t draw)
     static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
 
     nv4_method(r, 1, control, 0x00100000);
-    for (unsigned v = 0; v < 3; v++) {
-        const uint32_t base = 0x400 + v * words * 4;
-        nv4_method(r, 1, base, f32(corners[v][0]));
-        nv4_method(r, 1, base + 4, f32(corners[v][1]));
-        nv4_method(r, 1, base + 8, f32(0.5f));
-        nv4_method(r, 1, base + 12, f32(1.0f));
-        nv4_method(r, 1, base + 16, 0xffff0000);
-    }
+    for (unsigned v = 0; v < 3; v++)
+        nv4_d3d_vertex(r, v, words, corners[v][0], corners[v][1], 0xffff0000);
     nv4_method(r, 1, draw, 0x210);
 }
 
@@ -4523,14 +4560,8 @@ test_3d_held_dma_textures(void)
     nv4_method(r, 1, 0x314, 0x00100000);
     for (unsigned t = 0; t < 2; t++) {
         nv4_method(r, 1, 0x304, t * 0x100);
-        for (unsigned v = 0; v < 3; v++) {
-            const uint32_t base = 0x400 + v * 32;
-            nv4_method(r, 1, base, f32(corners[t][v][0]));
-            nv4_method(r, 1, base + 4, f32(corners[t][v][1]));
-            nv4_method(r, 1, base + 8, f32(0.5f));
-            nv4_method(r, 1, base + 12, f32(1.0f));
-            nv4_method(r, 1, base + 16, 0xffff0000);
-        }
+        for (unsigned v = 0; v < 3; v++)
+            nv4_d3d_vertex(r, v, 8, corners[t][v][0], corners[t][v][1], 0xffff0000);
         nv4_method(r, 1, 0x600, 0x210);
         CHECK(nv3_rig_holding(r), "triangle %u is not held", t);
     }
@@ -4569,14 +4600,8 @@ test_3d_dma_texture_cache(void)
         if (t == 3)
             nv3_rig_system_write(r, 0x200, &red, sizeof(red));
         nv4_method(r, 1, 0x304, texture[t]);
-        for (unsigned v = 0; v < 3; v++) {
-            const uint32_t base = 0x400 + v * 32;
-            nv4_method(r, 1, base, f32(corners[t][v][0]));
-            nv4_method(r, 1, base + 4, f32(corners[t][v][1]));
-            nv4_method(r, 1, base + 8, f32(0.5f));
-            nv4_method(r, 1, base + 12, f32(1.0f));
-            nv4_method(r, 1, base + 16, 0xffff0000);
-        }
+        for (unsigned v = 0; v < 3; v++)
+            nv4_d3d_vertex(r, v, 8, corners[t][v][0], corners[t][v][1], 0xffff0000);
         nv4_method(r, 1, 0x600, 0x210);
         stagings[t] = nv3_rig_texture_stagings(r);
     }
@@ -4610,14 +4635,8 @@ test_3d_dma_texture_bus_time(void)
     CHECK(nv3_rig_bus_free(r) == start + (3 + 1) * 15, "1x1: the bus free %llu ns on",
           (unsigned long long) (nv3_rig_bus_free(r) - start));
     nv4_method(r, 1, 0x308, 0x00661501); /* 64x64 */
-    for (unsigned v = 0; v < 3; v++) {
-        const uint32_t base = 0x400 + v * 32;
-        nv4_method(r, 1, base, f32(corners[v][0]));
-        nv4_method(r, 1, base + 4, f32(corners[v][1]));
-        nv4_method(r, 1, base + 8, f32(0.5f));
-        nv4_method(r, 1, base + 12, f32(1.0f));
-        nv4_method(r, 1, base + 16, 0xffff0000);
-    }
+    for (unsigned v = 0; v < 3; v++)
+        nv4_d3d_vertex(r, v, 8, corners[v][0], corners[v][1], 0xffff0000);
     nv4_method(r, 1, 0x600, 0x210);
     CHECK(nv3_rig_bus_free(r) == start + (3 + 1 + 3 + 16 / 4) * 15, "64x64: the bus free %llu ns on",
           (unsigned long long) (nv3_rig_bus_free(r) - start));
@@ -4735,19 +4754,85 @@ test_3d_texture_map(void)
         nv4_method(r, 1, 0x308, 0x000014a1);                /* DMA A, A4R4G4B4, one level, 1x1 */
         nv4_method(r, 1, 0x310, 0x651001a0 | cases[c].map); /* alpha blend SRCALPHA/INVSRCALPHA */
         nv4_method(r, 1, 0x314, 0x00100000);
-        for (unsigned v = 0; v < 3; v++) {
-            const uint32_t base = 0x400 + v * 32;
-            nv4_method(r, 1, base, f32(corners[v][0]));
-            nv4_method(r, 1, base + 4, f32(corners[v][1]));
-            nv4_method(r, 1, base + 8, f32(0.5f));
-            nv4_method(r, 1, base + 12, f32(1.0f));
-            nv4_method(r, 1, base + 16, cases[c].vertex);
-        }
+        for (unsigned v = 0; v < 3; v++)
+            nv4_d3d_vertex(r, v, 8, corners[v][0], corners[v][1], cases[c].vertex);
         nv4_method(r, 1, 0x600, 0x210);
         CHECK(vram16_at(r, 12 * 128 + 12 * 2) == cases[c].pixel, "map %u, texel %04x, vertex %08x: %04x, not %04x",
               cases[c].map, cases[c].texel, cases[c].vertex, vram16_at(r, 12 * 128 + 12 * 2), cases[c].pixel);
         nv3_rig_destroy(r);
     }
+}
+
+/* The TNT family's Direct3D registers keep the bits envytools' register test finds writable (hwtest
+   pgraph_state.cc, pgraph_d3d56_regs), and a write of a combiner word, CONFIG, STENCIL_FUNC, STENCIL_OP or BLEND sets
+   the VALID2 bit its method sets. Before, none was mapped: they read 0. */
+static void
+test_3d_d3d_registers(void)
+{
+    static const struct {
+        uint32_t reg, mask, valid2;
+    } words[] = {
+        { 0x400590, 0xfd1d1d1d, 1u << 28 }, { 0x400594, 0xff1f1f1f, 1u << 27 }, /* RC_ALPHA, RC_COLOR */
+        { 0x400598, 0xfd1d1d1d, 1u << 26 }, { 0x40059c, 0xff1f1f1f, 1u << 25 },
+        { 0x4005a8, 0xfffff7a6, 0 },        { 0x4005ac, 0xfffff7a6, 0 }, /* TEX_FORMAT */
+        { 0x4005b0, 0xffff9e1e, 0 },        { 0x4005b4, 0xffff9e1e, 0 }, /* TEX_FILTER */
+        { 0x4005c0, 0xffffffff, 0 },        { 0x4005c4, 0xffffffc0, 0 }, /* TLV_XY, TLV_UV */
+        { 0x4005d0, 0xffffffc0, 0 },        { 0x4005d4, 0xffffffff, 0 }, /* TLV_Z */
+        { 0x4005d8, 0xffffffff, 0 },        { 0x4005dc, 0xffffffff, 0 }, /* TLV_COLOR, TLV_FOG_TRI_COL1 */
+        { 0x4005e0, 0xffffffc0, 0 },                                     /* TLV_RHW */
+        { 0x400818, 0xffff5fff, 1u << 17 }, { 0x40081c, 0xfffffff1, 1u << 18 }, /* CONFIG, STENCIL_FUNC */
+        { 0x400820, 0x00000fff, 1u << 19 }, { 0x400824, 0xff1111ff, 1u << 20 }, /* STENCIL_OP, BLEND */
+        { 0x400d00, 0xffffffc0, 0 },        { 0x400d7c, 0xffffffc0, 0 }, /* VTX_U, VTX_V */
+        { 0x400dbc, 0xffffffc0, 0 },                                     /* VTX_RHW */
+    };
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return;
+    nv3_rig_t *r = tnt_rig();
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x400720, 0);
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        wr(r, 0x400578, 0);
+        wr(r, words[i].reg, 0xffffffff);
+        CHECK(rd(r, words[i].reg) == words[i].mask && rd(r, 0x400578) == words[i].valid2,
+              "%06x: all ones read back %08x, not %08x; VALID2 %08x, not %08x", words[i].reg, rd(r, words[i].reg),
+              words[i].mask, rd(r, 0x400578), words[i].valid2);
+    }
+    nv3_rig_destroy(r);
+}
+
+/* Two channels drawing Direct3D share the TNT's PGRAPH, and the resource manager's save and load of rm_2d_ranges'
+   and rm_d3d_ranges' words keeps them apart: a channel's vertices and CONFIG come back with it, and its draw method
+   draws its own triangle, red, where the other channel's state culls it and its vertices are green elsewhere. Before,
+   the model kept the state by channel ID behind the registers, the switch left it as the other channel set it, and
+   the draw drew nothing. */
+static void
+test_3d_d3d_state_across_switch(void)
+{
+    static const float own[3][2]   = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const float other[3][2] = { { 48, 8 }, { 60, 8 }, { 48, 20 } };
+    uint32_t           saved_2d[RM_2D_WORDS], saved_d3d[RM_D3D_WORDS];
+    const unsigned     d3d_ranges = sizeof(rm_d3d_ranges) / sizeof(rm_d3d_ranges[0]);
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return;
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+
+    nv4_method(r, 1, 0x314, 0x00100000); /* no culling */
+    for (unsigned v = 0; v < 3; v++)
+        nv4_d3d_vertex(r, v, 8, own[v][0], own[v][1], 0xffff0000);
+    rm_2d_unload(r, saved_2d);
+    rm_unload(r, rm_d3d_ranges, d3d_ranges, saved_d3d);
+    nv4_method(r, 1, 0x314, 0x00200000); /* the other channel's: clockwise culled */
+    for (unsigned v = 0; v < 3; v++)
+        nv4_d3d_vertex(r, v, 8, other[v][0], other[v][1], 0xff00ff00);
+    rm_2d_load(r, saved_2d);
+    rm_load(r, rm_d3d_ranges, d3d_ranges, saved_d3d);
+    nv4_method(r, 1, 0x600, 0x210);
+    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == 0xf800 && vram16_at(r, 10 * 128 + 50 * 2) == 0,
+          "the channel's triangle %04x, the other's %04x", vram16_at(r, 12 * 128 + 12 * 2),
+          vram16_at(r, 10 * 128 + 50 * 2));
+    CHECK(rd(r, 0x400818) == 0x3c100000, "CONFIG %08x", rd(r, 0x400818));
+    nv3_rig_destroy(r);
 }
 
 /* nouveau's NV04 PGRAPH init never writes PGRAPH_FIFO (400720h): it takes method access as reset leaves it,
@@ -9039,6 +9124,8 @@ static const test_t threed_tests[] = {
     { "DMA texture cache", test_3d_dma_texture_cache },
     { "DMA texture bus time", test_3d_dma_texture_bus_time },
     { "texture map", test_3d_texture_map },
+    { "D3D registers", test_3d_d3d_registers },
+    { "D3D state across a switch", test_3d_d3d_state_across_switch },
     { "busy time", test_3d_busy_time },
     { "Celsius logic op", test_3d_celsius_logic_op },
     { "Celsius line width", test_3d_celsius_line_width },

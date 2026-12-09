@@ -1,10 +1,11 @@
 /*
  * 86Box NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h, and NV3's 48h, which PGRAPH takes into 54h's
- * state up to the GeForce 256): the methods' state, the gfx3d state it translates to, and the vertices of the
- * triangles a draw method names.
+ * state up to the GeForce 256): the methods' state, in PGRAPH's Direct3D registers on the TNT family (envytools'
+ * pgraph_class_d3d56.cc), the gfx3d state it translates to, and the vertices of the triangles a draw method names.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -192,18 +193,19 @@ nv_d3d_origin(gfx3d_texture_t *texture, uint32_t format)
 }
 
 /* A texture's FORMAT and FILTER into `texture`, and in `offsets` each level's offset from its first texel: levels
-   in Morton order, one after another. Returns its bytes, or 0 for a format or size it cannot have. */
+   in Morton order, one after another. Colour format 0 is Y8 too: the TNT keeps 54h's Y8 (1) as 0 (envytools'
+   MthdD3D56TexFormat). Returns its bytes, or 0 for a format or size it cannot have. */
 static uint32_t
 nv_d3d_texture(const nv4_texture_state_t *state, gfx3d_texture_t *texture, uint32_t offsets[GFX3D_MAX_LEVELS])
 {
-    static const gfx3d_format_t formats[] = { GFX3D_FMT_Y8,       GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
-                                              GFX3D_FMT_ARGB4444, GFX3D_FMT_RGB565,   GFX3D_FMT_ARGB8888,
-                                              GFX3D_FMT_XRGB8888 };
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_Y8,       GFX3D_FMT_Y8,       GFX3D_FMT_ARGB1555,
+                                              GFX3D_FMT_XRGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_RGB565,
+                                              GFX3D_FMT_ARGB8888, GFX3D_FMT_XRGB8888 };
     const unsigned format = (state->format >> 8) & 15;
-    if (!format || format > 7)
+    if (format > 7)
         return 0;
     gfx3d_texture_reset(texture);
-    texture->format = formats[format - 1];
+    texture->format = formats[format];
     texture->log2_width = (state->format >> 16) & 15;
     texture->log2_height = (state->format >> 20) & 15;
     if (texture->log2_width > 11 || texture->log2_height > 11)
@@ -348,25 +350,26 @@ nv_d3d_xy_fixed(uint32_t value)
     return fixed & 0xffff;
 }
 
-/* A vertex as the class's vertex words hold it: x, y, z and 1/w as floats, the diffuse color as A8R8G8B8, the
-   specular color with the fog in its alpha, and the coordinates of texture 0, then in class 55h of texture 1. The
-   TNT family (`tnt`) keeps x and y as 12.4 fixed point and drops the low 6 bits of 1/w and the coordinates
-   (doc/hardware/nvidia-nv15-celsius.md, "Legacy fields"; envytools hwtest/pgraph_class_d3d56.cc); NV10's translation
-   keeps the floats. The model converts them as it draws. */
-static gfx3d_vertex_t
-nv_d3d_vertex(const uint32_t *words, int multitexture, int tnt)
+static float
+nv_d3d_float(uint32_t word)
 {
-    static const unsigned cleared[] = { 3, 6, 7, 8, 9 };
+    float value;
+    memcpy(&value, &word, sizeof(value));
+    return value;
+}
+
+/* A vertex at `x`, `y` from its other words in 55h's order (words 0 and 1, X and Y, are not read): z and 1/w as
+   floats, the diffuse color as A8R8G8B8, the specular color with the fog in its alpha, and the coordinates of
+   texture 0, then in class 55h (`multitexture`) of texture 1. */
+static gfx3d_vertex_t
+nv_d3d_vertex(const uint32_t words[10], int multitexture, float x, float y)
+{
     gfx3d_vertex_t vertex;
-    uint32_t kept[10];
     float values[10];
     memset(&vertex, 0, sizeof(vertex));
-    memcpy(kept, words, sizeof(kept));
-    for (unsigned i = 0; tnt && i < sizeof(cleared) / sizeof(cleared[0]); i++)
-        kept[cleared[i]] &= ~0x3fu;
-    memcpy(values, kept, sizeof(values));
-    vertex.x = tnt ? (int16_t) nv_d3d_xy_fixed(words[0]) / 16.0f : values[0];
-    vertex.y = tnt ? (int16_t) nv_d3d_xy_fixed(words[1]) / 16.0f : values[1];
+    memcpy(values, words, sizeof(values));
+    vertex.x = x;
+    vertex.y = y;
     vertex.attr.z = values[2];
     vertex.attr.r = (words[4] >> 16) & 255;
     vertex.attr.g = (words[4] >> 8) & 255;
@@ -382,22 +385,95 @@ nv_d3d_vertex(const uint32_t *words, int multitexture, int tnt)
     return vertex;
 }
 
-/* The channel's gfx3d state for a draw to `target` in `state`: translated again when a method or what it was
-   translated for changed, and pointed at the target's surfaces and texels. Returns 1, or 0 when it draws nothing
-   there (nv_d3d_translate's, or a texture past its DMA object or the memory). */
-static int
-nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, const gfx3d_state_t **state)
+/* Vertex `index` of a TNT draw, as a vertex's last word stored it (nv4_d3d_store): X and Y as 12.4 fixed point and
+   the diffuse colour in XY vertex `index`, the specular colour and Z in XY vertex 16 + `index` (55h's 8 + `index`),
+   RHW, U and V in the vertex RAM's `index`, and 55h's second U and V at 8 + `index`. RHW and the coordinates lack
+   their low 6 bits (doc/hardware/nvidia-nv15-celsius.md, "Legacy fields"); NV10's translation keeps the floats. */
+static gfx3d_vertex_t
+nv4_d3d_vertex(nv_t *d, unsigned index, int multitexture)
 {
-    nv_d3d_draw_t *draw = &d->graph.d3d.draw[channel];
+    const nv4_d3d_registers_t *regs   = &d->graph.d3d.regs;
+    const unsigned             second = 8 + (index & 7);
+    const uint32_t            *xy     = (const uint32_t *) nv_xy_vertex(d, index);
+    const uint32_t            *zs     = (const uint32_t *) nv_xy_vertex(d, multitexture ? second : 16 + index);
+    const uint32_t             words[10] = { 0, 0, zs[1], regs->vtx_m[index], (xy[0] & 0xffff0000u) | xy[1] >> 16,
+                                             zs[0], regs->vtx_u[index], regs->vtx_v[index], regs->vtx_u[second],
+                                             regs->vtx_v[second] };
+    return nv_d3d_vertex(words, multitexture, (int16_t) xy[0] / 16.0f, (int16_t) xy[1] / 16.0f);
+}
+
+/* What a draw takes: the state, and where its vertices are, the TNT family's vertex RAM or, with `nv10`, a GeForce
+   256 channel's vertex words. */
+typedef struct {
+    nv4_triangle_state_t      state;
+    const nv10_d3d_channel_t *nv10;
+} nv_d3d_source_t;
+
+/* Vertex `index` of a draw. */
+static gfx3d_vertex_t
+nv_d3d_fetch(nv_t *d, const nv_d3d_source_t *source, unsigned index, int multitexture)
+{
+    if (!source->nv10)
+        return nv4_d3d_vertex(d, index, multitexture);
+    const uint32_t *words = source->nv10->vertex[index];
+    return nv_d3d_vertex(words, multitexture, nv_d3d_float(words[0]), nv_d3d_float(words[1]));
+}
+
+/* The TNT family's state as its methods gave it, from PGRAPH's registers: MISC32_0 and _1 the textures' offsets,
+   MISC32_2 54h's colour key, MISC32_3 55h's combine factor, MISC24_0 the fog colour, and CONFIG with DVD_FORMAT bit 0
+   back in bit 13 (envytools' pgraph_class_d3d56.cc). */
+static void
+nv4_d3d_view(nv_t *d, nv4_triangle_state_t *state)
+{
+    const nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        state->texture[unit].offset = nv_xy_misc32(d, unit);
+        state->texture[unit].format = regs->tex_format[unit];
+        state->texture[unit].filter = regs->tex_filter[unit];
+        state->combine_alpha[unit] = regs->rc_alpha[unit];
+        state->combine_color[unit] = regs->rc_color[unit];
+    }
+    state->key = nv_xy_misc32(d, 2);
+    state->combine_constant = nv_xy_misc32(d, 3);
+    state->fog = nv_xy_misc24(d, 0);
+    state->blend = regs->blend;
+    state->control = regs->config | (d->graph.m2mf.dvd_format & 1) << 13;
+    state->stencil_func = regs->stencil_func;
+    state->stencil_operation = regs->stencil_op;
+}
+
+/* What `channel`'s draws take. */
+static void
+nv_d3d_source(nv_t *d, unsigned channel, nv_d3d_source_t *source)
+{
+    if (d->chip->celsius) {
+        source->nv10 = &d->graph.d3d.nv10[channel];
+        source->state = source->nv10->state;
+        return;
+    }
+    source->nv10 = NULL;
+    nv4_d3d_view(d, &source->state);
+}
+
+/* The gfx3d state of a draw of `state` to `target`: translated again when the state or what it was translated for
+   changed, whatever changed it (a method, or a resource manager loading a channel's registers), and pointed at the
+   target's surfaces and texels. Returns 1, or 0 when it draws nothing there (nv_d3d_translate's, or a texture past
+   its DMA object or the memory). */
+static int
+nv_d3d_state(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
+             const gfx3d_state_t **out)
+{
+    nv_d3d_draw_t *draw = &d->graph.d3d.draw;
     const unsigned units = (target->texture_bytes[0] ? 1 : 0) | (target->texture_bytes[1] ? 2 : 0);
-    if (!draw->current || draw->color_format != target->color_format || draw->units != units ||
+    if (!draw->translated || memcmp(&draw->source, state, sizeof(*state)) ||
+        draw->color_format != target->color_format || draw->units != units ||
         draw->multitexture != target->multitexture) {
-        draw->drawable = nv_d3d_translate(&d->graph.d3d.channel[channel], target->color_format, units,
-                                          target->multitexture, draw);
+        draw->drawable = nv_d3d_translate(state, target->color_format, units, target->multitexture, draw);
+        draw->source = *state;
         draw->color_format = target->color_format;
         draw->units = units;
         draw->multitexture = target->multitexture;
-        draw->current = 1;
+        draw->translated = 1;
     }
     if (!draw->drawable)
         return 0;
@@ -422,7 +498,7 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, con
                 return 0;
         }
     }
-    *state = st;
+    *out = st;
     return 1;
 }
 
@@ -450,15 +526,15 @@ nv_d3d_cylindrical(const nv4_triangle_state_t *state, const nv4_triangle_target_
    the cull mode lets through; a triangle that repeats an index is none, and so is one of 55h that names a vertex past
    its eight (envytools leaves the draw methods untested). */
 static void
-nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target, uint32_t indices)
+nv_d3d_triangles(nv_t *d, const nv_d3d_source_t *source, const nv4_triangle_target_t *target, uint32_t indices)
 {
-    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    const nv4_triangle_state_t *state = &source->state;
     const gfx3d_state_t *st = NULL;
-    if (!nv_d3d_state(d, channel, target, &st))
+    if (!nv_d3d_state(d, state, target, &st))
         return;
     const float pixel_center = (state->control & 0x2000) ? 0.5f : 0.0f;
     const unsigned cull = (state->control >> 20) & 3;
-    const int tnt = !d->chip->celsius;
+    const int multi = target->multitexture;
     if (!cull)
         return;
     for (unsigned shift = 0; shift < 24; shift += 12) {
@@ -467,11 +543,10 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
         const unsigned i2 = (indices >> (shift + 8)) & 15;
         if (i0 == i1 || i1 == i2 || i2 == i0)
             continue;
-        if (target->multitexture && (i0 >= 8 || i1 >= 8 || i2 >= 8))
+        if (multi && (i0 >= 8 || i1 >= 8 || i2 >= 8))
             continue;
-        gfx3d_vertex_t vertices[3] = { nv_d3d_vertex(state->vertex[i0], target->multitexture, tnt),
-                                       nv_d3d_vertex(state->vertex[i1], target->multitexture, tnt),
-                                       nv_d3d_vertex(state->vertex[i2], target->multitexture, tnt) };
+        gfx3d_vertex_t vertices[3] = { nv_d3d_fetch(d, source, i0, multi), nv_d3d_fetch(d, source, i1, multi),
+                                       nv_d3d_fetch(d, source, i2, multi) };
         nv_d3d_cylindrical(state, target, vertices);
         const float area = (vertices[1].x - vertices[0].x) * (vertices[2].y - vertices[0].y) -
                            (vertices[1].y - vertices[0].y) * (vertices[2].x - vertices[0].x);
@@ -481,12 +556,24 @@ nv_d3d_triangles(nv_t *d, unsigned channel, const nv4_triangle_target_t *target,
     }
 }
 
+/* The DMA object a texture's FORMAT names, 1 for A and 2 for B, or 0 for none. The TNT family keeps only bit 1, B
+   when set (envytools' MthdD3D56TexFormat: bit 0 is not stored), and a FORMAT no method set, 0, names none. */
+static unsigned
+nv_d3d_binding(const nv_d3d_source_t *source, uint32_t format)
+{
+    if (source->nv10)
+        return format & 3;
+    return !format ? 0 : (format & 2) ? 2 : 1;
+}
+
 /* Draws the triangles of a draw method's word into the 3D surfaces of `type` (nv_target_surfaces). A draw whose
    surfaces or texture DMA objects are not set up draws nothing, as the 2D classes' draws without their state do. */
 static void
 nv_d3d_draw(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, unsigned type, uint32_t indices)
 {
-    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    nv_d3d_source_t source;
+    nv_d3d_source(d, channel, &source);
+    const nv4_triangle_state_t *state = &source.state;
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = nv_target_pixel_bytes(format);
     /* the zeta for a Z test or write, or a stencil test */
@@ -502,13 +589,14 @@ nv_d3d_draw(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, un
     target.dma_textures = 1;
     for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
         const nv4_texture_state_t *texture = &state->texture[unit];
-        if (!(texture->format & 3))
+        const unsigned binding = nv_d3d_binding(&source, texture->format);
+        if (!binding)
             continue;
-        if (!nv_target_texture(d, subchannel, unit, texture->format & 3, texture->offset, &target))
+        if (!nv_target_texture(d, subchannel, unit, binding, texture->offset, &target))
             return;
     }
     nv_gfx3d_note_target(d, &target);
-    nv_d3d_triangles(d, channel, &target, indices);
+    nv_d3d_triangles(d, &source, &target, indices);
 }
 
 /* A draw method of 54h or 55h: its triangles into the surfaces of 53h's SURFACE_TYPE. One without a 3D surface bound
@@ -548,15 +636,172 @@ nv_d3d_vertex_word(nv_t *d, unsigned vertex, unsigned word, int multi)
         nv_pgraph_error(d, NV4_PGRAPH_FORMAT_EXCEPTION);
 }
 
-/* Class 54h: one texture, eight-word vertices. */
-static int
-nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+/* The TNT family's state methods into PGRAPH's registers, each setting its VALID2 bit (envytools'
+   pgraph_class_d3d56.cc). */
+
+/* TEXTURE_OFFSET into the offsets of the textures `units` has a bit for: MISC32_0 (VALID2 bit 14) and MISC32_1
+   (bit 22). */
+static void
+nv4_d3d_offset(nv_t *d, unsigned units, uint32_t data)
 {
-    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
-    if (nv_d3d_bind(d, cls, subchannel, method, data))
-        return 1;
-    if (method >= NV4_D3D_STATE && method < NV4_TTRI_TLVERTEX)
-        d->graph.d3d.draw[channel].current = 0;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!(units & (1u << unit)))
+            continue;
+        nv_xy_set_misc32(d, unit, data);
+        nv_pgraph_set_valid2(d, 0, unit ? 1u << 22 : 1u << 14);
+    }
+}
+
+/* TEXTURE_FORMAT into the FORMAT of the textures `units` has a bit for (VALID2 bits 15 and 21), less bits 0, 3, 4, 6
+   and 11; 54h's Y8 (colour format 1) as 0. */
+static void
+nv4_d3d_format(nv_t *d, unsigned units, uint32_t data, int d3d5)
+{
+    uint32_t value = data & 0xfffff7a6u;
+    if (d3d5 && ((data >> 8) & 7) == 1)
+        value &= ~0x700u;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!(units & (1u << unit)))
+            continue;
+        d->graph.d3d.regs.tex_format[unit] = value;
+        nv_pgraph_set_valid2(d, 0, unit ? 1u << 21 : 1u << 15);
+    }
+}
+
+/* TEXTURE_FILTER into the FILTER of the textures `units` has a bit for (VALID2 bits 16 and 23), less bits 0, 8:5, 13
+   and 14. 54h sets both, the second with a mipmapped minify filter's (5, 6) LOD bias 8 more, but for 78h-7Fh and
+   unless bit 15 is set. */
+static void
+nv4_d3d_filter(nv_t *d, unsigned units, uint32_t data, int d3d5)
+{
+    const unsigned minify = (data >> 24) & 7;
+    uint32_t       value  = data & 0xffff9e1eu;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!(units & (1u << unit)))
+            continue;
+        if (unit && d3d5 && (minify == 5 || minify == 6) && !(data & 0x8000)) {
+            const unsigned bias = (value >> 16) & 0xff;
+            value = (value & ~0xff0000u) | ((bias < 0x78 || bias >= 0x80 ? bias + 8 : bias) & 0xff) << 16;
+        }
+        d->graph.d3d.regs.tex_filter[unit] = value;
+        nv_pgraph_set_valid2(d, 0, unit ? 1u << 23 : 1u << 16);
+    }
+}
+
+/* BLEND (VALID2 bit 20), less bits 11:9, 15:13, 19:17 and 23:21; 55h's texture map blend, bits 3:0, as 0. */
+static void
+nv4_d3d_blend(nv_t *d, uint32_t data, int d3d5)
+{
+    d->graph.d3d.regs.blend = data & (d3d5 ? 0xff1111ffu : 0xff1111f0u);
+    nv_pgraph_set_valid2(d, 0, 1u << 20);
+}
+
+/* CONTROL into CONFIG (VALID2 bit 17), less bits 15 and 13: bit 13, the pixel centre, goes to DVD_FORMAT bits 7:0.
+   54h sets bits 29:25 to 1Eh (all colour channels, no stencil writes), and STENCIL_FUNC and STENCIL_OP to 80h and 222h
+   (VALID2 bits 18 and 19). */
+static void
+nv4_d3d_config(nv_t *d, uint32_t data, int d3d5)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    regs->config = data & 0xffff5fffu;
+    d->graph.m2mf.dvd_format = (d->graph.m2mf.dvd_format & 0x300) | ((data >> 13) & 1);
+    nv_pgraph_set_valid2(d, 0, 1u << 17);
+    if (!d3d5)
+        return;
+    regs->config = (regs->config & ~0x3e000000u) | 0x1eu << 25;
+    regs->stencil_func = 0x80;
+    regs->stencil_op = 0x222;
+    nv_pgraph_set_valid2(d, 0, 3u << 18);
+}
+
+/* COMBINE_ALPHA or COMBINE_COLOR (`color`) of `combiner` (VALID2 bit 28, 27, 26 or 25): an alpha word keeps no
+   input's bits 7:5 or bit 1, its alpha select (FD1D1D1Dh), a colour word no bits 7:5 (FF1F1F1Fh). */
+static void
+nv4_d3d_combine(nv_t *d, unsigned combiner, int color, uint32_t data)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    if (color)
+        regs->rc_color[combiner] = data & 0xff1f1f1fu;
+    else
+        regs->rc_alpha[combiner] = data & 0xfd1d1d1du;
+    nv_pgraph_set_valid2(d, 0, 1u << (28 - combiner * 2 - color));
+}
+
+/* A word into MISC32 `index` (54h's colour key 2, VALID2 bit 12; 55h's combine factor 3, bit 24) or MISC24_0 (the fog
+   colour, bit 13). */
+static void
+nv4_d3d_misc(nv_t *d, int misc24, unsigned index, uint32_t data, unsigned valid)
+{
+    if (misc24)
+        nv_xy_set_misc24(d, index, data);
+    else
+        nv_xy_set_misc32(d, index, data);
+    nv_pgraph_set_valid2(d, 0, 1u << valid);
+}
+
+/* Word `word`, in 55h's order, of the vertex the TLV methods fill (envytools' MthdD3D56Tlv*): X and Y as 12.4 fixed
+   point into the halves of TLV_XY, RHW and the texture coordinates less their low 6 bits. */
+static void
+nv4_d3d_tlv(nv_t *d, unsigned word, uint32_t data)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    switch (word) {
+        case 0: regs->tlv_xy = (regs->tlv_xy & 0xffff0000u) | nv_d3d_xy_fixed(data); return;
+        case 1: regs->tlv_xy = (regs->tlv_xy & 0xffffu) | nv_d3d_xy_fixed(data) << 16; return;
+        case 2: regs->tlv_z = data; return;
+        case 3: regs->tlv_rhw = data & ~0x3fu; return;
+        case 4: regs->tlv_color = data; return;
+        case 5: regs->tlv_fog_tri_col1 = data; return;
+        default: regs->tlv_uv[(word - 6) >> 1][word & 1] = data & ~0x3fu; return;
+    }
+}
+
+/* A vertex's last word stores the vertex the TLV methods filled in vertex `index` of the vertex RAM (envytools'
+   MthdD3D56TlvUv): X and Y with the diffuse colour's upper and lower halves above them in XY vertex `index`, whose
+   clip codes they set, U, V and RHW in the vertex RAM's `index`, and the specular colour and Z in XY vertex
+   16 + `index`, or for 55h (`multi`) in 8 + `index` with the second U and V. Under DEBUG_3 bit 5, which NVIDIA's
+   drivers set, 54h's and 55h's second half goes to the vertex VALID bits 19:16 name, this one when it is whole. */
+static void
+nv4_d3d_store(nv_t *d, const nv_class_t *cls, unsigned index, int multi, int d3d0)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    int32_t             *xy   = nv_xy_vertex(d, index);
+    xy[0] = (int32_t) ((regs->tlv_xy & 0xffffu) | (regs->tlv_color & 0xffff0000u));
+    xy[1] = (int32_t) (regs->tlv_xy >> 16 | regs->tlv_color << 16);
+    for (unsigned axis = 0; axis < 2; axis++)
+        nv_xy_set_status(d, cls, axis, index, 0, 0, 0, nv_xy_clip_status(d, cls, axis, xy[axis]));
+    regs->vtx_u[index] = regs->tlv_uv[0][0];
+    regs->vtx_v[index] = regs->tlv_uv[0][1];
+    regs->vtx_m[index] = regs->tlv_rhw;
+    if (!d3d0 && (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_VERTEX_SLOT))
+        index = (nv_pgraph_vertex_valid(d) >> 16) & 15;
+    if (multi) {
+        index = 8 + (index & 7);
+        regs->vtx_u[index] = regs->tlv_uv[1][0];
+        regs->vtx_v[index] = regs->tlv_uv[1][1];
+    } else
+        index += 16;
+    xy    = nv_xy_vertex(d, index);
+    xy[0] = (int32_t) regs->tlv_fog_tri_col1;
+    xy[1] = (int32_t) regs->tlv_z;
+}
+
+/* A TLV method of 54h or 55h (`multi`), word `word` of vertex `vertex` in 55h's order. */
+static void
+nv4_d3d_tlv_method(nv_t *d, const nv_class_t *cls, unsigned vertex, unsigned word, int multi, uint32_t data)
+{
+    nv4_d3d_tlv(d, word, data);
+    nv_d3d_vertex_word(d, vertex, word, multi);
+    if (word == (multi ? 9u : 7u))
+        nv4_d3d_store(d, cls, vertex, multi, 0);
+}
+
+/* The GeForce 256 family's 54h and 94h, into the channel's state. */
+static int
+nv10_d3d5_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv10_d3d_channel_t   *saved = &d->graph.d3d.nv10[channel];
+    nv4_triangle_state_t *state = &saved->state;
     switch (method) {
         case NV4_TTRI_COLORKEY: state->key = data; return 1;
         case NV4_TTRI_OFFSET:
@@ -583,7 +828,7 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         default: break;
     }
     if (method >= NV4_TTRI_TLVERTEX && method < NV4_TTRI_DRAWPRIMITIVE) {
-        state->vertex[(method - NV4_TTRI_TLVERTEX) >> 5][(method >> 2) & 7] = data;
+        saved->vertex[(method - NV4_TTRI_TLVERTEX) >> 5][(method >> 2) & 7] = data;
         nv_d3d_vertex_word(d, (method - NV4_TTRI_TLVERTEX) >> 5, (method >> 2) & 7, 0);
         return 1;
     }
@@ -592,15 +837,55 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     return 0;
 }
 
-/* Class 55h: two textures and their combiners, ten-word vertices. */
+/* Class 54h: one texture, eight-word vertices. On the TNT family its state methods write PGRAPH's registers: the
+   offset and format into both textures' (envytools' MthdD3D56TexOffset and MthdD3D56TexFormat, `which` 3). */
 static int
-nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (nv_d3d_bind(d, cls, subchannel, method, data))
         return 1;
-    if (method >= NV4_D3D_STATE && method < NV4_MTRI_TLMTVERTEX)
-        d->graph.d3d.draw[channel].current = 0;
+    if (d->chip->celsius)
+        return nv10_d3d5_method(d, channel, subchannel, method, data);
+    switch (method) {
+        case NV4_TTRI_COLORKEY: nv4_d3d_misc(d, 0, 2, data, 12); return 1;
+        case NV4_TTRI_OFFSET:
+            nv_d3d_check(d, !(data & 0xff));
+            nv4_d3d_offset(d, 3, data);
+            return 1;
+        case NV4_TTRI_FORMAT:
+            nv_d3d_check(d, nv_d3d_format_valid(data, 1));
+            nv4_d3d_format(d, 3, data, 1);
+            return 1;
+        case NV4_TTRI_FILTER:
+            nv_d3d_check(d, nv_d3d_filter_valid(data));
+            nv4_d3d_filter(d, 3, data, 1);
+            return 1;
+        case NV4_TTRI_BLEND:
+            nv_d3d_check(d, nv_d3d_blend_valid(data, 1));
+            nv4_d3d_blend(d, data, 1);
+            return 1;
+        case NV4_TTRI_CONTROL:
+            nv_d3d_check(d, nv_d3d_control_valid(data, 1));
+            nv4_d3d_config(d, data, 1);
+            return 1;
+        case NV4_TTRI_FOGCOLOR: nv4_d3d_misc(d, 1, 0, data, 13); return 1;
+        default: break;
+    }
+    if (method >= NV4_TTRI_TLVERTEX && method < NV4_TTRI_DRAWPRIMITIVE) {
+        nv4_d3d_tlv_method(d, cls, (method - NV4_TTRI_TLVERTEX) >> 5, (method >> 2) & 7, 0, data);
+        return 1;
+    }
+    if (method >= NV4_TTRI_DRAWPRIMITIVE && method < NV4_TTRI_DRAWPRIMITIVE_END)
+        return nv4_graph_draw_triangles(d, channel, subchannel, 0, data);
+    return 0;
+}
+
+/* The GeForce 256 family's 55h and 95h, into the channel's state. */
+static int
+nv10_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv10_d3d_channel_t   *saved = &d->graph.d3d.nv10[channel];
+    nv4_triangle_state_t *state = &saved->state;
     switch (method) {
         case NV4_MTRI_OFFSET0:
         case NV4_MTRI_OFFSET1:
@@ -649,8 +934,72 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     }
     if (method >= NV4_MTRI_TLMTVERTEX && method < NV4_MTRI_DRAWPRIMITIVE) {
         const unsigned word = (method - NV4_MTRI_TLMTVERTEX) >> 2;
-        state->vertex[word / 10][word % 10] = data;
+        saved->vertex[word / 10][word % 10] = data;
         nv_d3d_vertex_word(d, word / 10, word % 10, 1);
+        return 1;
+    }
+    return method >= NV4_MTRI_DRAWPRIMITIVE && method < NV4_MTRI_DRAWPRIMITIVE_END &&
+           nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
+}
+
+/* Class 55h: two textures and their combiners, ten-word vertices. */
+static int
+nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (nv_d3d_bind(d, cls, subchannel, method, data))
+        return 1;
+    if (d->chip->celsius)
+        return nv10_d3d6_method(d, cls, channel, subchannel, method, data);
+    switch (method) {
+        case NV4_MTRI_OFFSET0:
+        case NV4_MTRI_OFFSET1:
+            nv_d3d_check(d, !(data & 0xff));
+            nv4_d3d_offset(d, 1u << ((method - NV4_MTRI_OFFSET0) >> 2), data);
+            return 1;
+        case NV4_MTRI_FORMAT0:
+        case NV4_MTRI_FORMAT1:
+            nv_d3d_check(d, nv_d3d_format_valid(data, 0));
+            nv4_d3d_format(d, 1u << ((method - NV4_MTRI_FORMAT0) >> 2), data, 0);
+            return 1;
+        case NV4_MTRI_FILTER0:
+        case NV4_MTRI_FILTER1:
+            nv_d3d_check(d, nv_d3d_filter_valid(data));
+            nv4_d3d_filter(d, 1u << ((method - NV4_MTRI_FILTER0) >> 2), data, 0);
+            return 1;
+        case NV4_MTRI_COMBINE_ALPHA0:
+        case NV4_MTRI_COMBINE_ALPHA1:
+        case NV4_MTRI_COMBINE_COLOR0:
+        case NV4_MTRI_COMBINE_COLOR1: {
+            const unsigned combiner = method >= NV4_MTRI_COMBINE_ALPHA1;
+            nv_d3d_check(d, nv_d3d_combine_valid(data, combiner, cls->id));
+            nv4_d3d_combine(d, combiner, method == NV4_MTRI_COMBINE_COLOR0 || method == NV4_MTRI_COMBINE_COLOR1, data);
+            return 1;
+        }
+        case NV4_MTRI_COMBINE_FACTOR: nv4_d3d_misc(d, 0, 3, data, 24); return 1;
+        case NV4_MTRI_BLEND:
+            nv_d3d_check(d, nv_d3d_blend_valid(data, 0));
+            nv4_d3d_blend(d, data, 0);
+            return 1;
+        case NV4_MTRI_CONTROL0:
+            nv_d3d_check(d, nv_d3d_control_valid(data, 0));
+            nv4_d3d_config(d, data, 0);
+            return 1;
+        case NV4_MTRI_CONTROL1:
+            nv_d3d_check(d, nv_d3d_stencil_func_valid(data));
+            d->graph.d3d.regs.stencil_func = data & 0xfffffff1u;
+            nv_pgraph_set_valid2(d, 0, 1u << 18);
+            return 1;
+        case NV4_MTRI_CONTROL2:
+            nv_d3d_check(d, nv_d3d_stencil_op_valid(data));
+            d->graph.d3d.regs.stencil_op = data & 0xfffu;
+            nv_pgraph_set_valid2(d, 0, 1u << 19);
+            return 1;
+        case NV4_MTRI_FOGCOLOR: nv4_d3d_misc(d, 1, 0, data, 13); return 1;
+        default: break;
+    }
+    if (method >= NV4_MTRI_TLMTVERTEX && method < NV4_MTRI_DRAWPRIMITIVE) {
+        const unsigned word = (method - NV4_MTRI_TLMTVERTEX) >> 2;
+        nv4_d3d_tlv_method(d, cls, word / 10, word % 10, 1, data);
         return 1;
     }
     return method >= NV4_MTRI_DRAWPRIMITIVE && method < NV4_MTRI_DRAWPRIMITIVE_END &&
@@ -660,10 +1009,10 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 /* Class 48h, NV3's Direct3D 5 triangles, which the TNT family and the GeForce 256 have and the GeForce2 GTS has not
    (envytools' hwtest pgraph.cc). PGRAPH takes its methods into 54h's state, for both textures (envytools' EmuD3D0 in
    pgraph_class_d3d56.cc, and EmuEmuD3D0 in pgraph_class_emu_d3d56.cc, which agrees); a value they find invalid is a
-   data error, taken all the same. Where 54h's state has fields 48h leaves alone, two model choices: the texture
-   comes through DMA object A (TEXTURE_FORMAT bits 1:0, whose bit 0 PGRAPH keeps), and the texture map blend is
-   MODULATEALPHA (BLEND bits 3:0, which CONFIG keeps), the texel times the vertex colour, as NV3 draws the class and
-   NV10's emulation combines it (register combiner inputs 08040000h). */
+   data error, taken all the same. TEXTURE_FORMAT clears FORMAT bit 1, so the texture comes through DMA object A.
+   Where 54h's state has a field 48h leaves alone, a model choice: the texture map blend is MODULATEALPHA (BLEND bits
+   3:0, which CONFIG keeps), the texel times the vertex colour, as NV3 draws the class and NV10's emulation combines
+   it (register combiner inputs 08040000h). */
 
 /* TEXTURE_FORMAT: bits 23:22, 19:17 and 30 clear (bits 31:28 at most 11), and levels from bits 27:24, at least 2, up
    to bits 31:28 (EmuD3D0TexFormat). */
@@ -758,66 +1107,207 @@ nv4_d3d0_draw(nv_t *d, unsigned channel, unsigned subchannel, uint32_t indices)
     return 1;
 }
 
-/* Word `word` of a vertex (1000h-1FFCh), into PGRAPH's TLV registers in 54h's word order: the first, FOG_TRI, is
-   54h's specular word with the fog byte inverted (EmuD3D0TlvFogTri). The last, V, stores them in vertex slot FOG_TRI
-   bits 3:0 and draws the triangles of FOG_TRI bits 23:0, two of three indices as 54h's draw method's word, as NV3's
-   class 17h draws at each vertex. */
+/* 48h's vertex words, 1000h-1FFCh, in 55h's order: FOG_TRI, 54h's specular word with the fog byte inverted
+   (EmuD3D0TlvFogTri), then COLOR, X, Y, Z, RHW, U and V. */
+static const uint8_t nv4_d3d0_words[8] = { 5, 4, 0, 1, 2, 3, 6, 7 };
+
+/* Word `word` of a vertex on the GeForce 256: the channel's TLV words, which the last, V, stores in vertex slot
+   FOG_TRI bits 3:0. Returns 1 with the vertex stored. */
 static int
-nv4_d3d0_vertex(nv_t *d, unsigned channel, unsigned subchannel, unsigned word, uint32_t data)
+nv10_d3d0_vertex(nv_t *d, unsigned channel, unsigned word, uint32_t data)
 {
-    static const uint8_t order[8] = { 5, 4, 0, 1, 2, 3, 6, 7 };
-    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
-    state->tlv[order[word]] = word ? data : data ^ 0xff000000u;
+    nv10_d3d_channel_t *saved = &d->graph.d3d.nv10[channel];
+    saved->tlv[nv4_d3d0_words[word]] = word ? data : data ^ 0xff000000u;
     if (word != 7)
-        return 1;
-    const uint32_t fog_tri = state->tlv[5];
-    memcpy(state->vertex[fog_tri & 15], state->tlv, sizeof(state->tlv));
+        return 0;
+    memcpy(saved->vertex[saved->tlv[5] & 15], saved->tlv, sizeof(saved->tlv));
+    return 1;
+}
+
+/* Word `word` of a vertex (1000h-1FFCh), into PGRAPH's TLV registers. The last, V, stores them in vertex slot FOG_TRI
+   bits 3:0, and FOG_TRI's low 24 bits in MISC24_1 (envytools' MthdD3D56TlvUv), and draws the triangles of FOG_TRI
+   bits 23:0, two of three indices as 54h's draw method's word, as NV3's class 17h draws at each vertex. */
+static int
+nv4_d3d0_vertex(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned word, uint32_t data)
+{
+    if (d->chip->celsius) {
+        if (!nv10_d3d0_vertex(d, channel, word, data))
+            return 1;
+    } else {
+        nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+        if (word)
+            nv4_d3d_tlv(d, nv4_d3d0_words[word], data);
+        else
+            regs->tlv_fog_tri_col1 = data ^ 0xff000000u;
+        if (word != 7)
+            return 1;
+        nv4_d3d_store(d, cls, regs->tlv_fog_tri_col1 & 15, 0, 1);
+        nv_xy_set_misc24(d, 1, regs->tlv_fog_tri_col1);
+    }
+    const uint32_t fog_tri = d->chip->celsius ? d->graph.d3d.nv10[channel].tlv[5] : d->graph.d3d.regs.tlv_fog_tri_col1;
     return nv4_d3d0_draw(d, channel, subchannel, fog_tri & 0xffffff);
+}
+
+/* The TNT family's 48h state: what a method changes of the state, from PGRAPH's registers and back. MISC32_2 and
+   MISC32_3 keep TEXTURE_FORMAT and CONFIG as sent (EmuD3D0TexFormat, EmuD3D0Config); each method sets the VALID2 bits
+   `valid` names. */
+static void
+nv4_d3d0_registers(nv_t *d, const nv4_triangle_state_t *state, uint32_t valid)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        regs->tex_format[unit] = state->texture[unit].format & 0xfffff7a6u;
+        regs->tex_filter[unit] = state->texture[unit].filter & 0xffff9e1eu;
+    }
+    regs->blend = state->blend & 0xff1111ffu;
+    regs->config = state->control & 0xffff5fffu;
+    regs->stencil_func = state->stencil_func;
+    regs->stencil_op = state->stencil_operation;
+    nv_pgraph_set_valid2(d, 0, valid);
 }
 
 static int
 nv4_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
-    (void) cls;
-    if (method >= NV3_D3D_TEXTURE_OFFSET && method <= NV3_D3D_ALPHA)
-        d->graph.d3d.draw[channel].current = 0;
+    const int             tnt = !d->chip->celsius;
+    nv4_triangle_state_t  view;
+    nv4_triangle_state_t *state = &view;
+    if (tnt)
+        nv4_d3d_view(d, &view);
+    else
+        state = &d->graph.d3d.nv10[channel].state;
     switch (method) {
         case NV4_GRAPH_DMA_A: nv_bind_dma_aligned(d, subchannel, NV_BIND_DMA_A, 2, data); return 1;
         case NV3_D3D_TEXTURE_OFFSET:
             // any offset, into both textures (envytools' MthdD3D56TexOffset)
+            if (tnt)
+                nv4_d3d_offset(d, 3, data);
             state->texture[0].offset = state->texture[1].offset = data;
             return 1;
         case NV3_D3D_TEXTURE_FORMAT:
             nv_d3d_check(d, nv4_d3d0_format_valid(data));
             for (unsigned unit = 0; unit < 2; unit++)
                 state->texture[unit].format = nv4_d3d0_format(state->texture[unit].format, data);
+            if (tnt) {
+                nv4_d3d0_registers(d, state, 1u << 15 | 1u << 21);
+                nv_xy_set_misc32(d, 2, data);
+            }
             return 1;
         case NV3_D3D_FILTER:
             for (unsigned unit = 0; unit < 2; unit++)
                 state->texture[unit].filter = nv4_d3d0_filter(state->texture[unit].filter, data);
+            if (tnt)
+                nv4_d3d0_registers(d, state, 1u << 16 | 1u << 23);
             return 1;
-        case NV3_D3D_FOG_COLOR: state->fog = data & 0xffffff; return 1;
+        case NV3_D3D_FOG_COLOR:
+            if (tnt)
+                nv4_d3d_misc(d, 1, 0, data, 13);
+            state->fog = data & 0xffffff;
+            return 1;
         case NV3_D3D_CONFIG:
             nv_d3d_check(d, nv4_d3d0_config_valid(data));
             nv4_d3d0_config(state, data);
+            if (tnt) {
+                nv4_d3d0_registers(d, state, 1u << 17 | 1u << 24);
+                nv_xy_set_misc32(d, 3, data);
+            }
             return 1;
         case NV3_D3D_ALPHA:
             // the alpha reference and compare into CONTROL bits 11:0, alpha test on (EmuD3D0Alpha)
             nv_d3d_check(d, nv_d3d_in(data, 8, 4, 1, 8) && !(data >> 12));
             state->control = (state->control & ~0x1fffu) | (data & 0xfff) | 0x1000;
+            if (tnt)
+                nv4_d3d0_registers(d, state, 1u << 18);
             return 1;
         default: break;
     }
-    return method >= NV3_D3D_TLVERTEX && nv4_d3d0_vertex(d, channel, subchannel, (method >> 2) & 7, data);
+    return method >= NV3_D3D_TLVERTEX && nv4_d3d0_vertex(d, cls, channel, subchannel, (method >> 2) & 7, data);
 }
 
-/* With NV4_TRACE=errors, after a refused method: the channel's texture, control and blend state, and the DMA objects
-   the object's textures come through. */
+/* The TNT family's Direct3D registers (nv4_d3d_registers_t) and the bits each keeps (envytools' pgraph_state.cc,
+   pgraph_d3d56_regs): a write of a combiner word, CONFIG, STENCIL_FUNC, STENCIL_OP or BLEND sets the VALID2 bit its
+   method sets. NVIDIA's resource managers save and load them with a channel. */
+static const struct {
+    uint16_t addr, offset;
+    uint32_t mask;
+    int8_t   valid;
+} nv4_d3d_words[] = {
+    { 0x590, offsetof(nv4_d3d_registers_t, rc_alpha[0]), 0xfd1d1d1du, 28 },
+    { 0x594, offsetof(nv4_d3d_registers_t, rc_color[0]), 0xff1f1f1fu, 27 },
+    { 0x598, offsetof(nv4_d3d_registers_t, rc_alpha[1]), 0xfd1d1d1du, 26 },
+    { 0x59c, offsetof(nv4_d3d_registers_t, rc_color[1]), 0xff1f1f1fu, 25 },
+    { 0x5a8, offsetof(nv4_d3d_registers_t, tex_format[0]), 0xfffff7a6u, -1 },
+    { 0x5ac, offsetof(nv4_d3d_registers_t, tex_format[1]), 0xfffff7a6u, -1 },
+    { 0x5b0, offsetof(nv4_d3d_registers_t, tex_filter[0]), 0xffff9e1eu, -1 },
+    { 0x5b4, offsetof(nv4_d3d_registers_t, tex_filter[1]), 0xffff9e1eu, -1 },
+    { 0x5c0, offsetof(nv4_d3d_registers_t, tlv_xy), UINT32_MAX, -1 },
+    { 0x5c4, offsetof(nv4_d3d_registers_t, tlv_uv[0][0]), 0xffffffc0u, -1 },
+    { 0x5c8, offsetof(nv4_d3d_registers_t, tlv_uv[0][1]), 0xffffffc0u, -1 },
+    { 0x5cc, offsetof(nv4_d3d_registers_t, tlv_uv[1][0]), 0xffffffc0u, -1 },
+    { 0x5d0, offsetof(nv4_d3d_registers_t, tlv_uv[1][1]), 0xffffffc0u, -1 },
+    { 0x5d4, offsetof(nv4_d3d_registers_t, tlv_z), UINT32_MAX, -1 },
+    { 0x5d8, offsetof(nv4_d3d_registers_t, tlv_color), UINT32_MAX, -1 },
+    { 0x5dc, offsetof(nv4_d3d_registers_t, tlv_fog_tri_col1), UINT32_MAX, -1 },
+    { 0x5e0, offsetof(nv4_d3d_registers_t, tlv_rhw), 0xffffffc0u, -1 },
+    { 0x818, offsetof(nv4_d3d_registers_t, config), 0xffff5fffu, 17 },
+    { 0x81c, offsetof(nv4_d3d_registers_t, stencil_func), 0xfffffff1u, 18 },
+    { 0x820, offsetof(nv4_d3d_registers_t, stencil_op), 0x00000fffu, 19 },
+    { 0x824, offsetof(nv4_d3d_registers_t, blend), 0xff1111ffu, 20 },
+};
+
+/* The register at `addr`, its kept bits in `mask` and in `valid` its VALID2 bit or -1; NULL for none. The vertex
+   RAM's U, V and RHW (400D00h, 400D40h, 400D80h, 16 each) keep bits 31:6. */
+static uint32_t *
+nv4_d3d_register(nv_t *d, uint32_t addr, uint32_t *mask, int *valid)
+{
+    nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    *mask  = 0xffffffc0u;
+    *valid = -1;
+    if (addr >= NV4_PGRAPH_D3D_VTX_U && addr < NV4_PGRAPH_D3D_VTX_END && !(addr & 3)) {
+        const unsigned word = (addr - NV4_PGRAPH_D3D_VTX_U) >> 2;
+        return word < 16 ? &regs->vtx_u[word] : word < 32 ? &regs->vtx_v[word - 16] : &regs->vtx_m[word - 32];
+    }
+    for (unsigned i = 0; i < sizeof(nv4_d3d_words) / sizeof(nv4_d3d_words[0]); i++) {
+        if (nv4_d3d_words[i].addr != addr)
+            continue;
+        *mask  = nv4_d3d_words[i].mask;
+        *valid = nv4_d3d_words[i].valid;
+        return (uint32_t *) ((uint8_t *) regs + nv4_d3d_words[i].offset);
+    }
+    return NULL;
+}
+
+uint32_t
+nv4_d3d_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    uint32_t       mask;
+    int            valid;
+    const uint32_t *reg = nv4_d3d_register(d, addr, &mask, &valid);
+    (void) completes;
+    return reg ? *reg : 0;
+}
+
+void
+nv4_d3d_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    uint32_t  mask;
+    int       valid;
+    uint32_t *reg = nv4_d3d_register(d, addr, &mask, &valid);
+    if (!reg)
+        return;
+    *reg = value & mask;
+    if (valid >= 0)
+        nv_pgraph_set_valid2(d, 0, 1u << valid);
+}
+
+/* With NV4_TRACE=errors, after a refused method: the texture, control and blend state, and the DMA objects the
+   object's textures come through. */
 static void
 nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
-    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    nv_d3d_source_t source;
+    nv_d3d_source(d, channel, &source);
+    const nv4_triangle_state_t *state = &source.state;
     const uint32_t              dmas  = nv_pgraph_object(d, subchannel)[2];
     pclog("NV4 D3D method=%04x texture0 format=%08x filter=%08x offset=%08x texture1 format=%08x offset=%08x "
           "control=%08x blend=%08x\n", method, state->texture[0].format, state->texture[0].filter,

@@ -554,15 +554,24 @@ nv_pgraph_init(nv_t *d)
     nv4_graph_add_block(d, 0x640, 0x6a0, nv_surface_register_read, nv_surface_register_write);
     nv4_graph_add_block(d, 0x724, 0x724, nv_surface_register_read, nv_surface_register_write);
     nv4_graph_add_block(d, status, status, nv_surface_register_read, nv_surface_register_write);
-    nv4_graph_add_block(d, 0x800, 0x830, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x800, 0x814, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x828, 0x830, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, 0x900, 0x9ff, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, dma_pitch, dma_pitch + 8, nv_m2mf_register_read, nv_m2mf_register_write);
     nv4_graph_add_block(d, 0x1000, 0x100f, nv_m2mf_register_read, nv_m2mf_register_write);
     if (d->chip->tiling)
         nv4_graph_add_block(d, NV10_PGRAPH_TILE_BASE, NV10_PGRAPH_TILE_BASE + NV10_TILE_COUNT * 16 - 1,
                             nv10_pfb_graph_tile_read, nv10_pfb_graph_tile_write);
-    if (!d->chip->celsius)
+    if (!d->chip->celsius) {
+        /* the TNT family's Direct3D registers */
+        nv4_graph_add_block(d, 0x590, 0x59c, nv4_d3d_register_read, nv4_d3d_register_write);
+        nv4_graph_add_block(d, 0x5a8, 0x5b4, nv4_d3d_register_read, nv4_d3d_register_write);
+        nv4_graph_add_block(d, 0x5c0, 0x5e0, nv4_d3d_register_read, nv4_d3d_register_write);
+        nv4_graph_add_block(d, 0x818, 0x824, nv4_d3d_register_read, nv4_d3d_register_write);
+        nv4_graph_add_block(d, NV4_PGRAPH_D3D_VTX_U, NV4_PGRAPH_D3D_VTX_END - 1, nv4_d3d_register_read,
+                            nv4_d3d_register_write);
         return;
+    }
     nv4_graph_add_block(d, 0x550, 0x55f, nv10_celsius_register_read, nv10_celsius_register_write);
     nv4_graph_add_block(d, NV10_PGRAPH_TEX_OFFSET, NV10_PGRAPH_BUNDLE_END - 1, nv10_celsius_register_read,
                         nv10_celsius_register_write);

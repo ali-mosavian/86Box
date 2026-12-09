@@ -642,23 +642,25 @@ typedef struct {
     uint32_t dvd_format, sifm_mode;
 } nv_m2mf_state_t;
 
-/* vid_nv_d3d.c: the gfx3d state a channel's Direct3D state translates to, but for the surfaces and texels a draw
-   reaches, which each draw fills in, and what it was translated for. */
+/* vid_nv_d3d.c: the gfx3d state the Direct3D state translates to, but for the surfaces and texels a draw reaches,
+   which each draw fills in, and what it was translated from and for. */
 typedef struct {
-    gfx3d_state_t state;
-    uint32_t      texture_offset[2][GFX3D_MAX_LEVELS]; /* each level's from the texture's first texel */
-    uint32_t      texture_bytes[2];
-    uint32_t      color_format; /* SURFACE_FORMAT color format */
-    uint8_t       units;        /* the textures bound, a bit each */
-    uint8_t       multitexture; /* class 55h */
-    int8_t        drawable;     /* nv_d3d_translate's result */
-    uint8_t       current;      /* no method changed the state since */
+    gfx3d_state_t        state;
+    uint32_t             texture_offset[2][GFX3D_MAX_LEVELS]; /* each level's from the texture's first texel */
+    uint32_t             texture_bytes[2];
+    nv4_triangle_state_t source;       /* the state it was translated from */
+    uint32_t             color_format; /* SURFACE_FORMAT color format */
+    uint8_t              units;        /* the textures bound, a bit each */
+    uint8_t              multitexture; /* class 55h */
+    int8_t               drawable;     /* nv_d3d_translate's result */
+    uint8_t              translated;   /* a draw translated it */
 } nv_d3d_draw_t;
 
-/* vid_nv_d3d.c */
+/* vid_nv_d3d.c: the TNT family's registers, the GeForce 256 family's state by channel, and the last translation. */
 typedef struct {
-    nv4_triangle_state_t channel[32];
-    nv_d3d_draw_t        draw[32];
+    nv4_d3d_registers_t regs;
+    nv10_d3d_channel_t  nv10[32];
+    nv_d3d_draw_t       draw;
 } nv_d3d_state_t;
 
 /* vid_nv_celsius.c: the gfx3d state the Celsius state translates to, but for the surfaces and texels a draw
@@ -1582,6 +1584,8 @@ int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned bin
 int  nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes);
 
 /* vid_nv_d3d.c */
+uint32_t                nv4_d3d_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv4_d3d_register_write(nv_t *d, uint32_t addr, uint32_t value);
 int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units,
                                          int multitexture, nv_d3d_draw_t *draw);
 extern const nv_class_t nv_d3d5_class;

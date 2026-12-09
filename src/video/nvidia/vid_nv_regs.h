@@ -74,6 +74,7 @@
 #define NV4_PGRAPH_DEBUG_3_DATA_CHECK (1u << 20) /* a method's bad value raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_FORCE_FAIL (1u << 21) /* with DATA_CHECK, every method but the bind raises DATA_ERROR */
 #define NV4_PGRAPH_DEBUG_3_FORMAT_CHECK (1u << 22) /* a vertex without a 3D colour format raises FORMAT_EXCEPTION */
+#define NV4_PGRAPH_DEBUG_3_VERTEX_SLOT (1u << 5) /* a 54h or 55h vertex's second half goes to the vertex VALID names */
 #define NV4_PGRAPH_DEBUG_3_STATE_CHECK (1u << 28) /* a method missing its state raises STATE_INVALID (TNT family) */
 #define NV10_PGRAPH_DEBUG_3_STATE_CHECK (1u << 24) /* the same on the NV10 family */
 #define NV10_PGRAPH_DEBUG_3_STATE3D_CHECK (1u << 27)   /* 3D methods need STATE3D's ownership */
@@ -320,6 +321,8 @@
 #define NV4_PGRAPH_PATTERN_CONFIG       0x810u
 #define NV4_PGRAPH_CHROMA               0x814u
 #define NV4_PGRAPH_CTX_FORMAT           0x830u
+#define NV4_PGRAPH_D3D_VTX_U            0xd00u /* the TNT family's vertex RAM U, V and RHW, 16 each */
+#define NV4_PGRAPH_D3D_VTX_END          0xdc0u
 #define NV4_PGRAPH_PATTERN_COLOR        0x900u /* 64 */
 #define NV4_PGRAPH_PATTERN_COLOR_END    0xa00u
 

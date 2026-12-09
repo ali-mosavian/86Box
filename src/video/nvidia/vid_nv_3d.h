@@ -93,15 +93,36 @@ typedef struct {
     uint32_t offset, format, filter;
 } nv4_texture_state_t;
 
-/* The Direct3D state of one channel, as classes 54h and 55h hold it, and the vertices it draws. */
+/* The Direct3D state classes 54h and 55h draw with, in their methods' words: what nv_d3d_translate takes. On the TNT
+   and TNT2 nv4_d3d_view gathers it from PGRAPH's registers. */
 typedef struct {
     nv4_texture_state_t texture[2];
     uint32_t key, blend, control, fog;
     uint32_t combine_alpha[2], combine_color[2], combine_constant;
     uint32_t stencil_func, stencil_operation;
-    uint32_t vertex[16][10];
-    uint32_t tlv[8]; /* class 48h's vertex words (PGRAPH's TLV registers) in 54h's order, until V stores them */
 } nv4_triangle_state_t;
+
+/* The TNT and TNT2's Direct3D registers, which classes 54h, 55h and 48h write and the resource managers save and
+   load with a channel (envytools' hwtest pgraph_state.cc, pgraph_d3d56_regs; 6.50's nvHalGrLoadChannelContext_NV04):
+   the combiners (400590h-40059Ch), the textures' FORMAT and FILTER (4005A8h-4005B4h), the vertex the TLV methods
+   fill (4005C0h-4005E0h), CONFIG, STENCIL_FUNC, STENCIL_OP and BLEND (400818h-400824h), and the vertex RAM's U, V and
+   RHW (400D00h-400DBCh). The texture offsets, colour key and combine factor are MISC32_0-3, the fog colour MISC24_0,
+   CONFIG's pixel centre DVD_FORMAT bit 0, and a vertex's X, Y, colours and Z the XY vertex RAM. */
+typedef struct {
+    uint32_t rc_alpha[2], rc_color[2];
+    uint32_t tex_format[2], tex_filter[2];
+    uint32_t tlv_xy, tlv_uv[2][2], tlv_z, tlv_color, tlv_fog_tri_col1, tlv_rhw;
+    uint32_t config, stencil_func, stencil_op, blend;
+    uint32_t vtx_u[16], vtx_v[16], vtx_m[16];
+} nv4_d3d_registers_t;
+
+/* The GeForce 256 family's Direct3D state of one channel, as classes 54h, 55h, 94h, 95h and 48h set it, and the
+   vertices it draws. */
+typedef struct {
+    nv4_triangle_state_t state;
+    uint32_t vertex[16][10];
+    uint32_t tlv[8]; /* class 48h's vertex words in 54h's order, until V stores them */
+} nv10_d3d_channel_t;
 
 /* Where a 3D draw goes: the color and depth surfaces, clipped, and where each texture's texels are. */
 typedef struct {
