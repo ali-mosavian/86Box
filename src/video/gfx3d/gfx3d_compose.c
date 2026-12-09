@@ -245,6 +245,37 @@ overlay_read(const gfx3d_memory_t *m, uint32_t a, unsigned int bytes, int wrap, 
     return gfx3d_read_mem(m, a, bytes);
 }
 
+/* Plane k's source row *r as its blank rows place it: 0 where active_rows[k] leaves it blank, else 1 and *r the row
+   of memory it reads, r - blank_top[k]. */
+static inline int
+overlay_active_row(const gfx3d_overlay_t *o, unsigned int k, int *r)
+{
+    const int64_t row = (int64_t) *r - o->blank_top[k];
+
+    if (!o->active_rows[k])
+        return 1;
+    if ((row < 0) || (row >= o->active_rows[k]))
+        return 0;
+    *r = (int) row;
+    return 1;
+}
+
+/* Channel c (Y, U, V; or red, green, blue) of plane k's blank texel: byte 2 - c of blank[k]. */
+static inline int32_t
+overlay_blank(const gfx3d_overlay_t *o, unsigned int k, unsigned int c)
+{
+    return (int32_t) ((o->blank[k] >> (16 - 8 * c)) & 0xff);
+}
+
+/* U (index 0) or V (1) of texel (u, v) of its own plane, or its blank. */
+static int32_t
+overlay_plane_byte(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, unsigned int index, int u, int v, int *ok)
+{
+    if (!overlay_active_row(o, 1, &v))
+        return overlay_blank(o, 1, 1 + index);
+    return (int32_t) overlay_read(m, gfx3d_address(&o->chroma[index], u, v, 1), 1, o->source.wrap, ok);
+}
+
 /* floor(a / 2^n). */
 static int32_t
 floor_shift(int64_t a, unsigned int n)
@@ -330,6 +361,8 @@ overlay_luma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, in
 {
     const gfx3d_surface_t *sf = &o->source;
 
+    if (!overlay_active_row(o, 0, &v))
+        return overlay_blank(o, 0, 0);
     if (gfx3d_chroma_log2(sf->format))
         return (int32_t) overlay_read(m, gfx3d_address(&sf->buffer, u, v, 1), 1, sf->wrap, ok);
     return (int32_t) gfx3d_pair_luma(sf->format, overlay_pair(m, sf, u >> 1, v, ok), (unsigned int) u & 1);
@@ -343,8 +376,9 @@ overlay_chroma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int p, int v, 
     const unsigned int     shift = gfx3d_chroma_log2(sf->format);
 
     if (shift)
-        return (int32_t) overlay_read(m, gfx3d_address(&o->chroma[index], (int) ((uint32_t) p * 2) >> shift, v >> shift, 1), 1,
-                                      sf->wrap, ok);
+        return overlay_plane_byte(m, o, index, (int) ((uint32_t) p * 2) >> shift, v >> shift, ok);
+    if (!overlay_active_row(o, 1, &v))
+        return overlay_blank(o, 1, 1 + index);
     return (int32_t) ((gfx3d_pair_chroma(sf->format, overlay_pair(m, sf, p, v, ok)) >> (8 * index)) & 0xff);
 }
 
@@ -383,13 +417,15 @@ overlay_weigh(const gfx3d_overlay_t *o, int32_t a, int32_t b, uint32_t w)
     return (a * ((1 << n) - f) + b * f + (1 << (n - 1))) >> n;
 }
 
-/* The RGB888 of an RGB source's texel (u, v). */
+/* The RGB888 of an RGB source's texel (u, v), or its blank. */
 static uint32_t
 overlay_color(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, int *ok)
 {
     const gfx3d_surface_t *sf    = &o->source;
     const unsigned int     bytes = gfx3d_bytes_per_pixel(sf->format);
 
+    if (!overlay_active_row(o, 0, &v))
+        return o->blank[0] & 0xffffff;
     return layer_color(sf->format, overlay_read(m, gfx3d_address(&sf->buffer, u, v, bytes), bytes, sf->wrap, ok), o->widen,
                        o->palette);
 }
@@ -460,8 +496,7 @@ overlay_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const gfx3d_o
         int32_t   uv[2];
 
         for (unsigned int p = 0; p < 2; p++)
-            uv[p] = (int32_t) overlay_read(m, gfx3d_address(&o->chroma[p], gfx3d_step_texel(&o->planar_x[p], o->chroma_src_x[p], k), cy, 1), 1,
-                                           sf->wrap, &ok);
+            uv[p] = overlay_plane_byte(m, o, p, gfx3d_step_texel(&o->planar_x[p], o->chroma_src_x[p], k), cy, &ok);
         u = uv[0];
         v = uv[1];
     } else {
@@ -553,12 +588,8 @@ overlay_plane_texel(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, overlay_p
             break;
         case OVERLAY_PLANE_U:
         case OVERLAY_PLANE_V:
-            {
-                const gfx3d_buffer_t *b = &o->chroma[plane - OVERLAY_PLANE_U];
-
-                out[0] = (int32_t) overlay_read(m, gfx3d_address(b, t, v, 1), 1, o->source.wrap, ok);
-                break;
-            }
+            out[0] = overlay_plane_byte(m, o, plane - OVERLAY_PLANE_U, t, v, ok);
+            break;
         default:
             out[0] = overlay_texel(m, o, 0, t, v, ok);
             break;

@@ -1954,6 +1954,11 @@ typedef struct gfx3d_overlay_kernels_t {
      and along x on chroma_x from src_x / 2 when its denominator is not 0, or at each Y tap's pair, texel >> 1, and
      Y's phase.
    - A source with wrap reads its texels and planes modulo its memory's size, a power of two.
+   - With active_rows[k] set, plane k's source row r, the row of its memory a texel would come from (0: Y, or an RGB
+     source's texels; 1: U and V, of their pairs or their planes), reads blank[k] where r < blank_top[k] or r >=
+     blank_top[k] + active_rows[k], else memory row r - blank_top[k]; a filter weighs a blank texel as any other.
+     Channel c of blank[k] (Y, U and V, or red, green and blue) is its byte 2 - c, as the filters take them: after
+     an RGB source's widening and palette. 0: every row from memory.
    - Pixel i covers line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each from its own d; x, width,
      left, right and the keys' positions are in pixels. The source row j is (y - overlay y) >> y_shift, as an
      interlaced field steps its rows; the subpicture's is y - overlay y. */
@@ -1988,6 +1993,9 @@ typedef struct gfx3d_overlay_t {
        widening, a YUV source's pixel after its matrix; NULL: none */
     const uint32_t                *palette;
     const gfx3d_overlay_kernels_t *kernels; /* NULL: filter_x and filter_y */
+    int                            blank_top[2]; /* rows of blank above plane k's active rows; signed */
+    unsigned int                   active_rows[2];
+    uint32_t                       blank[2];
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x

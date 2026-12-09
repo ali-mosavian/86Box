@@ -12447,6 +12447,25 @@ ref_wrapped_byte(int wrap, int64_t a, int *ok)
     return wrap ? scan[a & (SCAN - 1)] : ref_scan_byte(a, ok);
 }
 
+/* Plane k's row *r as its blank rows place it: 0 where it is blank, else 1 and *r its row in memory. */
+static int
+ref_blank_row(const gfx3d_overlay_t *o, int k, int *r)
+{
+    if (!o->active_rows[k])
+        return 1;
+    if ((*r < o->blank_top[k]) || ((int64_t) *r >= (int64_t) o->blank_top[k] + o->active_rows[k]))
+        return 0;
+    *r -= o->blank_top[k];
+    return 1;
+}
+
+/* Channel c (Y, U, V; or red, green, blue) of plane k's blank texel: byte 2 - c of blank[k]. */
+static int
+ref_blank(const gfx3d_overlay_t *o, int k, int c)
+{
+    return (int) (o->blank[k] >> (16 - 8 * c)) & 0xff;
+}
+
 /* Y (channel 0), U (1) or V (2) of texel u, or of pair u for U and V, of row v. */
 static int
 ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
@@ -12454,15 +12473,22 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     const gfx3d_surface_t *sf   = &o->source;
     const int              yuyv = sf->format == GFX3D_FMT_YUYV;
     const int              sh   = (sf->format == GFX3D_FMT_YUV410) ? 2 : 1;
+    const int              k    = !!channel;
     int64_t                pair;
 
     if (ref_planar(sf->format)) {
+        int r = channel ? (v >> sh) : v; /* the row of Y's plane, or of U's or V's */
+
+        if (!ref_blank_row(o, k, &r))
+            return ref_blank(o, k, channel);
         if (!channel)
-            return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + u, ok);
+            return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) r * sf->buffer.pitch + u, ok);
         return ref_wrapped_byte(sf->wrap,
-                                (int64_t) o->chroma[channel - 1].offset + (int64_t) (v >> sh) * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
+                                (int64_t) o->chroma[channel - 1].offset + (int64_t) r * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
                                 ok);
     }
+    if (!ref_blank_row(o, k, &v))
+        return ref_blank(o, k, channel);
     pair = (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) (channel ? (2 * (int64_t) u) : (u & ~1)) * 2;
     if (sf->wrap) {
         if (!channel)
@@ -12543,6 +12569,8 @@ ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     const int              bytes = (sf->format == GFX3D_FMT_ARGB8888) ? 4 : 2;
     uint32_t               raw   = 0;
 
+    if (!ref_blank_row(o, 0, &v))
+        return ref_blank(o, 0, channel);
     for (int b = 0; b < bytes; b++)
         raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) u * bytes + b, ok)
             << (8 * b);
@@ -12648,7 +12676,8 @@ ref_kernel_texel(const gfx3d_overlay_t *o, int yuv, int c, int u, int v, int *ok
     if (!yuv)
         return ref_overlay_rgb(o, c, u, v, ok);
     if (c && o->planar_steps && ref_planar(sf->format))
-        return ref_wrapped_byte(sf->wrap, (int64_t) o->chroma[c - 1].offset + (int64_t) v * o->chroma[c - 1].pitch + u, ok);
+        return ref_blank_row(o, 1, &v) ? ref_wrapped_byte(sf->wrap, (int64_t) o->chroma[c - 1].offset + (int64_t) v * o->chroma[c - 1].pitch + u, ok)
+                                       : ref_blank(o, 1, c);
     return ref_overlay_byte(o, c, u, v, ok);
 }
 
@@ -12748,13 +12777,17 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
         val[c] = a;
     }
     if (o->planar_steps && ref_planar(sf->format)) { /* each plane's nearest, at its own steps */
-        const int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
+        int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
 
-        for (int c = 1; c < 3; c++)
-            val[c] = ref_wrapped_byte(sf->wrap,
-                                      (int64_t) o->chroma[c - 1].offset + (int64_t) cy * o->chroma[c - 1].pitch
-                                          + ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k),
-                                      ok);
+        if (!ref_blank_row(o, 1, &cy))
+            for (int c = 1; c < 3; c++)
+                val[c] = ref_blank(o, 1, c);
+        else
+            for (int c = 1; c < 3; c++)
+                val[c] = ref_wrapped_byte(sf->wrap,
+                                          (int64_t) o->chroma[c - 1].offset + (int64_t) cy * o->chroma[c - 1].pitch
+                                              + ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k),
+                                          ok);
     }
 }
 
@@ -13147,6 +13180,62 @@ test_compose_overlay_rage128(void)
     CHECK(line[0] == 0x11000000);
 }
 
+/* Blank rows: an ARGB8888 source's 2 rows (greys A0h and C0h) under 2 blank rows of 204060h, and blank again past
+   them, each row a source row; filtered between rows half a row down, the edge rows weigh the blank as a texel. A
+   YUYV source's U and V blank on their own: their first row blank (U F0h, V 80h), then memory's first, then blank,
+   under Y 128 from memory throughout. */
+static void
+test_compose_overlay_blank_rows(void)
+{
+    static const uint32_t nearest[6]  = { 0x204060, 0x204060, 0xa0a0a0, 0xc0c0c0, 0x204060, 0x204060 };
+    static const uint32_t filtered[5] = { 0x204060, 0x607080, 0xb0b0b0, 0x708090, 0x204060 };
+    static const uint32_t chroma[3]   = { 0x8257ff, 0x828282, 0x8257ff };
+    gfx3d_memory_t        scan_mem    = { scan, SCAN };
+    gfx3d_overlay_t       o;
+    uint32_t              line[1];
+
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    memset(scan, 0xa0, 3);
+    memset(scan + 64, 0xc0, 3);
+    o.width               = 1;
+    o.height              = 6;
+    o.source.format       = GFX3D_FMT_ARGB8888;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.blank_top[0]        = 2;
+    o.active_rows[0]      = 2;
+    o.blank[0]            = 0x204060;
+    for (int y = 0; y < 6; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | nearest[y]));
+    }
+    o.filter_y = 1;
+    o.step_y   = (gfx3d_step_t) { 8, 16, 16, INT32_MAX, 0 };
+    for (int y = 0; y < 5; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | filtered[y]));
+    }
+
+    memset(&o.blank_top, 0, sizeof(o.blank_top));
+    memset(&o.active_rows, 0, sizeof(o.active_rows));
+    memset(scan, 0x80, 3 * 64);
+    o.filter_y       = 0;
+    o.step_y         = o.step_x;
+    o.source.format  = GFX3D_FMT_YUYV;
+    o.blank_top[1]   = 1;
+    o.active_rows[1] = 1;
+    o.blank[1]       = 0x00f080;
+    for (int y = 0; y < 3; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | chroma[y]));
+    }
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -13499,12 +13588,13 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 15000; n++) {
+    for (int n = 0; n < 18000; n++) {
         gfx3d_overlay_t    o;
-        const int          added = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
-        const int          r128  = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
-        const int          tdfx  = n >= 9000;  /* and those before the 3dfx Banshee's: widen and a palette */
-        const int          taps  = n >= 12000; /* and those before four-tap kernels */
+        const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
+        const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
+        const int          tdfx   = n >= 9000;  /* and those before the 3dfx Banshee's: widen and a palette */
+        const int          taps   = n >= 12000; /* and those before four-tap kernels */
+        const int          blanks = n >= 15000; /* and those before blank rows */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -13651,6 +13741,13 @@ test_compose_overlay(void)
                 kernels.x_spacing_log2[p] = (unsigned int) scan_range(0, 3);
             o.kernels = &kernels;
         }
+        if (blanks)
+            for (int k = 0; k < 2; k++)
+                if (scan_next() % 4) {
+                    o.blank_top[k]   = scan_range(-8, 9);
+                    o.active_rows[k] = (unsigned int) scan_range(1, 40);
+                    o.blank[k]       = scan_next() & 0xffffff;
+                }
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
@@ -13758,6 +13855,7 @@ main(void)
     test_compose_overlay_rage128();
     test_compose_overlay_ramp();
     test_compose_overlay_kernels();
+    test_compose_overlay_blank_rows();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();
