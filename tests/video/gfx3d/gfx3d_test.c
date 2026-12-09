@@ -13023,11 +13023,12 @@ ref_kernel_value(const gfx3d_overlay_t *o, int yuv, int c, int64_t k, int row, i
 }
 
 /* Y, U and V of a YUV overlay at distance k along x and source row row, Y at texel (u0, v0), through its two-tap
-   filters, U and V of planes of their own nearest at their own steps. */
+   filters, U and V of planes of their own nearest at their own steps, which read nothing at the pairs'. */
 static void
 ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0, int val[3], int *ok)
 {
     const gfx3d_surface_t *sf    = &o->source;
+    const int              own   = o->planar_steps && ref_planar(sf->format);
     uint32_t               xw[2] = { 0, 0 };
     int                    v1    = v0;
     uint32_t               vw    = 0;
@@ -13060,7 +13061,7 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
         if (o->halves && ((ref_overlay_texel(&o->step_y, o->src_y, (int64_t) row + 1) - v0) >= 2))
             vw = 128;
     }
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < (own ? 1 : 3); c++) {
         const int h = !!c;
         int       a = ref_overlay_byte(o, c, xt[h][0], v0, ok);
 
@@ -13075,7 +13076,7 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
         }
         val[c] = a;
     }
-    if (o->planar_steps && ref_planar(sf->format)) { /* each plane's nearest, at its own steps */
+    if (own) { /* each plane's nearest, at its own steps */
         int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
 
         if (!ref_blank_row(o, 1, &cy))
@@ -14011,6 +14012,18 @@ random_overlay_step(gfx3d_step_t *s, int limit)
     s->clamp = 1;
 }
 
+/* A step of an overlay's axis of any denominator, held, or not held and its accumulator wrapping past 2^32 along
+   the line at times. */
+static void
+random_walk_step(gfx3d_step_t *s, int limit)
+{
+    s->denominator = (uint32_t) scan_range(2, 1 << 20);
+    s->step        = (uint32_t) scan_range((int) (s->denominator / 8) + 1, (int) (s->denominator * 3));
+    s->clamp       = scan_next() % 2;
+    s->phase       = s->clamp ? (scan_next() % (4 * s->denominator)) : (0u - (uint32_t) scan_range(1, 100 * (int) s->step));
+    s->limit       = limit;
+}
+
 /* The byte address of a frame's pixel (u, v), bytes wide, in rows or in tiles of 2^tw bytes by 2^th rows side by
    side along bands a pitch apart, as gfx3d.h's buffers lay them. */
 static int64_t
@@ -14264,7 +14277,7 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 30000; n++) {
+    for (int n = 0; n < 33000; n++) {
         gfx3d_overlay_t    o;
         const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
@@ -14275,6 +14288,7 @@ test_compose_overlay(void)
         const int          signs  = n >= 21000; /* and those before signed chroma */
         const int          lanes  = n >= 24000; /* and those before an RGB source through the matrix */
         const int          ahead  = n >= 27000; /* and those before a video key ahead of the matrix */
+        const int          walks  = n >= 30000; /* and those before steps of any denominator, or wrapping along x */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -14441,6 +14455,13 @@ test_compose_overlay(void)
             o.rgb_matrix = scan_next() % 2;
         if (ahead)
             o.keys.video_ahead = scan_next() % 2;
+        if (walks) {
+            gfx3d_step_t *axes[4] = { &o.step_x, &o.chroma_x, &o.planar_x[0], &o.planar_x[1] };
+
+            for (int a = 0; a < 4; a++)
+                if (scan_next() % 2)
+                    random_walk_step(axes[a], scan_range(0, 100));
+        }
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
