@@ -2,11 +2,24 @@
 /* tdglide's Glide side: opens the board, puts a case's scene into the buffers through the linear frame buffer, sets
    the case's state and draws its primitive through Glide 2.4 calls, and reads the cell and the pixel counters back.
    Every case starts from the state grSstWinOpen left (grGlideGetState right after it). */
+#include <stdlib.h>
 #include <string.h>
 #include "tdglide.h"
 
 static GrState base_state;
 static u8      tex_data[2][256 * 256 * 2 * 2];
+
+/* The Glide 2 of a version string such as "2.56.00.0459", by its minor series. */
+static int
+glide_of(const char *version)
+{
+    const char *p     = strstr(version, "2.");
+    const int   minor = p ? atoi(p + 2) : 0;
+
+    if (minor >= 60)
+        return TDG_GLIDE_H3;
+    return minor >= 50 ? TDG_GLIDE_CVG : TDG_GLIDE_SST1;
+}
 
 int
 tdg_glide_open(tdg_board *b)
@@ -18,6 +31,8 @@ tdg_glide_open(tdg_board *b)
     grGlideInit();
     if (!grSstQueryHardware(&hw) || hw.num_sst < 1)
         return -1;
+    grGlideGetVersion(b->version);
+    b->glide = glide_of(b->version);
     b->type = hw.SSTs[0].type;
     if (b->type == GR_SSTTYPE_VOODOO) {
         const GrVoodooConfig_t *v = &hw.SSTs[0].sstBoard.VoodooConfig;

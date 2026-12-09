@@ -496,6 +496,16 @@ the layout and both orders.
   alpha channel other than zero or one as one (source) or zero
   (destination); the SST-1 spec lists the full table for it. Found in
   grAlphaBlendFunction of each Glide's decompile.
+- grBufferClear differs per Glide 2. Voodoo Graphics' (2.48) fastfills
+  the clip whatever it clears. Voodoo2's (2.56), with a clip of the
+  screen's width, fills the 32-row tiles it covers (64 under SLI) with
+  the 2D blitter, colour cut to 565 and the alpha in both bytes of the
+  aux, and fastfills the rows above and below; fbiPixelsOut counts no
+  blit. Banshee and Voodoo3's (2.61) fastfills the colour, then points
+  colBufferAddr at the aux buffer and fastfills the depth there as a
+  colour, also under the alpha planes. Both later ones skip a clear
+  with the colour mask off that loads neither depth nor alpha. Found in
+  each grBufferClear decompile; the tdglide guest's counters agree.
 - 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
   (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
   through the overlay, for Direct3D and OpenGL alike. Under Need for

@@ -40,7 +40,15 @@ typedef signed long    s32;
 
 /* ---- the board ---- */
 
+/* The Glide 2 a board runs. 3dfx numbered each chip's apart: 2.4x for Voodoo Graphics, 2.5x for Voodoo2, 2.6x for
+   Banshee and Voodoo3. Where they drive the chip differently the model follows each. */
+enum { TDG_GLIDE_SST1,
+       TDG_GLIDE_CVG,
+       TDG_GLIDE_H3 };
+
 typedef struct tdg_board {
+    char version[80]; /* grGlideGetVersion's */
+    int  glide;       /* TDG_GLIDE_* */
     int type;     /* GR_SSTTYPE_* */
     int tmus;     /* texture units */
     int fb_mb;    /* frame buffer, MB */

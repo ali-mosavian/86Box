@@ -996,52 +996,174 @@ primitive_tris(const tdg_case *c, tri *list, tdg_vertex *pool)
     return n;
 }
 
-/* The row of the clip a FASTFILL holds a cell row to. With the origin at the bottom it counts the clip's rows up from
-   the screen's last, as fbzMode bit 17 has it for FASTFILL alone (SST-1 spec 5.21); a triangle's pixels are clipped at
-   rows from the top whatever the origin. */
-static int
-fastfill_row(const tdg_state *s, int y)
+/* ---- grBufferClear ---- */
+
+/* One fill a grBufferClear makes: the screen rectangle it covers, rows counted from the top; the colour it writes
+   and what it stores in the auxiliary buffer; whether fbiPixelsOut counts it (a FASTFILL does, a 2D blit does not:
+   Voodoo2 spec 5.39). */
+typedef struct fill {
+    int left, top, right, bottom;
+    int rgb;
+    int aux;
+    u16 aux_value;
+    int counted;
+} fill;
+
+/* The clip a FASTFILL fills, in screen rows from the top. With the origin at the bottom it counts the clip's rows up
+   from the screen's last, as fbzMode bit 17 has it for FASTFILL alone (SST-1 spec 5.21); a triangle's pixels are
+   clipped at rows from the top whatever the origin. */
+static fill
+clip_fill(const tdg_state *s)
 {
-    return s->origin == GR_ORIGIN_LOWER_LEFT ? SCREEN_H - 1 - 2 * TDG_Y - y : y;
+    fill f;
+
+    memset(&f, 0, sizeof(f));
+    f.right  = SCREEN_W;
+    f.bottom = SCREEN_H;
+    if (s->clip[2]) {
+        f.left   = TDG_X + s->clip[0];
+        f.right  = TDG_X + s->clip[2];
+        f.top    = TDG_Y + s->clip[1];
+        f.bottom = TDG_Y + s->clip[3];
+    }
+    if (s->origin == GR_ORIGIN_LOWER_LEFT) {
+        const int top = f.top;
+
+        f.top    = SCREEN_H - f.bottom;
+        f.bottom = SCREEN_H - top;
+    }
+    f.counted = 1;
+    return f;
+}
+
+/* A FASTFILL of the clip under the case's fbzMode, after grBufferClear loaded color1 and zaColor: zaColor's alpha or
+   depth only for the planes or the depth buffer it clears; otherwise it writes what zaColor holds, grDepthBiasLevel's
+   level. */
+static fill
+fastfill(const tdg_case *c)
+{
+    const tdg_state *s = &c->st;
+    fill             f = clip_fill(s);
+
+    f.rgb = s->rgb_mask;
+    f.aux = aux_write(s);
+    switch (f.aux) {
+        case AUX_ALPHA:
+            f.aux_value = (u16) (c->pr.clear_alpha & 0xff);
+            break;
+        case AUX_DEPTH:
+            f.aux_value = (u16) c->pr.clear_depth;
+            break;
+        case AUX_OPEN:
+            f.aux_value = (u16) s->depth_bias;
+            break;
+        default:
+            break;
+    }
+    return f;
+}
+
+/* Rows [top, bottom) of a fill. */
+static fill
+rows_of(fill f, int top, int bottom)
+{
+    f.top    = top;
+    f.bottom = bottom;
+    return f;
+}
+
+/* Voodoo2's Glide clears a clip of the whole width with the 2D blitter over the tile rows it covers (32 rows, 64
+   under SLI, where the rows also start one lower with the origin at the bottom), and FASTFILLs the rows above and
+   below. The blit writes the colour cut to 565 and, for the planes, the alpha in both bytes. */
+static int
+cvg_fills(const tdg_board *board, const tdg_case *c, fill *f)
+{
+    const tdg_state *s    = &c->st;
+    const int        tile = board->sli ? 64 : 32;
+    fill             ff   = fastfill(c);
+    int              t0, t1, n = 0;
+
+    if (ff.left != 0 || ff.right != SCREEN_W) {
+        f[0] = ff;
+        return 1;
+    }
+    if (board->sli && s->origin == GR_ORIGIN_LOWER_LEFT)
+        ff = rows_of(ff, ff.top + 1, ff.bottom + 1);
+    t0 = (ff.top + tile - 1) / tile * tile;
+    t1 = ff.bottom / tile * tile;
+    if (t1 > t0) {
+        f[n]           = rows_of(ff, t0, t1);
+        f[n].aux       = ff.aux == AUX_ALPHA || ff.aux == AUX_DEPTH;
+        f[n].aux_value = ff.aux == AUX_ALPHA ? (u16) (ff.aux_value | (ff.aux_value << 8)) : ff.aux_value;
+        f[n++].counted = 0;
+    }
+    if (ff.top < t0)
+        f[n++] = rows_of(ff, ff.top, t0 < ff.bottom ? t0 : ff.bottom);
+    if (t1 >= t0 && t1 != ff.bottom)
+        f[n++] = rows_of(ff, t1, ff.bottom);
+    return n;
+}
+
+/* Banshee and Voodoo3's Glide FASTFILLs the colour alone, then points the colour buffer at the auxiliary buffer and
+   FASTFILLs the depth value there as a colour, undithered: the depth, also when the planes are on. */
+static int
+h3_fills(const tdg_case *c, fill *f)
+{
+    fill ff = fastfill(c);
+    int  n  = 0;
+
+    if (ff.rgb) {
+        f[n]       = ff;
+        f[n++].aux = AUX_NONE;
+    }
+    if (ff.aux == AUX_ALPHA || ff.aux == AUX_DEPTH) {
+        f[n]             = ff;
+        f[n].rgb         = 0;
+        f[n++].aux_value = (u16) c->pr.clear_depth;
+    }
+    return n;
+}
+
+/* The fills a grBufferClear makes on the board's Glide. Voodoo Graphics' FASTFILLs the clip whatever it clears; the
+   later ones make nothing when the colour mask is off and the clear loads neither the planes nor the depth. */
+static int
+clear_fills(const tdg_board *board, const tdg_case *c, fill *f)
+{
+    const int aux = aux_write(&c->st);
+
+    if (board->glide == TDG_GLIDE_SST1) {
+        f[0] = fastfill(c);
+        return 1;
+    }
+    if (!c->st.rgb_mask && aux != AUX_ALPHA && aux != AUX_DEPTH)
+        return 0;
+    return board->glide == TDG_GLIDE_CVG ? cvg_fills(board, c, f) : h3_fills(c, f);
 }
 
 static void
-clear_cell(const tdg_case *c, const tdg_cell *before, tdg_expect *e)
+clear_cell(const tdg_board *board, const tdg_case *c, tdg_expect *e)
 {
-    const tdg_state *s = &c->st;
-    rgba             col = from_argb(c->pr.clear_color);
-    int              i, x, y;
-    u32              area;
+    const rgba col = from_argb(c->pr.clear_color);
+    fill       f[3];
+    const int  n = clear_fills(board, c, f);
+    int        i, k, x, y;
 
-    for (i = 0; i < TDG_PIXELS; i++) {
-        x = i % TDG_W;
-        y = i / TDG_W;
-        e->cell.color[i] = before->color[i];
-        e->cell.aux[i]   = before->aux[i];
-        if (!in_clip(s, x, fastfill_row(s, y)))
-            continue;
-        if (s->rgb_mask) {
-            e->cell.color[i] = to_565(col);
-            e->full[i]       = TDG_ARGB(col.a, col.r, col.g, col.b);
+    for (k = 0; k < n; k++) {
+        for (i = 0; i < TDG_PIXELS; i++) {
+            x = TDG_X + i % TDG_W;
+            y = TDG_Y + i / TDG_W;
+            if (x < f[k].left || x >= f[k].right || y < f[k].top || y >= f[k].bottom)
+                continue;
+            if (f[k].rgb) {
+                e->cell.color[i] = to_565(col);
+                e->full[i]       = TDG_ARGB(col.a, col.r, col.g, col.b);
+            }
+            if (f[k].aux != AUX_NONE)
+                e->cell.aux[i] = f[k].aux_value;
         }
-        /* grBufferClear loads zaColor's alpha or depth only for the planes or the depth buffer it clears; otherwise
-           the FASTFILL writes what zaColor holds, grDepthBiasLevel's level */
-        switch (aux_write(s)) {
-            case AUX_ALPHA:
-                e->cell.aux[i] = (u16) (c->pr.clear_alpha & 0xff);
-                break;
-            case AUX_DEPTH:
-                e->cell.aux[i] = (u16) c->pr.clear_depth;
-                break;
-            case AUX_OPEN:
-                e->cell.aux[i] = (u16) s->depth_bias;
-                break;
-            default:
-                break;
-        }
+        if (f[k].counted)
+            e->counts.out += (u32) (f[k].right - f[k].left) * (u32) (f[k].bottom - f[k].top);
     }
-    area = s->clip[2] ? (u32) (s->clip[2] - s->clip[0]) * (u32) (s->clip[3] - s->clip[1]) : 640UL * 480UL;
-    e->counts.out = area;
 }
 
 /* What feeds the pixel pipeline at a pixel: the fragment, or none. A triangle's coverage on an edge is an open
@@ -1265,7 +1387,7 @@ tdg_ref_run(const tdg_board *board, const tdg_case *c, const tdg_cell *before, c
     e->counts_slack = 0;
 
     if (c->pr.kind == TDG_PRIM_CLEAR) {
-        clear_cell(c, before, e);
+        clear_cell(board, c, e);
         return;
     }
     if (c->pr.kind == TDG_PRIM_LFB) {

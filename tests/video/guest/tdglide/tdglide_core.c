@@ -469,9 +469,9 @@ tdg_main(int argc, char **argv)
         }
     } else
         t.board.tmus = 2;
-    out(&t, "TDGLIDE board type=%d fbi_rev=%d fb=%dMB tmus=%d tmu_rev=%d/%d tmu_mem=%d/%dMB sli=%d", t.board.type,
-        t.board.fbi_rev, t.board.fb_mb, t.board.tmus, t.board.tmu_rev[0], t.board.tmu_rev[1], t.board.tmu_mb[0],
-        t.board.tmu_mb[1], t.board.sli);
+    out(&t, "TDGLIDE board glide=%s type=%d fbi_rev=%d fb=%dMB tmus=%d tmu_rev=%d/%d tmu_mem=%d/%dMB sli=%d",
+        t.board.version, t.board.type, t.board.fbi_rev, t.board.fb_mb, t.board.tmus, t.board.tmu_rev[0],
+        t.board.tmu_rev[1], t.board.tmu_mb[0], t.board.tmu_mb[1], t.board.sli);
     tdg_base_case(&base);
     for (i = 0; tdg_suites[i].name; i++) {
         if (!selected(&t, tdg_suites[i].name))
