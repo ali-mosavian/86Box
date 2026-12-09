@@ -1693,6 +1693,73 @@ test_2d_dvd_columns_scaled(void)
     }
 }
 
+/* VID008, VID025: output row y samples IMAGEIN at row y0 + y × DV_DY, y0 IMAGEIN_POINT's y, and blends the two rows
+   about it bilinearly by the fraction, as class 77h's centre origin does; above the first row or past the last it
+   takes that row. 3.68, 30.82 and 71.84 scale an overlay's rows so, and vppPreScale's bob a field with the point a
+   quarter row up or down. At DV_DY 0.5 (80000h), rows of Y 10h + 40h, U 40h + 20h, V 80h + 10h a row make every
+   blend exact: sampled at p sixteenths of a row, the output is Y 10h + 4p, U 40h + 2p, V 80h + p. The nearest row
+   would give every second output row the row above it. */
+static void
+test_2d_dvd_rows_scaled(void)
+{
+    static const uint32_t points[] = { 0, 0xfffc0000, 0x00040000 }; /* y 0, -1/4, +1/4 row (12.4) */
+    static const uint8_t  classes[] = { 0x38, 0x88 };
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        const uint32_t pitch = classes[c] == 0x88 ? 0x40 : 0x20;
+
+        if (classes[c] == 0x88 && tnt->board < NV3_RIG_GEFORCE256)
+            continue; /* NV10's class */
+        for (unsigned i = 0; i < sizeof(points) / sizeof(points[0]); i++) {
+            nv3_rig_t *r     = nv4_2d_setup(6, 0x01000000 | classes[c], 0);
+            unsigned   wrong = 0;
+            uint32_t   expected[8];
+
+            for (unsigned row = 0; row < 4; row++) /* 4x4, V8YB8U8YA8 */
+                for (unsigned k = 0; k < 2; k++)
+                    put32(r, 0x4000 + row * 0x20 + 4 * k,
+                          (0x80u + 0x10 * row) << 24 | (0x10u + 0x40 * row) << 16 | (0x40u + 0x20 * row) << 8 |
+                              (0x10u + 0x40 * row));
+            for (unsigned at = 0; at < 9 * pitch; at += 4)
+                put32(r, 0x6000 + at, 0x11223344);
+            nv4_method(r, 1, 0x184, H_VRAM);
+            nv4_method(r, 1, 0x188, H_VRAM);
+            nv4_method(r, 1, 0x18c, H_VRAM);
+            nv4_method(r, 1, 0x300, 0);
+            nv4_method(r, 1, 0x304, 0x00080004); /* 4x8 */
+            nv4_method(r, 1, 0x308, 0x00010000 | pitch);
+            nv4_method(r, 1, 0x30c, 0x6000);
+            nv4_method(r, 1, 0x310, 0x100000);
+            nv4_method(r, 1, 0x314, 0x80000);
+            nv4_method(r, 1, 0x318, 0x00040004); /* 4x4 */
+            nv4_method(r, 1, 0x31c, 0x00010020);
+            nv4_method(r, 1, 0x320, 0x4000);
+            nv4_method(r, 1, 0x324, points[i]);
+            nv4_method(r, 1, 0x328, 0x100000);
+            nv4_method(r, 1, 0x32c, 0x80000);
+            nv4_method(r, 1, 0x330, 0x00040004);
+            nv4_method(r, 1, 0x334, 0x00030020);
+            nv4_method(r, 1, 0x338, 0x4000);
+            nv4_method(r, 1, 0x33c, 0);
+            for (unsigned y = 0; y < 8; y++) {
+                const int      at = (int16_t) (points[i] >> 16) + 8 * (int) y;
+                const uint32_t p  = at < 0 ? 0 : at > 48 ? 48 : (uint32_t) at;
+                const uint32_t luma = 0x10 + 4 * p;
+                expected[y] = (0x80 + p) << 24 | luma << 16 | (0x40 + 2 * p) << 8 | luma;
+                for (unsigned x = 0; x < pitch / 4; x++)
+                    wrong += vram32(r, 0x6000 + y * pitch + 4 * x) != (x < 2 ? expected[y] : 0x11223344);
+            }
+            for (unsigned x = 0; x < pitch / 4; x++)
+                wrong += vram32(r, 0x6000 + 8 * pitch + 4 * x) != 0x11223344;
+            CHECK(!wrong, "class %02x point %08x: %u words wrong; rows 0-3 %08x %08x %08x %08x, expected %08x %08x %08x "
+                  "%08x", classes[c], points[i], wrong, vram32(r, 0x6000), vram32(r, 0x6000 + pitch),
+                  vram32(r, 0x6000 + 2 * pitch), vram32(r, 0x6000 + 3 * pitch), expected[0], expected[1], expected[2],
+                  expected[3]);
+            nv3_rig_destroy(r);
+        }
+    }
+}
+
 /* Overlay formats 1 (A8V8U8Y8) and 2 (A4V6YB6A4U6YA6, each pixel's alpha above its Y, the 6-bit values and 4-bit
    alphas widened by their top bits again) blend the overlay picture over the scaled input by its alpha: 0 leaves the
    input, full alpha the overlay (Y A0h, U 90h, V B0h; A2h, 92h, B2h from 6 bits). XP 29.57's vppSubPictureEx sends
@@ -8454,6 +8521,7 @@ static const test_t twod_tests[] = {
     { "DVD methods",             test_2d_dvd_methods            },
     { "DVD across a switch",     test_2d_dvd_across_switch      },
     { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
+    { "DVD rows scaled",         test_2d_dvd_rows_scaled        },
     { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
     { "DVD negative point",      test_2d_dvd_negative_point     },
     { "GDI text",                test_2d_gdi_text               },
