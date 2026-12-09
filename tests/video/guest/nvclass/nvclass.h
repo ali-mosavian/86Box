@@ -81,7 +81,9 @@ typedef struct nvc_mem {
     int          vram;    /* the memory is local video memory */
 } nvc_mem;
 
-#define NVC_MAX_OBJECTS 96
+/* The objects one channel keeps. A boot that runs every suite with no reopen makes about 155 (NV15, XP 6.50); with
+   room for 96 the later 3D suites' objects were never made and their cases read as refused by the RM. */
+#define NVC_MAX_OBJECTS 512
 
 typedef struct nvc_object {
     u32 cls;
