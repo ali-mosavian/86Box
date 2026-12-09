@@ -57,11 +57,15 @@ whereToMove(const Claim &claim)
     return {};
 }
 
-/* A label in the middle of a sentence: "network card 2" */
+/* A part named in the middle of a sentence: "the sound card", but
+   "network card 2" */
 QString
 inSentence(const QString &label)
 {
-    return label.isEmpty() ? label : label.at(0).toLower() + label.mid(1);
+    if (label.isEmpty())
+        return label;
+    const QString lower = label.at(0).toLower() + label.mid(1);
+    return lower.back().isDigit() ? lower : tr("the %1").arg(lower);
 }
 
 }

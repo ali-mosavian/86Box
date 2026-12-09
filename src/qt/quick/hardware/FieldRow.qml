@@ -105,6 +105,14 @@ Item {
                     width: parent.width - 24
                     spacing: 12
 
+                    Icon {
+                        Layout.alignment: Qt.AlignTop
+                        visible: root.field.warn === true
+                        name: "alert"
+                        small: true
+                        color: Theme.warn
+                    }
+
                     Label {
                         Layout.fillWidth: true
                         text: root.field.label || root.field.help || ""
@@ -113,10 +121,8 @@ Item {
                         elide: Text.ElideNone
                     }
 
-                    Button {
+                    LinkButton {
                         visible: (root.field.goTo || "") !== ""
-                        kind: "quiet"
-                        size: "small"
                         text: root.field.goToText || ""
                         onClicked: root.sentTo(root.field.goTo)
                     }

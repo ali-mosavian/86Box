@@ -56,7 +56,7 @@ TEST(Clashes, OnlyTheSameKindOfAnotherPartClashes)
 }
 
 /* The note goes under each part and names the other, with Go to its
-   section */
+   section: "the sound card", but "network card 2" */
 TEST(Clashes, ANoteUnderEachPartNamesTheOther)
 {
     QList<QVariantMap> rows { row("sound.0", "Sound card", "sound", true), row("sound.fm", "FM synth", "sound"), row("net.1.card", "Network card 2", "network") };
@@ -72,7 +72,7 @@ TEST(Clashes, ANoteUnderEachPartNamesTheOther)
     EXPECT_EQ(under.value("goToText"), QStringLiteral("Go to Network"));
 
     EXPECT_EQ(rows.at(3).value("key"), QStringLiteral("net.1.card"));
-    EXPECT_EQ(rows.at(4).value("label"), QStringLiteral("IRQ 5 is also used by sound card, Sound Blaster AWE64. One of the two will not work until either moves."));
+    EXPECT_EQ(rows.at(4).value("label"), QStringLiteral("IRQ 5 is also used by the sound card, Sound Blaster AWE64. One of the two will not work until either moves."));
     EXPECT_EQ(rows.at(4).value("goTo"), QStringLiteral("sound.0"));
 }
 
@@ -80,13 +80,13 @@ TEST(Clashes, AddressesAndChannelsAreNamedAsTheBoardShowsThem)
 {
     const Claim a { QStringLiteral("a"), QStringLiteral("A"), Claim::Kind::Address, 0x220 };
     const Claim b { QStringLiteral("b"), QStringLiteral("B"), Claim::Kind::Address, 0x220 };
-    QList<QVariantMap> rows { row("a", "Card A", "x"), row("b", "Card B", "x") };
+    QList<QVariantMap> rows { row("a", "Card 1", "x"), row("b", "Card 2", "x") };
     noteClashes(rows, clashesOf({ a, b }), {});
-    EXPECT_TRUE(rows.at(1).value("label").toString().startsWith(QStringLiteral("Address 220h is also used by card B, B.")));
+    EXPECT_TRUE(rows.at(1).value("label").toString().startsWith(QStringLiteral("Address 220h is also used by card 2, B.")));
 
     const Claim c { QStringLiteral("a"), QStringLiteral("A"), Claim::Kind::Dma, 1 };
     const Claim d { QStringLiteral("b"), QStringLiteral("B"), Claim::Kind::Dma, 1 };
-    rows = { row("a", "Card A", "x"), row("b", "Card B", "x") };
+    rows = { row("a", "Card 1", "x"), row("b", "Card 2", "x") };
     noteClashes(rows, clashesOf({ c, d }), {});
-    EXPECT_TRUE(rows.at(1).value("label").toString().startsWith(QStringLiteral("DMA channel 1 is also used by card B, B.")));
+    EXPECT_TRUE(rows.at(1).value("label").toString().startsWith(QStringLiteral("DMA channel 1 is also used by card 2, B.")));
 }
