@@ -224,6 +224,7 @@ enum { NV10_CELSIUS_POINT_PARAMETERS_ENABLE = 1 << 0, NV10_CELSIUS_VERTEX_WEIGHT
        NV10_CELSIUS_TEXTURE_KEY_KILL = 3 };
 enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3, NV15_CELSIUS_LOGIC_OP_SHIFT = 12,
        NV15_CELSIUS_LOGIC_OP_ENABLE = 1 << 16 };
+enum { NV10_CELSIUS_CONFIG_W_BUFFER = 1 << 16 }; /* CONFIG, 290h: CONFIG_A bit 23, 54h CONTROL's Z_PERSPECTIVE_ENABLE */
 
 /* The Celsius state that transforms, lights and draws a primitive. */
 typedef struct {
@@ -242,6 +243,7 @@ typedef struct {
     uint32_t color_mask, shade_model, provoking_vertex;
     uint32_t alpha_enable, alpha_func, alpha_ref;
     uint32_t depth_enable, depth_func, depth_write;
+    uint32_t config; /* CONFIG, 290h */
     uint32_t cull_enable, cull_face, front_face;
     uint32_t blend, blend_color, dither;
     uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];

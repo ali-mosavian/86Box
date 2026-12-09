@@ -504,7 +504,7 @@ texture unit 0's environment color and constant 1 for unit 1's.
 
 | Method | Name | Data | Effect | B/E |
 | --- | --- | --- | --- | --- |
-| `0290h` | CONFIG (rnndb UNK0290) | Only bits 0, 8–11, 12, 16, 20, 24; bit 8 needs bit 16 | Bit 0 → `MMIO 400E70h` bit 25, bit 16 → `MMIO 400E70h` bit 23, bits 11:8 → `MMIO 400E7Ch[13:10]`, bit 20 → `MMIO 400E7Ch` bit 6, bit 24 → `MMIO 400E7Ch` bit 2, bit 12 → `MMIO 400E88h` bit 29. Meaning not documented; NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau write `00100001h`, NVIDIA's Direct3D driver (45.23, 71.84) `00100000h`. | ok |
+| `0290h` | CONFIG (rnndb UNK0290) | Only bits 0, 8–11, 12, 16, 20, 24; bit 8 needs bit 16 | Bit 0 → `MMIO 400E70h` bit 25, bit 16 → `MMIO 400E70h` bit 23, bits 11:8 → `MMIO 400E7Ch[13:10]`, bit 20 → `MMIO 400E7Ch` bit 6, bit 24 → `MMIO 400E7Ch` bit 2, bit 12 → `MMIO 400E88h` bit 29. Bit 16 is the W buffer ([depth tests](#depth-stencil-and-alpha-tests)); the other bits' meaning is not documented. NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau write `00100001h`, NVIDIA's Direct3D driver (45.23, 71.84) `00100000h`, and 30.82's (`sub_B02D1100`) adds bit 16 for D3DZB_USEW, bit 8 with it under a capability flag, bit 0 for stencil and bit 28 on NV17. | ok |
 | `0294h` | LIGHT_MODEL | Bit 0 VERTEX_SPECULAR, 1 SEPARATE_SPECULAR, 2 attenuation mode, 16 LOCAL_VIEWER; others invalid | `MMIO 400F40h` bits 19, 20, 18; `MMIO 400F44h` bit 28 | ok |
 | `0298h` | COLOR_MATERIAL | Bit 0 emission, 1 ambient, 2 diffuse, 3 specular from the vertex color; other bits warning 1 | `MMIO 400F40h[24:21]` | ok |
 | `029Ch` | FOG_MODE | `2601h` linear, `0800h`, `0801h`, `0802h`, `0803h` | Code 0, 1, 3, 5, 7 in `MMIO 400F48h[2:0]`; other values warning 1 | W |
@@ -1028,6 +1028,12 @@ bit `3 − (2s + d)`, so AND is 1, COPY 3 and NOOP 5.
   neither tested nor written.
 - Z16 stores depth in 16 bits. Z24S8 stores depth in bits 31:8 and stencil in
   bits 7:0. On NV15 the zeta pixel follows the color format (see `96h:0208h`).
+- W buffer (`0290h` bit 16, CONFIG_A bit 23, the bit the legacy CONTROL's bit 23
+  sets): the depth is 1/win.w, not window Z, in unsigned fixed point over the
+  zeta's range, held to 1, as on the TNT
+  ([NV4 chapter](nvidia-nv4.md#direct3d)). 30.82's Direct3D sets it for
+  D3DZB_USEW; where it sets the W range was not found. The stored word is not
+  documented; the `*-wbuffer-s*` class cases log it.
 
 For example, write mask `F0h`, read mask `0Fh` and masked EQUAL against
 reference `4Dh` separate the pass, depth-fail and stencil-fail cases.
@@ -1517,7 +1523,7 @@ On NV10 the CONTROL word becomes CONFIG_A (`MMIO 400E70h`): bits masked with
 `3FCF5FFFh`, both comparison codes minus 1 and, for `54h`, bits 29:25 = `1Eh`.
 Z format bit 31 (FLOAT) goes to RASTER (`MMIO 400E88h`) bit 29, which
 `96h:0290h` bit 12 also sets; bit 23, the W buffer, stays in CONFIG_A
-bit 23, which `96h:0290h` bit 16 also sets. How FLOAT Z is stored is not
+bit 23, which `96h:0290h` bit 16 also sets, and both draw by W. How FLOAT Z is stored is not
 documented ([NV4 chapter](nvidia-nv4.md#direct3d), W buffer and FLOAT Z).
 [NV4 3D class fields](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv4_3d.xml) · [D3D5/D3D6 method tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_d3d56.cc) · [NV10 translation tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_emu_d3d56.cc) · [TEXTUREMAPBLEND](https://techshelps.github.io/MSDN/DXFOUND/devdoc/good/directx/d3dimref_7fs4.htm)
 
@@ -1980,8 +1986,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   detail drops by MIN_LOD, so below MIN_LOD the magnify filter samples that
   level where the hardware may take the minify filter (gfx3d has no LOD clamp).
 - Stored and not applied: TEX_ENABLE ANISOTROPY (5:4; gfx3d has no
-  anisotropic filter), `0290h` CONFIG (W buffer, stencil write, bits 12 and
-  20), and XF_NOP/XF_SYNC (`0CF8h`/`0CFCh`), whose PIPE staging words `4478h`
+  anisotropic filter), `0290h` CONFIG bits other than 16 (stencil write, bits
+  8–12, 20 and 24), and XF_NOP/XF_SYNC (`0CF8h`/`0CFCh`), whose PIPE staging words `4478h`
   and `447Ch` are not mapped.
 - A texture outside VRAM's linear map is fetched through its DMA object into
   memory of its own. That memory stays the same until no held draw samples
@@ -2076,9 +2082,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:0238h`, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
   combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
-  The legacy translation suggests meanings: `0290h` bits 0, 16 and 12 fill the
-  CONFIG_A and RASTER bits of CONTROL's stencil write, Z perspective and FLOAT
-  Z, and bit 27 receives the `54h` mask-bit MSB flag, so it may make the mux test
+  The legacy translation suggests meanings: `0290h` bits 0 and 12 fill the
+  CONFIG_A and RASTER bits of CONTROL's stencil write and FLOAT Z (bit 16, Z
+  perspective, is the W buffer), and bit 27 receives the `54h` mask-bit MSB flag, so it may make the mux test
   the alpha MSB (1) or LSB (0). NVIDIA's drivers never write `03F8h`, `0114h`
   or `0CF4h`; they write `03F0h` = 3 and `0238h` = 0 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
   mode 0, and never enable the mux. Searched for `0114h`, `0238h`, `03F0h` and

@@ -699,7 +699,7 @@ nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_w
    row 39h; bypass scales the submitted position by row 0Ch and offsets it by row 0Dh, the first two rows of modelview
    1, or by row 0Eh with XF mode A bit 29 (pgraph_celsius_xf_bypass). Celsius biases the screen origin by 2048 on both
    axes, and Z is in depth units. Each unit's w is the RHW, which gfx3d's perspective divides by, but a cube map's
-   direction is taken times it, as gfx3d interpolates it as given. */
+   direction is taken times it, as gfx3d interpolates it as given. The RHW is the W buffer's W too. */
 static gfx3d_vertex_t
 nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
 {
@@ -719,6 +719,7 @@ nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *
     }
     gfx3d_vertex_t out = { x + 2048.0f, y + 2048.0f, vertex->attr };
     out.attr.z = z / window->depth_max;
+    out.attr.w = w;
     for (unsigned unit = 0; unit < 2; unit++) {
         gfx3d_coord_t *coord = &out.attr.tex[unit];
         if (window->cube[unit]) {

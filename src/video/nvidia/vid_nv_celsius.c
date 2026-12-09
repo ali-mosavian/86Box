@@ -320,6 +320,9 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     st->depth_func = (gfx3d_compare_t) (raster->depth_func & 7);
     st->depth_bits = depth_bits;
     st->depth_shift = depth_bits == 24 ? 8 : 0;
+    /* CONFIG bit 16, the W buffer, which 30.82's Direct3D sends for D3DZB_USEW: the depth is 1/RHW as 54h's CONTROL
+       bit 23 makes it, the same CONFIG_A bit. FLOAT Z (bit 12) goes in fixed point too, as there. */
+    st->depth_source = (raster->config & NV10_CELSIUS_CONFIG_W_BUFFER) ? GFX3D_DEPTH_W_FIXED : GFX3D_DEPTH_Z;
     if (depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE)) {
         st->stencil_test = 1;
         st->stencil_write_mask = raster->stencil[0];
@@ -1459,7 +1462,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             nv_surface_offset(d, method == NV10_3D_COLOR_OFFSET ? 2 : 3, 63, data);
             return 1;
         case NV10_3D_CONFIG:
-            celsius->config = data & 0x01111101;
+            raster->config = data & 0x01111101;
             return 1;
         case NV10_3D_LIGHT_MODEL: raster->light_model = data & 0x10007; return 1;
         case NV10_3D_COLOR_MATERIAL: raster->color_material = data & 0xf; return 1;
@@ -1782,9 +1785,9 @@ static const nv10_bundle_field_t nv10_bundle_fields[] = {
     NV10_BUNDLE_BITS(0xe70, 14, 1, raster.depth_enable, 0),
     NV10_BUNDLE_CODE(0xe70, 16, 4, raster.depth_func, nv10_compare_codes),
     NV10_BUNDLE_BITS(0xe70, 22, 1, raster.dither, 0),
-    NV10_BUNDLE_BITS(0xe70, 23, 1, config, 16),
+    NV10_BUNDLE_BITS(0xe70, 23, 1, raster.config, 16),
     NV10_BUNDLE_BITS(0xe70, 24, 1, raster.depth_write, 0),
-    NV10_BUNDLE_BITS(0xe70, 25, 1, config, 0),
+    NV10_BUNDLE_BITS(0xe70, 25, 1, raster.config, 0),
     NV10_BUNDLE_BITS(0xe70, 26, 1, raster.color_mask, 24), /* A, R, G, B */
     NV10_BUNDLE_BITS(0xe70, 27, 1, raster.color_mask, 16),
     NV10_BUNDLE_BITS(0xe70, 28, 1, raster.color_mask, 8),
@@ -1798,14 +1801,14 @@ static const nv10_bundle_field_t nv10_bundle_fields[] = {
     NV10_BUNDLE_CODE(0xe78, 4, 4, raster.stencil[5], nv10_stencil_op_codes),
     NV10_BUNDLE_CODE(0xe78, 8, 4, raster.stencil[6], nv10_stencil_op_codes),
     NV10_BUNDLE_BITS(0xe7c, 0, 1, raster.provoking_vertex, 0), /* CONFIG_B */
-    NV10_BUNDLE_BITS(0xe7c, 2, 1, config, 24),
+    NV10_BUNDLE_BITS(0xe7c, 2, 1, raster.config, 24),
     NV10_BUNDLE_BITS(0xe7c, 4, 1, bundle_kept[0], 4),
     NV10_BUNDLE_BITS(0xe7c, 5, 1, raster.specular, 0),
-    NV10_BUNDLE_BITS(0xe7c, 6, 1, config, 20),
+    NV10_BUNDLE_BITS(0xe7c, 6, 1, raster.config, 20),
     NV10_BUNDLE_CODE(0xe7c, 7, 1, raster.shade_model, nv10_shade_codes),
     NV10_BUNDLE_BITS(0xe7c, 8, 1, raster.fog_enable, 0),
     NV10_BUNDLE_BITS(0xe7c, 9, 1, raster.raster_enables, 0),
-    NV10_BUNDLE_BITS(0xe7c, 10, 4, config, 8),
+    NV10_BUNDLE_BITS(0xe7c, 10, 4, raster.config, 8),
     NV10_BUNDLE_BITS(0xf40, 0, 16, raster.lights, 0), /* XF mode A */
     NV10_BUNDLE_BITS(0xf40, 16, 2, raster.fog_source, 0),
     NV10_BUNDLE_BITS(0xf40, 18, 1, raster.light_model, 2),

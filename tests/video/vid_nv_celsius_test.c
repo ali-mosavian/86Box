@@ -37,6 +37,7 @@ static gfx3d_state_t drawn;
 static unsigned      drawn_lines;    /* lines the draws carry */
 static float         drawn_ends[16][4]; /* x0, y0, x1, y1 of each */
 static float         drawn_fog;         /* the fog factor of the last draw's first vertex */
+static gfx3d_vertex_t drawn_triangle[3]; /* the last draw's first triangle */
 static unsigned      draws;
 
 void
@@ -243,6 +244,8 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
     (void) texels;
     drawn = *state;
     drawn_fog = primitive->count ? primitive->vertex[0][0].attr.fog : -1.0f;
+    if (primitive->kind == NV10_CELSIUS_TRIANGLE && primitive->count)
+        memcpy(drawn_triangle, primitive->vertex[0], sizeof(drawn_triangle));
     draws++;
     for (unsigned i = 0; primitive->kind == NV10_CELSIUS_LINE && i < primitive->count && drawn_lines < 16; i++) {
         const gfx3d_vertex_t *v = primitive->vertex[i];
@@ -847,7 +850,7 @@ test_bundle_words(void)
     for (unsigned i = 0; i < 7; i++)
         nv10_celsius_register_write(d, address[i], words[i]);
     pipe_access(d, 0x40, &primitive, 1, 1);
-    CHECK(!memcmp(&c->raster, &before->raster, sizeof(c->raster)) && c->config == before->config &&
+    CHECK(!memcmp(&c->raster, &before->raster, sizeof(c->raster)) &&
               c->viewport_clip_mode == before->viewport_clip_mode && c->primitive == 5,
           "writing the words back restores the state: alpha func %x, stencil fail %x, fog %x, texgen T %x",
           c->raster.alpha_func, c->raster.stencil[4], c->raster.fog_mode, c->raster.texgen_mode[0][1]);
@@ -1241,6 +1244,69 @@ test_polygon_offset(void)
     free(d);
 }
 
+/* Class 56h's triangle over (0, 0), (16, 0), (0, 16) in bypass, at depth `z` of the Z16 zeta's range and RHW `rhw`,
+   drawn through gfx3d into `vram`, the 64 x 64 R5G6B5 target with its zeta at 32 KB that the stubs describe. */
+static void
+draw_depth_triangle(nv_t *d, const nv_class_t *cls, uint8_t *vram, float z, float rhw)
+{
+    static const float corners[3][2] = { { 0, 0 }, { 16, 0 }, { 0, 16 } };
+    const gfx3d_memory_t memory = { vram, 65536 };
+    cls->method(d, cls, 0, 0, 0xdfc, 5);
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0xc18, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0xc1c, float_word(corners[v][1]));
+        cls->method(d, cls, 0, 0, 0xc20, float_word(z * 65535.0f));
+        cls->method(d, cls, 0, 0, 0xc24, float_word(rhw));
+    }
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    gfx3d_draw_triangle(&memory, &drawn, &drawn_triangle[0], &drawn_triangle[1], &drawn_triangle[2], 0.5f);
+}
+
+/* The W buffer: CONFIG (0290h) bit 16, which 30.82's Direct3D state sends for D3DZB_USEW. It sets CONFIG_A bit 23
+   (envytools' MthdCelsiusConfig), as the NV10 translation of 54h's CONTROL bit 23, Z_PERSPECTIVE_ENABLE, does
+   (MthdEmuD3D56Control), so the depth is 1/RHW as there: W in unsigned fixed point over the zeta's range, held to 1.
+   On a Z16 zeta held at its greatest, under LESS with Z writes, a triangle at depth 0.75 and RHW 4, then one at
+   depth 0.125 and RHW 2: by W the first one's 0.25 stays in front, by Z the second one draws. */
+static uint16_t
+w_buffer_zeta(int w)
+{
+    static uint8_t vram[65536];
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    uint16_t zeta;
+    d->chip = &chip;
+    memset(vram, 0xff, sizeof(vram));
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 0, 0, 0x440 + 4 * i, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0));
+    }
+    cls->method(d, cls, 0, 0, 0x398, float_word(65536.0f));
+    cls->method(d, cls, 0, 0, 0x2c0, 0x083f0800); /* the window clip: pixels 0-63 */
+    cls->method(d, cls, 0, 0, 0x2e0, 0x083f0800);
+    cls->method(d, cls, 0, 0, 0x290, 0x00100000u | (uint32_t) w << 16);
+    cls->method(d, cls, 0, 0, 0x30c, 1);
+    cls->method(d, cls, 0, 0, 0x354, 0x201); /* LESS */
+    cls->method(d, cls, 0, 0, 0x35c, 1);
+    draw_depth_triangle(d, cls, vram, 0.75f, 4.0f);
+    draw_depth_triangle(d, cls, vram, 0.125f, 2.0f);
+    memcpy(&zeta, &vram[32768 + 1 * 128 + 1 * 2], sizeof(zeta));
+    free(d);
+    return zeta;
+}
+
+static void
+test_w_buffer(void)
+{
+    uint16_t zeta = w_buffer_zeta(1);
+    CHECK(drawn.depth_source == GFX3D_DEPTH_W_FIXED && zeta == 0x3fff, "W buffer: source %d, zeta %04x",
+          (int) drawn.depth_source, zeta);
+    zeta = w_buffer_zeta(0);
+    CHECK(drawn.depth_source == GFX3D_DEPTH_Z && zeta == 0x1fff, "by Z: source %d, zeta %04x", (int) drawn.depth_source,
+          zeta);
+}
+
 /* TEX_FORMAT wrap modes 1-5 (Mesa's nv10_state_tex.c: GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE,
    GL_CLAMP_TO_BORDER, GL_CLAMP): 5 clamps the coordinate to the map like 3, the border colour aside. */
 static void
@@ -1403,6 +1469,7 @@ main(void)
     test_translate_once();
     test_polygon_outline();
     test_polygon_offset();
+    test_w_buffer();
     test_constant_blend();
     test_window_clip();
     test_texture_data_errors();
