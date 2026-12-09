@@ -299,6 +299,7 @@ CPU       *cpu_s     = &cpu_25mhz;
 cpu_state_t cpu_state;
 double      cpu_busspeed = 8000000.0;
 int         is286        = 1;
+int         is386        = 1;
 int         is_nec       = 0;
 int         machine      = 0;
 const machine_t machines[1];
@@ -306,10 +307,11 @@ const machine_t machines[1];
 int machine_at_wd76c10_init(const machine_t *model) { (void) model; return 0; }
 int machine_xt_ibm5550_init(const machine_t *model) { (void) model; return 0; }
 int machine_xt_ibm5535_init(const machine_t *model) { (void) model; return 0; }
+void cpu_bus_stall(int clocks) { (void) clocks; }
 void ibm5140_clock_wake(void) { }
-bool m808x_86box_active(void) { return false; }
-bool m808x_86box_dma_try_request_ex(unsigned wait_clocks, void (*ack_callback)(void *opaque), void *opaque) { (void) wait_clocks; (void) ack_callback; (void) opaque; return false; }
-bool m808x_86box_dma_cancel_request_ex(void (*ack_callback)(void *opaque), void *opaque) { (void) ack_callback; (void) opaque; return false; }
+bool xtce_active(void) { return false; }
+bool xtce_dma_try_request_ex(unsigned wait_clocks, void (*ack_callback)(void *opaque), void *opaque) { (void) wait_clocks; (void) ack_callback; (void) opaque; return false; }
+bool xtce_dma_cancel_request_ex(void (*ack_callback)(void *opaque), void *opaque) { (void) ack_callback; (void) opaque; return false; }
 void nmi_raise(void) { }
 void ps2_cache_clean(void) { }
 void refreshread(void) { }
