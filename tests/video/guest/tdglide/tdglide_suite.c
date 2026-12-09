@@ -638,9 +638,11 @@ suite_origin(tdg *t, tdg_emit emit, const tdg_case *base)
             CORNERS(&c, r, 255.0f, 0.0f, 0.0f, 255.0f);
             CORNERS(&c, g, 0.0f, 0.0f, 255.0f, 255.0f);
         } else {
+            /* the clip's rows counted up from the screen's last, which a FASTFILL takes them as, cell rows 6-19 */
             c.pr.kind = TDG_PRIM_CLEAR;
             c.pr.clear_color = TDG_ARGB(0, 99, 199, 9);
-            c.st.clip[0] = 4, c.st.clip[1] = 6, c.st.clip[2] = 30, c.st.clip[3] = 20;
+            c.st.clip[0] = 4, c.st.clip[1] = SCREEN_H - 2 * TDG_Y - 20;
+            c.st.clip[2] = 30, c.st.clip[3] = SCREEN_H - 2 * TDG_Y - 6;
         }
         tdg_case_id(&c, "origin-lower-%s", k == 0 ? "tri" : (k == 1 ? "gouraud" : "clipclear"));
         tdg_case_calls(&c, "grSstOrigin(1)");

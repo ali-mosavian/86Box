@@ -22,7 +22,9 @@ typedef unsigned short u16;
 typedef unsigned long  u32;
 typedef signed long    s32;
 
-/* The cell: the screen rectangle a case draws in and reads back. */
+/* The screen, 640x480, and the cell: the rectangle of it a case draws in and reads back. */
+#define SCREEN_W 640
+#define SCREEN_H 480
 #define TDG_X 64
 #define TDG_Y 64
 #define TDG_W 64

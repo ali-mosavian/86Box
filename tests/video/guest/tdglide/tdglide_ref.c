@@ -9,8 +9,6 @@
 #include <string.h>
 #include "tdglide.h"
 
-#define SCREEN_H 480
-
 /* ---- conventions ---- */
 
 #define CONV_SAMPLE_HALF   1
@@ -998,6 +996,15 @@ primitive_tris(const tdg_case *c, tri *list, tdg_vertex *pool)
     return n;
 }
 
+/* The row of the clip a FASTFILL holds a cell row to. With the origin at the bottom it counts the clip's rows up from
+   the screen's last, as fbzMode bit 17 has it for FASTFILL alone (SST-1 spec 5.21); a triangle's pixels are clipped at
+   rows from the top whatever the origin. */
+static int
+fastfill_row(const tdg_state *s, int y)
+{
+    return s->origin == GR_ORIGIN_LOWER_LEFT ? SCREEN_H - 1 - 2 * TDG_Y - y : y;
+}
+
 static void
 clear_cell(const tdg_case *c, const tdg_cell *before, tdg_expect *e)
 {
@@ -1011,7 +1018,7 @@ clear_cell(const tdg_case *c, const tdg_cell *before, tdg_expect *e)
         y = i / TDG_W;
         e->cell.color[i] = before->color[i];
         e->cell.aux[i]   = before->aux[i];
-        if (!in_clip(s, x, y))
+        if (!in_clip(s, x, fastfill_row(s, y)))
             continue;
         if (s->rgb_mask) {
             e->cell.color[i] = to_565(col);

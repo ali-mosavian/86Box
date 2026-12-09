@@ -5,9 +5,6 @@
 #include <string.h>
 #include "tdglide.h"
 
-#define SCREEN_W 640
-#define SCREEN_H 480
-
 static GrState base_state;
 static u8      tex_data[2][256 * 256 * 2 * 2];
 
