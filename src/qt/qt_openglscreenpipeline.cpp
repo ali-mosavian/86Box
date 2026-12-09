@@ -37,8 +37,9 @@ tr(const char *text)
     return QCoreApplication::translate("OpenGLScreenPipeline", text);
 }
 
-/* The state Qt Quick's own drawing finds OpenGL in, put back after the
-   effects: its renderer binds its vertex array once */
+/* The state Qt Quick's last draw left OpenGL in, such as blending by a
+   text's colour, a clip or a colour mask: cleared for the effects and put
+   back after them, as its renderer binds its vertex array once */
 class SavedState {
 public:
     explicit SavedState(QOpenGLExtraFunctions &gl)
@@ -53,11 +54,16 @@ public:
         gl.glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
         gl.glActiveTexture(GL_TEXTURE0);
         gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-        for (int i = 0; i < switches; i++)
+        gl.glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+        for (int i = 0; i < switches; i++) {
             on[i] = gl.glIsEnabled(names[i]);
+            gl.glDisable(names[i]);
+        }
+        gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     ~SavedState()
     {
+        gl.glColorMask(mask[0], mask[1], mask[2], mask[3]);
         for (int i = 0; i < switches; i++) {
             if (on[i])
                 gl.glEnable(names[i]);
@@ -76,8 +82,8 @@ public:
     }
 
 private:
-    static constexpr int    switches       = 5;
-    static constexpr GLenum names[switches] = { GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_CULL_FACE, GL_FRAMEBUFFER_SRGB };
+    static constexpr int    switches       = 6;
+    static constexpr GLenum names[switches] = { GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE, GL_FRAMEBUFFER_SRGB };
 
     QOpenGLExtraFunctions &gl;
     GLint                  drawBuffer  = 0;
@@ -89,6 +95,7 @@ private:
     GLint                  unit        = GL_TEXTURE0;
     GLint                  texture     = 0;
     GLboolean              on[switches] = {};
+    GLboolean              mask[4]      = {};
 };
 
 }

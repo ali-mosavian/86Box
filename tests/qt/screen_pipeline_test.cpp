@@ -21,6 +21,7 @@
 #include <QCoreApplication>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QQuickWindow>
 
 #include <memory>
@@ -123,6 +124,25 @@ TEST_F(OpenGLScreenPipelineTest, DrawsThePictureThroughTheEffectsTheRightWayUp)
     EXPECT_EQ(top(), 0x00ffffu);
     EXPECT_EQ(bottom(), 0xffff00u);
     EXPECT_EQ(problem(0), "");
+}
+
+/* Qt Quick's last draw left blending by a text's colour, a clip and a
+   colour mask, and the picture came out dark and green */
+TEST_F(OpenGLScreenPipelineTest, TheEffectsDrawWhateverStateQtQuickLeft)
+{
+    QObject::connect(window.get(), &QQuickWindow::beforeSynchronizing, window.get(), [] {
+        QOpenGLFunctions *gl = QOpenGLContext::currentContext()->functions();
+        gl->glEnable(GL_BLEND);
+        gl->glBlendFunc(GL_CONSTANT_COLOR, GL_ONE_MINUS_SRC_COLOR);
+        gl->glBlendColor(0, 0.2f, 0.2f, 1);
+        gl->glColorMask(GL_FALSE, GL_TRUE, GL_TRUE, GL_TRUE);
+        gl->glEnable(GL_SCISSOR_TEST);
+        gl->glScissor(0, 0, 1, 1);
+    }, Qt::DirectConnection);
+    ASSERT_TRUE(effects.add(invert()));
+    settle();
+    EXPECT_EQ(top(), 0x00ffffu);
+    EXPECT_EQ(bottom(), 0xffff00u);
 }
 
 TEST_F(OpenGLScreenPipelineTest, WithoutEffectsThePictureIsPlainAgain)
