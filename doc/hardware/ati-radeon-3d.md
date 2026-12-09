@@ -274,7 +274,7 @@ TCL: Mesa on the R100), 0164h (list, Radeon, RGBA: Mesa on the RV100), 0138h and
 | 12 | VTX_W0_NORMALIZE | The W buffer's W divided by SE_W0_RANGE (ATI's drivers, see [Depth](#depth-and-stencil)) |
 | [15:13] | — | |
 | 16 | VTX_W0_IS_NOT_1_OVER_W0 | W0 holds W; the SE takes 1/W0. Clear: W0 holds 1/W |
-| 17, 19, 21, 23 | VTX_STn_PRE_MULT_1_OVER_W0 | Set n's S and T arrive multiplied by 1/W |
+| 17, 19, 21, 23 | VTX_STn_PRE_MULT_1_OVER_W0 | Set n's S and T arrive multiplied by 1/W; no driver sets them (`threed_perspective_tests`) |
 | 26 | TEX1_W_ROUTING | 1: set 1 divides by its own Q1; 0: by W0 alone |
 
 Traced values: 00000003h (Catalyst and XP Direct3D: screen coordinates, W0 = RHW), 04010000h (Catalyst 6.2 and
@@ -366,9 +366,9 @@ the 2D engine ([2D](ati-radeon-2d.md)).
 | 2Ah | 3D_DRAW_INDX | [0] VTX_FMT, [1] VF_CNTL (WALK 1), [2..] indices; count = 2 + ceil(n/2) | Mesa; 7189 Direct3D | vertices from the 2Fh arrays |
 | 2Fh | 3D_LOAD_VBPNTR | [0] array count, then per pair of arrays a size/stride dword and two addresses | 7189; Catalyst 6.2 loads but never draws from them | up to 12 arrays |
 | 32h | 3D_CLEAR_ZMASK | [0] first, [1] count, [2] mask | Catalyst 6.2, 7189, DRM | fills the depth ([HyperZ](#hyperz)) |
-| 33h | INDX_BUFFER | [0] & 8000FFFFh = 80000810h, [1] address, ... | DRM: R200 only | not taken |
-| 34h-36h | 3D_DRAW_VBUF_2, _IMMD_2, _INDX_2 | as 28h-2Ah without VTX_FMT | DRM refuses them with R100 microcode | not taken |
-| 37h | 3D_CLEAR_HIZ | [0] first, [1] count (DRM 3CC0h), [2] mask | DRM: R200 microcode only ("r100 ... have no high-level z-buffer") | not taken |
+| 33h | INDX_BUFFER | [0] & 8000FFFFh = 80000810h, [1] address, ... | DRM: R200 only | not taken (`threed_r200_packets_tests`) |
+| 34h-36h | 3D_DRAW_VBUF_2, _IMMD_2, _INDX_2 | as 28h-2Ah without VTX_FMT | DRM refuses them with R100 microcode | not taken (`threed_r200_packets_tests`) |
+| 37h | 3D_CLEAR_HIZ | [0] first, [1] count (DRM 3CC0h), [2] mask | DRM: R200 microcode only ("r100 ... have no high-level z-buffer") | not taken, the depth kept (`threed_r200_packets_tests`) |
 
 Sources: Linux radeon_drv.h, radeon_state.c (radeon_check_and_fixup_packet3), r100d.h and r100.c; Mesa
 radeon_ioctl.c and radeon_sanity.c; traces. Mesa puts a type-2 packet ahead of each type-3; Mesa 7.7.1 under KMS
@@ -858,7 +858,7 @@ draws nothing when the format is not drawn or the colour offset lies outside MC_
 | | [19:18] DEPTH_ENDIAN | 0 none, 1 word, 2 dword swap |
 | RB3D_ZSTENCILCNTL (1C2Ch) | [3:0] DEPTH_FORMAT | 0 16-bit, 2 24-bit with 8-bit stencil, 3 24-bit float, 4 32-bit, 5 32-bit float, 7/9/11 16/24/32-bit float W |
 | | [6:4] Z_TEST | 0 never, 1 less, 2 lequal, 3 equal, 4 gequal, 5 greater, 6 nequal, 7 always |
-| | 8 Z_HIERARCHY_ENABLE | HiZ test (R100) |
+| | 8 Z_HIERARCHY_ENABLE | HiZ test (R100). Stored only: HiZ rejects only what fails the depth test, so the picture is the same (`threed_hiz_tests`) |
 | | [14:12] STENCIL_TEST | as Z_TEST |
 | | [18:16] STENCIL_FAIL | 0 keep, 1 zero, 2 replace, 3 increment, 4 decrement, 5 invert, 6 increment wrap, 7 decrement wrap |
 | | [22:20] STENCIL_ZPASS | as STENCIL_FAIL |

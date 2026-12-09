@@ -103,6 +103,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_i8_alpha_tests` | I8 reads (I, I, I, I) without ALPHA_IN_MAP too, as Mesa's radeon_texstate.c says the R100 does not force its alpha |
 | `threed_vc_swap_tests` | SE_CNTL_STATUS VC_SWAP's three swaps on vertex arrays a big-endian host would write (Mesa sets VC_32BIT_SWAP there); a 29h packet's vertices are not swapped |
 | `threed_mmio_draw_tests` | MMIO draws as the X server's EXA composite draws without the CP: SE_VTX_FMT, SE_VF_CNTL with WALK 3, then each vertex dword to SE_PORT_DATA0; a new SE_VF_CNTL restarts the draw |
+| `threed_r200_packets_tests` | 33h-37h, the R200 microcode's packets, in their R200 forms: nothing drawn, the depth kept, the stream going on |
+| `threed_hiz_tests` | Z_HIERARCHY_ENABLE: colour and depth as without it |
 | `threed_walk0_tests` | PRIM_WALK 0, which the Linux command checker refuses, draws nothing from arrays or the packet; WALK 3 draws |
 | `threed_w_buffer_tests` | The W buffer as ATI's drivers set it: DEPTH_FORMAT 7, 9 and 11, W far in SE_W0_RANGE under W0_NORMALIZE, the 16-bit Z-mask clear in 16-bit words; W picks the nearer W where a Z buffer picks the nearer z |
 | `threed_vertex_order_tests` | FPSPEC and FPFOG between the diffuse colour and ST0 |
@@ -111,7 +113,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_fill_rule_tests` | The top-left fill rule |
 | `threed_dxt35_tests` | DXT23 and DXT45 colours and alpha |
 | `threed_color_format_tests` | Colour formats 3, 7, 8 and 15 |
-| `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers |
+| `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers; STn_PRE_MULT_1_OVER_W0 under the divide |
 | `tcl_port_tests`, `tcl_vector_restart_tests`, `tcl_state_flush_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_ucp_model_tests`, `tcl_guard_tests`, `tcl_cull_tests`, `tcl_fog_tests`, `tcl_blend_tests`, `tcl_tween_tests`, `tcl_texgen_tests`, `tcl_texgen_obj_eye_tests`, `tcl_light_tests`, `tcl_twoside_tests`, `tcl_light_space_tests`, `tcl_rescale_tests`, `tcl_attenuation_tests` | TCL memories, port restarts, STATE_FLUSH, transform, clipping, model-space user planes, guard band, culling, fog, vertex blending, tweening, texture coordinate generation, lighting, two-sided lighting, model-space lighting, normal rescale, attenuation |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
 | `wait_for_idle_tests` | 26h as XP's fence: the scratch writes behind it land when the engines are done |

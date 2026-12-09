@@ -6706,6 +6706,38 @@ threed_depth_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* Z_HIERARCHY_ENABLE, RB3D_ZSTENCILCNTL [8] (Mesa radeon_reg.h), turns on
+   the R100's hierarchical Z, which rejects blocks whose pixels would all
+   fail the depth test (Morein, "ATI Radeon HyperZ Technology"): it skips
+   only work the depth test throws away, so colour and depth come out the
+   same with it. No driver sets it: Mesa leaves it off for "slight
+   rendering errors with glxgears" (radeon_state_init.c) and the 7189
+   driver's ZSTENCILCNTL, C0000070h, lacks it (trace). A far triangle
+   half behind a near one under LESS, drawn with and without the bit. */
+#define ZS_Z_HIERARCHY 0x00000100
+
+static void
+threed_hiz_tests(void)
+{
+    static uint8_t got[2][2][96 * 512];
+
+    for (int hiz = 0; hiz < 2; hiz++) {
+        threed_open_card(&ati_radeon7200_agp_device);
+        wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+        wr(R3D_RB3D_DEPTHPITCH, 256);
+        memset(&dev->svga.vram[R3D_DEPTH], 0xff, 256 * 256 * 2);
+        wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+        wr(R3D_RB3D_ZSTENCILCNTL, ZS_Z_WRITE | (1u << ZS_Z_TEST_SHIFT) | (hiz ? ZS_Z_HIERARCHY : 0));
+        d3d_triangle(0.0f, 0.0f, 64.0f, 0.25f, 0xffff0000);
+        d3d_triangle(16.0f, 16.0f, 64.0f, 0.75f, 0xff00ff00);
+        CHECK(px(20, 20) == 0xf800 && px(60, 30) == 0x07e0);
+        memcpy(got[hiz][0], &dev->svga.vram[R3D_COLOR], sizeof(got[hiz][0]));
+        memcpy(got[hiz][1], &dev->svga.vram[R3D_DEPTH], sizeof(got[hiz][1]));
+        ati_radeon7200_agp_device.close(dev);
+    }
+    CHECK(!memcmp(got[0], got[1], sizeof(got[0])));
+}
+
 /* The stencil ops ZSTENCILCNTL's ZPASS [22:20] names, on the 24-bit
    depth's stencil byte: the RV100 as Mesa's radeon_reg.h has them; the
    R100's with the bug Mesa works around, DEC and INC_WRAP doing
@@ -8650,6 +8682,51 @@ threed_vertex_buffer_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* 33h INDX_BUFFER, 34h to 36h 3D_DRAW_VBUF_2, _IMMD_2 and _INDX_2 (28h
+   to 2Ah without VTX_FMT, which SE_VTX_FMT gives) and 37h 3D_CLEAR_HIZ
+   are the R200 microcode's: the Linux DRM refuses them unless R200
+   microcode is loaded, "r100 ... have no high-level z-buffer"
+   (radeon_drv.h; radeon_state.c, radeon_check_and_fixup_packet3). No R100
+   driver sends them. Each in its R200 form, with SE_VTX_FMT set, the
+   arrays loaded and a depth buffer: the engines take none, nothing is
+   drawn, the depth is kept and the stream goes on past it. */
+static void
+threed_r200_packets_tests(void)
+{
+    const uint32_t one[] = { 1, 6 | (6u << 8), FB + R3D_VTX };
+    struct {
+        uint8_t  op;
+        uint32_t n;
+        uint32_t body[20];
+    } pkt[] = {
+        { 0x33, 3,  { 0x80000810, FB + R3D_VTX, 3 }          },
+        { 0x34, 1,  { VF_BUF(2, 3) }                         },
+        { 0x35, 19, { VF_TRIS | (3u << VF_NUM_SHIFT) }       },
+        { 0x36, 3,  { VF_BUF(1, 3), 0x00010000, 0x00000002 } },
+        { 0x37, 3,  { 0, 16 * 16, 0 }                        }
+    };
+
+    for (unsigned i = 0; i < sizeof(pkt) / sizeof(pkt[0]); i++) {
+        const uint32_t fence[] = { (RADEON_SCRATCH_REG0 + 8) >> 2, 0x52520000u | pkt[i].op };
+
+        vbuf_open();
+        memcpy(&pkt[2].body[1], &dev->svga.vram[R3D_VTX], 18 * 4);
+        wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+        wr(R3D_RB3D_DEPTHPITCH, 256);
+        wr(R3D_RB3D_DEPTHCLEARVALUE, 0xffff);
+        memset(&dev->svga.vram[R3D_DEPTH], 0x11, 256 * 256 * 2);
+        wr(R3D_SE_VTX_FMT, VF_D3D);
+        packet3(0x2f, 3, one);
+        packet3(pkt[i].op, pkt[i].n, pkt[i].body);
+        cp_put(2, fence);
+        if (!halves(0, 0) || (depth(0, 0) != 0x1111) || (rd(RADEON_SCRATCH_REG0 + 8) != fence[1]))
+            fprintf(stderr, "packet %02xh: ", pkt[i].op);
+        CHECK(halves(0, 0) && depth(0, 0) == 0x1111 && rd(RADEON_SCRATCH_REG0 + 8) == fence[1]);
+        CHECK(rd(RADEON_CP_RB_RPTR) == ring_end);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* v swapped as the engines' swap fields 1, 2 and 3 swap: bytes in
    words, bytes in the dword, words [M6 RRG, RBBM_GUICNTL]. */
 static uint32_t
@@ -9681,27 +9758,48 @@ tcl_cull_tests(void)
 /* The setup engine's 1/W reaches a unit as its own W: a quad at W 4 has
    each texel where W 1 puts it under TXFORMAT's PERSPECTIVE_ENABLE, which
    both Catalyst drivers set on every unit (traces); without it the unit
-   reads S and T times 1/W as they come (modelled). */
+   reads S and T times 1/W as they come (modelled). SE_COORD_FMT's
+   ST0_PRE_MULT_1_OVER_W0 [17] says S and T come already multiplied by
+   1/W (Mesa radeon_reg.h), so the setup engine leaves them and the
+   divide gives S / (1/W): at 1/W 0.5, with S and T a sixty-fourth past
+   the corner's, pixel x reads texel 2x + 1, wrapped. No driver sets it
+   (the traced SE_COORD_FMT values). */
 static void
 threed_perspective_tests(void)
 {
-    const float off[1] = { 0.0f };
+    static const struct {
+        int   divide, pre_mult;
+        float rhw, off;
+    } cases[3] = {
+        { 1, 0, 0.25f, 0.0f         },
+        { 0, 0, 0.25f, 0.0f         },
+        { 1, 1, 0.5f,  1.0f / 64.0f }
+    };
 
-    for (int divide = 1; divide >= 0; divide--) {
+    for (unsigned c = 0; c < 3; c++) {
+        int ok = 1;
+
         threed_open();
         micro_level(R3D_TEX, 16);
         wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
         wr(R3D_PP_TXFILTER(0), 0);
-        wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (divide ? TXFORMAT_PERSPECTIVE : 0));
+        wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (cases[c].divide ? TXFORMAT_PERSPECTIVE : 0));
         wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
         wr(R3D_PP_TXCBLEND(0), 0x0081000a);
         wr(R3D_PP_TXABLEND(0), 0x00811005);
         wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-        d3d_textured_quad(16.0f, 1, off, 0.25f);
-        if (divide)
-            CHECK(level_drawn(16));
+        if (cases[c].pre_mult)
+            wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT | SE_Z_PRE_MULT | SE_ST_PRE_MULT(0));
+        d3d_textured_quad(16.0f, 1, &cases[c].off, cases[c].rhw);
+        if (cases[c].pre_mult) {
+            for (unsigned y = 0; y < 16; y++)
+                for (unsigned x = 0; x < 16; x++)
+                    ok &= px((int) x, (int) y) == texel565((2 * x + 1) & 15, (2 * y + 1) & 15, 16);
+        } else if (cases[c].divide)
+            ok = level_drawn(16);
         else
-            CHECK(px(8, 8) == texel565(2, 2, 16)); /* 8.5 / 16 / 4 of 16 texels */
+            ok = px(8, 8) == texel565(2, 2, 16); /* 8.5 / 16 / 4 of 16 texels */
+        CHECK(ok);
         ati_radeon7000_pci_device.close(dev);
     }
 }
@@ -10565,6 +10663,8 @@ main(void)
     threed_level_tests();
     threed_perspective_tests();
     threed_vertex_buffer_tests();
+    threed_r200_packets_tests();
+    threed_hiz_tests();
     threed_walk0_tests();
     threed_vc_swap_tests();
     threed_mmio_draw_tests();
