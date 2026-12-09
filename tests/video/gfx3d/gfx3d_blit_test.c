@@ -6126,7 +6126,7 @@ predict_step(gfx3d_step_t *s, int still)
    a linear filter rounded once, at whole or still steps; a residual at whole or still steps, in vram or in memory of
    its own; stored or averaged, rounded or not; displaced, into tiles at times, and clipped; and in place (from tiles,
    the generic path), the destination's own pixels and
-   a residual added over them, or a texel off. A step away: a luma matrix of its own, another raster operation, a
+   a residual added over them, or a texel off, each pixel told even where it stays as it was. A step away: a luma matrix of its own, another raster operation, a
    filter not rounded once or of fewer bits, a step of no whole texel, a key, an average in pieces, a source of
    another format, or one in tiles leave the path. */
 static void
@@ -6240,6 +6240,37 @@ test_predict_path(void)
         taken = gfx3d_blit_path(&vram_mem, &op, NULL, NULL);
         CHECK(!taken || strcmp(taken, "predict"));
         compare("predict path near", &op);
+    }
+
+    /* in place with a residual of 0, which changes nothing: each pixel is still told */
+    {
+        const gfx3d_memory_t told   = { told_vram, VRAM, NULL, 0, note_written, flat_told };
+        const char          *path;
+        int                  untold = 0;
+
+        gfx3d_blit_reset(&op);
+        place(&op.dst, GFX3D_FMT_Y8, 0);
+        rects[0]                                 = (gfx3d_blit_rect_t) { .left = 3, .top = 2, .right = 19, .bottom = 12, .src_x = 3, .src_y = 2 };
+        op.rects                                 = rects;
+        op.rect_count                            = 1;
+        op.source.kind                           = GFX3D_BLIT_SRC_SURFACE;
+        op.source.convert                        = GFX3D_CONVERT_CHANNELS;
+        op.source.surface                        = op.dst;
+        op.source.residual.enable                = 1;
+        op.source.residual.surface.format        = GFX3D_FMT_RGB565;
+        op.source.residual.surface.buffer.memory = &other_mem;
+        op.source.residual.surface.buffer.pitch  = 64;
+        memset(other, 0, OTHER);
+        path = gfx3d_blit_path(&vram_mem, &op, NULL, NULL);
+        CHECK(path && !strcmp(path, "predict"));
+        memcpy(told_vram, vram, VRAM);
+        memset(flat_told, 0, VRAM);
+        gfx3d_blit_memory(&told, &op);
+        CHECK(!memcmp(told_vram, vram, VRAM));
+        for (int y = 2; y < 12; y++)
+            for (int x = 3; x < 19; x++)
+                untold += !flat_told[gfx3d_address(&op.dst.buffer, x, y, 1)];
+        CHECK(!untold);
     }
     summary("predict path");
 }
