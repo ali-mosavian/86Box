@@ -928,7 +928,7 @@ M6 RRG p. 2-229, plus DDX names marked.
 | 1 | NO_READ_BEHIND_SCAN | Fetch timing | Stored |
 | 2 | HORZ_PICK_NEAREST | Horizontal phase fixed at 0 ("FIX H_ALPHA = 0"); no driver sets it | Yes: phase-0 taps at each output's position (`overlay_pick_nearest_tests`) |
 | 3 | VERT_PICK_NEAREST | Vertical phase fixed at 0; no driver sets it | Yes, as bit 2 (`overlay_pick_nearest_tests`) |
-| 4 | SIGNED_UV | Chroma is signed | Logged, not shown |
+| 4 | SIGNED_UV | Chroma is signed, "the signed UV source format needed by Apple"; no PC driver sets it | Yes: Cb and Cr two's complement, as Apple's 'yuv2' stores them, each byte's top bit flipped ahead of the filters (`overlay_signed_uv_tests`; encoding and place inferred) |
 | [7:5] | GAMMA_SEL | Hard-coded curve: 0 1.0, 1 0.85, 2 1.1, 3 1.2, 4 1.45, 5 1.7, 6 2.2, 7 2.5 | Yes |
 | [11:8] | SURFACE_FORMAT | See [Formats](#buffers-and-formats) | Yes |
 | 12 | ADAPTIVE_DEINT | Adaptive deinterlace | Stored |
@@ -1355,7 +1355,7 @@ set, and ATI's XP multimedia player writes only 0 to it.
 | OV0_FLAG_CNTRL | [3:0] HI_PRI_MCREQ (reset 8), 8 FORCE, 12 LUMA_10BIT, 13 CHROMA_10BIT | Fetch priority, 10-bit sources | Stored |
 | OV0_SLICE_CNTL | | | Stored |
 
-Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, SIGNED_UV, a
+Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, a
 LIN_TRANS_BYPASS that does not match the source, SWAP_UV, SUBPIC_ONLY or the subpicture with an RGB source,
 CRTC_SEL 1 and OV1, more than 64 MB of buffers outside video memory, and unknown formats.
 
@@ -1513,6 +1513,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
 | `overlay_predownscale_tests` | P1_PREDWNSC and P23_PREDWNSC halving the source |
 | `overlay_swap_uv_tests` | OV0_TEST.SWAP_UV swapping Cb and Cr ahead of the transform |
+| `overlay_signed_uv_tests` | OV0_SCALE_CNTL.SIGNED_UV reading Cb and Cr as two's complement |
 | `overlay_subpic_regs_tests` | The subpicture registers' resets and fields, the palette behind its index |
 | `overlay_subpic_tests` | The subpicture over the overlay: taken at an unlocked vertical blank, palette order, BTN_HLI_ON, SP_BUF_SELECT, OV0_SUBPIC_ONLY |
 | `overlay_untiled_tests` | BUFn's tiling bits, SKIP_LINES and PITCH_IN_TILES_LSBS leaving the source in place |

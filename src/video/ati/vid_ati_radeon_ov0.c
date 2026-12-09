@@ -30,6 +30,10 @@
  *            10-bit space: coefficients at [31:17] and [15:1], S3.11 on
  *            the R100, of which the RV100 keeps S3.8 ([31:20], [15:4]),
  *            and offsets at [12:0], S11.1 [1][2].
+ *          - OV0_SIGNED_UV, "the signed UV source format needed by Apple"
+ *            [1]: Cb and Cr two's complement, as Apple's 'yuv2' stores
+ *            them, read with the top bit flipped ahead of the filters (the
+ *            encoding and the place inferred). No PC driver sets it.
  *          - The gamma unit after the transform: OV0_GAMMA_SEL's curve
  *            with the programmable end segments OV0_GAMMA_0_F to
  *            _3C0_3FF [1], as gfx3d's overlay palette ramp. Catalyst
@@ -74,7 +78,7 @@
  *
  *          Not modelled: the video key (it compares YCbCr before the
  *          transform, which gfx3d's overlay does not have; neither driver
- *          uses it), OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
+ *          uses it), OV0_LIN_TRANS_BYPASS of a YCbCr source and an
  *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
  *          OV0_SUBPIC_ONLY on an RGB source (on YCbCr SWAP_UV swaps Cb
  *          and Cr ahead of the transform [1]), the subpicture on an RGB
@@ -868,9 +872,10 @@ radeon_ov0_draw(svga_t *svga, int displine)
         return;
     if (yuv)
         lin_trans(dev, &o.yuv);
-    o.palette = gamma_ramp(dev, scale);
+    o.palette       = gamma_ramp(dev, scale);
+    o.signed_chroma = !!(scale & SIGNED_UV);
     blank_lines(dev, &o, yuv);
-    if ((scale & SIGNED_UV) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
+    if (!yuv != !!(scale & LIN_TRANS_BYPASS))
         unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
     ati_subpic_describe(&dev->subpic, scan.base, &o.subpicture);
     if (yuv && (test & SUBPIC_ONLY))

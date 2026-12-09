@@ -1454,7 +1454,9 @@ swap_uv(rr *r)
 static void
 signed_uv(rr *r)
 {
-    if (!rr_case(r, "rreg-ov0-signed-uv", "M6 RRG p. 2-229: SIGNED_UV, chroma read as signed (Apple's format)"))
+    if (!rr_case(r, "rreg-ov0-signed-uv",
+                 "M6 RRG p. 2-229: SIGNED_UV, chroma read as signed (Apple's format); display doc: two's complement, "
+                 "as Apple's 'yuv2' stores it, each byte's top bit flipped ahead of the filters"))
         return;
     begin(r);
     ovl c;
@@ -1462,7 +1464,8 @@ signed_uv(rr *r)
     c.v[O_SCALE] |= SC_SIGNED_UV;
     ov_show(r, &c);
     ov_shot(r, "signed-uv", &c);
-    rr_note(r, "signed-uv decided as 'chroma read otherwise than unsigned'; the match to chroma ^ 80h is INFO");
+    rr_note(r, "signed-uv decided as 'chroma read otherwise than unsigned'; the match to chroma ^ 80h, the model's "
+               "two's complement, is INFO (nearest taps: the flip's place ahead of the filters does not show here)");
 }
 
 static void

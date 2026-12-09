@@ -3491,6 +3491,26 @@ overlay_swap_uv_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* OV0_SCALE_CNTL's OV0_SIGNED_UV (4) reads Cb and Cr as two's complement,
+   "the signed UV source format needed by Apple" (M6 RRG p. 2-229), as
+   'yuv2' stores them: each byte with its top bit flipped, ahead of the
+   filters. On the ramp, B = Cb of pair 10, 0Ah, reads 8Ah; luma stays. */
+static void
+overlay_signed_uv_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) | 0x10);
+    line = overlay_line(10);
+    CHECK((line[20] & 0xffff) == 0x148a);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The DVD subpicture registers (M6 RRG pp. 2-265 to 2-273). */
 #define SUBPIC_CNTL              0x0540
 #define SUBPIC_DEFCOLCON         0x0544
@@ -11910,6 +11930,7 @@ main(void)
     overlay_pick_nearest_tests();
     overlay_blank_lines_tests();
     overlay_swap_uv_tests();
+    overlay_signed_uv_tests();
     overlay_subpic_regs_tests();
     overlay_subpic_tests();
     overlay_untiled_tests();
