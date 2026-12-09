@@ -674,7 +674,8 @@ SURFn_INFO F303FFh (m).
 
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
-macro tile of 256 bytes by 8 lines (macro with micro as macro), and the depth tilings with the R100's depth tiles,
+macro tile of 256 bytes by 8 lines, paired tiles swapped on odd bands
+([3D](ati-radeon-3d.md#colour-buffer-tiling); macro with micro as macro), and the depth tilings with the R100's depth tiles,
 pixel (x, y) of the rows at Mesa's tiled address ([3D](ati-radeon-3d.md#depth-buffer-tiling)): the DDX gives the
 R100's DRI depth buffer such a surface, PITCHSEL its bytes / 16, "rely on surface regs to translate the addresses"
 (radeon_driver.c RADEONChangeSurfaces, radeon_dri.c), and Mesa reads at radeon_fbo.c's addresses only without one.
@@ -1057,6 +1058,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `master_abort_tests` | RECEIVED_MASTER_ABORT on an unclaimed bus-master read and write, W1C |
 | `bus_master_gate_tests` | BUS_MASTER_EN clear and BUS_MASTER_DIS set each stop bus reads, writes and GART table reads, video memory still reached; the CP's ring and an IB in the GART held, then run at the COMMAND or BUS_CNTL write that opens the gate |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
+| `macro_pair_tests` | Macro tiles at ATI's ICD's addresses: SURFACE0 at 3, 4 and 10 tiles a band, the 3D colour buffer at 32 bpp, a 2D copy across a pair and a band |
 | `surface_depth_tests` | TILE_MODE 2 and 3 at Mesa's depth addresses on both chips, a byte inside a pixel, PITCHSEL bit 0 ignored for 32-bit depth; the R100's 3D depth read back as rows |
 | `surface_swap_tests` | surface and NONSURF byte swaps per aperture, a surface with PITCHSEL 0, translation off, bytes and words, a dword across a surface's end |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS for a surface, NONSURF, LINEAR and the VGA window; the SURFn_INFO mirrors; SURFACE_ACCESS_CLR; moved bounds |
@@ -1084,8 +1086,7 @@ the renderer backend and does not affect this block.
 - AP_SIZE 01 and 10: does CONFIG_APER_SIZE read half of BAR0? AP_SIZE 11.
 - TEST_CLK0 codes other than 1.
 - When GUI_IDLE_STAT latches again after reset (each busy-to-idle edge, as on the Rage 128?).
-- The HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins; the macro tile's
-  16-line checkerboard the RRG names.
+- The HDP read cache, APER_REG_ENDIAN; which of two overlapping surfaces wins.
 - Byte swaps while SURF_TRANSLATION_DIS is set: that field says they still follow the surfaces, the NONSURF fields
   say they are "always used" then. Swap code 3.
 - What reaches the bus through the PCI board's MC_AGP_LOCATION window; which window wins when FB and AGP overlap.

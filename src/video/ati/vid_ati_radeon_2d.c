@@ -311,7 +311,7 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
     if (!swap && (lo >= 0) && (hi <= 0x100000000ll) && radeon_mc_vram(dev, (uint32_t) lo, &vram_lo)
         && radeon_mc_vram(dev, (uint32_t) (hi - 1), &vram_hi) && (vram_hi >= vram_lo)) {
         radeon_tile_buffer(&w->surface.buffer, tiling, (vram_lo - (uint32_t) (lo - s->offset)) & dev->vram_mask,
-                           pitch);
+                           pitch, (unsigned) bpp);
         w->surface.wrap = 1;
         return 1;
     }
@@ -330,7 +330,7 @@ radeon_2d_window(ati_2d_t *e, ati_2d_side_t side, const ati_2d_surface_t *s, int
     radeon_mc_read(dev, st->addr, st->buf, st->len);
     st->swap = swap;
     stage_swap(st);
-    radeon_tile_buffer(&w->surface.buffer, tiling, s->offset - st->addr, pitch);
+    radeon_tile_buffer(&w->surface.buffer, tiling, s->offset - st->addr, pitch, (unsigned) bpp);
     w->memory.base           = st->buf;
     w->memory.size           = st->len;
     w->surface.buffer.memory = &w->memory;

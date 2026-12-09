@@ -3037,7 +3037,7 @@ pat_ref(const rr_surf *s)
 }
 
 /* Byte (xb, y) of a buffer of pitch p bytes: in rows, micro tiles, macro tiles (the 3D chapter's Colour buffer
-   tiling, after Mesa commit 4837ea30 and xf86-video-ati 6.9.0 legacy_crtc.c). */
+   tiling, after Mesa commit 4837ea30, xf86-video-ati 6.9.0 legacy_crtc.c and ATI's 6.13.3276 atioglxx.dll). */
 typedef u32 (*layout_fn)(u32 p, u32 xb, u32 y);
 
 static u32
@@ -3049,7 +3049,11 @@ lay_micro(u32 p, u32 xb, u32 y)
 static u32
 lay_macro(u32 p, u32 xb, u32 y)
 {
-    return ((((y >> 3) * p + xb) >> 8) << 11) + (xb & 255) + (y & 7) * 256;
+    u32 tiles = p >> 8, tile = (xb >> 8) + tiles * (y >> 3);
+
+    if (!(tiles & 1) && (y & 8)) /* the pair's tiles swap on odd bands */
+        tile ^= 1;
+    return (tile << 11) + (xb & 255) + (y & 7) * 256;
 }
 
 /* The 32-bit colour buffer read at a layout's addresses. */
@@ -3103,7 +3107,8 @@ e_color_macro_order(rr *r)
     g3 g;
     if (!rr_case(r, "rreg-e-color-macro-order",
                  "3D chapter Colour buffer tiling: tile ((y >> 3) p + x) >> 8 of 2 KB, then (x mod 256) + (y mod 8) "
-                 "256 (xf86-video-ati 6.9.0 legacy_crtc.c)"))
+                 "256 (xf86-video-ati 6.9.0 legacy_crtc.c); at p / 256 even the pair's tiles swap on odd bands "
+                 "(6.13.3276 atioglxx.dll, decompiled)"))
         return;
     if (!g3_open(r, &g, 128, 16, CFMT_ARGB8888))
         return;
@@ -3111,7 +3116,6 @@ e_color_macro_order(rr *r)
     pat_draw(r, 128, 16);
     g3_sync(r);
     pat_ref(&g.c);
-    rr_note(r, "the guide's 16-line checkerboard of macro tiles is not described: held to the formula above");
     cmp_near(r, "macro-tiled", grab_layout(r, &g, lay_macro), 128, 16, 0);
     reg(r, RB3D_COLORPITCH, 128);
     g3_close(r);

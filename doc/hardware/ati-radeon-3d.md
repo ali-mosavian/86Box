@@ -1172,8 +1172,11 @@ A buffer lies in rows of pitch × bytes, or in 2 KB macro tiles of 256 bytes by 
 16 bytes by 2 lines, the tiles side by side along bands of their height (M6 RRG CRTC_OFFSET_CNTL p. 2-205, CRTC_PITCH
 p. 2-207, SURFACE registers pp. 2-357 to 2-370; Mesa radeon_span.c; Linux radeon_state.c). Byte (x, y) of a
 macro-tiled buffer with pitch p bytes is at tile ((y >> 3)·p + x) >> 8 (2 KB each), then (x mod 256) + (y mod 8)·256
-inside it (xf86-video-ati 6.9.0 legacy_crtc.c, the display start). The guide's 16-line "checkerboarding" of macro
-tiles is not described anywhere. A micro-tiled byte (x, y) at pitch p is at (y >> 1)·2p + (x >> 4)·32 + (y & 1)·16 +
+inside it (xf86-video-ati 6.9.0 legacy_crtc.c, the display start). Where a band holds an even number of tiles (p / 256
+even), the tiles of each pair swap on odd bands: tile index XOR 1 when y & 8. That is the guide's 16-line
+"checkerboarding" (M6 RRG p. 2-205), from ATI's XP OpenGL driver, which reads its back buffer on the CPU this way
+(6.13.3276's atioglxx.dll, decompiled). Its general function lays a buffer both macro and micro tiled as micro tiles
+in macro tiles of 16 lines, the same swap on bit 4 of y; the model takes that as macro tiled. A micro-tiled byte (x, y) at pitch p is at (y >> 1)·2p + (x >> 4)·32 + (y & 1)·16 +
 (x & 15) (Mesa commit 4837ea30, Linux radeon_state.c; `threed_texture_tests`). The CPU reaches a tiled buffer as rows
 through a SURFACE aperture ([Bus and memory](ati-radeon-bus.md)). Catalyst 6.2 keeps its 640×480 desktop macro tiled
 at VRAM 118000h, pitch 768 (trace).
@@ -1597,7 +1600,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h; what memory past a buffer's last full entry row the chip writes.
 - Catalyst's unknown registers 1D60h, 2D64h, 3260h.
-- The in-tile order of macro tiles (16-line checkerboard) and MICRO_TILE_OPT; macro and micro together.
+- MICRO_TILE_OPT; macro and micro together on the R100 (only ATI's colour address function gives it).
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, MC_ENABLE.
 - T0-T2_EQ_TCUR on hardware (decompiled only); T3_EQ_TCUR and what T3 reads on a three-unit chip.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and

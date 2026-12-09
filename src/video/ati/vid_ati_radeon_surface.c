@@ -13,14 +13,16 @@
  *          A surface lies in rows of pitch bytes, in 2 KB macro tiles of
  *          256 bytes by 8 lines, or in 32-byte micro tiles of 16 bytes
  *          by 2 lines; the tiles lie side by side along bands of their
- *          height [1][3]. Inside a macro tile the bytes are modelled as
- *          eight rows of 256, the order xf86-video-ati computes a tiled
- *          display start in [2]; the guide's 16-line "checkerboarding"
- *          [1] is not described anywhere and is not modelled, and a
- *          surface both macro and micro tiled is taken as macro tiled
- *          [3]. Every block that reaches a tiled surface, the host
- *          apertures here, the CRTC and the engines, takes its layout
- *          from radeon_tile_buffer, so they agree on it.
+ *          height [1][3]. Inside a macro tile the bytes lie as eight
+ *          rows of 256, the order xf86-video-ati computes a tiled
+ *          display start in [2]. Where a band holds an even number of
+ *          tiles, the tiles of each pair change places on odd bands, as
+ *          ATI's XP OpenGL driver reads its colour buffer back [8]: the
+ *          guide's 16-line "checkerboarding" [1]. A surface both macro
+ *          and micro tiled is taken as macro tiled [3]. Every block that
+ *          reaches a tiled surface, the host apertures here, the CRTC
+ *          and the engines, takes its layout from radeon_tile_buffer,
+ *          so they agree on it.
  *
  *          A depth surface lies in rows, or in the depth tiles the
  *          R100's 3D engine always writes [6]: 32-bit depth in blocks of
@@ -110,6 +112,11 @@
  *              depth tiling on all the time. Rely on surface regs to
  *              translate the addresses".
  *
+ *          [8] ATI Radeon XP display driver 6.13.3276, atioglxx.dll,
+ *              decompiled: the colour buffer's CPU address function
+ *              (and its general one), which swaps the pair's tile on odd
+ *              bands when pitch / 256 is even. Named as a source only.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -189,8 +196,48 @@ static const gfx3d_swizzle_t depth16_tiles = {
     .bit[11]           = { .x = 0x10, .y = 0x10 },
 };
 
+/* Macro tiles in pairs [8], as block swizzles of pixels 2^s bytes wide,
+   s 0 to 4: blocks of a pair, 512 bytes by 8 lines; address bits [7:s]
+   x's, [10:8] y[2:0], 11 the pair's tile, x[8 - s] ^ y3. */
+#define PAIR_BIT(i, s)                                                                                  \
+    {                                                                                                   \
+        .x = (((i) >= (s)) && ((i) < 8)) ? (1u << ((i) - (s))) : (((i) == 11) ? (1u << (8 - (s))) : 0), \
+        .y = (((i) >= 8) && ((i) < 11)) ? (1u << ((i) - 8)) : (((i) == 11) ? 0x08 : 0)                  \
+    }
+#define MACRO_PAIRS(s)                                                       \
+    {                                                                        \
+        .log2_block_width = 9 - (s), .log2_block_height = 3, .low_bits = 12, \
+        .bit = { PAIR_BIT(0, s),                                             \
+                 PAIR_BIT(1, s),                                             \
+                 PAIR_BIT(2, s),                                             \
+                 PAIR_BIT(3, s),                                             \
+                 PAIR_BIT(4, s),                                             \
+                 PAIR_BIT(5, s),                                             \
+                 PAIR_BIT(6, s),                                             \
+                 PAIR_BIT(7, s),                                             \
+                 PAIR_BIT(8, s),                                             \
+                 PAIR_BIT(9, s),                                             \
+                 PAIR_BIT(10, s),                                            \
+                 PAIR_BIT(11, s) }                                           \
+    }
+static const gfx3d_swizzle_t macro_pairs[5] = { MACRO_PAIRS(0), MACRO_PAIRS(1), MACRO_PAIRS(2), MACRO_PAIRS(3), MACRO_PAIRS(4) };
+
+/* The pairs' swizzle for pixels bytes wide, or NULL where the macro tiles
+   do not pair (an odd number a band) or the pixel is not 1 to 16 bytes, a
+   power of two: those stay plain tiles. */
+static const gfx3d_swizzle_t *
+macro_pairing(uint32_t pitch, unsigned bytes)
+{
+    if (!pitch || (pitch & 0x1ff))
+        return NULL;
+    for (unsigned s = 0; s < 5; s++)
+        if (bytes == (1u << s))
+            return &macro_pairs[s];
+    return NULL;
+}
+
 void
-radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch)
+radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch, unsigned bytes)
 {
     memset(b, 0, sizeof(*b));
     b->offset = offset;
@@ -202,6 +249,11 @@ radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, u
             b->swizzle = (tiling == RADEON_TILE_DEPTH32) ? &depth32_tiles : &depth16_tiles;
             return;
         case RADEON_TILE_MACRO:
+            b->swizzle = macro_pairing(pitch, bytes);
+            if (b->swizzle) {
+                b->layout = GFX3D_LAYOUT_SWIZZLE;
+                return;
+            }
             b->layout           = GFX3D_LAYOUT_TILES;
             b->log2_tile_width  = 8;
             b->log2_tile_height = 3;
@@ -270,7 +322,7 @@ radeon_surface_translate(const radeon_t *dev, uint32_t offset)
         tiling = surface_modes[mode].tiling;
         bytes  = tile_bytes(tiling);
         x      = (offset - lower) % pitch;
-        radeon_tile_buffer(&b, tiling, lower, pitch);
+        radeon_tile_buffer(&b, tiling, lower, pitch, bytes);
         return gfx3d_address(&b, (int) (x / bytes), (int) ((offset - lower) / pitch), bytes) + (x % bytes);
     }
     return offset;

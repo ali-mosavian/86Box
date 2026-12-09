@@ -1684,6 +1684,26 @@ display_tests(void)
     line = draw_line(8);
     CHECK(line[256] == 0xff00ff00);
 
+    /* At four tiles a band the tiles of each pair swap on odd bands
+       (macro_pair_tests): a start on band 1's first tile with
+       CRTC_TILE_LINE 8, as the DDX computes it for line 8, shows row 8,
+       its first 256 bytes in the band's second tile. */
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 0x40);
+    wr(RADEON_CRTC_PITCH, 0x80);
+    dev->lfb_mapping.write_b(LFB + base + 8 * 1024 + 4, 1, dev);
+    dev->lfb_mapping.write_b(LFB + base + 8 * 1024 + 260, 2, dev);
+    CHECK(dev->svga.vram[base + 5 * 2048 + 4] == 1 && dev->svga.vram[base + 4 * 2048 + 4] == 2);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x00008008);
+    wr(RADEON_CRTC_OFFSET, base + 4 * 2048);
+    retrace();
+    line = draw_line(0);
+    CHECK(line[4] == 0xffff0000 && line[260] == 0xff00ff00);
+    wr(RADEON_SURFACE0_LOWER_BOUND + 8, 0x30);
+    wr(RADEON_CRTC_PITCH, 0x60);
+    wr(RADEON_CRTC_OFFSET_CNTL, 0x00010000);
+    wr(RADEON_CRTC_OFFSET, base);
+    retrace();
+
     /* Blanked by CRTC_DISPLAY_DIS and by DAC_PDWN. */
     wr(RADEON_CRTC_EXT_CNTL, 0x400);
     CHECK(dev->svga.render == svga_render_blank);
@@ -5900,6 +5920,23 @@ clut_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A macro-tiled byte's place as ATI's XP OpenGL driver reads its colour
+   buffer back (6.13.3276's atioglxx.dll, its colour address function,
+   decompiled): 2 KB tiles of 256 bytes by 8 lines along bands of
+   pitch / 256 tiles, and where a band holds an even number of them, the
+   tiles of each pair swapped on odd bands, the guide's 16-line
+   checkerboard (M6 RRG p. 2-205). */
+static uint32_t
+icd_macro(uint32_t pitch, uint32_t xb, uint32_t y)
+{
+    const uint32_t tiles = pitch >> 8;
+    uint32_t       tile  = (xb >> 8) + tiles * (y >> 3);
+
+    if (!(tiles & 1) && (y & 8))
+        tile ^= 1;
+    return (tile << 11) + ((y & 7) << 8) + (xb & 0xff);
+}
+
 /* The XP in-box driver's taskbar at 1024x768x32: GDI renders the band
    and sends it as 0x94 color host data, byte aligned (GMC 54CC36F2h),
    to the macro-tiled desktop, 4096 bytes a line. Its GMC leaves
@@ -5916,7 +5953,7 @@ desk32(int x, int y)
     uint32_t       v;
 
     gfx3d_guard_synchronize(dev->lane.guard);
-    memcpy(&v, &dev->svga.vram[DESK32 + (y >> 3) * 4096 * 8 + (b >> 8) * 2048 + (y & 7) * 256 + (b & 255)], 4);
+    memcpy(&v, &dev->svga.vram[DESK32 + icd_macro(4096, b, (uint32_t) y)], 4);
     return v;
 }
 
@@ -6266,7 +6303,7 @@ dst_line_tests(void)
 /* DP_CNTL [4:3] is DST_TILE (M6 RRG p. 2-117; DDX DP_DST_TILE_*): each
    write sets the other, and a fill after DP_CNTL 0Bh is macro tiled and
    leaves DST_X where it was, with no Rage 128 position advance. 8 bpp,
-   1024 bytes a line, 256-byte by 8-line tiles. */
+   1024 bytes a line, 256-byte by 8-line tiles in pairs (icd_macro). */
 static void
 dp_cntl_tile_tests(void)
 {
@@ -6288,7 +6325,7 @@ dp_cntl_tile_tests(void)
     gfx3d_guard_synchronize(dev->lane.guard);
     for (int y = 0; y < 16; y++)
         for (int x = 56; x < 74; x++)
-            ok &= dev->svga.vram[(y >> 3) * 8192 + (y & 7) * 256 + x]
+            ok &= dev->svga.vram[icd_macro(1024, (uint32_t) x, (uint32_t) y)]
                 == ((x >= 60 && x < 70 && y >= 5 && y < 11) ? 0x5a : 0);
     CHECK(ok && dev->svga.vram[5 * 1024 + 60] == 0);
     CHECK(rd(0x141c) == 60); /* DST_X */
@@ -7744,6 +7781,79 @@ surface_depth_tests(void)
         }
         cards[c]->close(dev);
     }
+}
+
+/* A byte for (x, y) that differs from tile to tile. */
+static uint8_t
+macro_byte(uint32_t x, uint32_t y)
+{
+    return (uint8_t) ((x * 0x9e3779b1u + y * 0x85ebca6bu) >> 24);
+}
+
+/* Every block lays macro tiles as icd_macro does: the CPU through a
+   SURFACEn at three tiles a band (Catalyst 6.2's 640x480 8 bpp desktop),
+   four and ten (6.13.3276's 640x480 32 bpp one); the 3D engine's colour
+   buffer at 32 bpp, 256 pixels a line (GLSTATE.EXE's back buffer under
+   6.13.3276); and a 2D copy out of a tiled source across a pair and a
+   band. */
+static void
+macro_pair_tests(void)
+{
+    static const uint32_t pitches[3] = { 768, 1024, 2560 };
+    const uint32_t        src[]      = { 0xc0059b00, GMC_COPY, (1u << 30) | (16u << 22) | ((FB + R3D_COLOR) >> 10), LINEAR,
+                                         (250u << 16) | 6, (0u << 16) | 0, (16u << 16) | 6 };
+    int                   ok         = 1;
+
+    threed_open_card(&ati_radeon7200_agp_device);
+    wr(RADEON_SURFACE_CNTL, 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND, R3D_COLOR);
+    for (unsigned p = 0; p < 3; p++) {
+        const uint32_t pitch = pitches[p];
+
+        wr(RADEON_SURFACE0_LOWER_BOUND + 4, R3D_COLOR + pitch * 32 - 1);
+        wr(RADEON_SURFACE0_LOWER_BOUND + 8, pitch / 16);
+        for (uint32_t i = 0; i < pitch * 32; i += 4)
+            dev->lfb_mapping.write_l(LFB + R3D_COLOR + i, (i * 0x9e3779b1u) ^ p, dev);
+        for (uint32_t i = 0; i < pitch * 32; i += 4) {
+            uint32_t v;
+
+            memcpy(&v, &dev->svga.vram[R3D_COLOR + icd_macro(pitch, i % pitch, i / pitch)], 4);
+            ok &= v == ((i * 0x9e3779b1u) ^ p);
+        }
+    }
+    CHECK(ok);
+    wr(RADEON_SURFACE_CNTL, 0x100);
+
+    /* Pixels 60 to 69 of lines 4 to 19 over two tiles and three bands. */
+    memset(&dev->svga.vram[R3D_COLOR], 0, 1024 * 24);
+    wr(R3D_RB3D_COLORPITCH, 256 | COLOR_MACRO);
+    wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+    d3d_rect(60, 4, 70, 20, 0.5f);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (uint32_t y = 0; y < 24; y++)
+        for (uint32_t x = 0; x < 128; x++) {
+            uint32_t v;
+
+            memcpy(&v, &dev->svga.vram[R3D_COLOR + icd_macro(1024, x * 4, y)], 4);
+            ok &= v == (((x >= 60) && (x < 70) && (y >= 4) && (y < 20)) ? 0xffffffff : 0);
+        }
+    CHECK(ok);
+
+    /* At 8 bpp, 1024 bytes a line, bytes 250 to 265 of lines 6 to 11. */
+    for (uint32_t y = 0; y < 16; y++)
+        for (uint32_t x = 0; x < 1024; x++)
+            dev->svga.vram[R3D_COLOR + icd_macro(1024, x, y)] = macro_byte(x, y);
+    memset(dev->svga.vram, 0, 8 * 1024);
+    wr(0x16e8, 0x1fff1fff); /* DEFAULT_SC_BOTTOM_RIGHT */
+    cp_put(sizeof(src) / 4, src);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (uint32_t y = 0; y < 6; y++)
+        for (uint32_t x = 0; x < 16; x++)
+            ok &= dev->svga.vram[y * 1024 + x] == macro_byte(250 + x, 6 + y);
+    CHECK(ok);
+    ati_radeon7200_agp_device.close(dev);
 }
 
 /* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
@@ -12563,6 +12673,7 @@ main(void)
     threed_depth_tiling_tests();
     threed_zbias_tests();
     surface_depth_tests();
+    macro_pair_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();

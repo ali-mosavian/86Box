@@ -476,7 +476,8 @@ typedef struct radeon_t {
         gfx3d_format_t    format;      /* the display's, its bits a pixel, its bytes a line */
         uint32_t          bits;
         uint32_t          pitch;
-        int               tiled; /* CRTC_TILE_EN */
+        int               tiled;    /* CRTC_TILE_EN */
+        int               odd_band; /* CRTC_TILE_LINE's bit 3: a tiled start on an odd band */
         int               shown; /* the extended display scans out: radeon_render draws its lines */
         uint32_t          left;  /* the border's left width and top height */
         uint32_t          top;
@@ -642,8 +643,9 @@ typedef enum radeon_tiling_t {
     RADEON_TILE_DEPTH32, /* the 32-bit depth tiles: 16 x 16 pixels */
     RADEON_TILE_DEPTH16  /* the 16-bit depth tiles: 32 x 16 pixels */
 } radeon_tiling_t;
-/* A surface of pitch bytes a line from offset, as gfx3d addresses it. */
-void                          radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch);
+/* A surface of pitch bytes a line from offset, of pixels bytes wide, as
+   gfx3d addresses it. */
+void                          radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, uint32_t pitch, unsigned bytes);
 extern const ati_regs_table_t radeon_surface_regs;
 void                          radeon_surface_reset(radeon_t *dev);
 /* The video memory offset a host access to BAR0 offset addr reaches

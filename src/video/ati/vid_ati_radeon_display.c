@@ -22,7 +22,9 @@
  *          DAC_EXPAND_MODE says, as 5- and 6-bit ones do, and aIndex 88's
  *          low byte is an index [1]. A tiled start is decoded the way
  *          xf86-video-ati computes it: the 2 KB tile, its row and the
- *          byte in the row [3]. The svga core's scan address counts the
+ *          byte in the row [3]; CRTC_TILE_LINE, the start line mod 16,
+ *          says whether it lies on an odd band, where paired tiles swap
+ *          [1]. The svga core's scan address counts the
  *          display's lines (a row offset of 8 bytes), so double scan and
  *          interlace step through the frame as the core steps them.
  *
@@ -231,6 +233,7 @@
 #define CRTC_OFFSET_RW         0x07ffffff
 #define CRTC_GUI_TRIG_OFFSET   0x40000000
 #define CRTC_OFFSET_LOCK       0x80000000
+#define CRTC_TILE_LINE_ODD     0x00000008 /* CRTC_TILE_LINE [3:0]'s bit 3; CRTC_TILE_LINE_RIGHT's is 4 up */
 #define CRTC_TILE_EN_RIGHT     0x00004000
 #define CRTC_TILE_EN           0x00008000
 #define CRTC_OFFSET_FLIP_CNTL  0x00010000
@@ -650,13 +653,16 @@ eye_update(radeon_t *dev)
     const int right = right_eye(dev);
 
     dev->disp.pitch = ((stored(dev, RADEON_CRTC_PITCH) >> (right ? 16 : 0)) & 0x7ff) * dev->disp.bits;
-    dev->disp.tiled = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (right ? CRTC_TILE_EN_RIGHT : CRTC_TILE_EN));
+    dev->disp.tiled    = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (right ? CRTC_TILE_EN_RIGHT : CRTC_TILE_EN));
+    dev->disp.odd_band = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (CRTC_TILE_LINE_ODD << (right ? 4 : 0)));
     scan_update(dev);
 }
 
 /* Display line n's frame: its pixels, and the column and row of the
    line's first pixel in them. A tiled start is the tile, the row in it and
-   the byte in the row [3]. */
+   the byte in the row [3]; where the tiles pair, the frame starts at the
+   pair's first tile, a band above an odd band (CRTC_TILE_LINE's bit 3),
+   so its rows' bands keep their parity [1]. */
 static void
 line_source(const radeon_t *dev, uint32_t n, gfx3d_surface_t *source, int *src_x, int *src_y)
 {
@@ -667,25 +673,41 @@ line_source(const radeon_t *dev, uint32_t n, gfx3d_surface_t *source, int *src_x
     source->wrap      = 1;
     source->lsb_first = !!(stored(dev, RADEON_DAC_CNTL) & DAC_4BPP_PIX_ORDER);
     if (dev->disp.tiled) {
-        radeon_tile_buffer(&source->buffer, RADEON_TILE_MACRO, s & ~0x7ffu, dev->disp.pitch);
-        *src_x = (int) ((s & 0xff) * 8 / dev->disp.bits);
-        *src_y = (int) (((s >> 8) & 7) + n);
+        uint32_t origin = s & ~0x7ffu;
+        uint32_t column = s & 0xff;
+        uint32_t row    = (s >> 8) & 7;
+
+        radeon_tile_buffer(&source->buffer, RADEON_TILE_MACRO, 0, dev->disp.pitch, dev->disp.bits / 8);
+        if (source->buffer.layout == GFX3D_LAYOUT_SWIZZLE) {
+            column += (s & 0x800) >> 3;
+            origin &= ~0xfffu;
+            if (dev->disp.odd_band) {
+                origin -= dev->disp.pitch * 8;
+                row += 8;
+            }
+        }
+        source->buffer.offset = origin;
+        *src_x                = (int) (column * 8 / dev->disp.bits);
+        *src_y                = (int) (row + n);
     } else {
-        radeon_tile_buffer(&source->buffer, RADEON_TILE_LINEAR, s, dev->disp.pitch);
+        radeon_tile_buffer(&source->buffer, RADEON_TILE_LINEAR, s, dev->disp.pitch, dev->disp.bits / 8);
         *src_x = 0;
         *src_y = (int) n;
     }
 }
 
 /* The bytes of video memory display line n reads, the frame's line of
-   source (line_source) width pixels wide: its tile row, or its pixels. */
+   source (line_source) width pixels wide: its band of tiles, the tiles'
+   pitch or eight rows of pairs, or its pixels. */
 static void
 line_bytes(const radeon_t *dev, uint32_t n, const gfx3d_surface_t *source, int src_y, unsigned width, uint32_t *first,
            uint32_t *len)
 {
     if (dev->disp.tiled) {
-        *first = source->buffer.offset + ((uint32_t) src_y >> 3) * source->buffer.pitch;
-        *len   = source->buffer.pitch;
+        const uint32_t band = (source->buffer.layout == GFX3D_LAYOUT_SWIZZLE) ? source->buffer.pitch * 8 : source->buffer.pitch;
+
+        *first = source->buffer.offset + ((uint32_t) src_y >> 3) * band;
+        *len   = band;
     } else {
         *first = dev->disp.scan_vram + n * dev->disp.pitch;
         *len   = (width * dev->disp.bits + 7) / 8;

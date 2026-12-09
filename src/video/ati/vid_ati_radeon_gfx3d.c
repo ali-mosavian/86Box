@@ -433,7 +433,7 @@ depth_buffer(const radeon_t *dev, gfx3d_buffer_t *b, uint32_t off, unsigned byte
 
     if (dev->chip->depth_tiled)
         tiling = (bytes == 4) ? RADEON_TILE_DEPTH32 : RADEON_TILE_DEPTH16;
-    radeon_tile_buffer(b, tiling, off, (pitch & PITCH_PIXELS) * bytes);
+    radeon_tile_buffer(b, tiling, off, (pitch & PITCH_PIXELS) * bytes, bytes);
     b->byte_xor = endian_swap(pitch);
 }
 
@@ -451,7 +451,8 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_COLOROFFSET) & ~0xfu, &off))
         return 0;
     radeon_tile_buffer(&st->color_buffer, color_tiling(cpitch), off,
-                       (cpitch & PITCH_PIXELS) * gfx3d_bytes_per_pixel(st->color_format));
+                       (cpitch & PITCH_PIXELS) * gfx3d_bytes_per_pixel(st->color_format),
+                       gfx3d_bytes_per_pixel(st->color_format));
     st->color_buffer.byte_xor = endian_swap(cpitch);
     if (cntl & RB3D_PLANE_MASK)
         st->color_write_mask = reg(dev, R3D_RB3D_PLANEMASK);
@@ -664,7 +665,8 @@ lod_bias(uint32_t filter)
    orders give them: element (x, y) of level l, a texel or a 4x4 block,
    at u[x] ^ v[y] elements from the level's offset. A tiled level's byte
    address is a sum of a column's part and a row's, and the levels'
-   power-of-two pitches keep their bits apart, so the sum is the XOR. A
+   power-of-two pitches keep their bits apart, so the sum is the XOR; a
+   macro tile pair's swap on odd bands is the XOR of their bits. A
    level spans its tiles' places, padding included (16-byte micro tile
    rows, rows to the tile's height), up to the next level. One
    set a shape (format, size, tiling), built at its first use and kept
@@ -712,11 +714,11 @@ orders(radeon_t *dev, unsigned f, unsigned lw, unsigned lh, uint32_t tiling)
         const unsigned       rows = elements(lh, l, block);
         gfx3d_buffer_t       b;
 
-        radeon_tile_buffer(&b, lv.tiling, 0, lv.pitch);
+        radeon_tile_buffer(&b, lv.tiling, 0, lv.pitch, bytes);
         for (unsigned x = 0; x < cols; x++)
-            e[x] = gfx3d_address_rows(&b, (int) x, 0, bytes) / bytes;
+            e[x] = gfx3d_address(&b, (int) x, 0, bytes) / bytes;
         for (unsigned y = 0; y < rows; y++)
-            e[cols + y] = gfx3d_address_rows(&b, 0, (int) y, bytes) / bytes;
+            e[cols + y] = gfx3d_address(&b, 0, (int) y, bytes) / bytes;
         o->level[l].u      = e;
         o->level[l].v      = e + cols;
         o->level[l].places = (radeon_3d_level(f, lw, lh, tiling, l + 1).offset - lv.offset) / bytes;

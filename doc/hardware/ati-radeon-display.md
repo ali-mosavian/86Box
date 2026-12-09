@@ -327,8 +327,11 @@ CRTC_OFFSET_CNTL.CRTC_TILE_LINE [3:0] = y % 16
 
 The model decodes a start s the same way: the tile is s & ~7FFh, the column (s & FFh) × 8 / bpp, the row
 (s >> 8) & 7. Example at 8 bpp with a 768-byte pitch (Catalyst 6.2's desktop): pixel (100, 10) is tile 3, so
-CRTC_OFFSET = base + 1800h + 64h + 200h = base + 1A64h and TILE_LINE = 10. The guide's 16-line swizzle period is not
-modelled; see [Bus and memory](ati-radeon-bus.md) for the tile layouts.
+CRTC_OFFSET = base + 1800h + 64h + 200h = base + 1A64h and TILE_LINE = 10. Where the pitch holds an even number of
+tiles, the tiles of each pair swap on odd bands ([3D](ati-radeon-3d.md#colour-buffer-tiling)); the guide's
+TILE_LINE "must contain ((start line) MOD 16) in order to do the checkerboarding correctly" (p. 2-205). The model
+reads TILE_LINE's bit 3 as the start band's parity and scans paired tiles from the pair's first tile. Its other
+bits repeat the start's row.
 
 ### CRTC_OFFSET_CNTL (MMIO 228h)
 
@@ -351,7 +354,7 @@ RW, reset 10000000h (GUI_TRIG_OFFSET_LEFT_EN). M6 RRG p. 2-205.
 
 A DDX comment (legacy_crtc.c: with FLIP_CNTL the CRTC picks up a new offset at the end of each scanline) agrees with
 the guide; the model follows both. In stereo the model shows the left eye on even frames (CRTC_CRNT_FRAME) and the
-right on odd ones; CRTC_OFFSET_RIGHT applies from the next frame start, and TILE_LINE fields are stored only.
+right on odd ones; CRTC_OFFSET_RIGHT applies from the next frame start. Only bit 3 of each TILE_LINE field is read.
 
 ### Start address latch
 
@@ -1498,7 +1501,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `ppll_select_tests` | A PPLL_DIV_SEL write alone retiming an extended mode |
 | `htotal_slip_tests` | HTOT_PIX_SLIP in extended and VGA modes, HTOT_CNTL_VGA_EN, SEQ_PCLKBY2; HTOTAL_CNTL's mask |
 | `cutoff_tests` | CRTC_MORE_CNTL's active size cut to a smaller panel, each way; a panel size written with the cut on; a larger panel; the mask |
-| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, FLIP_CNTL's take at a line's end, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing; DAC_CNTL's reset; cursor modes 1 (AND/XOR), 2 (premultiplied) and 3 |
+| `display_tests` | Catalyst 6.2's desktop: offset lock and take, vblank and vsync events, palette, tiled and row starts, a tiled start on an odd band by CRTC_TILE_LINE, FLIP_CNTL's take at a line's end, DISPLAY_DIS and DAC_PDWN blanking, cursor lock and drawing; DAC_CNTL's reset; cursor modes 1 (AND/XOR), 2 (premultiplied) and 3 |
 | `load_detect_tests` | Linux's load detection: each DAC_FORCE_DATA_SEL's comparator, CMP_OUTPUT, DAC_CMP_EN clear; CRT_SENSE under CRT_DETECTION_ON |
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_crtc_tests` | MISC bit 0 moving the CRTC ports between 3Dxh and 3Bxh, the six-bit index, CR11's protection of CR00-CR07 but CR07 bit 4 |
