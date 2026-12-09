@@ -40,7 +40,8 @@ drv-gl-polygon-stipple	E52	7000 7200	*	probe-glstate	W r:1CCC ; W r:1C38&0000000
 drv-gl-line-stipple	E54	7000 7200	*	probe-glstate	W r:1CD0&0000FFFF =0000F0F0 ; W r:1C38&00000004 =00000004	glLineStipple: RE_LINE_PATTERN and PP_CNTL PATTERN_ENABLE (XP OpenGL sub_69078C70)
 drv-gl-logic-op	E159	7000 7200	*	probe-glstate	W r:1C3C&00000040 =00000040 ; W r:1D80&00000F00 =00000600	glLogicOp XOR: RB3D_CNTL ROP_ENABLE, RB3D_ROPCNTL 6 (XP OpenGL sub_69028100)
 drv-wait-pflip	C64	7000 7200	*	dxdiag	W r:1720 =00000001	WAIT_UNTIL with WAIT_CRTC_PFLIP alone, before each flip's CRTC_OFFSET (XP in-box, 7189, Cat 6.2, Cat 6.11 traces)
-drv-dstcache-flush	D126	7000 7200	*	dxdiag	W r:1714 =0000000F ; W r:342C&5 =5	DSTCACHE_CTLSTAT Fh; RB2D_DSTCACHE_CTLSTAT Fh (XP in-box) or 5 (Cat 6.2, Cat 6.11), both with the flush and the free bits
+drv-dstcache-flush	D126	7000 7200	*	dxdiag	W r:1714 =0000000F	DSTCACHE_CTLSTAT Fh, the flush and the free bits (every driver)
+drv-rb2d-dstcache-flush	D126	7000 7200	w98 xp-inbox xp-611	dxdiag	W r:342C&5 =5	RB2D_DSTCACHE_CTLSTAT Fh (XP in-box) or 5 (Cat 6.2, 6.11), with the flush and the free bits; 6.13.3276 flushes by DSTCACHE_CTLSTAT alone (traces)
 drv-cp-ring-gart	C97	7000	w98-62 xp	boot	W r:0700 =in:gart	The 7000's ring in the PCI GART window, AIC_LO_ADDR to AIC_HI_ADDR (Cat 6.2, XP in-box, Cat 6.11 traces)
 drv-cp-ib-agp	C98	7200	xp-3276	boot	W r:0738 =in:agp	6.13.3276 indirect buffers in the AGP window, through CP_IB_BASE (6.13.3276 trace; its ring is written before the window)
 drv-pkt-19	D141	7000 7200	*	dxdiag	R+ pkt3:19	NEXT_CHAR after a glyph packet (XP in-box trace; every cell's DxDiag)
