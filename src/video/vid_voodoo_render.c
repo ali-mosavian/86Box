@@ -94,6 +94,10 @@ typedef struct voodoo_state_t {
     int lod_frac[2];
 
     uint32_t stipple;
+
+    /* the pixel counters the recompiled code keeps for a span, as pixel_count: the pixels written, and those the
+       chroma key, the depth test and the alpha test drop */
+    int pixels_out, chroma_fail, z_fail, a_fail;
 } voodoo_state_t;
 
 #ifdef ENABLE_VOODOO_RENDER_LOG
@@ -1138,6 +1142,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
 
         state->pixel_count = 0;
         state->texel_count = 0;
+        state->pixels_out = state->chroma_fail = state->z_fail = state->a_fail = 0;
         span_end_x         = x2;
 
         /*Draw the span in parts, perspective-corrected textures get a base LOD for every part, see voodoo_update_span_part_lod().
@@ -1587,6 +1592,10 @@ skip_pixel:
         voodoo->pixel_count[odd_even] += state->pixel_count;
         voodoo->texel_count[odd_even] += state->texel_count;
         voodoo->fbiPixelsIn += state->pixel_count;
+        voodoo->fbiPixelsOut += state->pixels_out;
+        voodoo->fbiChromaFail += state->chroma_fail;
+        voodoo->fbiZFuncFail += state->z_fail;
+        voodoo->fbiAFuncFail += state->a_fail;
 
         if (voodoo->params.draw_offset == voodoo->params.front_offset && !SLI_ENABLED) {
             if ((real_y >= 0) && (real_y < 2048))

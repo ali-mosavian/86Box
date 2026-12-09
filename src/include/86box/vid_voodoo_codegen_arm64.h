@@ -1069,6 +1069,10 @@ arm64_codegen_check_branch_offset(const char *kind, int32_t off, int imm_bits)
 #define STATE_tex_lod      440  /* int *[2], stride 8: stored mip level per LOD index */
 #define STATE_lod_frac     588  /* [2] array, stride 4 */
 #define STATE_stipple      596
+#define STATE_pixels_out   600
+#define STATE_chroma_fail  604
+#define STATE_z_fail       608
+#define STATE_a_fail       612
 
 /* voodoo_params_t offsets (base register: x1) */
 #define PARAMS_dBdX         48  /* base of {dB,dG,dR,dA,dZ}dX block */
@@ -1146,6 +1150,10 @@ VOODOO_ASSERT_OFFSET(voodoo_state_t, lod_frac[0], STATE_lod_frac);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, tex_lod[0],  STATE_tex_lod);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, tex_lod[1],  STATE_tex_lod_n(1));
 VOODOO_ASSERT_OFFSET(voodoo_state_t, stipple,     STATE_stipple);
+VOODOO_ASSERT_OFFSET(voodoo_state_t, pixels_out,  STATE_pixels_out);
+VOODOO_ASSERT_OFFSET(voodoo_state_t, chroma_fail, STATE_chroma_fail);
+VOODOO_ASSERT_OFFSET(voodoo_state_t, z_fail,      STATE_z_fail);
+VOODOO_ASSERT_OFFSET(voodoo_state_t, a_fail,      STATE_a_fail);
 
 VOODOO_ASSERT_OFFSET(voodoo_params_t, dBdX,            PARAMS_dBdX);
 VOODOO_ASSERT_OFFSET(voodoo_params_t, dZdX,            PARAMS_dZdX);
@@ -1249,6 +1257,43 @@ static uint32_t          i_00_ff_w[2] = { 0, 0xff };
  *    multiply for lightmapping, add for glow effects). This combine
  *    happens after both TMUs have fetched their texels.
  * ======================================================================== */
+
+/* How a test's forward branch to the pixel's end is patched. */
+enum {
+    ARM64_DROP_BCOND,
+    ARM64_DROP_CBXZ
+};
+
+/* Ends a pixel's writes: counts the pixel written, then, for each test that can drop it, takes the test's forward
+   branch to an increment of the counter it feeds, on the way to the pixel's end, as the interpreter counts them
+   (SST-1 spec 5.32 to 5.35). drops[] holds each test's branch, 0 where the test is off, how it is patched and its
+   counter's offset in the state, which x0 points to; w5 is clobbered. Returns where the pixel's end is. */
+static inline int
+codegen_count_pixel(uint8_t *code_block, int block_pos, const int drops[][3], int n_drops)
+{
+    int to_end[4];
+    int n = 0;
+
+    addlong(ARM64_LDR_W(5, 0, STATE_pixels_out));
+    addlong(ARM64_ADD_IMM(5, 5, 1));
+    addlong(ARM64_STR_W(5, 0, STATE_pixels_out));
+    for (int i = 0; i < n_drops; i++) {
+        if (!drops[i][0])
+            continue;
+        to_end[n++] = block_pos;
+        addlong(ARM64_B_PLACEHOLDER);
+        if (drops[i][1] == ARM64_DROP_CBXZ)
+            PATCH_FORWARD_CBxZ(drops[i][0]);
+        else
+            PATCH_FORWARD_BCOND(drops[i][0]);
+        addlong(ARM64_LDR_W(5, 0, drops[i][2]));
+        addlong(ARM64_ADD_IMM(5, 5, 1));
+        addlong(ARM64_STR_W(5, 0, drops[i][2]));
+    }
+    for (int i = 0; i < n; i++)
+        PATCH_FORWARD_B(to_end[i]);
+    return block_pos;
+}
 
 /* w<reg> = the TMU's detail factor, as voodoo_detail_factor() forms it; w10 and w11 are clobbered. */
 static inline int
@@ -4036,7 +4081,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     /* ================================================================
      * Patch skip positions (z_skip, a_skip, chroma_skip, stipple_skip,
      * amask_skip): all skip to here (after framebuffer write, before
-     * per-pixel increments).
+     * per-pixel increments). A pixel written counts, and the chroma
+     * key's, depth test's and alpha test's drops count on the way.
      *
      * Skipped pixels (depth fail, alpha fail, chroma key, stipple) branch
      * here -- after all framebuffer and depth writes, so no pixel data is
@@ -4044,12 +4090,15 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * to keep the rasterizer state consistent with the next X position.
      * The ordering matches x86-64 lines 3245-3254.
      * ================================================================ */
-    if (z_skip_pos)
-        PATCH_FORWARD_BCOND(z_skip_pos);
-    if (a_skip_pos)
-        PATCH_FORWARD_BCOND(a_skip_pos);
-    if (chroma_skip_pos)
-        PATCH_FORWARD_CBxZ(chroma_skip_pos);
+    {
+        const int drops[][3] = {
+            { chroma_skip_pos, ARM64_DROP_CBXZ,  STATE_chroma_fail },
+            { z_skip_pos,      ARM64_DROP_BCOND, STATE_z_fail      },
+            { a_skip_pos,      ARM64_DROP_BCOND, STATE_a_fail      }
+        };
+
+        block_pos = codegen_count_pixel(code_block, block_pos, drops, sizeof(drops) / sizeof(drops[0]));
+    }
     if (amask_skip_pos)
         PATCH_FORWARD_TBxZ(amask_skip_pos);
     if (stipple_skip_pos) {

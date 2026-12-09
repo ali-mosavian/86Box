@@ -545,6 +545,63 @@ test_tmu_config_takes_the_texel(voodoo_t *voodoo)
     voodoo->tmuConfig    = 0;
 }
 
+/* The pixel counters a triangle leaves, in the order fbiPixelsIn, fbiChromaFail, fbiZFuncFail, fbiAFuncFail,
+   fbiPixelsOut. */
+static void
+counted(voodoo_t *voodoo, const voodoo_params_t *params, int recompiled, uint32_t counts[5])
+{
+    voodoo->fbiPixelsIn = voodoo->fbiChromaFail = voodoo->fbiZFuncFail = voodoo->fbiAFuncFail = voodoo->fbiPixelsOut = 0;
+    draw(voodoo, params, recompiled);
+    counts[0] = voodoo->fbiPixelsIn;
+    counts[1] = voodoo->fbiChromaFail;
+    counts[2] = voodoo->fbiZFuncFail;
+    counts[3] = voodoo->fbiAFuncFail;
+    counts[4] = voodoo->fbiPixelsOut;
+}
+
+/* A recompiled triangle counts its pixels as the interpreter does: those written, and those the chroma key, the
+   depth test and the alpha test drop (SST-1 spec 5.32 to 5.35). The recompilers counted only the pixels in. */
+static void
+test_recompiled_pixel_counters(voodoo_t *voodoo)
+{
+    static const char *const names[5] = { "in", "chroma fail", "z fail", "a fail", "out" };
+    static const int         drops[4] = { 4, 2, 3, 1 }; /* the counter each triangle's test feeds */
+    voodoo_params_t          params[4];
+
+    for (int i = 0; i < 4; i++)
+        params_triangle(&params[i]);
+    /* the depth falls from above the aux buffer's aaaah to below it along each row */
+    params[1].fbzMode |= FBZ_DEPTH_ENABLE | (DEPTHOP_LESSTHAN << 5);
+    params[1].startZ = 0xffff << 12;
+    params[1].dZdX   = -(0x800 << 12);
+    /* the alpha rises through 80h along each row */
+    params[2].alphaMode = 1 | (AFUNC_GREATERTHAN << 1) | (0x80u << 24);
+    params[2].startA    = 0;
+    params[2].dAdX      = 8 << 12;
+    /* the key's colour in the top rows, red a step up from it below */
+    params[3].fbzMode |= FBZ_CHROMAKEY;
+    params[3].dRdX        = 0;
+    params[3].dRdY        = 0x200;
+    params[3].chromaKey   = 0x8f4f2f;
+    params[3].chromaKey_r = 0x8f;
+    params[3].chromaKey_g = 0x4f;
+    params[3].chromaKey_b = 0x2f;
+
+    for (int i = 0; i < 4; i++) {
+        uint32_t want[5];
+        uint32_t got[5];
+
+        counted(voodoo, &params[i], 0, want);
+        counted(voodoo, &params[i], 1, got);
+        CHECK(want[4] > 0 && want[drops[i]] > 0);
+        for (int c = 0; c < 5; c++)
+            if (got[c] != want[c]) {
+                fprintf(stderr, "triangle %d: recompiled %s %u, interpreted %u\n", i, names[c], got[c], want[c]);
+                failures++;
+            }
+    }
+}
+
 int
 main(void)
 {
@@ -575,6 +632,7 @@ main(void)
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
     test_detail_factor(voodoo);
     test_tmu_config_takes_the_texel(voodoo);
+    test_recompiled_pixel_counters(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
