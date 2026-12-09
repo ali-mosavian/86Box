@@ -9,11 +9,17 @@
    PVIDEO a planar buffer (FORMAT bit 0, UVPLANE 8800h) or packs it; ATTRIBUTE a port attribute set first if the
    port has it (XV_ITURBT_709=1: the BT.709 matrix, PVIDEO FORMAT bit 24 on the GeForce). Prints "ready" once the
    image is up, then keeps it there until killed. Xlib and Xv are declared here, so it builds without their headers:
-   gcc -O -o gsys-xv gsys-xv.c /usr/lib/libXv.so.1 /usr/lib/libX11.so.6 (the Linux job builds it in the guest). */
+   gcc -O -o gsys-xv gsys-xv.c /usr/lib/libXv.so.1 /usr/lib/libX11.so.6 (the Linux job builds it in the guest).
+
+   gsys-xv settle: returns once the screen shows what was drawn, for the job's shots. With X up, a GetImage of one
+   root pixel makes the X driver finish its drawing first; then three vertical retraces start (port 3DAh bit 3,
+   as root), so the frame scanned between the second and third began after the drawing. A mode or VT switch can
+   hold the first retrace back by up to a frame of 2048 lines (a VT written below the current line). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/io.h>
 
 typedef struct { char depth; unsigned long visual_id; } XvFormat;
 typedef struct { unsigned long base_id, num_ports; char type; char *name; unsigned long num_formats; XvFormat *formats;
@@ -28,6 +34,7 @@ unsigned long XCreateSimpleWindow(Display *, unsigned long, int, int, unsigned, 
                                   unsigned long);
 int XMapRaised(Display *, unsigned long), XSync(Display *, int), XStoreName(Display *, unsigned long, const char *);
 int XSelectInput(Display *, unsigned long, long), XWindowEvent(Display *, unsigned long, long, XEvent *);
+void *XGetImage(Display *, unsigned long, int, int, unsigned, unsigned, unsigned long, int);
 void *XCreateGC(Display *, unsigned long, unsigned long, void *);
 int XvQueryAdaptors(Display *, unsigned long, unsigned *, XvAdaptorInfo **);
 int XvGrabPort(Display *, unsigned long, unsigned long);
@@ -100,6 +107,35 @@ static void fill_planar(XvImage *im)
         }
 }
 
+/* Waits for vertical retrace to start on port 3DAh: 0 once it has, 1 if it did not within a few million reads. */
+static int retrace(void)
+{
+    long n;
+    for (n = 0; n < 4000000 && (inb(0x3da) & 8); n++)
+        ;
+    for (; n < 8000000; n++)
+        if (inb(0x3da) & 8)
+            return 0;
+    return 1;
+}
+
+static int settle(Display *d)
+{
+    int i;
+    if (d && !XGetImage(d, XDefaultRootWindow(d), 0, 0, 1, 1, ~0UL, 2))
+        printf("gsys-xv settle: GetImage failed\n");
+    if (ioperm(0x3da, 1, 1)) {
+        printf("gsys-xv settle: no access to port 3DAh\n");
+        return 1;
+    }
+    for (i = 0; i < 3; i++)
+        if (retrace()) {
+            printf("gsys-xv settle: no vertical retrace on port 3DAh\n");
+            return 1;
+        }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     Display       *d = XOpenDisplay(0);
@@ -110,6 +146,8 @@ int main(int argc, char **argv)
     unsigned long  win, port = 0, k;
     int            src_y, src_h, dst_w, dst_h, na = 0, a, arg, fourcc = YUY2;
     void          *gc;
+    if (argc == 2 && !strcmp(argv[1], "settle"))
+        return settle(d);
     if (argc < 6 || !d || XvQueryAdaptors(d, XDefaultRootWindow(d), &n, &ad)) {
         printf("gsys-xv: no display or no Xv\n");
         return 1;

@@ -557,3 +557,8 @@ Versions:
   back on (`nvidia.c:671-687`, `:1179`).
 - xscreensaver's `-fps` overlay triggers the Utah-GLX state gaps above, so GL hack verdicts on Utah use runs without
   it.
+- A shot straight after a VT switch or a root fill can show an old frame. 71.86's LeaveVT on the GeForce writes the
+  text mode's vertical total (449 lines) at line 786 of the 1024x768 frame, so the line counter runs on to 2048 before
+  the first text frame: about 50 ms with no new frame (PCRTC vblank in the trace). X's drawing also lands mid-frame
+  (xsetroot's grey over the old blue: the top of the gamma shot on NV10, a band on NV15). The X client's shots wait
+  for `gsys-xv settle`: a one-pixel GetImage, then three vertical retraces on port `3DAh`.

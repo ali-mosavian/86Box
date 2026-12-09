@@ -32,7 +32,9 @@ back on after the next F9, 3 the program asks for standby after F9. The program 
     gsys-cur.exe -o E:\GSYS\OUT\
 
 The Linux job reports on port E9: `PHASE name`, `SHOT what` (the host pauses and saves a screenshot) and
-`SLEEP what` (the host waits for the guest to sleep, saves a screenshot and wakes it).
+`SLEEP what` (the host waits for the guest to sleep, saves a screenshot and wakes it). Before each `SHOT` the job
+runs `gsys-xv settle`, which returns once X has finished drawing and three vertical retraces have begun, so the
+last frame scanned shows the new state.
 
 ## Running
 

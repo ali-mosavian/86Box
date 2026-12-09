@@ -19,7 +19,8 @@ mkdir -p $R
 J=$(dirname $0)
 export DISPLAY=:0 HOME=/root
 e9() { /usr/local/bin/e9 "$@"; }
-shot() { e9 "SHOT $1"; sleep 2; }
+# A shot waits for the screen to show what was drawn (gsys-xv settle: X's drawing done, then whole frames).
+shot() { _s=$(/tmp/gsys-xv settle 2>&1) || e9 "$1: $_s"; e9 "SHOT $1"; sleep 2; }
 waitfor() { _wt=$1; shift; _wi=0; until "$@" > /dev/null 2>&1; do sleep 1; _wi=$((_wi + 1)); [ $_wi -ge $_wt ] && return 1; done; return 0; }
 now() { xrandr -q 2>/dev/null | grep '\*' | tr -s ' ' | head -1; }
 mode() {

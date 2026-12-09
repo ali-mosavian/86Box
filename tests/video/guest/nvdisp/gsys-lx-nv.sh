@@ -13,6 +13,7 @@ xinit /bin/sh $J/gsys-lx-x.sh -- $XSERVER :0 vt7 -nolisten tcp -config /tmp/gsys
 say "X ended rc=$?"
 say "PHASE text"
 console_text "after X: the text console"
+/tmp/gsys-xv settle
 shot x-exit
 finish
 power_off

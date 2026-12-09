@@ -135,6 +135,13 @@ character clocks horizontally, total minus 2 lines vertically, display
 end minus 1. The end fields (`HBE`, `HRE`, `VRE`, `VBE`) hold only the low
 bits of the position at which the period ends.
 
+A vertical total written below the current line does not end the frame:
+the line counter runs on to 2047 and wraps, as on the VGA. The model does
+the same, so the first frame of a shorter mode can begin up to 2048 lines
+later. Linux 71.86 leaving X for the text console writes the text mode's
+total (449 lines) at line 786 of the 1024x768 frame: no vblank for about
+50 ms.
+
 ## Standard VGA registers
 
 ### Ports and MMIO aliases
