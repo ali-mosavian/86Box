@@ -874,7 +874,11 @@ object's monochrome bit order. In group E, SIZE_IN gives the bitmap's row
 length in the stream and SIZE_OUT the drawn area; bits beyond SIZE_OUT are
 consumed but not drawn. Linux's driver pads each glyph row to a multiple of 8
 bits in SIZE_IN, sets SIZE_OUT to the real width, and sends the total rounded
-up to whole 32-bit words. Groups F and G read glyphs from DMA_FONTS starting
+up to whole 32-bit words. Group C's data draws through whichever size methods
+came last: NVIDIA's XP drivers (29.57, 6.50, 71.89) send group E's SIZE_IN,
+SIZE_OUT and POINT, then group C's data, the same padded rows, transparent,
+and never SIZE_C; the Windows 98 drivers (3.68, 5.32, 71.84) send SIZE_C and
+POINT_C (traced desktop boots). Groups F and G read glyphs from DMA_FONTS starting
 at the FONT offset (envytools' MthdFont, MthdCharXyc and MthdCharCode):
 glyph `i` at offset + (`i` << n), n FONT bits 31:28, a word of its width |
 its height << 16 and then its rows of width bits end to end, in the object's

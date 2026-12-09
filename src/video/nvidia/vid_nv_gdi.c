@@ -80,7 +80,7 @@ nv_gdi_hold(nv_t *d, uint32_t data)
 /* A word of a bitmap's bits, that methods `first` to `last` take: clear bits draw too when `opaque`, and a `sized`
    bitmap has rows of whole bytes and a size drawn of its own. The bitmap is the registers' (envytools'
    pgraph_class_gdi.cc): the colours BITMAP_COLOR_0 and MISC32_1, the point vertex 4, the sizes as nv_xy_cursor gives
-   them (an unsized bitmap's one size is joint), the clip the object clip. */
+   them, whichever group's size methods sent them, the clip the object clip. */
 static int
 nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data, int opaque, int sized,
                    unsigned first, unsigned last)
@@ -102,7 +102,7 @@ nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t
         (bit_order != 1 && bit_order != 2))
         return 1;
 
-    const nv_2d_cursor_t cursor = nv_xy_cursor(d, sized ? 0 : NV_XY_JOINT);
+    const nv_2d_cursor_t cursor = nv_xy_cursor(d, 0);
     const uint32_t       color0 = nv_ctx_bitmap_color0(d);
     // an NV1-style class's COLOR0 was widened (nv_ctx_bitmap_color0_method)
     const unsigned       format0 = cls->rules & NV_CLASS_NV1_STYLE ? nv_ctx_nv1_format(format) : format;
@@ -213,7 +213,8 @@ nv_gdi_set_color1(nv_t *d, uint32_t color)
 /* Groups A and B share the solid colour (MISC32_0) with the solid shapes. A's point is vertex 0 with X and Y
    swapped, and its size too, unclipped; B's corners are vertices 0 and 1, clipped by the object clip (envytools'
    MthdVtxXy with VTX_NOCLIP, MthdRect). The clips of groups B to G are the object clip, their second point its far
-   corner; C's size is joint and E's SIZE_IN and SIZE_OUT its own (MthdIfcSize); the points of C, E and G are vertex
+   corner; C's size is joint and E's SIZE_IN and SIZE_OUT its own (MthdIfcSize), and either group's data draws through
+   the last of them, as XP's drivers send E's sizes and point before C's data; the points of C, E and G are vertex
    4. */
 static int
 nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)

@@ -2706,6 +2706,42 @@ test_2d_bitmap_across_switch(void)
     nv3_rig_destroy(r);
 }
 
+/* GDI group C's bitmap takes the sizes the last size methods gave, whichever group's. NVIDIA's XP drivers (29.57,
+   6.50, 71.89) send group E's SIZE_IN_E, SIZE_OUT_E and POINT_E before group C's data: rows of SIZE_IN's width, of
+   which SIZE_OUT's columns draw; Windows 98's send SIZE_C and POINT_C. Before, group C read its width from vertex 5
+   (SIZE_OUT) whichever method set it, and XP's desktop text came out scrambled. */
+static void
+test_2d_gdi_bitmap_sizes(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+
+    /* XP: rows ff, 81 and ff of 8 bits, 6 drawn, at (2, 2) */
+    nv4_method(r, 1, 0x7f4, 0x00ffffff);
+    nv4_method(r, 1, 0x7ec, 0);
+    nv4_method(r, 1, 0x7f0, 0x00400040);
+    nv4_method(r, 1, 0xbf4, 0x00030008);
+    nv4_method(r, 1, 0xbf8, 0x00030006);
+    nv4_method(r, 1, 0xbfc, 0x00020002);
+    nv4_method(r, 1, 0x800, 0x00ff81ff);
+    CHECK(row_is(r, 2, 2, 6, 0xffffff) && row_is(r, 8, 2, 2, 0) && row_is(r, 2, 3, 1, 0xffffff) &&
+              row_is(r, 3, 3, 7, 0) && row_is(r, 2, 4, 6, 0xffffff) && row_is(r, 8, 4, 2, 0),
+          "E's sizes: rows %08x %08x %08x %08x, %08x %08x", vram32(r, 2 * SURFACE_PITCH + 8),
+          vram32(r, 2 * SURFACE_PITCH + 32), vram32(r, 3 * SURFACE_PITCH + 8), vram32(r, 3 * SURFACE_PITCH + 12),
+          vram32(r, 4 * SURFACE_PITCH + 8), vram32(r, 4 * SURFACE_PITCH + 32));
+
+    /* Windows 98: rows 1001 and 0110 of 4 bits, packed, at (2, 10), MISC24_0 still 8 from SIZE_IN_E */
+    nv4_method(r, 1, 0x7f8, 0x00020004);
+    nv4_method(r, 1, 0x7fc, 0x000a0002);
+    nv4_method(r, 1, 0x800, 0x00000096);
+    CHECK(row_is(r, 2, 10, 1, 0xffffff) && row_is(r, 3, 10, 2, 0) && row_is(r, 5, 10, 1, 0xffffff) &&
+              row_is(r, 2, 11, 1, 0) && row_is(r, 3, 11, 2, 0xffffff) && row_is(r, 5, 11, 1, 0),
+          "SIZE_C: rows %08x %08x %08x %08x, %08x %08x %08x %08x", vram32(r, 10 * SURFACE_PITCH + 8),
+          vram32(r, 10 * SURFACE_PITCH + 12), vram32(r, 10 * SURFACE_PITCH + 16), vram32(r, 10 * SURFACE_PITCH + 20),
+          vram32(r, 11 * SURFACE_PITCH + 8), vram32(r, 11 * SURFACE_PITCH + 12), vram32(r, 11 * SURFACE_PITCH + 16),
+          vram32(r, 11 * SURFACE_PITCH + 20));
+    nv3_rig_destroy(r);
+}
+
 /* A blit's points come back with its channel: POINT_IN is vertex 0 and POINT_OUT vertex 1 (envytools' Blit,
    MthdVtxXy), which the resource manager saves. Before, the class kept them in a copy of its own. */
 static void
@@ -8758,6 +8794,7 @@ static const test_t twod_tests[] = {
     { "line state across a switch", test_2d_line_state_across_switch },
     { "image cursor across a switch", test_2d_image_cursor_across_switch },
     { "bitmap across a switch", test_2d_bitmap_across_switch },
+    { "GDI bitmap sizes",       test_2d_gdi_bitmap_sizes },
     { "blit points across a switch", test_2d_blit_points_across_switch },
     { "stretched image across a switch", test_2d_stretched_image_across_switch },
     { "scaled image across a switch", test_2d_scaled_image_across_switch },

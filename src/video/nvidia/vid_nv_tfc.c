@@ -10,7 +10,7 @@
 static int
 nv10_tfc_draw(nv_t *d, const uint64_t *packets, unsigned count)
 {
-    nv_2d_cursor_t cursor = nv_xy_cursor(d, NV_XY_JOINT);
+    nv_2d_cursor_t cursor = nv_xy_cursor(d, 0);
     const int      drawn  = nv_2d_texels(d, &d->graph.tfc.held, &cursor, packets, count);
     nv_xy_set_cursor(d, &cursor);
     return drawn;
@@ -35,7 +35,7 @@ nv10_tfc_hold(nv_t *d, uint64_t packet)
 {
     nv_tfc_state_t *tfc = &d->graph.tfc;
     const unsigned per = 8 / tfc->held.source_bytes;
-    nv_2d_cursor_t at = nv_xy_cursor(d, NV_XY_JOINT);
+    nv_2d_cursor_t at = nv_xy_cursor(d, 0);
     nv_2d_cursor_advance(&at, (uint64_t) tfc->held_packets * per);
     if (!nv_2d_texels_inside(d, &tfc->held, &at, per)) {
         nv10_tfc_settle(d);
@@ -44,7 +44,7 @@ nv10_tfc_hold(nv_t *d, uint64_t packet)
     tfc->packets[tfc->held_packets++] = packet;
     if (at.column + per >= (at.in_size & 0xffff) || tfc->held_packets == NV_TFC_HELD_PACKETS)
         nv10_tfc_settle(d);
-    const nv_2d_cursor_t cursor = nv_xy_cursor(d, NV_XY_JOINT);
+    const nv_2d_cursor_t cursor = nv_xy_cursor(d, 0);
     uint32_t begin, end;
     nv_2d_texels_bytes(&tfc->held, &cursor, (uint64_t) tfc->held_packets * per, &begin, &end);
     nv_pgraph_hold_bytes(d, begin, end);
@@ -112,7 +112,7 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         (swizzled && (surface->offset + texels_bytes > end ||
                       surface->base + surface->offset + texels_bytes > (uint64_t) d->svga.vram_mask + 1)))
         return 0;
-    if (!(nv_xy_cursor(d, NV_XY_JOINT).in_size & 0xffff))
+    if (!(nv_xy_cursor(d, 0).in_size & 0xffff))
         return 1;
     nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv10_tfc_settle);
     return nv10_tfc_hold(d, nv_xy_misc32(d, 0) | ((uint64_t) data << 32));

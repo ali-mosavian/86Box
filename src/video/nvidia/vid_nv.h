@@ -598,6 +598,7 @@ typedef struct {
     uint32_t xy_d[2];       /* X_MISC, Y_MISC: by axis */
     uint32_t clip[2][2];    /* CLIPX_0, _1, CLIPY_0, _1: by axis, a nibble a vertex */
     uint32_t misc24[3], misc32[4];
+    uint8_t  joint; /* the last SIZE_IN came with SIZE_OUT in one method; no register known keeps it */
 } nv_xy_state_t;
 
 /* vid_nv_gdi.c: the bitmap of a monochrome expansion streams in 32-bit
@@ -1443,13 +1444,12 @@ extern const nv_class_t nv_surface_swizzled_class, nv15_surface_swizzled_class;
 extern const nv_class_t nv_surface_3d_class;
 extern const nv_class_t nv10_surface_3d_class;
 
-/* vid_nv_xy.c: nv_xy_set_size's sizes and nv_xy_cursor's forms. A joint size is one method's SIZE_IN and SIZE_OUT
+/* vid_nv_xy.c: nv_xy_set_size's sizes and nv_xy_cursor's form. A joint size is one method's SIZE_IN and SIZE_OUT
    at once (GDI group C, the texture upload); a stretched image keeps its point in 12.4 in vertex 4's high halves. */
 enum {
     NV_XY_SIZE_IN     = 1,
     NV_XY_SIZE_OUT    = 2,
     NV_XY_SIZE_BITMAP = 4, /* a bitmap's: one narrower than 20h sets XY_C bit 12 */
-    NV_XY_JOINT       = 1,
     NV_XY_STRETCHED   = 2
 };
 /* How a vertex method takes its point (envytools' VTX_FIRST, VTX_POLY, VTX_IFC and VTX_NOCLIP), with the coordinates

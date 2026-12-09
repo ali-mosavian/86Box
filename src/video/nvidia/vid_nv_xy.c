@@ -278,7 +278,8 @@ nv_xy_set_misc32(nv_t *d, unsigned index, uint32_t value)
 
 /* An image's SIZE_OUT, SIZE_IN, or both from one method (envytools' MthdIfcSize): SIZE_OUT in vertex 5 and VALID
    bits 5 and 13; SIZE_IN in vertex 3 as the width and the height negated, the counters the image's units run down,
-   with the height again in vertex 7's Y, VALID bits 3 and 15 and, sent alone, the width in MISC24_0. XY_D bits 29:28
+   with the height again in vertex 7's Y, VALID bits 3 and 15 and, sent alone, the width in MISC24_0; `joint` keeps
+   which way it came, as the image's rows take their width from it (nv_xy_cursor). XY_D bits 29:28
    take the signs of SIZE_OUT, then of SIZE_IN's width and height, an image of no pixels setting XY_A bit 20; a
    bitmap's SIZE_IN under 20h wide sets XY_C bit 12 but under XY_A bit 24, the stretched image's leaves it. The vertex
    id, XY_B[0] bit 0 (but for 8Ah under the alternative classes) and XY_C bit 8 clear, and XY_B[1] bit 0 is set, but
@@ -301,7 +302,8 @@ nv_xy_set_size(nv_t *d, const nv_class_t *cls, unsigned sizes, uint32_t size)
         xy->vertex[3][0] = width;
         xy->vertex[3][1] = -height;
         xy->vertex[7][1] = height;
-        if (!(sizes & NV_XY_SIZE_OUT))
+        xy->joint = (sizes & NV_XY_SIZE_OUT) != 0;
+        if (!xy->joint)
             xy->misc24[0] = width;
         nv_pgraph_set_vertex_valid(d, 0, 0x8008);
         nv_xy_compare(d, 0, 3, 0);
@@ -418,19 +420,20 @@ nv_xy_set_progress(nv_t *d, unsigned width, unsigned height, unsigned column, un
 /* The image stream vertices 3 to 7 describe: its point in vertex 4, a stretched image's 12.4 point in the high halves
    (envytools' MthdSifcXy); the size drawn in vertex 5, but for a joint size and a stretched image, whose steps vertex 5
    holds; the width in MISC24_0, or a joint size's in vertex 5's X, and the height in vertex 7's Y; the progress
-   nv_xy_progress gives. */
+   nv_xy_progress gives. The last size method decides, not the data method: NVIDIA's XP drivers draw GDI group C's
+   bitmaps through group E's SIZE_IN and SIZE_OUT (doc/hardware/nvidia-nv15-2d.md, GDI). */
 nv_2d_cursor_t
 nv_xy_cursor(const nv_t *d, unsigned form)
 {
     const nv_xy_state_t *xy     = &d->graph.xy;
-    const unsigned       width  = (form & NV_XY_JOINT ? (uint32_t) xy->vertex[5][0] : xy->misc24[0]) & 0xffff;
+    const unsigned       width  = (xy->joint ? (uint32_t) xy->vertex[5][0] : xy->misc24[0]) & 0xffff;
     const unsigned       height = xy->vertex[7][1] & 0xffff;
     const unsigned       shift  = form & NV_XY_STRETCHED ? 16 : 0;
     nv_2d_cursor_t       cursor = {
               .point   = ((uint32_t) xy->vertex[4][0] >> shift & 0xffff) | ((uint32_t) xy->vertex[4][1] >> shift & 0xffff) << 16,
               .in_size = width | height << 16,
     };
-    cursor.out_size = form & (NV_XY_JOINT | NV_XY_STRETCHED) ?
+    cursor.out_size = xy->joint || (form & NV_XY_STRETCHED) ?
                           cursor.in_size :
                           ((uint32_t) xy->vertex[5][0] & 0xffff) | ((uint32_t) xy->vertex[5][1] & 0xffff) << 16;
     nv_xy_progress(d, width, height, width, &cursor.column, &cursor.row);

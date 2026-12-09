@@ -139,7 +139,10 @@ draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there,
 A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
 rectangles into a Y32 pair (class 42 format 11) for its clears, and indexed
-images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. Detonator
+images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. 29.57's
+text is GDI group C's transparent data under group E's SIZE_IN, SIZE_OUT
+and POINT, rows padded to SIZE_IN's width; before, group C took SIZE_OUT's
+width as its row's, which scrambled every XP desktop's text. Detonator
 3.68 at 32 bpp fills GDI rectangles with pattern ROPs (ROP object class 43,
 pattern class 44, operation ROP_AND), and at 8 bpp draws X8R8G8B8 lines into
 a Y8 surface pair.
