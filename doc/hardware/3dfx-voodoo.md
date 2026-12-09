@@ -513,6 +513,10 @@ the layout and both orders.
   the next. Voodoo Graphics' and Voodoo3's Glide keep the low byte;
   Voodoo2's shifts the whole difference in, so a step outside 0 to 63,
   which the Glide reference rules out, carries into the next factor.
+- Voodoo Graphics' and Voodoo2's Glide 2 skip grTexDownloadTable for an
+  NCC table at the address they last loaded into that table, so a
+  program that refills one buffer keeps the old table; Voodoo3's
+  always loads it.
 - 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
   (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
   through the overlay, for Direct3D and OpenGL alike. Under Need for

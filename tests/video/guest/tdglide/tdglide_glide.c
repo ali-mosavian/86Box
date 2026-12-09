@@ -9,6 +9,11 @@
 static GrState base_state;
 static u8      tex_data[2][256 * 256 * 2 * 2];
 
+/* The tables a texture decodes through, one object each, whose contents never change: Voodoo Graphics' and Voodoo2's
+   Glide skip an NCC table's download when it is the table they last loaded, by its address. */
+static GuNccTable   ncc_tables[2];
+static GuTexPalette palette;
+
 /* The Glide 2 of a version string such as "2.56.00.0459", by its minor series. */
 static int
 glide_of(const char *version)
@@ -120,17 +125,13 @@ texture(const tdg_board *b, int unit, const tdg_tmu *u)
     tdg_tex_build(u, tex_data[unit]);
     grTexDownloadMipMap(tmu, grTexMinAddress(tmu), GR_MIPMAPLEVELMASK_BOTH, &info);
     if (u->format == GR_TEXFMT_YIQ_422 || u->format == GR_TEXFMT_AYIQ_8422) {
-        GuNccTable ncc;
-
-        tdg_ncc(u->ncc_set, &ncc);
-        grTexDownloadTable(tmu, (GrTexTable_t) u->table, &ncc);
+        tdg_ncc(u->ncc_set, &ncc_tables[u->ncc_set]);
+        grTexDownloadTable(tmu, (GrTexTable_t) u->table, &ncc_tables[u->ncc_set]);
         grTexNCCTable(tmu, (GrNCCTable_t) u->table);
     }
     if (u->format == GR_TEXFMT_P_8 || u->format == GR_TEXFMT_AP_88) {
-        GuTexPalette pal;
-
-        tdg_palette(&pal);
-        grTexDownloadTable(tmu, GR_TEXTABLE_PALETTE, &pal);
+        tdg_palette(&palette);
+        grTexDownloadTable(tmu, GR_TEXTABLE_PALETTE, &palette);
     }
     grTexSource(tmu, grTexMinAddress(tmu), GR_MIPMAPLEVELMASK_BOTH, &info);
     grTexFilterMode(tmu, u->min_filter, u->mag_filter);
