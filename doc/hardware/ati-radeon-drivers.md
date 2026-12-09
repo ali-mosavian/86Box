@@ -545,6 +545,19 @@ the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at
   the alpha units' B and C.
 - DxDiag's DirectDraw and Direct3D 7, 8 and 9 tests pass on both boards under 6.11 and on the 7200 under 6.13.3276;
   so do modes 1024x768 and 800x600 at 16 and 32 bpp on the 7200 under both and under the in-box driver (traces).
+- Texture addressing and fog (TEXSTATE.EXE, Direct3D 8): 6.13.3276 and 4.13.7189 list every address mode; Catalyst
+  6.11 and 6.2 and the in-box driver list no BORDER. D3DTADDRESS_MIRRORONCE goes as CLAMP 3 and BORDER as CLAMP 6
+  under BORDER_MODE, the colour in PP_BORDER_COLOR_0; ANISOTROPIC as MIN_FILTER 9 with MAX_ANISO 1 for 2:1 and 2 for
+  4:1. No driver lists table fog for Direct3D 8: 6.13.3276 loads its table (SetupFogTable) and sets the cap only under
+  the registry defaults vSetD3DRegistryDefaults gives one chip family, and ignores FOGTABLEMODE otherwise (traces,
+  decompiled).
+- OpenGL (GLSTATE.EXE): the in-box driver has no ICD (GDI Generic). 6.11 and 6.13.3276 draw into a macro-tiled back
+  buffer (RB3D_COLORPITCH 00010100h for 256 pixels). 6.11 reads it back with a 2D blit, once a glReadPixels
+  (DST_OFFSET EEFFF000h on the 7200). 6.13.3276 reads it on the CPU through its own tile address function
+  (`sub_69063D20`): 2 KB tiles of 256 bytes by 8 lines, and on odd bands the tiles of each pair swapped when a band
+  holds an even number of tiles (the guide's 16-line checkerboard; [3D](ati-radeon-3d.md#colour-buffer-tiling)). On
+  the RV100 family its depth address function hands the depth buffer to the colour one, macro, micro or both by the
+  buffer's flags (traces, decompiled).
 
 ### DirectX VA (decompiled)
 

@@ -22,7 +22,7 @@ B20	B	7000 7200	MM_INDEX MM_APER: MM_DATA reaches VRAM at the dword address plus
 B21	B	7000 7200	Undeclared registers keep writes by lane, read 0 at reset, traced once as unclaimed	done	model	register_tests, trace_tests	rreg-bus-undeclared	reg
 B22	B	7000 7200	BAR0 apertures 0 and 1 (64 MB each) wrap on VRAM	done	M6 RRG p. 2-335; model	register_tests	rreg-bus-bar0-wrap	reg
 B23	B	7000 7200	HOST_PATH_CNTL HDP_APER_CNTL 1: aperture 1 continues where 0 ends	done	M6 RRG p. 2-335; Linux r100_get_accessible_vram	hdp_aper_tests	rreg-bus-hdp-aper	reg
-B24	B	7000 7200	CONFIG_CNTL CFG_ATI_REV_ID 1 (RV100), 3 (R100)	closed (N): R100's 3 is a model choice	dumps; 7189 ATI2VXAG.VXD RE	config_block_tests, r100_agp_tests	rreg-bus-rev-id	reg
+B24	B	7000 7200	CONFIG_CNTL CFG_ATI_REV_ID 1 (RV100), 3 (R100)	closed (N): R100's 3 is a model choice	dumps; 7189 ATI2VXAG.VXD RE	config_block_tests, r100_agp_tests	rreg-bus-rev-id; drv-rev-id-rv100; drv-rev-id-r100	reg
 B25	B	7000 7200	CONFIG_CNTL CFG_VGA_RAM_EN reads MISC bit 1	done	M6 RRG p. 2-6	config_block_tests	rreg-bus-vga-ram-en	reg
 B26	B	7000 7200	CONFIG_CNTL CFG_VGA_IO_DIS turns legacy VGA I/O decode off; mask 230h	done	M6 RRG p. 2-6; Linux r100.c	config_block_tests	rreg-bus-vga-io-dis	reg
 B27	B	7000 7200	CONFIG_CNTL APER_REG_ENDIAN register-aperture byte swap	closed (N): stored, no swap; APER_REG_ENDIAN [5:4] codes undocumented	M6 RRG p. 2-6	-	rreg-bus-aper-reg-endian	reg
@@ -59,20 +59,20 @@ B57	B	7000 7200	MC address routing: FB window, then AGP window, else PCI GART	do
 B58	B	7000 7200	Overlapping FB and AGP windows	closed (N): FB wins, unmeasured	model	address_space_tests	rreg-bus-mc-route	pm4
 B59	B	7200	AGP window reaches AGP_BASE + offset; AGP_BASE keeps 32 bits	done (165e89f012)	M6 RRG p. 2-69; Linux r100_mc_program	r100_agp_tests	rreg-bus-agp-window	pm4
 B60	B	7000	AGP window on the PCI board: reads 0, drops writes	closed (N): model choice, unmeasured	model	address_space_tests	rreg-bus-agp-window	pm4
-B61	B	7200	AGP enable and use: AGP_STATUS rate pick, AGP_CNTL 000E0000h, IBs and textures in AGP memory	done	DDX radeon_dri.c; Linux radeon_agp_init; XP in-box trace	r100_agp_tests	drv:dxdiag	drv
+B61	B	7200	AGP enable and use: AGP_STATUS rate pick, AGP_CNTL 000E0000h, IBs and textures in AGP memory	done	DDX radeon_dri.c; Linux radeon_agp_init; XP in-box trace	r100_agp_tests	drv-agp-cntl	drv
 B62	B	7000 7200	Bandwidth: 8 B x channels, halved by RV100_HALF_MODE, doubled by DDR; no time while a clock reads 0	closed (N): model, no hardware timing	model	engine_time_tests	rreg-bus-engine-clock	pm4
 B63	B	7000 7200	PCI GART: TRANSLATE_EN, entry at PT_BASE + ((a - LO) >> 12) x 4, 4 KB pages, LO/HI/PT masks	done	M6 RRG pp. 2-25 to 2-27; Linux r100.c	address_space_tests	rreg-bus-pcigart	pm4
 B64	B	7000 7200	AIC_CNTL DIS_OUT_OF_PCI_GART_ACCESS drops accesses outside windows and GART	done	M6 RRG p. 2-25; Linux r100.c	address_space_tests	rreg-bus-pcigart-out	pm4
 B65	B	7000 7200	AIC_TLB_ADDR/DATA show the last translation; AIC_STAT read only	done	M6 RRG p. 2-26	address_space_tests	rreg-bus-pcigart-tlb	pm4
 B66	B	7000 7200	GART entry caching (hardware caches one entry)	closed (N): no TLB, table read each access; only a hedged Linux comment; no flush known	Linux r100.c; model	address_space_tests	rreg-bus-pcigart-tlb	pm4
-B67	B	7000 7200	Engine reads of textures in AGP or GART memory	done: copied in at each draw	model; XP in-box trace (AGP textures)	threed_bus_texture_tests	drv:dxdiag	drv
+B67	B	7000 7200	Engine reads of textures in AGP or GART memory	done: copied in at each draw	model; XP in-box trace (AGP textures)	threed_bus_texture_tests	drv-agp-textures	drv
 B68	B	7000 7200	HOST_PATH_CNTL mask F7800000h; HDP_SOFT_RESET, READ_BUFFER_INVALIDATE, RD_CACHE_DIS	done: mask F7800000h (c121877f1c); no HDP cache, always coherent	M6 RRG p. 2-335; Linux r100_ring_hdp_flush; DDX	config_block_tests, hdp_tests	rreg-bus-hdp	reg
 B69	B	7000 7200	HDP_DEBUG, SW_SEMAPHORE	done (459340c35a)	M6 RRG p. 2-336	-	rreg-bus-hdp	reg
 B70	B	7000 7200	SURFACE_CNTL SURF_TRANSLATION_DIS; mask F00100h, reset 100h	done	M6 RRG p. 2-357	surface_tests	rreg-bus-surface-cntl	reg
 B71	B	7000 7200	SURFn bounds (mask 0FFFF800h, UPPER [10:0] read 1, reset 7FFh), SURFn_INFO mask F303FFh	done	M6 RRG pp. 2-357 to 2-365	surface_tests	rreg-bus-surface-regs	reg
 B72	B	7000 7200	Colour macro tiling through a surface: PITCHSEL x 16 B rows to 2 KB tiles, both apertures (mod 64 MB), tile-crossing accesses	done	M6 RRG pp. 2-357 to 2-365; DDX legacy_crtc.c; Cat 6.2 trace	surface_tests	rreg-bus-surface-macro	reg
 B73	B	7000 7200	TILE_MODE 1, macro and micro	closed (N): taken as macro; no source gives the R100 micro-in-macro layout (G28 could hold one)	M6 RRG p. 2-360; Mesa radeon_span.c	-	rreg-bus-surface-micro	reg
-B74	B	7000 7200	Macro tile 16-line checkerboarding	closed (N): not modelled	M6 RRG pp. 2-356 to 2-372	-	rreg-bus-surface-macro	reg
+B74	B	7000 7200	Macro tile 16-line checkerboarding: at an even number of tiles a band, the pair's tiles swap on odd bands	done (9a302093e1)	M6 RRG pp. 2-205, 2-356 to 2-372; 6.13.3276 atioglxx.dll (decompiled)	macro_pair_tests	rreg-bus-surface-macro; GLSTATE 1-6	reg
 B75	B	7000 7200	Depth tilings TILE_MODE 2 and 3	done (4b4f4af8ce): modes 2 and 3 translate through the depth tiles	M6 RRG p. 2-360	-	rreg-bus-surface-depth	reg
 B76	B	7000 7200	Byte swaps: SURFn AP0/AP1_SWP, NONSURF_AP0/AP1_SWP	done (59998fe167)	M6 RRG pp. 2-357, 2-360	-	rreg-bus-surface-swap	reg
 B77	B	7000 7200	Overlapping surfaces	closed (N): first match wins, unmeasured	model	-	rreg-bus-surface-overlap	reg
@@ -98,9 +98,9 @@ B96	B	7000 7200	Video BIOS POST: ASIC_INIT, PLL_INIT, RAM reset script, sizing, 
 B97	B	7000 7200	INT 10h VBE 2.0 mode sets	done (3bbd461776, bcf6cfd4f2, b67d5438c0): 53/53 sets right and drawn on both, text modes back, Quake VESA and PC Player run; Quake's mode 13h start whole on both (the VGA depth no longer kept from a 32 bpp VBE mode); PC Player's status line on the 7000 after other programs is the 7000 BIOS's 640 KB 4F02h clear (7200: 8 MB), clean alone, not the model	ROM images; BIOS RE (7000 c000:4DE6, 7200 c000:13F2); DOS traces (X-VESA, Quake 1.06, PC Player)	vga_crtc_mirror_tests, vga_page_tests, palette_6bit_tests, vga_depth_tests	drv:dos-vbe	drv
 B98	B	7200	VIP host port: Rage Theater probe via VIPH_REG_ADDR/DATA answers ID 0	design	7200 POST trace	-	-	none
 B99	B	7000 7200	VIP DMA A20h-A50h, CAP0_*, VIP host port C00h-C50h, capture 800h-9FFh	design	M6 RRG	-	-	none
-B100	B	7200	MMIO A10h 3333h poll (Cat 6.2; 7189 VxD unless CONFIG_XSTRAP bit 13)	closed (N): not reached	Cat 6.2 RE; 7189 VxD decompile	-	drv:cat62-r100	drv
+B100	B	7200	MMIO A10h 3333h poll (Cat 6.2; 7189 VxD unless CONFIG_XSTRAP bit 13)	closed (N): not reached	Cat 6.2 RE; 7189 VxD decompile	-	drv-xstrap-poll	drv
 B101	B	7000 7200	AMCGPIO board id (Cat 6.2 compares Y low byte with 5Ah)	closed (N): meaning unknown	Cat 6.2 RE	-	drv:cat62-desktop	drv
-B102	B	7000 7200	Unknown MMIO A0h, A4h (XP 6.11), A1Ch (XP)	closed (N): unknown, stored	Cat 6.11 XP trace	-	drv:xp-cat611-boot	drv
+B102	B	7000 7200	Unknown MMIO A0h, A4h (XP 6.11), A1Ch (XP)	closed (N): unknown, stored	Cat 6.11 XP trace	-	drv-unknown-a0; drv-unknown-a1c	drv
 V1	V	7000 7200	VGA core at ports 3B0h-3DFh and MMIO 3B0h-3DFh alias	done	DDX radeon_reg.h; model	-	drv:post	drv
 V2	V	7000 7200	MISC bit 0 port swap; CR11 protects CR00-CR07; CR indices to 3Fh answer	done; CR3F value stays INFO (no source)	M6 RRG pp. 2-16, 2-172, 2-174, 2-178	vga_crtc_tests	rreg-disp-vga-crtc	reg
 V3	V	7000 7200	CRTC_EXT_DISP_EN selects VGA timing or CRTC_* timing	done (07a0399eb2): wake read from the DPMS trace	M6 RRG p. 2-209	ppll_tests, display_tests	rreg-disp-ext-disp-en	reg
@@ -128,7 +128,7 @@ V24	V	7000 7200	CRTC_PIX_WIDTH 7 (aRGB4444), 8 (aIndex88)	done (0fa5a2b69a, G47)
 V25	V	7000 7200	CRTC_PITCH in 8-pixel units (mask 07FF07FFh); right pitch [26:16]	done	M6 RRG p. 2-207	display_tests	rreg-disp-pitch	reg
 V26	V	7000 7200	DAC_EXPAND_MODE widening of 4/5/6-bit channels; alpha by repeat	done	M6 RRG pp. 2-151, 2-209	display_tests, overlay_tests	rreg-disp-expand	reg
 V27	V	7000 7200	Macro-tiled scanout (CRTC_TILE_EN), tiled start decode	done	M6 RRG p. 2-205; DDX legacy_crtc.c; Cat 6.2 trace	display_tests	rreg-disp-tiled-scanout	reg
-V28	V	7000 7200	Tiled scanout 16-line swizzle, CRTC_TILE_LINE	closed (N): not modelled	M6 RRG p. 2-205	-	rreg-disp-tiled-scanout	reg
+V28	V	7000 7200	Tiled scanout 16-line swizzle, CRTC_TILE_LINE: the start band's parity	done (9a302093e1)	M6 RRG p. 2-205; 6.13.3276 atioglxx.dll (decompiled)	display_tests	rreg-disp-tiled-scanout	reg
 V29	V	7000 7200	Stereo: CRTC_OFFSET_RIGHT (mask 07FFFFF8h), TILE_*_RIGHT, STEREO_*	done (abdeea8cbe)	M6 RRG pp. 2-203, 2-205	-	rreg-disp-stereo	reg
 V30	V	7000 7200	Offset lock: one bit in CRTC_OFFSET, OFFSET_RIGHT, OFFSET_CNTL	done: RRG rule, not a model choice	M6 RRG pp. 2-203 to 2-206	offset_lock_tests, display_tests	rreg-disp-offset-lock	reg
 V31	V	7000 7200	Offset taken at vsync; GUI_TRIG_OFFSET reads 1 until taken; OFFSET_CNTL mask 301FC0FFh, reset 10000000h	done	M6 RRG pp. 2-204, 2-205; Linux r100.c	display_tests	rreg-disp-offset-take	reg
@@ -247,7 +247,7 @@ P13	P	7000 7200	CRTC_SYNC/HSYNC/VSYNC_TRISTATE, CRT_ON, VGA_MEM_PS_EN	closed (N)
 P14	P	7000 7200	DAC_PDWN powers the DAC down: blank	done (cea7e8c896)	M6 RRG p. 2-151	display_tests	rreg-pm-dac-pdwn	reg
 P15	P	7000 7200	DAC_MACRO_CNTL (D04h) R, G, B power-down	done (1bc6c0b155)	Linux radeon_legacy_encoders.c	-	rreg-pm-dac-macro	reg
 P16	P	7000 7200	BIOS_6 DPMS bits as scratch	done	DDX radeon_reg.h	register_tests	rreg-bus-bios-scratch	reg
-P17	P	7000 7200	DISP_PWR_MAN, probed by Catalyst XP	done (ed80162948)	Cat 6.11 XP trace; M6 RRG pp. 2-147, 2-212	disp_pwr_man_tests	drv:xp-cat611-boot	drv
+P17	P	7000 7200	DISP_PWR_MAN, probed by Catalyst XP	done (ed80162948)	Cat 6.11 XP trace; M6 RRG pp. 2-147, 2-212	disp_pwr_man_tests	drv-disp-pwr-man	drv
 P18	P	7000 7200	BUS_CNTL1 PMI_IO/MEM/BM/INT_DISABLE, MOBILE_PLATFORM_SEL, SUSPEND	done (9e7ce7712d)	M6 RRG p. 2-11; ROM ASIC_INIT_2	-	rreg-pm-bus-cntl1	reg
 C1	C	7000 7200	CP_RB_BASE [31:2]: MC address of ring dword 0	done	RRG p.2-127	cp_tests	rreg-cp-ring-base	pm4
 C2	C	7000 7200	RB_BUFSZ: ring of 2^(BUFSZ+1) dwords, dword i at BASE + 4(i mod N), pointers wrap	done	RRG p.2-126	cp_tests	rreg-cp-ring-wrap	pm4
@@ -282,7 +282,7 @@ C30	C	7000 7200	CSQ_MODE 9-14 reserved	closed (N): taken as off	RRG p.2-129	-	rr
 C31	C	7000 7200	CP_CSQ_CNTL CSQ_CNT_PRIMARY, _INDIRECT: 7Fh each after mode 4 (40007F7Fh)	done (3e4fe19248)	RV100, M6 dumps	-	rreg-cp-csq-counts	reg
 C32	C	7000 7200	CP_CSQ_STAT RPTR/WPTR of each queue, 8-bit fields (KMS debugfs: 10)	done (0151fc56b3)	RRG p.2-132	-	rreg-cp-csq-stat	reg
 C33	C	7000 7200	CP_CSQ_MODE 744h, INDIRECT1/2_START (Linux 1050h, 4D4Dh)	closed (N): stored; R100 presence open	Linux r100.c	-	rreg-cp-csq-mode-744	reg
-C34	C	7000 7200	CP_CSQ_ADDR 7F0h, CP_CSQ_DATA 7F4h: debug read of a CSQ entry	closed (N): not modelled; no source for the CSQ RAM debug layout; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189); case reports info	RRG p.2-131	-	rreg-cp-csq-data	reg
+C34	C	7000 7200	CP_CSQ_ADDR 7F0h, CP_CSQ_DATA 7F4h: debug read of a CSQ entry	closed (N): not modelled; no source for the CSQ RAM debug layout; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189); case reports info	RRG p.2-131	-	rreg-cp-csq-data; drv-no-csq-debug	reg
 C35	C	7000 7200	CP_STAT unit busy bits (MRU, MWU, RSIU, RCIU, CSF, CSQ, CSI, GUIDMA); bit 29 open; RV100 80000004h after PIO	done (b8d9e7c777)	RRG p.2-134; Linux r100d.h	cp_wait_tests, engine_time_tests	rreg-cp-stat	pm4
 C36	C	7000 7200	CP_DEBUG 7ECh	done (756aa2ac3d): declared, reset 0	RRG p.2-134	cp_debug_tests	rreg-cp-debug	reg
 C37	C	7000 7200	CP_ME_CNTL reset 40000000h; ME_STATMUX, ME_MODE writable (drivers 401F0000h)	done	RRG p.2-130; ATI traces	cp_tests	rreg-cp-me-cntl	reg
@@ -296,10 +296,10 @@ C44	C	7000 7200	Build by FNV-1a hash of 256 entries: 6.2 BC295A5Ah, 7189 0A47854
 C45	C	7000 7200	An ME RAM write drops the build until hashed again	done	model	smalltext_tests	rreg-cp-ucode-rewrite	pm4
 C46	C	7000 7200	Ring registers, SCRATCH_* and ME RAM survive RBBM_SOFT_RESET (UMS CP_START)	done	Linux radeon_cp.c	-	rreg-cp-soft-reset-keep; drv:x-ums-dri	pm4
 C47	C	7000 7200	SCRATCH_REG0-5 RW (no REG6, REG7: R5xx only)	done	RRG pp.2-132-2-133	cp_tests	rreg-cp-scratch	reg
-C48	C	7000 7200	SCRATCH_UMSK [5:0] (FFh reads 3Fh), SCRATCH_ADDR [31:5]: REGn copied to ADDR + 4n	done	RRG pp.2-129-2-130	cp_tests	rreg-cp-scratch-copy	pm4
+C48	C	7000 7200	SCRATCH_UMSK [5:0] (FFh reads 3Fh), SCRATCH_ADDR [31:5]: REGn copied to ADDR + 4n	done	RRG pp.2-129-2-130	cp_tests	rreg-cp-scratch-copy; drv-scratch-writeback	pm4
 C49	C	7000 7200	SCRATCH_SWAP [17:16]: copy byte swap as BUF_SWAP	done	Linux r100d.h; model	-	rreg-cp-scratch-swap	pm4
 C50	C	7000 7200	CPU MMIO scratch write copied too (UMS writeback test)	done	Linux radeon_cp.c	cp_tests	rreg-cp-scratch-cpu-copy	reg
-C51	C	7200	7189: UMSK Fh, RPTR copy in REG4's copy slot	done	7189 trace	-	drv:w98-7189-boot	drv
+C51	C	7200	7189: UMSK Fh, RPTR copy in REG4's copy slot	done	7189 trace	-	drv-scratch-umsk-7189	drv
 C52	C	7000 7200	RBBM_CNTL (ECh, E44h): settle, abort clocks, CPQ_DATA_SWAP, NO_ABORT_*	done (556d8cc904)	RRG p.2-77	-	rreg-cp-rbbm-cntl	reg
 C53	C	7000 7200	RBBM_SOFT_RESET (F0h, E48h) [12:0] holds blocks in reset (Cat 25h, KMS 5Ch then 1, X 7Dh)	done (37b3a4c160)	RRG p.2-78; Linux r100.c	cp_tests	rreg-cp-soft-reset	pm4
 C54	C	7000 7200	RBBM_STATUS 140h idle at E40h and 1740h	done	RRG pp.2-79-2-80; RV100, M6 dumps	cp_tests	rreg-cp-rbbm-idle	reg
@@ -310,9 +310,9 @@ C58	C	7000 7200	ENG_EV_BUSY (15) while a WAIT_UNTIL is pending	done (e269133f9a)
 C59	C	7000 7200	Engine bits while the timeline is busy: E2, RB2D (00060000h); SE to PB, RB3D (01F80000h)	done	RRG p.2-80; model	engine_time_tests	rreg-cp-rbbm-engine-bits	pm4
 C60	C	7000 7200	TIM_BUSY, GA_BUSY, CBA2D_BUSY [27:25] (Linux 2D reset polls 26, tests 27)	closed (N): read 0	Linux r100d.h	-	rreg-cp-rbbm-linux-bits	reg
 C61	C	7000 7200	RBBM_STATUS with the CP on and the ring empty (RV100 DRI dump 80010140h)	closed (N): reads 140h; open check; sources conflict (M6 KMS 140h with the CP on; RV100 DRI 80010140h); case reports info	RV100 dump	-	rreg-cp-rbbm-cp-idle	pm4
-C62	C	7000 7200	RBBM_CMDFIFO_ADDR, _DATAL, _DATAH, _STAT debug (E70h-E7Ch)	closed (N): not modelled; needs a command FIFO model (undocumented); no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189); case reports info	RRG pp.2-81-2-82	-	rreg-cp-cmdfifo-debug	reg
+C62	C	7000 7200	RBBM_CMDFIFO_ADDR, _DATAL, _DATAH, _STAT debug (E70h-E7Ch)	closed (N): not modelled; needs a command FIFO model (undocumented); no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189); case reports info	RRG pp.2-81-2-82	-	rreg-cp-cmdfifo-debug; drv-no-cmdfifo-debug	reg
 C63	C	7000 7200	WAIT_UNTIL from the stream holds every later packet until met	done	RRG p.2-82	cp_wait_tests	rreg-cp-wait-until	pm4
-C64	C	7000 7200	WAIT_CRTC_PFLIP (0): hold until a written CRTC_OFFSET is taken at vsync	done	RRG p.2-82; XP in-box trace	cp_wait_tests	rreg-cp-wait-pflip; drv:dxdiag	pm4
+C64	C	7000 7200	WAIT_CRTC_PFLIP (0): hold until a written CRTC_OFFSET is taken at vsync	done	RRG p.2-82; XP in-box trace	cp_wait_tests	rreg-cp-wait-pflip; drv-wait-pflip	pm4
 C65	C	7000 7200	WAIT_BOTH_CRTC_PFLIP (30): waits for the CRTC1 flip	done	RRG p.2-83	-	rreg-cp-wait-both-pflip	pm4
 C66	C	7000 7200	ENG_DISPLAY_SELECT (31): bits 0-3 refer to CRTC2; passes at once	design	RRG p.2-83	cp_wait_tests	-	none
 C67	C	7000 7200	WAIT_RE_CRTC_VLINE, WAIT_FE_CRTC_VLINE, WAIT_CRTC_VLINE [3:1]	done (d5c834dd87)	RRG p.2-82	-	rreg-cp-wait-vline	pm4
@@ -340,13 +340,13 @@ C88	C	7000 7200	Descriptor command: BYTE_COUNT, SRC_SWAP, DST_SWAP, SAS, DAS, SA
 C89	C	7000 7200	BYTE_COUNT not a multiple of 4	closed (N): last dword moved whole	model	-	= B83	reg
 C90	C	7000 7200	EOL ends the table; GUIDMA_STAT (30) / VIDDMA_STAT (31) unless INTDIS	done	RRG pp.2-84-2-88	dma_tests	= B82	reg
 C91	C	7000 7200	DMA_VID_* 7A0h-7B4h, GUI layout, queue 8 deep (not in RRG)	done	Haiku CP_setup.c; Cat 6.2 trace	dma_tests	= B79	reg
-C92	C	7000 7200	XP in-box queues a GUI DMA table after each fence	done	XP in-box trace	-	drv:dxdiag	drv
+C92	C	7000 7200	XP in-box queues a GUI DMA table after each fence	done	XP in-box trace	-	drv-dma-gui-table	drv
 C93	C	7200	MMIO A10h [15:0] = 3333h poll on the R100 (Cat 6.2, 7189 VxD; CONFIG_XSTRAP bit 13)	closed (N): A10h unmodelled; not reached	Cat 6.2 VXD; 7189 VxD decompile	-	= B100	reg
 C94	C	7000 7200	SW_INT_SET (26) from the stream latches SW_INT (25), INTA if enabled; SW_INT_AK clears	done	RRG pp.2-84-2-87; Linux r100.c	irq_tests	= B89	pm4
 C95	C	7000 7200	GUI_IDLE_STAT (19): latch on engine idle (1 after reset)	closed (N): latched at reset only	RRG p.2-85	irq_tests	= B88	pm4
 C96	C	7000 7200	Ring, IBs, copies, DMA at MC addresses in MC_FB_LOCATION's window (video memory)	done	RRG; model	address_space_tests	rreg-cp-ring-vram	pm4
-C97	C	7000 7200	The same in the PCI GART window (Cat 6.2, Linux on the 7000, Haiku)	done	Cat 6.2 trace	cp_tests	rreg-cp-ring-gart; drv:w98-cat62-boot	pm4
-C98	C	7200	The same in the AGP window (7189 ring, XP and 6.13.3276 IBs)	done	7189, XP traces	-	rreg-cp-ring-agp; drv:w98-7189-boot	pm4
+C97	C	7000 7200	The same in the PCI GART window (Cat 6.2, Linux on the 7000, Haiku)	done	Cat 6.2 trace	cp_tests	rreg-cp-ring-gart; drv-cp-ring-gart	pm4
+C98	C	7200	The same in the AGP window (7189 ring, XP and 6.13.3276 IBs)	done	7189, XP traces	-	rreg-cp-ring-agp; drv-cp-start-7189; drv-cp-ib-agp	pm4
 C99	C	7000 7200	Type 0: COUNT + 1 values to BASE_INDEX × 4 and on	done	Linux r100d.h; R128 SDK	cp_tests	rreg-cp-type0	pm4
 C100	C	7000 7200	Type-0 BASE_INDEX bit 12 decoded (13 bits, KMS; DDX 11)	done (756aa2ac3d)	Linux r100d.h; DDX radeon_reg.h	type0_index_tests	rreg-cp-type0-index13	pm4
 C101	C	7000 7200	Type-0 ONE_REG_WR (15): every value to one register	done	DDX radeon_reg.h; R128 SDK	-	rreg-cp-type0-one-reg	pm4
@@ -357,24 +357,24 @@ C105	C	7000 7200	Unknown type-3 opcode	closed (N): consumed, no effect; RRG sile
 C106	C	7000 7200	10h NOP: COUNT + 1 ignored dwords (Cat 6.11 1567-dword pads, Mesa reloc NOP, 7189 C00A1000h)	done	Linux; ATI, KMS traces	cp_tests	rreg-cp-op-10h	pm4
 C107	C	7000 7200	23h 3D_RNDR_GEN_INDX_PRIM: vertex address, count, VTX_FMT, VF_CNTL, 16-bit indices low first	done	Mesa r100; Linux radeon_state.c	threed_vertex_buffer_tests	rreg-cp-op-23h; drv:q3-demo4	pm4
 C108	C	7000 7200	24h LOAD_MICROCODE	closed (N): not modelled; body unknown	Linux UMS (name)	-	rreg-cp-op-24h	pm4
-C109	C	7000 7200	25h: VTX_FMT, VF_CNTL, vertices, as 29h (Cat 6.2 GL, 7189 clears, Cat 6.11 fade)	done: drawn as 29h; name open	Cat 6.2, 7189 traces	threed_setup_tests, threed_rect_tests	rreg-cp-op-25h; drv:q3-demo4	pm4
-C110	C	7000 7200	26h WAIT_FOR_IDLE	done: met behind the CP hold	Linux radeon_drv.h, radeon_state.c; ATI XP and GL decompiles	wait_for_idle_packet_tests	rreg-cp-op-26h	pm4
+C109	C	7000 7200	25h: VTX_FMT, VF_CNTL, vertices, as 29h (Cat 6.2 GL, 7189 clears, Cat 6.11 fade)	done: drawn as 29h; name open	Cat 6.2, 7189 traces	threed_setup_tests, threed_rect_tests	rreg-cp-op-25h; drv-pkt-25	pm4
+C110	C	7000 7200	26h WAIT_FOR_IDLE	done: met behind the CP hold	Linux radeon_drv.h, radeon_state.c; ATI XP and GL decompiles	wait_for_idle_packet_tests	rreg-cp-op-26h; drv-wait-for-idle	pm4
 C111	C	7000 7200	28h 3D_DRAW_VBUF: VTX_FMT, VF_CNTL; vertices from 2Fh arrays	done	Mesa r100	threed_vertex_buffer_tests	rreg-cp-op-28h	pm4
-C112	C	7000 7200	29h 3D_DRAW_IMMD: VTX_FMT, VF_CNTL, vertices	done	ATI traces; Linux radeon_state.c	threed_setup_tests, threed_pixel_tests	rreg-cp-op-29h; drv:3dm99	pm4
-C113	C	7000 7200	2Ah 3D_DRAW_INDX: VTX_FMT, VF_CNTL, 16-bit indices two a dword	done	Mesa r100	threed_vertex_buffer_tests	rreg-cp-op-2ah	pm4
+C112	C	7000 7200	29h 3D_DRAW_IMMD: VTX_FMT, VF_CNTL, vertices	done	ATI traces; Linux radeon_state.c	threed_setup_tests, threed_pixel_tests	rreg-cp-op-29h; drv-pkt-29	pm4
+C113	C	7000 7200	2Ah 3D_DRAW_INDX: VTX_FMT, VF_CNTL, 16-bit indices two a dword	done	Mesa r100	threed_vertex_buffer_tests	rreg-cp-op-2ah; drv-pkt-2a	pm4
 C114	C	7000 7200	2Fh 3D_LOAD_VBPNTR: count n (UMS ≤ 12), size/stride pairs, addresses, odd last array	done	Mesa r100; 7189 trace	threed_vertex_buffer_tests	rreg-cp-op-2fh	pm4
 C115	C	7000 7200	30h MPEG_IDCT_MACROBLOCK	closed (N): not modelled; no driver sends	Linux UMS (name)	-	rreg-cp-op-30h	pm4
 C116	C	7000 7200	31h MPEG_IDCT_MACROBLOCK_REV to the MPEG-2 engine (pitch, scrambled form in M)	done	XP 6.13.3276, 7189 decompile	mpeg_tests	win:dxva-probe	probe
-C117	C	7000 7200	32h 3D_CLEAR_ZMASK: first tile, tile count, clear mask	done (40621c0a11: not bounded by the clip window; Catalyst clears with the last frame's scissor still set)	7189, Cat 6.2, Cat 6.11 traces	threed_depth_tests, threed_w_buffer_tests, threed_zmask_window_tests	rreg-cp-op-32h; drv:q3-demo4	pm4
+C117	C	7000 7200	32h 3D_CLEAR_ZMASK: first tile, tile count, clear mask	done (40621c0a11: not bounded by the clip window; Catalyst clears with the last frame's scissor still set)	7189, Cat 6.2, Cat 6.11 traces	threed_depth_tests, threed_w_buffer_tests, threed_zmask_window_tests	rreg-cp-op-32h; drv-pkt-32	pm4
 C118	C	7000 7200	33h-37h INDX_BUFFER, 3D_DRAW_*_2, 3D_CLEAR_HIZ (R200 microcode)	closed (N): ignored; R100 behaviour unknown	Linux UMS	-	rreg-cp-op-r200	pm4
 C119	C	7000 7200	KMS fence: cache flushes, WAIT_UNTIL 30000h, HDP invalidate, scratch, SW_INT_SET	done	Linux r100.c	-	drv:x-kms	x
 C120	C	7000 7200	UMS ages in SCRATCH_REG0-3; IRQ_EMIT REG3 then SW_INT, waiter until REG3 ≥ seq	done	Linux radeon_cp.c, radeon_irq.c	-	drv:x-ums-dri	x
-C121	C	7000 7200	Windows 2D fences: XP RB2D flush, WAIT 10000h, SCRATCH_REG4; Cat 6.2 SCRATCH_REG5	done	XP in-box, Cat 6.2 traces	-	drv:xp-desktop; drv:w98-cat62-desktop	drv
+C121	C	7000 7200	Windows 2D fences: XP RB2D flush, WAIT 10000h, SCRATCH_REG4; Cat 6.2 SCRATCH_REG5	done	XP in-box, Cat 6.2 traces	-	drv-scratch-fences; drv-scratch-writeback	drv
 C122	C	7000 7200	KMS CP init: RPTR_WR_ENA reset, RB_NO_UPDATE, 744h, mode 4, ISYNC 33h, ring test	done	Linux r100.c	-	drv:x-kms	x
 C123	C	7000 7200	UMS CP init: copy on, UMSK 7, soft reset 7Fh, writeback test, CP_START	done	Linux radeon_cp.c	-	drv:x-ums-dri	x
-C124	C	7000	Cat 6.2 CP start: GART ring, CSQ_MODE 8 before the microcode, polls copies only; hangs without CP	done	Cat 6.2 trace	-	drv:w98-cat62-boot	drv
-C125	C	7200	7189 CP start: ring at the AGP window's start, copies in system memory	done	7189 trace	-	drv:w98-7189-boot	drv
-C126	C	7200	6.13.3276 CP start: CSQ_MODE 2, then 8; RBBM_STATUS read after each WPTR	done	6.13.3276 trace	-	drv:xp-6133276-boot	drv
+C124	C	7000	Cat 6.2 CP start: GART ring, CSQ_MODE 8 before the microcode, polls copies only; hangs without CP	done	Cat 6.2 trace	-	drv-cp-start-cat62	drv
+C125	C	7200	7189 CP start: ring at the AGP window's start, copies in system memory	done	7189 trace	-	drv-cp-start-7189	drv
+C126	C	7200	6.13.3276 CP start: CSQ_MODE 2, then 8; RBBM_STATUS read after each WPTR	done	6.13.3276 trace	-	drv-cp-start-3276	drv
 C127	C	7000 7200	CP reset: CSQ 0, soft reset CP, RPTR_WR, WPTR = RPTR, mode	done (37b3a4c160)	R5xx guide (hint); Linux r100.c	-	rreg-cp-reset-seq	pm4
 C128	C	7000 7200	Op cost max(F / P, B × SCLK / (W × MCLK)) at SCLK	closed (N): model rate; chip unmeasured	model	engine_time_tests	rreg-cp-engine-time	pm4
 C129	C	7000 7200	Pixel pipes P: 1 on the RV100, 2 on the R100	done	Wikipedia; AnandTech	-	rreg-cp-engine-pipes	pm4
@@ -504,32 +504,32 @@ D119	D	7000 7200	Register fills and copies as EXA sends them (GMC 10F036D2h, 12C
 D120	D	7000 7200	DST_LINE_START (clears pattern count), DST_LINE_END (draws, END to START), DST_LINE_PATCOUNT	done (ea7ad1682c)	RRG pp.2-114-2-115; DDX	-	rreg-2d-line-start-end; drv:x-ums-xaa	reg
 D121	D	7000 7200	DST_BRES_ERR, _INC, _DEC; DST_BRES_LNTH draws; zero error per BRES_SIGN	closed (N): Rage 128 registers; presence open	R128 RRG; DDX radeon_reg.h	-	rreg-2d-bres-line	reg
 D122	D	7000 7200	DP_DST_ENDIAN, DP_SRC_ENDIAN [1:0] byte swaps	done (40bae6ad2f)	RRG p.2-113	-	rreg-2d-endian	reg
-D123	D	7000 7200	DP_XOP 17F8h: A, B, C, XOP_OP blends (alpha 32 bpp only), replaces the ROP	closed (N): not modelled; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189)	RRG p.2-122	-	rreg-2d-xop	reg
-D124	D	7000 7200	BRUSH_SCALE 1470h, PD2_DATA 1718h, DST_BRES_LNTH_SUB 1638h	closed (N): not modelled; undocumented; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189)	DDX radeon_reg.h; RRG p.2-123	-	rreg-2d-undoc-regs	reg
+D123	D	7000 7200	DP_XOP 17F8h: A, B, C, XOP_OP blends (alpha 32 bpp only), replaces the ROP	closed (N): not modelled; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189)	RRG p.2-122	-	rreg-2d-xop; drv-no-xop	reg
+D124	D	7000 7200	BRUSH_SCALE 1470h, PD2_DATA 1718h, DST_BRES_LNTH_SUB 1638h	closed (N): not modelled; undocumented; no ATI driver writes it (IDA register coverage of XP 6.13.3276 and 98 7189)	DDX radeon_reg.h; RRG p.2-123	-	rreg-2d-undoc-regs; drv-no-undoc-2d	reg
 D125	D	7000 7200	DSTCACHE_MODE 1710h (RB2D_DSTCACHE_MODE 3428h, 300h after POST)	done (bf80ded853, 86b23e4d3d)	RRG p.2-123; radeontool dump	-	rreg-2d-dstcache-mode	reg
-D126	D	7000 7200	DSTCACHE_CTLSTAT 1714h, RB2D_DSTCACHE_CTLSTAT 342Ch: Fh flushes, DC_BUSY (31)	done (3e71cc54ff): no cache; both read 0	RRG p.2-123; DDX; radeonfb; XP in-box trace	dstcache_ctlstat_tests	rreg-2d-dstcache-flush; drv:xp-desktop	pm4
+D126	D	7000 7200	DSTCACHE_CTLSTAT 1714h, RB2D_DSTCACHE_CTLSTAT 342Ch: Fh flushes, DC_BUSY (31)	done (3e71cc54ff): no cache; both read 0	RRG p.2-123; DDX; radeonfb; XP in-box trace	dstcache_ctlstat_tests	rreg-2d-dstcache-flush; drv-dstcache-flush	pm4
 D127	D	7000 7200	Settings: GMC, then the dwords GMC [0]-[3] select, brush, BRUSH_Y_X; which each packet takes	done	R128 SDK Table F-1; ATI traces	twod_tests, smalltext_tests, hostdata32_tests	rreg-2d-pkt-settings	pm4
-D128	D	7000 7200	91h PAINT: corner pairs y << 16 | x, bottom-right out; signed 16-bit	done	DDX; Cat 6.2, XP in-box traces	-	rreg-2d-pkt-91h; drv:dxdiag	pm4
-D129	D	7000 7200	92h BITBLT: (sx << 16 | sy, dx << 16 | dy, w << 16 | h)	done	DDX; Cat 6.2 trace	-	rreg-2d-pkt-92h	pm4
-D130	D	7000 7200	93h SMALLTEXT, one header a glyph (Cat 6.2's build, unknown builds)	done	Cat 6.2 trace	smalltext_tests	rreg-2d-pkt-93h-one; drv:w98-cat62-desktop	pm4
-D131	D	7000 7200	93h SMALLTEXT, two headers a glyph (7189's build), geometry from the first	closed (N): second skipped; its use open	7189 trace	smalltext_tests	rreg-2d-pkt-93h-two; drv:w98-7189-boot	pm4
+D128	D	7000 7200	91h PAINT: corner pairs y << 16 | x, bottom-right out; signed 16-bit	done	DDX; Cat 6.2, XP in-box traces	-	rreg-2d-pkt-91h; drv-pkt-91	pm4
+D129	D	7000 7200	92h BITBLT: (sx << 16 | sy, dx << 16 | dy, w << 16 | h)	done	DDX; Cat 6.2 trace	-	rreg-2d-pkt-92h; drv-pkt-92	pm4
+D130	D	7000 7200	93h SMALLTEXT, one header a glyph (Cat 6.2's build, unknown builds)	done	Cat 6.2 trace	smalltext_tests	rreg-2d-pkt-93h-one; drv-pkt-93-one	pm4
+D131	D	7000 7200	93h SMALLTEXT, two headers a glyph (7189's build), geometry from the first	closed (N): second skipped; its use open	7189 trace	smalltext_tests	rreg-2d-pkt-93h-two; drv-pkt-93-two	pm4
 D132	D	7000 7200	SMALLTEXT glyph: dX, dY signed; W or H 0 moves the pen; top-left (x + dX, y − dY); 1 bits only	done	R128 SDK F-21-F-22; ATI traces	smalltext_tests	rreg-2d-pkt-93h-glyph	pm4
-D133	D	7000 7200	94h HOSTDATA_BLT colour: FRGD, BKGD, y << 16 | x, h << 16 | w, count, data; sized by geometry	done	DDX; XP in-box trace	hostdata32_tests, clut_tests	rreg-2d-pkt-94h-color; drv:xp-desktop	pm4
+D133	D	7000 7200	94h HOSTDATA_BLT colour: FRGD, BKGD, y << 16 | x, h << 16 | w, count, data; sized by geometry	done	DDX; XP in-box trace	hostdata32_tests, clut_tests	rreg-2d-pkt-94h-color; drv-pkt-94	pm4
 D134	D	7000 7200	94h mono rows per SRC_SOURCE and source datatype	closed (N): byte-aligned; open per source	model; DDX	-	rreg-2d-pkt-94h-mono	pm4
 D135	D	7000 7200	94h glyph form (source 3, datatype 1): records y << 16 | x, h << 16 | w, count, bit rows	closed (N): Rage 128 form, unconfirmed	R128 SDK F-12, F-13	-	rreg-2d-pkt-94h-glyphs	pm4
-D136	D	7000 7200	94h with no data sets up a glyph run (XP in-box)	done	XP in-box trace	-	drv:xp-desktop	drv
+D136	D	7000 7200	94h with no data sets up a glyph run (XP in-box)	done	XP in-box trace	-	drv-pkt-94	drv
 D137	D	7000 7200	95h POLYLINE: points joined, no closing segment, last pixel out unless LAST_PEL, 32x1 phase carried	done (08756cbdce)	R128 RRG p. 7-33; R128 SDK Table F-1; XP 2D sub_1DD4E; Cat 6.2 trace	polyline_tests	rreg-2d-pkt-95h	pm4
 D138	D	7000 7200	98h POLYSCANLINES: count; per entry spans, h << 16 | y, xr << 16 | xl (xr out)	done	DDX; Cat 6.2 trace	-	rreg-2d-pkt-98h; drv:w98-cat62-desktop	pm4
 D139	D	7000 7200	98h with settings only latches state for 1Dh	done	R128 SDK F-27, F-28	-	rreg-2d-pkt-98h-latch	pm4
 D140	D	7000 7200	99h NEXT_CHAR with settings	closed (N): model only; no R100 source	model; R128 SDK	-	rreg-2d-pkt-99h	pm4
-D141	D	7000 7200	19h NEXT_CHAR: y << 16 | x, h << 16 | w, data; state from the packet before	done	XP in-box trace; R128 SDK	-	rreg-2d-pkt-19h; drv:xp-desktop	pm4
+D141	D	7000 7200	19h NEXT_CHAR: y << 16 | x, h << 16 | w, data; state from the packet before	done	XP in-box trace; R128 SDK	-	rreg-2d-pkt-19h; drv-pkt-19	pm4
 D142	D	7000 7200	9Ah PAINT_MULTI: (x << 16 | y, w << 16 | h) pairs	done	DDX; Cat 6.2 trace; Linux radeon_state.c	twod_tests, engine_time_tests	rreg-2d-pkt-9ah	pm4
 D143	D	7000 7200	9Bh BITBLT_MULTI: triples (KMS copy all four GMC bits, scissors 1FFF1FFFh)	done	DDX; Linux r100.c	twod_tests, clut_tests	rreg-2d-pkt-9bh; drv:x-kms	pm4
 D144	D	7000 7200	9Ch TRANS_BITBLT: CLR_CMP_CNTL, CLR_SRC, CLR_DST, src, dst, size after settings; x [29:16]	done	Cat 6.11 trace; R128 drivers	trans_blit_tests	rreg-2d-pkt-9ch; drv:xp-cat611-boot	pm4
-D145	D	7000 7200	9Ch with the compare off and a source scissor (XP in-box, 12 body dwords)	done	XP in-box trace	-	drv:xp-desktop	drv
+D145	D	7000 7200	9Ch with the compare off and a source scissor (XP in-box, 12 body dwords)	done	XP in-box trace	-	drv-pkt-9c	drv
 D146	D	7000 7200	1Dh PLY_NEXTSCAN: h << 16 | top, then end << 16 | start dashes; latched state	done	R128 SDK F-38	-	rreg-2d-pkt-1dh	pm4
 D147	D	7000 7200	1Eh SET_SCISSORS: SC_TOP_LEFT, SC_BOTTOM_RIGHT, nothing else	done	DDX; XP in-box trace	hostdata32_tests	rreg-2d-pkt-1eh	pm4
-D148	D	7000 7200	2Ch LOAD_PALETTE: SCALE_DATATYPE 1 (16) or 2 (256), entries from index 0	done	R5xx guide 6.2.2.12; XP in-box trace	clut_tests	rreg-2d-pkt-2ch; drv:dxdiag	pm4
+D148	D	7000 7200	2Ch LOAD_PALETTE: SCALE_DATATYPE 1 (16) or 2 (256), entries from index 0	done	R5xx guide 6.2.2.12; XP in-box trace	clut_tests	rreg-2d-pkt-2ch; drv-pkt-2c-7000; drv-pkt-2c-7189	pm4
 D149	D	7000 7200	11h PAINT, no GMC, latched state	done (0100d965b0): Rage 128 form	R128 headers; R5xx guide (hint)	twod_no_gmc_tests	rreg-2d-pkt-11h	pm4
 D150	D	7000 7200	12h BITBLT, no GMC	done (0100d965b0): Rage 128 form	R128 headers; R5xx guide (hint)	twod_no_gmc_tests	rreg-2d-pkt-12h	pm4
 D151	D	7000 7200	13h SMALLTEXT, no GMC	done (0100d965b0): Rage 128 form	R128 headers; R5xx guide (hint)	twod_no_gmc_tests	rreg-2d-pkt-13h	pm4
@@ -542,7 +542,7 @@ D157	D	7000 7200	1Ch TRANS_BITBLT, no GMC	done (0100d965b0): Rage 128 form	R128 
 D158	D	7000 7200	2D engine time: pixels × bytes × (1 + source read + destination read) at the MC rate	closed (N): no per-op setup time	model	engine_time_tests	rreg-2d-engine-time; drv:x-x11perf	pm4
 D159	D	7000 7200	XP shutdown dialog greys the desktop in 16 HOSTDATA_BLT strip passes	done	XP in-box trace	-	drv:xp-shutdown	drv
 D160	D	7000 7200	XAA mono expansion: GMC 13CC56FAh, HOST_DATA7 bursts, padding cut by the scissor; same as one 94h	done	DDX radeon_accelfuncs.c	-	drv:x-ums-xaa	x
-D161	D	7000	Cat 6.2 texture uploads by 2D blits into DST_TILE 2 or 3, DXT as 32 bpp	done	Cat 6.2 trace	-	drv:q3-demo4	drv
+D161	D	7000	Cat 6.2 texture uploads by 2D blits into DST_TILE 2 or 3, DXT as 32 bpp	done	Cat 6.2 trace	-	drv-tex-blit-tiled	drv
 E1	E	7000 7200	3D registers plain storage, reset 0	done (f14553636d): RE_WIDTH_HEIGHT resets to 07FF07FFh as the RV100 POST dump reads; the other 3D resets have no source and stay 0	model; Launchpad 272991	threed_reset_tests	rreg-e-reset	reg
 E2	E	7000 7200	Unknown 1D60h, 2D64h, 3260h stored	closed (N): storage only, meaning unknown	Cat 6.2 trace	-	rreg-e-unknown-regs	reg
 E3	E	7000 7200	Vertex dwords in VTX_FMT bit order	done	Mesa r100	threed_setup_tests, threed_vertex_buffer_tests	rreg-e-vtx-order	pm4
@@ -574,7 +574,7 @@ E28	E	7000 7200	Packet 26h WAIT_FOR_IDLE	done (510044cec6): the CP holds each pa
 E29	E	7000 7200	Packets 33h-37h (R200 only) not taken	done (8d3afe6d96)	Linux DRM	threed_r200_packets_tests	rreg-e-pkt-r200	pm4
 E30	E	7000 7200	SE_COORD_FMT XY/Z pre-multiplied, W0_IS_NOT_1_OVER_W0	done	Mesa r100; Cat 6.2 trace	threed_setup_tests, tcl_draw_tests	rreg-e-coord-w0	pm4
 E31	E	7000 7200	STn_PRE_MULT_1_OVER_W0	done (8d3afe6d96)	Mesa r100	threed_perspective_tests	rreg-e-coord-st-premult	pm4
-E32	E	7000 7200	TEX1_W_ROUTING_USE_Q1	done	Mesa r100; 7189 trace	-	drv:q3-demo4	drv
+E32	E	7000 7200	TEX1_W_ROUTING_USE_Q1	done	Mesa r100; 7189 trace	-	drv-tex1-w-routing	drv
 E33	E	7000 7200	STn_NONPARAMETRIC (texel coordinates)	done	Mesa r100	-	rreg-e-coord-nonparam	pm4
 E34	E	7000 7200	W0_NORMALIZE by SE_W0_RANGE	done	XP 6.13.3276 trace	threed_w_buffer_tests	WDEPTH 5.2	probe
 E35	E	7000 7200	Culling, FFACE_CULL_DIR, winding by area	done	Mesa r100; Cat 6.2 trace	threed_setup_tests	rreg-e-cull	pm4
@@ -594,9 +594,9 @@ E48	E	7000 7200	MMIO draws: SE_VTX_FMT, SE_VF_CNTL, SE_PORT_DATA0	done (04ed1f9d
 E49	E	7000 7200	RE_WIDTH_HEIGHT clip window	done	Mesa r100; DDX commit 9243791322	threed_pixel_tests	rreg-e-clip	pm4
 E50	E	7000 7200	RE_TOP_LEFT only under SCISSOR_ENABLE	done	Cat 6.2 trace	threed_pixel_tests	rreg-e-top-left	pm4
 E51	E	7000 7200	AUX_SCISSOR_CNTL, SCISSOR_TL/BR_n, exclusive mode	closed (N): R200 layout on R100 unconfirmed	Cat 6.2 trace; Mesa r100	threed_pixel_tests	rreg-e-aux-scissor	pm4
-E52	E	7000 7200	Stipple RAM, RE_STIPPLE_ADDR/DATA, STIPPLE_ENABLE	done	XP 6.13.3276 decompile Rend2Reg_STIPPLEENABLE	threed_stipple_tests	RSTATE 1.0, 1.1	probe
-E53	E	7000 7200	RE_MISC stipple offsets, bit order, 1CC4h alias; glBitmap	done	XP 6.13.3276 decompile atioglxx	threed_stipple_tests	rreg-e-re-misc	pm4
-E54	E	7000 7200	Line pattern, repeat, per-primitive reset	done	XP 6.13.3276 decompile Rend2Reg_LINEPATTERN	threed_line_pattern_tests	RSTATE 2.0-2.3	probe
+E52	E	7000 7200	Stipple RAM, RE_STIPPLE_ADDR/DATA, STIPPLE_ENABLE	done	XP 6.13.3276 decompile Rend2Reg_STIPPLEENABLE	threed_stipple_tests	RSTATE 1.0, 1.1; drv-gl-polygon-stipple; GLSTATE 4	probe
+E53	E	7000 7200	RE_MISC stipple offsets, bit order, 1CC4h alias; glBitmap	done	XP 6.13.3276 decompile atioglxx	threed_stipple_tests	rreg-e-re-misc; drv-gl-bitmap; GLSTATE 3	pm4
+E54	E	7000 7200	Line pattern, repeat, per-primitive reset	done	XP 6.13.3276 decompile Rend2Reg_LINEPATTERN	threed_line_pattern_tests	RSTATE 2.0-2.3; drv-gl-line-stipple; GLSTATE 5	probe
 E55	E	7000 7200	Line pattern on wide lines	done	model	-	rreg-e-pattern-wide	pm4
 E56	E	7000 7200	PP_CNTL unit and stage enables (no unit 3)	done	Mesa r100	threed_combine_tests, threed_three_units_tests	rreg-e-pp-enables	pm4
 E57	E	7000 7200	SPECULAR_ENABLE	done	Mesa r100	-	MSTAGE 2.1	probe
@@ -604,22 +604,22 @@ E58	E	7000 7200	Fog colour, sources 2 and 3, FPFOG override	done	Mesa r100; 7189
 E59	E	7000 7200	Fog source 0 (depth)	done (a4c8d62881)	Mesa r100; Cat 6.2 trace	-	rreg-e-fog-src0	pm4
 E60	E	7000 7200	Table fog: FOG_TABLE, FOG_3D_TABLE_*, table RAM	done (b10cf3a9bb, 2d8fcb4b0c): the 1D50h/1D54h port (index steps per data write); FOG_TABLE, FOG_USE 0 read at the pixel's depth: z under a Z buffer (gfx3d's depth table), W over SE_W0_RANGE perspective-correct under a W buffer (DEPTH_FORMAT 7, 9, 11; gfx3d FOG_TABLE_W_UNIT); the depth format picking the index is inferred from the driver	Mesa r100; XP D3D decompile (256 bytes through 1D50h/1D54h, entry i the fog at depth i/255, or W over SE_W0_RANGE; SetupFogTable and Rad1SetRenderStateToHw fog by W only under USEW)	threed_fog_table_tests	rreg-e-fog-table	pm4
 E61	E	7000 7200	Alpha test, REF_ALPHA, ALPHA_TEST_OP	done	Mesa r100	threed_pixel_tests	rreg-e-alpha-test	pm4
-E62	E	7000 7200	ANTI_ALIAS lines, polygons	done (8cf6f16ce6): ANTI_ALIAS 1 lines, 2 polygons (triangles, rectangles), 3 both as gfx3d's smoothing (G35), the alpha weighed by the 4x4 coverage before the alpha test and blend; points never smoothed; a smoothed line draws without the line pattern (gfx3d's smoothed lines are unstippled); grid and rounding gfx3d's, the GL alpha rule inferred	Mesa r100 (radeonEnable: GL_LINE_SMOOTH 1, GL_POLYGON_SMOOTH 2, no GL_POINT_SMOOTH); XP OpenGL decompile (same codes, lines under enableAALines, on by default); XP D3D decompile (never set: EDGEANTIALIAS an empty handler, ANTIALIAS supersampled surfaces)	threed_anti_alias_tests	rreg-e-anti-alias	pm4
+E62	E	7000 7200	ANTI_ALIAS lines, polygons	done (8cf6f16ce6): ANTI_ALIAS 1 lines, 2 polygons (triangles, rectangles), 3 both as gfx3d's smoothing (G35), the alpha weighed by the 4x4 coverage before the alpha test and blend; points never smoothed; a smoothed line draws without the line pattern (gfx3d's smoothed lines are unstippled); grid and rounding gfx3d's, the GL alpha rule inferred	Mesa r100 (radeonEnable: GL_LINE_SMOOTH 1, GL_POLYGON_SMOOTH 2, no GL_POINT_SMOOTH); XP OpenGL decompile (same codes, lines under enableAALines, on by default); XP D3D decompile (never set: EDGEANTIALIAS an empty handler, ANTIALIAS supersampled surfaces)	threed_anti_alias_tests	rreg-e-anti-alias; drv-gl-anti-alias; GLSTATE 1, 2	pm4
 E63	E	7000 7200	TEX_3D_ENABLE_0/1 volume textures	closed (N): not modelled	Mesa r100	-	rreg-e-tex-3d	pm4
 E64	E	7000 7200	Shadow compare, SHADOW_* bits, formats 16/17	closed (N): stored, not drawn	Mesa r100	-	rreg-e-shadow	pm4
 E65	E	7000 7200	MAG_FILTER, MIN_FILTER, mip filters	done	Mesa r100	threed_texture_tests, threed_level_tests	rreg-e-filter	pm4
-E66	E	7000 7200	MAX_ANISO	done (12f509f90e): MIN_FILTER 8-11 as their plain kin's filters with MAX_ANISO 0-4 as gfx3d's max_aniso 1-16 (5-7 as 16), under the footprint LOD: N = min(ceil(Pmax / Pmin), ratio) samples along the longer derivative at LOD log2(Pmax / N), their mean (gfx3d G38); a plain code ignores MAX_ANISO; the taps, spacing and weights are EXT_texture_filter_anisotropic's footprint rule, an approximation (no source gives the chip's)	Mesa r100 (radeonSetTexFilter: 8-11 above 1:1, plain codes on cube maps); XP D3D decompile (SetTexFilter0-2 MAX_ANISO, MinFilterOverride 11 above 1:1, 7 at 1:1)	threed_anisotropy_tests	rreg-e-aniso	pm4
+E66	E	7000 7200	MAX_ANISO	done (12f509f90e): MIN_FILTER 8-11 as their plain kin's filters with MAX_ANISO 0-4 as gfx3d's max_aniso 1-16 (5-7 as 16), under the footprint LOD: N = min(ceil(Pmax / Pmin), ratio) samples along the longer derivative at LOD log2(Pmax / N), their mean (gfx3d G38); a plain code ignores MAX_ANISO; the taps, spacing and weights are EXT_texture_filter_anisotropic's footprint rule, an approximation (no source gives the chip's)	Mesa r100 (radeonSetTexFilter: 8-11 above 1:1, plain codes on cube maps); XP D3D decompile (SetTexFilter0-2 MAX_ANISO, MinFilterOverride 11 above 1:1, 7 at 1:1)	threed_anisotropy_tests	rreg-e-aniso; drv-tex-aniso; TEXSTATE 2.1-2.5	pm4
 E67	E	7000 7200	LOD_BIAS, LOD selection	closed (N): LOD selection open on hardware	Mesa r100	-	rreg-e-lod-bias	pm4
 E68	E	7000 7200	MAX_MIP_LEVEL	done	Mesa r100	threed_mixed_level_tests	rreg-e-max-mip	pm4
 E69	E	7000 7200	Wrap 0 repeat, 2 clamp to edge	done	Mesa r100	threed_bump_tests, threed_npot_texture_tests	rreg-e-wrap	pm4
-E70	E	7000 7200	Mirror, mirror-once, GL clamp	done (c126c4a0b3): CLAMP 1 mirror, 3 mirror once to the last texel, 6 GL_CLAMP (coordinate held before the filter, half the border at the edge as Mesa's swrast), 7 mirror once then as 6 (gfx3d G37 wraps); the chip's own GL_CLAMP edge weights open	Mesa r100; XP D3D decompile (MIRRORONCE as 3 under BORDER_MODE)	threed_wrap_once_tests	rreg-e-wrap-mirror	pm4
-E71	E	7000 7200	BORDER_MODE, PP_BORDER_COLOR_n	done (f1ca76eeaa, c126c4a0b3): CLAMP 4 border, 5 mirror once to the border, 6 and 7 under BORDER_MODE the border and mirror once to it (gfx3d G37 wraps); 4 and 5 read alike under either mode (no driver writes them)	Mesa r100; XP D3D decompile (BORDER_MODE on every unit, BORDER as 6)	threed_border_mode_tests, threed_wrap_once_tests	rreg-e-border	pm4
+E70	E	7000 7200	Mirror, mirror-once, GL clamp	done (c126c4a0b3): CLAMP 1 mirror, 3 mirror once to the last texel, 6 GL_CLAMP (coordinate held before the filter, half the border at the edge as Mesa's swrast), 7 mirror once then as 6 (gfx3d G37 wraps); the chip's own GL_CLAMP edge weights open	Mesa r100; XP D3D decompile (MIRRORONCE as 3 under BORDER_MODE)	threed_wrap_once_tests	rreg-e-wrap-mirror; drv-tex-mirror; drv-tex-mirror-once; TEXSTATE 1.1, 1.4	pm4
+E71	E	7000 7200	BORDER_MODE, PP_BORDER_COLOR_n	done (f1ca76eeaa, c126c4a0b3): CLAMP 4 border, 5 mirror once to the border, 6 and 7 under BORDER_MODE the border and mirror once to it (gfx3d G37 wraps); 4 and 5 read alike under either mode (no driver writes them)	Mesa r100; XP D3D decompile (BORDER_MODE on every unit, BORDER as 6)	threed_border_mode_tests, threed_wrap_once_tests	rreg-e-border; drv-tex-border; TEXSTATE 1.3	pm4
 E72	E	7000 7200	WRAPEN_S/T	done (ae1a186974)	Mesa r100	-	rreg-e-wrapen	pm4
 E73	E	7000 7200	YUV_TO_RGB	closed (N): BT.601 always	Mesa r100; DDX radeon_textured_videofuncs.c	threed_yuv_texture_tests	rreg-e-yuv-rgb	pm4
 E74	E	7000 7200	YUV_TEMPERATURE, YUV matrix	closed (N): ignored	Mesa r100	-	rreg-e-yuv-temp	pm4
 E75	E	7000 7200	Texture RGB565, ARGB8888	done	Mesa r100	threed_texture_tests	rreg-e-tex-565-8888	pm4
-E76	E	7000 7200	Texture ARGB1555	done	XP in-box trace	-	drv:dxdiag	drv
-E77	E	7000 7200	Texture ARGB4444	done	Cat 6.2 trace	-	drv:q3-demo4	drv
+E76	E	7000 7200	Texture ARGB1555	done	XP in-box trace	-	drv-tex-argb1555	drv
+E77	E	7000 7200	Texture ARGB4444	done	Cat 6.2 trace	-	drv-tex-argb4444	drv
 E78	E	7000 7200	Texture I8 (ALPHA_IN_MAP rule), AI88, RGB332	done (40338a4350)	Mesa r100 (radeon_texstate.c: L8 as I8, texture alpha swapped for one)	-	rreg-e-tex-i8-ai88-332	pm4
 E79	E	7000 7200	Texture Y8	done	DDX radeon_textured_videofuncs.c	threed_planar_yuv_texture_tests	rreg-e-tex-y8	pm4
 E80	E	7000 7200	VYUY422, YVYU422 textures	done	DDX radeon_textured_videofuncs.c	threed_yuv_texture_tests	drv:x-xv	x
@@ -645,7 +645,7 @@ E99	E	7000 7200	Cube faces of other sizes (F5, CUBIC_FACES)	done (a7489b2878): G
 E100	E	7000 7200	Cross-face filtering, RIGHT_HAND_CUBE	closed (N): no cross filter, bit unread	model	-	rreg-e-cube-edges	pm4
 E101	E	7000 7200	CUBIC_MAP_ENABLE on disabled unit 2 breaks unit 0 mips	closed (N): not modelled	Mesa r100	-	rreg-e-cube-unit2-bug	pm4
 E102	E	7000 7200	Cube face layouts, XP descending, W98 ascending	done	XP 6.13.3276 trace; 7189 trace	threed_cube_map_tests	CUBEENV 1.x	probe
-E103	E	7000 7200	Textures outside VRAM via AGP/PCI GART	done	XP in-box trace	threed_bus_texture_tests, threed_cube_map_tests	drv:dxdiag	drv
+E103	E	7000 7200	Textures outside VRAM via AGP/PCI GART	done	XP in-box trace	threed_bus_texture_tests, threed_cube_map_tests	drv-agp-textures	drv
 E104	E	7000 7200	Mip level layout, padded and mixed levels	done	Mesa r100	threed_level_tests, threed_padded_level_tests, threed_mixed_level_tests	rreg-e-tex-levels	pm4
 E105	E	7000 7200	MACRO_TILE, MICRO_TILE X2 texture addressing	done	Mesa r100	threed_texture_tests	rreg-e-tex-tiling	pm4
 E106	E	7000 7200	MICRO_TILE_OPT	closed (N): layout open on hardware	Mesa r100	-	rreg-e-tex-tile-opt	pm4
@@ -674,9 +674,9 @@ E128	E	7000 7200	Colour RGB565, ARGB8888	done	Mesa r100	threed_setup_tests	rreg-
 E129	E	7000 7200	Colour ARGB1555, RGB332, Y8, ARGB4444	done (510044cec6): Y8 of non-grey colours open	Mesa radeon_reg.h COLOR_FORMAT; DDX radeon_exa_render.c	threed_color_format_tests	rreg-e-color-formats	pm4
 E130	E	7000 7200	Colour formats 2, 9, 11, 12, 14	done (b4acc69ba4): 9 the colour's red byte, its alpha read FFh; 2, 11, 12, 14 closed (N): no driver draws them	DDX radeon_exa_render.c R100PrepareComposite, ChangeLog 2008-11-27; Mesa r100 radeon_blit.c; Linux r100.c	threed_color_format_tests, threed_a8_mask_tests	rreg-e-color-other	pm4
 E131	E	7000 7200	COLOROFFSET, COLORPITCH; outside FB draws nothing	closed (N): outside-FB rule a model choice	Mesa r100	threed_setup_tests	rreg-e-color-offset	pm4
-E132	E	7000 7200	Macro-tiled colour buffer	done	XP in-box trace	threed_reads_tests	drv:dxdiag	drv
+E132	E	7000 7200	Macro-tiled colour buffer	done	XP in-box trace	threed_reads_tests	drv-color-tiled	drv
 E133	E	7000 7200	Micro-tiled colour; both tile bits	closed (N): macro wins, unconfirmed	model	-	rreg-e-color-micro	pm4
-E134	E	7000 7200	Macro tile in-tile order	closed (N): eight 256-byte rows assumed	model	-	rreg-e-color-macro-order	pm4
+E134	E	7000 7200	Macro tile in-tile order	done (9a302093e1)	6.13.3276 atioglxx.dll (decompiled)	macro_pair_tests	rreg-e-color-macro-order; GLSTATE 1-6	pm4
 E135	E	7000 7200	COLOR_ENDIAN	done (10686efb87): 1 word, 2 dword swap of the colour's bytes, blends reading through it (gfx3d G42 byte_xor); 3 unnamed, the half-dword swap inferred; no driver swaps	Mesa r100; M6 RRG p. 2-113	threed_color_endian_tests	rreg-e-color-endian	pm4
 E136	E	7000 7200	16-bit Z, Z_ENABLE, Z_TEST, Z_WRITE	done	Mesa r100; 7189 trace	threed_depth_tests	rreg-e-z16	pm4
 E137	E	7000 7200	Depth formats 2 (24+8) and 4 (32)	done	Mesa 7.7.1 trace	-	drv:q3-demo4	x
@@ -701,7 +701,7 @@ E155	E	7000 7200	D3D blend factors 1-13	done	XP 6.13.3276 trace	threed_pixel_tes
 E156	E	7000 7200	COMB_FCN, clamped and unclamped	closed (N): clamping ignored	Mesa r100	-	rreg-e-blend-comb	pm4
 E157	E	7000 7200	SRC_ALPHA_SATURATE	done	Mesa r100	-	rreg-e-blend-saturate	pm4
 E158	E	7000 7200	Factor codes outside 1-13, 32-42	closed (N): read zero, unconfirmed	model	-	rreg-e-blend-other	pm4
-E159	E	7000 7200	ROP_ENABLE, RB3D_ROPCNTL	done	XP 6.13.3276 decompile	threed_rop_tests	RSTATE 3.0-3.3	probe
+E159	E	7000 7200	ROP_ENABLE, RB3D_ROPCNTL	done	XP 6.13.3276 decompile	threed_rop_tests	RSTATE 3.0-3.3; drv-gl-logic-op; GLSTATE 6	probe
 E160	E	7000 7200	PLANE_MASK_ENABLE, RB3D_PLANEMASK	done	XP 6.13.3276 trace	-	RSTATE 3.4	probe
 E161	E	7000 7200	Dither, SCALE_DITHER, DITHER_INIT	closed (N): ordered 4×4 for every mode	Radeon SDK	-	drv:et	x
 E162	E	7000 7200	ROUND_ENABLE	done	Mesa r100	-	rreg-e-round	pm4
@@ -739,11 +739,11 @@ T22	T	7200	COMPUTE_SPECULAR, fog in specular alpha	done	Mesa r100; 7189 trace	tc
 T23	T	7200	FORCE_NAN_IF_COLOR_NAN, FORCE_INORDER_PROC	closed (N): name only	Mesa r100	-	rreg-t-nan-inorder	pm4
 T24	T	7200	TEX_0-3_OUTPUT input or computed sets	done	Mesa r100	tcl_texgen_tests	rreg-t-tex-output	pm4
 T25	T	7200	MATRIX_SELECT_0/1 slots	done	Mesa r100	tcl_draw_tests, tcl_blend_tests	rreg-t-mat-select	pm4
-T26	T	7200	Transform by MODELPROJECT to clip XYZW	done	Mesa r100; 7189 trace	tcl_draw_tests	drv:q3-demo4	drv
+T26	T	7200	Transform by MODELPROJECT to clip XYZW	done	Mesa r100; 7189 trace	tcl_draw_tests	drv-tcl-modelproject	drv
 T27	T	7200	User planes 0-5 in clip space	done	Mesa r100	tcl_clip_tests	rreg-t-ucp	pm4
 T28	T	7200	UCP_IN_MODEL_SPACE	done (cda24f4adf): user planes test the fetched position, cut before the clip-space planes; blended position inferred	Mesa r100 (bit name)	tcl_ucp_model_tests	rreg-t-ucp-model	pm4
 T29	T	7200	7189 GL planes with neither space bit	closed (N): open	7189 trace	-	rreg-t-ucp-nospace	pm4
-T30	T	7200	TCL_FOG LINEAR	done	Mesa r100; 7189 trace	tcl_fog_tests	drv:3dm2000	drv
+T30	T	7200	TCL_FOG LINEAR	done	Mesa r100; 7189 trace	tcl_fog_tests	drv-tcl-fog-linear	drv
 T31	T	7200	TCL_FOG EXP, EXP2	done	Mesa r100; Radeon SDK	-	rreg-t-fog-exp	pm4
 T32	T	7200	RNG_BASED_FOG, FOG_PARAM.R, distance, clamping	closed (N): R unused, distance unconfirmed	Mesa r100; whitepaper	-	rreg-t-fog-range	pm4
 T33	T	7200	Fog without LIGHTING_ENABLE; eye via MODELVIEW_0	closed (N): lighting dependence open	Mesa r100; 7189 trace	tcl_fog_tests	rreg-t-fog-unlit	pm4
@@ -763,7 +763,7 @@ T46	T	7200	Texgen EYE_NORMALIZED	closed (N): no driver use seen	Mesa r100	tcl_te
 T47	T	7200	Texgen TEXCOORD input, fourth component	closed (N): fourth component inferred	Mesa r100	tcl_texgen_tests	rreg-t-texgen-texcoord	pm4
 T48	T	7200	Texgen OBJ, EYE inputs; Mesa reflection matrix	done (79d22de310): reflection per the XP cube trace, Mesa's flip unchecked	Mesa radeon_texstate.c radeon_validate_texgen; XP 6.13.3276 trace	tcl_texgen_tests, tcl_texgen_obj_eye_tests	rreg-t-texgen-obj-eye	pm4
 T49	T	7200	Unknown texgen input, set without TEXGEN_TEXMAT	closed (N): gives input set, model choice	model	tcl_texgen_tests	rreg-t-texgen-unknown	pm4
-T50	T	7200	LIGHTING_ENABLE, directional lights	done	Mesa r100; 7189 trace	tcl_light_tests	drv:3dm2000	drv
+T50	T	7200	LIGHTING_ENABLE, directional lights	done	Mesa r100; 7189 trace	tcl_light_tests	drv-tcl-lighting	drv
 T51	T	7200	LIGHT_IN_MODELSPACE	done (79d22de310)	Mesa radeon_state.c update_light	tcl_light_space_tests	rreg-t-light-model	pm4
 T52	T	7200	LOCAL_VIEWER	done	Mesa r100; 7189 trace	tcl_light_tests	rreg-t-local-viewer	pm4
 T53	T	7200	NORMALIZE_NORMALS	done	Mesa r100	tcl_light_tests	rreg-t-normalize	pm4
@@ -772,7 +772,7 @@ T55	T	7200	SPECULAR_LIGHTS, shininess	done	Mesa r100; 7189 trace	tcl_light_tests
 T56	T	7200	Specular gated by N·L > 0	done	GL 1.2.1 eq. (2.2)	-	rreg-t-spec-gate	pm4
 T57	T	7200	DIFFUSE_SPECULAR_COMBINE	done	Mesa r100; 7189 trace	tcl_light_tests	rreg-t-combine	pm4
 T58	T	7200	LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY	closed (N): name only	Mesa r100; 7189 trace	-	rreg-t-light-flags	pm4
-T59	T	7200	PREMULT sources, unclamped light colours	done	Mesa r100; 7189 trace	tcl_light_tests	drv:3dm2000	drv
+T59	T	7200	PREMULT sources, unclamped light colours	done	Mesa r100; 7189 trace	tcl_light_tests	drv-tcl-premult	drv
 T60	T	7200	Sources STATE_MULT, VERTEX_DIFFUSE/SPECULAR; absent colour	closed (N): absent-colour case open	Mesa r100	-	rreg-t-sources	pm4
 T61	T	7200	Lit alpha source	closed (N): diffuse A, model choice	Mesa r100	-	rreg-t-lit-alpha	pm4
 T62	T	7200	PER_LIGHT ENABLE, AMBIENT, SPECULAR; two per register	done	Mesa r100; 7189 trace	tcl_light_tests	VBLEND 5.x	probe

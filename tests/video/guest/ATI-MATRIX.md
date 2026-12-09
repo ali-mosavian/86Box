@@ -30,7 +30,8 @@ or fail on its own. It ties the chip references (`doc/hardware/ati-radeon*.md`) 
 ## Cases
 
 - `rreg-*`: a case of `rreg/`, which drives the chip by register and CP packet with no driver bound (Debian 6.0).
-- `MSTAGE 2.1` and the like: a case of a probe in `atiprobe/`, through ATI's Direct3D or DirectDraw driver.
+- `MSTAGE 2.1` and the like: a case of a probe in `atiprobe/`, through ATI's Direct3D, DirectDraw or OpenGL driver.
+  TEXSTATE.EXE and GLSTATE.EXE check their own frames.
 - `drv-*`: a check of `atidrv/` over the trace of an ATI driver doing its own work.
 - `drv:<workload>`: a driver workload watched in its trace with no check written yet.
 - `= Xn`: row Xn's case covers this row. `win:<name>`: a Windows probe still to write.
@@ -49,5 +50,7 @@ or fail on its own. It ties the chip references (`doc/hardware/ati-radeon*.md`) 
 
 ## Counts
 
-818 rows: 613 done, 187 closed (N), 17 design, 1 gap (DXVA playback through ATI's driver, which has no guest run).
-By kind: 395 pm4, 316 reg, 40 probe, 36 drv, 14 x, 17 none.
+818 rows: 616 done, 184 closed (N), 17 design, 1 gap (DXVA playback through ATI's driver, which has no guest run).
+By kind: 395 pm4, 316 reg, 40 probe, 36 drv, 14 x, 17 none. 53 rows have an `atidrv` check, 10 a self-checking
+probe case; 46 still name a driver workload with no check written (POST, DOS, Linux X and a few Windows desktop
+paths).
