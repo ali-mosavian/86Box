@@ -1620,9 +1620,9 @@ where no NV15 measurement exists.
   the bits clear they raise ILLEGAL_MTHD (envytools). The clip, chroma
   and other binds of `76h` and `77h`, and `5Dh`–`5Fh`'s, follow from the same
   rule; no NV10 trace was taken of `60h`, `76h` or `77h`.
-- Operations: 0 (SRCCOPY_AND) behaves as SRCCOPY without an alpha test.
-  SRCCOPY_PREMULT multiplies each 8-bit component and the alpha by the BETA4
-  component with `(s*f + 127)/255`; BLEND_PREMULT then adds
+- Operations: 0 (SRCCOPY_AND) behaves as SRCCOPY without its alpha test (see
+  Open hardware checks). SRCCOPY_PREMULT multiplies each 8-bit component and
+  the alpha by the BETA4 component with `(s*f + 127)/255`; BLEND_PREMULT then adds
   `(d*(255 - alpha) + 127)/255` and saturates. BLEND_AND weighs by
   `f = (alpha*beta + 127)/255`: each component is `(s*f + 127)/255 +
   (d*(255 - f) + 127)/255`, the alpha's `s` being `f`. A 16-bit destination is
@@ -1766,7 +1766,7 @@ where no NV15 measurement exists.
 | Area | Evidence needed |
 | --- | --- |
 | Format and ROP cross-products | Every source and surface format pair with every operation, including the `_Z` and `_X` surface variants (zeroed or preserved high bits). |
-| Operations | SRCCOPY_AND alpha discard: whether NV4 and later drop a source pixel of alpha 0 under operation 0. Searched: envytools models the operations for NV1 and NV3 only, where every operation (all of them the `_AND` kind there) drops it (`nv01_pgraph_rop`, `nv03_pgraph_rop`), and leaves NV4 and later out; rnndb `nv1_2d.xml` gives the name only. The model draws it; the guest image cases (`*-op0`) leave those pixels out of the comparison. BLEND_AND and BETA4 arithmetic and rounding. |
+| Operations | SRCCOPY_AND alpha discard on NV4 and later, which the model does not draw. envytools' PGRAPH class list names `64h` SRCCOPY_AND, an NV4 and NV5 class, "source copy with 0-alpha discard", and its 2D overview lists the operation so; its pixel model covers NV1 and NV3 only, where every operation (all of the `_AND` kind there) drops a pixel of source alpha 0 before anything else (`nv01_pgraph_rop`, `nv03_pgraph_rop`), and its rop tests stop below NV4 (`hwtest/pgraph_rop.cc`). Drawing it needs a source alpha test in the blits, which gfx3d does not have yet. The guest image cases (`*-op0`) leave those pixels out of the comparison. BLEND_AND and BETA4 arithmetic and rounding. |
 | COLOR_CONVERSION | DITHER (0) on NV4 and later: envytools has only NV1/NV3's dither (`nv01_pgraph_dither_10to5`) and leaves NV4's ("Dithering") as a todo; nouveau, Mesa and xf86-video-nv send TRUNCATE or nothing. The model stores 0–2 and truncates. The matrix's `-dither` cases draw colours every format holds exactly, so dither and truncate agree. |
 | Patterns | A `44h` monochrome color whose 16-bit format is not the surface's (A16R5G6B5 or X16A1R5G5B5 on a 32-bit or Y8 surface, or on the other 16-bit layout): envytools stores the word (`hwtest/pgraph_class_ctx.cc`) and has no NV4-or-later pixel model; NVIDIA's drivers send the surface's own format. The model stores the word as it is; the cases send the drivers' formats. |
 | Chroma key | Compare value (source or ROP result), the enable rule and format conversion on NV15. |
