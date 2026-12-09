@@ -180,36 +180,6 @@ fastlog(uint64_t val)
     return (exp << 8) | logtable[frac];
 }
 
-static inline int
-voodoo_fls(uint16_t val)
-{
-    int num = 0;
-
-#if 0
-    voodoo_render_log("fls(%04x) = ", val);
-#endif
-    if (!(val & 0xff00)) {
-        num += 8;
-        val <<= 8;
-    }
-    if (!(val & 0xf000)) {
-        num += 4;
-        val <<= 4;
-    }
-    if (!(val & 0xc000)) {
-        num += 2;
-        val <<= 2;
-    }
-    if (!(val & 0x8000)) {
-        num += 1;
-        val <<= 1;
-    }
-#if 0
-    voodoo_render_log("%i %04x\n", num, val);
-#endif
-    return num;
-}
-
 /*S/T/W values and their gradients carry 32 fraction bits.*/
 #define VOODOO_STW_FIXED_POINT_ONE 4294967296.0
 
@@ -1236,17 +1206,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     int32_t  new_depth;
                     int32_t  w_depth;
 
-                    if (state->w & 0xffff00000000)
-                        w_depth = 0;
-                    else if (!(state->w & 0xffff0000))
-                        w_depth = 0xf001;
-                    else {
-                        int exp  = voodoo_fls((uint16_t) ((uint32_t) state->w >> 16));
-                        int mant = (~(uint32_t) state->w >> (19 - exp)) & 0xfff;
-                        w_depth  = (exp << 12) + mant + 1;
-                        if (w_depth > 0xffff)
-                            w_depth = 0xffff;
-                    }
+                    w_depth = voodoo_w_depth(state->w);
 
                     if (params->fbzMode & FBZ_STIPPLE) {
                         if (params->fbzMode & FBZ_STIPPLE_PATT) {
@@ -1262,22 +1222,12 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         }
                     }
 
-#if 0
-                    w_depth = CLAMP16(w_depth);
-#endif
-
-                    if (params->fbzMode & FBZ_W_BUFFER)
-                        new_depth = w_depth;
-                    else
-                        new_depth = CLAMP16(state->z >> 12);
-
-                    if (params->fbzMode & FBZ_DEPTH_BIAS)
-                        new_depth = CLAMP16(new_depth + (int16_t) params->zaColor);
+                    new_depth = voodoo_pixel_depth(params, state->z, w_depth);
 
                     if (params->fbzMode & FBZ_DEPTH_ENABLE) {
                         uint16_t old_depth = params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x];
 
-                        DEPTH_TEST((params->fbzMode & FBZ_DEPTH_SOURCE) ? (params->zaColor & 0xffff) : new_depth);
+                        DEPTH_TEST(voodoo_depth_compared(params, new_depth));
                     }
 
                     dat    = params->col_tiled ? fb_mem[x_tiled] : fb_mem[x];
@@ -1287,14 +1237,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     dest_r |= (dest_r >> 5);
                     dest_g |= (dest_g >> 6);
                     dest_b |= (dest_b >> 5);
-                    dest_a = 0xff;
-
-                    if (params->fbzMode & FBZ_ALPHA_ENABLE) {
-                        if (params->aux_tiled)
-                            dest_a = aux_mem[x_tiled];
-                        else
-                            dest_a = aux_mem[x];
-                    }
+                    dest_a = voodoo_dest_alpha(params, params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x]);
 
                     if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
                         if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
@@ -1569,7 +1512,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         ALPHA_BLEND(src_r, src_g, src_b, src_a);
 
                         // TODO: Implement proper alpha blending support here for alpha values.
-                        src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
+                        src_a = voodoo_blend_alpha(params, src_a, dest_a);
                     }
 
                     if (update) {
@@ -1595,17 +1538,15 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                             else
                                 fb_mem[x] = src_b | (src_g << 5) | (src_r << 11);
                         }
-                        if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) {
-                            if (params->aux_tiled)
-                                aux_mem[x_tiled] = src_a;
-                            else
-                                aux_mem[x] = src_a;
-                        }
-                        else if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) {
-                            if (params->aux_tiled)
-                                aux_mem[x_tiled] = new_depth;
-                            else
-                                aux_mem[x] = new_depth;
+                        switch (voodoo_aux_write(params)) {
+                            case VOODOO_AUX_ALPHA:
+                                aux_mem[params->aux_tiled ? x_tiled : x] = src_a;
+                                break;
+                            case VOODOO_AUX_DEPTH:
+                                aux_mem[params->aux_tiled ? x_tiled : x] = new_depth;
+                                break;
+                            default:
+                                break;
                         }
                     }
                 }

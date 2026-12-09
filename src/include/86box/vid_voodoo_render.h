@@ -61,66 +61,69 @@ void voodoo_lod_table_init(void);
         }                                           \
     } while (0)
 
-#define APPLY_FOG(src_r, src_g, src_b, z, ia, w)                                               \
-    do {                                                                                       \
-        if (params->fogMode & FOG_CONSTANT) {                                                  \
-            src_r += params->fogColor.r;                                                       \
-            src_g += params->fogColor.g;                                                       \
-            src_b += params->fogColor.b;                                                       \
-        } else {                                                                               \
-            int fog_r, fog_g, fog_b, fog_a = 0;                                                \
-            int fog_idx;                                                                       \
-                                                                                               \
-            if (!(params->fogMode & FOG_ADD)) {                                                \
-                fog_r = params->fogColor.r;                                                    \
-                fog_g = params->fogColor.g;                                                    \
-                fog_b = params->fogColor.b;                                                    \
-            } else                                                                             \
-                fog_r = fog_g = fog_b = 0;                                                     \
-                                                                                               \
-            if (!(params->fogMode & FOG_MULT)) {                                               \
-                fog_r -= src_r;                                                                \
-                fog_g -= src_g;                                                                \
-                fog_b -= src_b;                                                                \
-            }                                                                                  \
-                                                                                               \
-            switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {                                   \
-                case 0:                                                                        \
-                    fog_idx = (w_depth >> 10) & 0x3f;                                          \
-                                                                                               \
-                    fog_a = params->fogTable[fog_idx].fog;                                     \
-                    fog_a += (params->fogTable[fog_idx].dfog * ((w_depth >> 2) & 0xff)) >> 10; \
-                    break;                                                                     \
-                case FOG_Z:                                                                    \
-                    fog_a = (z >> 20) & 0xff;                                                  \
-                    break;                                                                     \
-                case FOG_ALPHA:                                                                \
-                    fog_a = CLAMP(ia >> 12);                                                   \
-                    break;                                                                     \
-                case FOG_W:                                                                    \
-                    fog_a = CLAMP((w >> 32) & 0xff);                                           \
-                    break;                                                                     \
-            }                                                                                  \
-            fog_a++;                                                                           \
-                                                                                               \
-            fog_r = (fog_r * fog_a) >> 8;                                                      \
-            fog_g = (fog_g * fog_a) >> 8;                                                      \
-            fog_b = (fog_b * fog_a) >> 8;                                                      \
-                                                                                               \
-            if (params->fogMode & FOG_MULT) {                                                  \
-                src_r = fog_r;                                                                 \
-                src_g = fog_g;                                                                 \
-                src_b = fog_b;                                                                 \
-            } else {                                                                           \
-                src_r += fog_r;                                                                \
-                src_g += fog_g;                                                                \
-                src_b += fog_b;                                                                \
-            }                                                                                  \
-        }                                                                                      \
-                                                                                               \
-        src_r = CLAMP(src_r);                                                                  \
-        src_g = CLAMP(src_g);                                                                  \
-        src_b = CLAMP(src_b);                                                                  \
+/* The fog fogMode takes, before APPLY_FOG steps it up by one: the fog table's entry at W's float and its delta's
+   step to the next, bits 27 to 20 of Z (20.12), the iterated alpha (20.12) or W's integer part (16.32). */
+static inline int
+voodoo_fog_alpha(const voodoo_params_t *params, int32_t z, int32_t ia, int64_t w, int32_t w_depth)
+{
+    switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {
+        case FOG_Z:
+            return (z >> 20) & 0xff;
+        case FOG_ALPHA:
+            return CLAMP(ia >> 12);
+        case FOG_W:
+            return CLAMP((w >> 32) & 0xff);
+        default:
+            {
+                const int i = (w_depth >> 10) & 0x3f;
+
+                return params->fogTable[i].fog + ((params->fogTable[i].dfog * ((w_depth >> 2) & 0xff)) >> 10);
+            }
+    }
+}
+
+#define APPLY_FOG(src_r, src_g, src_b, z, ia, w)                     \
+    do {                                                             \
+        if (params->fogMode & FOG_CONSTANT) {                        \
+            src_r += params->fogColor.r;                             \
+            src_g += params->fogColor.g;                             \
+            src_b += params->fogColor.b;                             \
+        } else {                                                     \
+            int fog_r, fog_g, fog_b, fog_a;                          \
+                                                                     \
+            if (!(params->fogMode & FOG_ADD)) {                      \
+                fog_r = params->fogColor.r;                          \
+                fog_g = params->fogColor.g;                          \
+                fog_b = params->fogColor.b;                          \
+            } else                                                   \
+                fog_r = fog_g = fog_b = 0;                           \
+                                                                     \
+            if (!(params->fogMode & FOG_MULT)) {                     \
+                fog_r -= src_r;                                      \
+                fog_g -= src_g;                                      \
+                fog_b -= src_b;                                      \
+            }                                                        \
+                                                                     \
+            fog_a = voodoo_fog_alpha(params, z, ia, w, w_depth) + 1; \
+                                                                     \
+            fog_r = (fog_r * fog_a) >> 8;                            \
+            fog_g = (fog_g * fog_a) >> 8;                            \
+            fog_b = (fog_b * fog_a) >> 8;                            \
+                                                                     \
+            if (params->fogMode & FOG_MULT) {                        \
+                src_r = fog_r;                                       \
+                src_g = fog_g;                                       \
+                src_b = fog_b;                                       \
+            } else {                                                 \
+                src_r += fog_r;                                      \
+                src_g += fog_g;                                      \
+                src_b += fog_b;                                      \
+            }                                                        \
+        }                                                            \
+                                                                     \
+        src_r = CLAMP(src_r);                                        \
+        src_g = CLAMP(src_g);                                        \
+        src_b = CLAMP(src_b);                                        \
     } while (0)
 
 #define ALPHA_TEST(src_a)                   \
@@ -273,6 +276,100 @@ void voodoo_lod_table_init(void);
         src_g = CLAMP(src_g);                                \
         src_b = CLAMP(src_b);                                \
     } while (0)
+
+/* The pixel pipeline's stages that a triangle's pixel and a linear frame buffer write through the pipeline share
+   (SST-1 spec 5.19 fbzMode, 5.20 lfbMode). */
+
+/* The leading zeros of a 16-bit value. */
+static inline int
+voodoo_fls(uint16_t val)
+{
+    int num = 0;
+
+    if (!(val & 0xff00)) {
+        num += 8;
+        val <<= 8;
+    }
+    if (!(val & 0xf000)) {
+        num += 4;
+        val <<= 4;
+    }
+    if (!(val & 0xc000)) {
+        num += 2;
+        val <<= 2;
+    }
+    if (!(val & 0x8000))
+        num += 1;
+    return num;
+}
+
+/* W as the depth buffer holds it: from the 16.32 W, a float with a 4-bit exponent (the leading zeros of the
+   fraction's top 16 bits) and a 12-bit mantissa (5.19). */
+static inline int32_t
+voodoo_w_depth(int64_t w)
+{
+    int32_t depth;
+    int     exp;
+
+    if (w & 0xffff00000000LL)
+        return 0;
+    if (!(w & 0xffff0000))
+        return 0xf001;
+    exp   = voodoo_fls((uint16_t) ((uint32_t) w >> 16));
+    depth = (exp << 12) + ((~(uint32_t) w >> (19 - exp)) & 0xfff) + 1;
+    return depth > 0xffff ? 0xffff : depth;
+}
+
+/* The depth a pixel carries: W's (w_depth) with W buffering, else Z's (20.12); then zaColor's bias. */
+static inline int32_t
+voodoo_pixel_depth(const voodoo_params_t *params, int32_t z, int32_t w_depth)
+{
+    int32_t depth = (params->fbzMode & FBZ_W_BUFFER) ? w_depth : CLAMP16(z >> 12);
+
+    if (params->fbzMode & FBZ_DEPTH_BIAS)
+        depth = CLAMP16(depth + (int16_t) params->zaColor);
+    return depth;
+}
+
+/* What the depth test holds against the buffer: the pixel's depth, or zaColor's. */
+static inline uint16_t
+voodoo_depth_compared(const voodoo_params_t *params, int32_t depth)
+{
+    return (params->fbzMode & FBZ_DEPTH_SOURCE) ? (params->zaColor & 0xffff) : (uint16_t) depth;
+}
+
+/* The destination alpha a blend reads: the alpha planes' (the auxiliary buffer), else 255. */
+static inline uint8_t
+voodoo_dest_alpha(const voodoo_params_t *params, uint16_t aux)
+{
+    return (params->fbzMode & FBZ_ALPHA_ENABLE) ? (uint8_t) aux : 0xff;
+}
+
+/* The alpha a blend leaves: the source's, the destination's or their sum, as alphaMode's alpha factors are one or
+   zero. */
+static inline int
+voodoo_blend_alpha(const voodoo_params_t *params, int src_a, int dest_a)
+{
+    return (((dest_aafunc == AFUNC_AONE) ? dest_a * 256 : 0) + ((src_aafunc == AFUNC_AONE) ? src_a * 256 : 0)) >> 8;
+}
+
+/* What a drawn pixel leaves in the auxiliary buffer, under its write mask: its alpha with the alpha planes on, else
+   its depth with depth buffering on. */
+enum {
+    VOODOO_AUX_KEEP,
+    VOODOO_AUX_ALPHA,
+    VOODOO_AUX_DEPTH
+};
+
+static inline int
+voodoo_aux_write(const voodoo_params_t *params)
+{
+    if (!(params->fbzMode & FBZ_DEPTH_WMASK))
+        return VOODOO_AUX_KEEP;
+    if (params->fbzMode & FBZ_ALPHA_ENABLE)
+        return VOODOO_AUX_ALPHA;
+    return (params->fbzMode & FBZ_DEPTH_ENABLE) ? VOODOO_AUX_DEPTH : VOODOO_AUX_KEEP;
+}
 
 void voodoo_render_thread_1(void *param);
 void voodoo_render_thread_2(void *param);

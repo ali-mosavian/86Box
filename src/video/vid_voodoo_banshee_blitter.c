@@ -42,6 +42,7 @@
 #include <86box/vid_svga.h>
 #include <86box/gfx3d.h> /* before the renderer's shorthands, which name its fields */
 #include <86box/vid_voodoo_common.h>
+#include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_banshee_blitter.h>
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_scanout.h>
