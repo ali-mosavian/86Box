@@ -341,3 +341,11 @@ if(APPLE)
     target_link_libraries(menu_roles_tests PRIVATE Qt6::Gui Qt6::Qml GTest::gtest "-framework AppKit")
     add_test(NAME MachineUi.MenuRoles COMMAND menu_roles_tests)
 endif()
+
+# A machine's picture in the Library: when its screen has settled, and the
+# picture's files in its folder
+add_executable(machine_picture_tests machine_picture_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_settle.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machinepicture.cpp)
+target_include_directories(machine_picture_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+target_link_libraries(machine_picture_tests PRIVATE Qt6::Gui GTest::gtest GTest::gtest_main)
+add_test(NAME MachinePicture.Base COMMAND machine_picture_tests)
