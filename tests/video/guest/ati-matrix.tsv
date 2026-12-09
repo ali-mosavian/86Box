@@ -816,4 +816,4 @@ M21	M	7000 7200	SCRAMBLE packet with no session (DVD_SWDECRYPT)	closed (N): open
 M22	M	7000 7200	Packet 30h	closed (N): open	XP 6.13.3276 decompile ati2dvag	-	rreg-m-pkt-30	pm4
 M23	M	7000 7200	IDCT_CONTROL 1FBCh written by MMIO	closed (N): packet path only	XP 6.13.3276 decompile ati2dvag	-	rreg-m-idct-control	reg
 M24	M	7000 7200	Launch time, as 3D blits	closed (N): timing a model choice	model	-	rreg-m-time	pm4
-M25	M	7000 7200	DXVA MPEG-2 C/D playback through ATI's driver	gap (no guest run)	XP 6.13.3276 decompile ati2dvag; 7189 decompile ati3d1ag	-	win:dxva-mc	probe
+M25	M	7000 7200	DVD playback through ATI's driver and DVD player	done (7200 XP 6.13.3276, ATI MMC 7 DVD; frames match ffmpeg's)	XP 6.13.3276 decompile ati2dvag; 7189 decompile ati3d1ag; ATI DVD player trace	mpeg_tests	drv-dxva-macroblocks drv-dxva-auth	drv

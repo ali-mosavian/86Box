@@ -2,10 +2,10 @@
 
 Checks over the traces of ATI's own drivers doing their own work, for the rows of `../ati-matrix.tsv` that only a
 driver reaches or that the decompiled drivers describe: CP start-up, fences, AGP, the registers no driver may touch,
-the 2D packets, the TCL state, texture wraps and filters and the OpenGL pixel-pipe state. A driver boots
-and runs a workload (DxDiag, 3DMark 2000, Quake III, or a probe of `../atiprobe`) under `BOX_VIDEO_TRACE=1`, and the
-emulator logs every access (`src/video/ati/vid_ati_trace.c`). A case says what the driver must have written and what
-the emulator must have answered.
+the 2D packets, the TCL state, texture wraps and filters, the OpenGL pixel-pipe state and the MPEG engine. A driver
+boots and runs a workload (DxDiag, 3DMark 2000, Quake III, ATI's DVD player, or a probe of `../atiprobe`) under
+`BOX_VIDEO_TRACE=1`, and the emulator logs every access (`src/video/ati/vid_ati_trace.c`). A case says what the
+driver must have written and what the emulator must have answered.
 
 ## Cases
 
@@ -17,7 +17,7 @@ the emulator must have answered.
 | `rows` | the matrix rows it covers |
 | `boards` | `7000`, `7200` |
 | `cells` | tokens of the cell names it applies to (`w98`, `w98-7189`, `w98-62`, `xp`, `xp-inbox`, `xp-611`, `xp-3276`), `*` for all |
-| `action` | the workload that makes the driver do it: `boot` (start-up, the desktop and every later action), `dxdiag`, `3dm2k`, `q3`, `probe-texstate`, `probe-glstate` |
+| `action` | the workload that makes the driver do it: `boot` (start-up, the desktop and every later action), `dxdiag`, `3dm2k`, `q3`, `dvd` (ATI's DVD player on a test disc), `probe-texstate`, `probe-glstate` |
 | `expect` | clauses, separated by ` ; ` |
 | `source` | the driver function or trace that does it, and the source of the expected answer |
 

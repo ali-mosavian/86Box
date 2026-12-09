@@ -1101,7 +1101,8 @@ its memory bytes at the memory's peak rate, at SCLK ([CP](ati-radeon-cp.md)).
 ## MPEG-2 motion compensation
 
 Method: Hex-Rays decompile of ATI's Windows XP display driver `ati2dvag.dll` 6.13.3276, its DirectX VA (DXVA) path,
-checked against the 4.13.7189 Windows 98 Direct3D driver, which has the same code. No guest has run it yet.
+checked against the 4.13.7189 Windows 98 Direct3D driver, which has the same code; then ATI's DVD player under
+6.13.3276, traced, its frames compared with ffmpeg's ([Drivers](ati-radeon-drivers.md#directx-va-decompiled-traced)).
 
 The R100 keeps the Rage 128's MPEG-2 engine: packet 31h carries one macroblock, the records write the same motion
 compensation (MC) registers, and the chip runs the inverse DCT, fetches the prediction, adds the two and writes the

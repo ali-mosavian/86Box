@@ -45,7 +45,7 @@ tables list them. Notation (`MMIO 1C38h`, `[31:24]`, W1C) is on the [overview](a
 | DMA | Transfers the chip makes as bus master; the GUI and video DMA channels copy by descriptor table | [Bus](ati-radeon-bus.md#bus-master-dma-channels) |
 | DPMS | Display power management: standby, suspend and off, by stopping the syncs | [Display](ati-radeon-display.md) |
 | DRI, DRI1, DRI2 | Direct rendering infrastructure: how a Linux OpenGL client draws through the DRM without the X server. DRI1 shares a hardware lock with X (UMS); DRI2 has the kernel manage buffers (KMS) | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
-| DXVA | DirectX Video Acceleration: Microsoft's interface for MPEG-2 decoding on the chip, through DirectDraw's motion-compensation callbacks | [Drivers](ati-radeon-drivers.md#directx-va-decompiled) |
+| DXVA | DirectX Video Acceleration: Microsoft's interface for MPEG-2 decoding on the chip, through DirectDraw's motion-compensation callbacks | [Drivers](ati-radeon-drivers.md#directx-va-decompiled-traced) |
 | DRM | Direct rendering manager: the Linux kernel's graphics driver. It owns the ring, DMA buffers, the GART and interrupts, and under KMS the modes | [Drivers](ati-radeon-drivers.md#linux-debian-60) |
 | DxDiag | Microsoft's DirectX diagnostic tool; its DirectDraw and Direct3D 7, 8 and 9 tests are a workload here | [Validation](ati-radeon-validation.md) |
 | DXT | S3 texture compression, DXT1, DXT3 and DXT5 | [3D](ati-radeon-3d.md#texel-formats) |

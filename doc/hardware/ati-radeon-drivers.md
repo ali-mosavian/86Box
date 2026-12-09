@@ -571,10 +571,12 @@ the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at
   30100h in OpenGL (GLSTATE.EXE, 6.11); DxDiag writes 0. 6.13.3276's OpenGL driver sets the bits on the RV100's
   device IDs alone (traces, decompiled; [3D](ati-radeon-3d.md#depth-buffer-tiling)). The 7200's drivers set neither.
 
-### DirectX VA (decompiled)
+### DirectX VA (decompiled, traced)
 
 6.13.3276's `ati2dvag.dll` decodes MPEG-2 for DirectX VA clients on the chip's IDCT and motion-compensation engine
-([3D](ati-radeon-3d.md#mpeg-2-motion-compensation)). Nothing here was traced: a guest run needs a DXVA player.
+([3D](ati-radeon-3d.md#mpeg-2-motion-compensation)). ATI's DVD player (Multimedia Center 7, from the retail CD) was
+traced on the 7200 under XP: it plays a test DVD with every macroblock on the engine, its frames as ffmpeg decodes
+them (`drv-dxva-macroblocks`, `drv-dxva-auth`).
 
 - Registry DXVA, default 1, installs the motion-compensation callbacks. They offer DXVA_ModeMPEG2_C and _D only (no
   MoComp-only or VLD mode); _D adds the DVD subpicture buffers. The accepted configuration is raster-order
@@ -586,6 +588,10 @@ the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at
   authentication port is open, the handshake running through Locks of an `M2IA` surface. The RV200 and M7, or
   registry DVD_SWDECRYPT, use a software copy of the port; only on the RV200 and M7 does the driver also descramble.
 - A private FOURCC `MIAM` surface hands ATI's own player the buffers; its packets are built in the player.
+- ATI's player asks for encryption: it opens a session on the port (STATUS 4, then 0, the challenge from DATA)
+  and sends scrambled coefficients. A 20 s 720x480 disc took 815,038 31h packets, about 1,350 a frame, and 2,313
+  buffer prefixes; in emulated time it keeps up, about 30 frames a second (trace).
+- Its setup warns "No Sound Card" and the player says it needs one; with an ES1371 both are quiet.
 
 ### Stipple, line patterns, colour keys and ROPs (decompiled)
 

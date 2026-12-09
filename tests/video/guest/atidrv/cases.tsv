@@ -57,3 +57,5 @@ drv-pkt-93-two	D131	7200	w98-7189	dxdiag	R+ pkt3:93	SMALLTEXT from 7189's build 
 drv-pkt-32	C117	7000 7200	w98	q3	R+ pkt3:32	3D_CLEAR_ZMASK for Quake III clears (7189, Cat 6.2 traces)
 drv-rv100-depth-tiled	E145	7000	*	probe-texstate	W r:1C28&00030000 =00030000	RB3D_DEPTHPITCH 30280h, depth macro and micro tiled (Cat 6.2, 6.11, in-box traces; 6.13.3276 atioglxx.dll sets the bits on RV100 IDs)
 drv-rv100-depth-tiled-gl	E145	7000	w98-62	q3	W r:1C28&00030000 =00030000	RB3D_DEPTHPITCH 30200h in Quake III (Cat 6.2 trace)
+drv-dxva-macroblocks	M25	7000 7200	xp-3276	dvd	R+ pkt3:31 ; W r:1C38&80000000 =80000000 ; W r:19D8&10000000 =10000000 ; W r:19E4 =in:fb	ATI DVD player (MMC 7) on 6.13.3276: one 31h packet a macroblock after the prefix PP_CNTL bit 31, IDCT_EN and the base at 19E4h (trace; ati2dvag.dll decompiled)
+drv-dxva-auth	M25	7000 7200	xp-3276	dvd	W r:1F88 =4 ; W r:1F88 =0 ; R+ r:1F8C	ATI DVD player opens a session on the IDCT authentication port: STATUS 4, then 0, then the challenge from DATA (trace; ati2dvag.dll decompiled)
