@@ -484,7 +484,7 @@ reprogram PGRAPH after it.
 | `400150h` | CTX_SWITCH_B | RW | ? | Active word B. Mask `FFFF3F03h`. |
 | `400154h` | CTX_SWITCH_C | RW | ? | Active word C. Mask `FFFFFFFFh`. |
 | `400158h` | CTX_SWITCH_I | RW | ? | Active object instance. Mask `0000FFFFh`. |
-| `40015Ch` | CTX_SWITCH_T | RW | ? | Active trap word. Mask `FFFFFFFFh`. |
+| `40015Ch` | CTX_SWITCH_T | RW | ? | Active trap word. Mask `FFFFFFFFh`. NVIDIA's RMs (3.68 to 71.89, Linux 71.86) only write 0 here, so no driver raises MISSING_HW (nvclass traces). |
 | `400160h + 4*s` | CTX_CACHE_A[s] | RW | ? | Word A of subchannel `s`, 0–7. Mask `7FB3F0FFh` on NV15 (`7F33F0FFh` on NV10). Writes are ignored while FIFO access is set. |
 | `400180h + 4*s` | CTX_CACHE_B[s] | RW | ? | Word B. Mask `FFFF3F03h`. |
 | `4001A0h + 4*s` | CTX_CACHE_C[s] | RW | ? | Word C. Mask `FFFFFFFFh`. |
@@ -963,6 +963,9 @@ What the client sees of a reported error differs by driver (nvclass pgraph
 suite on every chip, traced): under 3.68, 5.32 and 6.50 its channel goes on,
 under 71.84, 71.89, 72.14 and Linux 71.86.15 the RM stops it. BUFFER_NOTIFY
 is cleared (`INTR` = `10000h`) and the channel goes on under all of them.
+3.68, 5.32 and 6.50 write back `INTR` bit 10 with bit 20 (`00100400h`) when
+a Celsius vertex DMA bind of a context object raises both (nvclass
+`pg-celsius-vtx-dma`).
 
 ### Software methods
 
@@ -1487,7 +1490,8 @@ where no NV15 measurement exists:
   method stay at the head of the queue instead of raising an error; in the
   traced workloads NVIDIA's drivers send flip data 0–3 only, so the stalls are
   not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and
-  LIMIT_ZETA (the model clips to the surface instead), DMA_R/W_PROTECTION,
+  LIMIT_ZETA (the model clips a 3D draw to the surface and holds a 2D fill
+  that reaches past it), DMA_R/W_PROTECTION,
   BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and
   `INTR` bits 8 and 9 (TLB_PRESENT_A/B): see
   [Open hardware checks](#open-hardware-checks).
@@ -1551,8 +1555,8 @@ where no NV15 measurement exists:
 | Flip | `MMIO 40071Ch` bit 0 on the 2D bank, what a read returns, and a write with both bits set (NVIDIA's drivers only set bit 1); whether `0120h`–`0128h` reject data above 7 (drivers send 0–3). |
 | Stage 2 | Meaning of `MMIO 400764h` bits 25 and 27–29; whether the stage runs with `CTX_CONTROL` bit 16 clear. |
 | Queue | Use of the second data word (`FIFO_DATA` high, `ST2_DH`, `TRAPPED_DATA_HIGH`); `FIFO_MTHD` bits 20 and 24. |
-| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults or is too small for the record (envytools' `MthdNotify` leaves it untested; the nvclass front ends cannot create such an object, so no case covers it); CTXSW_NOTIFY reporting on NV15. |
-| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none, and clips a draw at the surface's limit. |
+| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults or is too small for the record (envytools' `MthdNotify` leaves it untested). nvclass `notify-small` binds an 8-byte notifier object: 5.32 and 6.50 keep its limit 7, and the model writes no record and goes on; 71.84, 71.89 and 72.14 make the limit 107h, so the record fits. CTXSW_NOTIFY reporting on NV15. |
+| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION, LIMIT_COLOR and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none. It clips a 3D draw at the surface's limit and holds a 2D fill that reaches past it in CACHE1: nvclass `pg-limit-color` (a `5Eh` rectangle past the end of its surface's DMA object) stops the channel on every chip, with no interrupt for the RM, and Windows 98's 3.68 and 5.32 hang freeing that channel. |
 | `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check). NVIDIA's drivers' own 3D paths never send them; nvclass `pg-surf3d-clip` sends both to `53h` through the RMs: the NV10 family, and the TNT2 under 71.84 and 72.14 (`DEBUG_3` bit 25 set), take them without an error; the TNT, whose `DEBUG_3` has no bit 25, reports ILLEGAL_MTHD and its RM goes on. What the clip does to a draw is not checked. |
 | Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26), and what `DEBUG_3` bit 14 (reload the object on a subchannel switch) changes. NVIDIA's drivers leave both `DEBUG_3` bits clear, so the model stores them only. |
 | Patch | Whether NV15 computes PATCH_VALID itself, with which rule, and what `DEBUG_1` bit 20 and `DEBUG_3` bit 14 change on NV15. |

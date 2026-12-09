@@ -648,6 +648,11 @@ either a command or one of the data words that follow a method command.
   knows only `0000h`, so there `0050h` raises it too.
 - Every word must lie within the object's limit. Jump targets are byte offsets
   in the same object.
+- 71.84, 71.89 and 72.14 give a client's DMA object a limit 100h bytes past
+  the one asked; 3.68, 5.32 and 6.50 keep the limit asked (nvclass
+  `notify-small`, traced). 71.89 maps the extra bytes of a push buffer with
+  one more PTE, a copy of the first, so a JUMP to the buffer's end runs it
+  again from its start.
 - Header formula: `(count << 18) | (subchannel << 13) | method`, plus
   `40000000h` for non-incrementing. Examples: `000C2300h` sends three words to
   subchannel 1 starting at method `0300h`; `40084400h` sends two words to
@@ -669,6 +674,12 @@ in the pushbuffer can instead raise DMA_PTE (INTR bit 16); see
 
 Codes 1 and 3 report call and return errors on NV1A and later; code 5 is for
 later chips' indirect-buffer mode.
+
+The RMs answer a MEM_FAULT past the limit in two ways (nvclass
+`pf-past-limit`, traced on NV4-NV15). 3.68, 5.32 and 6.50 write DMA_GET 4
+bytes on and restart the pusher, a word per fault until GET reaches PUT: a
+JUMP far past the limit faulted millions of times under 5.32. 71.84, 71.89,
+72.14 and Linux 71.86.15 stop the channel.
 
 ## The puller
 

@@ -395,7 +395,9 @@ The POST code copies the ROM image into the first 64 KiB of RAMIN (see
 `PRAMIN 0–FFFFh` and places its own tables above it. `MMIO 100214h`
 (PRAMIN_WR_PROT) blocks non-PRAMIN writes to the top of VRAM, which is
 where instance memory lives; NVIDIA's resource managers turn it on over
-their instance memory.
+their instance memory. The frame buffer DMA object they give a client
+ends below it (limit `1FCFFFFh` on a 32 MiB card, under 3.68 to 71.89 and
+Linux 71.86), so client drawing never reaches the range.
 
 ## PMC: master control
 
