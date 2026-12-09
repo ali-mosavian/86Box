@@ -8745,6 +8745,8 @@ tcl_vector(unsigned octword, float x, float y, float z, float w)
     wr(TCL_VECTOR_DATA, fl(w));
 }
 
+static const float tcl_identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
 /* The TCL as the 7189 Direct3D driver drives it for 3DMark2000 (trace):
    MATRIX_SELECT_0 76543210h and _1 FEDCBA98h, MODELVIEW_0,
    IT_MODELVIEW_0 and MODELPROJECT_0 in slots 0, 4 and 8, the eye looking
@@ -8753,14 +8755,13 @@ tcl_vector(unsigned octword, float x, float y, float z, float w)
 static void
 tcl_d3d_open(void)
 {
-    static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
-    tcl_open(identity);
+    tcl_open(tcl_identity);
     wr(TCL_MAT_SEL_0, 0x76543210);
     wr(TCL_MAT_SEL_1, 0xfedcba98);
     wr(TCL_UCP_BLEND, 0x80408001);
-    tcl_matrix(0, identity);
-    tcl_matrix(32, identity);
+    tcl_matrix(0, tcl_identity);
+    tcl_matrix(32, tcl_identity);
     tcl_vector(124, 0.0f, 0.0f, 1.0f, 0.0f);
 }
 
@@ -8797,6 +8798,66 @@ tcl_port_tests(void)
     wr(TCL_SCALAR_INDX, 60 | (1u << 16));
     wr(TCL_SCALAR_DATA, fl(2.0f));
     CHECK(rd(TCL_SHININESS) == fl(2.0f));
+
+    /* Mesa writes 2250h as the last of a 17-register run from 2210h
+       (radeon_state_init.c's packet table), a plain register: a second
+       write lands on scalar 60 again and moves neither port. */
+    wr(TCL_VECTOR_INDX, 72 | (8u << 16));
+    wr(TCL_SCALAR_INDX, 9 | (8u << 16));
+    wr(TCL_SHININESS, fl(3.0f));
+    wr(TCL_SHININESS, fl(5.0f));
+    CHECK(dev->tcl.scalar[60] == 5.0f && dev->tcl.scalar[61] == 0.0f);
+    CHECK(rd(TCL_VECTOR_DATA) == fl(4.0f) && rd(TCL_SCALAR_DATA) == fl(11.0f));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Writing VECTOR_INDX restarts the dword count. The 7189 Direct3D driver
+   writes 11 dwords at stride 8 from octword 88 (DIRPOS, HWVSPOT and three
+   of ATTENUATION), then VS_FOG_PARAM (0, 3, -1/150, 0) and VS_EYE_VECTOR
+   from octword 123, from their first dword (trace). */
+static void
+tcl_vector_restart_tests(void)
+{
+    static const float fog_eye[8] = { 0, 3, -1.0f / 150, 0, 0, 0, 1, 0 };
+
+    tcl_d3d_open();
+    tcl_vector(124, 0, 0, 0, 0);
+    wr(TCL_VECTOR_INDX, 88 | (8u << 16));
+    for (unsigned i = 0; i < 11; i++)
+        wr(TCL_VECTOR_DATA, fl((float) (i + 1)));
+    wr(TCL_VECTOR_INDX, 123 | (1u << 16));
+    for (unsigned i = 0; i < 8; i++)
+        wr(TCL_VECTOR_DATA, fl(fog_eye[i]));
+    CHECK(dev->tcl.vector[96][0] == 5.0f && dev->tcl.vector[104][2] == 11.0f);
+    CHECK(dev->tcl.vector[123][1] == 3.0f && dev->tcl.vector[123][2] == -1.0f / 150 && dev->tcl.vector[124][2] == 1.0f);
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* STATE_FLUSH needs nothing: the 7189 GL driver never writes it and loads
+   its projection right before a draw (trace); Mesa writes 0 ahead of each
+   vector upload only (radeon_state_init.c OUT_VEC) and counts on earlier
+   uploads staying. Quake III's 2D quad, its projection loaded over the
+   identity without STATE_FLUSH, lands where that projection puts it, and
+   again after Mesa's flush and a light upload. */
+static void
+tcl_state_flush_tests(void)
+{
+    static const float    ortho[16] = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
+    static const float    quad[]    = { 10, 10, 0, 50, 10, 0, 10, 50, 0, 50, 50, 0 };
+    static const uint16_t idx[]     = { 0, 1, 2, 2, 1, 3 };
+
+    tcl_open(tcl_identity);
+    tcl_matrix(16, ortho);
+    tcl_draw(3, quad, 4, idx, 6);
+    CHECK(px(15, 15) == 0xf800 && px(45, 45) == 0xf800 && px(55, 30) == 0);
+    fill565(0);
+    wr(0x2284, 0);
+    wr(TCL_VECTOR_INDX, 64 | (8u << 16));
+    for (unsigned i = 0; i < 24; i++)
+        wr(TCL_VECTOR_DATA, fl(0.5f));
+    tcl_draw(3, quad, 4, idx, 6);
+    CHECK(px(15, 15) == 0xf800 && px(45, 45) == 0xf800 && px(55, 30) == 0);
+    CHECK(rd(0x2284) == 0);
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -8923,6 +8984,105 @@ tcl_twoside_tests(void)
     wr(TCL_UCP_BLEND, 0x80408001); /* one-sided */
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, small, 3, tcl_tri, 3);
     CHECK(near565(px(96, 160), 25, 25, 0));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Lighting with every source STATE_PREMULT, alpha 1, and light 0 an
+   infinite one down +z, diffuse red 0.25, nothing else (Mesa's layout,
+   radeon_state.c). */
+static void
+tcl_red_light_open(void)
+{
+    tcl_d3d_open();
+    wr(TCL_LIGHT_MODEL, 0x001);
+    wr(TCL_PER_LIGHT_0, 0x01);
+    tcl_vector(122, 0, 0, 0, 1);
+    tcl_vector(72, 0.25f, 0, 0, 0);
+    tcl_vector(88, 0, 0, 1, 0);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00000003);
+}
+
+/* The big triangle at z 0.5, normal (0, 0, 1). A local light at (1, 1,
+   1.5) is 3 from each corner, at N.L 1/3. */
+static const float tcl_lit[] = { -1, -1, 0.5f, 0, 0, 1, 3, -1, 0.5f, 0, 0, 1, -1, 3, 0.5f, 0, 0, 1 };
+
+/* LIGHT_IN_MODELSPACE lights the position and normal as fetched: Mesa
+   sets it when GL needs no eye coordinates, its lights then given in
+   object space (radeon_state.c update_light). IT_MODELVIEW_0 turning +z
+   to +x leaves the normal at N.L 0 in eye space and 1 in model space:
+   red 0, then 0.25. A local light at (1, 1, 1.5), diffuse 0.75, with
+   MODELVIEW_0 moving x by 100: N.L 1/3 in model space, red 0.25, about
+   1/100 in eye space. */
+static void
+tcl_light_space_tests(void)
+{
+    static const float turn[16]  = { 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1 };
+    static const float moved[16] = { 1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+    tcl_red_light_open();
+    tcl_matrix(16, turn);
+    for (int model = 0; model < 2; model++) {
+        wr(TCL_LIGHT_MODEL, 0x001 | (model ? 0x002 : 0));
+        tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+        CHECK(near565(px(128, 128), model ? 64 : 0, 0, 0));
+    }
+    tcl_matrix(16, tcl_identity);
+    tcl_matrix(0, moved);
+    wr(TCL_PER_LIGHT_0, 0x09);
+    tcl_vector(72, 0.75f, 0, 0, 0);
+    tcl_vector(88, 1, 1, 1.5f, 1);
+    for (int model = 0; model < 2; model++) {
+        wr(TCL_LIGHT_MODEL, 0x001 | (model ? 0x002 : 0));
+        tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+        CHECK(near565(px(128, 128), model ? 64 : 0, 0, 0));
+    }
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* RESCALE_NORMALS scales the normal by VS_EYE_VECTOR's w, where Mesa puts
+   EYE_RESCALE_FACTOR, GL's normal rescale (radeon_state.c update_light,
+   radeonLightingSpaceChange): w 2 doubles N.L, red 0.25 to 0.5;
+   NORMALIZE_NORMALS then takes it back to unit length. */
+static void
+tcl_rescale_tests(void)
+{
+    static const uint32_t model[3] = { 0x001, 0x011, 0x019 };
+    static const int      red[3]   = { 64, 128, 64 };
+
+    tcl_red_light_open();
+    tcl_vector(124, 0, 0, 1, 2);
+    for (int m = 0; m < 3; m++) {
+        wr(TCL_LIGHT_MODEL, model[m]);
+        tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+        CHECK(near565(px(128, 128), red[m], 0, 0));
+    }
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* A local light's attenuation on Mesa's light block (radeon_context.h
+   LIT_ATTEN_QUADRATIC to _CONST, LIT_ATTEN_CONST_INV; radeon_state.c
+   radeonLightfv): octword 104 + i holds (q, l, c), and with
+   CONSTANT_RANGE_ATTEN, which Mesa sets for a constant term alone,
+   scalar 40 + i holds 1/c. Light 1 at (1, 1, 1.5), diffuse red 3:
+   (1/18, 1/6, 1) gives 1 / (1 + 0.5 + 0.5), red 0.5; c 4 alone, 1/c
+   0.25. */
+static void
+tcl_attenuation_tests(void)
+{
+    tcl_red_light_open();
+    wr(TCL_PER_LIGHT_0, 0x00490000);
+    tcl_vector(73, 3, 0, 0, 0);
+    tcl_vector(89, 1, 1, 1.5f, 1);
+    tcl_vector(105, 1.0f / 18, 1.0f / 6, 1, 0);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 128, 0, 0));
+    wr(TCL_PER_LIGHT_0, 0x00c90000);
+    tcl_vector(105, 0, 0, 4, 0);
+    wr(TCL_SCALAR_INDX, 41 | (1u << 16));
+    wr(TCL_SCALAR_DATA, fl(0.25f));
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 64, 0, 0));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -9063,12 +9223,11 @@ tcl_weight(float t)
 static void
 tcl_tween_tests(void)
 {
-    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float    move[16]     = { 1, 0, 0, 0.5f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float    n0[]         = { 1, 0, 0 };
-    static const float    n1[]         = { 0, 1, 0 };
-    static const uint16_t idx[]        = { 0, 1, 2, 2, 1, 3 };
-    const uint32_t        tween        = VF_Z | VF_N0 | VF_PKCOLOR | VF_XY1 | VF_Z1 | VF_N1;
+    static const float    move[16] = { 1, 0, 0, 0.5f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float    n0[]     = { 1, 0, 0 };
+    static const float    n1[]     = { 0, 1, 0 };
+    static const uint16_t idx[]    = { 0, 1, 2, 2, 1, 3 };
+    const uint32_t        tween    = VF_Z | VF_N0 | VF_PKCOLOR | VF_XY1 | VF_Z1 | VF_N1;
     float                 rect[4 * 6];
     float                 second[4 * 6];
 
@@ -9079,9 +9238,9 @@ tcl_tween_tests(void)
     tcl_draw_format(VF_Z | VF_PKCOLOR, tcl_rect(rect, n0, 0), rect, 4, idx, 6);
     CHECK(tcl_covers(48, 176));
 
-    tcl_matrix(4, identity);
-    tcl_matrix(20, identity);
-    tcl_matrix(36, identity);
+    tcl_matrix(4, tcl_identity);
+    tcl_matrix(20, tcl_identity);
+    tcl_matrix(36, tcl_identity);
     tcl_rect(rect, n0, 3);
     tcl_rect(second, n1, 3);
     for (unsigned v = 0; v < 4; v++)
@@ -9118,15 +9277,14 @@ tcl_tween_tests(void)
 static void
 tcl_texgen_tests(void)
 {
-    static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float texmat[16]   = { 1, 0, 0, 0.25f, 0, 1, 0, -0.5f, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float reflect[16]  = { 0, 0, 1, 0.5f, 0, -0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
-    static const float offset[16]   = { 1, 0, 0, 0.53125f, 0, 1, 0, 0.53125f, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float swap[16]     = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float st[]         = { 0.28125f, 0.78125f, 0.28125f, 0.78125f, 0.28125f, 0.78125f };
-    static const float pos[]        = { -1, -1, 0.5f, 3, -1, 0.5f, -1, 3, 0.5f };
-    float              tri[]        = { -1, -1, 0.5f, 0.28125f, 0.78125f, 0, 3, -1, 0.5f, 0.28125f, 0.78125f, 0,
-                                        -1, 3,  0.5f, 0.28125f, 0.78125f, 0 };
+    static const float texmat[16]  = { 1, 0, 0, 0.25f, 0, 1, 0, -0.5f, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float reflect[16] = { 0, 0, 1, 0.5f, 0, -0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    static const float offset[16]  = { 1, 0, 0, 0.53125f, 0, 1, 0, 0.53125f, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float swap[16]    = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float st[]        = { 0.28125f, 0.78125f, 0.28125f, 0.78125f, 0.28125f, 0.78125f };
+    static const float pos[]       = { -1, -1, 0.5f, 3, -1, 0.5f, -1, 3, 0.5f };
+    float              tri[]       = { -1, -1, 0.5f, 0.28125f, 0.78125f, 0, 3, -1, 0.5f, 0.28125f, 0.78125f, 0,
+                                       -1, 3, 0.5f, 0.28125f, 0.78125f, 0 };
 
     tcl_d3d_open();
     micro_level(R3D_TEX, 16);
@@ -9144,7 +9302,7 @@ tcl_texgen_tests(void)
     tcl_matrix(16, swap);
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tri, 3, tcl_tri, 3);
     CHECK(px(128, 128) == texel565(12, 4, 16));
-    tcl_matrix(16, identity);
+    tcl_matrix(16, tcl_identity);
 
     tcl_matrix(48, texmat);
     wr(TCL_TEX_PROC, 0x00060011);
@@ -9179,6 +9337,42 @@ tcl_texgen_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* Texgen's OBJ and EYE inputs as Mesa sets OBJECT_LINEAR and EYE_LINEAR
+   (radeon_texstate.c radeon_validate_texgen): the planes in TEXMAT_0's
+   rows, times the position as fetched or through MODELVIEW_0. Planes
+   S = x + 0.28125 and T = y + 0.78125 take texel (4, 12) at the
+   viewport's centre; MODELVIEW_0 moving x by 0.25 takes EYE's S to texel
+   8 and leaves OBJ's. */
+static void
+tcl_texgen_obj_eye_tests(void)
+{
+    static const float planes[16] = { 1, 0, 0, 0.28125f, 0, 1, 0, 0.78125f, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float moved[16]  = { 1, 0, 0, 0.25f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const float pos[]      = { -1, -1, 0.5f, 3, -1, 0.5f, -1, 3, 0.5f };
+
+    tcl_d3d_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12));
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(TCL_OUT_FMT, 0x80000089);
+    wr(TCL_OUT_SEL, 0x00080001);
+    tcl_matrix(48, planes);
+    for (int eye = 0; eye < 2; eye++) {
+        wr(TCL_TEX_PROC, eye ? 0x00050011 : 0x00040011);
+        tcl_matrix(0, tcl_identity);
+        tcl_draw_format(VF_Z | VF_PKCOLOR, 3, pos, 3, tcl_tri, 3);
+        CHECK(px(128, 128) == texel565(4, 12, 16));
+        tcl_matrix(0, moved);
+        tcl_draw_format(VF_Z | VF_PKCOLOR, 3, pos, 3, tcl_tri, 3);
+        CHECK(px(128, 128) == texel565(eye ? 8 : 4, 12, 16));
+    }
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Quake III's 2D draw: its projection maps pixels to clip space at z
    -w, on the near plane, which is inside. */
 static void
@@ -9202,18 +9396,23 @@ tcl_draw_tests(void)
 static void
 tcl_clip_tests(void)
 {
-    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float    ortho[16]    = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
-    static const float    behind[]     = { 0.5f, 0.5f, 0, -1, -0.5f, 0.5f, 0, -1, 0, -0.5f, 0, -1 };
-    static const float    across[]     = { -0.5f, -0.5f, -3, 1, 0.5f, -0.5f, 0, 1, -0.5f, 0.5f, 0, 1 };
-    static const float    quad[]       = { 100, 100, 0, 156, 100, 0, 100, 156, 0, 156, 156, 0 };
-    static const uint16_t tri[]        = { 0, 1, 2 };
-    static const uint16_t idx[]        = { 0, 1, 2, 2, 1, 3 };
+    static const float    ortho[16] = { 1.0f / 128, 0, 0, -1, 0, -1.0f / 128, 0, 1, 0, 0, -2, -1, 0, 0, 0, 1 };
+    static const float    behind[]  = { 0.5f, 0.5f, 0, -1, -0.5f, 0.5f, 0, -1, 0, -0.5f, 0, -1 };
+    static const float    across[]  = { -0.5f, -0.5f, -3, 1, 0.5f, -0.5f, 0, 1, -0.5f, 0.5f, 0, 1 };
+    static const float    beyond[]  = { -0.5f, -0.5f, 3, 1, 0.5f, -0.5f, 0, 1, -0.5f, 0.5f, 0, 1 };
+    static const float    quad[]    = { 100, 100, 0, 156, 100, 0, 100, 156, 0, 156, 156, 0 };
+    static const uint16_t tri[]     = { 0, 1, 2 };
+    static const uint16_t idx[]     = { 0, 1, 2, 2, 1, 3 };
 
-    tcl_open(identity);
+    tcl_open(tcl_identity);
     tcl_draw(4, behind, 3, tri, 3);
     CHECK(px(128, 150) == 0 && px(128, 180) == 0);
     tcl_draw(4, across, 3, tri, 3);
+    CHECK(px(115, 140) == 0xf800 && px(166, 179) == 0xf800);
+    CHECK(px(77, 179) == 0 && px(70, 185) == 0);
+    /* and z = w, GL's far side of the clip volume (GL 1.2.1 2.11) */
+    fill565(0);
+    tcl_draw(4, beyond, 3, tri, 3);
     CHECK(px(115, 140) == 0xf800 && px(166, 179) == 0xf800);
     CHECK(px(77, 179) == 0 && px(70, 185) == 0);
     ati_radeon7200_agp_device.close(dev);
@@ -9283,13 +9482,12 @@ tcl_ucp_model_tests(void)
 static void
 tcl_guard_tests(void)
 {
-    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float    past[]       = { 1.2f, -0.5f, 0, 1, 1.9f, -0.5f, 0, 1, 1.2f, 0.5f, 0, 1 };
-    static const float    wide[]       = { 0, -0.5f, 0, 1, 3, -0.5f, 0, 1, 0, 0.5f, 0, 1 };
-    static const float    guard[]      = { 1.0f, 1.0f, 2.0f, 1.0f };
-    static const uint16_t tri[]        = { 0, 1, 2 };
+    static const float    past[]  = { 1.2f, -0.5f, 0, 1, 1.9f, -0.5f, 0, 1, 1.2f, 0.5f, 0, 1 };
+    static const float    wide[]  = { 0, -0.5f, 0, 1, 3, -0.5f, 0, 1, 0, 0.5f, 0, 1 };
+    static const float    guard[] = { 1.0f, 1.0f, 2.0f, 1.0f };
+    static const uint16_t tri[]   = { 0, 1, 2 };
 
-    tcl_open(identity);
+    tcl_open(tcl_identity);
     wr(R3D_SE_VPORT_XSCALE, fl(64.0f));
     wr(R3D_SE_VPORT_XOFFSET, fl(64.0f));
     wr(TCL_SCALAR_INDX, 48 | (1u << 16));
@@ -9312,11 +9510,10 @@ tcl_guard_tests(void)
 static void
 tcl_cull_tests(void)
 {
-    static const float    identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    static const float    faces[]      = { -1, -1, 0.5f, 0, -1, 0.5f, -1, 1, 0.5f,
-                                           1, 1, 0.5f, 1, -1, 0.5f, 0, 1, 0.5f };
-    static const uint16_t idx[]        = { 0, 1, 2, 3, 4, 5 };
-    static const uint32_t se_back      = SE_OGL & ~(3u << SE_BFACE_SHIFT);
+    static const float    faces[] = { -1, -1, 0.5f, 0, -1, 0.5f, -1, 1, 0.5f,
+                                      1, 1, 0.5f, 1, -1, 0.5f, 0, 1, 0.5f };
+    static const uint16_t idx[]   = { 0, 1, 2, 3, 4, 5 };
+    static const uint32_t se_back = SE_OGL & ~(3u << SE_BFACE_SHIFT);
     static const struct {
         uint32_t ucp, se;
         int      a, b;
@@ -9330,7 +9527,7 @@ tcl_cull_tests(void)
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
-        tcl_open(identity);
+        tcl_open(tcl_identity);
         wr(R3D_SE_CNTL, cases[c].se);
         wr(TCL_UCP_BLEND, cases[c].ucp);
         tcl_draw(3, faces, 6, idx, 6);
@@ -10164,6 +10361,8 @@ main(void)
     threed_vc_swap_tests();
     threed_mmio_draw_tests();
     tcl_port_tests();
+    tcl_vector_restart_tests();
+    tcl_state_flush_tests();
     tcl_draw_tests();
     tcl_clip_tests();
     tcl_ucp_model_tests();
@@ -10172,9 +10371,13 @@ main(void)
     tcl_fog_tests();
     tcl_light_tests();
     tcl_twoside_tests();
+    tcl_light_space_tests();
+    tcl_rescale_tests();
+    tcl_attenuation_tests();
     tcl_blend_tests();
     tcl_tween_tests();
     tcl_texgen_tests();
+    tcl_texgen_obj_eye_tests();
     engine_time_tests();
     wait_for_idle_packet_tests();
     wait_for_idle_tests();

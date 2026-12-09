@@ -117,7 +117,7 @@ data ports back (Mesa, Linux).
 | `2220h`–`222Ch` | SE_TCL_MATERIAL_AMBIENT_R/G/B/A | RW | float32 | Mesa radeon_reg.h |
 | `2230h`–`223Ch` | SE_TCL_MATERIAL_DIFFUSE_R/G/B/A | RW | float32 | Mesa radeon_reg.h |
 | `2240h`–`224Ch` | SE_TCL_MATERIAL_SPECULAR_R/G/B/A | RW | float32 | Mesa radeon_reg.h |
-| `2250h` | SE_TCL_SHININESS | RW | float32 specular exponent; the model aliases it to scalar 60 | Mesa radeon_reg.h; model |
+| `2250h` | SE_TCL_SHININESS | RW | float32 specular exponent, the same word as scalar 60 | Mesa radeon_reg.h; 7189 D3D trace |
 | `2254h` | SE_TCL_OUTPUT_VTX_FMT | RW | Vertex handed to setup | Mesa radeon_reg.h |
 | `2258h` | SE_TCL_OUTPUT_VTX_SEL | RW | What the TCL computes; texture-set routing | Mesa radeon_reg.h |
 | `225Ch` | SE_TCL_MATRIX_SELECT_0 | RW | MODELVIEW and IT_MODELVIEW slots | Mesa radeon_reg.h |
@@ -148,8 +148,9 @@ The Linux KMS command checker passes `2200h`–`227Ch` and `2284h` unchecked (Li
   radeon_cmdbuf.h, Linux radeon_state.c, every ATI trace). See [CP](ati-radeon-cp.md) for the packet.
 - A stride of 8 with one write of 24 dwords fills octword i of six arrays at once. That is how Mesa uploads a light
   (Mesa radeon_state_init.c).
-- Writing VECTOR_INDX restarts the dword count at 0 (model). Both ATI Direct3D drivers write 11 dwords at stride 8.
-  Those fill two octwords and the first three dwords of a third (7189 D3D and XP in-box traces).
+- Writing VECTOR_INDX restarts the dword count at 0. Both ATI Direct3D drivers write 11 dwords at stride 8, two
+  octwords and three dwords of a third; the 7189 D3D driver then sends VS_FOG_PARAM and VS_EYE_VECTOR from octword
+  123's first dword (7189 D3D and XP in-box traces; tcl_vector_restart_tests).
 - Reading a data port returns the addressed word and steps as a write does (model; no driver reads them).
 
 ### Materials and shininess (2210h–2250h)
@@ -160,7 +161,7 @@ The Linux KMS command checker passes `2200h`–`227Ch` and `2284h` unchecked (Li
 | `2220h`–`222Ch` | Ambient R, G, B, A | Ambient source STATE_MULT | same |
 | `2230h`–`223Ch` | Diffuse R, G, B, A | Diffuse source STATE_MULT; its A is the lit alpha | same |
 | `2240h`–`224Ch` | Specular R, G, B, A | Specular source STATE_MULT | same |
-| `2250h` | Specular exponent | Always; same word as scalar 60 | Mesa writes `2250h`; the 7189 D3D and XP in-box drivers write scalar 60 and never `2250h` (traces) |
+| `2250h` | Specular exponent | Always; same word as scalar 60, which both drivers' specular needs | Mesa writes `2250h` as the last of its 17-register run (radeon_state_init.c); the 7189 D3D and XP in-box drivers write scalar 60 and never `2250h` (traces) |
 
 ### SE_TCL_OUTPUT_VTX_FMT (2254h)
 
@@ -283,10 +284,10 @@ lighting off). The model computes the set as [Texture coordinates](#texture-coor
 | Bits | Field | Meaning | Source |
 | --- | --- | --- | --- |
 | 0 | LIGHTING_ENABLE | Light the vertex | Mesa radeon_reg.h; model |
-| 1 | LIGHT_IN_MODELSPACE | Light in object space: position and normal as fetched | Mesa radeon_state.c; model |
+| 1 | LIGHT_IN_MODELSPACE | Light in object space: position and normal as fetched | Mesa radeon_state.c update_light: set when GL needs no eye coordinates, the lights then in object space |
 | 2 | LOCAL_VIEWER | View vector from the vertex to the eye, not VS_EYE_VECTOR | Mesa radeon_state.c; model |
 | 3 | NORMALIZE_NORMALS | Normalise the transformed normal | Mesa radeon_state.c; model |
-| 4 | RESCALE_NORMALS | Scale the normal by VS_EYE_VECTOR.w | Mesa radeon_state.c; model |
+| 4 | RESCALE_NORMALS | Scale the normal by VS_EYE_VECTOR.w, before NORMALIZE_NORMALS | Mesa radeon_state.c update_light (EYE_RESCALE_FACTOR); GL 1.2.1 §2.10.3 |
 | 5 | SPECULAR_LIGHTS | Compute specular terms | Mesa radeon_state_init.c; model |
 | 6 | DIFFUSE_SPECULAR_COMBINE | Add specular into diffuse; output specular 0 | Mesa radeon_state.c; model |
 | 7 | LIGHT_ALPHA | Name only | Mesa radeon_reg.h |
@@ -317,8 +318,8 @@ Register k holds light 2k in [7:0] and light 2k + 1 in [23:16] (Mesa radeon_reg.
 | 3 / 19 | IS_LOCAL | Positional light (Mesa: position w ≠ 0) | Mesa radeon_state.c; model |
 | 4 / 20 | IS_SPOT | Spot cone (Mesa: cutoff ≠ 180°) | Mesa radeon_state.c; model |
 | 5 / 21 | DUAL_CONE | Name only; ATI's Direct3D drivers set it on directional lights | Mesa radeon_reg.h; traces |
-| 6 / 22 | ENABLE_RANGE_ATTEN | Attenuate by 1/(c + l·d + q·d²) | Mesa radeon_state.c; model |
-| 7 / 23 | CONSTANT_RANGE_ATTEN | Attenuate by scalar 40 + i | Mesa radeon_state.c; model |
+| 6 / 22 | ENABLE_RANGE_ATTEN | Attenuate by 1/(c + l·d + q·d²), (q, l, c) at octword 104 + i | Mesa radeon_state.c radeonLightfv, radeon_context.h |
+| 7 / 23 | CONSTANT_RANGE_ATTEN | Attenuate by scalar 40 + i, 1/c; Mesa sets it for a constant term alone | Mesa radeon_state.c radeonLightfv, radeon_context.h |
 
 Mesa sets bits 0–2 together on glEnable(GL_LIGHTi). Both ATI Direct3D drivers write 27h for an enabled directional light
 and 26h for a disabled one (7189 D3D, XP in-box traces). The 7189 GL driver writes 0 (trace).
@@ -330,8 +331,9 @@ reg_srcs/r100; traces).
 
 Mesa and the Linux UMS path write `STATE_FLUSH = 0` before every vector upload and never before scalar uploads (Mesa
 radeon_state_init.c, Linux radeon_state.c). The 7189 D3D driver writes it once before each group of matrix uploads,
-not before its light, ambient or fog uploads. The 7189 GL and XP in-box drivers never write it (traces). The model
-treats it as storage: a draw reads the memories as they stand at its packet.
+not before its light, ambient or fog uploads. The 7189 GL and XP in-box drivers never write it (traces) and load
+matrices right before their draws, so the model treats it as storage: a draw reads the memories as they stand at its
+packet (tcl_state_flush_tests).
 
 ### Registers outside the block
 
@@ -406,7 +408,7 @@ drivers' IT_MODELVIEW is the inverse transpose of the full 4x4 modelview: rows 0
 | 49 | SS_VERT_GUARD_DISCARD_ADJ | Guard band, y, discard | same |
 | 50 | SS_HORZ_GUARD_CLIP_ADJ | Guard band, x, cut | same |
 | 51 | SS_HORZ_GUARD_DISCARD_ADJ | Guard band, x, discard | same |
-| 60 | SS_SHININESS | Specular exponent; register `2250h` reaches the same word in the model | Mesa radeon_reg.h; model |
+| 60 | SS_SHININESS | Specular exponent; register `2250h` reaches the same word | Mesa radeon_reg.h; 7189 D3D trace |
 
 Mesa writes 1.0 to scalars 48–51 (Mesa radeon_state_init.c), as do the 7189 GL driver and Mesa 7.7.1 (traces). The
 Direct3D drivers write the guard band described under [Clipping](#clipping-and-the-guard-band).
@@ -481,8 +483,10 @@ n'[i]   = Σn sn Σj V[4·IT_MODELVIEW_n + i][j] · nn[j]     i, j = 0..2
 n runs over the matrices blended, sn their shares ([Vertex blending](#vertex-blending)); unblended, n is 0 alone and
 s0 is 1. pn and nn are the primary p and n, or the secondary (XY1, Z1, W1) and NORM1 when VERTEX_BLEND_SRC_n is set.
 
-Under LIGHT_IN_MODELSPACE the lighting position and normal are p and n as fetched. RESCALE_NORMALS multiplies n' by
-`V[124].w`, then NORMALIZE_NORMALS scales n' to unit length (Mesa radeon_state.c; model). Mesa sets RESCALE as GL's
+Under LIGHT_IN_MODELSPACE the lighting position and normal are p and n as fetched: Mesa sets it when GL needs no eye
+coordinates, and then gives the lights in object space (Mesa radeon_state.c update_light; tcl_light_space_tests).
+RESCALE_NORMALS multiplies n' by `V[124].w`, Mesa's EYE_RESCALE_FACTOR, then NORMALIZE_NORMALS scales n' to unit
+length, GL's order (Mesa radeon_state.c; GL 1.2.1 §2.10.3; tcl_rescale_tests). Mesa sets RESCALE as GL's
 GL_RESCALE_NORMAL when it lights in eye space and inverts it in model space (Mesa radeon_state.c).
 
 ### Lighting
@@ -569,8 +573,8 @@ first three components are S, T and Q (Mesa). The input vectors, in eye space as
 | TEXGEN_k_INPUT | Vector | Source |
 | --- | --- | --- |
 | 0–3 TEXCOORD_n | Input set n: (S, T, Q, 1) | Mesa; the 1 inferred |
-| 4 OBJ | The position as given, (x, y, z, w) | Mesa |
-| 5 EYE | MODELVIEW_0 × position | Mesa |
+| 4 OBJ | The position as given, (x, y, z, w) | Mesa radeon_texstate.c radeon_validate_texgen (OBJECT_LINEAR) |
+| 5 EYE | MODELVIEW_0 × position | Mesa radeon_texstate.c radeon_validate_texgen (EYE_LINEAR) |
 | 6 EYE_NORMAL | The normal, rescaled and normalised as for lighting, and 1 | Mesa; XP 6.13.3276 trace |
 | 7 EYE_REFLECT | u − 2 (u·n) n and 1, u the unit vector from the eye to the vertex (LOCAL_VIEWER), else along VS_EYE_VECTOR | XP 6.13.3276 trace (identity TEXMAT for Direct3D's reflection vector) |
 | 8 EYE_NORMALIZED | u and 1 | name; inferred |
@@ -609,7 +613,7 @@ The model computes an outcode per vertex against these planes, in this order. A 
 | 2, 3 | −VD·w ≤ y ≤ VD·w, VD = scalar 49 | discard | same, VAP_GB_VERT_DISC_ADJ |
 | 4, 5 | −HC·w ≤ x ≤ HC·w, HC = scalar 50 | cut | same, VAP_GB_HORZ_CLIP_ADJ |
 | 6, 7 | −VC·w ≤ y ≤ VC·w, VC = scalar 48 | cut | same, VAP_GB_VERT_CLIP_ADJ |
-| 8, 9 | −w ≤ z ≤ w | cut | inferred: every traced viewport maps [−1, 1] to depth [0, 1] |
+| 8, 9 | −w ≤ z ≤ w | cut | GL 1.2.1 §2.11, which Mesa's hardware-clipped TCL draws need; every traced viewport maps [−1, 1] to depth [0, 1] |
 | 10–15 | U_p · (x, y, z, w) ≥ 0, U_p = octword 116 + p, UCP_ENABLE_p; the fetched position under UCP_IN_MODEL_SPACE | cut | Mesa radeon_state.c (clip-space planes); radeon_reg.h (name) |
 
 A primitive (point, line or triangle) is handled in three ways (model):
@@ -883,9 +887,11 @@ PER_LIGHT_CTL_0 = 27h:
 | --- | --- |
 | `threed_vertex_buffer_tests` | A TCL_ENABLE draw on the RV100 draws nothing |
 | `pll_pwrmgt_tests` | `PLL 15h` bit 21 reading 1 under bit 20 on the 7200, 0 on the 7000 |
-| `tcl_port_tests` | Mesa's 24-dword light upload at stride 8; scalar stride; data-port reads walk; SHININESS and scalar 60 are one word |
+| `tcl_port_tests` | Mesa's 24-dword light upload at stride 8; scalar stride; data-port reads walk; SHININESS and scalar 60 are one word, `2250h` moving neither port |
+| `tcl_vector_restart_tests` | The 7189 D3D driver's 11-dword light write, then VS_FOG_PARAM from a new VECTOR_INDX at dword 0 |
+| `tcl_state_flush_tests` | A projection loaded without STATE_FLUSH draws; Mesa's flush and light upload leave it |
 | `tcl_draw_tests` | Quake III's 2D projection at z = −w draws inside |
-| `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
+| `tcl_clip_tests` | A triangle behind the eye draws nothing; one across the near or the far plane is cut; user plane 0 (−1, 0, 0, 0) with UCP 10000005h |
 | `tcl_ucp_model_tests` | UCP_IN_MODEL_SPACE: plane (−1, 0, 0, 0) cuts a quad and a line at object x 0, which clip space puts elsewhere; (1, 0, 0, 0) drops a quad clip space keeps |
 | `tcl_guard_tests` | Scalars 48–51 = 1, 1, 2, 1: a triangle past the discard plane is dropped, one across 2w cut there |
 | `tcl_cull_tests` | CULL_FRONT and CULL_BACK under each CULL_FRONT_IS_CCW drop the clip-space CCW or CW triangle; Mesa's back-face culling in setup and TCL agree |
@@ -893,8 +899,12 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_blend_tests` | The XP driver's 1–3 weight blends move a rectangle by the blend of MODELPROJECT_1–3; no blend operations or positions not blended leave it; normals blend through IT_MODELVIEW_n (N.L 0.25), eye positions through MODELVIEW_n (fog 0.375) |
 | `tcl_tween_tests` | The drivers' tween: a weight kept from the factor's draw (a 1-weight blend moves 48 pixels); t 0.25 to a second position 1 to the right moves 32; normals tweened give N.L 0.75 |
 | `tcl_texgen_tests` | Texture coordinates from the eye normal, through a TEXMAT, the reflection vector, LOCAL_VIEWER, and input set 0 with S and T swapped |
+| `tcl_texgen_obj_eye_tests` | OBJ and EYE inputs through Mesa's plane rows; MODELVIEW_0 moves EYE's coordinates only |
 | `tcl_light_tests` | The worked lighting example |
 | `tcl_twoside_tests` | LIGHT_TWOSIDE: a back face, by CULL_FRONT_IS_CCW, lit with −N, inside the planes, cut, and flat-shaded; a line keeps the front colours |
+| `tcl_light_space_tests` | LIGHT_IN_MODELSPACE: the normal and a local light's position as fetched, not through the matrices |
+| `tcl_rescale_tests` | RESCALE_NORMALS by VS_EYE_VECTOR.w, then NORMALIZE_NORMALS |
+| `tcl_attenuation_tests` | Light 1's (q, l, c) at octword 105 and CONSTANT_RANGE_ATTEN's 1/c at scalar 41 |
 
 `BOX_VIDEO_TRACE=1` logs every register and CP access, including each index and data port dword. The driver tables in
 this chapter come from such logs, read packet by packet. `RADEON_GFX3D` picks the gfx3d backend that rasterises TCL
@@ -910,10 +920,8 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - Reading the data ports.
 - A partial octword (the Direct3D drivers' 11-dword writes).
 - Whether `2250h` and scalar 60 are one word.
-- Whether STATE_FLUSH is needed.
 - Where the cut happens and with what precision.
 - The guard-band semantics: the R5xx reading is a hint. Why does the band end at 256 pixels?
-- The z planes (±w assumed).
 - Whether rectangle lists are cut.
 - What VS_MATRIX_EYE2CLIP is used for, given that both Direct3D drivers write it.
 - UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE clear, the 7189 GL driver's planes with neither
@@ -949,7 +957,8 @@ These are choices of the 86Box model, not established hardware behaviour.
   - A partial octword keeps its other dwords.
   - Byte-masked writes merge into the stored word.
   - Data-port reads step like writes.
-- `2250h` reads and writes scalar 60 and does not step. STATE_FLUSH and `2280h` are storage only.
+- `2250h` reads and writes scalar 60 and moves neither port (Mesa writes it as a plain register). STATE_FLUSH and
+  `2280h` are storage only.
 - Ignored fields:
   - TCL_BYPASS, COMPUTE_XYZW and OUTPUT_VTX_FMT. Setup gets every field; a missing colour is opaque white, a missing
     Z is 0, a missing W or Q is 1.
