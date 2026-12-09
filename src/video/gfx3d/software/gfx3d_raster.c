@@ -748,11 +748,11 @@ pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax, double sl
     return (d < 0) ? 0 : ((d > (int64_t) zmax) ? zmax : (uint32_t) d);
 }
 
-/* The fog of fog_table at a depth zc of 0 to 1. */
+/* The fog of fog_table at x of 0 to 1: a pixel's depth, or its W under GFX3D_FOG_TABLE_W_UNIT. */
 static uint32_t
-table_fog(const gfx3d_state_t *st, float zc)
+table_fog(const gfx3d_state_t *st, float x)
 {
-    const uint32_t q = (uint32_t) ((double) zc * (255.0 * 256.0));
+    const uint32_t q = (uint32_t) ((double) x * (255.0 * 256.0));
     const uint32_t i = q >> 8;
     const uint32_t t = q & 0xff;
 
@@ -779,6 +779,8 @@ pixel_fog(const gfx3d_state_t *st, float fog, float zc, float w)
             return table_fog(st, zc);
         case GFX3D_FOG_TABLE_W:
             return w_table_fog(st, w);
+        case GFX3D_FOG_TABLE_W_UNIT:
+            return table_fog(st, gfx3d_w_unit(w));
         default:
             return (uint32_t) clamp255(fog * 255.0f);
     }

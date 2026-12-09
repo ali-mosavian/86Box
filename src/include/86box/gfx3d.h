@@ -186,7 +186,11 @@ typedef enum gfx3d_fog_table_t {
     GFX3D_FOG_TABLE_DEPTH,
     /* as the 3dfx Voodoo's: gfx3d_w_float16 takes the attribute w to d, and the fog is entry d >> 10 of fog_table
        plus (fog_table_delta[d >> 10] * ((d >> 2) & 0xff)) >> 10, held at 255 */
-    GFX3D_FOG_TABLE_W
+    GFX3D_FOG_TABLE_W,
+    /* GFX3D_FOG_TABLE_DEPTH's rule at W = gfx3d_w_unit(w) in place of the depth: 1 / w held to 0 to 1, from the w
+       interpolated at the pixel, so the perspective-correct W; w comes scaled so that W 1 is the far end of the fog's
+       range */
+    GFX3D_FOG_TABLE_W_UNIT
 } gfx3d_fog_table_t;
 
 /* Where a pixel's depth comes from, before its bias. */

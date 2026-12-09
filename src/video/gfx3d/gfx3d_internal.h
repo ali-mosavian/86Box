@@ -232,7 +232,7 @@ _Static_assert(offsetof(gfx3d_attr_t, tex) == (9 * sizeof(float)), "the coordina
 static inline int
 gfx3d_reads_w(const gfx3d_state_t *st)
 {
-    return (st->depth_source != GFX3D_DEPTH_Z) || (st->fog_from_table == GFX3D_FOG_TABLE_W);
+    return (st->depth_source != GFX3D_DEPTH_Z) || (st->fog_from_table == GFX3D_FOG_TABLE_W) || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT);
 }
 
 /* The coordinate slots a draw reads, bit i for slot i (gfx3d_reads_coords). */

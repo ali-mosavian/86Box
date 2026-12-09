@@ -2444,8 +2444,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest texel, one
    sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
-   destination key, one with a bump map, one with three textures, one with a cube map, and one with a raster
-   operation. The device runs the other two
+   destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
+   operation, and one fogged from a table at W. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2733,6 +2733,17 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dither         = GFX3D_DITHER_TRUNCATED;
     refused.dither_red_max = 6;
     refused_draw_lands_in_memory(backend, "refused red limit", &st, &refused, 0);
+
+    /* fog from the depth table's rule at W */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.fog            = 1;
+    refused.fog_color      = 0x204060;
+    refused.fog_from_table = GFX3D_FOG_TABLE_W_UNIT;
+    for (int i = 0; i < 256; i++)
+        refused.fog_table[i] = (uint8_t) i;
+    refused_draw_lands_in_memory(backend, "refused W fog table", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);

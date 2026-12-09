@@ -1179,6 +1179,78 @@ test_fog_table_w(void)
     }
 }
 
+/* The depth table's rule at W = 1 / w held to 0 to 1, as a W of 0 to 1 over a fog range indexes it. With entry i
+   holding i, a flat triangle at z 0 reads entry W x 255 for W 0.25, 0.5 and 0.999, and 255 for W 2, held to 1, where
+   the depth table reads entry 0. A w going 2, 4 and 6 at (0, 0), (32, 0) and (0, 32) is 3.96875 at pixel (10, 10):
+   W 0.252, entry 64, where W lerped across the screen, 0.309, would read 78; a renderer's threads read the same. The
+   span compilers leave it to the interpreter. */
+static void
+test_fog_table_w_unit(void)
+{
+    static const struct {
+        float    w;
+        uint32_t want;
+    } flat[] = {
+        { 4.0f,          63  },
+        { 2.0f,          127 },
+        { 1.0f / 0.999f, 254 },
+        { 0.5f,          255 }
+    };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3] = { vertex(0, 0, 0.0f, 0xff000000), vertex(32, 0, 0.0f, 0xff000000), vertex(0, 32, 0.0f, 0xff000000) };
+
+    gfx3d_state_reset(&st);
+    st.color_format                  = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch            = WIDTH * 4;
+    st.clip_right                    = WIDTH;
+    st.clip_bottom                   = HEIGHT;
+    st.gouraud                       = 0;
+    st.fog                           = 1;
+    st.fog_from_table                = GFX3D_FOG_TABLE_W_UNIT;
+    st.combine                       = 1;
+    st.combiner.product              = GFX3D_PRODUCT_SHIFT;
+    st.combiner.fog.rgb.a.source     = GFX3D_SOURCE_FOG; /* the fog itself, weighed by 255 */
+    st.combiner.fog.rgb.c.complement = 1;
+    for (int i = 0; i < 256; i++)
+        st.fog_table[i] = (uint8_t) i;
+    for (size_t k = 0; k < (sizeof(flat) / sizeof(flat[0])); k++) {
+        for (int n = 0; n < 3; n++)
+            v[n].attr.w = flat[k].w;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == flat[k].want);
+    }
+    st.fog_from_table = GFX3D_FOG_TABLE_DEPTH;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == 0);
+
+    st.fog_from_table = GFX3D_FOG_TABLE_W_UNIT;
+    for (int n = 0; n < 3; n++)
+        v[n].attr.w = 2.0f + 2.0f * (float) n;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK((gfx3d_load_le(vram + 10 * WIDTH * 4 + 10 * 4, 4) & 0xff) == 64);
+    for (int threads = 1; renderer && (threads <= 4); threads += 3) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK((gfx3d_load_le(vram + 10 * WIDTH * 4 + 10 * 4, 4) & 0xff) == 64);
+    }
+    gfx3d_renderer_close(renderer);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* W = 1 / w as the ATI Radeon R100's W buffer stores it: the depth clears ATI's drivers write for W 100 (D900h in 16
    bits, 42C800h in 24) and for W 1000 in 16 bits (FFFFh, past 2^9), the IEEE single in 32 bits, the 16-bit exponent's
    ends, and a w of 0 or less as a W at infinity. */
@@ -12402,6 +12474,7 @@ main(void)
     test_dither_rage_pro();
     test_dither_red_max();
     test_fog_table_w();
+    test_fog_table_w_unit();
     test_combine_keys();
     test_w_float();
     test_depth_sources();

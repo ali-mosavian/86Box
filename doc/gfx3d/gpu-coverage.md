@@ -37,7 +37,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | more texture stages than `GFX3D_GPU_TEXTURES`, two, of `GFX3D_MAX_TEXTURES`' three | the shader's stages | debt: a third stage in the shader |
 | a bump map (`gfx3d_bumps`) | the shader moves no coordinates | debt: a bump step in the shader |
 | a stencil its depth's words do not hold apart (`stencil_fits`) | a depth and stencil image holds them apart | by design |
-| `fog_from_table` `GFX3D_FOG_TABLE_DEPTH` | the fog table | debt, G1 |
+| `fog_from_table` `GFX3D_FOG_TABLE_DEPTH`, `GFX3D_FOG_TABLE_W_UNIT` | the fog table | debt, G1 |
 | `depth_test_constant` with a depth write | | debt, G1 |
 | `depth_slope_bias` with a depth test or write | the shader writes the depth, which the device's slope bias never reaches | debt: the slope term in the shader |
 | `alpha_in_depth` that a blend or test reads (`planes_drawable`) | the alpha planes are the depth image | debt, G1 |
