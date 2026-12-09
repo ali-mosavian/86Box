@@ -694,8 +694,30 @@ blend(const tdg_state *s, rgba src, rgba prefog, rgba dst, int *inexact)
     return out;
 }
 
+/* Entry i of the fog table the chip holds, as the board's Glide packs grFogTable's into fogTable (SST-1 5.36): a
+   register holds two entries, each a blending factor (8.0) above four times its difference to the next (the step,
+   6.2). Voodoo Graphics' and Voodoo3's Glide keep each step's low byte; Voodoo2's shifts the whole difference in, so
+   a step outside 0 to 63, which the Glide reference rules out, carries into the factor above it (each grFogTable's
+   decompile). */
+static void
+fog_entry(const tdg_board *board, const u8 table[64], int i, int *factor, int *step)
+{
+    const int n  = i >> 1;
+    const u32 f0 = table[2 * n], f1 = table[2 * n + 1], f2 = n < 31 ? table[2 * n + 2] : f1;
+    const u32 d0 = 4 * (f1 - f0), d1 = 4 * (f2 - f1);
+    u32       reg;
+
+    if (board->glide == TDG_GLIDE_CVG)
+        reg = d0 | (f0 << 8) | (d1 << 16) | (f1 << 24);
+    else
+        reg = (d0 & 0xff) | (f0 << 8) | ((d1 & 0xff) << 16) | (f1 << 24);
+    reg     = (reg & 0xffffffffUL) >> (16 * (i & 1));
+    *step   = (int) (reg & 0xff);
+    *factor = (int) ((reg >> 8) & 0xff);
+}
+
 static rgba
-fog(const tdg_state *s, rgba c, const frag *f, int *inexact)
+fog(const tdg_board *board, const tdg_state *s, rgba c, const frag *f, know *k)
 {
     int  afog, add, mult, ch, v[3];
     rgba fc = from_argb(s->fog_color);
@@ -706,20 +728,21 @@ fog(const tdg_state *s, rgba c, const frag *f, int *inexact)
         afog = clamp255((int) f->a);
     else {
         u8  table[64];
-        u16 w   = tdg_wfloat(f->oow);
-        int idx = w >> 10, frac = (w >> 2) & 0xff;
-        int next;
+        u16 w = tdg_wfloat(f->oow);
+        int factor, step;
 
         tdg_fog_table(s->fog_table, table);
-        next = idx < 63 ? table[idx + 1] : table[63];
-        afog = table[idx] + (((next - table[idx]) * frac) >> 8);
-        if (next != table[idx])
-            *inexact = 1;
+        fog_entry(board, table, w >> 10, &factor, &step);
+        afog = factor + ((step * ((w >> 2) & 0xff)) >> 10);
+        if (step)
+            k->inexact = 1;
+        if (afog > 255)
+            k->unsure = 1; /* the specification rules a factor and step past 255 out */
     }
     for (ch = 0; ch < 3; ch++) {
         add   = (s->fog_mode & GR_FOG_ADD2) ? 0 : channel(fc, ch);
         mult  = (s->fog_mode & GR_FOG_MULT2) ? 0 : channel(c, ch);
-        v[ch] = clamp255(mult + scale(add - mult, afog, inexact));
+        v[ch] = clamp255(mult + scale(add - mult, afog, &k->inexact));
     }
     c.r = v[0];
     c.g = v[1];
@@ -866,7 +889,7 @@ pixel(const tdg_case *c, const tdg_board *board, const frag *f, u16 dst_color, u
     }
 
     prefog = out;
-    out    = fog(s, out, f, &k->inexact);
+    out    = fog(board, s, out, f, k);
 
     /* Depth (5.19). */
     depth = depth_of(s, f, &depth_cmp);
@@ -1337,12 +1360,14 @@ lfb_direct(const tdg_state *s, const tdg_lfb *l, int x, int y, tdg_expect *e)
 }
 
 /* grLfbLock loads zaColor with the constant alpha and depth and turns the depth bias off: through the pipeline the
-   plain depth modes see no bias and the compare-to-bias modes compare to the constant depth. */
+   plain depth modes see no bias and the compare-to-bias modes compare to the constant depth. Voodoo2's Glide also
+   clears lfbMode's lane order (bits 10:9) as it locks, so its writes take ARGB whatever grLfbWriteColorFormat set;
+   Voodoo Graphics' and Voodoo3's keep it (each grLfbLock's decompile). */
 static void
 lfb_run(const tdg_board *board, const tdg_case *c, const tdg_conv *conv, tdg_expect *e)
 {
     static tdg_case locked;
-    const tdg_lfb  *l = &c->pr.lfb;
+    const tdg_lfb  *l = &locked.pr.lfb;
     int             x, y;
     readings        r;
 
@@ -1351,6 +1376,8 @@ lfb_run(const tdg_board *board, const tdg_case *c, const tdg_conv *conv, tdg_exp
                             || c->st.depth_mode == GR_DEPTHBUFFER_WBUFFER_COMPARE_TO_BIAS)
                                ? l->depth
                                : 0;
+    if (board->glide == TDG_GLIDE_CVG)
+        locked.pr.lfb.lanes = GR_COLORFORMAT_ARGB;
     for (y = l->y0; y < l->y1; y++)
         for (x = l->x0; x < l->x1; x++) {
             int p = y * TDG_W + x;

@@ -506,6 +506,13 @@ the layout and both orders.
   colour, also under the alpha planes. Both later ones skip a clear
   with the colour mask off that loads neither depth nor alpha. Found in
   each grBufferClear decompile; the tdglide guest's counters agree.
+- Voodoo2's Glide 2 (2.56) clears lfbMode's lane order (bits 10:9) in
+  grLfbLock, so its LFB writes take ARGB whatever
+  grLfbWriteColorFormat set; Voodoo Graphics' and Voodoo3's keep it.
+- grFogTable writes each entry's step as four times its difference to
+  the next. Voodoo Graphics' and Voodoo3's Glide keep the low byte;
+  Voodoo2's shifts the whole difference in, so a step outside 0 to 63,
+  which the Glide reference rules out, carries into the next factor.
 - 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
   (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
   through the overlay, for Direct3D and OpenGL alike. Under Need for
