@@ -12478,9 +12478,9 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     return scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))];
 }
 
-/* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8 through the palette (a grey
-   without one), a colour's 5- and 6-bit channels widened by their top bits again, by zero low bits or scaled as
-   86Box's tables scale them, then each channel through the palette. */
+/* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8, or AI88's low byte, through the
+   palette (a grey without one), a colour's 4-, 5- and 6-bit channels widened by their top bits again, by zero low
+   bits or scaled as 86Box's tables scale them, then each channel through the palette. */
 static uint32_t
 ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint32_t *palette)
 {
@@ -12489,7 +12489,13 @@ ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const 
 
     switch (format) {
         case GFX3D_FMT_CI8:
+        case GFX3D_FMT_AI88:
             return palette ? (palette[raw & 0xff] & 0xffffff) : ((raw & 0xff) * 0x010101u);
+        case GFX3D_FMT_ARGB4444:
+            for (int c = 0; c < 3; c++)
+                ch[c] = (int) (raw >> (8 - 4 * c)) & 15;
+            bits[0] = bits[1] = bits[2] = 4;
+            break;
         case GFX3D_FMT_RGB565:
             ch[0]   = (int) (raw >> 11) & 31;
             ch[1]   = (int) (raw >> 5) & 63;
@@ -13265,24 +13271,45 @@ ref_frame_address(const gfx3d_buffer_t *b, int u, int v, int bytes)
         + ((int64_t) (v & ((1 << b->log2_tile_height) - 1)) << b->log2_tile_width) + (in_row & ((1 << b->log2_tile_width) - 1));
 }
 
+/* The alpha a frame keeps of its pixel raw of format: 1 and 4 bits repeated, 8 as they are, FFh without one. */
+static uint32_t
+ref_frame_alpha(gfx3d_format_t format, uint32_t raw)
+{
+    switch (format) {
+        case GFX3D_FMT_ARGB1555:
+            return (raw & 0x8000) ? 0xff : 0;
+        case GFX3D_FMT_ARGB4444:
+            return (raw >> 12) * 0x11;
+        case GFX3D_FMT_ARGB8888:
+            return raw >> 24;
+        case GFX3D_FMT_AI88:
+            return (raw >> 8) & 0xff;
+        default:
+            return 0xff;
+    }
+}
+
 /* Frames of each format against a reference from gfx3d.h's words: in rows or tiles, widened either way, through a
    palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
    in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. The cases
-   from 6000 are I4, either nibble first. */
+   from 6000 are I4, either nibble first; from 7000 formats with an alpha, ARGB4444 and AI88 among them, half with
+   keep_alpha. */
 static void
 test_compose_frame(void)
 {
-    static const gfx3d_format_t formats[7]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB888,
-                                                GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888, GFX3D_FMT_I4 };
-    static const int            bytes_of[7] = { 1, 2, 2, 3, 4, 4, 1 };
+    static const gfx3d_format_t formats[9]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB888,
+                                                GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888, GFX3D_FMT_I4, GFX3D_FMT_ARGB4444,
+                                                GFX3D_FMT_AI88 };
+    static const int            bytes_of[9] = { 1, 2, 2, 3, 4, 4, 1, 2, 2 };
+    static const int            alphas[4]   = { 7, 8, 2, 5 };
     static uint32_t             palette[256];
     gfx3d_memory_t              scan_mem = { scan, SCAN };
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 7000; n++) {
+    for (int n = 0; n < 9000; n++) {
         gfx3d_frame_t      f;
-        const int          kind  = (n < 6000) ? (n % 6) : 6;
+        const int          kind  = (n < 6000) ? (n % 6) : ((n < 7000) ? 6 : alphas[n % 4]);
         const int          bytes = bytes_of[kind];
         const unsigned int s     = (unsigned int) (scan_next() % 3);
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
@@ -13316,7 +13343,9 @@ test_compose_frame(void)
         f.palette     = (scan_next() % 2) ? palette : NULL;
         f.x_shift     = s;
         f.y_shift     = scan_next() % 2;
-        y             = scan_range(f.y - 4, f.y + (int) f.height + 4);
+        if (n >= 7000)
+            f.keep_alpha = scan_next() % 2;
+        y = scan_range(f.y - 4, f.y + (int) f.height + 4);
         for (int x = 0; x < SCAN_LINE; x++)
             line[x] = scan_next();
         memcpy(expected, line, sizeof(line));
@@ -13327,6 +13356,7 @@ test_compose_frame(void)
             int       ok  = 1;
             uint32_t  raw = 0;
             uint32_t  rgb;
+            uint32_t  alpha = 0xff;
             int64_t   a;
 
             if ((i < 0) || (i >= (int) f.width) || (j < 0) || (j >= (int) f.height))
@@ -13343,13 +13373,15 @@ test_compose_frame(void)
                 for (int b = 0; b < bytes; b++)
                     raw |= (uint32_t) ref_wrapped_byte(f.source.wrap, a + b, &ok) << (8 * b);
                 rgb = ref_layer_color(f.source.format, raw, f.widen, f.palette);
+                if (f.keep_alpha)
+                    alpha = ref_frame_alpha(f.source.format, raw);
             }
             if (!ok)
                 continue;
             for (int c = 0; c < (1 << s); c++) {
                 const int col = x * (1 << s) + c + SCAN_EDGE;
 
-                expected[col] = 0xff000000u | rgb;
+                expected[col] = (alpha << 24) | rgb;
             }
         }
         gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
@@ -13384,6 +13416,73 @@ test_compose_frame(void)
         line[0]                = 0x5a5a5a5a;
         gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
         CHECK(line[0] == 0x5a5a5a5a);
+    }
+}
+
+/* 4-bit channels widen as 5- and 6-bit ones do: ARGB4444 8A5Fh shows AA55FFh repeated or scaled, A050F0h with zero
+   low bits, and through a palette each channel's entry. An AI88 pixel is a CI8 index in its low byte and its alpha in
+   the high one: 4007h through a palette shows entry 7, without one grey 07h. With keep_alpha the line's top byte
+   holds the pixel's alpha: ARGB4444's 8 as 88h, AI88's 40h, ARGB1555's bit as 00h or FFh, ARGB8888's own, FFh for a
+   format without one; without keep_alpha FFh. Four pixels read as a run of memory, one alone. */
+static void
+test_compose_frame_alpha(void)
+{
+    static uint32_t ramp[256];
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       raw;
+        gfx3d_widen_t  widen;
+        int            ramped;
+        uint32_t       want; /* with keep_alpha */
+    } cases[] = {
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_REPEAT, 0, 0x88aa55ff },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_ZERO,   0, 0x88a050f0 },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_SCALE,  0, 0x88aa55ff },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_REPEAT, 1, 0x8855aa00 }, /* the ramp inverts each channel */
+        { GFX3D_FMT_AI88,     0x4007,     GFX3D_WIDEN_REPEAT, 1, 0x40345678 },
+        { GFX3D_FMT_AI88,     0x4007,     GFX3D_WIDEN_REPEAT, 0, 0x40070707 },
+        { GFX3D_FMT_ARGB1555, 0x7fff,     GFX3D_WIDEN_REPEAT, 0, 0x00ffffff },
+        { GFX3D_FMT_ARGB1555, 0x8000,     GFX3D_WIDEN_REPEAT, 0, 0xff000000 },
+        { GFX3D_FMT_ARGB8888, 0x12345678, GFX3D_WIDEN_REPEAT, 0, 0x12345678 },
+        { GFX3D_FMT_XRGB8888, 0x12345678, GFX3D_WIDEN_REPEAT, 0, 0xff345678 },
+        { GFX3D_FMT_RGB565,   0xffff,     GFX3D_WIDEN_REPEAT, 0, 0xffffffff },
+        { GFX3D_FMT_CI8,      0x07,       GFX3D_WIDEN_REPEAT, 1, 0xff345678 }
+    };
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    uint32_t       line[4];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    ramp[7] = 0x12345678;
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++) {
+        gfx3d_frame_t      f;
+        const unsigned int bytes = gfx3d_bytes_per_pixel(cases[n].format);
+
+        memset(&f, 0, sizeof(f));
+        memset(scan, 0, SCAN);
+        f.height              = 1;
+        f.source.format       = cases[n].format;
+        f.source.buffer.pitch = 64;
+        f.widen               = cases[n].widen;
+        f.palette             = cases[n].ramped ? ramp : NULL;
+        for (unsigned int i = 0; i < 4; i++)
+            for (unsigned int b = 0; b < bytes; b++)
+                scan[i * bytes + b] = (uint8_t) (cases[n].raw >> (8 * b));
+        for (f.keep_alpha = 0; f.keep_alpha < 2; f.keep_alpha++) {
+            const uint32_t want = f.keep_alpha ? cases[n].want : (0xff000000u | cases[n].want);
+
+            for (f.width = 1; f.width <= 4; f.width += 3) {
+                for (int x = 0; x < 4; x++)
+                    line[x] = 0x5a5a5a5a;
+                gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 4);
+                for (unsigned int x = 0; x < 4; x++)
+                    if (line[x] != ((x < f.width) ? want : 0x5a5a5a5a)) {
+                        fprintf(stderr, "frame alpha case %zu: keep_alpha %d width %u pixel %u %08x\n", n, f.keep_alpha, f.width, x,
+                                line[x]);
+                        failures++;
+                    }
+            }
+        }
     }
 }
 
@@ -13655,6 +13754,7 @@ main(void)
     test_cursor_pairs();
     test_compose_overlay();
     test_compose_frame();
+    test_compose_frame_alpha();
     test_compose_overlay_rage128();
     test_compose_overlay_ramp();
     test_compose_overlay_kernels();

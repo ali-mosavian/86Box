@@ -36,7 +36,7 @@ widen5(uint32_t v, int repeat)
     return repeat ? ((v << 3) | (v >> 2)) : (v * 255 / 31);
 }
 
-/* A channel of bits bits (5 or 6) widened to 8 as widen says. */
+/* A channel of bits bits (4, 5 or 6) widened to 8 as widen says. */
 static inline uint32_t
 widen_channel(uint32_t v, unsigned int bits, gfx3d_widen_t widen)
 {
@@ -68,32 +68,55 @@ ramp_rgb(uint32_t rgb, const uint32_t *palette)
         | ramp_channel(rgb & 0xff, 0, palette);
 }
 
-/* A layer's pixel raw of format as RGB888: a CI8 index through palette, or a grey of it; a colour's channels widened
-   as widen says, then each through palette. */
-static uint32_t
+/* The red, green and blue fields of a packed colour whose channels widen: each one's shift and bits. */
+typedef struct packed_rgb_t {
+    unsigned int shift[3];
+    unsigned int bits[3];
+} packed_rgb_t;
+
+/* Whether a format is a packed colour whose channels widen, RGB565, ARGB1555 or ARGB4444, and its fields. */
+static inline int
+packed_rgb(gfx3d_format_t format, packed_rgb_t *p)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB565:
+            *p = (packed_rgb_t) { { 11, 5, 0 }, { 5, 6, 5 } };
+            return 1;
+        case GFX3D_FMT_ARGB1555:
+            *p = (packed_rgb_t) { { 10, 5, 0 }, { 5, 5, 5 } };
+            return 1;
+        case GFX3D_FMT_ARGB4444:
+            *p = (packed_rgb_t) { { 8, 4, 0 }, { 4, 4, 4 } };
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Channel c (red 0, green 1, blue 2) of a packed colour raw, as its fields hold it. */
+static inline uint32_t
+packed_channel(const packed_rgb_t *p, uint32_t raw, unsigned int c)
+{
+    return (raw >> p->shift[c]) & ((1u << p->bits[c]) - 1);
+}
+
+/* A layer's pixel raw of format as RGB888: a CI8 index, or AI88's low byte, through palette, or a grey of it; a
+   colour's channels widened as widen says, then each through palette. Inlined, so that a frame's pixel loop decides
+   nothing. */
+__attribute__((always_inline)) static inline uint32_t
 layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint32_t *palette)
 {
-    uint32_t ch[3]; /* blue, green, red */
+    packed_rgb_t p;
+    uint32_t     rgb = raw & 0xffffff; /* RGB888, XRGB8888 and ARGB8888 */
 
-    switch (format) {
-        case GFX3D_FMT_CI8:
-            return gfx3d_unpack_color(format, raw, palette) & 0xffffff;
-        case GFX3D_FMT_RGB565:
-            ch[2] = widen_channel((raw >> 11) & 31, 5, widen);
-            ch[1] = widen_channel((raw >> 5) & 63, 6, widen);
-            ch[0] = widen_channel(raw & 31, 5, widen);
-            break;
-        case GFX3D_FMT_ARGB1555:
-            ch[2] = widen_channel((raw >> 10) & 31, 5, widen);
-            ch[1] = widen_channel((raw >> 5) & 31, 5, widen);
-            ch[0] = widen_channel(raw & 31, 5, widen);
-            break;
-        default: /* RGB888, XRGB8888 and ARGB8888 */
-            for (unsigned int c = 0; c < 3; c++)
-                ch[c] = (raw >> (8 * c)) & 0xff;
-            break;
+    if ((format == GFX3D_FMT_CI8) || (format == GFX3D_FMT_AI88))
+        return gfx3d_unpack_color(GFX3D_FMT_CI8, raw & 0xff, palette) & 0xffffff;
+    if (packed_rgb(format, &p)) {
+        rgb = 0;
+        for (unsigned int c = 0; c < 3; c++)
+            rgb |= widen_channel(packed_channel(&p, raw, c), p.bits[c], widen) << (16 - 8 * c);
     }
-    return ramp_rgb((ch[2] << 16) | (ch[1] << 8) | ch[0], palette);
+    return ramp_rgb(rgb, palette);
 }
 
 /* A cursor's pixel (i, j) over d. */
@@ -735,65 +758,73 @@ gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
 static int
 frame_source(gfx3d_format_t f)
 {
-    return (f == GFX3D_FMT_CI8) || (f == GFX3D_FMT_RGB565) || (f == GFX3D_FMT_ARGB1555) || (f == GFX3D_FMT_RGB888)
-        || (f == GFX3D_FMT_XRGB8888) || (f == GFX3D_FMT_ARGB8888) || (f == GFX3D_FMT_I4);
+    return (f == GFX3D_FMT_CI8) || (f == GFX3D_FMT_RGB565) || (f == GFX3D_FMT_ARGB1555) || (f == GFX3D_FMT_ARGB4444)
+        || (f == GFX3D_FMT_RGB888) || (f == GFX3D_FMT_XRGB8888) || (f == GFX3D_FMT_ARGB8888) || (f == GFX3D_FMT_AI88)
+        || (f == GFX3D_FMT_I4);
 }
 
-/* A frame's colours ahead of a line: those of each value of a 5- or 6-bit channel of RGB565 and ARGB1555, as
-   layer_color makes them. */
+/* A frame's colours ahead of a line: those of each value of a packed colour's channels, as layer_color makes them. */
 typedef struct frame_colors_t {
     uint32_t channel[3][64]; /* red, green and blue */
 } frame_colors_t;
 
 static void
-frame_colors(const gfx3d_frame_t *f, frame_colors_t *t)
+frame_colors(const gfx3d_frame_t *f, const packed_rgb_t *p, frame_colors_t *t)
 {
-    const unsigned int green = (f->source.format == GFX3D_FMT_RGB565) ? 6 : 5;
-
-    for (uint32_t v = 0; v < 64; v++) {
-        t->channel[0][v] = ramp_channel(widen_channel(v & 31, 5, f->widen), 2, f->palette) << 16;
-        t->channel[1][v] = ramp_channel(widen_channel(v & ((1u << green) - 1), green, f->widen), 1, f->palette) << 8;
-        t->channel[2][v] = ramp_channel(widen_channel(v & 31, 5, f->widen), 0, f->palette);
-    }
+    for (unsigned int c = 0; c < 3; c++)
+        for (uint32_t v = 0; v < (1u << p->bits[c]); v++)
+            t->channel[c][v] = ramp_channel(widen_channel(v, p->bits[c], f->widen), 2 - c, f->palette) << (16 - 8 * c);
 }
 
-/* The RGB888 of a frame's pixel raw of format: by the channels' colours for RGB565 and ARGB1555, else as
-   layer_color. */
+/* The pixel a frame stores for its pixel raw of format: its colour, by the channels' colours for a packed colour, else
+   as layer_color, under its alpha with keep (keep_alpha), as gfx3d_unpack_color widens it (FFh for a format without
+   one), or FFh. */
 __attribute__((always_inline)) static inline uint32_t
-frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, uint32_t raw)
+frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, uint32_t raw, int keep)
 {
-    switch (format) {
-        case GFX3D_FMT_RGB565:
-            return t->channel[0][(raw >> 11) & 31] | t->channel[1][(raw >> 5) & 63] | t->channel[2][raw & 31];
-        case GFX3D_FMT_ARGB1555:
-            return t->channel[0][(raw >> 10) & 31] | t->channel[1][(raw >> 5) & 31] | t->channel[2][raw & 31];
-        default:
-            return layer_color(format, raw, f->widen, f->palette);
-    }
+    packed_rgb_t p;
+    uint32_t     rgb;
+
+    if (packed_rgb(format, &p))
+        rgb = t->channel[0][packed_channel(&p, raw, 0)] | t->channel[1][packed_channel(&p, raw, 1)]
+            | t->channel[2][packed_channel(&p, raw, 2)];
+    else
+        rgb = layer_color(format, raw, f->widen, f->palette);
+    return (keep ? (gfx3d_unpack_color(format, raw, NULL) & 0xff000000u) : 0xff000000u) | rgb;
 }
 
-/* Stores rgb, opaque, over the columns pixel x covers. */
+/* Stores pixel v over the columns pixel x covers. */
 static inline void
-frame_store(uint32_t *line, int x, int covers, uint32_t rgb)
+frame_store(uint32_t *line, int x, int covers, uint32_t v)
 {
     for (int n = 0; n < covers; n++)
-        line[x * covers + n] = 0xff000000u | rgb;
+        line[x * covers + n] = v;
 }
 
-/* n pixels from p in memory, of format, over pixels x on of the line; inlined for each format, so that the pixel
-   loop decides nothing. */
+/* n pixels from p in memory, of format, over pixels x on of the line, keeping their alpha with keep; inlined for each
+   format and keep, so that the pixel loop decides nothing. */
+__attribute__((always_inline)) static inline void
+frame_pixels_kept(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes,
+                  const uint8_t *p, int n, uint32_t *line, int x, int covers, int keep)
+{
+    for (int k = 0; k < n; k++) {
+        const uint32_t v = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes), keep);
+
+        if (covers == 1)
+            line[x + k] = v;
+        else
+            frame_store(line, x + k, covers, v);
+    }
+}
+
 __attribute__((always_inline)) static inline void
 frame_pixels(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes, const uint8_t *p,
              int n, uint32_t *line, int x, int covers)
 {
-    for (int k = 0; k < n; k++) {
-        const uint32_t rgb = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes));
-
-        if (covers == 1)
-            line[x + k] = 0xff000000u | rgb;
-        else
-            frame_store(line, x + k, covers, rgb);
-    }
+    if (f->keep_alpha)
+        frame_pixels_kept(f, t, format, bytes, p, n, line, x, covers, 1);
+    else
+        frame_pixels_kept(f, t, format, bytes, p, n, line, x, covers, 0);
 }
 
 /* A run of n pixels of the frame's from p over pixels x on of the line. */
@@ -810,14 +841,23 @@ frame_run(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int
         case GFX3D_FMT_ARGB1555:
             frame_pixels(f, t, GFX3D_FMT_ARGB1555, 2, p, n, line, x, covers);
             break;
+        case GFX3D_FMT_ARGB4444:
+            frame_pixels(f, t, GFX3D_FMT_ARGB4444, 2, p, n, line, x, covers);
+            break;
+        case GFX3D_FMT_AI88:
+            frame_pixels(f, t, GFX3D_FMT_AI88, 2, p, n, line, x, covers);
+            break;
         case GFX3D_FMT_CI8:
             frame_pixels(f, t, GFX3D_FMT_CI8, 1, p, n, line, x, covers);
             break;
         case GFX3D_FMT_RGB888:
             frame_pixels(f, t, GFX3D_FMT_RGB888, 3, p, n, line, x, covers);
             break;
-        default:
-            frame_pixels(f, t, f->source.format, 4, p, n, line, x, covers);
+        case GFX3D_FMT_XRGB8888:
+            frame_pixels(f, t, GFX3D_FMT_XRGB8888, 4, p, n, line, x, covers);
+            break;
+        default: /* ARGB8888 */
+            frame_pixels(f, t, GFX3D_FMT_ARGB8888, 4, p, n, line, x, covers);
             break;
     }
 }
@@ -834,14 +874,14 @@ frame_span(const gfx3d_memory_t *src, const gfx3d_surface_t *sf, uint32_t addr, 
     return gfx3d_memory_ptr(src, at);
 }
 
-/* The colour of an I4 frame's pixel u from its byte: the top nibble of an even u and the low one of an odd, or the
-   other way round with lsb_first, through the palette, or without one as its grey, times 11h. */
+/* The pixel an I4 frame stores for its pixel u from its byte, opaque: the top nibble of an even u and the low one of
+   an odd, or the other way round with lsb_first, through the palette, or without one as its grey, times 11h. */
 static inline uint32_t
 frame_nibble(const gfx3d_frame_t *f, uint32_t byte, int u)
 {
     const uint32_t n = (byte >> (((u & 1) == !!f->source.lsb_first) ? 4 : 0)) & 15;
 
-    return f->palette ? f->palette[n] : (n * 0x111111u);
+    return 0xff000000u | (f->palette ? f->palette[n] : (n * 0x111111u));
 }
 
 /* An I4 frame's pixels x0 to x1 of source row v, two a byte; the bytes that follow one another in memory, inside
@@ -885,14 +925,15 @@ gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y
     const int64_t          j      = (int64_t) y - frame->y;
     const int              covers = 1 << frame->x_shift;
     frame_colors_t         colors;
+    packed_rgb_t           packed;
     int                    v;
     int                    x0;
     int                    x1;
 
     if ((j < 0) || (j >= frame->height) || !frame_source(sf->format) || !columns(frame->x, frame->width, left, right, &x0, &x1))
         return;
-    if ((sf->format == GFX3D_FMT_RGB565) || (sf->format == GFX3D_FMT_ARGB1555))
-        frame_colors(frame, &colors);
+    if (packed_rgb(sf->format, &packed))
+        frame_colors(frame, &packed, &colors);
     v = (int) ((uint32_t) frame->src_y + ((uint32_t) j >> frame->y_shift));
     if (sf->format == GFX3D_FMT_I4) {
         if (gfx3d_layout_rows(sf->buffer.layout))
@@ -915,7 +956,7 @@ gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y
         }
         raw = overlay_read(src, addr, bytes, sf->wrap, &ok);
         if (ok)
-            frame_store(line, x, covers, frame_color(frame, &colors, sf->format, raw));
+            frame_store(line, x, covers, frame_color(frame, &colors, sf->format, raw, frame->keep_alpha));
         x++;
     }
 }

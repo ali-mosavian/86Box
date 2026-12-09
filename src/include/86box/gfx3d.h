@@ -1820,17 +1820,18 @@ extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 
 /* Scanout composite: a frame, a video overlay and a hardware cursor over a line of a display as scanout shows it.
    The line's pixels are XRGB8888, line[x] the one at screen column x for left <= x < right, left at or below 0 where
-   the line has a border. A frame stores its pixels whole, the top byte FFh as 86Box's makecol32 has it; a cursor or
-   an overlay stores the low three bytes, keeping the top one. The sources are read from
-   memory as it holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a guard's CPU
-   access). A layer's colour pixel of RGB565 or ARGB1555 widens each channel to 8 bits as its widen says; then, with a
-   palette, each channel goes through it as a gamma ramp: red is byte 2 of palette[red], green byte 1 of
-   palette[green], blue byte 0 of palette[blue]. A CI8 pixel is palette[index], or a grey of its index without one. */
+   the line has a border. A frame stores its pixels whole, the top byte FFh as 86Box's makecol32 has it, or the
+   pixel's alpha with keep_alpha; a cursor or an overlay stores the low three bytes, keeping the top one. The sources
+   are read from memory as it holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a
+   guard's CPU access). A layer's colour pixel of RGB565, ARGB1555 or ARGB4444 widens each channel to 8 bits as its
+   widen says; then, with a palette, each channel goes through it as a gamma ramp: red is byte 2 of palette[red],
+   green byte 1 of palette[green], blue byte 0 of palette[blue]. A CI8 pixel is palette[index], or a grey of its index
+   without one. */
 
-/* How a layer widens an n-bit channel v (5 or 6 bits) to 8. */
+/* How a layer widens an n-bit channel v (4, 5 or 6 bits) to 8. */
 typedef enum gfx3d_widen_t {
-    GFX3D_WIDEN_REPEAT, /* its top bits again below it, as gfx3d_unpack_color does */
-    GFX3D_WIDEN_ZERO,   /* zero low bits */
+    GFX3D_WIDEN_REPEAT, /* its top bits again below it, as gfx3d_unpack_color does: v x 11h for 4 bits */
+    GFX3D_WIDEN_ZERO,   /* zero low bits: v << 4 for 4 bits */
     GFX3D_WIDEN_SCALE   /* v * 255 / (2^n - 1), rounding down, as 86Box's video_15to32 and video_16to32 tables */
 } gfx3d_widen_t;
 
@@ -1994,16 +1995,21 @@ typedef struct gfx3d_overlay_t {
    + i + 1) << x_shift) - 1; x, width, left and right are in pixels. A pixel outside the source's memory shows
    nothing, but with the source's wrap its address wraps modulo the memory's size, a power of two. An I4 source's
    pixels lie as gfx3d_surface_t says, in rows or tiles (in a Morton order or a swizzle it shows nothing); each is an index into the
-   palette, or without one its grey, the value times 11h. */
+   palette, or without one its grey, the value times 11h. An AI88 source's low byte is an index as a CI8 pixel is,
+   its high byte the pixel's alpha. */
 typedef struct gfx3d_frame_t {
     int             x, y;
     unsigned int    width, height;
-    gfx3d_surface_t source; /* CI8, I4, RGB565, ARGB1555, RGB888, XRGB8888 or ARGB8888; in any layout */
+    gfx3d_surface_t source; /* CI8, I4, RGB565, ARGB1555, ARGB4444, RGB888, XRGB8888, ARGB8888 or AI88; in any layout */
     int             src_x, src_y;
     gfx3d_widen_t   widen;
     const uint32_t *palette; /* 256 XRGB8888 entries; NULL: none */
     unsigned int    x_shift;
     unsigned int    y_shift;
+    /* the line's top byte holds the pixel's alpha, for a later layer to blend by: ARGB1555's 1 bit and ARGB4444's 4
+       widened by repeat (00h or FFh, v x 11h), ARGB8888's and AI88's as they are, FFh for a format without one;
+       0: FFh */
+    int             keep_alpha;
 } gfx3d_frame_t;
 
 /* Composes a frame, a cursor or an overlay onto screen row y of a display, from mem. */
