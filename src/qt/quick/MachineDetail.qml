@@ -307,36 +307,68 @@ Flickable {
                     }
                 }
 
-                ColumnLayout {
+                // An image file dropped here goes to the Library: a hard
+                // disk image is added through Hardware, any other goes in
+                // its drive
+                Item {
                     Layout.fillWidth: true
+                    implicitHeight: drivesSection.implicitHeight
                     visible: (root.machine.drives || []).length > 0
-                    spacing: 4
 
-                    SectionHeader {
-                        title: qsTr("Drives")
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -6
+                        visible: drivesDrop.containsDrag
+                        radius: Theme.radius
+                        color: Theme.sel
+                        border.width: 1
+                        border.color: Theme.accent
                     }
 
-                    Column {
-                        id: driveRows
+                    ColumnLayout {
+                        id: drivesSection
 
-                        Layout.fillWidth: true
+                        width: parent.width
                         spacing: 4
 
-                        Repeater {
-                            model: root.machine.drives || []
+                        SectionHeader {
+                            title: qsTr("Drives")
+                        }
 
-                            delegate: DriveRow {
-                                required property var modelData
+                        Column {
+                            id: driveRows
 
-                                width: driveRows.width
-                                kind: modelData.kind
-                                name: modelData.name
-                                image: modelData.image
-                                detail: modelData.detail || ""
-                                insertText: root.commands.insertImage.text(root.machine)
-                                canInsert: root.commands.insertImage.can(root.machine)
-                                onInsertRequested: root.commands.insertImageIn(root.machine, modelData.id)
+                            Layout.fillWidth: true
+                            spacing: 4
+
+                            Repeater {
+                                model: root.machine.drives || []
+
+                                delegate: DriveRow {
+                                    required property var modelData
+
+                                    width: driveRows.width
+                                    kind: modelData.kind
+                                    name: modelData.name
+                                    image: modelData.image
+                                    detail: modelData.detail || ""
+                                    insertText: root.commands.insertImage.text(root.machine)
+                                    canInsert: root.commands.insertImage.can(root.machine)
+                                    onInsertRequested: root.commands.insertImageIn(root.machine, modelData.id)
+                                }
                             }
+                        }
+                    }
+
+                    DropArea {
+                        id: drivesDrop
+
+                        objectName: "drivesDrop"
+                        anchors.fill: parent
+                        onEntered: drag => drag.accepted = drag.hasUrls && !root.commands.waits(root.machine)
+                        onDropped: drop => {
+                            if (drop.hasUrls)
+                                root.commands.dropImage(root.machine, drop.urls[0])
                         }
                     }
                 }

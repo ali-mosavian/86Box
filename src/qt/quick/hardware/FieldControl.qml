@@ -425,6 +425,8 @@ Item {
         }
     }
 
+    // An action; one with choose asks for a file first, which becomes
+    // its value
     Component {
         id: buttonControl
 
@@ -432,7 +434,23 @@ Item {
             text: root.field.text || ""
             iconName: root.field.iconName || ""
             enabled: root.field.enabled !== false
-            onClicked: root.acted(root.field.action || "press")
+            onClicked: root.field.choose ? choosing.active = true : root.acted(root.field.action || "press")
+
+            Loader {
+                id: choosing
+
+                objectName: "picker"
+                active: false
+                source: "FilePicker.qml"
+                onLoaded: {
+                    item.field = root.field.choose
+                    item.chosen.connect(file => root.edited(file))
+                    item.closed.connect(() => choosing.active = false)
+                    item.open()
+                }
+                onStatusChanged: if (status === Loader.Error)
+                    active = false
+            }
         }
     }
 }

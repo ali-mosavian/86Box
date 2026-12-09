@@ -159,6 +159,11 @@ public:
     /* Opens a machine's hardware; part, the Hardware page's key of one,
        opens it with that part's list open, as a row of the details asks */
     Q_INVOKABLE virtual void editHardware(const QString &id, const QString &part = {}) = 0;
+    /* An image file dropped on a machine's Drives: a hard disk image opens
+       its Hardware's dialog that adds it, filled in, while the machine is
+       off (running, failed says to turn it off); any other goes in its
+       drive as Insert an image… puts it */
+    Q_INVOKABLE virtual void dropImage(const QString &id, const QUrl &image) = 0;
     /* Puts an image in a machine's drive, by the id its drives give it, or
        in the first that takes it when none is named. A machine that is off
        gets it in its settings; a running one is asked, and its window puts

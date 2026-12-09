@@ -23,6 +23,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
@@ -84,6 +85,11 @@ public:
        opens, or null when it is done at once. The form belongs to the
        hardware and goes when it finishes. */
     Q_INVOKABLE virtual Form *act(const QString &key, const QString &action) = 0;
+    /* A disk image to add as a hard disk, dropped on Storage, picked in
+       Add a drive or given by the Library: the dialog that adds it, filled
+       in, as act() gives it; null while the machine runs, and failed
+       says why */
+    Q_INVOKABLE virtual Form *addFile(const QUrl &file) = 0;
     /* Takes back the last change */
     Q_INVOKABLE virtual void undo() = 0;
     /* Machine off: starts it. Running: restarts it with what waits. */

@@ -78,6 +78,7 @@ public:
         asked << QStringLiteral("insertImage %1 %2 %3").arg(id, drive.isEmpty() ? QStringLiteral("-") : drive,
                                                               image.isEmpty() ? QStringLiteral("-") : image.toLocalFile());
     }
+    void dropImage(const QString &id, const QUrl &image) override { asked << QStringLiteral("dropImage %1 %2").arg(id, image.toLocalFile()); }
     void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
     void restart(const QString &id) override { asked << "restart " + id; }
     void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }

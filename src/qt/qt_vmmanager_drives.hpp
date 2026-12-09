@@ -66,6 +66,10 @@ qint64 hardDiskBytes(const QList<Drive> &drives);
 /* A configuration's text by section and key, as the emulator writes it */
 Config parse(const QString &text);
 
+/* Whether an image file is a hard disk's, by its kind: VHD, HDI, HDX,
+   NHD, HDD, or a raw image larger than any floppy */
+bool isHardDiskImage(const QString &path);
+
 /* The configuration's text with an image in the drive with that id, or
    with none named in the first drive that takes it: a disc image in the
    first CD-ROM drive, any other in the first floppy drive. Empty when the

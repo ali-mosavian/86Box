@@ -19,6 +19,7 @@
 #include "qt_hardware_page.hpp"
 
 #include "qt_hardware_deviceform.hpp"
+#include "qt_hardware_driveforms.hpp"
 
 #include <QTimer>
 
@@ -310,6 +311,17 @@ HardwarePage::act(const QString &key, const QString &action)
 
     const auto found = table.actions.constFind(key);
     return (found == table.actions.constEnd()) ? nullptr : keep((*found)(action));
+}
+
+Form *
+HardwarePage::addFile(const QUrl &file)
+{
+    /* A hard disk is in use until the machine is off */
+    if (running()) {
+        fail(tr("Turn the machine off to add a drive."));
+        return nullptr;
+    }
+    return keep(hardware::addHardDiskForm(*this, file.toLocalFile()));
 }
 
 void

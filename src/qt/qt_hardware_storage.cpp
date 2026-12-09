@@ -395,7 +395,9 @@ namespace {
     driveExtras(const Host &host, DriveKind kind, int slot, const Draft &draft)
     {
         QVariantMap extras {
-            { QStringLiteral("mono"), true }
+            { QStringLiteral("mono"), true },
+            /* A disk image dropped on it is added as a new hard disk */
+            { QStringLiteral("drop"), true }
         };
         QVariantList  actions;
         QVariantList  menu;
@@ -833,12 +835,17 @@ addStorage(Table &table, Host &host)
     }
 
     Part add(QStringLiteral("storage.add"), section, QStringLiteral("button"), tr("Add a drive"));
-    add.help   = [](const Draft &) { return tr("Hard disk, CD, floppy, ZIP, Jaz, SyQuest, magneto-optical, tape or MD DATA."); };
+    add.help   = [](const Draft &) {
+        return tr("Hard disk from a file first, then hard disk, CD, floppy, ZIP, Jaz, SyQuest, magneto-optical, tape or MD DATA. Or drop an image file here.");
+    };
     add.extras = [](const Draft &) {
         return QVariantMap {
-            { QStringLiteral("text"),     tr("Add a drive")      },
-            { QStringLiteral("action"),   QStringLiteral("add")  },
-            { QStringLiteral("iconName"), QStringLiteral("plus") }
+            { QStringLiteral("text"),     tr("Add a drive")                         },
+            { QStringLiteral("action"),   QStringLiteral("add")                     },
+            { QStringLiteral("iconName"), QStringLiteral("plus")                    },
+            { QStringLiteral("drop"),     true                                      },
+            /* What it says while a file is dragged over Storage */
+            { QStringLiteral("dropText"), tr("Drop to add %1 as a hard disk")      }
         };
     };
     table.parts.add(add);

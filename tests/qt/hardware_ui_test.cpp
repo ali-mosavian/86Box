@@ -25,6 +25,7 @@
 
 #include <QGuiApplication>
 #include <QJSValue>
+#include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -130,6 +131,8 @@ public:
                ),
             field("tip", "note", "Takes effect after a restart", { { "warn", true } }
                ),
+            field("fromFile", "button", "", { { "text", "Hard disk from a file…" }, { "choose", QVariantMap { { "filters", QStringList { "Hard disk images (*.vhd)" } } } } }
+               ),
         });
     }
 
@@ -174,7 +177,9 @@ public:
                ),
             field("com1", "port", "COM1", { { "section", "sound" }, { "value", "none" }, { "choices", choiceList({ "None", "Serial mouse" }) }, { "check", QVariantMap { { "key", "com1.on" }, { "kind", "check" }, { "value", true } } } }
                ),
-            field("hdd.0", "drive", "C: Hard disk", { { "section", "sound" }, { "help", "win98.vhd · 8 GB · IDE 0:0" }, { "mono", true }, { "actions", QVariantList { QVariantMap { { "key", "change" }, { "text", "Change…" } } } }, { "menu", QVariantList { QVariantMap { { "key", "remove" }, { "text", "Remove" }, { "subtext", "The image file stays" } } } } }
+            field("adddrive", "button", "", { { "section", "sound" }, { "text", "Add a drive" }, { "drop", true }, { "dropText", "Drop to add %1 as a hard disk" } }
+               ),
+            field("hdd.0", "drive", "C: Hard disk", { { "section", "sound" }, { "help", "win98.vhd · 8 GB · IDE 0:0" }, { "mono", true }, { "drop", true }, { "actions", QVariantList { QVariantMap { { "key", "change" }, { "text", "Change…" } } } }, { "menu", QVariantList { QVariantMap { { "key", "remove" }, { "text", "Remove" }, { "subtext", "The image file stays" } } } } }
                ),
         });
     }
@@ -204,6 +209,12 @@ public:
         acts << key + QLatin1Char(':') + action;
         if (action != QLatin1String("options"))
             return nullptr;
+        form = std::make_unique<FakeForm>();
+        return form.get();
+    }
+    Form *addFile(const QUrl &file) override
+    {
+        acts << QStringLiteral("addFile:") + file.toLocalFile();
         form = std::make_unique<FakeForm>();
         return form.get();
     }
@@ -890,6 +901,70 @@ TEST_F(HardwareUi, GoToBringsAPartOutOfItsFoldAndMarksIt)
     ASSERT_NE(mark, nullptr);
     /* The mark goes by itself */
     ASSERT_TRUE(QTest::qWaitFor([this] { return window->property("markedKey").toString().isEmpty(); }, 4000));
+}
+
+/* The Library's disk image, or Hard disk from a file…: the page opens the
+   dialog that adds it, filled in */
+TEST_F(HardwareUi, AFileToAddOpensItsDialog)
+{
+    QQuickWindow *quick = open({}, [](QObject *window) {
+        QMetaObject::invokeMethod(window, "addFile", Q_ARG(QVariant, QUrl::fromLocalFile(QStringLiteral("/vms/games.vhd"))));
+    });
+    ASSERT_NE(quick, nullptr);
+    EXPECT_EQ(hardware.acts, QStringList { "addFile:/vms/games.vhd" });
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Sound Blaster 16 options")));
+}
+
+/* A file dropped on a drive's row adds it the same way */
+TEST_F(HardwareUi, AFileDroppedOnADriveOpensItsDialog)
+{
+    QQuickWindow *quick = open({ { "height", 1400 } });
+    ASSERT_NE(quick, nullptr);
+
+    const QQuickItem *drive = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickText") && (i->property("text").toString() == QLatin1String("C: Hard disk"));
+    });
+    ASSERT_NE(drive, nullptr);
+    QMimeData mime;
+    mime.setUrls({ QUrl::fromLocalFile(QStringLiteral("/vms/games.vhd")) });
+    const QPoint at = drive->mapToScene(QPointF(drive->width() / 2, drive->height() / 2)).toPoint();
+    QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(quick, &enter);
+    settle(quick);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Drop to add games.vhd as a hard disk"))) << qPrintable(textsOf(quick->contentItem()).join('|'));
+    QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(quick, &drop);
+    settle(quick);
+    EXPECT_EQ(hardware.acts, QStringList { "addFile:/vms/games.vhd" });
+}
+
+/* A button that asks for a file first: its value is the file picked */
+TEST_F(HardwareUi, AFileButtonAsksForTheFileFirst)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    QMetaObject::invokeMethod(window.get(), "act", Q_ARG(QVariant, QStringLiteral("card")), Q_ARG(QVariant, QStringLiteral("options")));
+    settle(quick);
+    QQuickItem *button = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QStringLiteral("Hard disk from a file…"));
+    });
+    ASSERT_NE(button, nullptr);
+    /* Far down the tall dialog */
+    QMetaObject::invokeMethod(button, "clicked");
+    settle(quick);
+    EXPECT_TRUE(hardware.form->edits.isEmpty());
+    QObject *picker = nullptr;
+    for (QQuickItem *up = button; up && !picker; up = up->parentItem())
+        picker = up->findChild<QObject *>(QStringLiteral("picker"));
+    ASSERT_NE(picker, nullptr);
+    ASSERT_TRUE(QTest::qWaitFor([picker] { return picker->property("item").value<QObject *>() != nullptr; }, 2000));
+    QObject *item = picker->property("item").value<QObject *>();
+    EXPECT_EQ(item->property("field").value<QJSValue>().toVariant().toMap().value(QStringLiteral("filters")).toStringList(), QStringList { "Hard disk images (*.vhd)" });
+    QMetaObject::invokeMethod(item, "chosen", Q_ARG(QString, QStringLiteral("/vms/games.vhd")));
+    settle(quick);
+    ASSERT_FALSE(hardware.form->edits.isEmpty());
+    EXPECT_EQ(hardware.form->edits.last(), qMakePair(QStringLiteral("fromFile"), QVariant(QStringLiteral("/vms/games.vhd"))));
 }
 
 int

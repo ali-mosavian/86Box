@@ -65,6 +65,7 @@ public:
     void         setValue(const QString &key, const QVariant &value) override;
     QVariantList choices(const QString &key, bool all) override;
     Form        *act(const QString &key, const QString &action) override;
+    Form        *addFile(const QUrl &file) override;
     void         undo() override;
     void         start() override;
     void         discardPending() override;

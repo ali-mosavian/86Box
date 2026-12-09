@@ -91,8 +91,12 @@ QString fullPath(const QString &path);
 
 /* Change… for a drive */
 Form *driveForm(Host &host, DriveKind kind, int slot);
-/* Add a drive: the kind, then as Change… */
+/* Add a drive: Hard disk from a file… first, then the kind, then as
+   Change… */
 Form *addDriveForm(Host &host);
+/* Add a drive with a hard disk image there already picked: the new hard
+   disk read from it, on the first free channel */
+Form *addHardDiskForm(Host &host, const QString &file);
 /* Make a copy of a disk image */
 Form *copyImageForm(Host &host, const QString &path);
 

@@ -110,6 +110,25 @@ Window {
         })
     }
 
+    // A disk image to add as a hard disk: its dialog, filled in
+    function addFile(url) {
+        const form = hardware.addFile(url)
+        if (form) {
+            formDialog.form = form
+            formDialog.open()
+        }
+    }
+
+    // The row at a height in the page's column
+    function entryAt(y) {
+        for (let i = 0; i < rows.count; i++) {
+            const entry = rows.itemAt(i)
+            if (entry && entry.visible && y >= entry.y && y < entry.y + entry.height)
+                return entry
+        }
+        return null
+    }
+
     function rowOf(key) {
         for (let i = 0; i < rows.count; i++) {
             const entry = rows.itemAt(i)
@@ -341,6 +360,39 @@ Window {
                 onContentHeightChanged: if (window.wantedSection !== "") window.placeWantedSection()
                 onHeightChanged: if (window.wantedSection !== "") window.placeWantedSection()
 
+                // A disk image dropped on Storage's drives or on Add a
+                // drive is added as a new hard disk, in its dialog filled in
+                DropArea {
+                    id: fileDrop
+
+                    // The file's name while it is over a row that takes it
+                    property string fileName: ""
+
+                    function takes(y) {
+                        const entry = window.entryAt(y - body.y)
+                        return entry !== null && entry.field.drop === true
+                    }
+
+                    function follow(drag) {
+                        fileName = drag.hasUrls && takes(drag.y) ? decodeURIComponent(String(drag.urls[0]).replace(/^.*\//, "")) : ""
+                    }
+
+                    width: page.width
+                    height: Math.max(page.height, page.contentHeight)
+                    onEntered: drag => {
+                        drag.accepted = drag.hasUrls
+                        follow(drag)
+                    }
+                    onPositionChanged: drag => follow(drag)
+                    onExited: fileName = ""
+                    onDropped: drop => {
+                        const taken = fileName !== ""
+                        fileName = ""
+                        if (taken)
+                            window.addFile(drop.urls[0])
+                    }
+                }
+
                 Column {
                     id: body
 
@@ -478,6 +530,7 @@ Window {
                                 width: parent.width
                                 field: entry.field
                                 marked: window.markedKey === entry.field.key
+                                dropping: entry.field.drop === true ? fileDrop.fileName : ""
                                 open: window.foldOpen(entry.field)
                                 visible: window.shown(entry.field)
                                 choicesOf: (key, all) => window.hardware.choices(key, all)

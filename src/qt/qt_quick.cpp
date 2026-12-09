@@ -297,7 +297,7 @@ namespace {
                 QMetaObject::invokeMethod(window, "openList", Q_ARG(QVariant, place.value));
                 break;
             case HardwarePlace::Kind::File:
-                QMetaObject::invokeMethod(window, "addFile", Q_ARG(QVariant, place.value));
+                QMetaObject::invokeMethod(window, "addFile", Q_ARG(QVariant, QUrl::fromLocalFile(place.value)));
                 break;
         }
     }

@@ -423,6 +423,25 @@ VMManagerLibrary::editHardware(const QString &id, const QString &part)
         system->launchSettings(part.isEmpty() ? QString() : HardwarePlace::list(part).toString());
 }
 
+void
+VMManagerLibrary::dropImage(const QString &id, const QUrl &image)
+{
+    VMManagerSystem *system = machine(id);
+    if (!system)
+        return;
+    const QString file = QDir::toNativeSeparators(image.toLocalFile());
+    if (!MachineDrives::isHardDiskImage(file)) {
+        insertImage(id, {}, image);
+        return;
+    }
+    /* A hard disk is in use until the machine is off */
+    if (system->isProcessRunning()) {
+        emit failed(tr("Turn the machine off to add a drive."));
+        return;
+    }
+    system->launchSettings(HardwarePlace::file(file).toString());
+}
+
 /* A running machine's commands go to its process, which runs them as its
    window would */
 

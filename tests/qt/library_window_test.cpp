@@ -32,6 +32,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QImage>
 #include <QJSValue>
 #include <QQmlComponent>
@@ -383,6 +384,29 @@ TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
     ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Alpha board")));
     EXPECT_EQ(library.asked, (QStringList { "editHardware a", "editHardware a machine" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* An image file dropped on a machine's Drives goes to the Library, which
+   adds a hard disk image through Hardware and puts any other in its drive */
+TEST_F(LibraryWindow, AnImageDroppedOnDrivesGoesToTheLibrary)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const QQuickItem *drives = findItem(window->contentItem(), [](const QQuickItem *i) { return i->objectName() == QLatin1String("drivesDrop"); });
+    ASSERT_NE(drives, nullptr);
+    QMimeData mime;
+    mime.setUrls({ QUrl::fromLocalFile(QStringLiteral("/vms/games.vhd")) });
+    const QPoint at = drives->mapToScene(QPointF(drives->width() / 2, drives->height() / 2)).toPoint();
+    QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &enter);
+    QDropEvent drop(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &drop);
+    settle(window);
+    EXPECT_EQ(library.asked, QStringList { "dropImage a /vms/games.vhd" });
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

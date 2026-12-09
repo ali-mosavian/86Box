@@ -112,6 +112,25 @@ TEST(MachineDrives, PutsAnInstallImageInTheDriveThatTakesIt)
 
 /* Each drive has the id a running machine's strip gives it, and an image
    goes in the drive with that id */
+/* A hard disk image by its kind; a raw image only when it is larger than
+   any floppy, as one dropped on the Library's Drives is told apart */
+TEST(MachineDrives, TellsAHardDiskImageByItsKindAndSize)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto make = [&dir](const char *name, qint64 bytes) {
+        QFile file(dir.filePath(QString::fromLatin1(name)));
+        EXPECT_TRUE(file.open(QIODevice::WriteOnly));
+        file.resize(bytes);
+        return file.fileName();
+    };
+    for (const char *name : { "games.vhd", "pc98.HDI", "pc98.hdx", "old.nhd", "c.hdd" })
+        EXPECT_TRUE(MachineDrives::isHardDiskImage(make(name, 1024))) << name;
+    EXPECT_TRUE(MachineDrives::isHardDiskImage(make("raw.img", 64 * 1024 * 1024)));
+    for (const char *name : { "boot.img", "setup.iso", "disk1.ima", "notes.txt" })
+        EXPECT_FALSE(MachineDrives::isHardDiskImage(make(name, 1474560))) << name;
+}
+
 TEST(MachineDrives, AnImageGoesInTheDriveNamedByItsId)
 {
     const QString config = QStringLiteral("[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\nfdd_02_type = 35_2hd\n"

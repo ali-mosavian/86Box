@@ -110,6 +110,12 @@ QtObject {
             root.imageRequested(machine.id, drive)
     }
 
+    // An image file dropped on a machine's Drives
+    function dropImage(machine, url) {
+        if (!root.waits(machine))
+            root.library.dropImage(machine.id, url)
+    }
+
     readonly property var rename: command({
         text: () => qsTr("Rename"),
         iconName: "pencil",

@@ -189,6 +189,20 @@ parse(const QString &text)
     return config;
 }
 
+bool
+isHardDiskImage(const QString &path)
+{
+    static const QStringList disks { "vhd", "hdi", "hdx", "nhd", "hdd" };
+    static const QStringList raw { "img", "ima", "raw" };
+    /* The largest floppy image the emulator reads: 2.88 MB, as an 86F a
+       little more */
+    constexpr qint64 largestFloppy = 4 * 1024 * 1024;
+
+    const QFileInfo file(path);
+    const QString   suffix = file.suffix().toLower();
+    return disks.contains(suffix) || (raw.contains(suffix) && (file.size() > largestFloppy));
+}
+
 QString
 withImage(const QString &text, const QString &image, const QString &named)
 {

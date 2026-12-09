@@ -55,7 +55,10 @@
                              cell's placeholder by another cell of its row
                   item       a thing to add: label, help, and an Add
                              button, or added with its count
-                  button     an action: text is the button's
+                  button     an action: text is the button's; with
+                             choose (a file field's filters, mode and
+                             label) it asks for a file first, and the
+                             file is its value
                   heading    a section heading over the fields after it
                   note       a line of help; warn makes it a warning
                   fold       a heading that hides the fields whose fold
@@ -73,6 +76,9 @@
      actions    further details by kind; actions are buttons beside the
                 field, as maps of key and text, given to act()
      warn       a note or a field that warns
+     drop       on the Hardware page, a row a dragged disk image lands
+                on, to add it as a hard disk; dropText then says so in
+                place of a button, with %1 for the file's name
 */
 class Form : public QObject {
     Q_OBJECT

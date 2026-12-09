@@ -122,12 +122,21 @@ namespace {
         const QString stamp    = QStringLiteral("stamp");
         const QString sasi     = QStringLiteral("sasi");
         const QString fix      = QStringLiteral("fix");
+        /* Add a drive's Hard disk from a file…: the file picked */
+        const QString fromFile = QStringLiteral("fromFile");
         /* Whether the user gave the size, geometry or drive type */
         const QString sized = QStringLiteral("sized");
     }
 
     const QString modeNew      = QStringLiteral("new");
     const QString modeExisting = QStringLiteral("existing");
+
+    /* What a chooser of a hard disk image there already lists */
+    QStringList
+    hardDiskFilters()
+    {
+        return { tr("Hard disk images (*.hd? *.nhd *.im? *.vhd)"), tr("All files (*)") };
+    }
 
     /* A channel row that cannot be picked: a controller left without one */
     constexpr int noChannel = 0xff;
@@ -1682,7 +1691,7 @@ namespace {
         file.insert(QStringLiteral("mode"), fresh ? QStringLiteral("save") : QStringLiteral("open"));
         if (replacesFile(v))
             file.insert(QStringLiteral("warn"), true);
-        file.insert(QStringLiteral("filters"), fresh ? newFilters(format) : QStringList { tr("Hard disk images (*.hd? *.nhd *.im? *.vhd)"), tr("All files (*)") });
+        file.insert(QStringLiteral("filters"), fresh ? newFilters(format) : hardDiskFilters());
         file.insert(QStringLiteral("placeholder"), fresh ? tr("Where to make the image") : tr("The image to use"));
         if (!fresh && v.contains(k::info))
             file.insert(QStringLiteral("help"), v.value(k::info));
@@ -2452,6 +2461,24 @@ namespace {
         return "";
     }
 
+    /* A new hard disk from an image there already, as Hard disk from a
+       file… and a dropped file give it: the image read, the first free
+       channel, so Use this disk is all that is left */
+    QVariantMap
+    hardDiskFromFile(Editor &e, const QString &file)
+    {
+        e.kind        = DriveKind::HardDisk;
+        e.slot        = freeSlot(DriveKind::HardDisk, e.host.draft());
+        QVariantMap v = hardDiskValues(e, {});
+        v.insert(k::mode, modeExisting);
+        v.insert(k::file, file);
+        v.insert(k::fromFile, file);
+        v.insert(k::kind, QString::fromLatin1(prefixOf(DriveKind::HardDisk)));
+        probe(e, v);
+        settleGeometry(v);
+        return v;
+    }
+
 }
 
 const QList<DriveSlots> &
@@ -2801,10 +2828,24 @@ addDriveForm(Host &host)
             map.insert(QStringLiteral("iconName"), QString::fromLatin1(tile.icon));
             tiles.append(map);
         }
+        /* Once a file is picked the dialog is that hard disk's */
+        if (!v.value(k::fromFile).toString().isEmpty())
+            return kindFields(*e, v);
+
+        QVariantMap fromFile = field(k::fromFile, QStringLiteral("button"), {});
+        fromFile.insert(QStringLiteral("text"), tr("Hard disk from a file…"));
+        fromFile.insert(QStringLiteral("help"), tr("Pick the image; the rest is filled in"));
+        fromFile.insert(QStringLiteral("iconName"), QStringLiteral("hdd"));
+        fromFile.insert(QStringLiteral("enabled"), !running && (freeSlot(DriveKind::HardDisk, draft) >= 0));
+        fromFile.insert(QStringLiteral("choose"), QVariantMap {
+                                                      { QStringLiteral("filters"), hardDiskFilters() },
+                                                      { QStringLiteral("label"), tr("Hard disk from a file") }
+        });
+
         QVariantMap kind = field(k::kind, QStringLiteral("tiles"), tr("Kind"), v.value(k::kind));
         kind.insert(QStringLiteral("choices"), tiles);
 
-        QList<QVariantMap> list { kind };
+        QList<QVariantMap> list { fromFile, kind };
         if (!v.value(k::kind).toString().isEmpty() && (e->slot >= 0))
             list += kindFields(*e, v);
         return list;
@@ -2815,7 +2856,11 @@ addDriveForm(Host &host)
         [e](const QVariantMap &v) { return kindKeep(e, v); }, host.owner());
     e->form = form;
     form->setFollow([e](const QString &key, QVariantMap &v) {
-        if (key == k::kind) {
+        if (key == k::fromFile) {
+            const QString file = v.value(k::fromFile).toString();
+            v                  = hardDiskFromFile(*e, file);
+            e->form->setTitle(tr("New hard disk"), tr("From %1.").arg(QFileInfo(file).fileName()));
+        } else if (key == k::kind) {
             const QString prefix = v.value(k::kind).toString();
             for (const KindTile &tile : kindTiles()) {
                 if (prefix == QLatin1String(prefixOf(tile.kind)))
@@ -2841,6 +2886,14 @@ addDriveForm(Host &host)
         return kindCheck(*e, v);
     });
     form->setAcceptText(tr("Add the drive"));
+    return form;
+}
+
+Form *
+addHardDiskForm(Host &host, const QString &file)
+{
+    Form *form = addDriveForm(host);
+    form->setValue(k::fromFile, file);
     return form;
 }
 

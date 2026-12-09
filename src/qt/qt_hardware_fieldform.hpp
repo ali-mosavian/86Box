@@ -53,6 +53,7 @@ public:
     using Form::setCancellable;
     using Form::setProgress;
     using Form::setSearchable;
+    using Form::setTitle;
     /* Ends work that keep started after setBusy(): with an error the
        dialog stays and says it, else it closes */
     void finish(const QString &error = {});

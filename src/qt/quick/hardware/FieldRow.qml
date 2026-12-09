@@ -18,6 +18,8 @@ Item {
     property bool open: false
     // Marked for a moment, as a part the page went to
     property bool marked: false
+    // The name of a file dragged over a row that takes it, else ""
+    property string dropping: ""
     property var choicesOf: null
 
     readonly property string kind: field.kind || ""
@@ -159,7 +161,7 @@ Item {
         id: button
 
         Item {
-            implicitHeight: 52
+            implicitHeight: Math.max(52, buttonLine.implicitHeight + 16)
 
             Rectangle {
                 width: parent.width
@@ -167,12 +169,18 @@ Item {
                 color: Theme.line
             }
 
-            Row {
+            DropMark {}
+
+            RowLayout {
+                id: buttonLine
+
                 x: root.folded ? 20 : 0
+                width: parent.width - x
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 12
 
                 Button {
+                    visible: !dropLine.visible
                     text: root.field.text || root.field.label || ""
                     iconName: root.field.iconName || "plus"
                     enabled: root.field.enabled !== false
@@ -180,10 +188,26 @@ Item {
                 }
 
                 Label {
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.fillWidth: true
+                    visible: !dropLine.visible
                     text: root.field.help || ""
                     font.pixelSize: Theme.smallSize
                     color: Theme.fg3
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+
+                // What a drop does, in place of the button
+                Label {
+                    id: dropLine
+
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: Theme.controlHeight
+                    visible: root.dropping !== "" && (root.field.dropText || "") !== ""
+                    verticalAlignment: Text.AlignVCenter
+                    text: visible ? root.field.dropText.arg(root.dropping) : ""
+                    color: Theme.accent
+                    font.weight: Theme.weightSemiBold
                 }
             }
         }
@@ -202,6 +226,8 @@ Item {
                 visible: !root.inForm || root.kind === "item"
                 color: Theme.line
             }
+
+            DropMark {}
 
             // A part the page went to
             Rectangle {
@@ -386,6 +412,15 @@ Item {
     }
 
     // The field drawn after the control, such as the years beside a date
+    // The tint of a row a dragged file would land on
+    component DropMark: Rectangle {
+        anchors.fill: parent
+        anchors.leftMargin: -10
+        anchors.rightMargin: -10
+        visible: root.dropping !== ""
+        color: Theme.sel
+    }
+
     component Inline: FieldControl {
         visible: root.field.inline !== undefined && (root.field.inline.kind || "") !== ""
         field: root.field.inline || ({})
