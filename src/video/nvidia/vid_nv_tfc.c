@@ -84,33 +84,29 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
-    const int swizzled = (context_a & 0x4000) != 0;
-    const unsigned surface_format = (nv_surface_formats(d) >> (swizzled ? 20 : 0)) & 0xf;
-    // Texels are stored as given: COLOR_FORMAT R5G6B5, A1R5G5B5, X1R5G5B5 (codes Ah, 6, 7) carry 16 bits, A8R8G8B8 and
-    // X8R8G8B8 (Dh, Eh) 32, into a surface of Y8, a 16-bit format (2, 3, 5, 6) or a 32-bit one (7, 9-Dh).
-    static const uint8_t surface_bytes[16] = { 0, 1, 2, 2, 0, 2, 2, 4, 0, 4, 4, 4, 4, 4, 0, 0 };
+    nv_2d_surface_t target;
+    const uint32_t validity = nv_surface_2d_target(d, context_a, &target);
+    // COLOR_FORMAT R5G6B5, A1R5G5B5, X1R5G5B5 (codes Ah, 6, 7) carry 16-bit texels, A8R8G8B8 and X8R8G8B8 (Dh, Eh) 32.
+    // They are stored as given into a surface of their size or a Y surface (Y8 takes each texel's low byte), and
+    // convert by channels into a surface of the other size, as image pixels do: envytools' nv04_pgraph_formats gives
+    // 7Bh on the NV10 family the source and surface format pair of the IFC classes.
     const unsigned source_bytes =
         (format == NV_COLOR_R5G6B5 || format == NV_COLOR_A1R5G5B5 || format == NV_COLOR_X1R5G5B5) ? 2
         : (format == NV_COLOR_A8R8G8B8 || format == NV_COLOR_X8R8G8B8)                            ? 4
                                                                                                     : 0;
-    const unsigned dest_bytes = surface_bytes[surface_format];
-    const unsigned validity = swizzled ? 0x20 : 0x101;
     if (!nv_ctx_can_draw(d, context_a, 0x02000000, validity, format))
         return 1;
-    if (!source_bytes || !dest_bytes || (dest_bytes != 1 && dest_bytes != source_bytes))
+    if (!source_bytes || !target.bytes)
         return 0;
 
     if (!(method & 4))
         return 1;
     nv_2d_texels_t *texels = &tfc->held;
-    *texels = (nv_2d_texels_t) { .source_bytes = source_bytes };
+    *texels = (nv_2d_texels_t) { .surface = target, .source_bytes = source_bytes, .color = format };
     nv_ctx_object_clip(d, &texels->clip);
-    if (swizzled)
-        nv_surface_swizzled(d, dest_bytes, &texels->surface);
-    else
-        nv_surface_linear(d, 0, dest_bytes, &texels->surface);
     const nv_2d_surface_t *surface = &texels->surface;
-    const uint64_t texels_bytes = ((uint64_t) 1 << surface->log_width << surface->log_height) * dest_bytes;
+    const int swizzled = surface->swizzled;
+    const uint64_t texels_bytes = ((uint64_t) 1 << surface->log_width << surface->log_height) * surface->bytes;
     const uint64_t end = (uint64_t) surface->limit + 1;
     if (surface->base > d->svga.vram_mask || surface->offset >= end ||
         (swizzled && (surface->offset + texels_bytes > end ||

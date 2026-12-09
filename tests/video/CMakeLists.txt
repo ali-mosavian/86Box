@@ -434,7 +434,7 @@ if(BUILD_TESTING)
         "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait"
         "2d:indexed A8R8G8B8 palette into R5G6B5"
         "2d:NV1 pattern (class 18)" "2d:NV3 GDI (class 4B)" "2d:NV3 surfaces (58h to 5Bh)" "2d:NV3 surface format"
-        "2d:context notifier binds" "2d:rectangle slots" "2d:drawing takes no time" "2d:texture from CPU formats"
+        "2d:context notifier binds" "2d:rectangle slots" "2d:drawing takes no time" "2d:texture from CPU formats" "2d:texture from CPU conversion"
         "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF negative pitch" "2d:M2MF methods" "2d:scaled image from YUV"
         "2d:scaled image (class 63)"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"

@@ -221,14 +221,17 @@ typedef struct {
     gfx3d_step_t          chroma_x; /* 4:2:2 under YUV_FILTERED: the pairs U and V are read at; 0: gfx3d's copy */
 } nv_2d_resample_t;
 
-/* Texels packed into 64-bit words of `source_bytes` texels, written as they
-   are at the cursor into a linear or swizzled surface, inside `clip`. A
-   texel past the surface's limit or the end of VRAM refuses its packet: the
-   texels before it are drawn, and the cursor moves past it.
-   nv_2d_texels_inside says whether `count` texels at the cursor lie inside. */
+/* Texels of colour format `color` (NV_COLOR_*) packed into 64-bit words of
+   `source_bytes` texels, written at the cursor into a linear or swizzled
+   surface, inside `clip`: as they are into a surface of their size or a Y
+   surface, else converted by channels as image pixels are. A texel past the
+   surface's limit or the end of VRAM refuses its packet: the texels before
+   it are drawn, and the cursor moves past it. nv_2d_texels_inside says
+   whether `count` texels at the cursor lie inside. */
 typedef struct {
     nv_2d_surface_t surface;
     unsigned        source_bytes;
+    unsigned        color;
     nv_2d_rect_t    clip;
 } nv_2d_texels_t;
 

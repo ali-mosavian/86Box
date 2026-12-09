@@ -543,6 +543,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 unsigned       packets;
 
                 surface_at(p, &texels.surface);
+                texels.surface.luma = texels.surface.bytes == 1; /* a one-byte surface is Y8, which takes low bytes */
                 texels.source_bytes = (unsigned) p[8];
                 texels.clip         = rect_at(p + 9);
                 packets             = ((at.in_size & 0xffff) * (at.in_size >> 16) * texels.source_bytes + 7) / 8;

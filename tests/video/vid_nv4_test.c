@@ -4089,6 +4089,56 @@ test_2d_texture_from_cpu_formats(void)
     }
 }
 
+/* C2D307: 7Bh's texels of another size than the surface's convert by channels, as image pixels do: envytools'
+   nv04_pgraph_formats gives 7Bh on the NV10 family the source and surface format pair of the IFC classes. R5G6B5
+   texels widen into a 32-bit surface, their top bits repeated, and X8R8G8B8 ones are cut to R5G6B5's top bits.
+   Before, the upload was refused and waited in CACHE1. Texels (0..3, 0) of a 4x2 swizzled surface lie at Morton
+   indices 0, 1, 4 and 5. */
+static void
+test_2d_texture_from_cpu_conversion(void)
+{
+    static const struct {
+        uint32_t color_format, surface_format, size, texels[2];
+        unsigned bytes, count;
+        uint32_t want[4];
+    } cases[] = {
+        /* R5G6B5 red, green, blue and white into X8R8G8B8_Z8R8G8B8 */
+        { 1, 6, 0x00010004, { 0x07e0f800, 0xffff001f }, 4, 4, { 0xff0000, 0x00ff00, 0x0000ff, 0xffffff } },
+        /* X8R8G8B8 into R5G6B5: 00FF0000h and 00123456h */
+        { 5, 4, 0x00010002, { 0x00ff0000, 0x00123456 }, 2, 2, { 0xf800, 0x11aa } },
+    };
+    static const unsigned morton[4] = { 0, 1, 4, 5 };
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* NV10's class */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, 0x0000c07b, 0);
+
+        nv4_ramht(r, H_SWIZZLED, 0x14850);
+        wr(r, NV4_PRAMIN + 0x14850, 0x52);
+        nv4_method(r, 2, 0, H_SWIZZLED);
+        nv4_method(r, 2, 0x184, H_VRAM);
+        nv4_method(r, 2, 0x300, cases[c].surface_format | (2u << 16) | (1u << 24));
+        nv4_method(r, 2, 0x304, 0x8000);
+        nv4_method(r, 1, 0x184, H_SWIZZLED);
+        nv4_method(r, 1, 0x300, cases[c].color_format);
+        nv4_method(r, 1, 0x304, 0);
+        nv4_method(r, 1, 0x308, cases[c].size);
+        nv4_method(r, 1, 0x30c, 4u << 16);
+        nv4_method(r, 1, 0x310, 0x00010000);
+        nv4_method(r, 1, 0x400, cases[c].texels[0]);
+        nv4_method(r, 1, 0x404, cases[c].texels[1]);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "format %u into %u: CACHE1 PUT %03x GET %03x", cases[c].color_format,
+              cases[c].surface_format, rd(r, 0x3210), rd(r, 0x3270));
+        for (unsigned i = 0; i < cases[c].count; i++) {
+            const uint32_t at = 0x8000 + morton[i] * cases[c].bytes;
+            const uint32_t got = cases[c].bytes == 4 ? vram32(r, at) & 0xffffff : vram16_at(r, at);
+            CHECK(got == cases[c].want[i], "format %u into %u: texel %u %08x, not %08x", cases[c].color_format,
+                  cases[c].surface_format, i, got, cases[c].want[i]);
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The surface classes set where later drawing goes and the swizzled surface of a texture upload (52h); what is
    already held drew with its own surfaces, so on a host GPU none of their methods needs VRAM back. */
 static void
@@ -8255,6 +8305,7 @@ static const test_t twod_tests[] = {
     { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
     { "drawing takes no time",     test_2d_drawing_untimed      },
     { "texture from CPU formats",  test_2d_texture_from_cpu_formats },
+    { "texture from CPU conversion", test_2d_texture_from_cpu_conversion },
     { "stretched image (class 76)", test_2d_stretched_image     },
     { "mirrored stretched image", test_2d_stretched_image_mirrored },
     { "stretched image at the drivers' steps", test_2d_stretched_image_driver_steps },

@@ -2627,26 +2627,26 @@ static void case_sifm_yuv(nvc *n, u32 cls, u32 cf)
     nvc_case_end(n, &t);
 }
 
-/* C2D306, C2D307: 7Bh texels into a swizzled surface. 16-bit texels into a Y8 surface write their low bytes
-   (nvidia-nv15-2d.md, model choices); 16-bit texels into a 32-bit surface are the model's hold (no source gives the
-   draw), so that case compares only the texels the 8 x 8 upload cannot reach: those past the first 64 of a 16 x 16
-   surface. */
+/* C2D306, C2D307: 7Bh texels into a swizzled surface. 16-bit texels into a Y8 surface write their low bytes, and
+   R5G6B5 texels into a 32-bit surface widen by channels as image pixels do (nvidia-nv15-2d.md, model choices;
+   envytools' nv04_pgraph_formats gives 7Bh IFC's format pair). The 8 x 8 upload lands in a 16 x 16 surface there, the
+   texels past the first 64 left as they were. */
 static void case_tfc_surface(nvc *n, u32 sfmt)
 {
     static nvc_target t;
-    const int         held = sfmt != NVC_S_Y8;
-    const u32         lg = held ? 4 : 3;
+    const int         wide = sfmt != NVC_S_Y8;
+    const u32         lg = wide ? 4 : 3;
     u32               h, s, x, y, words[32];
-    nvc_case_begin(n, held ? "7B-tfc-texel-size-held" : "7B-tfc-y8-into-52");
-    nvc_target_init(n, &t, sfmt, 64, held ? 4 : 1, held ? 0x55555555u : 0x55);
+    nvc_case_begin(n, wide ? "7B-tfc-texel-size-convert" : "7B-tfc-y8-into-52");
+    nvc_target_init(n, &t, sfmt, 64, wide ? 4 : 1, wide ? 0x55555555u : 0x55);
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x += 2) {
             u32 a = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
             u32 b = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
             words[(y * 8 + x) / 2] = a | b << 16;
-            if (held) {
-                t.care[nvc_morton(x, y, lg, lg)]     = 0;
-                t.care[nvc_morton(x + 1, y, lg, lg)] = 0;
+            if (wide) {
+                t.ref[nvc_morton(x, y, lg, lg)]     = nvc_color_argb(NVC_K_R5G6B5, a) & t.compare;
+                t.ref[nvc_morton(x + 1, y, lg, lg)] = nvc_color_argb(NVC_K_R5G6B5, b) & t.compare;
             } else {
                 t.ref[nvc_morton(x, y, lg, lg)]     = a & 0xFF;
                 t.ref[nvc_morton(x + 1, y, lg, lg)] = b & 0xFF;
@@ -2674,12 +2674,9 @@ static void case_tfc_surface(nvc *n, u32 sfmt)
         nvc_m(n, OBJ, 0x400 + 8 * (x / 2), words[x]);
         nvc_m(n, OBJ, 0x404 + 8 * (x / 2), words[x + 1]);
     }
-    if (held) {
-        sync_held(n, OBJ, "texture upload");
-        t.note = "16-bit texels into a 32-bit surface: only texels the upload cannot reach are compared";
-    } else {
-        nvc_sync(n, OBJ, "texture upload");
-    }
+    nvc_sync(n, OBJ, "texture upload");
+    if (wide)
+        t.note = "R5G6B5 texels widened by channels into a 32-bit surface (the model's values, as images convert)";
     nvc_case_end(n, &t);
 }
 

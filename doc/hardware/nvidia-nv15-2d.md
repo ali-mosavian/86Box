@@ -1042,7 +1042,12 @@ first column clipped and the last left as it was.
 #### `7Bh` texture from CPU (TFC)
 
 TFC uploads texels into a swizzled surface (`52h`) or a linear surface pair
-(`62h`). It has no pixel operations: texels are stored as given.
+(`62h`). It has no pixel operations: texels are stored as given into a
+surface of their size or a Y surface, and convert by channels as image pixels
+do into a surface of the other size (16-bit texels into a 32-bit surface or
+back). envytools' `nv04_pgraph_formats` gives `7Bh` on the NV10 family the
+source and surface format pair of the IFC classes; its TFC tests stop at the
+methods, so the converted values are the model's, as for images.
 
 | Method | Name | Data | Effect |
 | --- | --- | --- | --- |
@@ -1653,8 +1658,9 @@ where no NV15 measurement exists.
   in every channel. ROPs and color keys act on the converted pixel, the key
   in the destination's format. A surface without a format draws nothing.
   The model's choice again; `2d:blit surface formats` covers every pair and
-  a Y16 ROP. TFC writes R5G6B5 or X8R8G8B8 texels to R5G6B5 or
-  X8R8G8B8_Z8R8G8B8, or the low byte of each texel to Y8. BETA4 operations
+  a Y16 ROP. TFC writes texels of a surface's size as they are, the low
+  byte of each texel to Y8, and converts 16-bit texels into a 32-bit surface
+  or back by channels as images do (`2d:texture from CPU conversion`). BETA4 operations
   apply to IFC, IIFC, SIFC and SIFM; solid shapes, GDI and blits accept
   operations 0, 1 and 3 only.
 - Tested coverage: the `5Fh` key and ROP paths and `60h`/`64h` indexed
@@ -1763,7 +1769,7 @@ where no NV15 measurement exists.
 | GDI | Row padding of groups C and E, glyph addressing for groups F and G (`FONT` pitch 3–9). |
 | IIFC | INDEX_FORMAT value names and nibble order. |
 | SIFC and SIFM | Stretch and scale rounding, CENTER and CORNER origin, bilinear weights and edges, YUV source formats. |
-| TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. Texels of another size than the surface's (16-bit into 32-bit or back): envytools' TFC tests stop at the methods; the model holds them (`7B-tfc-texel-size-held` compares the texels the upload cannot reach). |
+| TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. The values of texels of another size than the surface's: the model converts them as images do (`7B-tfc-texel-size-convert`); envytools gives the format pair, not the pixels. |
 | DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. A negative IMAGEOUT point or an odd IMAGEIN x: rnndb `nv4_dvd.xml` and envytools' DVD tests give no rule; the model holds the draw (`38`/`88-dvd-negative-out-held` compare the pairs it cannot reach). |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
 | M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. On the TNT and TNT2 no source gives the fault (NVIDIA's `cl0039.h` names status 4000h for the NV10 family's record); the model holds the copy, and `39-m2mf-limit-fault` logs it there. |
@@ -1799,6 +1805,7 @@ where no NV15 measurement exists.
 - [envytools M2MF tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_m2mf.cc): M2MF limits.
 - [envytools object words](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_grobj.c): word A and word B bit positions.
 - [envytools NV1/NV3 pixel model](https://github.com/envytools/envytools/blob/master/nvhw/pgraph.c): ROP evaluation, pattern index, NV1 chroma rule.
+- [envytools NV4 formats](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_xy4.c): `nv04_pgraph_formats`, the source and surface format pair each class draws with (TFC's is IFC's on the NV10 family).
 - [NVIDIA class 0039h](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/memory-to-memory-format/cl0039.h): M2MF fields and notifier status codes.
 - [NVIDIA 2D classes](https://github.com/NVIDIA/open-gpu-doc/tree/master/classes/twod): `65h`, `66h`, `77h` and `7Bh` field formats.
 - [Nouveau NV04 graphics](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv04.c): objects each operation needs, object word layout.

@@ -1168,7 +1168,8 @@ nv_2d_texels_before_past(const nv_t *d, const nv_2d_texels_t *texels, nv_2d_curs
     return per;
 }
 
-/* Draws `count` texels of `bytes` at the cursor, as they are, moving it. */
+/* Draws `count` texels of `bytes` at the cursor, moving it: as they are into a surface of their size or a Y surface,
+   else converted by channels from their colour format, as image pixels are. */
 static void
 nv_2d_texels_draw(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint8_t *bytes, unsigned count)
 {
@@ -1180,13 +1181,15 @@ nv_2d_texels_draw(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor,
     const uint64_t end = MIN(first + count, (uint64_t) width * height);
     const nv_2d_rect_t box = nv_2d_texels_box(texels);
     const gfx3d_memory_t data = { (uint8_t *) bytes, count * texels->source_bytes };
+    const int raw = texels->surface.luma || texels->surface.bytes == texels->source_bytes;
     gfx3d_blit_t op;
     gfx3d_blit_rect_t rects[3];
     nv_2d_cursor_advance(cursor, count);
     static const nv_2d_combine_t copy = { .mode = NV_2D_ROP, .rop = 0xcc };
     nv_2d_blit_onto(&op, &texels->surface, &copy, NULL);
     op.source.kind = GFX3D_BLIT_SRC_SURFACE;
-    op.source.surface.format = nv_2d_format(texels->source_bytes);
+    op.source.surface.format = raw ? nv_2d_format(texels->source_bytes) : nv_2d_scaled_format(texels->color);
+    op.source.convert = raw ? GFX3D_CONVERT_BYTES : GFX3D_CONVERT_CHANNELS;
     op.source.surface.buffer.memory = &data;
     op.source.surface.buffer.pitch = width * texels->source_bytes;
     op.clip_left = box.left;
