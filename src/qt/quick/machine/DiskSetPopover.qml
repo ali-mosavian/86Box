@@ -1,7 +1,9 @@
 // A drive's set of disks, such as six setup floppies, which a click on the
 // drive opens: the disks in order, which are done, which is in the drive
 // and which comes next. Next disk swaps to the next one, a click on a disk
-// puts that one in, and more images can be added to the end.
+// puts that one in, and more images can be added to the end. It ends with
+// More for this drive, the drive's menu, so a click on a drive always leads
+// to everything.
 import QtQuick
 import Beigebox.Ui
 
@@ -17,6 +19,8 @@ Popover {
     signal eject()
     signal addImages()
     signal pick(int disk)
+    // The drive's menu, in place of the card
+    signal moreRequested()
 
     width: 320
     padding: 12
@@ -135,6 +139,20 @@ Popover {
             color: Theme.fg3
             font.pixelSize: Theme.smallSize
             wrapMode: Text.Wrap
+        }
+
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: Theme.line
+        }
+
+        ListItem {
+            width: parent.width
+            iconName: "more"
+            text: qsTr("More for this drive")
+            trailingIconName: "right"
+            onClicked: root.moreRequested()
         }
     }
 }

@@ -725,6 +725,11 @@ Rectangle {
         onEject: strip.devices.invoke(row, "eject", {})
         onPick: disk => strip.devices.invoke(row, "setDisk", { "disk": disk })
         onAddImages: strip.addImages(row)
+        onMoreRequested: {
+            const item = parent
+            close()
+            strip.openMenu(row, item)
+        }
         onClosed: strip.openRow = -1
 
         // The set changes as disks go in

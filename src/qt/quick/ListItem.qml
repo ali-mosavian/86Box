@@ -24,6 +24,8 @@ T.ItemDelegate {
     property color detailColor: selected ? Theme.fg2 : Theme.fg3
     // Shows a tick at the end of the selected row, as a pick does
     property bool tickSelected: false
+    // An icon at its end, such as the arrow of a row that opens more
+    property string trailingIconName: ""
 
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: 34
@@ -51,7 +53,8 @@ T.ItemDelegate {
         detailMono: control.detailMono
         detailColor: control.detailColor
         hint: control.hint
-        trailingIcon: control.tickSelected && control.selected ? "check" : ""
+        trailingIcon: control.trailingIconName !== "" ? control.trailingIconName
+                    : control.tickSelected && control.selected ? "check" : ""
         reserveTrailing: control.tickSelected
     }
 

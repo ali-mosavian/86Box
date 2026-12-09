@@ -757,6 +757,28 @@ TEST_F(DeviceStrip, DiskSetOpensOnAClickAndItsMenuOnRightClick)
     EXPECT_FALSE(shown.contains(QStringLiteral("Add images…"))) << qPrintable(shown.join(QStringLiteral(", ")));
 }
 
+/* A click on a drive holding a set always leads to everything: the set's
+   card ends with More for this drive, which opens the drive's menu */
+TEST_F(DeviceStrip, ASetsCardEndsWithTheWayToTheDrivesMenu)
+{
+    open();
+    holdSet(devices);
+    settle();
+
+    click(button(QStringLiteral("A: Disk 2 of 3")));
+    QQuickItem *more = find(overlay(), [](const QQuickItem *item) {
+        return item->inherits("QQuickItemDelegate") && (item->property("text").toString() == QStringLiteral("More for this drive"));
+    });
+    ASSERT_NE(more, nullptr) << qPrintable(texts(overlay()).join(QStringLiteral(", ")));
+    click(more);
+    /* The card fades as the menu comes */
+    QTest::qWaitFor([this] { return !texts(overlay()).contains(QStringLiteral("Add images…")); });
+    settle();
+    const QStringList shown = texts(overlay());
+    EXPECT_TRUE(shown.contains(QStringLiteral("Insert an image…"))) << qPrintable(shown.join(QStringLiteral(", ")));
+    EXPECT_FALSE(shown.contains(QStringLiteral("Add images…"))) << qPrintable(shown.join(QStringLiteral(", ")));
+}
+
 /* Add images… asks in the folder the set's disks came from */
 TEST_F(DeviceStrip, AddImagesAsksInTheSetsFolder)
 {
