@@ -77,6 +77,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `gfx3d_blit_select_t` | a mono bit picks each pixel's source and mix | Mach64 2D | none cited; the same form as S3's foreground and background mixes, not used by S3 code |
 | `gfx3d_blit_boundary_t` | polygon fill by a boundary's bits | Mach64 2D | Rage Pro PRG 2-43 |
 | `gfx3d_blit_triples_t` | packed 24 bpp a byte a pixel | Mach64 2D, DST_24_ROT_EN | Rage Pro PRG 4-7 |
+| `GFX3D_ALPHA_MASK_DROP_ZERO` | a source pixel of alpha 0 stores nothing, before the depth test, the keys and the raster operation; the nearest texel's alpha, a CI8 texel's palette entry's | NV4, NV5, NV10, NV15 2D, operation 0 (SRCCOPY_AND) | envytools' PGRAPH class list: class 64h SRCCOPY_AND (NV4, NV5), "source copy with 0-alpha discard"; envytools' pixel model drops such a pixel first on NV1 and NV3 (`nv01_pgraph_rop`, `nv03_pgraph_rop`). NV4 and later unmeasured; a filtered source's alpha none cited, the nearest texel's taken |
 
 ## Scan-out
 

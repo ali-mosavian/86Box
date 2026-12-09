@@ -1310,12 +1310,14 @@ typedef enum gfx3d_key_taps_t {
     GFX3D_KEY_TAPS_HEAVIEST /* the tap the filter weighs most: on each axis the next texel from a weight of half on */
 } gfx3d_key_taps_t;
 
-/* What the lowest bit of a surface's nearest texel's alpha does, its colour as ARGB8888 as a tap's
-   (gfx3d_blit_source_t.alpha_mask). */
+/* What the alpha of a surface's nearest texel does, its colour as ARGB8888 as CHANNELS converts it, a CI8 texel's
+   its palette entry, a filtered source's too (gfx3d_blit_source_t.alpha_mask); a pixel that stores nothing does so
+   before the depth test, the keys and the raster operation. */
 typedef enum gfx3d_alpha_mask_t {
     GFX3D_ALPHA_MASK_OFF,
-    GFX3D_ALPHA_MASK_DROP,  /* clear: the pixel stores nothing */
-    GFX3D_ALPHA_MASK_OPAQUE /* set: the blend's source alpha is FFh */
+    GFX3D_ALPHA_MASK_DROP,      /* its lowest bit clear: the pixel stores nothing */
+    GFX3D_ALPHA_MASK_OPAQUE,    /* its lowest bit set: the blend's source alpha is FFh */
+    GFX3D_ALPHA_MASK_DROP_ZERO  /* 0: the pixel stores nothing (doc/gfx3d/rules.md) */
 } gfx3d_alpha_mask_t;
 
 /* A residual added to a surface's colour, as the ATI Rage XL's IDCT adds its decoded blocks to the scaled prediction:

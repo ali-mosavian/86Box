@@ -1426,8 +1426,11 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     if (src->bounded && !ref_inside(view, src->surface.wrap, a, ref_bytes(src->surface.format)))
         return 0;
     out->k = ref_read(1, m, view, &src->surface, u, v);
-    /* a clear lowest alpha bit of the nearest texel stores nothing; a set one makes the source alpha FFh */
+    /* a clear lowest alpha bit of the nearest texel, or under DROP_ZERO an alpha of 0, stores nothing; a set lowest bit
+       makes the source alpha FFh */
     if ((src->alpha_mask == GFX3D_ALPHA_MASK_DROP) && !((ref_texel_color(op, u, v, out->k, m, view) >> 24) & 1))
+        return 0;
+    if ((src->alpha_mask == GFX3D_ALPHA_MASK_DROP_ZERO) && !(ref_texel_color(op, u, v, out->k, m, view) >> 24))
         return 0;
     if (filtered_yuv)
         c = ref_yuv_filtered(op, r, i, j, u, v, m, view); /* which reads the pixel's Y alone, not its pair */
@@ -3866,7 +3869,7 @@ test_key_taps(void)
         }
         op.source.palette    = palette;
         op.source.key_taps   = (i % 5) ? (gfx3d_key_taps_t) (1 + next() % 2) : GFX3D_KEY_TAPS_NONE;
-        op.source.alpha_mask = (gfx3d_alpha_mask_t) (next() % 3);
+        op.source.alpha_mask = (gfx3d_alpha_mask_t) (next() % 4);
         switch (next() % 3) {
             case 0:
                 random_range(&op.source_key, GFX3D_FMT_ARGB8888);
@@ -3966,14 +3969,19 @@ test_key_taps(void)
         }
     }
 
-    for (int n = 0; n < 200; n++) { /* each pixel's own texel, its alpha's lowest bit dropping it or making it opaque */
-        const int opaque = n % 2;
-        uint32_t  t[8];
-        uint32_t  d[8];
+    for (int n = 0; n < 300; n++) { /* each pixel's own texel, its alpha's lowest bit dropping it or making it opaque, or
+                                        an alpha of 0 dropping it */
+        static const uint32_t alphas[4] = { 0x00, 0x01, 0x02, 0xff };
+        const int             opaque    = (n % 3) == 1;
+        const int             zero      = (n % 3) == 2;
+        uint32_t              t[8];
+        uint32_t              d[8];
 
         for (int k = 0; k < 8; k++) {
             t[k] = next();
             d[k] = next();
+            if (zero)
+                t[k] = (t[k] & 0x00ffffff) | (alphas[(n / 3 + k) % 4] << 24);
         }
         memcpy(vram, t, sizeof(t));
         memcpy(vram + 256, d, sizeof(d));
@@ -3985,7 +3993,7 @@ test_key_taps(void)
         op.source.surface.format       = GFX3D_FMT_ARGB8888;
         op.source.surface.buffer.pitch = 64;
         op.source.convert              = GFX3D_CONVERT_CHANNELS;
-        op.source.alpha_mask           = opaque ? GFX3D_ALPHA_MASK_OPAQUE : GFX3D_ALPHA_MASK_DROP;
+        op.source.alpha_mask           = opaque ? GFX3D_ALPHA_MASK_OPAQUE : (zero ? GFX3D_ALPHA_MASK_DROP_ZERO : GFX3D_ALPHA_MASK_DROP);
         if (opaque) { /* S by its alpha over D, the alpha 0 but where the mask makes it FFh */
             op.blend.enable         = 1;
             op.blend.src            = GFX3D_BLEND_SRC_ALPHA;
@@ -3997,15 +4005,58 @@ test_key_taps(void)
         op.rect_count = 1;
         gfx3d_blit_memory(&vram_mem, &op);
         for (int k = 0; k < 8; k++) {
-            const uint32_t set  = (t[k] >> 24) & 1;
+            const uint32_t set  = zero ? (t[k] >> 24) : ((t[k] >> 24) & 1);
             const uint32_t want = opaque ? (set ? (0xff000000 | t[k]) : d[k]) : (set ? t[k] : d[k]);
             uint32_t       got;
 
             memcpy(&got, vram + 256 + 4 * k, 4);
             if ((got & (opaque ? 0x00ffffff : 0xffffffff)) != (want & (opaque ? 0x00ffffff : 0xffffffff))) {
-                fprintf(stderr, "alpha mask, %s, texel %08x over %08x: %08x, not %08x\n", opaque ? "opaque" : "drop", t[k], d[k], got, want);
+                fprintf(stderr, "alpha mask, %s, texel %08x over %08x: %08x, not %08x\n",
+                        opaque ? "opaque" : (zero ? "drop zero" : "drop"), t[k], d[k], got, want);
                 failures++;
-                n = 200;
+                n = 300;
+                break;
+            }
+        }
+    }
+
+    for (int n = 0; n < 50; n++) { /* CI8 texels by their palette entries' alpha: 0 drops the pixel, 1, 2 and FFh keep it */
+        static const uint32_t alphas[4] = { 0x00, 0x01, 0x02, 0xff };
+        uint8_t               t[8];
+        uint32_t              d[8];
+
+        for (int k = 0; k < 256; k++)
+            palette[k] = (next() & 0x00ffffff) | (alphas[(k + n) % 4] << 24);
+        for (int k = 0; k < 8; k++) {
+            t[k] = (uint8_t) next();
+            d[k] = next();
+        }
+        memcpy(vram, t, sizeof(t));
+        memcpy(vram + 256, d, sizeof(d));
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_CI8;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.source.palette              = palette;
+        op.source.alpha_mask           = GFX3D_ALPHA_MASK_DROP_ZERO;
+        rects[0]                       = (gfx3d_blit_rect_t) { 0, 0, 8, 1, 0, 0, 0, 0 };
+        op.rects                       = rects;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int k = 0; k < 8; k++) {
+            const uint32_t want = (palette[t[k]] >> 24) ? palette[t[k]] : d[k];
+            uint32_t       got;
+
+            memcpy(&got, vram + 256 + 4 * k, 4);
+            if (got != want) {
+                fprintf(stderr, "alpha mask, drop zero, CI8 %02x of %08x over %08x: %08x, not %08x\n", t[k], palette[t[k]],
+                        d[k], got, want);
+                failures++;
+                n = 50;
                 break;
             }
         }

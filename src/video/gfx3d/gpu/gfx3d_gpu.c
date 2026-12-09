@@ -2625,9 +2625,9 @@ step_of_one(const gfx3d_step_t *s)
 }
 
 /* Whether a blit only copies a rectangle of pixels between buffers of one format of whole bytes in the memory drawn
-   to, every bit of which the format packs, neither swapping its bytes: unselected, unbounded, not packed 24 bpp, and
-   through no transparent pattern, whose clear bits leave their pixels as they are whatever the raster operation
-   reads. */
+   to, every bit of which the format packs, neither swapping its bytes: unselected, unbounded, not packed 24 bpp,
+   unmasked by its texels' alpha, and through no transparent pattern, whose clear bits leave their pixels as they are
+   whatever the raster operation reads. */
 static int
 plain_copy(const gfx3d_blit_t *op)
 {
@@ -2646,7 +2646,8 @@ plain_copy(const gfx3d_blit_t *op)
         && !op->source.surface.buffer.byte_xor && !op->dst.buffer.byte_xor
         && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)
         && !gfx3d_format_ten_bits(format) && (op->source.convert == GFX3D_CONVERT_BYTES)
-        && (op->source.filter != GFX3D_FILTER_LINEAR) && step_of_one(&op->source.x) && step_of_one(&op->source.y)
+        && (op->source.filter != GFX3D_FILTER_LINEAR) && (op->source.alpha_mask == GFX3D_ALPHA_MASK_OFF)
+        && step_of_one(&op->source.x) && step_of_one(&op->source.y)
         && (op->precision == GFX3D_BLIT_STORED) && ((op->write_mask & all) == all)
         && (op->source_key.mode == GFX3D_KEY_OFF) && (op->dest_key.mode == GFX3D_KEY_OFF)
         && (op->result_key.mode == GFX3D_KEY_OFF) && (op->outcome[0].action == GFX3D_BLIT_STORE_ROP)

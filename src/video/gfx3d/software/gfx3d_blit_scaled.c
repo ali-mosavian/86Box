@@ -277,17 +277,27 @@ tapped_key(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
     return nearest;
 }
 
-/* The alpha mask on a sample, its nearest texel (u, v) of raw bits raw: a clear lowest bit stores nothing, or a set one
-   makes the blend's source alpha FFh. */
+/* The alpha mask on a sample, its nearest texel (u, v) of raw bits raw: a clear lowest bit, or under DROP_ZERO an
+   alpha of 0, stores nothing, or a set lowest bit makes the blend's source alpha FFh. */
 static void
 alpha_masked(const blit_t *b, int u, int v, uint32_t raw, sample_t *out)
 {
-    const uint32_t set = (texel_color(b, u, v, raw) >> 24) & 1;
+    const uint32_t alpha = texel_color(b, u, v, raw) >> 24;
 
-    if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_DROP) && !set)
-        out->stores = 0;
-    else if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_OPAQUE) && set)
-        out->argb |= 0xff000000;
+    switch (b->op->source.alpha_mask) {
+        case GFX3D_ALPHA_MASK_DROP:
+            out->stores = out->stores && (alpha & 1);
+            break;
+        case GFX3D_ALPHA_MASK_OPAQUE:
+            if (alpha & 1)
+                out->argb |= 0xff000000;
+            break;
+        case GFX3D_ALPHA_MASK_DROP_ZERO:
+            out->stores = out->stores && alpha;
+            break;
+        default:
+            break;
+    }
 }
 
 void
