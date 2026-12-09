@@ -42,6 +42,9 @@
  *            range and not in range, and OV0_CMP_MIX's OR or AND [1]. At
  *            8 bpp and in aIndex 88 the index is each colour channel, as
  *            the DDX keys it at 8 bpp [2].
+ *          - OV0_P1_BLANK_LINES_AT_TOP and _P23_: blank source lines
+ *            above and below the surface's, scaled with them [1], each
+ *            YCbCr black (inferred).
  *          - DISP_MERGE_CNTL's key mode, which shows the overlay where
  *            the key mix is true.
  *          - The DVD subpicture unit at 540h to 588h (vid_ati_subpic.c),
@@ -579,6 +582,50 @@ subpic_only(gfx3d_overlay_t *o)
 }
 
 /* ------------------------------------------------------------------ */
+/* Blank lines.                                                        */
+/* ------------------------------------------------------------------ */
+/* OV0_P1_BLANK_LINES_AT_TOP and OV0_P23_BLANK_LINES_AT_TOP, each field
+   bits wide [1]. */
+typedef struct blank_reg_t {
+    uint32_t     reg;
+    unsigned int bits;
+} blank_reg_t;
+
+static const blank_reg_t blank_regs[2] = {
+    { ATI_OV0_P1_BLANK_LINES,  12 },
+    { ATI_OV0_P23_BLANK_LINES, 11 },
+};
+
+/* YCbCr black: Y, Cb, Cr. */
+#define YUV_BLACK 0x108080
+
+/* For DVD letterboxing the scaler shows BLNK_LN_AT_TOP_M1 + 1 blank
+   source lines, a signed field (-1 for none), then ACTIVE_LINES_M1 + 1
+   lines of the surface, then blank lines to the window's end, scaling
+   them all [1]: its taps reach across the edges. P23 holds a planar
+   source's U and V; a packed source's chroma lies in its P1 lines (the
+   DDX writes P23 7FFh for YUY2 [2], 7189 007707FFh). The guide says
+   "black": YCbCr black, which the transform makes black, and black
+   through the gamma unit for an RGB source (inferred). */
+static void
+blank_lines(const radeon_t *dev, gfx3d_overlay_t *o, int yuv)
+{
+    const uint32_t black = yuv ? YUV_BLACK : (o->palette ? (o->palette[0] & 0xffffff) : 0);
+
+    for (int k = 0; k < 2; k++) {
+        const blank_reg_t *b    = &blank_regs[k && o->planar_steps];
+        const uint32_t     reg  = active(dev, b->reg);
+        const uint32_t     mask = (1u << b->bits) - 1;
+        const uint32_t     sign = 1u << (b->bits - 1);
+
+        o->blank_top[k]   = (int) ((reg & mask) ^ sign) - (int) sign + 1;
+        o->active_rows[k] = ((reg >> 16) & mask) + 1;
+        o->blank[k]       = black;
+    }
+    o->step_y.limit = o->planar_y.limit = INT32_MAX;
+}
+
+/* ------------------------------------------------------------------ */
 /* Buffers.                                                            */
 /* ------------------------------------------------------------------ */
 /* The most bytes of buffers copied in: no driver's overlay is near it. */
@@ -599,9 +646,9 @@ buffer(gfx3d_buffer_t *b, int32_t last_row, uint64_t row_bytes)
     return (ov0_buffer_t) { b, (last_row < 0) ? 0 : (uint64_t) last_row * b->pitch + row_bytes };
 }
 
-/* The buffers o reads, as far as its steps' limits reach: the source
-   (a 4:2:2 one's chroma pairs on their own steps), a planar source's U
-   and V planes, the subpicture. How many. */
+/* The buffers o reads, as far as their active lines and its steps'
+   limits reach: the source (a 4:2:2 one's chroma pairs on their own
+   steps), a planar source's U and V planes, the subpicture. How many. */
 static unsigned
 buffers(gfx3d_overlay_t *o, ov0_buffer_t *b)
 {
@@ -611,9 +658,9 @@ buffers(gfx3d_overlay_t *o, ov0_buffer_t *b)
 
     if (o->chroma_x.denominator)
         row = MAX(row, ((uint64_t) o->chroma_x.limit + 1) * 4);
-    b[n++] = buffer(&o->source.buffer, o->step_y.limit, row);
+    b[n++] = buffer(&o->source.buffer, (int32_t) o->active_rows[0] - 1, row);
     for (int k = 0; o->planar_steps && (k < 2); k++)
-        b[n++] = buffer(&o->chroma[k], o->planar_y.limit, (uint64_t) o->planar_x[k].limit + 1);
+        b[n++] = buffer(&o->chroma[k], (int32_t) o->active_rows[1] - 1, (uint64_t) o->planar_x[k].limit + 1);
     if (sp->enable)
         b[n++] = buffer(&o->subpicture.pixels, sp->bottom - sp->top, (uint64_t) (sp->right >> 2) + 1);
     return n;
@@ -728,6 +775,7 @@ radeon_ov0_draw(svga_t *svga, int displine)
     if (yuv)
         lin_trans(dev, &o.yuv);
     o.palette = gamma_ramp(dev, scale);
+    blank_lines(dev, &o, yuv);
     if ((scale & SIGNED_UV) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
         unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
     ati_subpic_describe(&dev->subpic, scan.base, &o.subpicture);

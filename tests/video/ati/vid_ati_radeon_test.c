@@ -3416,6 +3416,61 @@ overlay_pick_nearest_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* Cb, B on the ramp's transform, of output pixel x on line y. */
+static int
+overlay_b(int y, int x)
+{
+    return (int) (overlay_line(y)[x] & 0xff);
+}
+
+/* OV0_P1_BLANK_LINES_AT_TOP (M6 RRG p. 2-233): BLNK_LN_AT_TOP_M1 + 1
+   blank source lines, a signed field (-1 for none), ACTIVE_LINES_M1 + 1
+   lines of the surface, then blank lines to the window's end, scaled
+   with them. Blank is YCbCr black, Y 10h and Cb Cr 80h (inferred: the
+   guide says "black"), G and B on the ramp's transform. P23 holds a
+   planar source's chroma: a packed source's lies in its P1 lines and
+   keeps its colour under the DDX's P23 7FFh (radeon_video.c
+   RADEONDisplayVideo). Luma 235 on every line, 100 on line 2. */
+static void
+overlay_blank_lines_tests(void)
+{
+    bitmap_t *bm;
+    int       cb;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 320; x++)
+            dev->svga.vram[0x70000 + y * 640 + x * 2] = (y == 2) ? 100 : 235;
+    wr(0x0434, 0x000007ff);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) | 0x8);
+    dev->svga.vblank_start(&dev->svga);
+    cb = overlay_b(10, 100);
+    CHECK(overlay_b(200, 100) == cb && cb != 0x80);
+
+    /* Two blank lines, two of the surface, then blank. */
+    wr(0x0430, 0x00010001);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(0, 100) == 0x10 && overlay_b(0, 100) == 0x80 && overlay_g(1, 100) == 0x10);
+    CHECK(overlay_g(2, 100) == 235 && overlay_g(3, 100) == 235 && overlay_b(3, 100) == cb);
+    CHECK(overlay_g(4, 100) == 0x10 && overlay_b(4, 100) == 0x80 && overlay_g(200, 100) == 0x10);
+
+    /* Below -1 the surface starts that many lines in: line 2 at the top. */
+    wr(0x0430, 0x00ef0ffd);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(0, 100) == 100 && overlay_g(1, 100) == 235);
+
+    /* Filtered, scaled up 2:1: the lines across an edge blend. */
+    wr(0x0430, 0x00010001);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) & ~0x8u);
+    wr(0x0424, 0x00080000);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(4, 100) == 235 && overlay_g(6, 100) == 235 && overlay_g(8, 100) == 0x10);
+    CHECK(overlay_g(3, 100) > 0x10 && overlay_g(3, 100) < 235 && overlay_g(7, 100) > 0x10 && overlay_g(7, 100) < 235);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* OV0_TEST's OV0_SWAP_UV swaps Cb and Cr ahead of the transform (M6 RRG
    p. 2-248): on the ramp, B = Cb of pair 10 reads Cr, 128. */
 static void
@@ -4190,7 +4245,10 @@ ovl_lines_same(const ovl_lines_t *want)
    the right, shows from the GART as from video memory, to its last row
    and column; a change in system memory shows from the next frame; and
    the same picture as planar YUV12, Y at 70000h and U and V at 83000h
-   and 88000h, 160 bytes a line through PITCH1. */
+   and 88000h, 160 bytes a line through PITCH1, to its last chroma line
+   on line 238 and its last luma line on 239. Line 239's chroma falls
+   between that line and the blank one below it, which the filter weighs
+   in (M6 RRG p. 2-233): its white, whose chroma is the blank's, stays. */
 static void
 overlay_gart_tests(void)
 {
@@ -4230,8 +4288,9 @@ overlay_gart_tests(void)
     dev->svga.vblank_start(&dev->svga);
     line = overlay_line(10);
     CHECK(line[50] == want.px[0][50] && line[250] == want.px[0][250]);
-    line = overlay_line(239);
+    line = overlay_line(238);
     CHECK(line[50] == want.px[1][50] && line[250] == want.px[1][250]);
+    CHECK(overlay_line(239)[50] == want.px[1][50]);
     target_free(bm);
     ati_radeon7000_pci_device.close(dev);
 }
@@ -11778,6 +11837,7 @@ main(void)
     overlay_packed_chroma_tests();
     overlay_predownscale_tests();
     overlay_pick_nearest_tests();
+    overlay_blank_lines_tests();
     overlay_swap_uv_tests();
     overlay_subpic_regs_tests();
     overlay_subpic_tests();

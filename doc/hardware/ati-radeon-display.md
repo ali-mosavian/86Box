@@ -1047,8 +1047,8 @@ Both drivers agree with this: the 7189 driver leaves DISP_PIPE_DELAY at 8 and wr
 rectangle as is (less one at right and bottom); the DDX writes 408h = 0 and adds 8 to X on R100, RV100 and RV200
 (x_off; 0 on R200 and later). The DDX writes its exclusive right and bottom edges into OV0_Y_X_END, so its window is
 one pixel wider and taller than the drawable. The window is not double-buffered. Under double scan the DDX doubles Y.
-The guide shows blank lines above the active lines (P1_BLNK_LN_AT_TOP) and below them; the model does not, and holds
-the vertical taps at the first and last active line and the horizontal taps at the END pixel.
+The scaler shows blank lines above and below the active lines (see Vertical scaling); the vertical taps hold at the
+first line of the window's source and the horizontal taps at the END pixel.
 
 ### Horizontal scaling
 
@@ -1110,9 +1110,9 @@ and limits downscaling to 16:1 (DDX radeon_video.c).
 | OV0_P1_V_ACCUM_INIT | [1:0] | MAX_LN_IN_PER_LN_OUT | Lines loaded per output line; reset 1 |
 | | [25:15] | P1_V_ACCUM_INIT | Start, 6.5 |
 | OV0_P23_V_ACCUM_INIT | [1:0], [24:15] | | Chroma, 5.5 |
-| OV0_P1_BLANK_LINES_AT_TOP | [11:0] | P1_BLNK_LN_AT_TOP | Blank lines; reset FFFh (none) |
+| OV0_P1_BLANK_LINES_AT_TOP | [11:0] | P1_BLNK_LN_AT_TOP_M1 | Blank lines − 1, signed; reset FFFh (none) |
 | | [27:16] | P1_ACTIVE_LINES_M1 | Source height − 1 |
-| OV0_P23_BLANK_LINES_AT_TOP | [10:0], [26:16] | | Chroma |
+| OV0_P23_BLANK_LINES_AT_TOP | [10:0], [26:16] | | The same for a planar source's U and V |
 
 ```text
 model:  V_INC read whole is .20;  line(o) = acc − 3.0 + o * V_INC   (four-tap, STEP_BY code 0)
@@ -1125,6 +1125,15 @@ DDX:    V_INC = (src_h << 20) / drw_h   (<< 21 interlaced, << 19 double scan)
 The accumulator steps once per line the CRTC scans, as the DDX's V_INC shift implies (radeon_video.c
 RADEONDisplayVideo: one more interlaced, one less double-scanned); under interlace each field starts it over (model;
 overlay_vscan_tests).
+
+For DVD letterboxing the scaler shows BLNK_LN_AT_TOP_M1 + 1 blank source lines, then ACTIVE_LINES_M1 + 1 lines of
+the surface, then blank lines to the window's end, scaling them all (M6 RRG p. 2-233); a value below −1 starts the
+surface that many lines in. P23 is for a planar source's U and V: a packed source's chroma lies in its P1 lines, and
+the DDX writes P23 7FFh (one active line) for YUY2, 7189 007707FFh, both showing colour on every line. The guide says
+only "black": the model's blank is YCbCr black, Y 10h and Cb Cr 80h, which the drivers' transforms make black, and
+black through the gamma unit for an RGB source (inferred). The vertical filter weighs a blank line as any other, so
+the line under the surface's last one blends into black when its taps reach past it (a planar source's last luma line
+at 1:1); above the first line the taps hold at it (`overlay_blank_lines_tests`, `overlay_gart_tests`).
 
 ### Filters
 
@@ -1568,8 +1577,9 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   PREDWNSC as a 2:1 drop;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
-  switch; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; no
-  blank lines round the active lines; filter sums in 32nds rounded to nearest and clamped to a byte.
+  switch; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
+  lines YCbCr black (Y 10h, Cb Cr 80h), weighed by the filter, the taps held above the first line; filter sums in
+  32nds rounded to nearest and clamped to a byte.
 
 ## Sources
 

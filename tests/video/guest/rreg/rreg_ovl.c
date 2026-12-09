@@ -1338,7 +1338,12 @@ blank_lines(rr *r)
     c.v[O_P23BL] = 29u << 16 | 4;
     ov_show(r, &c);
     ov_shot(r, "blank-lines", &c);
-    rr_note(r, "rows 0-9 and 70-119 of the window blank (one colour, open), rows 10-69 source lines 0-59");
+    c.v[O_P23BL] = 0x7ff;
+    ov_show(r, &c);
+    ov_shot(r, "blank-lines-p23", &c);
+    rr_note(r, "rows 0-9 and 70-119 of the window blank (one colour, open; the model shows Y 10h, Cb Cr 80h through the "
+               "transform), rows 10-69 source lines 0-59; blank-lines-p23 is the same with P23 at the DDX's 7FFh for "
+               "this packed source, which the model ignores, keeping the chroma on every P1 line");
 }
 
 static void
