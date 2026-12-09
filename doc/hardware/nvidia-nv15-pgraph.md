@@ -447,8 +447,8 @@ reprogram PGRAPH after it.
 | 4 | LIMIT_COLOR | Drawing exceeded the color surface limit. |
 | 5 | LIMIT_ZETA | Drawing exceeded the zeta surface limit. |
 | 6 | ILLEGAL_MTHD | The class has no such method, or the method is reserved for software. |
-| 7 | DMA_R_PROTECTION | A read through a DMA object violated it. |
-| 8 | DMA_W_PROTECTION | A write through a DMA object violated it. |
+| 7 | DMA_R_PROTECTION | A read through a DMA object violated it. The model raises it on the TNT and TNT2 for an M2MF copy past its input object ([2D](nvidia-nv15-2d.md), `39h`); no `NSTATUS` bit (nvhw `nv04_pgraph_blowup` maps none). |
+| 8 | DMA_W_PROTECTION | A write through a DMA object violated it; the same for the M2MF output. |
 | 9 | FORMAT_EXCEPTION | A Direct3D vertex (`54h`/`55h`/`94h`/`95h`, its last word) finished without a 3D colour format (`SURF_FORMAT` bits 11:8 = 0), under `DEBUG_3` bit 22; `NSTATUS` INVALID_STATE (envytools' `MthdD3D56TlvUv`, nvhw `nv04_pgraph_blowup`). |
 | 10 | PATCH_EXCEPTION | The object's contexts do not form a valid patch. |
 | 11 | STATE_INVALID | Required state was not set. |

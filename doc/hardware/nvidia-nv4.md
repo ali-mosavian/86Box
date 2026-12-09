@@ -697,6 +697,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   Masked to `7FFFh`, every line read 31488 bytes on instead of 1280 back, and
   Quake III's screenshots came out black with bands of unrelated VRAM. Found
   by tracing the class 39h methods (`NV4_TRACE`) of a screenshot.
+- An M2MF copy past its input or output DMA object is a PGRAPH error,
+  `NSOURCE` DMA_R_PROTECTION or DMA_W_PROTECTION, with no record; the NV10
+  family writes `4000h` to the record instead ([2D chapter](nvidia-nv15-2d.md)).
+  Before, the copy waited in CACHE1, and XP 6.50 restarted the guest when
+  the client freed the channel.
 - PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
   (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
   value). nouveau's NV04 PGRAPH init never writes it: with access off, its

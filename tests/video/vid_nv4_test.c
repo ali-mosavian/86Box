@@ -7021,6 +7021,46 @@ test_2d_m2mf_negative_pitch(void)
     nv3_rig_destroy(r);
 }
 
+/* M2M014: on the TNT and TNT2 an M2MF copy past its input or output DMA object's limit is a PGRAPH error, NSOURCE
+   DMA_R_PROTECTION (bit 7) for the input and DMA_W_PROTECTION (bit 8) for the output (rnndb's nv4_pgraph.xml,
+   nouveau's nv04_gr_nsource), with FIFO access off; the method is taken, nothing is copied and no record is written.
+   NVIDIA's RM (grService) and nouveau acknowledge it and turn FIFO access on again. Before, the copy waited in CACHE1. */
+static void
+test_2d_m2mf_fault(void)
+{
+    static const struct {
+        uint32_t in, out, nsource;
+    } cases[] = { { 0x7fff0000, 0x2000, 0x80 }, { 0x1000, 0x7fff0000, 0x100 } };
+
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return; /* the NV10 family writes the fault to the transfer's record */
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r    = nv4_2d_setup(4, 0x39, 0);
+        uint8_t   *vram = nv3_rig_vram(r);
+
+        memset(vram + 0x1000, 0x5a, 0x10);
+        put32(r, 0x1c, 0xffffffff); /* notifier 1's status word */
+        nv4_method(r, 1, 0x180, H_VRAM);
+        nv4_method(r, 1, 0x184, H_VRAM);
+        nv4_method(r, 1, 0x188, H_VRAM);
+        nv4_method(r, 1, 0x30c, cases[c].in);
+        nv4_method(r, 1, 0x310, cases[c].out);
+        nv4_method(r, 1, 0x314, 0x10);
+        nv4_method(r, 1, 0x318, 0x10);
+        nv4_method(r, 1, 0x31c, 0x10);
+        nv4_method(r, 1, 0x320, 1);
+        nv4_method(r, 1, 0x324, 0x101);
+        nv4_method(r, 1, 0x328, 0);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr &&
+                  rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400720) & 1),
+              "offsets %08x to %08x: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, FIFO %08x", cases[c].in,
+              cases[c].out, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400720));
+        CHECK(vram32(r, 0x1c) == 0xffffffff && vram32(r, 0x2000) == 0, "offsets %08x to %08x: record %08x, output %08x",
+              cases[c].in, cases[c].out, vram32(r, 0x1c), vram32(r, 0x2000));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* M2MF's FORMAT (rnndb's INPUT_INC and OUTPUT_INC): byte i of a line moves from OFFSET_IN + i x the input increment
    to OFFSET_OUT + i x the output increment, LINE_LENGTH_IN bytes a line, and the bytes between stay. XP 29.57's
    vppConvert packs YV12's planes into YUY2 with 0201h (luma) and 0401h (chroma); vppColourControl takes the luma out
@@ -8449,6 +8489,7 @@ static const test_t twod_tests[] = {
     { "blend operations", test_2d_blend_operations },
     { "context notifier binds",    test_2d_context_notify_bind     },
     { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
+    { "M2MF fault",                test_2d_m2mf_fault              },
     { "M2MF increments",           test_2d_m2mf_increments         },
     { "M2MF bus time",            test_2d_m2mf_bus_time           },
     { "palette bus time",          test_2d_palette_bus_time        },

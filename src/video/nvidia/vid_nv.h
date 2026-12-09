@@ -505,7 +505,7 @@ typedef struct nv_chip_t {
     uint8_t  graph_bind_stores_first;     /* a wrong-class bind that DMA_CHECK refuses still writes RAMIN (NV5) */
     uint32_t graph_surface_limit_reset;   /* the surfaces' limit (BLIMIT) at reset; bit 31 TYPE_NULL: no limit */
     uint8_t  graph_fifo_access_reset;     /* PGRAPH_FIFO method access at reset (nv4ref.h: enabled on NV4) */
-    uint8_t  graph_m2mf_fault_notify;     /* a refused M2MF copy still writes a fault notifier */
+    uint8_t  graph_m2mf_fault_notify;     /* a faulting M2MF copy writes 4000h to its record, else raises a PGRAPH error */
     uint32_t graph_m2mf_format_reserved;  /* M2MF FORMAT bits that must be clear: 7:3 on the TNT, all but the
                                              increments from NV5 on (envytools' MthdM2mfFormat) */
     uint8_t  graph_2d_formats;            /* images draw X8R8G8B8 pixels into Y8, R5G6B5 and 32-bit surfaces, and

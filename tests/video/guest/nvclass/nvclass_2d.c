@@ -2764,8 +2764,9 @@ static void case_dvd_negative_out(nvc *n, u32 cls)
 
 /* M2M011, M2M013, M2M014: a transfer's record goes to notifier 1 of the M2MF's notifier DMA (envytools hwtest
    MthdM2mfTrigger; nvidia-nv15-2d.md, M2MF): status 0 for a copy, with BUFFER_NOTIFY bit 0 the PGRAPH interrupt as
-   well, which the RM acknowledges; 4000h for a DMA fault on the NV10 family (OFFSET_OUT past the DMA's limit). The
-   TNT's fault is the model's hold, logged. */
+   well, which the RM acknowledges; 4000h for a DMA fault on the NV10 family (OFFSET_OUT past the DMA's limit). On the
+   TNT and TNT2 the fault is a PGRAPH error (NSOURCE DMA_W_PROTECTION, rnndb's nv4_pgraph.xml) with no record, so the
+   case runs where the RM lets the channel go on after an error. */
 static void case_m2mf_record(nvc *n, int fault)
 {
     static nvc_target t;
@@ -2773,8 +2774,10 @@ static void case_m2mf_record(nvc *n, int fault)
     u32               h, src, words[8], x, y, status;
     u8                bytes[64];
     nvc_case_begin(n, fault ? "39-m2mf-limit-fault" : "39-m2mf-buffer-notify");
-    if (fault && hold_restarts_guest(n))
+    if (fault && n->chip < 0x10 && !acks_data_errors(n)) {
+        nvc_case_skip(n, "this RM stops the channel after a PGRAPH error");
         return;
+    }
     nvc_target_init(n, &t, NVC_S_Y8, 32, 8, 0x11);
     for (x = 0; x < sizeof(bytes); x++)
         bytes[x] = (u8) (x * 11 + 5);
@@ -2802,7 +2805,7 @@ static void case_m2mf_record(nvc *n, int fault)
     }
     nvc_mv(n, AUX, 0x30C, words, 8);
     if (fault && n->chip < 0x10)
-        sync_held(n, AUX, "copy past the limit");
+        sync_data_error(n, AUX, "copy past the limit");
     else
         nvc_sync(n, AUX, fault ? "copy past the limit" : "copy");
     status = n->skipping ? 0 : *(volatile u16 *) (rec + 0x0E);
@@ -2813,8 +2816,8 @@ static void case_m2mf_record(nvc *n, int fault)
                 nvc_ref_raw(&t, 2 + (int) x, 1 + (int) y, bytes[y * 16 + x]);
     } else if (n->chip >= 0x10) {
         nvc_check(n, status == 0x4000, "notifier 1 for the DMA fault: status 4000h (got %04X)", status);
-    } else if (!n->skipping) {
-        nvc_log(n, "  INFO notifier 1 status %04X (the TNT's fault is open)", status);
+    } else {
+        nvc_check(n, n->skipping || status == 0xFFFF, "notifier 1 for the DMA fault: no record (got %04X)", status);
     }
     nvc_case_end(n, &t);
 }

@@ -37,6 +37,8 @@
 #define NV4_PGRAPH_DATA_ERROR 0x2u /* NSOURCE: a method's value, or the class of the object it binds, is wrong */
 #define NV4_PGRAPH_PROTECTION_ERROR 0x4u /* NSOURCE: a surface DMA object PGRAPH cannot use */
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
+#define NV4_PGRAPH_DMA_R_PROTECTION 0x80u /* NSOURCE: a DMA read past its object (rnndb, nouveau) */
+#define NV4_PGRAPH_DMA_W_PROTECTION 0x100u /* NSOURCE: a DMA write past its object */
 #define NV4_PGRAPH_FORMAT_EXCEPTION 0x200u /* NSOURCE: a vertex finished without a 3D colour format */
 #define NV4_PGRAPH_PATCH_EXCEPTION 0x400u /* NSOURCE: a 2D object drew without PATCH_VALID (TNT family) */
 #define NV4_PGRAPH_STATE_INVALID 0x800u /* NSOURCE: a method arrived without the state it needs */

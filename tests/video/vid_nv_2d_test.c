@@ -569,7 +569,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                     .rows   = (uint32_t) p[7],
                 };
 
-                *result = nv_2d_copy(&nv, &copy);
+                *result = nv_2d_copy(&nv, &copy, NULL);
                 break;
             }
         default:

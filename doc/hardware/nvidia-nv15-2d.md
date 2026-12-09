@@ -1602,10 +1602,10 @@ where no NV15 measurement exists.
   RM made no access but its vblank handler's. XP 6.50 on NV5 restarted
   there. NV10 under 3.68, NV15 under 5.32, the NV10 family under 6.50 and
   71.86 free it each time (2D matrix runs). Not implemented: a blit whose
-  source and destination overlap with different pitches (`5Fh`, `9Fh`) and,
-  on the TNT and TNT2, an M2MF copy that faults. Every other method leaves
-  CACHE1 or raises an interrupt: the test `2d:methods never wait` sends every
-  method `0100h`–`1FFCh` of every class, with no surface bound, on each board.
+  source and destination overlap with different pitches (`5Fh`, `9Fh`).
+  Every other method leaves CACHE1 or raises an interrupt: the test
+  `2d:methods never wait` sends every method `0100h`–`1FFCh` of every class,
+  with no surface bound, on each board.
 - Context and operation methods of the NV4-style 2D classes (`4Ah`, `5Ch`–`5Fh`,
   `60h`, `61h`, `76h`, `77h`): PGRAPH runs them itself on NV10 and NV15 while
   `DEBUG_3` bits 29 and 30 are set, as for the native classes. nouveau (Linux 3.2)
@@ -1715,8 +1715,14 @@ where no NV15 measurement exists.
   error and copies nothing, as with a FORMAT taken only as a data error; a
   record the notifier object cannot take is not written. The whole transfer
   is checked against both DMA limits before any write, so a limit fault
-  copies nothing; an invalid page entry stops the copy where it occurs. Either fault writes
-  status `4000h` to the transfer notifier. The model keeps `40100Ch` as
+  copies nothing; an invalid page entry stops the copy where it occurs. On
+  the NV10 family either fault writes status `4000h` to the transfer
+  notifier. On the TNT and TNT2 it is a PGRAPH error with no record:
+  `NSOURCE` DMA_R_PROTECTION (bit 7) for the input, DMA_W_PROTECTION (bit 8)
+  for the output, FIFO access off, the method taken (rnndb's
+  `nv4_pgraph.xml` and nouveau's `nv04_gr_nsource` name the bits; NVIDIA's
+  `grService` and nouveau's `nv04_gr_intr` acknowledge the error and turn
+  FIFO access on again, writing a record only for a pending NOTIFY). The model keeps `40100Ch` as
   line count `[15:0]`, input increment `[18:16]` and output increment
   `[22:20]`. Binding `0184h` clears word C bits 31:16.
 - DVD, `38h` with overlay format 3 (TRANSPARENT): output pixel (x, y) takes IMAGEIN's Y at (x0 + x × DU_DX, y0 + y ×
@@ -1773,7 +1779,7 @@ where no NV15 measurement exists.
 | TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. The values of texels of another size than the surface's: the model converts them as images do (`7B-tfc-texel-size-convert`); envytools gives the format pair, not the pixels. |
 | DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. The input sampled for pixels a negative IMAGEOUT point clips: the model steps the input from the point as SIFM does (`2d:DVD negative point`, `38`/`88-dvd-negative-out`). |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
-| M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. On the TNT and TNT2 no source gives the fault (NVIDIA's `cl0039.h` names status 4000h for the NV10 family's record); the model holds the copy, and `39-m2mf-limit-fault` logs it there. |
+| M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. Which NSOURCE bit a TNT fault raises comes from the bits' names alone, and envytools' trigger test leaves the DMA untested ("XXX do it right"); `39-m2mf-limit-fault` traces it. |
 | `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). The model advances the read index at head 0's next vertical blank, the timing Linux 71.86's Xv and Win98 5.32's OpenGL swaps rely on (`0134h = 0` before `0130h`). |
 | Methods | `0108h` semantics, `0140h` on NV15, and which classes accept `62h` at SURFACE (`60h`, `77h`). NVIDIA's drivers send none of these. |
 | Surface validity | Which `400714h` bits NV15 requires before drawing, and the error it raises. |

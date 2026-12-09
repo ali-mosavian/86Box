@@ -18,7 +18,9 @@ nv_m2mf_increments_valid(uint32_t format)
    Without a notifier, input or output DMA object bound it is a state error and copies nothing, as does a FORMAT the
    methods took only as a data error. FORMAT's increments space the bytes of a line on each side (rnndb's INPUT_INC
    and OUTPUT_INC), as XP's vppConvert packs YV12 planes into YUY2 with 0201h and 0401h. A notifier record the DMA
-   object cannot take is not written, as NOTIFY's is not. */
+   object cannot take is not written, as NOTIFY's is not. A copy that faults on a DMA object writes status 4000h to
+   the record on the NV10 family; on the TNT and TNT2 it is a PGRAPH error, NSOURCE DMA_R_PROTECTION for the input
+   and DMA_W_PROTECTION for the output (rnndb's nv4_pgraph.xml, nouveau's nv04_gr_nsource), with no record. */
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
 {
@@ -41,9 +43,14 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
         .width     = m2mf->width,
         .rows      = m2mf->rows & 0x7ff,
     };
-    const int copied = nv_2d_copy(d, &copy);
-    if (!copied && !d->chip->graph_m2mf_fault_notify)
+    unsigned fault;
+    const int copied = nv_2d_copy(d, &copy, &fault);
+    if (!copied && !fault)
         return 0;
+    if (!copied && !d->chip->graph_m2mf_fault_notify) {
+        nv_pgraph_error(d, fault == NV_2D_COPY_INPUT_FAULT ? NV4_PGRAPH_DMA_R_PROTECTION : NV4_PGRAPH_DMA_W_PROTECTION);
+        return 1;
+    }
     nv_dma_write_notifier(d, object[1] >> 16, 1, copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT);
     if (notify)
         nv_pgraph_interrupt(d, NV4_PGRAPH_BUFFER_NOTIFY);

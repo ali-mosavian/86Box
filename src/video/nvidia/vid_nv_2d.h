@@ -240,7 +240,10 @@ typedef struct {
    [0] for the input and [1] for the output. A negative pitch walks its rows
    down through memory. Byte i of a row moves from the input row's start +
    i x increment[0] to the output row's + i x increment[1] (1, 2 or 4); the
-   bytes between stay. */
+   bytes between stay. A copy refused for a side's DMA object, its limit or
+   a page it cannot reach says which side in nv_2d_copy's `fault`. */
+enum { NV_2D_COPY_INPUT_FAULT = 1, NV_2D_COPY_OUTPUT_FAULT = 2 };
+
 typedef struct {
     uint16_t input, output;
     uint32_t offset[2];
@@ -282,7 +285,7 @@ int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor
 int      nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor,
                              uint64_t count);
 void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
-int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
+int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy, unsigned *fault);
 
 /* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, moved as gfx3d copies in the
    order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or AGP), which the

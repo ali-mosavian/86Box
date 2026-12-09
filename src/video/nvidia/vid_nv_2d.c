@@ -1356,12 +1356,20 @@ nv_2d_copier_close(nv_t *d, nv_2d_copier_t *copier)
 }
 
 int
-nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
+nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy, unsigned *fault)
 {
     const unsigned rows = copy->rows;
     const unsigned *increment = copy->increment;
     nv_dma_t input, output;
-    if (!nv_dma_load(d, copy->input, &input) || !nv_dma_load(d, copy->output, &output))
+    unsigned refused = 0;
+    if (!fault)
+        fault = &refused;
+    *fault = 0;
+    if (!nv_dma_load(d, copy->input, &input))
+        *fault = NV_2D_COPY_INPUT_FAULT;
+    else if (!nv_dma_load(d, copy->output, &output))
+        *fault = NV_2D_COPY_OUTPUT_FAULT;
+    if (*fault)
         return 0;
     if (copy->width && rows) {
         for (unsigned side = 0; side < 2; side++) {
@@ -1370,8 +1378,10 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             const int64_t last = first + (int64_t) (rows - 1) * copy->pitch[side];
             const uint32_t limit = side ? output.limit : input.limit;
             if (MIN(first, last) < 0 ||
-                (uint64_t) MAX(first, last) + nv_2d_copy_reach(copy->width, increment[side]) - 1 > limit)
+                (uint64_t) MAX(first, last) + nv_2d_copy_reach(copy->width, increment[side]) - 1 > limit) {
+                *fault = side ? NV_2D_COPY_OUTPUT_FAULT : NV_2D_COPY_INPUT_FAULT;
                 return 0;
+            }
         }
     }
 
@@ -1389,6 +1399,7 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             unsigned length = MIN(MIN(nv_2d_copy_fit(src_span, increment[0]), nv_2d_copy_fit(dst_span, increment[1])),
                                   copy->width - done);
             if (!length) {
+                *fault = nv_2d_copy_fit(src_span, increment[0]) ? NV_2D_COPY_OUTPUT_FAULT : NV_2D_COPY_INPUT_FAULT;
                 copied = 0;
                 break;
             }
