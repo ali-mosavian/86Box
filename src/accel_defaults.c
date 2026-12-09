@@ -88,10 +88,11 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .desc="Toggle pause",
         .seq="Ctrl+Alt+P"
     },
+    /* No key: Ctrl+M is the guest's, Enter to DOS programs */
     {
         .name="mute",
         .desc="Toggle mute",
-        .seq="Ctrl+M"
+        .seq=""
     },
     {
         .name="force_interpretation",

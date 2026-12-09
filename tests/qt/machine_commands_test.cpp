@@ -42,7 +42,8 @@ names(const QList<Accelerator> &table)
 /* The keys every command has until the user sets others, as the All
    shortcuts list was approved: Ctrl reads as Command on macOS. Keys the
    list leaves "Not set" are none, and a command the list does not have is
-   none of the app's. */
+   none of the app's. Mute has none: Ctrl M is the guest's, Enter to DOS
+   programs and a WordStar key. */
 TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
 {
     const QMap<QString, QString> approved = {
@@ -58,7 +59,7 @@ TEST(MachineCommands, TheDefaultsAreTheApprovedKeys)
         { "copy_raw_screenshot",  ""                },
         { "paste_as_typing",      "Ctrl+Shift+V"    },
         { "hard_reset",           ""                },
-        { "mute",                 "Ctrl+M"          },
+        { "mute",                 ""                },
         { "fast_forward",         "Ctrl+F12"        },
         { "force_interpretation", ""                },
         { "nmi",                  ""                },
