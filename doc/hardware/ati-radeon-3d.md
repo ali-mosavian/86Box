@@ -1208,7 +1208,7 @@ buffer back at the colour buffer's addresses (6.13.3276's atioglxx.dll, decompil
 Quake III and Catalyst 6.11 30100h in OpenGL on the 7000 (traces), both bits. The model draws, tests and clears the
 R100's depth at these addresses, gfx3d's block swizzle (32-bit blocks of 16×16 pixels, 16-bit of 32×16,
 `vid_ati_radeon_surface.c`), and the RV100's in rows or as DEPTHPITCH's bits tile it (`threed_depth_tiling_tests`,
-`rv100_depth_tiling_tests`).
+`rv100_depth_tiling_tests`; rreg `rreg-e-depth-rv100-tiled`).
 
 ### Textures
 

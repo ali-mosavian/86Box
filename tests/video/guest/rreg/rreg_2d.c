@@ -325,11 +325,11 @@ scissor_reset(rr *r)
 {
     if (!begin(r, "rreg-2d-scissor-reset", "radeontool dump of an RV100 under VESA (Launchpad 272991); M6 RRG p. 2-119"))
         return;
-    rr_note(r, "read before this block writes any 2D register");
-    rr_check(r, "SC_RIGHT", 0x1fff, rd(r, SC_RIGHT));
-    rr_check(r, "SC_BOTTOM", 0x1fff, rd(r, SC_BOTTOM));
-    rr_check(r, "SC_BOTTOM_RIGHT", 0x1fff1fff, rd(r, SC_BOTTOM_RIGHT));
-    rr_check(r, "DEFAULT_SC_BOTTOM_RIGHT", 0x1fff1fff, rd(r, DEFAULT_SC_BOTTOM_RIGHT));
+    rr_note(r, "read before any case ran (rr_posted)");
+    rr_check(r, "SC_RIGHT", 0x1fff, rr_posted(r, SC_RIGHT));
+    rr_check(r, "SC_BOTTOM", 0x1fff, rr_posted(r, SC_BOTTOM));
+    rr_check(r, "SC_BOTTOM_RIGHT", 0x1fff1fff, rr_posted(r, SC_BOTTOM_RIGHT));
+    rr_check(r, "DEFAULT_SC_BOTTOM_RIGHT", 0x1fff1fff, rr_posted(r, DEFAULT_SC_BOTTOM_RIGHT));
 }
 
 static void

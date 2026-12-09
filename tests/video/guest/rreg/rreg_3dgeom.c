@@ -309,6 +309,7 @@ typedef struct g3 {
     u32     cfmt; /* RB3D_CNTL COLOR_FORMAT */
     rr_surf z;    /* depth buffer; z.w 0 without one */
     u32     zfmt; /* RB3D_ZSTENCILCNTL DEPTH_FORMAT */
+    u32     ztile; /* RB3D_DEPTHPITCH's tiling bits 16 and 17 on the RV100 */
 } g3;
 
 static int via_mmio; /* 1: reg() writes by MMIO (the CP stopped), else by type-0 packets on the ring */
@@ -458,21 +459,26 @@ g3_clear(rr *r, const g3 *g, u32 v)
 static void
 g3_depth(rr *r, g3 *g, u32 zfmt, u32 zs)
 {
-    g->zfmt = zfmt;
-    g->z    = rr_surface(r, (g->c.w + 31) & ~31u, (g->c.h + 15) & ~15u, depth_bytes(zfmt), 128);
+    g->zfmt  = zfmt;
+    g->ztile = 0;
+    g->z     = rr_surface(r, (g->c.w + 31) & ~31u, (g->c.h + 15) & ~15u, depth_bytes(zfmt), 128);
     reg(r, RB3D_DEPTHOFFSET, rr_mc(r, g->z.off));
     reg(r, RB3D_DEPTHPITCH, g->z.pitch / g->z.bpp);
     reg(r, RB3D_ZSTENCILCNTL, zfmt | zs);
 }
 
-/* The byte of depth pixel (x, y): rows on the RV100; on the R100 always tiled, at Mesa's address (radeon_fbo.c, the
-   3D chapter's "Depth buffer tiling"), pitch in bytes. */
+/* The byte of depth pixel (x, y): on the RV100 rows, or the colour tilings DEPTHPITCH's bits 16 and 17 give (ATI's
+   6.13.3276 atioglxx.dll, decompiled); on the R100 always tiled, at Mesa's address (radeon_fbo.c, the 3D chapter's
+   "Depth buffer tiling"), pitch in bytes. */
 static u32
 zoff(const rr *r, const g3 *g, u32 x, u32 y)
 {
     u32 p = g->z.pitch, ba, a;
-    if (!r->tcl)
-        return g->z.off + y * p + x * g->z.bpp;
+    if (!r->tcl) {
+        static u32 (*const tiled[4])(u32, u32, u32) = { 0, rr_tile_macro, rr_tile_micro, rr_tile_macro_micro };
+        u32 xb                                      = x * g->z.bpp;
+        return g->z.off + (g->ztile ? tiled[(g->ztile >> 16) & 3](p, xb, y) : y * p + xb);
+    }
     if (g->z.bpp == 4) {
         ba = (y >> 4) * (p >> 6) + (x >> 4);
         a  = ((x & 7) << 2) | ((y & 3) << 5) | ((((x & 0x10) >> 2) ^ (y & 4)) << 5) | ((ba & 3) << 8)
@@ -3471,7 +3477,7 @@ depth_layout(rr *r, g3 *g, const char *what)
             }
         }
     char w[96];
-    rr_sprintf(w, sizeof(w), "%s: depth pixels off at the %s address", what, r->tcl ? "tiled" : "linear");
+    rr_sprintf(w, sizeof(w), "%s: depth pixels off at the %s address", what, (r->tcl || g->ztile) ? "tiled" : "linear");
     rr_check(r, w, 0, bad);
 }
 
@@ -3490,6 +3496,35 @@ e_depth_linear(rr *r)
         return;
     g3_depth(r, &g, 0, 0);
     depth_layout(r, &g, "16-bit");
+    g3_close(r);
+}
+
+static void
+e_depth_rv100_tiled(rr *r)
+{
+    static const char *what[3][2] = {
+        { "16-bit macro",           "32-bit macro"           },
+        { "16-bit micro",           "32-bit micro"           },
+        { "16-bit macro and micro", "32-bit macro and micro" }
+    };
+    g3 g;
+    if (!rr_case(r, "rreg-e-depth-rv100-tiled",
+                 "3D chapter Depth buffer tiling: the RV100's depth in the colour tilings under DEPTHPITCH bits 16 and "
+                 "17 (6.13.3276 atioglxx.dll, decompiled; Catalyst 6.2, 6.11 and XP in-box traces set both)"))
+        return;
+    if (r->tcl) {
+        rr_skip(r, "RV100 only; the R100 tiles depth its own way (rreg-e-depth-tiled)");
+        return;
+    }
+    if (!g3_open(r, &g, 128, 32, CFMT_ARGB8888))
+        return;
+    for (u32 t = 1; t <= 3; t++)
+        for (u32 k = 0; k < 2; k++) {
+            g3_depth(r, &g, k ? 4 : 0, 0);
+            g.ztile = t << 16;
+            reg(r, RB3D_DEPTHPITCH, (g.z.pitch / g.z.bpp) | g.ztile);
+            depth_layout(r, &g, what[t - 1][k]);
+        }
     g3_close(r);
 }
 
@@ -4467,6 +4502,7 @@ rr_cases_3dgeom(rr *r)
     e_zfloat(r);
     e_depth_endian(r);
     e_depth_linear(r);
+    e_depth_rv100_tiled(r);
     e_depth_tiled(r);
     e_hiz(r);
     e_zcomp(r);

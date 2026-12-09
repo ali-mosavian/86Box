@@ -128,6 +128,24 @@ rr_vfill32(rr *r, u32 off, u32 bytes, u32 v)
         vwr32(r, off + i, v);
 }
 
+static const u32 posted_regs[4] = { 0x1644, 0x164c, 0x16f0, 0x16e8 };
+
+void
+rr_posted_read(rr *r)
+{
+    for (u32 i = 0; i < 4; i++)
+        r->posted[i] = rd(r, posted_regs[i]);
+}
+
+u32
+rr_posted(const rr *r, u32 off)
+{
+    for (u32 i = 0; i < 4; i++)
+        if (posted_regs[i] == off)
+            return r->posted[i];
+    return 0xffffffffu;
+}
+
 u32
 rr_tile_micro(u32 p, u32 xb, u32 y)
 {

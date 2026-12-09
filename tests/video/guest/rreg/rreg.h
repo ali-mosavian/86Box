@@ -49,6 +49,9 @@ typedef struct rr {
     u32 wptr;     /* the next dword to write */
     int cp_on;
 
+    /* registers as POST left them (rr_posted) */
+    u32 posted[4];
+
     /* the case in progress and the counts */
     const char *case_id;
     u32         case_no;
@@ -163,6 +166,12 @@ u32 rr_alloc(rr *r, u32 bytes, u32 align);
    128 bytes by 16 lines, laid out as macro tiles of pitch 2p and half the lines (the pairs and both: ATI's
    6.13.3276 atioglxx.dll, decompiled). */
 u32 rr_tile_micro(u32 p, u32 xb, u32 y);
+
+/* The registers whose reset values a case checks after other blocks have run, read once before any case: SC_RIGHT,
+   SC_BOTTOM, SC_BOTTOM_RIGHT and DEFAULT_SC_BOTTOM_RIGHT. rr_posted gives the one at off as POST left it, or
+   FFFFFFFFh for another. */
+void rr_posted_read(rr *r);
+u32  rr_posted(const rr *r, u32 off);
 u32 rr_tile_macro(u32 p, u32 xb, u32 y);
 u32 rr_tile_macro_micro(u32 p, u32 xb, u32 y);
 static inline u32
