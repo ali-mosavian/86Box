@@ -3712,6 +3712,7 @@ mds_decrypt_track_data(cd_image_t *img, const char *mdsfile, FILE **fp)
     image_log(img->log, "Done\n");
     return isDVD + 1;
 }
+#endif
 
 /*
    DPM blocks are a u32 count and a u32 offset per block; each block is an
@@ -3809,6 +3810,7 @@ mds_dpm_free(mds_dpm_t *dpm)
     memset(dpm, 0x00, sizeof(mds_dpm_t));
 }
 
+#ifndef IS_TEST
 static int
 image_load_mds(cd_image_t *img, const char *mdsfile)
 {
