@@ -142,6 +142,9 @@ void nv3_rig_pmedia_event(nv3_rig_t *rig, uint32_t bits);
 
 /* Video memory, with the card's drawing in it, and system memory. */
 uint8_t *nv3_rig_vram(nv3_rig_t *rig);
+/* The video memory byte an A0000h window access reaches at `offset` past its bank, through the address translation
+   the card gives the svga core (the rig's svga stubs keep the window's bytes apart). */
+uint32_t nv3_rig_window_vram(nv3_rig_t *rig, uint32_t offset);
 uint8_t *nv3_rig_system(nv3_rig_t *rig);
 /* Writes system memory as a bus master or the processor does. */
 void nv3_rig_system_write(nv3_rig_t *rig, uint32_t address, const void *bytes, uint32_t length);

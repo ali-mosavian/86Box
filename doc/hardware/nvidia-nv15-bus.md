@@ -355,7 +355,7 @@ of VRAM. The behaviour above the installed size is not documented (see
 Accesses through BAR1 pass through the PFB tile regions: an offset inside
 an enabled region reaches the bank-interleaved location, so software sees
 a linear surface (see [Tile regions](#tile-regions)). Scanout uses the
-same regions. PGRAPH has its own copy of the descriptors at `MMIO
+same regions, and so does the `A0000h` window in an extended mode. PGRAPH has its own copy of the descriptors at `MMIO
 400B00h–400B7Ch` ([PGRAPH chapter](nvidia-nv15-pgraph.md)). The top 1 MiB
 of VRAM holds instance memory; BAR1 sees it in physical order, which is
 the reverse of PRAMIN order.
@@ -1481,6 +1481,16 @@ these choices where no NV15 measurement exists:
   and no driver traced sets overlapping regions). PFB regions apply to
   BAR1, RMA VRAM accesses, scanout, the cursor and the overlay, not to
   PRAMIN.
+- In an extended mode (`CR28` bits 1:0 set) the `A0000h` window reaches
+  VRAM through the PFB regions, as extended scanout does; in a VGA mode
+  neither does. 71.84 (Windows 98) hands the screen to a full-screen DOS
+  box with tile region 0 still on (base 0, limit `12FFFFh`, pitch `800h`)
+  and PCRTC CONFIG 0, and the video BIOS's VBE mode `101h` draws through
+  the banked window and is scanned out from `CR0C–0D`. No source says
+  whether the window passes the regions; the model keeps the window and
+  scanout on one map. Before, window writes landed at their linear
+  address while scanout read through the region: the VBE screen showed
+  each line as four 256-byte pieces (nvdisp `gsys-desk` step 3).
 - PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type). A
   write with bit 31 set overrides the straps with its bits 30:0 and reads
   back with bit 31; one with bit 31 clear returns to the reset value
@@ -1522,7 +1532,7 @@ these choices where no NV15 measurement exists:
 | PMC, PBUS | Whether disabled blocks vanish from MMIO, PTIMER counting with bit 16 clear, INTR_LN, the software interrupt, PBUS bus errors, GPIO interrupts at `1104h`/`1144h` (nouveau uses them on NV10; envytools lists them from NV31; Linux 71.86 acknowledges bits 9:0 and 25:16; which board line raises which bit is unknown, so the model keeps neither register), and what raises each PMEDIA INTR bit. What clearing ENABLE bit 4 (PMEDIA) or 20 (PFB) does: envytools names the bits only, and the pulses NVIDIA's drivers make (see [Engine enables](#engine-enables)) leave both set. |
 | PTIMER | Writes to TIME_LOW and TIME_HIGH, and alarm timing. |
 | PFB | Whether `10020Ch` follows CFG0; PFB BOOT_0 and the NV4-era SCRAMBLE table (`100400h`, documented up to NV5) on NV15; DEBUG_0, `100218h`, `100220h–100228h`, `1002C0h`, `1002C4h` and `10033Ch` fields; whether `1002C0h`, `1002C4h` and `1002D0h` read back; MPLL doubling for DDR; refresh counters; PRAMIN_WR_PROT; tile STATUS (`10024Ch`) for an invalid pitch and for a disabled region (NVIDIA's drivers never read STATUS). |
-| Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. |
+| Tiling | The physical tile layout on an AGP-V7700 (including the bank_row order for F ≠ 1), the 128-bit DDR swizzle, and overlap priority. Whether the `A0000h` window and VGA-mode scanout pass the PFB regions. |
 | 440BX GART | Which entry flag bits make an entry valid (Linux writes `17h`, Windows XP `1`), and where an access through an invalid entry goes. Whether AGPCTRL bit 9 is writable (no Windows or NVIDIA code sets it). |
 | PBUS POST writes | Meaning of `1080h`, `1084h`, `1088h`, `108Ch`, `10B0h–10BCh`, `10C4h`, `10C8h`, `10CCh`, `10D4h`, `10E0h` and `ROM_TIMINGS`. 71.84 for Windows 98 writes `1088h` (`1F0h`, `11F0h`) at start-up on the TNT to GeForce2; 29.57 only on NV11, NV15 and NV20 (`Intel_ApplyChipsetUpdates`, `NvSetAGPRate`). |
 | PBUS power | Whether `1310h` and `1588h` exist on NV10 and NV15 and what they read (envytools lists them from NV17; 29.57 touches them only on mobile chips and NV17 on); what `10F0h` does on a board without a panel. |

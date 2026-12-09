@@ -58,6 +58,14 @@ nv10_scanout_address(svga_t *s, uint32_t address)
     return nv_pfb_aperture_address(s->priv, address);
 }
 
+/* The A0000h window's accesses in an extended mode, through the same tile regions as extended scanout. */
+static uint32_t
+nv10_window_address(uint32_t address, void *priv)
+{
+    const svga_t *s = priv;
+    return nv_pfb_aperture_address(s->priv, address);
+}
+
 /* CR19 and CR2D hold start address bits 16-20 and 21-22, CR19 and CR25 offset bits 8-10 and 11, and CR25 and CR2D
    a bit more of each timing: CR25 bit 4 horizontal blank end bit 6, CR2D bit 2 blank start bit 8. The end compare
    starts after the blank's first character, so an end equal to the start blanks a whole cycle of its bits; bit 7,
@@ -308,6 +316,9 @@ nv_vga_recalc(svga_t *s)
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
     d->scanout_remap = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
+    // The window and scanout agree: the video BIOS's VBE modes draw through the window into a tile region a driver
+    // left on (71.84's full-screen DOS box) and are scanned out through it.
+    s->translate_address = d->scanout_remap ? nv10_window_address : NULL;
     // Extended modes address video memory linearly, whatever CR14 and CR17 say: Detonator 6.50 leaves CR17 in word
     // mode at 32 bpp.
     s->fb_only = pixel_format != 0;

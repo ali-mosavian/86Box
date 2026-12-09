@@ -392,6 +392,13 @@ nv3_rig_vram(nv3_rig_t *rig)
     return rig->d->svga.vram;
 }
 
+uint32_t
+nv3_rig_window_vram(nv3_rig_t *rig, uint32_t offset)
+{
+    svga_t *s = &rig->d->svga;
+    return s->translate_address ? s->translate_address(offset, s) : offset;
+}
+
 int
 nv3_rig_hold_drawing(nv3_rig_t *rig)
 {

@@ -462,7 +462,7 @@ if(BUILD_TESTING)
         "display:VGA depth"
         "display:extended pel panning" "display:extended linear" "display:extended byte panning"
         "display:half dot clock" "display:PLL lock" "display:interlace"
-        "display:CRTC lock" "display:PRMVGA" "display:CURSYNC" "display:raster position" "display:crystal strap")
+        "display:CRTC lock" "display:PRMVGA" "display:window tiles" "display:CURSYNC" "display:raster position" "display:crystal strap")
     foreach(entry IN LISTS nv10_tests)
         string(FIND "${entry}" ":" colon)
         string(SUBSTRING "${entry}" 0 ${colon} group)
@@ -477,7 +477,7 @@ if(BUILD_TESTING)
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:inverting cursor" "display:double-scanned cursor" "display:PLL lock"
         "display:interlace" "display:attribute state" "display:CRTC lock" "display:PCRTC GPIO" "display:DAC power-down"
-        "display:PRMVGA" "display:CURSYNC" "display:raster position" "display:crystal strap"
+        "display:PRMVGA" "display:window tiles" "display:CURSYNC" "display:raster position" "display:crystal strap"
         "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
         "2d:bitmap across a switch" "2d:blit points across a switch" "2d:stretched image across a switch"
         "2d:scaled image across a switch" "2d:indexed image across a switch" "2d:mesh across a switch"

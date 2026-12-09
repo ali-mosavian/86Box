@@ -8321,6 +8321,40 @@ test_display_extended_linear(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's 71.84 for Windows 98 hands the screen to a full-screen DOS box with PFB tile region 0 still on (base 0,
+   limit 12FFFFh, pitch 800h: its 800x600 desktop) and PCRTC CONFIG 0; the video BIOS's VBE mode 101h then draws
+   through the banked A0000h window and is scanned out from CR0C-0D. In an extended mode (CR28 bits 1:0 set) the
+   window reaches video memory through the tile regions, as BAR1 and extended scanout do; in a VGA mode neither the
+   window nor scanout does. Before, window accesses reached their linear address while scanout read through the
+   region: the VBE screen showed each line as four 256-byte pieces (nvdisp gsys-desk, step 3). */
+static void
+test_display_window_tiles(void)
+{
+    static const uint32_t offsets[] = { 0x600, 0x804, 0x10a08 };
+    nv3_rig_t            *r = tnt_rig();
+
+    if (tnt->board >= NV3_RIG_GEFORCE256) {
+        wr(r, 0x100200, 0x08b11110); /* CFG0 as 71.84 finds it on these boards */
+        wr(r, 0x100244, 0x0012ffff);
+        wr(r, 0x100248, 0x800);
+        wr(r, 0x100240, 0x80000000);
+        for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+            const uint32_t value = 0x5a000000u | offsets[i];
+            nv3_rig_bar1_write(r, offsets[i], value, 4);
+            CHECK(*(const uint32_t *) (nv3_rig_vram(r) + offsets[i]) != value, "%s: BAR1 %xh is not tiled", tnt->name,
+                  offsets[i]);
+            crtc_write(r, 0x28, 1); /* 8 bpp extended scanout */
+            CHECK(*(const uint32_t *) (nv3_rig_vram(r) + nv3_rig_window_vram(r, offsets[i])) == value,
+                  "%s: 8 bpp, the window at %xh reaches %xh, not BAR1's dword", tnt->name, offsets[i],
+                  nv3_rig_window_vram(r, offsets[i]));
+            crtc_write(r, 0x28, 0);
+            CHECK(nv3_rig_window_vram(r, offsets[i]) == offsets[i], "%s: VGA mode, the window at %xh reaches %xh",
+                  tnt->name, offsets[i], nv3_rig_window_vram(r, offsets[i]));
+        }
+    }
+    nv3_rig_destroy(r);
+}
+
 /* The video overlay as NVIDIA's Linux 71.86 drives it for Xv: its resource manager starts with both buffers free
    (OE_STATE 01000000h, SU_STATE 110000h), programs a buffer and hands it over by toggling its SU_STATE bit, sets the
    OVERLAY bits one read-modify-write at a time, and takes the buffer's end from the interrupt and the OE_STATE bits that
@@ -8841,6 +8875,7 @@ static const test_t display_tests[] = {
     { "PLL lock",         test_display_pll_lock         },
     { "CRTC lock",        test_display_crtc_lock        },
     { "PRMVGA",           test_display_prmvga           },
+    { "window tiles",     test_display_window_tiles     },
     { "CURSYNC",          test_display_cursync          },
     { "raster position",  test_display_raster_position  },
     { "crystal strap",    test_display_crystal_strap    },
