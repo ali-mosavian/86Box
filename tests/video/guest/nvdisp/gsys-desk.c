@@ -14,7 +14,10 @@
      3  gsys-vbe.com's own marker, in VBE mode 101h panned to (3,2) of a 1024-pixel line (see gsys-vbe.c)
      4  back on the desktop, in the driver's mode, after the DOS box
      5  a 1280x720 YUY2 overlay of the picture scaled up, shown at (64,64) at half size (640x360), or narrower to
-        fit the screen (512x288 at 640x480) */
+        fit the screen (512x288 at 640x480)
+   On the RIVA 128 (vendor 12D2h) steps 1 and 5 are skipped, and the log says so: its overlay is the TNT's
+   (nvidia-nv3.md "Video overlay"), with neither the GeForce's UV plane nor its BT.709 bit, the two things they look
+   for. */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"
@@ -137,6 +140,30 @@ out:
     IDirectDraw_Release(dd1);
 }
 
+/* The display adapter's PCI IDs from DirectDraw; whether it is a RIVA 128 or 128ZX, the chips with NVIDIA and
+   SGS-Thomson's joint vendor ID 12D2h (every later chip has 10DEh). */
+static int riva128(void)
+{
+    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
+    IDirectDraw       *dd1 = NULL;
+    IDirectDraw4      *dd  = NULL;
+    DDDEVICEIDENTIFIER id;
+    int                r = 0;
+    create = (HRESULT(WINAPI *)(GUID *, LPDIRECTDRAW *, IUnknown *)) gsys_proc("ddraw.dll", "DirectDrawCreate");
+    if (!create || FAILED(create(NULL, &dd1, NULL)))
+        return 0;
+    if (SUCCEEDED(IDirectDraw_QueryInterface(dd1, &iid_ddraw4, (void **) &dd))) {
+        memset(&id, 0, sizeof(id));
+        if (SUCCEEDED(IDirectDraw4_GetDeviceIdentifier(dd, &id, 0))) {
+            gsys_log("display adapter %04lX:%04lX", id.dwVendorId, id.dwDeviceId);
+            r = id.dwVendorId == 0x12d2;
+        }
+        IDirectDraw4_Release(dd);
+    }
+    IDirectDraw_Release(dd1);
+    return r;
+}
+
 /* Step 2: a frame 8 pixels in from each edge, so the screenshot shows the whole 1600x1200 picture. */
 static void paint_frame(HDC dc)
 {
@@ -179,14 +206,17 @@ static void dos_box(const char *out)
 int gsys_main(int argc, char **argv)
 {
     const char *out = "";
-    int         i;
+    int         i, nv3;
     for (i = 0; i + 1 < argc; i++)
         if (!lstrcmpA(argv[i], "-o"))
             out = argv[i + 1];
     ShowCursor(FALSE);
     gsys_set_background(gsys_colour(GSYS_BLUE));
     gsys_repaint();
-    {
+    nv3 = riva128();
+    if (nv3)
+        gsys_log("step 1 skipped: the RIVA 128's overlay is the TNT's, with no UV plane for a YV12 buffer");
+    else {
         RECT dst = { X0, Y0, X0 + 2 * W, Y0 + 2 * H };
         overlay(MAKEFOURCC('Y', 'V', '1', '2'), W, H, dst, fill_yv12, 1, "YV12 overlay 2x");
     }
@@ -206,7 +236,9 @@ int gsys_main(int argc, char **argv)
     gsys_set_background(gsys_colour(GSYS_WHITE));
     gsys_resize();
     gsys_step(4, GSYS_SHOT, "back on the desktop after the DOS box");
-    {
+    if (nv3)
+        gsys_log("step 5 skipped: the RIVA 128's overlay is the TNT's, with no BT.709 matrix to pick for HD video");
+    else {
         int  w   = gsys_w - 2 * X0 < HD_W / 2 ? gsys_w - 2 * X0 : HD_W / 2;
         RECT dst = { X0, Y0, X0 + w, Y0 + w * HD_H / HD_W };
         overlay(MAKEFOURCC('Y', 'U', 'Y', '2'), HD_W, HD_H, dst, fill_yuy2_hd, 5, "1280x720 YUY2 overlay, shrunk");

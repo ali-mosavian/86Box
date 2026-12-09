@@ -274,6 +274,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   - A rectangle never patched to a surface fails `grValidateRender` on its
     colour: the RM error-notifies `0C000117h`, and the notify asked for
     before the patch is never completed (`1E-notify-unwired`).
+- **Large modes and the full-screen DOS box** (3.37 and 3.43, `gsys-desk`):
+  both list 1600x1200 at 16 bpp and set `CR2D` bit 0 for it (horizontal
+  total past 255 characters). Giving the screen to a full-screen DOS box,
+  they lock the extended registers (`SR06` `99h`); the video BIOS's VBE
+  unlocks them (`57h`) and pans mode `101h` over a 1024-pixel line
+  (`CR13` `80h`, start `CR0C`/`CR0D` `0200h`, `AR13` `06h`). Back on the
+  desktop, the driver locks them again and restores its mode.
 - **NVIDIA 3.37 OpenGL ICD** (`nv3ogl.dll`, "RIVA 128/RIVA 128 ZX", "(AGP)"
   on the CT6730): draws through class `17h` alone. In a window of Quake
   III's `demo four`, 3,000,000 class `17h` methods carried 370,000 vertices
