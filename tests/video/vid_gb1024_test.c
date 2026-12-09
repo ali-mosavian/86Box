@@ -82,6 +82,7 @@ cpu_state_t cpu_state;
 uint8_t   edatlookup[4][4];
 int       enable_overscan;
 int       suppress_overscan;
+int       disable_doubling;
 double    isa_timing;
 dbcs_font_t *fontdatksc5601;
 dbcs_font_t *fontdatksc5601_user;
@@ -144,6 +145,9 @@ void video_force_resize_set_monitor(uint8_t res, int monitor_index) { (void) res
 void set_screen_size(int x, int y) { (void) x; (void) y; }
 void set_screen_size_monitor(int x, int y, int monitor_index) { (void) x; (void) y; (void) monitor_index; }
 void video_lightpen_hsync(void) { }
+/* svga.c pairs the Bt481's 24 bpp renderers; the GB1024 has a Bt473. */
+void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; }
+void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; }
 void video_lightpen_vsync(void) { }
 void video_lightpen_check_trigger_strobe(int x_offset, int y, int x_offset_from_hsync, int firstline, double pix_clock, int monitor_used)
 {
