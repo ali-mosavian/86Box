@@ -7251,6 +7251,33 @@ depth32(int x, int y)
     return depth_of(x, y, 4);
 }
 
+/* Whether the lane draws on a host GPU (RADEON_GFX3D names one). */
+static int
+lane_gpu(void)
+{
+    return gfx3d_renderer_backend(dev->lane.renderer) != GFX3D_BACKEND_SOFTWARE;
+}
+
+/* A 32-bit depth word as the lane keeps it: a GPU keeps depth past 24 bits
+   to 24 (doc/gfx3d/gpu-coverage.md, Approximations), the word rounded to
+   24 significant bits as a float rounds it. */
+static uint32_t
+depth32_kept(uint32_t v)
+{
+    return lane_gpu() ? (uint32_t) (float) v : v;
+}
+
+/* n bytes of video memory from off set to c, as the CPU stores them
+   through the aperture: the lane lands what it holds there first and
+   hears of the store after, so a backend's copy of them is not stale. */
+static void
+vram_set(uint32_t off, int c, uint32_t n)
+{
+    ati_lane_access(&dev->lane, off, n);
+    memset(&dev->svga.vram[off], c, n);
+    ati_lane_written(&dev->lane, off, n);
+}
+
 /* A Direct3D triangle, its corners at (x, y), (x + w, y), (x, y + w),
    at depth z and 1/W rhw in colour argb, its specular colour and fog
    spec. */
@@ -8087,17 +8114,19 @@ threed_w_buffer_tests(void)
     /* 24 bits beside the stencil byte, W far 100: W 5 over 100 is 0.05 */
     wr(R3D_RB3D_ZSTENCILCNTL, zs | 9);
     wr(R3D_SE_W0_RANGE, fl(100.0f));
+    ati_lane_access(&dev->lane, R3D_DEPTH, 256 * 128 * 4);
     for (int i = 0; i < 256 * 128; i++)
         memcpy(&dev->svga.vram[R3D_DEPTH + i * 4], &(uint32_t) { 0x4242c800 }, 4);
+    ati_lane_written(&dev->lane, R3D_DEPTH, 256 * 128 * 4);
     d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.2f, 1.0f / 80, 0xffff0000, 0xff000000);
     d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
     CHECK(px(20, 20) == 0x07e0 && (depth32(20, 20) & 0xffffff) == 0x3d4ccc && depth32(200, 20) == 0x4242c800);
 
     /* 32 bits: the IEEE single */
     wr(R3D_RB3D_ZSTENCILCNTL, zs | 11);
-    memset(&dev->svga.vram[R3D_DEPTH], 0xff, 256 * 128 * 4);
+    vram_set(R3D_DEPTH, 0xff, 256 * 128 * 4);
     d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.8f, 1.0f / 5, 0xff00ff00, 0xff000000);
-    CHECK(depth32(20, 20) == 0x3d4ccccd);
+    CHECK(depth32(20, 20) == depth32_kept(0x3d4ccccd));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -9527,7 +9556,8 @@ threed_wrapen_tests(void)
    without landing it: its texture, read through the aperture or by the
    engines as vertices, indices or the ring are, and bytes between its
    colour buffer and the texture, as XP's vertex arrays lie. A read of
-   the colour it draws lands it, and so does a store to its texture. */
+   the colour it draws lands it. A store to its texture does not change
+   what it drew: software lands it first, a GPU drew from its own copy. */
 static void
 threed_reads_tests(void)
 {
@@ -9549,12 +9579,14 @@ threed_reads_tests(void)
         (void) dev->lfb_mapping.read_l(LFB + R3D_TEX, dev);
         radeon_mc_read(dev, FB + between, b, 4);
         CHECK(held(R3D_COLOR, 8, 8));
-        if (store)
-            dev->lfb_mapping.write_l(LFB + R3D_TEX, 0xffff0000, dev);
-        else
+        if (store) {
+            dev->lfb_mapping.write_l(LFB + R3D_TEX + (8 * 16 + 8) * 4, 0xffff0000, dev); /* the texel (8, 8) samples */
+            CHECK(px(8, 8) == 0x07e0);
+        } else {
             CHECK(dev->lfb_mapping.read_w(LFB + R3D_COLOR + (8 * 256 + 8) * 2, dev) == 0x07e0);
-        CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 8, 8) == 0x07e0);
-        memset(&dev->svga.vram[R3D_COLOR], 0, 256 * 256 * 2);
+            CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 8, 8) == 0x07e0);
+        }
+        vram_set(R3D_COLOR, 0, 256 * 256 * 2);
     }
     ati_radeon7000_pci_device.close(dev);
     harness_cfg_render_threads = 1;
