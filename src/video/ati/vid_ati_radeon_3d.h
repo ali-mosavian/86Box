@@ -243,7 +243,7 @@
 #define ZS_Z_WRITE             0x40000000
 
 #define PITCH_PIXELS           0x00001ff8 /* COLORPITCH and DEPTHPITCH [12:3] */
-#define COLOR_MACRO            0x00010000
+#define COLOR_MACRO            0x00010000 /* COLORPITCH's, and DEPTHPITCH's on the RV100 */
 #define COLOR_MICRO            0x00020000
 #define PITCH_ENDIAN_SHIFT     18 /* COLORPITCH's COLOR_ENDIAN and DEPTHPITCH's DEPTH_ENDIAN [19:18] */
 

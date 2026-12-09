@@ -1136,7 +1136,7 @@ the renderer backend and does not affect this block.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
 - Surfaces: first match wins; the depth tilings in the R100's depth tiles on the RV100
-  too (no source gives the RV100's, whose 3D engine keeps depth in rows); HOST_PATH_CNTL stored but for
+  too (no source gives the RV100's; its 3D engine keeps depth in rows or the colour tilings); HOST_PATH_CNTL stored but for
   HDP_APER_CNTL.
 - Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.
 - MM_DATA's video memory accesses raise the access flags as BAR0's do.

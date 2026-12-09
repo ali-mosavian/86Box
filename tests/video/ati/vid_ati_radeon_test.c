@@ -7942,6 +7942,45 @@ macro_micro_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The RV100's depth in the colour tilings RB3D_DEPTHPITCH's bits 16 and
+   17 give: ATI's drivers set both on the 7000 (Catalyst 6.2's Quake III
+   30200h, 6.11's OpenGL 30100h, traces) and read the buffer back at the
+   colour buffer's addresses (6.13.3276's atioglxx.dll, decompiled). 16-bit
+   depth, 256 pixels a line, macro, micro and both: blocks of 8 x 4 pixels
+   at depths k / 80. */
+static void
+rv100_depth_tiling_tests(void)
+{
+    static const uint32_t bits[3] = { COLOR_MACRO, COLOR_MICRO, COLOR_MACRO | COLOR_MICRO };
+
+    threed_open();
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, ZS_Z_WRITE | (7u << ZS_Z_TEST_SHIFT)); /* 16 bits, ALWAYS */
+    for (unsigned t = 0; t < 3; t++) {
+        unsigned bad = 0;
+
+        wr(R3D_RB3D_DEPTHPITCH, 256 | bits[t]);
+        memset(&dev->svga.vram[R3D_DEPTH], 0, 512 * 32);
+        for (int b = 0; b < 64; b++)
+            d3d_rect(8 * (b % 8), 4 * (b / 8), 8 * (b % 8) + 8, 4 * (b / 8) + 4, (float) (b + 1) / 80.0f);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        for (uint32_t y = 0; y < 32; y++)
+            for (uint32_t x = 0; x < 64; x++) {
+                const int      want = (int) ((float) ((y / 4) * 8 + x / 8 + 1) / 80.0f * 65535.0f + 0.5f);
+                const uint32_t at   = (t == 0) ? icd_macro(512, x * 2, y)
+                      : (t == 1)               ? (y >> 1) * 1024 + (x * 2 >> 4) * 32 + (y & 1) * 16 + (x * 2 & 15)
+                                               : icd_macro_micro(512, x * 2, y);
+                uint16_t       got;
+
+                memcpy(&got, &dev->svga.vram[R3D_DEPTH + at], 2);
+                bad += abs((int) got - want) > 2;
+            }
+        CHECK(bad == 0);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
    its and Windows 98 4.13.7189's traces): DEPTH_FORMAT 7, 9 or 11 under
    ZENABLE D3DZB_USEW, W0 as 1/W, the depth W = 1/W0 as a float, divided
@@ -12802,6 +12841,7 @@ main(void)
     surface_depth_tests();
     macro_pair_tests();
     macro_micro_tests();
+    rv100_depth_tiling_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();

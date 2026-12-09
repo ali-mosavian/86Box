@@ -558,6 +558,10 @@ the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at
   holds an even number of tiles (the guide's 16-line checkerboard; [3D](ati-radeon-3d.md#colour-buffer-tiling)). On
   the RV100 family its depth address function hands the depth buffer to the colour one, macro, micro or both by the
   buffer's flags (traces, decompiled).
+- Depth on the 7000: Catalyst 6.2, Catalyst 6.11 and the XP in-box driver set RB3D_DEPTHPITCH's bits 16 and 17, the
+  depth buffer macro and micro tiled as a colour buffer: 30200h in Quake III, 30280h in Direct3D 8 (TEXSTATE.EXE),
+  30100h in OpenGL (GLSTATE.EXE, 6.11); DxDiag writes 0. 6.13.3276's OpenGL driver sets the bits on the RV100's
+  device IDs alone (traces, decompiled; [3D](ati-radeon-3d.md#depth-buffer-tiling)). The 7200's drivers set neither.
 
 ### DirectX VA (decompiled)
 

@@ -55,3 +55,5 @@ drv-pkt-92	D129	7000 7200	w98 xp-611	dxdiag	R+ pkt3:92	BITBLT (Win98 and Cat 6.1
 drv-pkt-93-one	D130	7000	w98-62	dxdiag	R+ pkt3:93	SMALLTEXT from Cat 6.2's build (one header a glyph; the layout is rreg's)
 drv-pkt-93-two	D131	7200	w98-7189	dxdiag	R+ pkt3:93	SMALLTEXT from 7189's build (two headers a glyph; the layout is rreg's)
 drv-pkt-32	C117	7000 7200	w98	q3	R+ pkt3:32	3D_CLEAR_ZMASK for Quake III clears (7189, Cat 6.2 traces)
+drv-rv100-depth-tiled	E145	7000	*	probe-texstate	W r:1C28&00030000 =00030000	RB3D_DEPTHPITCH 30280h, depth macro and micro tiled (Cat 6.2, 6.11, in-box traces; 6.13.3276 atioglxx.dll sets the bits on RV100 IDs)
+drv-rv100-depth-tiled-gl	E145	7000	w98-62	q3	W r:1C28&00030000 =00030000	RB3D_DEPTHPITCH 30200h in Quake III (Cat 6.2 trace)

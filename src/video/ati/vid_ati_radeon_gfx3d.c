@@ -24,11 +24,11 @@
  *          endian converters swap a dword's (endian_swap).
  *
  *          Depth: RB3D_DEPTHOFFSET and RB3D_DEPTHPITCH (pixels [12:3]),
- *          in the depth tiles on the R100, which always tiles its depth,
- *          and in rows on the RV100, which keeps it linear without
- *          HyperZ [6][9] (vid_ati_radeon_surface.c); the RV100's HyperZ
- *          tiling is not described anywhere (modelled in rows whatever
- *          DEPTH_HYPERZ says). DEPTH_FORMAT 0 is 16 bits, 2 24
+ *          in the depth tiles on the R100, which always tiles its depth
+ *          [6][9] (vid_ati_radeon_surface.c); on the RV100 in the colour
+ *          tilings DEPTHPITCH's bits 16 and 17 give, as COLORPITCH's do
+ *          the colour's, in rows without them [15]. DEPTH_FORMAT 0 is
+ *          16 bits, 2 24
  *          bits under 8 of stencil, 4 32 bits; 3 and 5 the 24 and 32
  *          bits of Z as a float (gfx3d's float Z, its layout inferred);
  *          7, 9 and 11 the same of the W buffer's float of W (gfx3d's W
@@ -236,6 +236,15 @@
  *              MICRO_TILE_X2 [4:2] set from the buffer's tiling flags,
  *              PP_CUBIC_OFFSET_Tn_0-4 relocated as written.
  *
+ *          [15] ATI Radeon XP display driver 6.13.3276, atioglxx.dll,
+ *              decompiled: its depth buffer state, which sets
+ *              RB3D_DEPTHPITCH's bits 16 and 17 from the buffer's macro
+ *              and micro tiling on the RV100's device IDs alone, and its
+ *              depth address function, which sends the RV100's to the
+ *              colour buffer's. Named as a source only. Catalyst 6.2
+ *              (Quake III, 30200h) and 6.11 (OpenGL, 30100h) set both
+ *              bits on the 7000 (traces).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -321,8 +330,10 @@ color_format(unsigned f, gfx3d_format_t *out)
     }
 }
 
+/* The tiling COLORPITCH's bits 16 and 17 give, and DEPTHPITCH's on the
+   RV100 [15]. */
 static radeon_tiling_t
-color_tiling(uint32_t pitch)
+pitch_tiling(uint32_t pitch)
 {
     if (pitch & COLOR_MACRO)
         return (pitch & COLOR_MICRO) ? RADEON_TILE_MACRO_MICRO : RADEON_TILE_MACRO;
@@ -423,16 +434,15 @@ endian_swap(uint32_t pitch)
 }
 
 /* The depth buffer at off of bytes a pixel: in the depth tiles on a
-   chip that always tiles its depth, else in rows [6][9]; its bytes
-   swapped by DEPTH_ENDIAN, for the Z-mask's clears too. */
+   chip that always tiles its depth [6][9], else as DEPTHPITCH tiles it
+   [15]; its bytes swapped by DEPTH_ENDIAN, for the Z-mask's clears too. */
 static void
 depth_buffer(const radeon_t *dev, gfx3d_buffer_t *b, uint32_t off, unsigned bytes)
 {
-    const uint32_t  pitch  = reg(dev, R3D_RB3D_DEPTHPITCH);
-    radeon_tiling_t tiling = RADEON_TILE_LINEAR;
+    const uint32_t        pitch  = reg(dev, R3D_RB3D_DEPTHPITCH);
+    const radeon_tiling_t tiling = dev->chip->depth_tiled ? ((bytes == 4) ? RADEON_TILE_DEPTH32 : RADEON_TILE_DEPTH16)
+                                                          : pitch_tiling(pitch);
 
-    if (dev->chip->depth_tiled)
-        tiling = (bytes == 4) ? RADEON_TILE_DEPTH32 : RADEON_TILE_DEPTH16;
     radeon_tile_buffer(b, tiling, off, (pitch & PITCH_PIXELS) * bytes, bytes);
     b->byte_xor = endian_swap(pitch);
 }
@@ -450,7 +460,7 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
     if (!color_format((cntl >> RB3D_FORMAT_SHIFT) & 0xf, &st->color_format)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_COLOROFFSET) & ~0xfu, &off))
         return 0;
-    radeon_tile_buffer(&st->color_buffer, color_tiling(cpitch), off,
+    radeon_tile_buffer(&st->color_buffer, pitch_tiling(cpitch), off,
                        (cpitch & PITCH_PIXELS) * gfx3d_bytes_per_pixel(st->color_format),
                        gfx3d_bytes_per_pixel(st->color_format));
     st->color_buffer.byte_xor = endian_swap(cpitch);

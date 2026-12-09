@@ -687,7 +687,7 @@ E141	E	7000 7200	Float Z formats 3, 5	done (10686efb87): Z as the IEEE single (5
 E142	E	7000 7200	W buffer formats 7, 9, 11 and W clears	done	XP 6.13.3276 trace	threed_w_buffer_tests	WDEPTH 5.0, 6.0, 7.0	probe
 E143	E	7000 7200	16-bit W below 2^-6	closed (N)	model	-	WDEPTH 5.2	probe
 E144	E	7000 7200	DEPTH_ENDIAN	done (10686efb87): 1 word, 2 dword swap of the depth's bytes, the test and Z-mask clears through it (gfx3d G42 byte_xor); 3 as COLOR_ENDIAN's, inferred; no driver swaps	Mesa r100; M6 RRG p. 2-113	threed_depth_endian_tests	rreg-e-depth-endian	pm4
-E145	E	7000	RV100 depth linear	done	Mesa r100; DDX radeon_accel.c	threed_depth_tests	rreg-e-depth-linear	pm4
+E145	E	7000	RV100 depth linear; DEPTHPITCH bits 16 and 17	done: rows, or the colour tilings under DEPTHPITCH bits 16 and 17, as every 7000 driver sets them	Mesa r100; DDX radeon_accel.c; 6.13.3276 atioglxx.dll (decompiled); Cat 6.2, 6.11, in-box traces	threed_depth_tests; rv100_depth_tiling_tests	rreg-e-depth-linear; drv-rv100-depth-tiled; drv-rv100-depth-tiled-gl	pm4
 E146	E	7200	R100 depth always tiled	done (c93a568967): R100 depth in Mesa's tiles (G28); RV100 rows	DDX radeon_accel.c; Mesa r100	-	rreg-e-depth-tiled	pm4
 E147	E	7200	HiZ: Z_HIERARCHY_ENABLE, DEPTH_HYPERZ	done (8d3afe6d96): output as without HiZ; DEPTH_HYPERZ's layout stays linear	Mesa r100; HyperZ paper	threed_hiz_tests	rreg-e-hiz	pm4
 E148	E	7000 7200	Z compression, decompression, FORCE_Z_DIRTY	closed (N): stored, compression not modelled	Mesa r100; Linux d524c813	-	rreg-e-zcomp	pm4

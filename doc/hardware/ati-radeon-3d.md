@@ -1202,8 +1202,13 @@ On the R100 the 3D engine always writes depth tiled; the pitch must be a multipl
 The X server gives the CPU a linear view through a SURFACEn with SURF_TILE_DEPTH_16BPP/32BPP on the R100 and RV200
 only (xf86-video-ati radeon_driver.c). The RV100 keeps depth linear without HyperZ (Mesa radeon_screen.c gives it no
 DEPTH_ALWAYS_TILED; xf86-video-ati: "rv100 and probably the derivative igps don't have depth tiling on all the
-time?"). The model draws, tests and clears the R100's depth at these addresses, gfx3d's block swizzle (32-bit blocks
-of 16×16 pixels, 16-bit of 32×16, `vid_ati_radeon_surface.c`), and the RV100's in rows (`threed_depth_tiling_tests`).
+time?"). ATI's drivers tile it in the colour tilings instead: on the RV100's device IDs alone, ATI's XP OpenGL driver
+sets RB3D_DEPTHPITCH's bits 16 and 17 from the depth buffer's macro and micro tiling, as COLORPITCH's, and reads the
+buffer back at the colour buffer's addresses (6.13.3276's atioglxx.dll, decompiled); Catalyst 6.2 writes 30200h in
+Quake III and Catalyst 6.11 30100h in OpenGL on the 7000 (traces), both bits. The model draws, tests and clears the
+R100's depth at these addresses, gfx3d's block swizzle (32-bit blocks of 16×16 pixels, 16-bit of 32×16,
+`vid_ati_radeon_surface.c`), and the RV100's in rows or as DEPTHPITCH's bits tile it (`threed_depth_tiling_tests`,
+`rv100_depth_tiling_tests`).
 
 ### Textures
 
@@ -1567,6 +1572,7 @@ The 3D functions:
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
 | `threed_stencil_tests` | Stencil ops 3-7 on the RV100 as Mesa's header has them, and on the R100 with its stencil-op bug |
 | `threed_depth_tiling_tests` | The R100's depth at Mesa's tiled addresses in formats 0, 2 and 4 and through a Z-mask clear; the RV100's in rows |
+| `rv100_depth_tiling_tests` | The RV100's depth under DEPTHPITCH's bits 16 and 17: macro, micro and both, at the colour buffer's addresses |
 | `threed_zbias_tests` | ZBIAS_FACTOR as gfx3d's slope-scaled depth bias under ZBIAS_ENABLE_TRI only, the constant added on top |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
@@ -1637,10 +1643,10 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   [Formats and arithmetic](#culling-shading-and-z-bias), none for a face's edges or corners; points one pixel; wide
   lines only with WIDELINE_ENABLE and widths above 1.
 - Colour: formats 3, 4, 6, 7, 8, 9, 15, 9 the red byte, its alpha read FFh; a buffer outside MC_FB_LOCATION draws
-  nothing; macro wins when both tile bits are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither
-  for every mode; ROUND_ENABLE rounds.
-- Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
-  DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4, 5 and 11 32-bit
+  nothing; macro tiles as eight 256-byte rows, paired on odd bands, and both bits as micro tiles in macro tiles
+  (ATI's XP OpenGL driver's addresses). Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
+- Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows, or in the colour
+  tilings under DEPTHPITCH's bits 16 and 17, whatever DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4, 5 and 11 32-bit
   (7, 9 and 11 W as a float, 3 and 5 Z as the same floats); stencil on the 24-bit formats. Z compression and HiZ
   are not modelled; 3D_CLEAR_ZMASK fills the depth of whole entries at the packet, whatever the clip window; on the
   RV100 any mask bit keeps a tile.
