@@ -1,6 +1,6 @@
-// The Screen submenu of More: the rarely used sizes, screen effects and
-// composite colours, the bars, and the machine's other screens. Size,
-// pixels and shape are in More itself.
+// The Screen submenu of More: the rarely used sizes, composite colours, the
+// bars, and the machine's other screens. Size, pixels, screen effects and
+// shape are in More itself.
 import QtQuick
 import Beigebox.Ui
 
@@ -29,7 +29,6 @@ EntryMenu {
     entries: !machine ? [] : [
         { "kind": "submenu", "text": qsTr("Other sizes"), "entries": sizes.entries },
         { "kind": "separator" },
-        { "iconName": "sliders", "text": qsTr("Screen effects…"), "run": () => machine.openScreenEffects() },
         { "iconName": "tv", "text": qsTr("Composite colours…"), "subtext": qsTr("Only with a CGA card on a composite monitor."),
           "enabled": machine.composite.available, "run": () => root.compositeRequested() },
         { "kind": "separator" },

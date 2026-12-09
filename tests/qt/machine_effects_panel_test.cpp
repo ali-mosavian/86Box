@@ -78,12 +78,26 @@ protected:
 
 }
 
-TEST_F(ScreenEffectsPanelTest, OpensFromMoreScreen)
+/* Screen effects… is in More itself, under Pixels, four clicks from an
+   effect; the Screen submenu no longer has it */
+TEST_F(ScreenEffectsPanelTest, OpensFromMoreUnderPixels)
 {
     EXPECT_FALSE(texts().contains("Applied from top to bottom. The picture changes as you go."));
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    settle(window);
+    const QQuickItem *pixels  = findItem(window->contentItem(), itemWith("QQuickText", "text", QStringLiteral("Pixels")));
+    const QQuickItem *effects = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Screen effects…")));
+    const QQuickItem *shape   = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Keep the 4:3 shape")));
+    ASSERT_NE(pixels, nullptr);
+    ASSERT_NE(effects, nullptr) << texts().join(", ").toStdString();
+    ASSERT_NE(shape, nullptr);
+    EXPECT_GT(effects->mapToScene({}).y(), pixels->mapToScene({}).y());
+    EXPECT_LT(effects->mapToScene({}).y(), shape->mapToScene({}).y());
+
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
-    ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Screen effects…"); }, 1000));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return shownTexts(window).contains("Composite colours…"); }, 1000));
+    EXPECT_EQ(shownTexts(window).count("Screen effects…"), 1);
+    QTest::keyClick(window, Qt::Key_Escape);
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen effects…")));
     const QStringList shown = texts();
     EXPECT_TRUE(shown.contains("Applied from top to bottom. The picture changes as you go.")) << shown.join(", ").toStdString();

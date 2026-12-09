@@ -1,8 +1,7 @@
 // The More menu of the machine's window: full screen, its devices while the
 // strip is hidden, its hardware, folder and picture in the Library; the first
-// screen's size, pixels and
-// shape; volume and fast forward; submenus for the screen, the mouse and
-// keyboard, tools, and help. Every entry of the old window's menus has its
+// screen's size, pixels, screen effects and shape; volume and fast forward;
+// submenus for the screen, the mouse and keyboard, tools, and help. Every entry of the old window's menus has its
 // place here, in the bars or in Preferences.
 import QtQuick
 import Beigebox.Ui
@@ -73,6 +72,13 @@ Menu {
 
     PixelsRow {
         screen: root.screen
+    }
+
+    // Under Pixels, as both shape what the picture looks like
+    MenuItem {
+        iconName: "sliders"
+        text: qsTr("Screen effects…")
+        onTriggered: root.machine.openScreenEffects()
     }
 
     KeepShapeItem {
