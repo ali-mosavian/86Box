@@ -70,12 +70,18 @@ nv10_celsius_blend(unsigned value)
 }
 
 /* BLEND bits 2:0, the equation, as the BLEND_EQUATION method stores GL's (envytools): 0 subtract, 1 reverse subtract,
-   2 add, 3 min, 4 max. Returns 0 for the codes no equation stores. */
+   2 add, 3 min, 4 max; 5 and 6, which only a register write stores, as Kelvin's BLEND_EQUATION stores
+   FUNC_REVERSE_SUBTRACT_SIGNED and FUNC_ADD_SIGNED (envytools' pgraph_class_kelvin). Returns 0 for code 7. */
 static int
 nv10_celsius_blend_op(unsigned code, gfx3d_blend_op_t *op)
 {
-    static const gfx3d_blend_op_t ops[] = { GFX3D_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_ADD,
-                                            GFX3D_BLEND_OP_MIN, GFX3D_BLEND_OP_MAX };
+    static const gfx3d_blend_op_t ops[] = { GFX3D_BLEND_OP_SUBTRACT,
+                                            GFX3D_BLEND_OP_REVERSE_SUBTRACT,
+                                            GFX3D_BLEND_OP_ADD,
+                                            GFX3D_BLEND_OP_MIN,
+                                            GFX3D_BLEND_OP_MAX,
+                                            GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED,
+                                            GFX3D_BLEND_OP_ADD_SIGNED };
     if (code >= sizeof(ops) / sizeof(ops[0]))
         return 0;
     *op = ops[code];

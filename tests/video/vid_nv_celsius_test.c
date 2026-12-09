@@ -306,10 +306,12 @@ test_translate(void)
     CHECK(nv10_celsius_translate(&raster, 0xc, 24, 0, &draw), "with the combiners");
     CHECK(draw.state.register_combine && !draw.state.fog && !draw.state.specular,
           "the combiners make the color, fog and specular included");
-    /* BLEND bits 2:0 as BLEND_EQUATION stores GL's: 0 subtract, 1 reverse subtract, 2 add, 3 min, 4 max */
+    /* BLEND bits 2:0 as BLEND_EQUATION stores GL's: 0 subtract, 1 reverse subtract, 2 add, 3 min, 4 max; 5 and 6, which
+       only a register write stores, Kelvin's FUNC_REVERSE_SUBTRACT_SIGNED and FUNC_ADD_SIGNED */
     static const gfx3d_blend_op_t ops[] = { GFX3D_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_ADD,
-                                            GFX3D_BLEND_OP_MIN, GFX3D_BLEND_OP_MAX };
-    for (unsigned code = 0; code < 5; code++) {
+                                            GFX3D_BLEND_OP_MIN, GFX3D_BLEND_OP_MAX,
+                                            GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, GFX3D_BLEND_OP_ADD_SIGNED };
+    for (unsigned code = 0; code < 7; code++) {
         raster.blend = (raster.blend & ~7u) | code;
         CHECK(nv10_celsius_translate(&raster, 0xc, 24, 0, &draw) && draw.state.blend_op == ops[code],
               "equation %u draws as gfx3d's %d", code, draw.state.blend_op);

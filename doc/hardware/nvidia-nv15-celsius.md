@@ -1004,7 +1004,10 @@ on. nouveau's compositing passes spare0 with `96h:0288h = 300C0000h` and
 
 With blending enabled the color written is `src × Fs ⊕ dst × Fd`, where ⊕ is
 the equation in `MMIO 400E80h[2:0]`: ADD, SUBTRACT (src − dst), REVERSE_SUBTRACT
-(dst − src), or MIN/MAX, which ignore the factors. The factors follow the
+(dst − src), or MIN/MAX, which ignore the factors. BLEND_EQUATION stores only
+those five; codes 5 and 6 come only from a register write, and Kelvin's
+BLEND_EQUATION stores FUNC_REVERSE_SUBTRACT_SIGNED (`F005h`) and FUNC_ADD_SIGNED
+(`F006h`) as 5 and 6 ([Kelvin method tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_kelvin.cc)). The factors follow the
 OpenGL definitions; SRC_ALPHA_SATURATE is min(As, 1 − Ad), and the CONSTANT
 factors use BLEND_COLOR. On class `96h`, `96h:0D40h/0D44h` enable one of the 16
 OpenGL logic operations (`1500h` CLEAR to `150Fh` SET) on the color bits.
@@ -2013,8 +2016,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   (gfx3d's `blend_color`): the 5.32 GL ICD's glBlendFunc (`sub_69529350`) sends
   GL's `8001h`–`8004h` and its glBlendColor (`sub_69529090`) `034Ch` as
   A8R8G8B8, each channel clamped to [0, 1] and taken as c × 255 + 0.5; the
-  Direct3D driver sends no constant factor. A draw with BLEND bits 2:0 of 5 to 7, or with a texture format it
-  cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
+  Direct3D driver sends no constant factor. BLEND bits 2:0 of 5 and 6 draw as Kelvin's signed equations,
+  gfx3d's signed reverse subtract and add: the source a two's complement byte taken from or added to the
+  destination, the factors unread; no NV10 reading of them is known. A draw with code 7, or with a texture format
+  it cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
   and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
   context setup and never use the mux.
 - Polygon offset goes to gfx3d's `depth_bias` (UNITS, rounded, one stored
