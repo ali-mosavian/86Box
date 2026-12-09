@@ -445,6 +445,10 @@ the layout and both orders.
 - `Voodoo.Gfx3D` also holds linear frame buffer writes to the
   specification on both paths: the swaps, the alpha planes, the clip,
   the depth, table fog and the counters.
+- `tests/video/guest/tdglide` draws Glide 2 cases on a DOS guest through
+  3dfx's own Glide libraries for Voodoo Graphics, Voodoo2 and Voodoo3,
+  and holds the buffers and pixel counters read back to a CPU model of
+  the specifications.
 
 ## Driver behaviour
 

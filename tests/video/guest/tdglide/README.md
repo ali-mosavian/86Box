@@ -1,0 +1,42 @@
+# tdglide
+
+A DOS guest program that drives a 3dfx board through 3dfx's own Glide 2 library (`glide2x.ovl`), draws cases,
+reads the colour and auxiliary buffers and the pixel counters back and compares them with a CPU model of the
+Voodoo pixel pipeline. The model follows 3dfx's specifications (SST-1 r1.61, Voodoo2 r1.16, Voodoo3 r1.0) and the
+Glide 2.4 reference; what Glide writes for each call comes from disassembly of 3dfx's Voodoo Graphics, Voodoo2
+and Voodoo3 Glide 2 libraries. The overlay decides what reaches the chip; the emulator decides what it draws.
+
+A case is data: a pipeline state, what the buffers hold before it and the primitive drawn. Suites sweep the state
+from a base case with every stage off; nothing below the suites knows a particular case.
+
+| Suite | Reaches |
+| --- | --- |
+| `clear`, `clip`, `prim`, `origin` | FASTFILL under every mask, the clip window, triangles, fans, lines, points, culling, antialiasing, the Y origin |
+| `cc`, `ac`, `itrgb` | colour and alpha combine: every function, factor, local and other |
+| `atest`, `chroma`, `depth`, `fog`, `blend`, `mask`, `dither` | the per-pixel tests and effects, the depth modes and bias, the alpha planes |
+| `texfmt`, `texaddr`, `mip`, `texcomb`, `detail` | every texture format, NCC tables, the palette, clamping, mip mapping, LOD bias and dither, both TMUs |
+| `lfb` | linear frame buffer writes: every format, lane order, packing and swap, bypassing the pipeline and through every stage of it |
+
+Build with `sh build.sh OUTDIR` (Open Watcom 1.9 and the Glide 2.4 SDK's DOS import library; see the script).
+
+## Running
+
+    tdglide [-o OUTDIR] [-bmp] [-list] [-resume CASE] [SUITE...]
+
+The program finds the board through Glide, runs the named suites (all without names) and writes `tdglide.log`
+and, for each case whose pixels differ, a BMP of the read-back cell, the model's and the difference. Each line
+also goes to the debug port E9h.
+
+## Verdicts
+
+`RESULT n id VERDICT conv=c color=d/n aux=d/n mean=m counts=... in= out= chroma= z= a= ms=`
+
+| Verdict | Meaning |
+| --- | --- |
+| `PASS` | pixels and counters match under one of the model's conventions |
+| `DIFFER` | pixels differ; the log names the first one, its value and the model's |
+| `COUNTS` | the pixels match and only the counters (`grSstPerfStats`) differ |
+| `SKIP` | the board lacks what the case needs (a second TMU) |
+
+Where the specifications leave a reading open (a texel edge, a test a step from flipping, an edge pixel, the
+LOD formula), the model runs every choice and leaves out of the comparison the pixels the choice changes.

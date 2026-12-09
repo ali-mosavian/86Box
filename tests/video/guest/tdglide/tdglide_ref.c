@@ -1,0 +1,1284 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The CPU model of tdglide: what the Voodoo pixel pipeline makes of a case, pixel by pixel, from the buffers as they
+   were before it. Stage by stage as 3dfx's SST-1 specification r1.61 draws them (5.15 fbzColorPath, 5.17 fogMode,
+   5.18 alphaMode, 5.19 fbzMode, 5.50 textureMode, 5.51 tLOD), with the Glide 2.4 reference manual for what each
+   Glide value selects. Where the specifications leave a detail open the model says so: a pixel it cannot be sure of
+   is left out of the comparison, and rounding it cannot pin down gives the pixel slack. */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "tdglide.h"
+
+#define SCREEN_H 480
+
+/* ---- conventions ---- */
+
+#define CONV_SAMPLE_HALF   1
+#define CONV_BILINEAR_HALF 2
+#define CONV_LOD_ROUND     4
+
+void
+tdg_conv_get(int index, tdg_conv *conv)
+{
+    conv->sample_half   = !!(index & CONV_SAMPLE_HALF);
+    conv->bilinear_half = !!(index & CONV_BILINEAR_HALF);
+    conv->lod_round     = !!(index & CONV_LOD_ROUND);
+}
+
+/* ---- small helpers ---- */
+
+typedef struct rgba {
+    int r, g, b, a;
+} rgba;
+
+static int
+clamp255(int x)
+{
+    return x < 0 ? 0 : (x > 255 ? 255 : x);
+}
+
+static rgba
+from_argb(u32 c)
+{
+    rgba o;
+
+    o.a = TDG_A(c);
+    o.r = TDG_R(c);
+    o.g = TDG_G(c);
+    o.b = TDG_B(c);
+    return o;
+}
+
+/* A destination pixel widened to 8 bits a channel by repeating its top bits. */
+static rgba
+from_565(u16 p)
+{
+    rgba o;
+
+    o.r = ((p >> 8) & 0xf8) | (p >> 13);
+    o.g = ((p >> 3) & 0xfc) | ((p >> 9) & 3);
+    o.b = ((p << 3) & 0xf8) | ((p >> 2) & 7);
+    o.a = 0xff;
+    return o;
+}
+
+static u32
+argb_of_565(u16 p)
+{
+    rgba c = from_565(p);
+
+    return TDG_ARGB(c.a, c.r, c.g, c.b);
+}
+
+static u16
+to_565(rgba c)
+{
+    return (u16) (((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3));
+}
+
+/* The hardware's scale: an 8-bit factor f applied as (f + 1) / 256 (SST-1 5.15, the combine units' multiplier).
+   Exact for f = 255 and, on values 0 to 255, for f = 0. */
+static int
+scale(int v, int f, int *inexact)
+{
+    if (!(f == 255 || (f == 0 && v >= 0 && v < 256)))
+        *inexact = 1;
+    return (v * (f + 1)) >> 8;
+}
+
+static int
+compare(int func, int a, int b)
+{
+    switch (func) {
+        case GR_CMP_NEVER:
+            return 0;
+        case GR_CMP_LESS:
+            return a < b;
+        case GR_CMP_EQUAL:
+            return a == b;
+        case GR_CMP_LEQUAL:
+            return a <= b;
+        case GR_CMP_GREATER:
+            return a > b;
+        case GR_CMP_NOTEQUAL:
+            return a != b;
+        case GR_CMP_GEQUAL:
+            return a >= b;
+        default:
+            return 1;
+    }
+}
+
+/* ---- W ---- */
+
+u16
+tdg_wfloat(float oow)
+{
+    /* SST-1 5.19, the depth pipeline: the W iterator is 16.32 fixed point; the depth is the inverse of a float with a
+       4-bit exponent (leading zeros of bits 31:16) and a 12-bit mantissa (the bits below the leading one). */
+    double w = (double) oow * 4294967296.0;
+    u32    hi, lo;
+    int    exp;
+
+    if (w >= 4294967296.0)
+        return 0;
+    if (w < 65536.0)
+        return 0xffff;
+    lo = (u32) w;
+    hi = lo >> 16;
+    for (exp = 0; !(hi & 0x8000UL); exp++)
+        hi <<= 1;
+    {
+        u32 mant = (~lo >> (19 - exp)) & 0xfffUL;
+        u32 d    = ((u32) exp << 12) + mant + 1;
+
+        return (u16) (d > 0xffff ? 0xffff : d);
+    }
+}
+
+/* ---- fog ---- */
+
+void
+tdg_fog_table(int which, u8 table[64])
+{
+    int i;
+
+    for (i = 0; i < 64; i++)
+        switch (which) {
+            case 0:
+                table[i] = (u8) (i * 4); /* a ramp: every entry and its blend to the next differ */
+                break;
+            case 1:
+                table[i] = 0x80; /* flat: the fog alpha does not depend on W */
+                break;
+            default:
+                table[i] = (u8) ((i & 1) ? 255 - i * 3 : i * 3); /* alternating, large deltas both ways */
+                break;
+        }
+}
+
+/* ---- geometry ---- */
+
+typedef struct tri {
+    const tdg_vertex *v[3];
+    float             x[3], y[3]; /* cell, top down */
+    float             area;
+} tri;
+
+static void
+tri_make(tri *t, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, const tdg_vertex *d)
+{
+    int i;
+
+    t->v[0] = a;
+    t->v[1] = b;
+    t->v[2] = d;
+    for (i = 0; i < 3; i++) {
+        t->x[i] = t->v[i]->x;
+        t->y[i] = c->st.origin == GR_ORIGIN_LOWER_LEFT ? (float) TDG_H - t->v[i]->y : t->v[i]->y;
+    }
+    t->area = (t->x[1] - t->x[0]) * (t->y[2] - t->y[0]) - (t->x[2] - t->x[0]) * (t->y[1] - t->y[0]);
+}
+
+/* Barycentric weights of (x, y); returns whether the point is inside (edges excluded). */
+static int
+tri_weights(const tri *t, float x, float y, float w[3])
+{
+    int i;
+
+    if (t->area == 0.0f)
+        return 0;
+    for (i = 0; i < 3; i++) {
+        int j = (i + 1) % 3, k = (i + 2) % 3;
+
+        w[i] = ((t->x[j] - x) * (t->y[k] - y) - (t->x[k] - x) * (t->y[j] - y)) / t->area;
+    }
+    return w[0] > 0.0f && w[1] > 0.0f && w[2] > 0.0f;
+}
+
+/* Whether the sample is covered: 1 yes, 0 no, -1 it sits on an edge, where the fill rule decides. The sample is
+   nudged both ways along a direction no test edge runs along. */
+static int
+tri_covers(const tri *t, float x, float y)
+{
+    float w[3];
+    int   a = tri_weights(t, x + 0.001f, y + 0.00037f, w);
+    int   b = tri_weights(t, x - 0.001f, y - 0.00037f, w);
+
+    return a == b ? a : -1;
+}
+
+/* How far, in pixels, the sample is from the triangle's edges (negative outside). */
+static float
+tri_edge_distance(const tri *t, float x, float y)
+{
+    float best = 1e9f;
+    int   i;
+
+    for (i = 0; i < 3; i++) {
+        int   j  = (i + 1) % 3;
+        float ex = t->x[j] - t->x[i], ey = t->y[j] - t->y[i];
+        float len = (float) sqrt(ex * ex + ey * ey);
+        float d;
+
+        if (len == 0.0f)
+            continue;
+        d = ((x - t->x[i]) * ey - (y - t->y[i]) * ex) / len;
+        if (t->area < 0.0f)
+            d = -d;
+        d = -d;
+        if (d < best)
+            best = d;
+    }
+    return best;
+}
+
+/* ---- the fragment ---- */
+
+typedef struct frag {
+    float r, g, b, a, z, oow, s, t; /* iterated, at the sample */
+    float dsdx, dtdx, dsdy, dtdy;   /* texture space per pixel, for the LOD */
+    int   varies;                   /* the iterated colour or alpha differ across the primitive */
+    int   zvaries;                  /* the depth (Z or W) does */
+    int   cpu;                      /* written through the LFB: no reference says which other input the combine
+                                       takes; the iterated one (Glide's "as if from the iterators") or the colour
+                                       written whatever is selected (86Box's note from hardware) */
+} frag;
+
+/* A field at the weights w, as the iterators form it: the first vertex's value plus the steps to the others, so a
+   field the vertices share comes out exact. */
+static float
+lerp3(const float w[3], float a, float b, float c)
+{
+    return a + w[1] * (b - a) + w[2] * (c - a);
+}
+
+static void
+interpolate(const tri *t, const float w[3], frag *f)
+{
+    const tdg_vertex *a = t->v[0], *b = t->v[1], *c = t->v[2];
+    float             sow, tow;
+
+    f->r   = lerp3(w, a->r, b->r, c->r);
+    f->g   = lerp3(w, a->g, b->g, c->g);
+    f->b   = lerp3(w, a->b, b->b, c->b);
+    f->a   = lerp3(w, a->a, b->a, c->a);
+    f->z   = lerp3(w, a->z, b->z, c->z);
+    f->oow = lerp3(w, a->oow, b->oow, c->oow);
+    sow    = lerp3(w, a->s * a->oow, b->s * b->oow, c->s * c->oow);
+    tow    = lerp3(w, a->t * a->oow, b->t * b->oow, c->t * c->oow);
+    f->s   = f->oow != 0.0f ? sow / f->oow : 0.0f;
+    f->t   = f->oow != 0.0f ? tow / f->oow : 0.0f;
+}
+
+static void
+fragment_at(const tri *t, float x, float y, frag *f)
+{
+    float w[3];
+    frag  fx, fy;
+
+    tri_weights(t, x, y, w);
+    interpolate(t, w, f);
+    tri_weights(t, x + 1.0f, y, w);
+    interpolate(t, w, &fx);
+    tri_weights(t, x, y + 1.0f, w);
+    interpolate(t, w, &fy);
+    f->dsdx = fx.s - f->s;
+    f->dtdx = fx.t - f->t;
+    f->dsdy = fy.s - f->s;
+    f->dtdy = fy.t - f->t;
+    {
+        int i;
+
+        f->varies = f->zvaries = 0;
+        for (i = 1; i < 3; i++) {
+            if (t->v[i]->r != t->v[0]->r || t->v[i]->g != t->v[0]->g || t->v[i]->b != t->v[0]->b
+                || t->v[i]->a != t->v[0]->a)
+                f->varies = 1;
+            if (t->v[i]->z != t->v[0]->z || t->v[i]->oow != t->v[0]->oow)
+                f->zvaries = 1;
+        }
+    }
+}
+
+/* ---- textures ---- */
+
+/* What the pixel's state of knowledge is. Where the sampling or the specifications leave a reading open between two
+   (a texel edge, a test within a step of flipping, a LOD between formulas), the run takes the one its choice bits
+   give, in the order it meets them; the pixel is run once per choice (MAX_OPEN at most), and what the choices change
+   is unsure. */
+typedef struct know {
+    int      unsure;  /* more open readings than the runs try */
+    int      inexact; /* rounding the specifications leave open touched the colour */
+    unsigned choice;
+    int      open;    /* open readings met */
+} know;
+
+#define MAX_OPEN 6
+
+/* The next open reading: 0 for the first of the two, 1 for the other. */
+static int
+either(know *k)
+{
+    int bit = k->open < MAX_OPEN ? (int) ((k->choice >> k->open) & 1) : 0;
+
+    if (k->open >= MAX_OPEN)
+        k->unsure = 1;
+    k->open++;
+    return bit;
+}
+
+/* A test whose input the model knows only to within one: open when a step either way changes the outcome. */
+static int
+compare_fuzzy(int func, int a, int b, int fuzzy, know *k)
+{
+    int r = compare(func, a, b);
+
+    if (fuzzy && (compare(func, a - 1, b) != r || compare(func, a + 1, b) != r))
+        return either(k) ? !r : r;
+    return r;
+}
+
+static float
+log2f_(float x)
+{
+    return (float) (log(x) / log(2.0));
+}
+
+/* The LOD (absolute: 0 is 256 texels) of the fragment by both readings of the hardware's formula, the largest
+   component of the gradients and the larger gradient's length; open when they part. */
+static float
+fragment_lod(const frag *f, know *k)
+{
+    float ax = (float) fabs(f->dsdx) > (float) fabs(f->dtdx) ? (float) fabs(f->dsdx) : (float) fabs(f->dtdx);
+    float ay = (float) fabs(f->dsdy) > (float) fabs(f->dtdy) ? (float) fabs(f->dsdy) : (float) fabs(f->dtdy);
+    float lx = f->dsdx * f->dsdx + f->dtdx * f->dtdx;
+    float ly = f->dsdy * f->dsdy + f->dtdy * f->dtdy;
+    float m  = ax > ay ? ax : ay;
+    float l  = (float) sqrt(lx > ly ? lx : ly);
+    float a, b;
+
+    if (m <= 0.0f)
+        return -8.0f;
+    a = log2f_(m);
+    b = log2f_(l);
+    if (fabs(a - b) > 0.01 && either(k))
+        return b;
+    return a;
+}
+
+static u32
+fetch(const tdg_tmu *u, int lod, int x, int y)
+{
+    int w, h;
+
+    tdg_level_dims(lod, u->aspect, &w, &h);
+    if (u->clamp_s == GR_TEXTURECLAMP_CLAMP)
+        x = x < 0 ? 0 : (x >= w ? w - 1 : x);
+    else
+        x &= w - 1;
+    if (u->clamp_t == GR_TEXTURECLAMP_CLAMP)
+        y = y < 0 ? 0 : (y >= h ? h - 1 : y);
+    else
+        y &= h - 1;
+    return tdg_expand(u, tdg_texel(u, lod, x, y));
+}
+
+static int
+lerp8(int a, int b, int f16, int *inexact)
+{
+    /* f16: weight of b in sixteenths */
+    int v = a * (16 - f16) + b * f16;
+
+    if (v % 16)
+        *inexact = 1;
+    return v / 16;
+}
+
+static rgba
+sample(const tdg_tmu *u, int lod, float s, float t, int bilinear, const tdg_conv *conv, know *k)
+{
+    float scale_st = (float) (1 << lod);
+    float x = s / scale_st, y = t / scale_st;
+    rgba  out;
+
+    if (!bilinear) {
+        float fx = x - (float) floor(x), fy = y - (float) floor(y);
+        int   ix = (int) floor(x), iy = (int) floor(y);
+
+        /* on a texel's edge, either texel */
+        if (fx < 0.01f)
+            ix -= either(k);
+        else if (fx > 0.99f)
+            ix += either(k);
+        if (fy < 0.01f)
+            iy -= either(k);
+        else if (fy > 0.99f)
+            iy += either(k);
+        out = from_argb(fetch(u, lod, ix, iy));
+    } else {
+        float bx = conv->bilinear_half ? x - 0.5f : x, by = conv->bilinear_half ? y - 0.5f : y;
+        int   x0 = (int) floor(bx), y0 = (int) floor(by);
+        float fx = (bx - (float) x0) * 16.0f, fy = (by - (float) y0) * 16.0f;
+        int   ix = (int) (fx + 0.5f), iy = (int) (fy + 0.5f);
+        rgba  c00, c10, c01, c11, top, bot;
+
+        if (fabs(fx - ix) > 0.01 || fabs(fy - iy) > 0.01)
+            k->inexact = 1; /* the hardware keeps fewer fraction bits than the sample has */
+        c00 = from_argb(fetch(u, lod, x0, y0));
+        c10 = from_argb(fetch(u, lod, x0 + 1, y0));
+        c01 = from_argb(fetch(u, lod, x0, y0 + 1));
+        c11 = from_argb(fetch(u, lod, x0 + 1, y0 + 1));
+        top.r = lerp8(c00.r, c10.r, ix, &k->inexact);
+        top.g = lerp8(c00.g, c10.g, ix, &k->inexact);
+        top.b = lerp8(c00.b, c10.b, ix, &k->inexact);
+        top.a = lerp8(c00.a, c10.a, ix, &k->inexact);
+        bot.r = lerp8(c01.r, c11.r, ix, &k->inexact);
+        bot.g = lerp8(c01.g, c11.g, ix, &k->inexact);
+        bot.b = lerp8(c01.b, c11.b, ix, &k->inexact);
+        bot.a = lerp8(c01.a, c11.a, ix, &k->inexact);
+        out.r = lerp8(top.r, bot.r, iy, &k->inexact);
+        out.g = lerp8(top.g, bot.g, iy, &k->inexact);
+        out.b = lerp8(top.b, bot.b, iy, &k->inexact);
+        out.a = lerp8(top.a, bot.a, iy, &k->inexact);
+    }
+    return out;
+}
+
+/* ---- the combine units (SST-1 5.15 and 5.50: the same unit in the colour path and in each TMU) ---- */
+
+typedef struct operands {
+    rgba local, other;
+    int  alocal;     /* the alpha unit's local, which the colour unit's LOCAL_ALPHA factor and functions use */
+    int  tex_alpha;  /* factor 4: TEXTURE_ALPHA in the colour path, DETAIL_FACTOR in a texture unit */
+    int  lod_frac;   /* LOD_FRACTION, 0-255 */
+} operands;
+
+/* One channel. func and factor are Glide's; v the other channel, l the local one. */
+static int
+combine1(int func, int factor, int v, int l, int alocal, int m_local, int m_other_a, int m_local_a, int m_tex_a,
+         int m_lod, int invert, int *inexact)
+{
+    int zero_other = 0, sub_local = 0, add = 0; /* add: 1 local, 2 local alpha */
+    int m, x;
+
+    switch (func) {
+        case GR_COMBINE_FUNCTION_ZERO:
+            zero_other = 1;
+            break;
+        case GR_COMBINE_FUNCTION_LOCAL:
+            zero_other = 1;
+            add        = 1;
+            break;
+        case GR_COMBINE_FUNCTION_LOCAL_ALPHA:
+            zero_other = 1;
+            add        = 2;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER:
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER_ADD_LOCAL:
+            add = 1;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER_ADD_LOCAL_ALPHA:
+            add = 2;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER_MINUS_LOCAL:
+            sub_local = 1;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL:
+            sub_local = 1;
+            add       = 1;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_OTHER_MINUS_LOCAL_ADD_LOCAL_ALPHA:
+            sub_local = 1;
+            add       = 2;
+            break;
+        case GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL:
+            zero_other = 1;
+            sub_local  = 1;
+            add        = 1;
+            break;
+        default: /* GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA */
+            zero_other = 1;
+            sub_local  = 1;
+            add        = 2;
+            break;
+    }
+    switch (factor & 7) {
+        case GR_COMBINE_FACTOR_LOCAL:
+            m = m_local;
+            break;
+        case GR_COMBINE_FACTOR_OTHER_ALPHA:
+            m = m_other_a;
+            break;
+        case GR_COMBINE_FACTOR_LOCAL_ALPHA:
+            m = m_local_a;
+            break;
+        case GR_COMBINE_FACTOR_TEXTURE_ALPHA:
+            m = m_tex_a;
+            break;
+        case GR_COMBINE_FACTOR_LOD_FRACTION:
+            m = m_lod;
+            break;
+        default:
+            m = 0;
+            break;
+    }
+    if (factor & 8)
+        m = 255 - m; /* ONE_MINUS_x, and ONE as the inverse of zero */
+    x = zero_other ? 0 : v;
+    if (sub_local)
+        x -= l;
+    if (!(func == GR_COMBINE_FUNCTION_ZERO || func == GR_COMBINE_FUNCTION_LOCAL || func == GR_COMBINE_FUNCTION_LOCAL_ALPHA))
+        x = scale(x, m, inexact);
+    else
+        x = 0;
+    if (add == 1)
+        x += l;
+    else if (add == 2)
+        x += alocal;
+    x = clamp255(x);
+    return invert ? x ^ 0xff : x;
+}
+
+static rgba
+combine(const tdg_combine *rgb, const tdg_combine *alpha, const operands *o, int *inexact)
+{
+    rgba out;
+
+    out.r = combine1(rgb->func, rgb->factor, o->other.r, o->local.r, o->alocal, o->local.r, o->other.a, o->alocal,
+                     o->tex_alpha, o->lod_frac, rgb->invert, inexact);
+    out.g = combine1(rgb->func, rgb->factor, o->other.g, o->local.g, o->alocal, o->local.g, o->other.a, o->alocal,
+                     o->tex_alpha, o->lod_frac, rgb->invert, inexact);
+    out.b = combine1(rgb->func, rgb->factor, o->other.b, o->local.b, o->alocal, o->local.b, o->other.a, o->alocal,
+                     o->tex_alpha, o->lod_frac, rgb->invert, inexact);
+    out.a = combine1(alpha->func, alpha->factor, o->other.a, o->alocal, o->alocal, o->alocal, o->other.a, o->alocal,
+                     o->tex_alpha, o->lod_frac, alpha->invert, inexact);
+    return out;
+}
+
+/* tDetail (5.52): (detail_bias - LOD) << detail_scale, held at detail_max. Glide's float detail_max becomes an 8-bit
+   field by a scale the manual does not give (255 or 256), which makes the pixel inexact; a LOD between levels leaves
+   open whether the LOD's fraction takes part (MAME keeps it). */
+static int
+detail_factor(const tdg_tmu *u, float lod, know *k)
+{
+    int max255 = (int) (u->detail_max * 255.0f), max256 = (int) (u->detail_max * 256.0f);
+    int f;
+
+    if (max256 > 255)
+        max256 = 255;
+    if (max255 != max256)
+        k->inexact = 1;
+    if (fabs(lod - floor(lod + 0.5)) > 0.01 && either(k))
+        f = (int) floor(((float) u->detail_bias - lod) * (float) (1 << u->detail_scale));
+    else
+        f = (u->detail_bias - (int) floor(lod + 0.5)) << u->detail_scale;
+    if (f < 0)
+        f = 0;
+    return f > max255 ? max255 : f;
+}
+
+/* One texture unit: its texel combined with the unit upstream. */
+static rgba
+tmu_run(const tdg_tmu *u, const frag *f, rgba upstream, const tdg_conv *conv, know *k)
+{
+    float    lod = fragment_lod(f, k) + u->lod_bias;
+    int      level, frac, filter, bilinear;
+    float    pick;
+    rgba     texel;
+    operands o;
+
+    pick = conv->lod_round ? (float) floor(lod + 0.5) : (float) floor(lod);
+    if (u->mipmap == GR_MIPMAP_NEAREST_DITHER && fabs(lod - floor(lod + 0.5)) > 0.01)
+        pick += (float) either(k); /* the LOD dither moves the level by up to one */
+    level = u->mipmap == GR_MIPMAP_DISABLE ? u->large_lod : (int) pick;
+    if (level < u->large_lod)
+        level = u->large_lod;
+    if (level > u->small_lod)
+        level = u->small_lod;
+    frac = (int) ((lod - floor(lod)) * 256.0f);
+    if (frac > 255)
+        frac = 255;
+    filter = lod < (float) u->large_lod ? u->mag_filter : u->min_filter;
+    if (lod > (float) u->large_lod - 0.01f && lod < (float) u->large_lod + 0.01f && u->min_filter != u->mag_filter)
+        filter = either(k) ? u->mag_filter : u->min_filter; /* at LODmin the spec takes the minification filter */
+    bilinear = filter == GR_TEXTUREFILTER_BILINEAR;
+    texel    = sample(u, level, f->s, f->t, bilinear, conv, k);
+
+    o.local  = texel;
+    o.other  = upstream;
+    o.alocal = texel.a;
+    o.lod_frac = frac;
+    o.tex_alpha = ((u->rgb.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR
+                   || (u->alpha.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR)
+                      ? detail_factor(u, lod, k)
+                      : 0;
+    return combine(&u->rgb, &u->alpha, &o, &k->inexact);
+}
+
+/* ---- the pixel ---- */
+
+typedef struct pixel_out {
+    int  drawn;        /* the triangle covers the pixel */
+    int  written;      /* the colour buffer changes */
+    int  aux_written;
+    int  aux_open; /* the specifications leave the auxiliary write open */
+    u16  color, aux;
+    u32  full;         /* the colour before the cut to 5:6:5 */
+    int  failed;       /* 1 chroma, 2 depth, 4 alpha */
+} pixel_out;
+
+static int
+channel(rgba c, int ch)
+{
+    return ch == 0 ? c.r : (ch == 1 ? c.g : (ch == 2 ? c.b : c.a));
+}
+
+/* One blend factor (5.18): side 0 the source's, 1 the destination's. DST_COLOR on the source side and SRC_COLOR on
+   the destination side share a value, as do ALPHA_SATURATE and PREFOG_COLOR. */
+static int
+blend_factor(int func, int side, int ch, rgba src, rgba prefog, rgba dst)
+{
+    int opposite = channel(side ? src : dst, ch);
+
+    switch (func) {
+        case GR_BLEND_ZERO:
+            return 0;
+        case GR_BLEND_SRC_ALPHA:
+            return src.a;
+        case GR_BLEND_SRC_COLOR:
+            return opposite;
+        case GR_BLEND_DST_ALPHA:
+            return dst.a;
+        case GR_BLEND_ONE:
+            return 255;
+        case GR_BLEND_ONE_MINUS_SRC_ALPHA:
+            return 255 - src.a;
+        case GR_BLEND_ONE_MINUS_SRC_COLOR:
+            return 255 - opposite;
+        case GR_BLEND_ONE_MINUS_DST_ALPHA:
+            return 255 - dst.a;
+        default:
+            if (side)
+                return channel(prefog, ch);
+            return src.a < 255 - dst.a ? src.a : 255 - dst.a;
+    }
+}
+
+static rgba
+blend(const tdg_state *s, rgba src, rgba prefog, rgba dst, int *inexact)
+{
+    int  v[4], ch;
+    rgba out;
+
+    for (ch = 0; ch < 4; ch++) {
+        int fs = blend_factor(ch == 3 ? s->blend_asrc : s->blend_src, 0, ch, src, prefog, dst);
+        int fd = blend_factor(ch == 3 ? s->blend_adst : s->blend_dst, 1, ch, src, prefog, dst);
+
+        v[ch] = clamp255(scale(channel(src, ch), fs, inexact) + scale(channel(dst, ch), fd, inexact));
+    }
+    out.r = v[0];
+    out.g = v[1];
+    out.b = v[2];
+    out.a = v[3];
+    return out;
+}
+
+static rgba
+fog(const tdg_state *s, rgba c, const frag *f, int *inexact)
+{
+    int  afog, add, mult, ch, v[3];
+    rgba fc = from_argb(s->fog_color);
+
+    if ((s->fog_mode & 0xff) == GR_FOG_DISABLE)
+        return c;
+    if ((s->fog_mode & 0xff) == GR_FOG_WITH_ITERATED_ALPHA)
+        afog = clamp255((int) f->a);
+    else {
+        u8  table[64];
+        u16 w   = tdg_wfloat(f->oow);
+        int idx = w >> 10, frac = (w >> 2) & 0xff;
+        int next;
+
+        tdg_fog_table(s->fog_table, table);
+        next = idx < 63 ? table[idx + 1] : table[63];
+        afog = table[idx] + (((next - table[idx]) * frac) >> 8);
+        if (next != table[idx])
+            *inexact = 1;
+    }
+    for (ch = 0; ch < 3; ch++) {
+        add   = (s->fog_mode & GR_FOG_ADD2) ? 0 : channel(fc, ch);
+        mult  = (s->fog_mode & GR_FOG_MULT2) ? 0 : channel(c, ch);
+        v[ch] = clamp255(mult + scale(add - mult, afog, inexact));
+    }
+    c.r = v[0];
+    c.g = v[1];
+    c.b = v[2];
+    return c;
+}
+
+static int
+depth_of(const tdg_state *s, const frag *f, int *src_for_compare)
+{
+    int d;
+
+    if (s->depth_mode == GR_DEPTHBUFFER_WBUFFER || s->depth_mode == GR_DEPTHBUFFER_WBUFFER_COMPARE_TO_BIAS)
+        d = tdg_wfloat(f->oow);
+    else
+        d = f->z < 0.0f ? 0 : (f->z > 65535.0f ? 65535 : (int) f->z);
+    /* Glide's plain modes set fbzMode's depth bias (bit 16); its compare-to-bias modes test zaColor instead (bit 20)
+       and leave the pixel's depth as it is */
+    if (s->depth_mode == GR_DEPTHBUFFER_ZBUFFER || s->depth_mode == GR_DEPTHBUFFER_WBUFFER)
+        d += (short) s->depth_bias;
+    d = d < 0 ? 0 : (d > 0xffff ? 0xffff : d);
+    *src_for_compare = (s->depth_mode == GR_DEPTHBUFFER_ZBUFFER_COMPARE_TO_BIAS
+                        || s->depth_mode == GR_DEPTHBUFFER_WBUFFER_COMPARE_TO_BIAS)
+                           ? (u16) s->depth_bias
+                           : d;
+    return d;
+}
+
+static int
+alpha_planes(const tdg_state *s)
+{
+    return s->alpha_mask && s->depth_mode == GR_DEPTHBUFFER_DISABLE;
+}
+
+/* What a write to the auxiliary buffer stores, by fbzMode as state() leaves it: the write mask is grDepthMask's
+   (bit 10), the alpha planes grColorMask's alpha flag (bit 18). With neither the planes nor depth buffering on, the
+   specifications leave a triangle's write open (MAME writes the depth); a FASTFILL writes zaColor's depth (5.23). */
+enum { AUX_NONE, AUX_ALPHA, AUX_DEPTH, AUX_OPEN };
+
+static int
+aux_write(const tdg_state *s)
+{
+    if (!s->depth_mask)
+        return AUX_NONE;
+    if (alpha_planes(s))
+        return AUX_ALPHA;
+    return s->depth_mode != GR_DEPTHBUFFER_DISABLE ? AUX_DEPTH : AUX_OPEN;
+}
+
+static void
+pixel(const tdg_case *c, const tdg_board *board, const frag *f, u16 dst_color, u16 dst_aux, const tdg_conv *conv,
+      know *k, pixel_out *po)
+{
+    const tdg_state *s = &c->st;
+    rgba             tex, iter, cst, local, other, out, prefog, dst;
+    operands         o;
+    int              depth, depth_cmp;
+
+    po->written = po->aux_written = po->aux_open = po->failed = 0;
+    po->color = dst_color;
+    po->aux   = dst_aux;
+
+    iter.r = clamp255((int) f->r);
+    iter.g = clamp255((int) f->g);
+    iter.b = clamp255((int) f->b);
+    iter.a = clamp255((int) f->a);
+    if (f->varies)
+        k->inexact = 1; /* the iterators' fixed point and the sample point */
+    cst = from_argb(s->constant);
+
+    /* Texture units, upstream (TMU1) first. */
+    tex.r = tex.g = tex.b = tex.a = 0;
+    if (board->tmus > 1 && s->tmu[1].on)
+        tex = tmu_run(&s->tmu[1], f, tex, conv, k);
+    if (s->tmu[0].on)
+        tex = tmu_run(&s->tmu[0], f, tex, conv, k);
+
+    /* Colour and alpha combine (5.15). */
+    local = s->cc.local == GR_COMBINE_LOCAL_ITERATED ? iter : cst;
+    if (s->itrgb_lighting)
+        local = (tex.a & 0x80) ? cst : iter;
+    switch (s->cc.other) {
+        case GR_COMBINE_OTHER_ITERATED:
+            other = iter;
+            break;
+        case GR_COMBINE_OTHER_TEXTURE:
+            other = tex;
+            break;
+        default:
+            other = cst;
+            break;
+    }
+    switch (s->ac.other) {
+        case GR_COMBINE_OTHER_ITERATED:
+            other.a = iter.a;
+            break;
+        case GR_COMBINE_OTHER_TEXTURE:
+            other.a = tex.a;
+            break;
+        default:
+            other.a = cst.a;
+            break;
+    }
+    if (f->cpu && (s->cc.other != GR_COMBINE_OTHER_ITERATED || s->ac.other != GR_COMBINE_OTHER_ITERATED) && either(k))
+        other = iter;
+    switch (s->ac.local) {
+        case GR_COMBINE_LOCAL_ITERATED:
+            o.alocal = iter.a;
+            break;
+        case GR_COMBINE_LOCAL_CONSTANT:
+            o.alocal = cst.a;
+            break;
+        default: /* GR_COMBINE_LOCAL_DEPTH: bits 15:8 of the iterated Z (5.15, cca_localselect 2) */
+            o.alocal = ((f->z < 0.0f ? 0 : (f->z > 65535.0f ? 65535 : (int) f->z)) >> 8) & 0xff;
+            if (f->varies)
+                k->inexact = 1;
+            break;
+    }
+
+    /* Chroma key: the colour the colour unit's other input selects, before the combine (5.27). */
+    if (s->chroma) {
+        int keyed = other.r == TDG_R(s->chroma_key) && other.g == TDG_G(s->chroma_key)
+                    && other.b == TDG_B(s->chroma_key);
+
+        if (k->inexact && abs(other.r - TDG_R(s->chroma_key)) <= 1 && abs(other.g - TDG_G(s->chroma_key)) <= 1
+            && abs(other.b - TDG_B(s->chroma_key)) <= 1)
+            keyed = either(k); /* a colour the model knows to within one, next to the key */
+        if (keyed) {
+            po->failed = 1;
+            return;
+        }
+    }
+
+    o.local     = local;
+    o.other     = other;
+    o.tex_alpha = tex.a;
+    o.lod_frac  = 0;
+    out         = combine(&s->cc, &s->ac, &o, &k->inexact);
+
+    /* Alpha test (5.18). */
+    if (!compare_fuzzy(s->alpha_func, out.a, s->alpha_ref, k->inexact, k)) {
+        po->failed = 4;
+        return;
+    }
+
+    prefog = out;
+    out    = fog(s, out, f, &k->inexact);
+
+    /* Depth (5.19). */
+    depth = depth_of(s, f, &depth_cmp);
+    if (s->depth_mode != GR_DEPTHBUFFER_DISABLE && !compare_fuzzy(s->depth_func, depth_cmp, dst_aux, f->zvaries, k)) {
+        po->failed = 2;
+        return;
+    }
+
+    /* Blend (5.18) against the destination; its alpha is the alpha plane, or 255 without one. */
+    dst   = from_565(dst_color);
+    dst.a = alpha_planes(s) ? (dst_aux & 0xff) : 0xff;
+    out   = blend(s, out, prefog, dst, &k->inexact);
+
+    if (s->dither != GR_DITHER_DISABLE)
+        k->inexact = 1;
+    po->full = TDG_ARGB(out.a, out.r, out.g, out.b);
+    if (s->rgb_mask) {
+        po->written = 1;
+        po->color   = to_565(out);
+    }
+    switch (aux_write(s)) {
+        case AUX_ALPHA:
+            po->aux_written = 1;
+            po->aux         = (u16) out.a;
+            break;
+        case AUX_DEPTH:
+            po->aux_written = 1;
+            po->aux         = (u16) depth;
+            break;
+        case AUX_OPEN:
+            po->aux_open = 1;
+            break;
+        default:
+            break;
+    }
+}
+
+/* ---- the case ---- */
+
+static int
+in_clip(const tdg_state *s, int x, int y)
+{
+    if (!s->clip[2])
+        return 1;
+    return x >= s->clip[0] && x < s->clip[2] && y >= s->clip[1] && y < s->clip[3];
+}
+
+static int
+culled(const tdg_state *s, const tri *t)
+{
+    /* Glide's cull modes name the sign of the area in its own y-down screen terms. */
+    float area = t->area;
+
+    if (s->cull == GR_CULL_NEGATIVE)
+        return area < 0.0f;
+    if (s->cull == GR_CULL_POSITIVE)
+        return area > 0.0f;
+    return 0;
+}
+
+#define MAX_TRIS (TDG_MAX_VERTICES * 2)
+
+static void
+add_tri(tri *list, int *n, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, const tdg_vertex *d)
+{
+    tri_make(&list[*n], c, a, b, d);
+    (*n)++;
+}
+
+/* A one pixel wide quad around a, b: the Glide manual's line, widened by half a pixel each way across its major
+   axis (a point is the line from its vertex to itself, a pixel square). The corners carry the end vertices' values. */
+static void
+add_quad(tri *list, int *n, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, tdg_vertex *pool)
+{
+    float dx = b->x - a->x, dy = b->y - a->y;
+    int   point   = dx == 0.0f && dy == 0.0f;
+    int   x_major = (dx < 0 ? -dx : dx) >= (dy < 0 ? -dy : dy);
+    float ax = point ? 0.5f : 0.0f;                     /* along the line: a point is a pixel square */
+    float ox = point || !x_major ? 0.5f : 0.0f;         /* across it */
+    float oy = point || x_major ? 0.5f : 0.0f;
+    float lo_x = a->x - ax, hi_x = b->x + ax;
+    int   i;
+
+    for (i = 0; i < 4; i++)
+        pool[i] = i < 2 ? *a : *b;
+    pool[0].x = (point ? lo_x : a->x) - (point ? 0.0f : ox);
+    pool[0].y = a->y - oy;
+    pool[1].x = (point ? lo_x : a->x) + (point ? 0.0f : ox);
+    pool[1].y = a->y + oy;
+    pool[2].x = (point ? hi_x : b->x) + (point ? 0.0f : ox);
+    pool[2].y = b->y + oy;
+    pool[3].x = (point ? hi_x : b->x) - (point ? 0.0f : ox);
+    pool[3].y = b->y - oy;
+    add_tri(list, n, c, &pool[0], &pool[1], &pool[2]);
+    add_tri(list, n, c, &pool[0], &pool[2], &pool[3]);
+}
+
+/* Primitives as triangles. */
+static int
+primitive_tris(const tdg_case *c, tri *list, tdg_vertex *pool)
+{
+    const tdg_vertex *v = c->pr.v;
+    int               n = 0, i;
+
+    switch (c->pr.kind) {
+        case TDG_PRIM_TRIS:
+        case TDG_PRIM_AA_TRIS:
+            for (i = 0; i + 2 < c->pr.n; i += 3)
+                add_tri(list, &n, c, &v[i], &v[i + 1], &v[i + 2]);
+            break;
+        case TDG_PRIM_FAN:
+        case TDG_PRIM_PLANAR:
+            for (i = 1; i + 1 < c->pr.n; i++)
+                add_tri(list, &n, c, &v[0], &v[i], &v[i + 1]);
+            break;
+        case TDG_PRIM_LINES:
+            for (i = 0; i + 1 < c->pr.n; i += 2)
+                add_quad(list, &n, c, &v[i], &v[i + 1], &pool[i * 2]);
+            break;
+        case TDG_PRIM_POINTS:
+            for (i = 0; i < c->pr.n; i++)
+                add_quad(list, &n, c, &v[i], &v[i], &pool[i * 4]);
+            break;
+        default:
+            break;
+    }
+    return n;
+}
+
+static void
+clear_cell(const tdg_case *c, const tdg_cell *before, tdg_expect *e)
+{
+    const tdg_state *s = &c->st;
+    rgba             col = from_argb(c->pr.clear_color);
+    int              i, x, y;
+    u32              area;
+
+    for (i = 0; i < TDG_PIXELS; i++) {
+        x = i % TDG_W;
+        y = i / TDG_W;
+        e->cell.color[i] = before->color[i];
+        e->cell.aux[i]   = before->aux[i];
+        if (!in_clip(s, x, y))
+            continue;
+        if (s->rgb_mask) {
+            e->cell.color[i] = to_565(col);
+            e->full[i]       = TDG_ARGB(col.a, col.r, col.g, col.b);
+        }
+        /* grBufferClear loads zaColor's alpha or depth only for the planes or the depth buffer it clears; otherwise
+           the FASTFILL writes what zaColor holds, grDepthBiasLevel's level */
+        switch (aux_write(s)) {
+            case AUX_ALPHA:
+                e->cell.aux[i] = (u16) (c->pr.clear_alpha & 0xff);
+                break;
+            case AUX_DEPTH:
+                e->cell.aux[i] = (u16) c->pr.clear_depth;
+                break;
+            case AUX_OPEN:
+                e->cell.aux[i] = (u16) s->depth_bias;
+                break;
+            default:
+                break;
+        }
+    }
+    area = s->clip[2] ? (u32) (s->clip[2] - s->clip[0]) * (u32) (s->clip[3] - s->clip[1]) : 640UL * 480UL;
+    e->counts.out = area;
+}
+
+/* What feeds the pixel pipeline at a pixel: the fragment, or none. A triangle's coverage on an edge is an open
+   reading; an LFB write covers its rectangle. */
+typedef int (*fragment_fn)(const void *source, int x, int y, float sx, float sy, know *k, frag *f);
+
+static int
+tri_fragment(const void *source, int x, int y, float sx, float sy, know *k, frag *f)
+{
+    const tri *t   = (const tri *) source;
+    int        cov = tri_covers(t, sx, sy);
+
+    (void) x;
+    (void) y;
+    if (cov > 0 || (cov < 0 && either(k))) {
+        fragment_at(t, sx, sy, f);
+        return 1;
+    }
+    return 0;
+}
+
+/* A pixel under one choice of the open readings. */
+static void
+evaluate(const tdg_case *c, const tdg_board *board, fragment_fn fragment, const void *source, int x, int y,
+         float sx, float sy, u16 dst_color, u16 dst_aux, const tdg_conv *conv, know *k, pixel_out *po)
+{
+    frag f;
+
+    if (fragment(source, x, y, sx, sy, k, &f)) {
+        pixel(c, board, &f, dst_color, dst_aux, conv, k, po);
+        po->drawn = 1;
+        return;
+    }
+    memset(po, 0, sizeof(*po));
+    po->color = dst_color;
+    po->aux   = dst_aux;
+}
+
+/* A pixel under every choice of its open readings: the first choice's outcome, and what the others change. */
+typedef struct readings {
+    pixel_out po;
+    int       color_open, aux_open, count_open, inexact;
+} readings;
+
+static void
+read_pixel(const tdg_case *c, const tdg_board *board, fragment_fn fragment, const void *source, int x, int y,
+           float sx, float sy, u16 dst_color, u16 dst_aux, const tdg_conv *conv, readings *r)
+{
+    unsigned  m, runs = 1;
+    know      k;
+    pixel_out p, *run;
+
+    memset(r, 0, sizeof(*r));
+    for (m = 0; m < runs; m++) {
+        run = m ? &p : &r->po;
+        memset(&k, 0, sizeof(k));
+        k.choice = m;
+        evaluate(c, board, fragment, source, x, y, sx, sy, dst_color, dst_aux, conv, &k, run);
+        if ((1u << (k.open > MAX_OPEN ? MAX_OPEN : k.open)) > runs)
+            runs = 1u << (k.open > MAX_OPEN ? MAX_OPEN : k.open);
+        r->inexact |= k.inexact;
+        if (k.unsure)
+            r->color_open = r->aux_open = r->count_open = 1;
+        if (run->aux_open)
+            r->aux_open = 1;
+        if (!m)
+            continue;
+        if (p.written != r->po.written || (p.written && p.color != r->po.color))
+            r->color_open = 1;
+        if (p.aux_written != r->po.aux_written || (p.aux_written && p.aux != r->po.aux))
+            r->aux_open = 1;
+        if (p.drawn != r->po.drawn || p.failed != r->po.failed)
+            r->count_open = 1;
+    }
+}
+
+/* A pixel's readings into the expectation: its colour and aux, how sure they are, and the counters; fbiPixelsIn
+   counts the triangle engine's pixels only (5.31). */
+static void
+take(tdg_expect *e, int p, const readings *r, int engine)
+{
+    if (r->color_open)
+        e->sure[p] = 0;
+    if (r->aux_open)
+        e->aux_sure[p] = 0;
+    if (r->count_open)
+        e->counts_slack++;
+    if (r->inexact) {
+        e->slack[p]     = 1;
+        e->aux_slack[p] = 1;
+    }
+    if (r->po.drawn) {
+        /* the RGB mask does not keep a pixel out of fbiPixelsOut (5.35) */
+        e->counts.in += (u32) engine;
+        if (r->po.failed == 1)
+            e->counts.chroma_fail++;
+        else if (r->po.failed == 2)
+            e->counts.z_fail++;
+        else if (r->po.failed == 4)
+            e->counts.a_fail++;
+        else
+            e->counts.out++;
+    }
+    if (r->po.written) {
+        e->cell.color[p] = r->po.color;
+        e->full[p]       = r->po.full;
+    }
+    if (r->po.aux_written)
+        e->cell.aux[p] = r->po.aux;
+}
+
+/* ---- linear frame buffer writes ---- */
+
+/* The colour, alpha and depth an LFB write carries at a pixel, the format's or zaColor's constants (5.20.1). */
+static void
+lfb_values(const tdg_lfb *l, int x, int y, rgba *col, int *depth)
+{
+    int carries = tdg_lfb_carries(l->format);
+    u32 argb    = (carries & TDG_LFB_COLOR) ? tdg_lfb_decode(l, tdg_lfb_color(l, x, y)) : 0;
+
+    *col = from_argb(argb);
+    if (!(carries & TDG_LFB_ALPHA))
+        col->a = l->alpha;
+    *depth = (carries & TDG_LFB_DEPTH) ? tdg_lfb_depth(l, x, y) : l->depth;
+}
+
+/* Through the pipeline the write enters as the iterators would (the Glide guide, grLfbLock): its colour and alpha,
+   its depth as Z and as the fraction of W (lfbMode bit 14 clear). */
+static int
+lfb_fragment(const void *source, int x, int y, float sx, float sy, know *k, frag *f)
+{
+    rgba col;
+    int  depth;
+
+    (void) sx;
+    (void) sy;
+    (void) k;
+    memset(f, 0, sizeof(*f));
+    lfb_values((const tdg_lfb *) source, x, y, &col, &depth);
+    f->r   = (float) col.r;
+    f->g   = (float) col.g;
+    f->b   = (float) col.b;
+    f->a   = (float) col.a;
+    f->z   = (float) depth;
+    f->oow = (float) depth / 65536.0f;
+    f->cpu = 1;
+    return 1;
+}
+
+/* Bypassing the pipeline the write lands as it is in the buffers its format names, unclipped and unmasked; only
+   dithering applies (5.20). Its alpha goes to the alpha planes when they are on, its depth to the aux buffer
+   otherwise (format 14 carries both and writes one). */
+static void
+lfb_direct(const tdg_state *s, const tdg_lfb *l, int x, int y, tdg_expect *e)
+{
+    int  p = y * TDG_W + x, carries = tdg_lfb_carries(l->format), depth;
+    rgba col;
+
+    lfb_values(l, x, y, &col, &depth);
+    if (carries & TDG_LFB_COLOR) {
+        e->cell.color[p] = to_565(col);
+        e->full[p]       = TDG_ARGB(col.a, col.r, col.g, col.b);
+        if (s->dither != GR_DITHER_DISABLE)
+            e->slack[p] = 1;
+        e->counts.out++;
+    }
+    if (alpha_planes(s) && (carries & TDG_LFB_ALPHA))
+        e->cell.aux[p] = (u16) col.a;
+    else if (carries & TDG_LFB_DEPTH)
+        e->cell.aux[p] = (u16) depth;
+}
+
+/* grLfbLock loads zaColor with the constant alpha and depth and turns the depth bias off: through the pipeline the
+   plain depth modes see no bias and the compare-to-bias modes compare to the constant depth. */
+static void
+lfb_run(const tdg_board *board, const tdg_case *c, const tdg_conv *conv, tdg_expect *e)
+{
+    static tdg_case locked;
+    const tdg_lfb  *l = &c->pr.lfb;
+    int             x, y;
+    readings        r;
+
+    locked = *c;
+    locked.st.depth_bias = (c->st.depth_mode == GR_DEPTHBUFFER_ZBUFFER_COMPARE_TO_BIAS
+                            || c->st.depth_mode == GR_DEPTHBUFFER_WBUFFER_COMPARE_TO_BIAS)
+                               ? l->depth
+                               : 0;
+    for (y = l->y0; y < l->y1; y++)
+        for (x = l->x0; x < l->x1; x++) {
+            int p = y * TDG_W + x;
+
+            if (!l->pipeline) {
+                lfb_direct(&c->st, l, x, y, e);
+                continue;
+            }
+            if (!in_clip(&c->st, x, y))
+                continue;
+            read_pixel(&locked, board, lfb_fragment, l, x, y, (float) x, (float) y, e->cell.color[p],
+                       e->cell.aux[p], conv, &r);
+            take(e, p, &r, 0);
+        }
+}
+
+void
+tdg_ref_run(const tdg_board *board, const tdg_case *c, const tdg_cell *before, const tdg_conv *conv, tdg_expect *e)
+{
+    static tdg_vertex pool[TDG_MAX_VERTICES * 4];
+    tri   list[MAX_TRIS];
+    int   n, i, x, y;
+    float off = conv->sample_half ? 0.5f : 0.0f;
+    float band = c->pr.kind == TDG_PRIM_AA_TRIS ? 1.5f : 0.0f;
+
+    for (i = 0; i < TDG_PIXELS; i++) {
+        e->cell.color[i] = before->color[i];
+        e->cell.aux[i]   = before->aux[i];
+        e->sure[i] = e->aux_sure[i] = 1;
+        e->slack[i] = e->aux_slack[i] = 0;
+        e->full[i] = argb_of_565(before->color[i]);
+    }
+    e->counts.in = e->counts.chroma_fail = e->counts.z_fail = e->counts.a_fail = e->counts.out = 0;
+    e->counts_slack = 0;
+
+    if (c->pr.kind == TDG_PRIM_CLEAR) {
+        clear_cell(c, before, e);
+        return;
+    }
+    if (c->pr.kind == TDG_PRIM_LFB) {
+        lfb_run(board, c, conv, e);
+        return;
+    }
+    n = primitive_tris(c, list, pool);
+    if (c->pr.kind == TDG_PRIM_AA_TRIS)
+        e->counts_slack = 0xffffffffUL; /* Glide's edge lines add pixels the model does not count */
+    for (i = 0; i < n; i++) {
+        if (culled(&c->st, &list[i]))
+            continue;
+        for (y = 0; y < TDG_H; y++)
+            for (x = 0; x < TDG_W; x++) {
+                int       p  = y * TDG_W + x;
+                float     sx = (float) x + off, sy = (float) y + off;
+                readings  r;
+
+                if (!in_clip(&c->st, x, y))
+                    continue;
+                if (band > 0.0f && fabs(tri_edge_distance(&list[i], sx, sy)) < band) {
+                    /* the antialiasing band: coverage the model does not follow */
+                    e->sure[p] = e->aux_sure[p] = 0;
+                    e->counts_slack++;
+                    if (tri_covers(&list[i], sx, sy) == 0)
+                        continue;
+                } else if (tri_covers(&list[i], sx, sy) == 0)
+                    continue;
+                read_pixel(c, board, tri_fragment, &list[i], x, y, sx, sy, e->cell.color[p], e->cell.aux[p], conv,
+                           &r);
+                take(e, p, &r, 1);
+            }
+    }
+}
