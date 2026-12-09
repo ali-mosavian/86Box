@@ -1383,8 +1383,9 @@ set, and ATI's XP multimedia player writes only 0 to it.
 | OV0_FLAG_CNTRL | [3:0] HI_PRI_MCREQ (reset 8), 8 FORCE, 12 LUMA_10BIT, 13 CHROMA_10BIT | Fetch priority, 10-bit sources | Stored |
 | OV0_SLICE_CNTL | | | Stored |
 
-Not modelled, each logged once under BOX_VIDEO_TRACE: SUBPIC_ONLY or the subpicture with an RGB source,
-CRTC_SEL 1 and OV1, more than 64 MB of buffers outside video memory, and unknown formats.
+Not modelled, each logged once under BOX_VIDEO_TRACE: SUBPIC_ONLY or the subpicture with an RGB source, more than
+64 MB of buffers outside video memory, and unknown formats. With CRTC_SEL 1 the overlay is CRTC2's, in OV1's window:
+nothing shows, as the model shows CRTC1 only (by design: the boards report one CRT).
 
 ### Worked example: DDX register values
 

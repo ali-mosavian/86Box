@@ -139,7 +139,7 @@ reach all of them (BASE_INDEX [12:0] on the R100, Linux r100d.h). Fields are in 
 | 3258h | RB3D_DSTCACHE_MODE | 300h | RW | Colour cache mode, shared with 2D | [Caches](#caches-and-synchronisation) |
 | 325Ch | RB3D_DSTCACHE_CTLSTAT | 0 | W; R bit 31 | Colour cache flush, free, busy; a 3D trigger | [Caches](#caches-and-synchronisation) |
 | 3290h | RB3D_ZPASS_DATA | 0 | RW | Occlusion count; a write sets it | [Occlusion](#occlusion-count) |
-| 3294h | RB3D_ZPASS_ADDR | 0 | W | Writing it stores the count to that MC address | [Occlusion](#occlusion-count) |
+| 3294h | RB3D_ZPASS_ADDR | 0 | RW | Writing it stores the count to that MC address; reads what was written | [Occlusion](#occlusion-count) |
 | 1810h, 1814h, 181Ch | FOG_3D_TABLE_START, _END, _DENSITY | 0 | RW | Table fog (no driver writes them) | [Fog](#pp_misc-and-pp_fog_color) |
 | 1A14h, 1A18h | FOG_TABLE_INDEX, FOG_TABLE_DATA | 0 | RW | The Rage 128's fog table port (Mesa names); no R100 driver writes it | [Fog](#pp_misc-and-pp_fog_color) |
 | 1D50h, 1D54h | (none; called FOG_TABLE_INDEX, _DATA here) | 0 | RW; data reads 0 | Fog table port: the index, then an entry [7:0] each data write, the index stepping | [Fog](#pp_misc-and-pp_fog_color) |
@@ -1051,7 +1051,8 @@ RB3D_ZPASS_DATA (3290h) counts pixels that pass the depth and stencil tests. Wri
 ZPASS_ADDR (radeon_context.c, r100_emit_query_finish), zeroing again after each flush; the result is the sum of the
 dwords stored (radeon_queryobj.c). Linux r100.c relocates the address. No register enables the count; the R3xx's
 ZB_ZPASS_DATA counts "since the last write to this location. Writing this location resets the count to the value
-written", and its ZB_ZPASS_ADDR takes a dword address [31:2] (Radeon R3xx 3D Register Reference Guide).
+written", and its ZB_ZPASS_ADDR, read-write, takes a dword address [31:2] (Radeon R3xx 3D Register Reference
+Guide). The M6 RRG lists neither register.
 
 The model is gfx3d's count of fragments passed (each pixel past the clip, stipple, keys, alpha, stencil and depth
 tests, written or not): a write to ZPASS_DATA sets the count to the value written (the R3xx's rule, inferred), a

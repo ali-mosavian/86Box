@@ -90,9 +90,9 @@
  *          key mix, the global alphas left out.
  *
  *          Not modelled: OV0_TEST's OV0_SUBPIC_ONLY and the subpicture on
- *          an RGB source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay
- *          OV1.
- *          With BOX_VIDEO_TRACE set, the first use of each logs.
+ *          an RGB source; with BOX_VIDEO_TRACE set, the first use of each
+ *          logs. OV0_CRTC_SEL 1 puts the overlay on CRTC2, in OV1's
+ *          window: kept, not shown, as only CRTC1 is (by design).
  *
  *          Relevant literature:
  *
