@@ -901,6 +901,24 @@ reach the next frame. Their Direct3D path (45.23) and XP 71.89 write
 `CR13`, `CR19` and START at once from a software-method handler, with
 CONFIG already 2 and no wait.
 
+Windows 98 5.32 takes DirectDraw flips as software methods `300h`–`30Ch`
+of its flip object (`nvcore` `sub_C002CA8F`). A flip with format bits
+30:20 = 1 (no vsync) sets CONFIG 2 and writes START at once. Any other
+sets CONFIG 1 and queues a callback that the vblank handler runs: it
+writes the flip notifier, sets PGRAPH `40071Ch` bit 1 and writes START.
+Freeing the object unlinks a queued callback (`sub_C00193CC`), so the
+flip never happens. DirectDraw's release of a flip chain whose front is
+not the GDI buffer queues the flip back to it and frees the object before
+the next vblank (traced in gsys-flip on NV15: the object's RAMHT entry
+is cleared an eighth of a frame after the flip to `0` is queued). The
+display stays on the last back buffer at `8B4000h`; the release also
+frees that buffer's tile region, so it scans as linear stripes, and GDI
+draws unseen at `0`. A real board does the same unless a vblank falls in
+that gap. 5.32's flip status (`nvdd32` `sub_B00C1290`) also reports a
+vsync flip done at once unless a capability bit is set, so it cannot
+tell when the flip is made: gsys-flip flips back to the first buffer
+itself and waits for two vertical blanks after each flip.
+
 ### Tiled framebuffer
 
 To show a tiled framebuffer, program a PFB tile region for it, set CONFIG

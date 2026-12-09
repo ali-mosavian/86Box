@@ -12,7 +12,12 @@
      3  after a flip: the third, blue
      4  after a flip: the first again, still red (only its marker repainted)
      5  after a flip with DDFLIP_NOVSYNC (the driver may refuse it: then DDFLIP_WAIT), the second again, green
-     7  no flip chain (the log says why) */
+     7  no flip chain (the log says why)
+
+   Before it frees the chain the program flips back to the first buffer, the one GDI draws on. Left to DirectDraw,
+   the release queues that flip for the next vblank and frees the flip object before it: Windows 98 5.32's RM then
+   drops the flip, and the display stays on a freed back buffer. Each flip waits for two vertical blanks after its
+   flip status: 5.32's status reports a vsync flip done at once. */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"
@@ -41,12 +46,19 @@ static void paint(IDirectDrawSurface4 *s, COLORREF colour, int step)
     IDirectDrawSurface4_ReleaseDC(s, dc);
 }
 
-static HRESULT flip(IDirectDrawSurface4 *front, DWORD flags)
+/* Flips and waits until the flip is made: for the flip status, then for two vertical blanks, since 5.32 reports a
+   flip done before the vblank that makes it. */
+static HRESULT flip(IDirectDraw4 *dd, IDirectDrawSurface4 *front, DWORD flags)
 {
     HRESULT hr = IDirectDrawSurface4_Flip(front, NULL, flags);
     gsys_log("Flip %08lX: %08lX", flags, (DWORD) hr);
     while (IDirectDrawSurface4_GetFlipStatus(front, DDGFS_ISFLIPDONE) == DDERR_WASSTILLDRAWING)
         gsys_pump(1);
+    for (int i = 0; i < 2; i++) {
+        HRESULT vb = IDirectDraw4_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL);
+        if (FAILED(vb))
+            gsys_log("WaitForVerticalBlank: %08lX", (DWORD) vb);
+    }
     return hr;
 }
 
@@ -101,19 +113,21 @@ int gsys_main(int argc, char **argv)
     paint(front, RGB(255, 0, 0), 1);
     gsys_step(1, GSYS_SHOT, "front buffer: red");
     paint(back, RGB(0, 255, 0), 2);
-    flip(front, DDFLIP_WAIT);
+    flip(dd, front, DDFLIP_WAIT);
     gsys_step(2, GSYS_SHOT, "flipped: green");
     paint(back, RGB(0, 0, 255), 3);
-    flip(front, DDFLIP_WAIT);
+    flip(dd, front, DDFLIP_WAIT);
     gsys_step(3, GSYS_SHOT, "flipped: blue");
     paint(back, CLR_INVALID, 4);
-    flip(front, DDFLIP_WAIT);
+    flip(dd, front, DDFLIP_WAIT);
     gsys_step(4, GSYS_SHOT, "flipped: the first buffer, red");
     paint(back, CLR_INVALID, 5);
-    if (FAILED(flip(front, DDFLIP_NOVSYNC)))
-        flip(front, DDFLIP_WAIT);
+    if (FAILED(flip(dd, front, DDFLIP_NOVSYNC)))
+        flip(dd, front, DDFLIP_WAIT);
     gsys_step(5, GSYS_SHOT, "flipped without vsync: the second buffer, green");
 
+    flip(dd, front, DDFLIP_WAIT);
+    flip(dd, front, DDFLIP_WAIT);
     IDirectDrawSurface4_Release(back);
     IDirectDrawSurface4_Release(front);
     IDirectDraw4_RestoreDisplayMode(dd);
