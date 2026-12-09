@@ -30,6 +30,8 @@ Item {
     signal edited(string key, var value)
     signal acted(string key, string action)
     signal toggled()
+    // A note's Go to: the part or section it names
+    signal sentTo(string key)
 
     // Opens the row's list, where it has one
     function openList() {
@@ -90,20 +92,34 @@ Item {
 
                 y: 6
                 width: parent.width
-                implicitHeight: noteText.implicitHeight + 16
+                implicitHeight: noteLine.implicitHeight + 16
                 radius: Theme.radius
                 color: root.field.warn ? Theme.warnSoft : Theme.well
 
-                Label {
-                    id: noteText
+                // The words, and a Go to for a note that names another part
+                RowLayout {
+                    id: noteLine
 
                     x: 12
                     y: 8
                     width: parent.width - 24
-                    text: root.field.label || root.field.help || ""
-                    color: root.field.warn ? Theme.warn : Theme.fg2
-                    wrapMode: Text.Wrap
-                    elide: Text.ElideNone
+                    spacing: 12
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.field.label || root.field.help || ""
+                        color: root.field.warn ? Theme.warn : Theme.fg2
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                    }
+
+                    Button {
+                        visible: (root.field.goTo || "") !== ""
+                        kind: "quiet"
+                        size: "small"
+                        text: root.field.goToText || ""
+                        onClicked: root.sentTo(root.field.goTo)
+                    }
                 }
             }
         }

@@ -16,11 +16,20 @@
 #ifndef QT_HARDWARE_DEVICEFORM_HPP
 #define QT_HARDWARE_DEVICEFORM_HPP
 
+#include "qt_hardware_clashes.hpp"
 #include "qt_hardware_table.hpp"
 #include "qt_quick_form.hpp"
 
 #include <QByteArray>
 #include <QList>
+
+namespace hardware {
+
+/* What a part's device asks the machine for, from its options as they
+   stand: its IRQs, DMA channels and I/O addresses */
+QList<Claim> claimsOf(const Host &host, const QString &part, const DeviceRef &ref);
+
+}
 
 class DeviceForm : public Form {
     Q_OBJECT

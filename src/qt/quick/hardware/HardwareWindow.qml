@@ -566,6 +566,7 @@ Window {
                                 onEdited: (key, value) => window.hardware.setValue(key, value)
                                 onActed: (key, action) => window.act(key, action)
                                 onToggled: window.toggleFold(entry.field)
+                                onSentTo: key => window.goTo(key)
                             }
                         }
                     }

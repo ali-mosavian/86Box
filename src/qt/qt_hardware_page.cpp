@@ -118,16 +118,25 @@ HardwarePage::pending() const
 void
 HardwarePage::refresh()
 {
-    QList<QVariantMap> rows = table.parts.rows(running());
+    QList<QVariantMap>     rows = table.parts.rows(running());
+    QList<hardware::Claim> claims;
     for (QVariantMap &row : rows) {
-        const auto device = table.devices.constFind(row.value(QStringLiteral("key")).toString());
+        const QString key    = row.value(QStringLiteral("key")).toString();
+        const auto    device = table.devices.constFind(key);
         if (device == table.devices.constEnd())
             continue;
         const hardware::DeviceRef ref = (*device)(draft());
         row.insert(QStringLiteral("options"), (ref.device != nullptr) && device_has_config(ref.device));
+        claims += hardware::claimsOf(*this, key, ref);
     }
     hardware::inMachineFolder(rows);
     fitted.apply(rows);
+
+    /* Two parts that ask for the same IRQ, DMA channel or address */
+    QHash<QString, QString> sectionLabels;
+    for (const QVariant &section : table.sections)
+        sectionLabels.insert(section.toMap().value(QStringLiteral("key")).toString(), section.toMap().value(QStringLiteral("label")).toString());
+    hardware::noteClashes(rows, hardware::clashesOf(claims), sectionLabels);
     show(rows);
 }
 

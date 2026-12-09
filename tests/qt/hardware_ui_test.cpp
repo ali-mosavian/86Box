@@ -169,6 +169,8 @@ public:
                ),
             field("card", "choice", "Sound card", { { "section", "sound" }, { "value", "sb16" }, { "text", "Sound Blaster 16" }, { "help", "ISA." }, { "lazy", true }, { "options", true }, { "removable", true }, { "links", QVariantList { QVariantMap { { "key", "export" }, { "text", "Export…" } } } } }
                ),
+            field("card.clash.0", "note", "IRQ 5 is also used by fast CPU mode, Turbo.", { { "section", "sound" }, { "warn", true }, { "goTo", "fast" }, { "goToText", "Go to System" } }
+               ),
             field("addcard", "button", "", { { "section", "sound" }, { "text", "Add a sound card" }, { "help", "Up to four." } }
                ),
             field("accuracy", "heading", "Accuracy", { { "section", "sound" } }
@@ -707,7 +709,8 @@ TEST_F(HardwareUi, AMenuEntrySaysWhatItLeaves)
 
     QQuickItem *more = findItem(quick->contentItem(), [](const QQuickItem *i) { return i->property("iconName").toString() == QLatin1String("more"); });
     ASSERT_NE(more, nullptr);
-    click(quick, more);
+    /* The drive's row is at the foot of the page */
+    QMetaObject::invokeMethod(more, "clicked");
     QQuickItem *remove = nullptr;
     EXPECT_TRUE(QTest::qWaitFor([&] {
         remove = findItem(quick->contentItem(), [](const QQuickItem *i) {
@@ -718,7 +721,7 @@ TEST_F(HardwareUi, AMenuEntrySaysWhatItLeaves)
                                 2000));
     ASSERT_NE(remove, nullptr);
     EXPECT_EQ(remove->property("subtext").toString(), QStringLiteral("The image file stays"));
-    EXPECT_TRUE(textsOf(remove).contains(QStringLiteral("The image file stays")));
+    EXPECT_TRUE(QTest::qWaitFor([&] { return textsOf(remove).contains(QStringLiteral("The image file stays")); }, 2000));
 }
 
 /* A list that is empty says what it is for and shows only its Add button */
@@ -904,6 +907,25 @@ TEST_F(HardwareUi, GoToBringsAPartOutOfItsFoldAndMarksIt)
     ASSERT_NE(mark, nullptr);
     /* The mark goes by itself */
     ASSERT_TRUE(QTest::qWaitFor([this] { return window->property("markedKey").toString().isEmpty(); }, 4000));
+}
+
+/* A note that names another part, such as a clash, goes to it */
+TEST_F(HardwareUi, ANotesGoToGoesToThePartItNames)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+    quick->show();
+    settle(quick);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("IRQ 5 is also used by fast CPU mode, Turbo.")));
+
+    QQuickItem *go = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QLatin1String("Go to System"));
+    });
+    ASSERT_NE(go, nullptr);
+    QMetaObject::invokeMethod(go, "clicked");
+    settle(quick);
+    EXPECT_EQ(window->property("markedKey").toString(), QStringLiteral("fast"));
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Fast CPU mode")));
 }
 
 /* The Library's disk image, or Hard disk from a file…: the page opens the

@@ -2552,9 +2552,15 @@ ideConflictNote(const QString &key, const QString &section, IdeConflicts which)
             lines.append(conflictText(i, o));
         return tr("These IDE controllers need channels another device already has, and will not work: %1.").arg(lines.join(QStringLiteral("; ")));
     };
-    note.extras = [](const Draft &) { return QVariantMap {
-                                          { QStringLiteral("warn"), true }
- }; };
+    note.extras = [which](const Draft &) {
+        QVariantMap extras { { QStringLiteral("warn"), true } };
+        /* Under the sound cards it goes to the disk controllers */
+        if (which == IdeConflicts::SoundCards) {
+            extras.insert(QStringLiteral("goTo"), QStringLiteral("storage"));
+            extras.insert(QStringLiteral("goToText"), tr("Go to %1").arg(tr("Storage")));
+        }
+        return extras;
+    };
     return note;
 }
 

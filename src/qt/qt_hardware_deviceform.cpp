@@ -25,6 +25,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <optional>
 #include <cstring>
 
 extern "C" {
@@ -84,6 +85,71 @@ int
 drawnAs(const device_config_t *config)
 {
     return config->type & ~(CONFIG_WARN_PERFORMANCE | CONFIG_DEP);
+}
+
+/* An option as it stands: kept for the restart, else as configured */
+QVariant
+storedOption(const hardware::Host &host, const QByteArray &section, const device_config_t *config)
+{
+    const QString  name    = QString::fromUtf8(config->name);
+    const QVariant pending = host.pendingOption(QString::fromUtf8(section), name);
+    const char    *sec     = section.constData();
+
+    if (pending.isValid())
+        return (drawnAs(config) == CONFIG_BINARY) ? QVariant(pending.toInt() > 0) : pending;
+
+    switch (majorOf(config)) {
+        case CONFIG_TYPE_INT:
+            {
+                const int value = config_get_int(sec, config->name, config->default_int);
+                return (drawnAs(config) == CONFIG_BINARY) ? QVariant(value > 0) : QVariant(value);
+            }
+        case CONFIG_TYPE_HEX16:
+            return config_get_hex16(sec, config->name, config->default_int);
+        case CONFIG_TYPE_HEX20:
+            return config_get_hex20(sec, config->name, config->default_int);
+        case CONFIG_TYPE_STRING:
+            {
+                const char *value = config_get_string(sec, config->name, const_cast<char *>(config->default_string));
+                return QString::fromUtf8(value ? value : "");
+            }
+        case CONFIG_TYPE_MAC:
+            if (config_get_mac(sec, config->name, config->default_int) & 0xff000000)
+                return {};
+            return QString::fromUtf8(config_get_string(sec, config->name, const_cast<char *>(config->default_string))).toUpper();
+        default:
+            return {};
+    }
+}
+
+/* What an option asks the machine for, by its name: irq, irq2; dma,
+   dma16; base, base2, base401, addr as I/O addresses */
+std::optional<hardware::Claim::Kind>
+claimKind(const device_config_t *config)
+{
+    static const QRegularExpression irq(QStringLiteral("^irq\\d*$"));
+    static const QRegularExpression dma(QStringLiteral("^dma\\d*$"));
+    static const QRegularExpression address(QStringLiteral("^(base|addr)\\d*$"));
+    const QString                   name = QString::fromUtf8(config->name);
+    if ((majorOf(config) == CONFIG_TYPE_INT) && irq.match(name).hasMatch())
+        return hardware::Claim::Kind::Irq;
+    if ((majorOf(config) == CONFIG_TYPE_INT) && dma.match(name).hasMatch())
+        return hardware::Claim::Kind::Dma;
+    if ((majorOf(config) == CONFIG_TYPE_HEX16) && address.match(name).hasMatch())
+        return hardware::Claim::Kind::Address;
+    return std::nullopt;
+}
+
+/* An option set to none: its list calls the value None or Disabled;
+   without such an entry, an IRQ or address of 0 or a channel below 0 */
+bool
+asksForNone(const device_config_t *config, hardware::Claim::Kind kind, int value)
+{
+    for (const device_config_selection_t *s = config->selection; s->description && s->description[0]; ++s) {
+        if (s->value == value)
+            return !qstrcmp(s->description, "None") || !qstrcmp(s->description, "Disabled");
+    }
+    return (kind == hardware::Claim::Kind::Dma) ? (value < 0) : (value <= 0);
 }
 
 QVariantMap
@@ -247,35 +313,7 @@ DeviceForm::DeviceForm(hardware::Host &host, const hardware::DeviceRef &ref, con
 QVariant
 DeviceForm::stored(const device_config_t *config) const
 {
-    const QString  name    = QString::fromUtf8(config->name);
-    const QVariant pending = host.pendingOption(QString::fromUtf8(section), name);
-    const char    *sec     = section.constData();
-
-    if (pending.isValid())
-        return (drawnAs(config) == CONFIG_BINARY) ? QVariant(pending.toInt() > 0) : pending;
-
-    switch (majorOf(config)) {
-        case CONFIG_TYPE_INT:
-            {
-                const int value = config_get_int(sec, config->name, config->default_int);
-                return (drawnAs(config) == CONFIG_BINARY) ? QVariant(value > 0) : QVariant(value);
-            }
-        case CONFIG_TYPE_HEX16:
-            return config_get_hex16(sec, config->name, config->default_int);
-        case CONFIG_TYPE_HEX20:
-            return config_get_hex20(sec, config->name, config->default_int);
-        case CONFIG_TYPE_STRING:
-            {
-                const char *value = config_get_string(sec, config->name, const_cast<char *>(config->default_string));
-                return QString::fromUtf8(value ? value : "");
-            }
-        case CONFIG_TYPE_MAC:
-            if (config_get_mac(sec, config->name, config->default_int) & 0xff000000)
-                return {};
-            return QString::fromUtf8(config_get_string(sec, config->name, const_cast<char *>(config->default_string))).toUpper();
-        default:
-            return {};
-    }
+    return storedOption(host, section, config);
 }
 
 QVariant
@@ -733,4 +771,30 @@ DeviceForm::accept()
     if (live && taken)
         ref.retake();
     emit finished(true);
+}
+
+namespace hardware {
+
+QList<Claim>
+claimsOf(const Host &host, const QString &part, const DeviceRef &ref)
+{
+    QList<Claim> claims;
+    if (!ref.device)
+        return claims;
+
+    device_context_t context;
+    device_set_context(&context, ref.device, ref.instance);
+    const QByteArray section(context.name);
+    const QString    name = deviceName(ref.device);
+    for (const device_config_t *config = ref.device->config; config && (config->type != CONFIG_END); ++config) {
+        const std::optional<Claim::Kind> kind = claimKind(config);
+        if (!kind)
+            continue;
+        const int value = storedOption(host, section, config).toInt();
+        if (!asksForNone(config, *kind, value))
+            claims.append({ part, name, *kind, value });
+    }
+    return claims;
+}
+
 }
