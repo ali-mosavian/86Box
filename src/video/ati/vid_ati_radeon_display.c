@@ -83,10 +83,17 @@
  *          CRTC_MORE_CNTL's cut-off ends an extended mode's active area
  *          at a smaller panel's size [1].
  *
+ *          The VGA CRTC's timing registers, CRT00 to CRT12, are mirror
+ *          bits of CRTC_H_TOTAL_DISP to CRTC_V_SYNC_STRT_WID [1]: one
+ *          register under two addresses, so the BIOSes' INT 10h mode set
+ *          reads back through CRTC_V_TOTAL_DISP the CRT12 it wrote.
+ *
  *          Not modelled: the hardware icon, CRTC2 and the secondary
  *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
  *          aIndex 88 depths (no gfx3d frame source), a display outside
- *          video memory and DAC_CRC_FIELD.
+ *          video memory, DAC_CRC_FIELD, the VGA CRTC's shadow set, and
+ *          the other mirror bits the guide gives: CRT0C and CRT0D of
+ *          CRTC_OFFSET, CRT13 of CRTC_PITCH, CRT18 of CRTC_VLINE.
  *
  *          Ported from the Rage 128's display (skiretic): the timings,
  *          palette, frame line, cursor and overscan are the shared ATI
@@ -96,8 +103,8 @@
  *
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
- *              (p. 2-45), DAC_CNTL (pp. 2-151, 2-152), DAC_EXT_CNTL and
- *              DAC_CRC_SIG1/2 (p. 2-155), DAC_CNTL2 (p. 2-157),
+ *              (p. 2-45), CRT00 to CRT12 (pp. 2-172 to 2-179), DAC_CNTL
+ *              (pp. 2-151, 2-152), DAC_EXT_CNTL and DAC_CRC_SIG1/2 (p. 2-155), DAC_CNTL2 (p. 2-157),
  *              DAC_MACRO_CNTL (p. 2-159), DISP_PWR_MAN (p. 2-147), GRPH_BUFFER_CNTL (p. 2-163),
  *              CRTC_H_TOTAL_DISP to CRTC_PITCH (pp. 2-200 to 2-207),
  *              CRTC_MORE_CNTL (p. 2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL
@@ -258,6 +265,35 @@
 /* The CRTC's field widths [1]. */
 static const ati_crtc_layout_t radeon_crtc_layout = { 0x3ff, 0x1ff, 0x3ff, 0xfff, 0x7f, 0x3ff };
 
+/* The VGA CRTC's mirror bits of the extended timing registers [1]: bits
+   [bit + width - 1:bit] of VGA CRTC register crt are bits [shift + width
+   - 1:shift] of the extended register. */
+typedef struct crt_mirror_t {
+    uint8_t  crt;
+    uint8_t  bit;
+    uint8_t  width;
+    uint16_t reg;
+    uint8_t  shift;
+} crt_mirror_t;
+
+static const crt_mirror_t crt_mirrors[] = {
+    { 0x00, 0, 8, RADEON_CRTC_H_TOTAL_DISP,      0  }, /* H_TOTAL: CRTC_H_TOTAL [7:0] */
+    { 0x01, 0, 8, RADEON_CRTC_H_TOTAL_DISP,      16 }, /* H_DISP_END: CRTC_H_DISP [7:0] */
+    { 0x04, 0, 8, RADEON_CRTC_H_TOTAL_DISP + 4,  3  }, /* H_SYNC_START: CRTC_H_SYNC_STRT_CHAR [7:0] */
+    { 0x05, 0, 5, RADEON_CRTC_H_TOTAL_DISP + 4,  16 }, /* H_SYNC_END: CRTC_H_SYNC_WID [4:0] */
+    { 0x06, 0, 8, RADEON_CRTC_H_TOTAL_DISP + 8,  0  }, /* V_TOTAL: CRTC_V_TOTAL [7:0] */
+    { 0x07, 0, 1, RADEON_CRTC_H_TOTAL_DISP + 8,  8  }, /* V_TOTAL_B8 */
+    { 0x07, 1, 1, RADEON_CRTC_H_TOTAL_DISP + 8,  24 }, /* V_DISP_END_B8: CRTC_V_DISP [8] */
+    { 0x07, 2, 1, RADEON_CRTC_H_TOTAL_DISP + 12, 8  }, /* V_SYNC_START_B8: CRTC_V_SYNC_STRT [8] */
+    { 0x07, 5, 1, RADEON_CRTC_H_TOTAL_DISP + 8,  9  }, /* V_TOTAL_B9 */
+    { 0x07, 6, 1, RADEON_CRTC_H_TOTAL_DISP + 8,  25 }, /* V_DISP_END_B9 */
+    { 0x07, 7, 1, RADEON_CRTC_H_TOTAL_DISP + 12, 9  }, /* V_SYNC_START_B9 */
+    { 0x10, 0, 8, RADEON_CRTC_H_TOTAL_DISP + 12, 0  }, /* V_SYNC_START: CRTC_V_SYNC_STRT [7:0] */
+    { 0x11, 0, 4, RADEON_CRTC_H_TOTAL_DISP + 12, 16 }, /* V_SYNC_END: CRTC_V_SYNC_WID [3:0] */
+    { 0x12, 0, 8, RADEON_CRTC_H_TOTAL_DISP + 8,  16 }, /* V_DISP_END: CRTC_V_DISP [7:0] */
+};
+#define CRT_MIRRORS (sizeof(crt_mirrors) / sizeof(crt_mirrors[0]))
+
 static uint32_t
 stored(const radeon_t *dev, uint32_t off)
 {
@@ -277,6 +313,40 @@ static void
 redraw(radeon_t *dev)
 {
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
+
+/* The mirror bits are one register under two addresses [1]: what the VGA
+   CRTC register crt holds, its port's write protection applied, lands in
+   the extended registers. 1 if one changed. */
+static int
+mirror_from_vga(radeon_t *dev, uint8_t crt)
+{
+    int changed = 0;
+
+    for (const crt_mirror_t *m = crt_mirrors; m < crt_mirrors + CRT_MIRRORS; m++) {
+        const uint32_t field = (1u << m->width) - 1;
+        const uint32_t mask  = field << m->shift;
+        const uint32_t val   = ((uint32_t) (dev->svga.crtc[crt] >> m->bit) & field) << m->shift;
+
+        if ((m->crt != crt) || ((stored(dev, m->reg) & mask) == val))
+            continue;
+        ati_regs_store(&dev->regs, m->reg, val, mask);
+        changed = 1;
+    }
+    return changed;
+}
+
+/* And what an extended register holds lands in the VGA CRTC's. */
+static void
+mirror_to_vga(radeon_t *dev, uint32_t reg)
+{
+    for (const crt_mirror_t *m = crt_mirrors; m < crt_mirrors + CRT_MIRRORS; m++) {
+        const uint8_t field = (uint8_t) ((1u << m->width) - 1);
+
+        if (m->reg == reg)
+            dev->svga.crtc[m->crt] = (uint8_t) ((dev->svga.crtc[m->crt] & ~(field << m->bit))
+                                                | (((stored(dev, reg) >> m->shift) & field) << m->bit));
+    }
 }
 
 /* The syncs blocked: CRTC_EXT_CNTL's CRTC_HSYNC_DIS and CRTC_VSYNC_DIS,
@@ -1122,6 +1192,13 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
             ati_regs_store(regs, off, val, mask);
             dac_lookup(dev);
             break;
+        case RADEON_CRTC_H_TOTAL_DISP:
+        case RADEON_CRTC_H_TOTAL_DISP + 4:
+        case RADEON_CRTC_H_TOTAL_DISP + 8:
+        case RADEON_CRTC_H_TOTAL_DISP + 12:
+            ati_regs_store(regs, off, val, mask);
+            mirror_to_vga(dev, off);
+            break;
         default:
             ati_regs_store(regs, off, val, mask);
             break;
@@ -1198,12 +1275,18 @@ radeon_display_power(radeon_t *dev)
     svga_recalctimings(&dev->svga);
 }
 
-/* CR0C and CR0D, the VGA start address, move a VGA mode's frame only:
-   an extended frame starts at CRTC_OFFSET [1]. The VGA CRTC latches a
-   write at once; an extended frame keeps its scan from 0. */
+/* A VGA CRTC register written. Its mirror bits are the extended CRTC's,
+   which an extended mode shows at once [1]. CR0C and CR0D, the VGA start
+   address, move a VGA mode's frame only: an extended frame starts at
+   CRTC_OFFSET [1]. The VGA CRTC latches a write at once; an extended
+   frame keeps its scan from 0. */
 void
-radeon_display_vga_start(radeon_t *dev)
+radeon_display_vga_crtc(radeon_t *dev, uint8_t crt)
 {
+    if (mirror_from_vga(dev, crt) && extended(dev)) {
+        redraw(dev);
+        svga_recalctimings(&dev->svga);
+    }
     if (extended(dev))
         dev->svga.memaddr_latch = 0;
 }
@@ -1279,6 +1362,9 @@ radeon_display_reset(radeon_t *dev)
     dev->disp.crc_sig[0]        = 0;
     dev->disp.crc_sig[1]        = 0;
     dev->svga.dac_mask          = 0xff;
+    /* The VGA CRTC's mirror bits reset with the extended registers. */
+    for (uint32_t reg = RADEON_CRTC_H_TOTAL_DISP; reg <= RADEON_CRTC_H_TOTAL_DISP + 12; reg += 4)
+        mirror_to_vga(dev, reg);
     dac_width(dev);
     dac_lookup(dev);
     svga_recalctimings(&dev->svga);

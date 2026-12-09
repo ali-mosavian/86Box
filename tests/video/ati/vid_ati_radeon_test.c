@@ -1869,6 +1869,86 @@ vga_start_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The VGA CRTC's timing registers are mirror bits of the extended CRTC's
+   [M6 RRG pp. 2-172 to 2-179]: CRT00 and CRT01 the low bytes of
+   CRTC_H_TOTAL and CRTC_H_DISP, CRT04 of CRTC_H_SYNC_STRT_CHAR, CRT05
+   [4:0] of CRTC_H_SYNC_WID, CRT06, CRT12 and CRT10 of CRTC_V_TOTAL,
+   CRTC_V_DISP and CRTC_V_SYNC_STRT, whose bits 8 and 9 are CRT07's, and
+   CRT11 [3:0] of CRTC_V_SYNC_WID. One register under two addresses, so
+   each reads back what the other wrote. Both BIOSes' INT 10h AH=00 relies
+   on it: it writes CRT12 = V_DISP - 1 and reads CRTC_V_TOTAL_DISP back
+   (Radeon 7000 PCI 113-85534-101 @c000:2192, Radeon 7200 113-70702-100
+   @c000:52da). */
+static void
+vga_crtc_mirror_tests(void)
+{
+    static const uint8_t mode_12h[][2] = { { 0x11, 0x0c }, { 0x00, 0x5f }, { 0x01, 0x4f }, { 0x04, 0x54 }, { 0x05, 0x80 },
+                                           { 0x06, 0x0b }, { 0x07, 0x3e }, { 0x10, 0xea }, { 0x12, 0xdf }, { 0x11, 0x8c } };
+
+    open_decoded(NULL);
+    dev->svga.miscout = 0x67;
+
+    /* The BIOS's probe after VBE mode 010Eh. */
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x018f01c0);
+    vga_out(0x3d4, 0x12);
+    CHECK(vga_in(0x3d5) == 0x8f);
+    vga_out(0x3d5, 0x8e);
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP + 8) == 0x018e01c0);
+
+    /* A VGA mode's table (mode 12h, as the trace shows it) sets the mirror
+       bits, the extended fields' other bits kept. */
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x01ff03ff);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x003f1fff);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0);
+    for (unsigned i = 0; i < sizeof(mode_12h) / sizeof(mode_12h[0]); i++) {
+        vga_out(0x3d4, mode_12h[i][0]);
+        vga_out(0x3d5, mode_12h[i][1]);
+    }
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP) == 0x014f035f);
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP + 4) == 0x00201aa7);
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP + 8) == 0x01df020b);
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP + 12) == 0x000c01ea);
+
+    /* An extended mode's registers read back through the VGA's, the
+       other bits of CRT05, CRT07 and CRT11 kept. */
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 4, 0x008c0288);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x02ff030c);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008203e9);
+    {
+        static const uint8_t want[][2] = { { 0x00, 0x63 }, { 0x01, 0x4f }, { 0x04, 0x51 }, { 0x05, 0x8c }, { 0x06, 0x0c },
+                                           { 0x07, 0xfd }, { 0x10, 0xe9 }, { 0x11, 0x82 }, { 0x12, 0xff } };
+
+        for (unsigned i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+            vga_out(0x3d4, want[i][0]);
+            CHECK(vga_in(0x3d5) == want[i][1]);
+        }
+    }
+
+    /* CRT11's protect holds CRT00 to CRT06 against the VGA port only. */
+    vga_out(0x3d4, 0x11);
+    vga_out(0x3d5, 0x82 | 0x80);
+    vga_out(0x3d4, 0x00);
+    vga_out(0x3d5, 0x5f);
+    CHECK(rd(RADEON_CRTC_H_TOTAL_DISP) == 0x004f0063);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f005f);
+    CHECK(vga_in(0x3d5) == 0x5f);
+
+    /* In an extended mode a VGA write moves the extended display. */
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+    CHECK(dev->svga.dispend == 768);
+    vga_out(0x3d4, 0x12);
+    vga_out(0x3d5, 0xdf);
+    CHECK(dev->svga.dispend == 736);
+
+    /* A reset clears both, one register. */
+    ati_radeon7000_pci_device.reset(dev);
+    vga_out(0x3d4, 0x12);
+    CHECK(!rd(RADEON_CRTC_H_TOTAL_DISP + 8) && !vga_in(0x3d5));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The VGA window as the CPU reaches it, and video memory's dwords. */
 static void
 vga_wb(uint32_t addr, uint8_t val)
@@ -11321,6 +11401,7 @@ main(void)
     vga_port_tests();
     vga_crtc_tests();
     vga_start_tests();
+    vga_crtc_mirror_tests();
     vga_page_tests();
     dac_pdwn_vga_tests();
     power_state_tests();

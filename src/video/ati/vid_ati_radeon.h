@@ -696,8 +696,9 @@ void                          radeon_recalctimings(svga_t *svga);
 void radeon_display_palette_touched(radeon_t *dev);
 /* The PCI power state written: the DAC powers down outside D0. */
 void radeon_display_power(radeon_t *dev);
-/* A VGA CRTC register written: the start address it may have moved. */
-void radeon_display_vga_start(radeon_t *dev);
+/* VGA CRTC register crt written: its mirror bits in the extended CRTC,
+   the start address it may have moved. */
+void radeon_display_vga_crtc(radeon_t *dev, uint8_t crt);
 /* Whether the VGA DAC ports 3C7h to 3C9h reach the palette. */
 int radeon_display_vga_dac(const radeon_t *dev);
 /* A CRTC_OFFSET written and not yet taken: WAIT_UNTIL's pending flip. */
