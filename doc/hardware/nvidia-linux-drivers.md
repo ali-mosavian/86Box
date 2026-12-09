@@ -82,6 +82,21 @@ Versions:
 - **Emulator:** the RMA ports read `FFh` while the chip is locked since 75c145fb28.
 - **Report:** none needed.
 
+### RIVA 128 console background after X: AR00 = 20h
+
+- **Linux:** the RIVA path reaches the VGA ports at PRMCIO plus the X server's `IOBase`, which only the mode save
+  sets. The first `vgaHWSave` saves the colormap first, so `RivaDisablePalette` reads `60100Ah`, not Input Status 1
+  (`6013DAh`), then writes `20h` to the attribute port. The console left the flip-flop on data (its last write was
+  index `20h`), so `20h` lands in AR00; X saves it and restores it at each VT switch and at exit. The console's
+  background is then DAC entry `20h` (`15h,0,0`): dark red.
+- **Windows:** no such path.
+- **Hardware (inferred):** the same, unless a read of `60100Ah` resets the flip-flop (open: nvidia-nv3.md "Open
+  hardware checks").
+- **Evidence:** 2.1.17 `src/riva_setup.c:116-123`. `gsys-lx-nv.sh` on `nv3_pci`: the only `60100Ah` read, then
+  `W 6013C0 20h`; the save reads AR00 as `20h`; shots `vt-text` and `x-exit` show the background (85,0,0).
+- **Emulator:** a PRMCIO read outside `3B0h`-`3DFh` does nothing.
+- **Report:** `nv`: call `vgaHWGetIOBase` before the first save.
+
 ## nouveau (DRM; DDX on top)
 
 ### Linear DMA objects without the PTE present bit

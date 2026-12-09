@@ -542,6 +542,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 ## Open hardware checks
 
 - The DMA pusher's video memory targets.
+- Whether a BAR0 read of PRMCIO outside `3B0h`-`3DFh` resets the attribute
+  flip-flop. The model ignores it; X's `nv` reads `60100Ah` for Input
+  Status 1 once, and the console then keeps AR00 `20h`
+  ([Linux drivers](nvidia-linux-drivers.md#riva-128-console-background-after-x-ar00--20h)).
 - The texel grids of CONFIG's interpolators come from names, the TNT's
   translation and 3.37, not from a board. Why 3.37 moves bilinear
   coordinates 7/16 texel rather than 1/2, and why it takes ZOH for keyed

@@ -1,7 +1,9 @@
-# X client of the nvdisp Linux job (gsys-lx-job.sh). Each phase starts with "PHASE name" on port E9, which also lands
-# in the emulator's console between the NV4_TRACE lines, and ends with a SHOT the host saves (lxrun's protocol).
-#   mode     xrandr size changes and a VT switch: mode sets, where the TNT's and TNT2's resource manager waits for the
-#            pixel PLL's lock bit (680514h bit 31, _nv007465rm) when the post divider gets smaller (gap V5)
+# X client of the nvdisp Linux jobs (gsys-lx-job.sh, gsys-lx-nv.sh). Each phase starts with "PHASE name" on port
+# E9, which also lands in the emulator's console between the NV4_TRACE lines, and ends with a SHOT the host saves
+# (lxrun's protocol).
+#   mode     xrandr size changes and a VT switch (a shot of the text console, then X again): mode sets, where the
+#            TNT's and TNT2's resource manager waits for the pixel PLL's lock bit (680514h bit 31, _nv007465rm) when
+#            the post divider gets smaller (gap V5)
 #   dpms     xset dpms force off, standby, suspend: CR1A bits 7:6; the screen must go black (gap V3)
 #   inter    the interlaced 1200x900 mode of gsys-xorg.conf, if the driver kept it (gap V3: CR39)
 #   edid     the EDID the driver read over DDC (CR3F/CR3E), from the X log (its hex block at log level 6)
@@ -56,6 +58,7 @@ mode 1024x768 d
 e9 "PHASE vt"
 chvt 1
 waitfor 30 sh -c '[ "$(fgconsole)" = 1 ]'
+shot vt-text
 chvt 7
 waitfor 30 sh -c '[ "$(fgconsole)" = 7 ]'
 e9 "vt back: $(fgconsole)"
