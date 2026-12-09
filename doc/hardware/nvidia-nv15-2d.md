@@ -141,6 +141,18 @@ and `76h` with `0Bh`, as 71.84 refuses classes it does not offer (`10h`, `11h`,
 the NV1-style surfaces or the other DVD class runs in a channel of its own
 or frees the conflicting object first.
 
+No RM grants classes `80h`-`87h` in a channel: to the RMs they are devices
+(NV01_DEVICE_0-7). 3.37, 3.43, 3.68, 5.32 and 6.50 refuse them with 4, 71.84 with
+`0Bh` and Linux 71.86 with `08010108h`. On XP, 29.57 and later rewrite them
+before their RM sees the call: the display driver's allocation escape
+(`702Bh`) changes the class to `FFh` and writes its device reference through
+the caller's parameter pointer (`nv4_disp` 72.14 `38DE3h`-`38DFBh`, 71.89
+`38DC3h`-`38DDBh`). A null pointer stops Windows there: stop `1000008Eh`,
+`C0000005h` at `nv4_disp`+`28DF9h` with ECX 0 on 72.14, from the minidump. With a
+pointer, 72.14 and 71.89 return `1Dh`. So `85h`, `82h` and `87h`, the alternate IDs
+of `DEBUG_3` bit 16 ([PGRAPH](nvidia-nv15-pgraph.md#how-the-class-selects-behaviour)),
+cannot be reached through NVIDIA's drivers.
+
 The slots are per channel: two channels each hold a `38h` on every RM tried
 (3.68 and 6.50 on NV4, 71.84 on NV5, 71.89 on NV10, 5.32, 6.50 and 71.86 on
 NV15). A channel's DVD methods sent before another channel's DVD draw, and

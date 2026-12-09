@@ -111,7 +111,9 @@ and the surfaces 58h-5Bh) to PGRAPH under the same class numbers. What they requ
 - Every RM sets PGRAPH's data check (DEBUG_3 bit 20). 3.68 and 6.50 acknowledge a data error and go on; 71.84 stops
   the channel. So each value must be one the method takes. 71.84 and 72.14 also stop it on 48h's patch slot
   (200h, MISSING_HW) and on a draw without PATCH_VALID.
-- 71.84 and 72.14 refuse 36h and 76h. On XP, 72.14 restarts the guest when asked for 82h, 85h or 87h.
+- 71.84 and 72.14 refuse 36h and 76h. On XP, 72.14's display driver takes 80h-87h as device classes: it writes
+  through the allocation's parameter pointer, then the RM refuses them with 1Dh. With a null pointer Windows stops
+  (`fe_alloc` passes a scratch one).
 
 ## NV5
 
@@ -125,7 +127,7 @@ nothing after the write. What else differs from NV4:
   NV1-style class is a data error (they take 57h). 3.68, 71.84 and 72.14 then set the key bit themselves; 6.50 goes
   on.
 - 71.84 and 72.14 refuse 36h, 66h and 76h; 3.68 alone gives 7Ah. The 58h-5Bh rule, the data check and 72.14's
-  restarts on 82h, 85h and 87h are as on NV4.
+  device classes are as on NV4.
 - PGRAPH runs 48h's binds, and 48h draws under every RM, without a zeta surface after 3.68. 71.84 and 72.14 stop the
   channel on its patch slot as on NV4.
 
@@ -144,8 +146,8 @@ method raises ILLEGAL or a data error. What else differs from NV5:
 - 48h draws as on NV5. 71.84, 71.89 and the Linux RM stop the channel on its patch slot.
 - With a 5Ah object in the channel the RMs but 3.68 refuse 93h, as they refuse 53h with 93h. The `48` suite frees
   48h, 5Ah and 5Bh at its end.
-- 71.84 and 71.89 refuse 36h, 66h and 76h. The 58h-5Bh rule is as on NV4, and 71.89 restarts the guest on 82h,
-  85h and 87h as 72.14 does.
+- 71.84 and 71.89 refuse 36h, 66h and 76h. The 58h-5Bh rule is as on NV4, and 71.89 takes 80h-87h as
+  device classes as 72.14 does.
 
 ## NV15
 
@@ -159,7 +161,7 @@ object as on NV10. What else differs from NV10:
 - 56h has no method that turns off 96h's logic op (D40h). After a stuck `96-logic-xor`, the fresh channel of the
   Windows RMs still had it on (the Linux RM's did not), so the 56h case runs before the 96h cases.
 - The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.
-  71.89 restarts the guest on 82h, 85h and 87h; the Linux RM refuses them.
+  71.89 takes 80h-87h as device classes (1Dh); the Linux RM refuses them.
 - Every RM grants 48h, but PGRAPH has none: its methods raise ILLEGAL, after which 5.32 froze the guest, so
   `48-flat` skips. 5Ah keeps 93h out as on NV10, 5.32 with status 5.
 

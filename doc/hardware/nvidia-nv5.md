@@ -90,8 +90,8 @@ readback and emulated memory bandwidth remain to be verified.
 ## Driver behaviour
 
 What the drivers do on the TNT2 as on the TNT is under [NV4](nvidia-nv4.md#driver-behaviour): the resource managers, the
-classes' methods, the textures of 72.14 and 71.84 and the overlay on Win98. NFS III's menus under 72.14 and 71.84 and
-3DMark2000 under 71.84 fail here too; 71.84's failures come at the same addresses as on the TNT (its exception record, its
+classes' methods, 72.14's device classes on XP, the textures of 72.14 and 71.84 and the overlay on Win98. NFS III's
+menus under 72.14 and 71.84 and 3DMark2000 under 71.84 fail here too; 71.84's failures come at the same addresses as on the TNT (its exception record, its
 434 client-memory Blts). The Linux drivers' gaps are in [Linux drivers](nvidia-linux-drivers.md). Classes each driver used, from `NV4_TRACE` of a boot to DxDiag's DirectDraw and
 Direct3D tests (Windows) or to the X desktop and glxgears (71.86):
 

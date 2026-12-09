@@ -323,6 +323,8 @@ Traced in the compatibility runs (`NV4_TRACE`, `NV4_TRACE=errors`, `BOX_VIDEO_TR
 - **Class `48h`** (nvclass `48` suite, `NV4_TRACE`): it draws under every RM, without a zeta surface after 3.68.
   71.84, 71.89 and Linux 71.86 stop the channel on `200h`'s MISSING_HW; 3.68 and 6.50 go on. With a `5Ah` object in
   a channel the RMs but 3.68 refuse `93h` ([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
+- **Classes `80h`-`87h` on XP 71.89**: the display driver's allocation escape takes them as devices, as 72.14's does
+  on the TNT; its RM then refuses them with `1Dh` ([NV4](nvidia-nv4.md#driver-behaviour)).
 - **Detonator 71.84 (Win98)**: 3DMark2000's default run returns to the desktop before its first full-screen frame: a
   general-protection fault at `B0196990h` in `nvdd32.dll` with EAX 0, the null link found on NV4 and NV5
   ([NV4](nvidia-nv4.md)).

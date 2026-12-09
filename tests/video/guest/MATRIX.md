@@ -96,6 +96,7 @@ recorded driver runs (boot, mode sets, standby, overlay).
 | PATCH_EXCEPTION | NV5 | 71.84, 29.57; 71.86 (`nvidia-nv5.md`) | DEBUG_3 bit 31 always set (FAD4xx31h, FBD4xx31h) | CMN046, PGR022 |
 | software-engine object | NV4, NV5 XP; Win98 71.84 | 6.50, 72.14; 71.84 | 67h and 7Ah refused: 5 (6.50), 0Bh (72.14); 7Ah refused 0Bh (71.84); 3.68 grants 7Ah (`7A-sw-tnt`) | PFI049 |
 | class the chip lacks | NV4, NV5, NV10 | 3.68, 71.84, 6.50, 72.14, 71.89 | NV4/NV5: 56h, 62h, 7Bh, 88h-8Ah, 93h-96h, 99h, 9Fh refused; NV10: 96h, 99h (4, 5 or 0Bh) | CMN023 |
+| alternate class IDs 82h, 87h (DEBUG_3 bit 16) | NV10, NV15: all | all NV10/NV15 drivers | 80h-87h are device classes to every RM: refused 4 (3.68, 5.32, 6.50), 0Bh (71.84), 1Dh (71.89, XP; its display driver rewrites them as devices, `rm` suite), 08010108h (71.86); no driver sets DEBUG_3 bit 16 (`nvidia-nv15-pgraph.md`) | C2D332, C2D334 |
 | interlaced modes | all, Win98 and XP | 3.37, 71.84; 3.43, 29.57, 6.50, 71.89 | no interlaced mode listed; XP answers DM_INTERLACED with -2; CR39 stays FFh | VGA041, DSP006 |
 | CR41 | all, Win98 and XP | as above | read, never written | VGA042 |
 | registers no driver touches | the row's chips, Win98 and XP | 71.84; 29.57, 6.50, 71.89 | no access in the recordings | PBUS006, PBUS007, PBUS013, PBUS015, PCR011, PDA018, PDA023, PFB018, PFI047, PTM010 |

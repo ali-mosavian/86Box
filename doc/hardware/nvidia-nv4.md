@@ -396,6 +396,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   that is why the TNT raises ILLEGAL_MTHD for them whatever `DEBUG_3` holds
   ([NV5](nvidia-nv5.md#model-choices)).
   3.68 on Win98 and 72.14 on XP write `10D4FF31h` on the TNT too.
+- **Classes `80h`-`87h` on XP** (72.14; 29.57 and later): `nv4_disp`'s
+  allocation escape takes them as devices and writes through the caller's
+  parameter pointer; with none, Windows stops (`1000008Eh`). With one, 72.14
+  refuses them (`1Dh`)
+  ([2D](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 - **Class `48h`** (3.68 and 71.84 on Win98, 6.50 and 72.14 on XP; nvclass
   `48` suite): the RM runs the binds `188h`-`190h` that PGRAPH traps,
   writing word A bit 13 for the clip and PATCH_VALID (bit 24) once both

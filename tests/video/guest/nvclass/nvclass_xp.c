@@ -160,10 +160,17 @@ static u32 open_channel(nvc *n, chan_slot *c)
     return status;
 }
 
+/* 29.57 and later take classes 80h-87h as devices (NV01_DEVICE_0-7): the display driver's NV04_ALLOC escape changes
+   the class to FFh and writes its device reference through pAllocParms before the RM sees the call (nv4_disp 71.89
+   38DC3h-38DDBh, 72.14 38DE3h-38DFBh). So pAllocParms must point at 8 writable bytes for them: a NULL one stops
+   Windows in the display driver (stop 1000008Eh, C0000005h). 6.50 passes them to its RM as they are. */
 static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
 {
-    u32 b[8] = { client, cur->handle, handle, cls, 0, 0, 0, 0 };
+    static u32 device_ref[2];
+    u32        b[8] = { client, cur->handle, handle, cls, 0, 0, 0, 0 };
     (void) n;
+    if (!packed && cls >= 0x80 && cls <= 0x87)
+        b[4] = (u32) (UINT_PTR) device_ref;
     return esc(ESC_ALLOC, b, packed ? 0x1C : 0x20, 6);
 }
 
