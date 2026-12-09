@@ -559,7 +559,7 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   no 3.37 component calls. Exclude mode and `INTR` bit 24 stay unchecked.
 - PRM (`4000h`–`4FFFh`): envytools lists it as `UNK004000` ("???"), and
   nv3_mini reaches none of it (none of the 250 register offsets in its
-  decompile). Kept as written.
+  decompile). Kept as written (`greg-nv3-prm`).
 - PME (`200000h`–`200FFFh`, classes 4Dh–4Fh): the RM's `class04D*`,
   `class04E*`, `class04F*` and `mpService` are the only source; no engine
   is modelled, only its words and `INTR`/`INTR_EN`. Both RMs grant 4Dh and
@@ -569,7 +569,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`4F-media-write-read`). Its `318h` sets `INTR_EN` bit 16; the interrupts
   need a device on the media port, which the boards lack.
 - PMC `ENABLE` (`200h`) at reset: the ELSA BIOS writes it at POST (through
-  RMA, traced), so no guest reads the reset value.
+  RMA, a byte at a time, traced), so no guest reads the reset value:
+  `greg-nv3-pmc-enable-boot` finds `01100100h` under Linux.
 - What GREEN_0 (`1000C0h`) and RTL (`100300h`) read back, and the RTL fields
   other than bits 24 and 28.
 - PMC_ENABLE bits 8 and 12 held clear: whether PFIFO and PGRAPH stay in

@@ -435,6 +435,87 @@ static void case_pramin(nvr *n)
     verdict(n, "greg-rma-write", written == (ien ^ 1u), "PGRAPH INTR_EN written through RMA", ien ^ 1u, written);
 }
 
+/* ---- the RIVA 128: PBUS016, PRI005, N3M003 ---- */
+
+/* PBUS016, nvidia-nv15-bus.md "PBUS: bus interface": BAR0 1800h-18FFh reads PCI configuration space and its writes
+   go through. Each dword is read both ways; then 40h, the subsystem ID alias (envytools pci.xml SUBSYSTEM_ID_WR,
+   greg-pci-subsystem-alias), written through 1840h must show at 2Ch in both. */
+static void case_nv3_pci_mirror(nvr *n)
+{
+    static const char *id = "greg-nv3-pci-mirror";
+    begin(id, "nvidia-nv15-bus.md PBUS: 1800h-18FFh mirror configuration space; envytools pci.xml SUBSYSTEM_ID_WR");
+    u32 differ = 0;
+    for (u32 o = 0; o < 0x100; o += 4) {
+        const u32 cfg = plat_cfg_rd(o, 4), mirror = rd32(n, 0x1800 + o);
+        if (cfg != mirror) {
+            differ++;
+            nvr_logf("  %02xh: configuration %08x, BAR0 %04xh %08x", o, cfg, 0x1800 + o, mirror);
+        }
+    }
+    const u32 sub = plat_cfg_rd(0x2c, 4);
+    wr32(n, 0x1840, 0x5a5a1234u);
+    const u32 sub_cfg = plat_cfg_rd(0x2c, 4), sub_mirror = rd32(n, 0x182c);
+    wr32(n, 0x1840, sub);
+    nvr_logf("  %u of 64 dwords differ; 2Ch %08x; after 5A5A1234h to 1840h: configuration %08x, 182Ch %08x; put back "
+             "%08x", differ, sub, sub_cfg, sub_mirror, plat_cfg_rd(0x2c, 4));
+    verdict(n, id, differ == 0 && sub_cfg == 0x5a5a1234u && sub_mirror == 0x5a5a1234u,
+            "dwords that differ (0), then 2Ch after a write to 1840h", 0x5a5a1234u, differ ? differ : sub_cfg);
+}
+
+/* PRI005, nvidia-nv15-bus.md "PRAMIN and the VRAM address rule": instance memory offset o is VRAM o XOR (size - 16),
+   16-byte blocks counted from the top, each keeping its byte order. The size is PFB_BOOT_0's RAM_AMOUNT
+   (nvidia-nv3.md: the ELSA BIOS writes 2 for 4 MB; riva_hw.c reads 1 as 2 MB, 0 and 3 as 8 MB). A word and a byte
+   written through BAR1 C00000h must show at their VRAM addresses through BAR1 0. */
+static void case_nv3_ramin_rule(nvr *n)
+{
+    static const char *id = "greg-nv3-ramin-rule";
+    begin(id, "nvidia-nv15-bus.md PRAMIN and the VRAM address rule; nvidia-nv3.md PFB_BOOT_0");
+    if (!n->bar1) {
+        skip(n, id, "BAR1 not mapped");
+        return;
+    }
+    static const u32 sizes[4] = { 8u << 20, 2u << 20, 4u << 20, 8u << 20 };
+    const u32 boot = rd32(n, 0x100000), size = sizes[boot & 3], mask = size - 16;
+    const u32 o = 0x7f24, keep = ramin3_rd(n, o);
+    ramin3_wr(n, o, 0xc35a7e81u);
+    const u32 word = vrd32(n, o ^ mask);
+    ramin3_wr(n, o, keep);
+    const u32 b = 0x19;
+    const u8 keep_byte = n->bar1[NV3_BAR1_RAMIN + b];
+    n->bar1[NV3_BAR1_RAMIN + b] = 0x6c;
+    const u8 byte = n->bar1[b ^ mask];
+    n->bar1[NV3_BAR1_RAMIN + b] = keep_byte;
+    nvr_logf("  PFB_BOOT_0 %08x: %u MiB; RAMIN %x -> VRAM %x reads %08x; RAMIN %x -> VRAM %x reads %02x", boot,
+             size >> 20, o, o ^ mask, word, b, b ^ mask, byte);
+    verdict(n, id, word == 0xc35a7e81u && byte == 0x6c, "a RAMIN word and byte at VRAM offset XOR (size - 16)",
+            0xc35a7e81u, word);
+}
+
+/* N3M003: PRM (4000h-4FFFh). nvidia-nv3.md: envytools lists it as UNK004000 and nv3_mini reaches none of it; the
+   model keeps what is written. Each word takes a pattern and is read back, then put back; PMC INTR must not move. */
+static void case_nv3_prm(nvr *n)
+{
+    static const char *id = "greg-nv3-prm";
+    static u32 keep[0x1000 / 4];
+    begin(id, "nvidia-nv3.md PRM: kept as written (envytools UNK004000; no driver reaches it)");
+    const u32 intr = rd32(n, 0x100);
+    for (u32 i = 0; i < 0x400; i++)
+        keep[i] = rd32(n, 0x4000 + 4 * i);
+    for (u32 i = 0; i < 0x400; i++)
+        wr32(n, 0x4000 + 4 * i, 0x9e3779b9u * (i + 1));
+    u32 differ = 0;
+    for (u32 i = 0; i < 0x400; i++)
+        if (rd32(n, 0x4000 + 4 * i) != 0x9e3779b9u * (i + 1))
+            differ++;
+    const u32 intr_after = rd32(n, 0x100);
+    for (u32 i = 0; i < 0x400; i++)
+        wr32(n, 0x4000 + 4 * i, keep[i]);
+    nvr_logf("  4000h as found %08x, 4FFCh %08x; %u of 1024 words differ; PMC INTR %08x, after %08x", keep[0],
+             keep[0x3ff], differ, intr, intr_after);
+    verdict(n, id, differ == 0 && intr_after == intr, "words that differ from what was written (PMC INTR unchanged)", 0,
+            differ);
+}
+
 /* ---- PEX001: the straps ---- */
 
 /* nvidia-nv15-bus.md "PEXTDEV: straps" and the chip docs: the boards' straps (RIVA 128 52h, TNT 5BFh, TNT2 D783h,
@@ -529,4 +610,9 @@ void nvr_run_bus(nvr *n)
     case_pramin(n);
     case_straps(n);
     case_pfb(n);
+    if (n->chipset == 3) {
+        case_nv3_pci_mirror(n);
+        case_nv3_ramin_rule(n);
+        case_nv3_prm(n);
+    }
 }

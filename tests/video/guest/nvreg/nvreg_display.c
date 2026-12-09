@@ -2,10 +2,10 @@
 /* nvreg's display cases: the vertical blank interrupt (PCRTC on NV4 and later, PGRAPH on the RIVA 128), PCRTC START,
    CONFIG and the raster registers, the overlay's buffer interrupts (PVIDEO on the NV10 family, PRAMDAC on NV3 to
    NV5), the cursor address and sync registers, and the VGA registers NVIDIA's chips extend: locks, the attribute
-   flip-flop, banks, the port and memory aliases in BAR0, the second DDC bus. They cover the pcrtc, pvideo, cursor
-   and vga rows of tests/video/guest/nvidia-matrix.tsv that greg owns (row ids in each case's comment). Called from
-   nvr_run_registers (nvreg.c) with no driver bound, over the console's VGA text mode; each case puts back what it
-   changes. */
+   flip-flop, banks, the port and memory aliases in BAR0, the second DDC bus; on the RIVA 128 also BAR1 against the
+   banked window and the standard registers' read-back. They cover the pcrtc, pvideo, cursor and vga rows of
+   tests/video/guest/nvidia-matrix.tsv that greg owns (row ids in each case's comment). Called from nvr_run_registers
+   (nvreg.c) with no driver bound, over the console's VGA text mode; each case puts back what it changes. */
 #include "nvreg.h"
 
 /* Waits until the display is active (3DAh bits 0 and 3 clear), bounded by a count of port reads. */
@@ -474,6 +474,138 @@ static void case_ddc_b(nvr *n)
     verdict(n, "greg-ddc-b-nack", ack == 0x08, "SDA high in the acknowledge slot of address A0h (no device)", 8, ack);
 }
 
+/* ---- the RIVA 128: PRI007 and the standard VGA registers (VGA001, VGA005, VGA006, VGA017) ---- */
+
+static u8 gr_rd(u8 index)
+{
+    plat_outb(0x3ce, index);
+    return plat_inb(0x3cf);
+}
+
+static void gr_wr(u8 index, u8 value)
+{
+    plat_outb(0x3ce, index);
+    plat_outb(0x3cf, value);
+}
+
+/* The attribute controller: reading input status 1 sets the flip-flop to the index; registers 00h-0Fh (the palette)
+   take an index with bit 5 (palette address source) clear, which blanks the screen until an index with it set. */
+static u16 input_status(void) { return (plat_inb(0x3cc) & 1) ? 0x3da : 0x3ba; }
+
+static u8 ar_rd(u8 index)
+{
+    const u16 status = input_status();
+    (void) plat_inb(status);
+    plat_outb(0x3c0, index < 0x10 ? index : (u8) (index | 0x20));
+    const u8 value = plat_inb(0x3c1);
+    (void) plat_inb(status);
+    return value;
+}
+
+static void ar_wr(u8 index, u8 value)
+{
+    (void) plat_inb(input_status());
+    plat_outb(0x3c0, index < 0x10 ? index : (u8) (index | 0x20));
+    plat_outb(0x3c0, value);
+}
+
+/* PRI007, nvidia-nv15-bus.md "BAR1 linear aperture". The other way to video memory is the VGA window in a VBE
+   packed-pixel mode: CR28 pixel format 1, chain-4, the 64 KiB window at A0000h, CR1D (writes) and CR1E (reads)
+   selecting 32 KiB banks. VBE's banked window is the linear frame buffer seen 64 KiB at a time, so a word written
+   through BAR1 at VRAM v reads back through PRMFB (BAR0 A0000h) at v's offset in bank v / 8000h, and bytes written
+   there read back through BAR1. Two places: 7F00h (bank 0) and 100010h (bank 20h). */
+static void case_nv3_bar1_linear(nvr *n)
+{
+    static const char *id = "greg-nv3-bar1-linear";
+    begin(id, "nvidia-nv15-bus.md BAR1 linear aperture; VBE banked window over a CR28 packed-pixel mode");
+    if (!n->bar1) {
+        skip(n, id, "BAR1 not mapped");
+        return;
+    }
+    const u8 sr06 = seq_rd(0x06);
+    unlock_ext(n);
+    const u8 sr02 = seq_rd(0x02), sr04 = seq_rd(0x04), gr01 = gr_rd(0x01), gr03 = gr_rd(0x03), gr05 = gr_rd(0x05),
+             gr06 = gr_rd(0x06), gr08 = gr_rd(0x08), c1d = crtc_rd(0x1d), c1e = crtc_rd(0x1e), c28 = crtc_rd(0x28);
+    seq_wr(0x02, 0x0f);
+    seq_wr(0x04, 0x0e);
+    gr_wr(0x01, 0);
+    gr_wr(0x03, 0);
+    gr_wr(0x08, 0xff);
+    gr_wr(0x05, 0x40);
+    gr_wr(0x06, 0x05);
+    crtc_wr(0x28, (u8) ((c28 & ~3u) | 1));
+    static const u32 at[2] = { 0x7f00, 0x100010 };
+    u32 good = 0;
+    for (unsigned k = 0; k < 2; k++) {
+        const u32 v = at[k], window = 0xa0000 + (v & 0x7fff);
+        const u32 want = 0x6b5a4d3cu ^ (k * 0x01010101u), back = ~want;
+        crtc_wr(0x1d, (u8) (v >> 15));
+        crtc_wr(0x1e, (u8) (v >> 15));
+        const u32 keep = vrd32(n, v);
+        vwr32(n, v, want);
+        u32 via = 0;
+        for (u32 i = 0; i < 4; i++)
+            via |= (u32) rd8(n, window + i) << (8 * i);
+        for (u32 i = 0; i < 4; i++)
+            wr8(n, window + i, (u8) (back >> (8 * i)));
+        const u32 bar1 = vrd32(n, v);
+        vwr32(n, v, keep);
+        nvr_logf("  VRAM %06x, bank %02x: BAR1 wrote %08x, PRMFB read %08x; PRMFB wrote %08x, BAR1 read %08x", v,
+                 v >> 15, want, via, back, bar1);
+        good += via == want && bar1 == back;
+    }
+    crtc_wr(0x28, c28);
+    crtc_wr(0x1d, c1d);
+    crtc_wr(0x1e, c1e);
+    gr_wr(0x06, gr06);
+    gr_wr(0x05, gr05);
+    gr_wr(0x08, gr08);
+    gr_wr(0x03, gr03);
+    gr_wr(0x01, gr01);
+    seq_wr(0x04, sr04);
+    seq_wr(0x02, sr02);
+    if (sr06 != 1)
+        seq_wr(0x06, sr06 ? sr06 : 0x99);
+    verdict(n, id, good == 2, "places where BAR1 and the banked window agree both ways", 2, good);
+}
+
+/* FreeVGA: the bits each register defines. Each has those bits flipped and is read back, then put back. */
+static void vga_flip(nvr *n, const char *id, const char *what, u8 (*rd)(u8), void (*wr)(u8, u8), const u8 *index,
+                     const u8 *mask, unsigned count)
+{
+    u32 bad = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const u8 old = rd(index[i]), want = (u8) (old ^ mask[i]);
+        wr(index[i], want);
+        const u8 got = rd(index[i]);
+        wr(index[i], old);
+        if ((got ^ want) & mask[i]) {
+            bad++;
+            nvr_logf("  %s %02x: was %02x, wrote %02x, read %02x (bits %02x)", id, index[i], old, want, got, mask[i]);
+        }
+    }
+    begin(id, "FreeVGA (sequencer, graphics, attribute and CRTC registers): the bits each one defines keep a write");
+    verdict(n, id, bad == 0, what, 0, bad);
+}
+
+static void case_nv3_vga_std(nvr *n)
+{
+    static const u8 seq[] = { 0x01, 0x02, 0x03, 0x04 }, seq_mask[] = { 0x3d, 0x0f, 0x3f, 0x0e };
+    static const u8 gr[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+                    gr_mask[] = { 0x0f, 0x0f, 0x0f, 0x1f, 0x03, 0x7b, 0x0f, 0x0f, 0xff };
+    static const u8 ar[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x10, 0x11, 0x12, 0x14 },
+                    ar_mask[] = { 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f,
+                                  0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0xef, 0xff, 0x3f, 0x0f };
+    static const u8 cr[] = { 0x0a, 0x0b, 0x0e, 0x0f }, cr_mask[] = { 0x3f, 0x7f, 0xff, 0xff };
+    vga_flip(n, "greg-nv3-vga-std-seq", "SR01-SR04 that lost a bit", seq_rd, seq_wr, seq, seq_mask, sizeof(seq));
+    vga_flip(n, "greg-nv3-vga-std-gr", "GR00-GR08 that lost a bit", gr_rd, gr_wr, gr, gr_mask, sizeof(gr));
+    vga_flip(n, "greg-nv3-vga-std-attr", "AR00-AR12 and AR14 that lost a bit", ar_rd, ar_wr, ar, ar_mask, sizeof(ar));
+    (void) plat_inb(input_status());
+    plat_outb(0x3c0, 0x20);
+    vga_flip(n, "greg-nv3-vga-std-cursor", "CR0A, CR0B, CR0E and CR0F that lost a bit", crtc_rd, crtc_wr, cr, cr_mask,
+             sizeof(cr));
+}
+
 void nvr_run_display(nvr *n)
 {
     case_vblank(n);
@@ -482,4 +614,8 @@ void nvr_run_display(nvr *n)
     case_cursor(n);
     case_vga(n);
     case_ddc_b(n);
+    if (n->chipset == 3) {
+        case_nv3_bar1_linear(n);
+        case_nv3_vga_std(n);
+    }
 }

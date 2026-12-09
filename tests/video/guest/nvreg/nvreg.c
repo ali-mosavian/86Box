@@ -1025,9 +1025,25 @@ static void case_lanes(nvr *n)
             want_word, byte != want_byte ? byte : word);
 }
 
+/* N3M012: the RIVA 128's PMC_ENABLE from reset is 11111111h, every engine on (NT4 nv3_mini stateMc). Read before
+   any case writes the board; the BIOS's POST may have written it since, and then the value is logged (INFO). */
+static void case_nv3_enable_boot(nvr *n)
+{
+    static const char *id = "greg-nv3-pmc-enable-boot";
+    if (n->chipset != 3)
+        return;
+    begin(id, "NT4 nv3_mini stateMc: PMC_ENABLE 11111111h from reset");
+    const u32 enable = rd32(n, 0x200);
+    if (enable == 0x11111111u)
+        verdict(n, id, 1, "PMC_ENABLE before any case", 0x11111111u, enable);
+    else
+        info(n, id, "PMC_ENABLE before any case, not the reset value (POST wrote it)", enable);
+}
+
 void nvr_run_registers(nvr *n)
 {
-    case_rom_copy(n); /* first: it reads PRAMIN as POST left it */
+    case_nv3_enable_boot(n); /* first: PMC_ENABLE as no case has written it */
+    case_rom_copy(n);        /* then PRAMIN as POST left it */
     case_intr_line(n);
     case_wr_prot(n);
     case_tiling(n);

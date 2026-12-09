@@ -320,10 +320,241 @@ static void case_nv3_fifo(nvr *n)
         wr32(n, regs[i], saved[i]);
 }
 
+/* ---- the RIVA 128's channel: PFI074, PFI075, PFI087, PFI088, PFI094, PMC018 ---- */
+
+/* A channel of its own in instance memory: a 4 KiB RAMHT (256 buckets of two entries) at 8000h, RAMFC at 9000h and
+   eight objects at instances A00h-A07h, each saved first and put back after, with every PFIFO register a PFIFO reset
+   clears and the PGRAPH registers a bind loads. */
+#define NV3_CH_RAMHT  0x8000u
+#define NV3_CH_RAMFC  0x9000u
+#define NV3_CH_OBJ    0xa00u
+#define NV3_CH_HANDLE 0x4e3c0000u
+#define NV3_CH_FIRST_CTX 0x3280u /* CACHE1's subchannel contexts, every 10h */
+
+/* In the order they go back: the pushers, pullers and REASSIGN last, so nothing moves while the rest is written. */
+static const u32 nv3_ch_fifo[] = { 0x2040, 0x2140, 0x2200, 0x2210, 0x2214, 0x2218, 0x2410, 0x2420, 0x3100, 0x3104,
+                                   0x3080, 0x3010, 0x3070, 0x3004, 0x3218, 0x3224, 0x3228, 0x322c, 0x3230, 0x3234,
+                                   0x3238, 0x3220, 0x3280, 0x3290, 0x32a0, 0x32b0, 0x32c0, 0x32d0, 0x32e0, 0x32f0,
+                                   0x3204, 0x3250, 0x3210, 0x3270, 0x3040, 0x3000, 0x3240, 0x3200, 0x2500 };
+static const u32 nv3_ch_graph[] = { 0x400084, 0x400140, 0x400180, 0x400190, 0x400194, 0x4006a4 };
+static u32 nv3_ch_fifo_saved[sizeof(nv3_ch_fifo) / sizeof(nv3_ch_fifo[0])];
+static u32 nv3_ch_graph_saved[sizeof(nv3_ch_graph) / sizeof(nv3_ch_graph[0])], nv3_ch_cache[8], nv3_ch_pmc;
+static u32 nv3_ch_ramht[0x1000 / 4], nv3_ch_ramfc[0x40 / 4], nv3_ch_obj[0x80 / 4];
+
+/* NT4 nv3_mini fifoHashEntry and fifoAddHashEntry: the bucket is the handle's four bytes and the channel XORed; an
+   entry is the handle and the context, the channel in bits 30:24. */
+static void nv3_ch_ramht_put(nvr *n, u32 handle, u32 channel, u32 context)
+{
+    const u32 hash = (handle ^ handle >> 8 ^ handle >> 16 ^ handle >> 24 ^ (channel & 0x7f)) & 0xff;
+    const u32 at = NV3_CH_RAMHT + hash * 16, entry = ramin3_rd(n, at) ? at + 8 : at;
+    ramin3_wr(n, entry, handle);
+    ramin3_wr(n, entry + 4, (context & 0xffffff) | (channel & 0x7f) << 24);
+}
+
+static void nv3_ch_copy(nvr *n, u32 base, u32 *words, u32 bytes, int restore)
+{
+    for (u32 o = 0; o < bytes; o += 4) {
+        if (restore)
+            ramin3_wr(n, base + o, words[o / 4]);
+        else
+            words[o / 4] = ramin3_rd(n, base + o);
+    }
+}
+
+/* Channel 0 with CACHE1, pushing and not pulling, no interrupt routed; PGRAPH enabled and on channel 0 as the RM
+   leaves it after a switch (CTX_CONTROL 10010000h: DEVICE_ENABLED, CHID_VALID), with DEBUG_1 bit 20
+   (CTX_SWITCH_ENABLE, envytools nv3_pgraph.xml) so a bind loads CTX_SWITCH. */
+static void nv3_ch_open(nvr *n)
+{
+    for (unsigned i = 0; i < sizeof(nv3_ch_fifo) / sizeof(nv3_ch_fifo[0]); i++)
+        nv3_ch_fifo_saved[i] = rd32(n, nv3_ch_fifo[i]);
+    for (unsigned i = 0; i < sizeof(nv3_ch_graph) / sizeof(nv3_ch_graph[0]); i++)
+        nv3_ch_graph_saved[i] = rd32(n, nv3_ch_graph[i]);
+    for (unsigned s = 0; s < 8; s++)
+        nv3_ch_cache[s] = rd32(n, 0x4001a0 + 4 * s);
+    nv3_ch_pmc = rd32(n, 0x200);
+    nv3_ch_copy(n, NV3_CH_RAMHT, nv3_ch_ramht, sizeof(nv3_ch_ramht), 0);
+    nv3_ch_copy(n, NV3_CH_RAMFC, nv3_ch_ramfc, sizeof(nv3_ch_ramfc), 0);
+    nv3_ch_copy(n, NV3_CH_OBJ << 4, nv3_ch_obj, sizeof(nv3_ch_obj), 0);
+
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3240, 0);
+    for (u32 o = 0; o < sizeof(nv3_ch_ramht); o += 4)
+        ramin3_wr(n, NV3_CH_RAMHT + o, 0);
+    for (u32 o = 0; o < sizeof(nv3_ch_ramfc); o += 4)
+        ramin3_wr(n, NV3_CH_RAMFC + o, 0);
+    for (u32 o = 0; o < sizeof(nv3_ch_obj); o += 4)
+        ramin3_wr(n, (NV3_CH_OBJ << 4) + o, 0);
+    wr32(n, 0x2210, NV3_CH_RAMHT);
+    wr32(n, 0x2214, NV3_CH_RAMFC);
+    wr32(n, 0x2140, 0);
+    wr32(n, 0x2100, 0xffffffffu);
+    wr32(n, 0x3204, 0);
+    wr32(n, 0x3250, 0);
+    wr32(n, 0x3210, 0);
+    wr32(n, 0x3270, 0);
+    for (unsigned s = 0; s < 8; s++)
+        wr32(n, NV3_CH_FIRST_CTX + 16 * s, 0);
+    wr32(n, 0x200, nv3_ch_pmc | 0x1000u);
+    wr32(n, 0x400140, 0);
+    wr32(n, 0x400100, 0xffffffffu);
+    wr32(n, 0x400190, 0x10010000u);
+    wr32(n, 0x400194, 0);
+    wr32(n, 0x400084, nv3_ch_graph_saved[0] | 0x100000u);
+    wr32(n, 0x4006a4, 1);
+    wr32(n, 0x3200, 1);
+}
+
+static void nv3_ch_close(nvr *n)
+{
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3240, 0);
+    wr32(n, 0x3040, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3000, 0);
+    wr32(n, 0x3270, rd32(n, 0x3210));
+    nv3_ch_copy(n, NV3_CH_RAMHT, nv3_ch_ramht, sizeof(nv3_ch_ramht), 1);
+    nv3_ch_copy(n, NV3_CH_RAMFC, nv3_ch_ramfc, sizeof(nv3_ch_ramfc), 1);
+    nv3_ch_copy(n, NV3_CH_OBJ << 4, nv3_ch_obj, sizeof(nv3_ch_obj), 1);
+    /* CTX_CACHE takes writes only with PGRAPH's FIFO off */
+    wr32(n, 0x4006a4, 0);
+    for (unsigned s = 0; s < 8; s++)
+        wr32(n, 0x4001a0 + 4 * s, nv3_ch_cache[s]);
+    wr32(n, 0x400100, 0xffffffffu);
+    for (unsigned i = 0; i < sizeof(nv3_ch_graph) / sizeof(nv3_ch_graph[0]); i++)
+        wr32(n, nv3_ch_graph[i], nv3_ch_graph_saved[i]);
+    wr32(n, 0x2100, 0xffffffffu);
+    for (unsigned i = 0; i < sizeof(nv3_ch_fifo) / sizeof(nv3_ch_fifo[0]); i++)
+        wr32(n, nv3_ch_fifo[i], nv3_ch_fifo_saved[i]);
+    wr32(n, 0x200, nv3_ch_pmc);
+}
+
+/* envytools nv1-pfifo.rst (RAMHT, RAMFC: 20h bytes a channel) and nv3_pgraph.xml (CTX_USER, CTX_CACHE, DEBUG_1);
+   NT4 nv3_mini fifoHashEntry, fifoService and fifoFlush, the nvidia-nv3.md model choices:
+   - FREE (USER +10h) counts CACHE1's free entries times four, 31 of them when empty (PFI094);
+   - a method 0 looks its handle up in RAMHT and binds the object: PGRAPH loads CTX_CACHE from the instance's first
+     word and, with CTX_SWITCH_ENABLE, CTX_SWITCH (PFI074); a handle in no bucket sets PULL0 bit 4 and INTR bit 0
+     (CACHE_ERROR) and stops the puller (PFI087);
+   - a bind sets PULL1 bit 4; a channel switch through REASSIGN saves the eight contexts in RAMFC (all of them since
+     PULL1 bit 4 is set), loads the new channel's and clears the bit (PFI075, PFI088);
+   - clearing PMC_ENABLE bit 8 resets PFIFO: CACHE1 empty, PUT and GET 0 (PMC018; NT4 nv3_mini stateMc). */
+static void case_nv3_channel(nvr *n)
+{
+    static const char *src = "envytools nv1-pfifo.rst, nv3_pgraph.xml; NT4 nv3_mini fifoHashEntry, fifoService, fifoFlush";
+    if (!n->bar1) {
+        skip(n, "greg-nv3-channel", "BAR1 not mapped");
+        return;
+    }
+    nv3_ch_open(n);
+    nvr_logf("  ENABLE %08x; RAMHT 8000h (was %08x), RAMFC 9000h (was %08x); CACHE1 DMA_CONTROL %08x", nv3_ch_pmc,
+             nv3_ch_fifo_saved[3], nv3_ch_fifo_saved[4], nv3_ch_fifo_saved[21]);
+
+    /* PFI094: FREE, with the puller off so the methods stay */
+    const u32 free_empty = rd32(n, USER(0, 0x10));
+    for (u32 i = 0; i < 3; i++)
+        wr32(n, USER(0, 0x104), i);
+    const u32 free_three = rd32(n, USER(0, 0x10));
+    wr32(n, 0x3270, rd32(n, 0x3210));
+    nvr_logf("  FREE with CACHE1 empty %x, after three methods %x", free_empty, free_three);
+    begin("greg-nv3-free", src);
+    verdict(n, "greg-nv3-free", free_empty == 0x7c && free_three == 0x70, "FREE empty (7Ch) and after three methods (70h)",
+            0x7c70, free_empty << 8 | free_three);
+
+    /* PFI074: a bind through RAMHT; objects of class 07h, the first word the RM's rectangle context */
+    for (u32 s = 0; s < 8; s++) {
+        ramin3_wr(n, (NV3_CH_OBJ + s) << 4, 0x17200000u | s);
+        nv3_ch_ramht_put(n, NV3_CH_HANDLE + s, 0, 0x00870000u | (NV3_CH_OBJ + s));
+    }
+    wr32(n, 0x3240, 1);
+    wr32(n, USER(0, 0), NV3_CH_HANDLE);
+    const u32 bind_status = poll32(n, 0x3214, 0x10, 0x10, 100000);
+    const u32 bind_intr = rd32(n, 0x2100), bind_pull0 = rd32(n, 0x3240), cache0 = rd32(n, 0x4001a0);
+    const u32 ctx_switch = rd32(n, 0x400180), ctx_user = rd32(n, 0x400194);
+    nvr_logf("  bind of %08x: PFIFO INTR %08x, PULL0 %08x, CACHE1 STATUS %08x; CTX_CACHE 0 %08x, CTX_SWITCH %08x, "
+             "CTX_USER %08x", NV3_CH_HANDLE, bind_intr, bind_pull0, bind_status, cache0, ctx_switch, ctx_user);
+    begin("greg-nv3-ramht", src);
+    verdict(n, "greg-nv3-ramht",
+            !(bind_intr & 1) && !(bind_pull0 & 0x110) && (bind_status & 0x10) && cache0 == 0x17200000u &&
+                ((ctx_user >> 16) & 0x1f) == 7,
+            "CTX_CACHE 0 after a bind through RAMHT (no cache error, CTX_USER class 07h)", 0x17200000u, cache0);
+    begin("greg-nv3-ctx-switch", src);
+    verdict(n, "greg-nv3-ctx-switch", ctx_switch == 0x17200000u, "CTX_SWITCH after the bind (DEBUG_1 bit 20)",
+            0x17200000u, ctx_switch);
+
+    /* the other seven subchannels, then PULL1 */
+    for (u32 s = 1; s < 8; s++)
+        wr32(n, USER(s, 0), NV3_CH_HANDLE + s);
+    poll32(n, 0x3214, 0x10, 0x10, 100000);
+    const u32 pull1_bound = rd32(n, 0x3250);
+    u32 bound = 0;
+    for (u32 s = 0; s < 8; s++)
+        if (rd32(n, NV3_CH_FIRST_CTX + 16 * s) == (0x870000u | (NV3_CH_OBJ + s)))
+            bound++;
+
+    /* PFI087: a handle in no bucket */
+    wr32(n, USER(0, 0), NV3_CH_HANDLE | 0xff);
+    const u32 hf_pull0 = poll32(n, 0x3240, 0x10, 0x10, 100000), hf_intr = rd32(n, 0x2100), hf_status = rd32(n, 0x3214);
+    wr32(n, 0x3240, 0);
+    wr32(n, 0x3270, rd32(n, 0x3210));
+    wr32(n, 0x2100, 1);
+    nvr_logf("  unknown handle %08x: PULL0 %08x, INTR %08x, CACHE1 STATUS %08x", NV3_CH_HANDLE | 0xff, hf_pull0, hf_intr,
+             hf_status);
+    begin("greg-nv3-pull-hash", src);
+    verdict(n, "greg-nv3-pull-hash", (hf_pull0 & 0x10) && (hf_intr & 1) && !(hf_status & 0x10),
+            "PULL0 bit 4 and INTR bit 0 with the method left in CACHE1", 0x11, (hf_pull0 & 0x10) | (hf_intr & 1));
+
+    /* PFI075, PFI088: channel 1 takes CACHE1 through REASSIGN (puller off, so its method stays) */
+    for (u32 s = 0; s < 8; s++)
+        ramin3_wr(n, NV3_CH_RAMFC + 0x20 + 4 * s, 0x00870a10u + s);
+    wr32(n, 0x2500, 1);
+    wr32(n, CHUSER(1, 0, 0x100), 0);
+    const u32 channel = rd32(n, 0x3204) & 0x7f, pull1_switched = rd32(n, 0x3250);
+    u32 saved = 0, loaded = 0;
+    for (u32 s = 0; s < 8; s++) {
+        const u32 fc = ramin3_rd(n, NV3_CH_RAMFC + 4 * s), ctx = rd32(n, NV3_CH_FIRST_CTX + 16 * s);
+        nvr_logf("  subchannel %u: RAMFC channel 0 %08x, CACHE1 context %08x", s, fc, ctx);
+        saved += fc == (0x870000u | (NV3_CH_OBJ + s));
+        loaded += ctx == 0x00870a10u + s;
+    }
+    wr32(n, 0x3270, rd32(n, 0x3210));
+    wr32(n, 0x2500, 0);
+    nvr_logf("  CACHE1 contexts after the binds: %u of 8; PULL1 %08x, after the switch to channel %u %08x", bound,
+             pull1_bound, channel, pull1_switched);
+    begin("greg-nv3-ramfc-save", src);
+    verdict(n, "greg-nv3-ramfc-save", channel == 1 && saved == 8, "channel 0's contexts in RAMFC after the switch", 8,
+            saved);
+    begin("greg-nv3-ramfc-load", src);
+    verdict(n, "greg-nv3-ramfc-load", loaded == 8, "channel 1's contexts from RAMFC in CACHE1", 8, loaded);
+    begin("greg-nv3-pull-context", src);
+    verdict(n, "greg-nv3-pull-context", (pull1_bound & 0x10) && !(pull1_switched & 0x10),
+            "PULL1 bit 4 after the binds (set) and after the switch (clear)", 0x10, pull1_bound & 0x10);
+
+    /* PMC018: three methods in CACHE1, then a PFIFO reset through PMC_ENABLE bit 8 */
+    begin("greg-nv3-pmc-enable-pfifo", "NT4 nv3_mini stateMc; envytools pmc.xml ENABLE (bit 8 PFIFO)");
+    if (nv3_ch_fifo_saved[21] & 1) {
+        skip(n, "greg-nv3-pmc-enable-pfifo", "the DMA pusher was running");
+    } else {
+        wr32(n, 0x3204, 0);
+        for (u32 i = 0; i < 3; i++)
+            wr32(n, USER(0, 0x104), i);
+        const u32 put = rd32(n, 0x3210), pmc = rd32(n, 0x200);
+        wr32(n, 0x200, pmc & ~0x100u);
+        wr32(n, 0x200, pmc);
+        const u32 r_put = rd32(n, 0x3210), r_get = rd32(n, 0x3270), r_status = rd32(n, 0x3214);
+        nvr_logf("  PUT %x with three methods; after ENABLE bit 8 cleared and set: PUT %x, GET %x, STATUS %08x, PUSH0 "
+                 "%08x, RAMHT %08x", put, r_put, r_get, r_status, rd32(n, 0x3200), rd32(n, 0x2210));
+        verdict(n, "greg-nv3-pmc-enable-pfifo", put != 0 && r_put == 0 && r_get == 0 && (r_status & 0x10),
+                "CACHE1 PUT, GET and STATUS bit 4 after the reset", 0x10, r_put | r_get | (r_status & 0x10));
+    }
+    nv3_ch_close(n);
+}
+
 void nvr_run_fifo(nvr *n)
 {
     if (n->chipset == 3) {
         case_nv3_fifo(n);
+        case_nv3_channel(n);
         return;
     }
     case_runout(n);
