@@ -5,7 +5,7 @@ import QtQuick
 import QtQuick.Window
 import Beigebox.Ui
 
-Window {
+FixedWindow {
     id: window
 
     required property AboutInfo about
@@ -18,10 +18,6 @@ Window {
 
     width: shown.implicitWidth
     height: shown.implicitHeight
-    minimumWidth: width
-    maximumWidth: width
-    minimumHeight: height
-    maximumHeight: height
     color: Theme.surface
     title: showingUpdate ? qsTr("Update") : qsTr("About %1").arg(about.productName)
 

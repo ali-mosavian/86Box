@@ -79,6 +79,7 @@ qt_add_qml_module(bbquick
         MachineTable.qml
         KeyValueRow.qml
         DriveRow.qml
+        FixedWindow.qml
         MachineDetail.qml
         Measure.qml
         CommandField.qml

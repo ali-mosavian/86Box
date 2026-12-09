@@ -192,6 +192,26 @@ TEST(MessageWindow, ShowsTheMessageAndTakesTheAnswer)
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
 
+/* It keeps the size of its message, as About does: the system offers no
+   resizing and no maximise */
+TEST(MessageWindow, KeepsTheSizeOfItsMessage)
+{
+    Complaints collecting;
+    QQmlEngine engine;
+    Messages   messages;
+    auto       object = create(engine, "MessageWindow {}\n", {
+                                                           { "messages", QVariant::fromValue<QObject *>(&messages) }
+    });
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    messages.post(question());
+    settle(window);
+    ASSERT_TRUE(window->isVisible());
+    EXPECT_EQ(window->minimumSize(), window->size());
+    EXPECT_EQ(window->maximumSize(), window->size());
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}
+
 TEST(MessageWindow, HidesWhenTheMachineWindowTakesTheMessages)
 {
     QQmlEngine engine;

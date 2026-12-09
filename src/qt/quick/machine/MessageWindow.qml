@@ -1,12 +1,13 @@
 // The emulator's messages while no machine window is open, such as an error
-// found while reading a machine's settings, in a small window of their own.
+// found while reading a machine's settings, in a small window of their own
+// that keeps the size of its message.
 // It shows itself while there is a message and the machine's window doesn't
 // show it; closing it gives the answer that leaves things as they are.
 import QtQuick
 import QtQuick.Window
 import Beigebox.Ui
 
-Window {
+FixedWindow {
     id: root
 
     property Messages messages
