@@ -55,7 +55,8 @@
  *          A cube map (CUBIC_MAP_ENABLE) is gfx3d's, its six faces'
  *          chains read as one span, its unit's S, T and Q the direction
  *          it looks along, its faces of TXFORMAT's, CUBIC_FACES' and F5's
- *          sizes (face_spans).
+ *          sizes, each laid out at its own size in TXOFFSET's tiles
+ *          (face_spans).
  *
  *          The rasterizer draws inside RE_WIDTH_HEIGHT, its bottom-right
  *          corner inclusive, and from RE_TOP_LEFT while PP_CNTL's
@@ -229,6 +230,11 @@
  *              decompiled: its bump surfaces' formats and its state
  *              emit, PP_LUM_MATRIX and blend stage 0 for a luminance
  *              map, as XP's [5].
+ *
+ *          [14] Linux 6.12, drivers/gpu/drm/radeon/r100.c,
+ *              r100_packet0_check: PP_TXOFFSET_n's MACRO_TILE and
+ *              MICRO_TILE_X2 [4:2] set from the buffer's tiling flags,
+ *              PP_CUBIC_OFFSET_Tn_0-4 relocated as written.
  *
  * Authors: Ali Mosavian
  *
@@ -978,35 +984,36 @@ face_size(const radeon_t *dev, unsigned u, unsigned f)
    their sizes: the whole chain of t's levels, faces of TXFORMAT's size
    as every driver writes them (Mesa radeon_texstate.c; ATI's XP driver,
    SetCubeMapSize0 [5]); else, a face of a size of its own, gfx3d's
-   face_sizes, each face its first level, the one such a map samples.
-   gfx3d reads such a face in rows its width apart and every face
-   through the one texel order, so it is drawn where the chip lays each
-   face so: in rows of whole 32-byte pitches, untiled; 0 for others (not
-   drawn). Faces of their own sizes no driver writes. */
+   face_sizes, each face its first level, the one such a map samples,
+   laid out as a texture of its size is, in TXOFFSET's tiles, and read
+   through that shape's order (face_order). PP_CUBIC_OFFSET_Tu_0-4 hold
+   an address alone, [31:5] [1], and Linux's command checker rewrites
+   TXOFFSET's tile bits from the buffer's while it relocates the faces'
+   addresses as written [14]: every face tiled as TXOFFSET says
+   (inferred). Faces of their own sizes no driver writes. 0 without
+   memory for an order. */
 static int
-face_spans(const radeon_t *dev, unsigned u, unsigned n, uint32_t tiling, gfx3d_texture_t *t, uint32_t *span)
+face_spans(radeon_t *dev, unsigned u, unsigned n, uint32_t tiling, gfx3d_texture_t *t, uint32_t *span)
 {
     const unsigned f = reg(dev, R3D_PP_TXFORMAT(u)) & 0x1f;
-    int            block;
-    const unsigned bytes = radeon_3d_texel_bytes(f, &block);
 
     for (unsigned k = 1; k < n; k++)
         t->face_sizes |= face_size(dev, u, k) != face_size(dev, u, 0);
     if (t->face_sizes)
         t->levels = 1;
     for (unsigned k = 0; k < n; k++) {
-        const uint32_t       size = face_size(dev, u, k);
-        const unsigned       lw   = size & 0xf;
-        const unsigned       lh   = size >> 4;
-        const radeon_level_t lv   = radeon_3d_level(f, lw, lh, tiling, 0);
+        const uint32_t size = face_size(dev, u, k);
+        const unsigned lw   = size & 0xf;
+        const unsigned lh   = size >> 4;
 
         span[k] = radeon_3d_level(f, lw, lh, tiling, t->levels).offset;
         if (!t->face_sizes)
             continue;
-        if ((lv.tiling != RADEON_TILE_LINEAR) || (lv.pitch != elements(lw, 0, block) * bytes))
-            return 0;
         t->face_log2_width[k]  = lw;
         t->face_log2_height[k] = lh;
+        t->face_order[k]       = orders(dev, f, lw, lh, tiling);
+        if (!t->face_order[k])
+            return 0;
     }
     return 1;
 }
@@ -1036,8 +1043,8 @@ keying(const radeon_t *dev, uint32_t format, gfx3d_texture_t *t)
 /* Texture unit u as gfx3d texture slot t; 0 when it cannot be sampled. A
    texture with a tiled level is read through its shape's orders, which
    place an S3TC level's blocks as the tiles do, every face of a cube map
-   alike; its faces are read as one span, from the lowest to past the
-   chain of the highest. */
+   alike, or each through its own under face_sizes; its faces are read as
+   one span, from the lowest to past the chain of the highest. */
 static int
 texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
 {

@@ -679,10 +679,12 @@ of TXFORMAT's size, laid out as a texture's. The faces are read as one span, fro
 chain.
 
 No driver writes faces of different sizes: Mesa and ATI's XP driver write every face at TXFORMAT's size. When F5 or a
-CUBIC_FACES field differs from TXFORMAT's size, the model samples each face at its own size, level 0 only
-(`threed_cube_face_size_tests`). It draws such a map only when each face's rows fill whole 32-byte pitches, untiled.
-gfx3d reads a face's rows one width apart, with one texel order for every face. A padded or tiled face of its own size
-is not drawn.
+CUBIC_FACES field differs from TXFORMAT's size, the model samples each face at its own size, level 0 only, laid out as
+a texture of that size: rows padded to 32 bytes, or macro or micro tiles by its own width under TXOFFSET's tiling, each
+face read through a texel order of its own (gfx3d's `face_order`; `threed_cube_face_size_tests`). PP_CUBIC_OFFSET holds
+bits [31:5] alone (Mesa radeon_reg.h), the XP driver's micro tiled faces carry no tile bits there, and Linux 6.12's
+r100_packet0_check sets TXOFFSET's tile bits from the buffer's while it relocates the face addresses as written. That
+a face of its own size is laid out as a texture of that size is inferred.
 
 ### Blend stages
 
@@ -1559,7 +1561,7 @@ The 3D functions:
 | `threed_zbias_tests` | ZBIAS_FACTOR as gfx3d's slope-scaled depth bias under ZBIAS_ENABLE_TRI only, the constant added on top |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
-| `threed_cube_face_size_tests` | Faces of six sizes from TXFORMAT, CUBIC_FACES and F5, each at its own size; tiled or padded faces not drawn |
+| `threed_cube_face_size_tests` | Faces of six sizes from TXFORMAT, CUBIC_FACES and F5, each at its own size, in rows, micro tiled and padded |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, with [1] 4 and 0, a TCL draw on the RV100 |
 | `threed_vc_swap_tests` | VC_SWAP 1-3 on vertex arrays stored swapped; a packet's own vertices unswapped |
 | `threed_mmio_draw_tests` | SE_VTX_FMT, SE_VF_CNTL WALK 3 and the vertex dwords through SE_PORT_DATA0 draw at the last; a new SE_VF_CNTL restarts; WALK 2 starts nothing |
@@ -1651,7 +1653,7 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V subsampled 1, 2 or 4 on each axis,
   filtered in their own planes by unit 0's filter when units 1 and 2 are linear; cube maps of faces of their own sizes
-  at level 0, in whole 32-byte rows and untiled; no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
+  at level 0, each laid out at its own size in TXOFFSET's tiles (inferred); no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
   Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
   buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare

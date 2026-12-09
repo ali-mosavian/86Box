@@ -2147,11 +2147,12 @@ perspective(rr *r)
 
 /* ---- cube maps ---- */
 
-/* Texel (u, v) of cube face f as RGB565: red f + 1, green v, blue u (the unit tests' cube565). */
+/* Texel (u, v) of cube face f as RGB565: f + 1 in [15:13], v in [12:7], u in [6:0], each its own on faces up to 128
+   x 64. */
 static u32
 cube565(u32 f, u32 u, u32 v)
 {
-    return ((f + 1) << 11) | (v << 5) | u;
+    return ((f + 1) << 13) | (v << 7) | u;
 }
 
 /* A direction onto face f (+X, -X, +Y, -Y, +Z, -Z) at face coordinates (s, t), OpenGL's face table. */
@@ -2181,24 +2182,25 @@ cube_dir(u32 f, float s, float t, float *d)
     }
 }
 
-/* A cube map on unit 0 of RGB565 faces in rows, face f of 2^lw[f] x 2^lh[f] texels, 4 KB apart: faces 0-4 at
-   PP_CUBIC_OFFSET_T0_0-4, face 5 at TXOFFSET, clamped to the edge (Mesa radeon_state_init.c; XP 6.13.3276 trace). */
+/* A cube map on unit 0 of RGB565 faces, face f of 2^lw[f] x 2^lh[f] texels laid out as a texture of its size under
+   TXOFFSET's tiling, 4 KB apart: faces 0-4 at PP_CUBIC_OFFSET_T0_0-4, face 5 at TXOFFSET, clamped to the edge (Mesa
+   radeon_state_init.c; XP 6.13.3276 trace). */
 static void
-cube_put(rr *r, const u32 *lw, const u32 *lh, u32 filter, u32 misc)
+cube_put(rr *r, const u32 *lw, const u32 *lh, u32 tiling, u32 filter, u32 misc)
 {
     u32 base = rr_alloc(r, 6 * 4096, 4096), faces = 0;
     for (u32 f = 0; f < 6; f++) {
-        u32 w = 1u << lw[f], h = 1u << lh[f], pitch = lay_pitch(LIN, w * 2);
+        u32 w = 1u << lw[f], h = 1u << lh[f], lay = lay_of(tiling, w * 2), pitch = lay_pitch(lay, w * 2);
         for (u32 v = 0; v < h; v++)
             for (u32 u = 0; u < w; u++)
-                vwr16(r, base + f * 4096 + v * pitch + 2 * u, (u16) cube565(f, u, v));
+                vwr16(r, base + f * 4096 + lay_addr(lay, pitch, 2 * u, v), (u16) cube565(f, u, v));
         if (f < 5)
             reg(r, PP_CUBIC_OFFSET_T0 + 4 * f, rr_mc(r, base + f * 4096));
         if (f >= 1 && f <= 4)
             faces |= (lw[f] | (lh[f] << 4)) << (8 * (f - 1));
     }
     t3_one(r, 0, TXL_CLAMP(2, 2) | filter, 4 | TXF_SIZE(lw[0], lh[0]) | TXF_F5(lw[5], lh[5]) | TXF_CUBIC | TXF_PERSP,
-           rr_mc(r, base + 5 * 4096));
+           rr_mc(r, base + 5 * 4096) | tiling);
     reg(r, PP_CUBIC_FACES(0), faces);
     reg(r, PP_MISC, 0x700 | misc);
 }
@@ -2225,8 +2227,9 @@ static void
 cube_sizes(rr *r)
 {
     if (!rr_case(r, "rreg-e-cube-sizes",
-                 "Mesa radeon_reg.h PP_CUBIC_FACES faces 1-4 log2 sizes, TXFORMAT F5_WIDTH/HEIGHT face 5; 3D doc "
-                 "Cube maps; OpenGL face coordinates"))
+                 "Mesa radeon_reg.h PP_CUBIC_FACES faces 1-4 log2 sizes, TXFORMAT F5_WIDTH/HEIGHT face 5, "
+                 "PP_CUBIC_OFFSET bits [31:5]; Linux r100.c tiles TXOFFSET alone; 3D doc Cube maps; OpenGL face "
+                 "coordinates"))
         return;
     t3 g;
     if (!t3_open(r, &g, 24, 4, 4, BG))
@@ -2234,36 +2237,31 @@ cube_sizes(rr *r)
     float d[6][3];
     for (u32 f = 0; f < 6; f++)
         cube_dir(f, 0.3f, 0.7f, d[f]);
-    /* the mixed faces' rows fill whole 32-byte pitches, as the model draws them; the narrow ones' rows are padded */
+    /* each face laid out at its own size, in TXOFFSET's tiles (inferred: the face offsets carry no tile bits) */
     static const u32 same[6] = { 2, 2, 2, 2, 2, 2 }, lw[6] = { 4, 5, 4, 5, 4, 5 }, lh[6] = { 4, 5, 1, 3, 0, 2 },
-                     nw[6] = { 2, 3, 1, 2, 0, 3 }, nh[6] = { 2, 3, 2, 1, 0, 2 };
+                     nw[6] = { 2, 3, 1, 2, 0, 3 }, nh[6] = { 2, 3, 2, 1, 0, 2 }, tw[6] = { 7, 4, 3, 2, 5, 7 },
+                     th[6] = { 3, 4, 3, 2, 2, 1 };
     static const struct {
         const u32  *w, *h;
+        u32         tiling;
         const char *what;
-    } sets[3] = {
-        { same, same, "six 4x4 faces"                                                  },
-        { lw,   lh,   "faces of six sizes (16x16, 32x32, 16x2, 32x8, 16x1, F5 32x4)"   },
-        { nw,   nh,   "faces of six sizes in padded rows (8x8, 2x4, 4x2, 1x1, F5 8x4)" },
+    } sets[5] = {
+        { same, same, 0,                     "six 4x4 faces"                                                       },
+        { lw,   lh,   0,                     "faces of six sizes (16x16, 32x32, 16x2, 32x8, 16x1, F5 32x4)"        },
+        { nw,   nh,   0,                     "faces of six sizes in padded rows (4x4, 8x8, 2x4, 4x2, 1x1, F5 8x4)" },
+        { lw,   lh,   TXO_MICRO,             "faces of six sizes micro tiled"                                      },
+        { tw,   th,   TXO_MACRO | TXO_MICRO, "macro or micro tiled faces (128x8, 16x16, 8x8, 4x4, 32x4, F5 128x2)" },
     };
-    for (u32 k = 0; k < 3; k++) {
+    for (u32 k = 0; k < 5; k++) {
         const u32 *w = sets[k].w, *h = sets[k].h;
-        cube_put(r, w, h, 0, 0);
+        cube_put(r, w, h, sets[k].tiling, 0, 0);
         cube_draw(r, d);
         for (u32 y = 0; y < 4; y++)
             for (u32 x = 0; x < 24; x++) {
                 u32 f = x >> 2, u = (u32) (0.3f * (float) (1u << w[f])), v = (u32) (0.7f * (float) (1u << h[f]));
                 want[y * 24 + x] = pk_decode(&pk_565, cube565(f, u, v));
             }
-        if (k < 2)
-            t3_check(r, sets[k].what, &g, 0, ALL, 0);
-        else {
-            u32 right = 0;
-            for (u32 i = 0; i < 24 * 4; i++)
-                right += count_off(r, &g, i % 24, i / 24, i % 24 + 1, i / 24 + 1, want[i], 0) == 0;
-            rr_note(r, "faces of their own sizes whose rows are padded: not drawn by the model (gfx3d reads a face's "
-                       "rows its width apart)");
-            rr_info(r, "padded faces of six sizes: pixels right (of 96)", right);
-        }
+        t3_check(r, sets[k].what, &g, 0, ALL, 0);
     }
     t3_close(r);
 }
@@ -2284,11 +2282,11 @@ cube_edges(rr *r)
     float     d[6][3];
     for (u32 f = 0; f < 6; f++)
         cube_dir(f, 0.3f, 0.7f, d[f]);
-    cube_put(r, four, four, 0, 0);
+    cube_put(r, four, four, 0, 0, 0);
     cube_draw(r, d);
     for (u32 i = 0; i < 6; i++)
         texl[i] = rr_px(r, &g.cb, 4 * i + 1, 1);
-    cube_put(r, four, four, 0, 1u << 24);
+    cube_put(r, four, four, 0, 0, 1u << 24);
     cube_draw(r, d);
     u32 differ = 0;
     for (u32 i = 0; i < 6; i++)
@@ -2297,7 +2295,7 @@ cube_edges(rr *r)
     /* linear at +X's top edge, next to +Y: does the filter read +Y's texels? */
     for (u32 f = 0; f < 6; f++)
         cube_dir(0, 0.3f, 0.02f, d[f]);
-    cube_put(r, four, four, TXL_MAG_LINEAR | TXL_MIN(1), 0);
+    cube_put(r, four, four, 0, TXL_MAG_LINEAR | TXL_MIN(1), 0);
     cube_draw(r, d);
     u32 v = rr_px(r, &g.cb, 1, 1);
     rr_info(r, "+X top edge, linear: RGB565 pixel (face red field + 1, green v, blue u)", v);

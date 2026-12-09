@@ -9951,8 +9951,8 @@ d3d_cube_quad(const float d[3], const float rhw[4])
    TXFORMAT's CUBIC_MAP_ENABLE [30], faces 0-4 (+X, -X, +Y, -Y, +Z) at PP_CUBIC_OFFSET_T0_0-4, face 5 (-Z) at
    TXOFFSET, the direction set 0's S, T and Q. Each face's direction draws its texel (1, 3), at any reciprocal W,
    corner by corner, on each unit (its faces at PP_CUBIC_OFFSET_T0, T1 or T2), with the faces descending as XP lays
-   them or ascending as Windows 98 does; a face of another size draws nothing; faces behind the GART are read through
-   it. A bump map on a cube map's set
+   them or ascending as Windows 98 does; a face of another size draws at its size, its rows still 32 bytes apart;
+   faces behind the GART are read through it. A bump map on a cube map's set
    reads the set at the slot of a 2D unit that reads it alike, not at the cube map's. */
 static void
 threed_cube_map_tests(void)
@@ -9979,10 +9979,10 @@ threed_cube_map_tests(void)
         }
     CHECK(ok);
     cube_map(0, &dev->svga.vram[R3D_TEX], FB + R3D_TEX, XP_FACES, 0x22222222, 0x22);
-    wr(R3D_PP_CUBIC_FACES(0), 0x22212222); /* face 3 2x4 */
-    CHECK(d3d_cube_quad(dirs[3], one) == 0);
+    wr(R3D_PP_CUBIC_FACES(0), 0x22212222); /* face 3 2x4: s 0.375, t 0.875 */
+    CHECK(d3d_cube_quad(dirs[3], one) == cube565(3, 0, 3));
     cube_map(0, &dev->svga.vram[R3D_TEX], FB + R3D_TEX, XP_FACES, 0x22222222, 0x12); /* face 5 4x2 */
-    CHECK(d3d_cube_quad(dirs[5], one) == 0);
+    CHECK(d3d_cube_quad(dirs[5], one) == cube565(5, 1, 1));
 
     /* 3DMark 2000's bump layout with the cube map on unit 0, set 1, as the environment map and the bump map */
     cube_map(0, &dev->svga.vram[R3D_TEX + 0x10000], FB + R3D_TEX + 0x10000, XP_FACES, 0x22222222, 0x22);
@@ -10011,11 +10011,29 @@ threed_cube_map_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Face f of threed_cube_face_size_tests, 2^lw x 2^lh RGB565 texels at offset, as the chip lays out a texture of that
+   size: in rows padded to 32 bytes, or micro tiled in 16-byte by 2-line tiles, a row 16 bytes at least. */
+static void
+sized_cube_face(uint32_t offset, unsigned f, unsigned lw, unsigned lh, int micro)
+{
+    const uint32_t row   = 2u << lw;
+    const uint32_t pitch = micro ? ((MAX(row, 16) + 15) & ~15u) : ((row + 31) & ~31u);
+
+    for (unsigned v = 0; v < (1u << lh); v++)
+        for (unsigned u = 0; u < (1u << lw); u++) {
+            const uint16_t texel = cube565(f, u, v);
+            const uint32_t at    = micro ? ((v >> 1) * pitch * 2 + (u * 2 / 16) * 32 + (v & 1) * 16 + (u * 2) % 16)
+                                         : (v * pitch + u * 2);
+
+            memcpy(&dev->svga.vram[offset + at], &texel, 2);
+        }
+}
+
 /* Cube faces of sizes of their own (Mesa radeon_reg.h): face 0 of TXFORMAT's WIDTH and HEIGHT, faces 1-4 of
-   PP_CUBIC_FACES' four, face 5 of TXFORMAT's F5_WIDTH and F5_HEIGHT, each sampled at its own size. RGB565 faces in
-   rows, 4 KB apart: +X 16x16, -X 32x32, +Y 16x32, -Y 32x16, +Z 16x16, -Z 32x16. Each face's direction reads it at
-   face coordinates (27/64, 55/64): texel (6, 13) of 16, (13, 27) of 32. The same faces micro tiled are not drawn
-   (threed_cube_map_tests: nor faces whose rows are padded to 32 bytes). */
+   PP_CUBIC_FACES' four, face 5 of TXFORMAT's F5_WIDTH and F5_HEIGHT, each sampled at its own size and laid out as a
+   texture of that size in TXOFFSET's tiles. RGB565 faces 4 KB apart: +X 16x16, -X 32x32, +Y 16x32, -Y 32x16, +Z
+   16x16, -Z 32x16. Each face's direction reads it at face coordinates (27/64, 55/64): texel (6, 13) of 16, (13, 27)
+   of 32, (3, 6) of 8. The faces draw in rows, micro tiled, and with -X 8x8, its rows of 16 bytes padded to 32. */
 static void
 threed_cube_face_size_tests(void)
 {
@@ -10033,39 +10051,35 @@ threed_cube_face_size_tests(void)
         { -sc,   -tc,   -1.0f },
     };
     uint32_t faces = 0;
-    int      ok    = 1;
 
     threed_open();
     for (unsigned f = 0; f < 6; f++) {
-        const uint32_t at = R3D_TEX + f * 0x1000;
-
-        for (unsigned v = 0; v < (1u << lh[f]); v++)
-            for (unsigned u = 0; u < (1u << lw[f]); u++) {
-                const uint16_t texel = cube565(f, u, v);
-
-                memcpy(&dev->svga.vram[at + v * (2u << lw[f]) + u * 2], &texel, 2);
-            }
         if (f < 5)
-            wr(R3D_PP_CUBIC_OFFSET(0, f), FB + at);
+            wr(R3D_PP_CUBIC_OFFSET(0, f), FB + R3D_TEX + f * 0x1000);
         if ((f >= 1) && (f <= 4))
             faces |= (lw[f] | (lh[f] << 4)) << (8 * (f - 1));
     }
     wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
     wr(R3D_PP_TXFILTER(0), 0);
     wr(R3D_PP_TXFORMAT(0), 4 | (lw[0] << 8) | (lh[0] << 12) | (lw[5] << 16) | (lh[5] << 20) | TXFORMAT_CUBIC | TXFORMAT_PERSPECTIVE);
-    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000);
     wr(R3D_PP_CUBIC_FACES(0), faces);
     wr(R3D_PP_TXCBLEND(0), 0x0081000a); /* T0 colour times 1 */
     wr(R3D_PP_TXABLEND(0), 0x00811005);
     wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
-    for (unsigned f = 0; f < 6; f++)
-        ok &= d3d_cube_quad(dirs[f], one) == cube565(f, (27u << lw[f]) >> 6, (55u << lh[f]) >> 6);
-    CHECK(ok);
-    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000 + 0x08); /* micro tiled */
-    CHECK(d3d_cube_quad(dirs[1], one) == 0);
+    for (int micro = 0; micro < 2; micro++) {
+        int ok = 1;
+
+        for (unsigned f = 0; f < 6; f++)
+            sized_cube_face(R3D_TEX + f * 0x1000, f, lw[f], lh[f], micro);
+        wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000 + (micro ? 0x08 : 0)); /* MICRO_TILE_X2 */
+        for (unsigned f = 0; f < 6; f++)
+            ok &= d3d_cube_quad(dirs[f], one) == cube565(f, (27u << lw[f]) >> 6, (55u << lh[f]) >> 6);
+        CHECK(ok);
+    }
     wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000);
-    wr(R3D_PP_CUBIC_FACES(0), (faces & ~0xffu) | 0x33); /* -X 8x8: rows of 16 bytes padded to 32 */
-    CHECK(d3d_cube_quad(dirs[1], one) == 0);
+    wr(R3D_PP_CUBIC_FACES(0), (faces & ~0xffu) | 0x33); /* -X 8x8 */
+    sized_cube_face(R3D_TEX + 0x1000, 1, 3, 3, 0);
+    CHECK(d3d_cube_quad(dirs[1], one) == cube565(1, 3, 6));
     ati_radeon7000_pci_device.close(dev);
 }
 
