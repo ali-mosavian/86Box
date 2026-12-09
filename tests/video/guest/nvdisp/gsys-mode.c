@@ -93,47 +93,6 @@ static void paint_ramps(HDC dc)
     bar(dc, gsys_w / 2 - 64, gsys_w / 2 + 64, gsys_h * 5 / 8 + 8, gsys_h * 7 / 8, RGB(128, 128, 128));
 }
 
-static void log_mode(const char *what, const DEVMODEA *m)
-{
-    gsys_log("%s: %lux%lu, %lu bits, %lu Hz, flags %08lX", what, m->dmPelsWidth, m->dmPelsHeight, m->dmBitsPerPel,
-             m->dmDisplayFrequency, m->dmDisplayFlags);
-}
-
-/* The first listed mode of that size and depth, or 0. */
-static int listed(DWORD w, DWORD h, DWORD bpp, DEVMODEA *found)
-{
-    DEVMODEA m;
-    DWORD    i;
-    for (i = 0;; i++) {
-        memset(&m, 0, sizeof(m));
-        m.dmSize = sizeof(m);
-        if (!EnumDisplaySettingsA(NULL, i, &m))
-            return 0;
-        if (m.dmPelsWidth == w && m.dmPelsHeight == h && m.dmBitsPerPel == bpp) {
-            *found = m;
-            return 1;
-        }
-    }
-}
-
-static int set_mode(DWORD w, DWORD h, DWORD bpp)
-{
-    DEVMODEA m;
-    LONG     r;
-    if (!listed(w, h, bpp, &m)) {
-        gsys_log("%lux%lu, %lu bits: not listed", w, h, bpp);
-        return 0;
-    }
-    m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
-    r          = ChangeDisplaySettingsA(&m, CDS_FULLSCREEN);
-    log_mode("set", &m);
-    gsys_log("ChangeDisplaySettings: %ld", (long) r);
-    if (r != DISP_CHANGE_SUCCESSFUL)
-        return 0;
-    gsys_resize();
-    return 1;
-}
-
 static void log_modes(void)
 {
     DEVMODEA m;
@@ -141,13 +100,13 @@ static void log_modes(void)
     memset(&m, 0, sizeof(m));
     m.dmSize = sizeof(m);
     EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &m);
-    log_mode("current mode", &m);
+    gsys_log_mode("current mode", &m);
     for (i = 0;; i++) {
         memset(&m, 0, sizeof(m));
         m.dmSize = sizeof(m);
         if (!EnumDisplaySettingsA(NULL, i, &m))
             break;
-        log_mode("mode", &m);
+        gsys_log_mode("mode", &m);
     }
 }
 
@@ -275,21 +234,21 @@ int gsys_main(int argc, char **argv)
     log_edids();
     make_palette();
 
-    if (set_mode(640, 480, 8)) {
+    if (gsys_set_mode(640, 480, 8)) {
         gsys_set_background(gsys_colour(GSYS_BLACK));
         gsys_set_painter(paint_palette);
         gsys_repaint();
         gsys_step(1, GSYS_SHOT, "8 bits: palette bars");
     }
-    if (set_mode(640, 480, 16)) {
+    if (gsys_set_mode(640, 480, 16)) {
         ramps_step(2, 0, "16 bits: ramps", NULL);
         ramps_step(3, 1, "16 bits: ramps, square gamma ramp, pointer on the grey field", white);
     }
-    if (set_mode(640, 480, 32))
+    if (gsys_set_mode(640, 480, 32))
         ramps_step(4, 1, "32 bits: ramps, square gamma ramp, pointer on the grey field", white);
     for (got = 0, d = 16; !got && d >= 8; d -= 8)
         for (i = 0; !got && i < 5; i++)
-            got = set_mode(low[i][0], low[i][1], d);
+            got = gsys_set_mode(low[i][0], low[i][1], d);
     if (got) {
         gsys_set_background(gsys_colour(GSYS_WHITE));
         gsys_set_painter(NULL);
@@ -300,7 +259,7 @@ int gsys_main(int argc, char **argv)
         gsys_step(5, GSYS_SHOT, "double-scanned mode: block pointer at the centre");
         ShowCursor(FALSE);
     }
-    if (set_mode(1280, 1024, 16))
+    if (gsys_set_mode(1280, 1024, 16))
         ramps_step(6, 0, "1280x1024, 16 bits: ramps", NULL);
     ChangeDisplaySettingsA(NULL, 0);
     gsys_resize();

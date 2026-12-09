@@ -68,6 +68,47 @@ void *gsys_proc(const char *dll, const char *name)
     return m ? (void *) GetProcAddress(m, name) : NULL;
 }
 
+void gsys_log_mode(const char *what, const DEVMODEA *m)
+{
+    gsys_log("%s: %lux%lu, %lu bits, %lu Hz, flags %08lX", what, m->dmPelsWidth, m->dmPelsHeight, m->dmBitsPerPel,
+             m->dmDisplayFrequency, m->dmDisplayFlags);
+}
+
+/* The first listed mode of that size and depth, or 0. */
+static int listed(DWORD w, DWORD h, DWORD bpp, DEVMODEA *found)
+{
+    DEVMODEA m;
+    DWORD    i;
+    for (i = 0;; i++) {
+        memset(&m, 0, sizeof(m));
+        m.dmSize = sizeof(m);
+        if (!EnumDisplaySettingsA(NULL, i, &m))
+            return 0;
+        if (m.dmPelsWidth == w && m.dmPelsHeight == h && m.dmBitsPerPel == bpp) {
+            *found = m;
+            return 1;
+        }
+    }
+}
+
+int gsys_set_mode(DWORD w, DWORD h, DWORD bpp)
+{
+    DEVMODEA m;
+    LONG     r;
+    if (!listed(w, h, bpp, &m)) {
+        gsys_log("%lux%lu, %lu bits: not listed", w, h, bpp);
+        return 0;
+    }
+    m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    r          = ChangeDisplaySettingsA(&m, CDS_FULLSCREEN);
+    gsys_log_mode("set", &m);
+    gsys_log("ChangeDisplaySettings: %ld", (long) r);
+    if (r != DISP_CHANGE_SUCCESSFUL)
+        return 0;
+    gsys_resize();
+    return 1;
+}
+
 void gsys_set_background(COLORREF c)
 {
     background = c;

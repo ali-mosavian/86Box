@@ -11,14 +11,7 @@
    GeForce PVIDEO FORMAT bit 20 with COLOR_KEY 008B00h, on the TNT OVERLAY 680244h bit 4 with KEY 680240h, the key
    in the screen's pixel format (the chip references).
 
-   The 128x96 source (Y 16 black, 235 white, 128 grey; U = V = 128):
-     x 8-55,   y 8-39   one-pixel vertical stripes (x even black): a horizontal filter mixes them
-     x 72-119, y 8-39   one-line horizontal stripes (y even black): a vertical filter mixes them; in a bob field
-                        they are all black (even field) or all white (odd field)
-     x 8-119,  y 48-87  black above white from line 66 left of x 64, white above black right of it: a hard edge
-                        both ways, the same in both fields (field line 33)
-     y 88-95            eight colour bars (BT.601: white, yellow, cyan, green, magenta, red, blue, black)
-   Shown at (64,64), 256x192.
+   The source is the 128x96 test picture of gsys_yuv.c, shown at (64,64), 256x192.
 
    Steps (marker program 3, GSYS_SHOT):
      1  progressive, the whole source, and a pointer at screen (258,242), on the blue bar: rows 0-7 white, 8-15
@@ -43,31 +36,9 @@ static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00,
 static const GUID iid_color_control = { 0x4b9f0ee0, 0x0d7e, 0x11d0,
                                         { 0x9b, 0x06, 0x00, 0xa0, 0xc9, 0x03, 0xa3, 0xb8 } };
 
-enum { W = 128, H = 96, X0 = 64, Y0 = 64 };
+enum { W = GSYS_YUV_W, H = GSYS_YUV_H, X0 = 64, Y0 = 64 };
 
 #define KEY RGB(0, 128, 128)
-
-static const BYTE bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
-                                 { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
-
-static void texel(int x, int y, BYTE yuv[3])
-{
-    BYTE l = 128;
-    yuv[1] = yuv[2] = 128;
-    if (y >= 88) {
-        yuv[0] = bars[x / 16][0];
-        yuv[1] = bars[x / 16][1];
-        yuv[2] = bars[x / 16][2];
-        return;
-    }
-    if (y >= 8 && y < 40 && x >= 8 && x < 56)
-        l = (x & 1) ? 235 : 16;
-    else if (y >= 8 && y < 40 && x >= 72 && x < 120)
-        l = (y & 1) ? 235 : 16;
-    else if (y >= 48 && y < 88 && x >= 8 && x < 120)
-        l = ((y >= 66) ^ (x >= 64)) ? 235 : 16;
-    yuv[0] = l;
-}
 
 static HRESULT fill(IDirectDrawSurface4 *s)
 {
@@ -84,8 +55,8 @@ static HRESULT fill(IDirectDrawSurface4 *s)
         BYTE *row = (BYTE *) d.lpSurface + y * d.lPitch;
         for (x = 0; x < W; x += 2) {
             BYTE a[3], b[3];
-            texel(x, y, a);
-            texel(x + 1, y, b);
+            gsys_yuv_texel(x, y, a);
+            gsys_yuv_texel(x + 1, y, b);
             row[2 * x]     = a[0];
             row[2 * x + 1] = (BYTE) ((a[1] + b[1]) / 2);
             row[2 * x + 2] = b[0];

@@ -16,7 +16,7 @@ written and what the emulator must have answered.
 | `rows` | the matrix rows it covers |
 | `chips` | the chips it applies to |
 | `cells` | tokens of the cell names it applies to (`w98`, `xp`, `lx`), `*` for all |
-| `action` | what makes the driver do it: `boot` (start-up and the first mode set), `dpm`, `ovl`, `pwr` (the `nvdisp` programs), `lx` (the Linux job) |
+| `action` | what makes the driver do it: `boot` (start-up and the first mode set), `dpm`, `ovl`, `pwr` (the `nvdisp` programs), `lx` (the Linux job), `restart` (XP's Restart at the end of the batch) |
 | `expect` | clauses, separated by ` ; ` |
 | `source` | the driver function and version that does it, and the source of the expected answer |
 

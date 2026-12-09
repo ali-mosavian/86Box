@@ -12,12 +12,13 @@ so that the driver, not the program, programs the chip. The host takes screensho
 | `gsys-mode.exe` | Windows | mode sets at 8, 16 and 32 bits, the palette and a gamma ramp under a pointer, a double-scanned mode with a pointer, 1280x1024, the EDID the system stored |
 | `gsys-flip.exe` | Windows | DirectDraw page flips through a chain of three buffers, one with `DDFLIP_NOVSYNC` |
 | `gsys-pwr.exe` | Windows | `SetSuspendState` (XP) or `SetSystemPowerState` (98) standby and the resume (F2) |
+| `gsys-desk.exe`, `gsys-vbe.com` | Windows | a YV12 overlay, 1600x1200, a full-screen DOS box in which `gsys-vbe.com` (16-bit DOS) asks the video BIOS's VBE for a 1024-pixel line and a display start of (3, 2), and a 1280x720 YUY2 overlay |
 | `gsys-lx-job.sh`, `gsys-lx-x.sh`, `gsys-xv.c` | Linux, NVIDIA 71.86 | `xrandr` mode sets and a VT switch (V5), `xset dpms force` (V3), an interlaced mode line, the EDID the X driver logs (in hex, at log level 6), an `xgamma` ramp, Xv YUY2 at four scales (V4), with the BT.709 matrix and from a YV12 image, `echo standby > /sys/power/state` (F2) |
 | `gsys-lx-ctl.sh` | Linux | the same standby with NVIDIA's module not loaded: the control for F2 |
 
 The Windows programs are C without a C library (`user32`, `gdi32`, `kernel32`, DirectDraw and `advapi32` found
-at run time), so one binary runs on Windows 98 and XP. `gsys-xv.c` is built in the guest against `libX11` and
-`libXv`. Build with `sh build.sh OUTDIR` (needs `i686-w64-mingw32-gcc`).
+at run time), so one binary runs on Windows 98 and XP. `gsys-vbe.com` is built with `gcc -m16` and calls only the
+BIOS and DOS. `gsys-xv.c` is built in the guest against `libX11` and `libXv`. Build with `sh build.sh OUTDIR` (needs `i686-w64-mingw32-gcc`).
 
 ## Steps
 
@@ -38,6 +39,8 @@ The runners sit next to the NVIDIA class-test tools in the shared test library: 
 boot, programs in order, `gsys-win.py` reads the markers and presses F9), `gsys-lx.py` (Linux) and
 `gsys-check.py` (verdict lines from the screenshots and the trace lines the gaps are about). Screenshots hold
 the hardware cursor and the overlay: both are composed into the output lines the screenshot reads.
+`gsys-desk.exe` starts `GSYS-VBE.COM` from its own folder, so the boot needs both there; `gsys-vbe.com` draws its
+own marker (7.3.1) in the VBE mode and writes `GSYS-VBE.LOG` next to the programs' logs.
 
 Sources: Microsoft's Win32 pointer (AND/XOR mask), `SC_MONITORPOWER`, DirectDraw overlay and power
 documentation; the X `xrandr`, `xset` and Xv client libraries; the names of NVIDIA driver functions the gaps

@@ -57,4 +57,13 @@ void gsys_repaint(void);
 /* A procedure of a DLL loaded by name, or NULL. */
 void *gsys_proc(const char *dll, const char *name);
 
+/* Modes. Logs a mode as "what: WxH, B bits, F Hz, flags X". */
+void gsys_log_mode(const char *what, const DEVMODEA *m);
+/* Sets the first listed mode of that size and depth full screen (logged); 0 when it is not listed or refused. */
+int gsys_set_mode(DWORD w, DWORD h, DWORD bpp);
+
+/* The overlay test picture (gsys_yuv.c), W x H = 128 x 96: Y, U and V of the texel at (x, y). */
+enum { GSYS_YUV_W = 128, GSYS_YUV_H = 96 };
+void gsys_yuv_texel(int x, int y, BYTE yuv[3]);
+
 #endif
