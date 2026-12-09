@@ -167,6 +167,36 @@ private:
     Draft               wishes;
 };
 
+/* What a change did besides its own part, as the page marks it: the parts
+   the engine moved to fit, such as a processor the new board cannot take,
+   each marked until it is picked by hand or another change moves it. A
+   copy is what undo puts back. */
+class FitMarks {
+public:
+    /* How a moved part is marked: its tag and tagKind, and whether its
+       help says what it held before */
+    struct Marking {
+        QString tag;
+        QString tagKind;
+        bool    saysWas = true;
+    };
+
+    /* After an edit of key, from the draft before: marks the shown parts
+       the engine moved and returns them in table order; the edited part's
+       own mark goes */
+    QStringList note(const Engine &engine, const Draft &before, const QString &edited, const Marking &marking);
+    /* Puts each mark on its row */
+    void apply(QList<QVariantMap> &rows) const;
+    void clear() { marks.clear(); }
+
+private:
+    struct Mark {
+        Marking marking;
+        QString was;
+    };
+    QHash<QString, Mark> marks;
+};
+
 /* A value as the type of another, so edits from QML (where every number
    may be a double) compare equal to what the table holds */
 QVariant like(const QVariant &value, const QVariant &model);

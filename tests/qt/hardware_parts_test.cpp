@@ -265,6 +265,54 @@ TEST(Inner, APartCanBeDrawnInAnothersRow)
     EXPECT_FALSE(on);
 }
 
+/* What a change did besides its own part: the parts the board change
+   moved to fit are marked, with what they held before, until one is
+   changed by hand */
+TEST_F(Fake, ABoardChangeMarksThePartsItChangedToFit)
+{
+    const FitMarks::Marking changed { QStringLiteral("Changed to fit"), QStringLiteral("wait"), true };
+    const auto              rowOf = [this](const FitMarks &marks, const char *key) {
+        QList<QVariantMap> rows = parts.rows();
+        marks.apply(rows);
+        for (const QVariantMap &r : std::as_const(rows)) {
+            if (r.value("key") == QLatin1String(key))
+                return r;
+        }
+        return QVariantMap();
+    };
+
+    FitMarks    marks;
+    const Draft before = parts.draft();
+    ASSERT_TRUE(parts.set("board", QStringLiteral("pci")));
+    EXPECT_EQ(marks.note(parts, before, "board", changed), QStringList { "card" });
+    EXPECT_EQ(rowOf(marks, "card").value("tag"), QStringLiteral("Changed to fit"));
+    EXPECT_EQ(rowOf(marks, "card").value("tagKind"), QStringLiteral("wait"));
+    EXPECT_EQ(rowOf(marks, "card").value("help"), QStringLiteral("Changed from Sound Blaster 16."));
+    EXPECT_FALSE(rowOf(marks, "board").contains("tag"));
+
+    /* A part picked by hand is no longer marked */
+    const Draft again = parts.draft();
+    ASSERT_TRUE(parts.set("card", QStringLiteral("es1371")));
+    EXPECT_TRUE(marks.note(parts, again, "card", changed).isEmpty());
+    EXPECT_FALSE(rowOf(marks, "card").contains("tag"));
+}
+
+/* A marking that says nothing of before, as a machine not yet made has its
+   board's usual parts */
+TEST_F(Fake, AMarkingCanLeaveOutWhatWasThere)
+{
+    FitMarks    marks;
+    const Draft before = parts.draft();
+    ASSERT_TRUE(parts.set("board", QStringLiteral("pci")));
+    marks.note(parts, before, "board", { QStringLiteral("Usual for this board"), QStringLiteral("live"), false });
+    QList<QVariantMap> rows = parts.rows();
+    marks.apply(rows);
+    const auto card = std::find_if(rows.cbegin(), rows.cend(), [](const QVariantMap &r) { return r.value("key") == QLatin1String("card"); });
+    ASSERT_NE(card, rows.cend());
+    EXPECT_EQ(card->value("tag"), QStringLiteral("Usual for this board"));
+    EXPECT_FALSE(card->contains("help"));
+}
+
 TEST(Like, TakesTheTypeOfTheModel)
 {
     EXPECT_EQ(like(3.0, 1).typeId(), QMetaType::Int);

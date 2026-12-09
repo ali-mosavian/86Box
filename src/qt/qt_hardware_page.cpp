@@ -76,9 +76,10 @@ EmulatorRestart::restart(const std::function<void()> &apply)
         restarted();
 }
 
-HardwarePage::HardwarePage(RunningMachine *machine, QObject *parent)
+HardwarePage::HardwarePage(RunningMachine *machine, QObject *parent, bool made)
     : Hardware(parent)
     , machine(machine)
+    , isMade(made)
 {
     hardware::build(table, *this);
     table.parts.load();
@@ -126,6 +127,7 @@ HardwarePage::refresh()
         row.insert(QStringLiteral("options"), (ref.device != nullptr) && device_has_config(ref.device));
     }
     hardware::inMachineFolder(rows);
+    fitted.apply(rows);
     show(rows);
 }
 
@@ -144,7 +146,7 @@ HardwarePage::changing(const QString &what)
         return ignored = Change {};
 
     if (!open) {
-        undoStack.append(Change { table.parts.snapshot(), {}, what });
+        undoStack.append(Change { table.parts.snapshot(), {}, what, fitted });
         open = true;
         QTimer::singleShot(0, this, [this] { open = false; });
     }
@@ -156,8 +158,18 @@ HardwarePage::setValue(const QString &key, const QVariant &value)
 {
     if (!table.parts.part(key))
         return;
-    changing(inSentence(table.parts.label(key)));
+    const QString     label  = table.parts.label(key);
+    Change           &change = changing(isMade ? inSentence(label) : tr("%1 chosen").arg(label));
+    const parts::Draft before = draft();
     table.parts.set(key, value);
+
+    /* The parts it moved to fit are marked; a machine not yet made has its
+       board's usual ones */
+    const parts::FitMarks::Marking marking = isMade ? parts::FitMarks::Marking { tr("Changed to fit"), QStringLiteral("wait"), true }
+                                                    : parts::FitMarks::Marking { tr("Usual for this board"), QStringLiteral("live"), false };
+    if (const QStringList moved = running() ? QStringList() : fitted.note(table.parts, before, key, marking); !moved.isEmpty())
+        change.what = isMade ? tr("%1. %n part(s) changed to fit", "", int(moved.size())).arg(inSentence(label))
+                             : tr("%1 chosen. %n part(s) filled in to fit", "", int(moved.size())).arg(label);
     commit();
 }
 
@@ -174,10 +186,8 @@ HardwarePage::commit()
         /* What changes at once is done; the rest waits for the restart */
         const QStringList live = table.parts.differing(parts::Apply::Live);
         table.parts.writeLive(live);
-        if (!live.isEmpty()) {
-            config_save();
-            emit configurationSaved();
-        }
+        if (!live.isEmpty())
+            save();
         emit pendingChanged();
         refresh();
         return;
@@ -191,12 +201,20 @@ HardwarePage::commit()
         undoStack.removeLast();
         open = false;
     } else {
-        config_save();
+        save();
         saved = change.what;
-        emit configurationSaved();
     }
     emit savedChanged();
     refresh();
+}
+
+void
+HardwarePage::save()
+{
+    if (!isMade)
+        return;
+    config_save();
+    emit configurationSaved();
 }
 
 void
@@ -264,8 +282,7 @@ HardwarePage::setLiveOption(const QString &section, const QString &key, hardware
                                         [&section, &key](const Option &o) { return (o.section == section) && (o.key == key); }),
                          waitingOptions.end());
     writeOption({ section, key, type, value });
-    config_save();
-    emit configurationSaved();
+    save();
     emit pendingChanged();
     refresh();
 }
@@ -342,8 +359,8 @@ HardwarePage::undo()
             config_delete_var(section.constData(), key.constData());
     }
     table.parts.write(table.parts.differing());
-    config_save();
-    emit configurationSaved();
+    fitted = change.marks;
+    save();
     saved.clear();
     emit savedChanged();
     refresh();
@@ -368,6 +385,15 @@ HardwarePage::start()
     waitingOptions.clear();
     emit pendingChanged();
     refresh();
+}
+
+void
+HardwarePage::create()
+{
+    isMade = true;
+    save();
+    emit machineChanged();
+    emit closeRequested();
 }
 
 void

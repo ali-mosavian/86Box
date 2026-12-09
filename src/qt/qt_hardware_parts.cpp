@@ -374,4 +374,40 @@ Engine::choices(const QString &key, bool all) const
     return list;
 }
 
+QStringList
+FitMarks::note(const Engine &engine, const Draft &before, const QString &edited, const Marking &marking)
+{
+    marks.remove(edited);
+    QStringList moved;
+    for (const Part &part : engine.parts()) {
+        /* Only parts the page shows as rows of their own */
+        if ((part.key == edited) || !part.read || !part.label || part.label(engine.draft()).isEmpty()
+            || (part.shown && !part.shown(engine.draft())))
+            continue;
+        const QVariant was = before.value(part.key);
+        if (was == engine.value(part.key))
+            continue;
+        marks.insert(part.key, { marking, engine.text(part.key, was) });
+        moved.append(part.key);
+    }
+    return moved;
+}
+
+void
+FitMarks::apply(QList<QVariantMap> &rows) const
+{
+    for (QVariantMap &row : rows) {
+        const auto mark = marks.constFind(row.value(QStringLiteral("key")).toString());
+        if (mark == marks.constEnd())
+            continue;
+        row.insert(QStringLiteral("tag"), mark->marking.tag);
+        row.insert(QStringLiteral("tagKind"), mark->marking.tagKind);
+        if (!mark->marking.saysWas || mark->was.isEmpty())
+            continue;
+        const QString help = row.value(QStringLiteral("help")).toString();
+        const QString was  = tr("Changed from %1.").arg(mark->was);
+        row.insert(QStringLiteral("help"), help.isEmpty() ? was : help + QLatin1Char(' ') + was);
+    }
+}
+
 }

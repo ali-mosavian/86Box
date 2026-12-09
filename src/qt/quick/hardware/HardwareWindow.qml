@@ -23,6 +23,10 @@ Window {
     property string currentSection: hardware.sections.length > 0 ? hardware.sections[0].key : ""
 
     readonly property string needle: search.trim().toLowerCase()
+    // A machine not yet made asks before what was chosen for it is
+    // forgotten, unless the user said to discard it
+    property bool discarding: false
+    readonly property bool asksFirst: !hardware.made && hardware.canUndo && !discarding
     readonly property int pendingCount: hardware.pending.length
 
     function foldOpen(field) {
@@ -190,6 +194,13 @@ Window {
     color: Theme.bg
     title: qsTr("%1 hardware").arg(hardware.machineName)
 
+    onClosing: close => {
+        if (asksFirst) {
+            close.accepted = false
+            discardAsk.open()
+        }
+    }
+
     Connections {
         target: window.hardware
 
@@ -228,7 +239,7 @@ Window {
             Button {
                 kind: "quiet"
                 iconName: "back"
-                text: window.hardware.machineName
+                text: window.hardware.made ? window.hardware.machineName : qsTr("Library")
                 onClicked: window.close()
             }
 
@@ -236,6 +247,13 @@ Window {
                 text: qsTr("Hardware")
                 font.pixelSize: Theme.titleSize
                 font.weight: Theme.weightSemiBold
+            }
+
+            Label {
+                visible: !window.hardware.made
+                text: qsTr("Not made yet")
+                color: Theme.fg3
+                font.pixelSize: Theme.smallSize
             }
 
             Item {
@@ -268,7 +286,17 @@ Window {
                 text: qsTr("%n change(s) waiting", "", window.pendingCount)
             }
 
+            // Where Start is, a machine not yet made has Create the machine
             Button {
+                visible: !window.hardware.made
+                kind: "primary"
+                iconName: "plus"
+                text: qsTr("Create the machine")
+                onClicked: window.hardware.create()
+            }
+
+            Button {
+                visible: window.hardware.made
                 kind: !window.hardware.running || window.pendingCount > 0 ? "primary" : "default"
                 iconName: window.hardware.running ? "restart" : "play"
                 text: window.hardware.running ? qsTr("Restart now") : qsTr("Start")
@@ -411,6 +439,7 @@ Window {
                             Layout.fillWidth: true
                             text: window.hardware.running
                                 ? qsTr("%1 is running. Disks change at once. Every other part changes the next time the machine restarts, and nothing is lost until then.").arg(window.hardware.machineName)
+                                : !window.hardware.made ? qsTr("Nothing is made until you press Create the machine.")
                                 : qsTr("The machine is off, so changes are saved as you make them.")
                             color: Theme.fg2
                             wrapMode: Text.Wrap
@@ -422,7 +451,7 @@ Window {
                             kind: "ok"
                             iconName: "check"
                             dot: false
-                            text: qsTr("Saved: %1").arg(window.hardware.lastSaved)
+                            text: window.hardware.made ? qsTr("Saved: %1").arg(window.hardware.lastSaved) : window.hardware.lastSaved
                         }
 
                         Button {
@@ -555,6 +584,29 @@ Window {
 
     FormDialog {
         id: formDialog
+    }
+
+    Dialog {
+        id: discardAsk
+
+        title: qsTr("Discard the new machine?")
+        text: qsTr("%1 has not been made yet. What was chosen for it will be forgotten.").arg(window.hardware.machineName)
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Discard it")
+                onClicked: {
+                    window.discarding = true
+                    discardAsk.close()
+                    window.close()
+                }
+            },
+            Button {
+                kind: "primary"
+                text: qsTr("Keep choosing")
+                onClicked: discardAsk.close()
+            }
+        ]
     }
 
     Dialog {

@@ -41,6 +41,7 @@
 #include "qt_vmmanager_store.hpp"
 
 #include <QDesktopServices>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QKeyEvent>
@@ -410,7 +411,8 @@ runLibrary()
 bool
 runHardware(const std::function<void()> &saved, const QString &place)
 {
-    HardwarePage          page;
+    /* A new machine has no configuration yet: it is made by Create */
+    HardwarePage          page(nullptr, nullptr, QFileInfo::exists(QString::fromLocal8Bit(cfg_path)));
     QQmlApplicationEngine engine;
     if (saved)
         QObject::connect(&page, &HardwarePage::configurationSaved, &page, saved);

@@ -100,6 +100,16 @@ msgid_plural "%1 is missing %n disk images"
 msgstr[0] "%1 is missing %n disk image"
 msgstr[1] "%1 is missing %n disk images"
 
+msgid "%1. %n part(s) changed to fit"
+msgid_plural "%1. %n parts changed to fit"
+msgstr[0] "%1. %n part changed to fit"
+msgstr[1] "%1. %n parts changed to fit"
+
+msgid "%1 chosen. %n part(s) filled in to fit"
+msgid_plural "%1 chosen. %n parts filled in to fit"
+msgstr[0] "%1 chosen. %n part filled in to fit"
+msgstr[1] "%1 chosen. %n parts filled in to fit"
+
 msgid "%n change(s) waiting"
 msgid_plural "%n changes waiting"
 msgstr[0] "%n change waiting"

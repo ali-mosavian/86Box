@@ -55,12 +55,17 @@ class Hardware : public QObject {
     /* The machine's name, for the way back */
     Q_PROPERTY(QString machineName READ machineName NOTIFY machineChanged)
     Q_PROPERTY(bool running READ running NOTIFY machineChanged)
+    /* False for a new machine: nothing is saved, so nothing is made, until
+       create() */
+    Q_PROPERTY(bool made READ made NOTIFY machineChanged)
     /* The sections in order, as maps of key and label */
     Q_PROPERTY(QVariantList sections READ sections CONSTANT)
     Q_PROPERTY(FieldList *rows READ rows CONSTANT)
     /* What waits for a restart, one line per change */
     Q_PROPERTY(QStringList pending READ pending NOTIFY pendingChanged)
-    /* What the last change saved, in words, until the next change */
+    /* What the last change saved, in words, until the next change: "board.
+       2 parts changed to fit"; for a machine not yet made the whole line,
+       "Board chosen. 3 parts filled in to fit" */
     Q_PROPERTY(QString lastSaved READ lastSaved NOTIFY savedChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY savedChanged)
 
@@ -69,6 +74,7 @@ public:
 
     virtual QString      machineName() const = 0;
     virtual bool         running() const     = 0;
+    virtual bool         made() const        = 0;
     virtual QVariantList sections() const    = 0;
     FieldList           *rows() { return &list; }
     virtual QStringList  pending() const   = 0;
@@ -94,6 +100,8 @@ public:
     Q_INVOKABLE virtual void undo() = 0;
     /* Machine off: starts it. Running: restarts it with what waits. */
     Q_INVOKABLE virtual void start() = 0;
+    /* A machine not yet made: saves it, which makes it, and closes */
+    Q_INVOKABLE virtual void create() = 0;
     /* Running: drops every change that waits for a restart */
     Q_INVOKABLE virtual void discardPending() = 0;
 

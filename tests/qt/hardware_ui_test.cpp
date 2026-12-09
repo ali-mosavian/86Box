@@ -186,6 +186,7 @@ public:
 
     QString      machineName() const override { return QStringLiteral("Windows 98"); }
     bool         running() const override { return isRunning; }
+    bool         made() const override { return isMade; }
     QVariantList sections() const override
     {
         return {
@@ -220,6 +221,7 @@ public:
     }
     void undo() override { acts << QStringLiteral("undo"); }
     void start() override { acts << QStringLiteral("start"); }
+    void create() override { acts << QStringLiteral("create"); }
     void discardPending() override { acts << QStringLiteral("discard"); }
 
     void run(const QStringList &changes)
@@ -234,6 +236,7 @@ public:
     QStringList                     acts;
     std::unique_ptr<FakeForm>       form;
     bool                            isRunning = false;
+    bool                            isMade    = true;
     QStringList                     waiting;
     QString                         saved;
 };
@@ -965,6 +968,73 @@ TEST_F(HardwareUi, AFileButtonAsksForTheFileFirst)
     settle(quick);
     ASSERT_FALSE(hardware.form->edits.isEmpty());
     EXPECT_EQ(hardware.form->edits.last(), qMakePair(QStringLiteral("fromFile"), QVariant(QStringLiteral("/vms/games.vhd"))));
+}
+
+/* A machine not yet made: nothing is saved until Create the machine, which
+   stands where Start is */
+TEST_F(HardwareUi, AMachineNotYetMadeIsMadeByCreate)
+{
+    hardware.isMade     = false;
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+
+    const QStringList texts = textsOf(quick->contentItem());
+    for (const char *text : { "Not made yet", "Create the machine", "Nothing is made until you press Create the machine.", "Library" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Start")));
+
+    QQuickItem *create = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QLatin1String("Create the machine"));
+    });
+    ASSERT_NE(create, nullptr);
+    click(quick, create);
+    EXPECT_EQ(hardware.acts, QStringList { "create" });
+}
+
+/* Back asks before forgetting what was chosen; Keep choosing stays,
+   Discard it goes. With nothing chosen Back just goes. */
+TEST_F(HardwareUi, BackAsksBeforeDiscardingTheNewMachine)
+{
+    hardware.isMade     = false;
+    hardware.saved      = QStringLiteral("Board chosen. 3 parts filled in to fit");
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+    quick->show();
+    settle(quick);
+    const auto button = [quick](const char *text) {
+        return findItem(quick->contentItem(), [text](const QQuickItem *i) {
+            return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QString::fromUtf8(text));
+        });
+    };
+
+    ASSERT_NE(button("Library"), nullptr);
+    click(quick, button("Library"));
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Discard the new machine?")));
+    ASSERT_NE(button("Keep choosing"), nullptr);
+    click(quick, button("Keep choosing"));
+    EXPECT_TRUE(quick->isVisible());
+
+    quick->close();
+    settle(quick);
+    EXPECT_TRUE(quick->isVisible());
+    ASSERT_NE(button("Discard it"), nullptr);
+    click(quick, button("Discard it"));
+    EXPECT_FALSE(quick->isVisible());
+}
+
+TEST_F(HardwareUi, WithNothingChosenBackJustGoes)
+{
+    hardware.isMade     = false;
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+    quick->show();
+    settle(quick);
+    QQuickItem *back = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QLatin1String("Library"));
+    });
+    ASSERT_NE(back, nullptr);
+    click(quick, back);
+    EXPECT_FALSE(quick->isVisible());
 }
 
 int

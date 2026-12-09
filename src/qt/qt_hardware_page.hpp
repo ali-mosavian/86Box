@@ -51,12 +51,14 @@ class HardwarePage final : public Hardware, private hardware::Host {
     Q_OBJECT
 
 public:
-    /* With no machine the machine is off: changes are saved at once */
-    explicit HardwarePage(RunningMachine *machine = nullptr, QObject *parent = nullptr);
+    /* With no machine the machine is off: changes are saved at once. A
+       machine not made yet saves nothing until create(). */
+    explicit HardwarePage(RunningMachine *machine = nullptr, QObject *parent = nullptr, bool made = true);
     ~HardwarePage() override;
 
     QString      machineName() const override;
     bool         running() const override { return machine != nullptr; }
+    bool         made() const override { return isMade; }
     QVariantList sections() const override { return table.sections; }
     QStringList  pending() const override;
     QString      lastSaved() const override { return saved; }
@@ -68,6 +70,7 @@ public:
     Form        *addFile(const QUrl &file) override;
     void         undo() override;
     void         start() override;
+    void         create() override;
     void         discardPending() override;
 
     /* Machine off: whether Start was pressed, so the caller starts it */
@@ -97,6 +100,7 @@ private:
         parts::Engine::Snapshot before;
         QList<OptionBefore>     options;
         QString                 what;
+        parts::FitMarks         marks;
     };
 
     /* Host */
@@ -113,7 +117,9 @@ private:
        loop, so a dialog's several edits undo as one */
     Change &changing(const QString &what);
     /* Saves or applies what the open change did */
-    void        commit();
+    void commit();
+    /* Saves the configuration, once the machine is made */
+    void        save();
     static void writeOption(const Option &option);
     Form       *keep(Form *form);
 
@@ -124,6 +130,9 @@ private:
     QList<Option>   waitingOptions;
     QString         saved;
     bool            wantsStart = false;
+    bool            isMade     = true;
+    /* The parts the last changes moved to fit, marked on their rows */
+    parts::FitMarks fitted;
 };
 
 #endif
