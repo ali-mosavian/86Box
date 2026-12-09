@@ -667,6 +667,16 @@ blend_factor(int func, int side, int ch, rgba src, rgba prefog, rgba dst)
     }
 }
 
+/* An alpha factor as Glide sends it: grAlphaBlendFunction, in every Glide 2 and 3 from SST-1 to Voodoo3, sends a
+   source factor other than zero or one as one and a destination factor as zero. */
+static int
+alpha_factor(int func, int side)
+{
+    if ((func == GR_BLEND_ZERO) || (func == GR_BLEND_ONE))
+        return func;
+    return side ? GR_BLEND_ZERO : GR_BLEND_ONE;
+}
+
 static rgba
 blend(const tdg_state *s, rgba src, rgba prefog, rgba dst, int *inexact)
 {
@@ -674,8 +684,8 @@ blend(const tdg_state *s, rgba src, rgba prefog, rgba dst, int *inexact)
     rgba out;
 
     for (ch = 0; ch < 4; ch++) {
-        int fs = blend_factor(ch == 3 ? s->blend_asrc : s->blend_src, 0, ch, src, prefog, dst);
-        int fd = blend_factor(ch == 3 ? s->blend_adst : s->blend_dst, 1, ch, src, prefog, dst);
+        int fs = blend_factor(ch == 3 ? alpha_factor(s->blend_asrc, 0) : s->blend_src, 0, ch, src, prefog, dst);
+        int fd = blend_factor(ch == 3 ? alpha_factor(s->blend_adst, 1) : s->blend_dst, 1, ch, src, prefog, dst);
 
         v[ch] = clamp255(scale(channel(src, ch), fs, inexact) + scale(channel(dst, ch), fd, inexact));
     }
