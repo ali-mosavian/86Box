@@ -199,10 +199,17 @@ public:
          disc:    an install disc for a setup's machine, a file URL: it
                   goes in its first CD-ROM drive, or a floppy image in
                   its first floppy drive
+         settings: the text of an 86box.cfg it is made from, as
+                   readSettings() understands it
        With neither setup nor machine it is empty, and its hardware opens
        first. With customise, a setup's hardware opens first, and the machine
        is made only when that is saved; a copy's opens once it is made. */
     Q_INVOKABLE virtual void create(const QVariantMap &plan, bool customise) = 0;
+    /* What the text of an 86box.cfg gives a machine, as a setup's row has
+       it: hardware and checks; empty when it is not such a text */
+    Q_INVOKABLE virtual QVariantMap readSettings(const QString &text) const = 0;
+    /* The text of a settings file, empty when it can't be read */
+    Q_INVOKABLE virtual QString settingsTextOf(const QUrl &file) const = 0;
     /* The name a machine made as a plan says gets when the plan names none:
        the setup's, or the copied machine's with "copy" after it */
     Q_INVOKABLE virtual QString defaultName(const QVariantMap &plan) const = 0;

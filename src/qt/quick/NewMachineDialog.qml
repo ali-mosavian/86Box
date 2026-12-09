@@ -1,5 +1,5 @@
 // Makes a new machine: from a ready-made setup, as a copy of a machine, from a
-// folder of machines, or empty. In a list, Up and Down pick and Enter makes
+// folder of machines, empty, or from the text of an 86box.cfg. In a list, Up and Down pick and Enter makes
 // the machine; Escape closes. LibraryWindow opens it for a new machine, from
 // TopBar, the palette or Ctrl N; it makes machines through Library.create.
 pragma ComponentBehavior: Bound
@@ -34,6 +34,7 @@ Popover {
         nameTyped = false
         nameField.text = suggestedName
         disc.image = ""
+        settingsPage.clear()
         open()
     }
 
@@ -74,13 +75,23 @@ Popover {
         customise: false,
         primary: { text: Phrases.changeHardware(), iconName: "sliders", run: () => root.library.create(root.plan, true) }
     })
+    // The text of an 86box.cfg, pasted or from a file, which settings says
+    readonly property var fromText: ({
+        text: qsTr("From settings text"),
+        picks: null,
+        settings: true,
+        named: true,
+        customise: true,
+        disc: true,
+        primary: { text: qsTr("Create and start"), iconName: "play", run: () => root.createAndStart(root.plan) }
+    })
     // In the order the switch shows them
-    readonly property var ways: [readyMade, copying, bringingIn, empty]
+    readonly property var ways: [readyMade, copying, bringingIn, empty, fromText]
     readonly property var way: ways[switcher.currentIndex]
 
     // What the machine starts from, and what the dialog makes now, as
     // Library.create takes them
-    readonly property var start: way.picks ? { [way.planKey]: way.picks.chosenId } : {}
+    readonly property var start: way.picks ? { [way.planKey]: way.picks.chosenId } : way.settings ? { "settings": settingsPage.text } : {}
     readonly property var plan: {
         const plan = Object.assign({ name: nameField.text }, start)
         return way.disc ? disc.planWith(plan) : plan
@@ -95,7 +106,11 @@ Popover {
     }
 
     // Whether there is what the machine starts from
-    readonly property bool ready: !way.picks || way.picks.chosenId !== ""
+    readonly property bool ready: way.settings ? settingsPage.understood : (!way.picks || way.picks.chosenId !== "")
+    // What the machine gets, as a setup's row has it: the picked row's, or
+    // what the settings text gives
+    readonly property var described: way.settings ? settingsPage.settings : chosen.values
+    readonly property bool describes: way.picks !== null || (way.settings === true && settingsPage.understood)
 
     // Does an action that makes the machine, then closes
     function run(action) {
@@ -117,7 +132,16 @@ Popover {
         color: Theme.panel
     }
 
-    onAboutToShow: (root.way.picks || nameField).forceActiveFocus()
+    // The keys go where the way starts: its list, the settings text, or
+    // the name
+    function focusWay() {
+        if (root.way.settings)
+            settingsPage.focusText()
+        else
+            (root.way.picks || nameField).forceActiveFocus()
+    }
+
+    onAboutToShow: focusWay()
 
     SortFilterModel {
         id: setups
@@ -187,7 +211,7 @@ Popover {
 
                 model: root.ways.map(way => way.text)
                 Accessible.name: qsTr("Start from")
-                onActivated: (root.way.picks || nameField).forceActiveFocus()
+                onActivated: root.focusWay()
             }
 
             Item {
@@ -277,10 +301,22 @@ Popover {
                 }
             }
 
+            SettingsTextPage {
+                id: settingsPage
+
+                // A layout fills by itself; this one keeps to the lists' width
+                Layout.fillWidth: false
+                Layout.preferredWidth: 360
+                Layout.fillHeight: true
+                Layout.margins: 20
+                visible: root.way.settings === true
+                library: root.library
+            }
+
             Rectangle {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
-                visible: root.way.picks !== null
+                visible: root.way.picks !== null || root.way.settings === true
                 color: Theme.line
             }
 
@@ -329,7 +365,7 @@ Popover {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: root.way.picks !== null
+                        visible: root.describes
                         spacing: 8
 
                         SectionLabel {
@@ -349,7 +385,7 @@ Popover {
                             Repeater {
                                 id: parts
 
-                                model: chosen.values.hardware || []
+                                model: root.describes ? (root.described.hardware || []) : []
 
                                 delegate: Column {
                                     id: part
@@ -412,8 +448,8 @@ Popover {
 
                     CheckList {
                         Layout.fillWidth: true
-                        visible: root.way.picks !== null
-                        checks: chosen.values.checks || []
+                        visible: root.describes
+                        checks: root.describes ? (root.described.checks || []) : []
                     }
                 }
             }
@@ -457,6 +493,20 @@ Popover {
                 text: root.way.primary.text
                 onClicked: root.run(root.way.primary.run)
             }
+        }
+    }
+
+    // An 86box.cfg dropped on the sheet loads it, on From settings text
+    DropArea {
+        parent: root.contentItem.parent
+        anchors.fill: parent
+        enabled: root.way.settings === true
+        keys: ["text/uri-list"]
+        onDropped: drop => {
+            if (drop.urls.length === 0)
+                return
+            settingsPage.load(drop.urls[0])
+            drop.accept()
         }
     }
 }

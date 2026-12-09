@@ -88,6 +88,8 @@ public:
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;
     void setFavourite(const QString &id, bool favourite) override;
+    QVariantMap readSettings(const QString &text) const override;
+    QString     settingsTextOf(const QUrl &file) const override;
     void openScreenshots(const QString &id) override;
     void openPrinterFolder(const QString &id) override;
     void keepPicture(const QString &id) override;

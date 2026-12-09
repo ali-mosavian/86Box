@@ -104,6 +104,22 @@ public:
             said += QStringLiteral(" %1=%2").arg(it.key(), it.value().toString());
         asked << said;
     }
+    /* Understands a text with a [Machine] line; its board is "From text" */
+    QVariantMap readSettings(const QString &text) const override
+    {
+        if (!text.contains(QStringLiteral("[Machine]")))
+            return {};
+        const QVariantMap board {
+            { "name",  "Board"            },
+            { "value", "From text board" }
+        };
+        return {
+            { "hardware", QVariantList { board } },
+            { "checks",   QVariantList {}        }
+        };
+    }
+    /* Each file holds "[Machine]" and its own path */
+    QString settingsTextOf(const QUrl &file) const override { return QStringLiteral("[Machine]\n; ") + file.toLocalFile(); }
     QString defaultName(const QVariantMap &plan) const override
     {
         if (const QString name = nameOf(rows, plan.value("machine")); !name.isEmpty())

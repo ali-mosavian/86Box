@@ -2022,6 +2022,48 @@ TEST_F(QuickUi, AnInstallDiscGoesInTheNewMachine)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* From settings text, the last way, makes a machine from the text of an
+   86box.cfg, pasted or loaded from a file: What you get fills once the text
+   is understood, and until then the page says why and nothing is made */
+TEST_F(QuickUi, NewMachineFromSettingsText)
+{
+    FakeLibrary library;
+    library.add(machine("a", "First"));
+    library.addSetup(setup("win98", "Windows 98 with 3D", 1999, true));
+
+    QQmlEngine engine;
+    const auto object = openLibrary(engine, library);
+    auto      *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->requestActivate();
+
+    QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Ready-made")); }, 2000));
+    const QStringList ways = popupTexts(window);
+    EXPECT_EQ(ways.indexOf(QStringLiteral("From settings text")), ways.indexOf(QStringLiteral("Empty")) + 1);
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("From settings text"))));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Paste the text of an 86box.cfg here")));
+
+    QQuickItem *box = findItem(overlayOf(window), [](const QQuickItem *item) { return item->inherits("QQuickTextEdit"); });
+    ASSERT_NE(box, nullptr);
+    box->setProperty("text", QStringLiteral("Hi all, this is the machine I use"));
+    settle(window);
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("This isn't the text of an 86box.cfg. It needs section lines such as [Machine].")));
+    EXPECT_FALSE(popupTexts(window).contains(QStringLiteral("From text board")));
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));
+    EXPECT_EQ(library.asked, QStringList());
+
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Load a file…"))));
+    ASSERT_TRUE(pickPath(window, "settingsPicker", QStringLiteral("/old/86box.cfg")));
+    settle(window);
+    for (const char *text : { "Understood: the settings of one machine", "What you get", "From text board", "Install disc" })
+        EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(text))) << text << ": " << qPrintable(popupTexts(window).join(" | "));
+    ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));
+    EXPECT_EQ(library.asked, QStringList({ "create name=New machine settings=[Machine]\n; /old/86box.cfg" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* Create and start makes the machine, shows it in the library, and starts it
    once the ROM set is ready */
 TEST_F(QuickUi, CreateAndStartWaitsForTheRomSet)

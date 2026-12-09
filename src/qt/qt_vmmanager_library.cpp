@@ -34,6 +34,7 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QImage>
+#include <QTemporaryFile>
 #include <QUrl>
 
 extern "C" {
@@ -588,6 +589,23 @@ VMManagerLibrary::create(const QVariantMap &plan, bool customise)
         return;
     }
 
+    /* An install disc goes in its drive, and the machine starts from it */
+    const QString disc       = plan.value(QStringLiteral("disc")).toUrl().toLocalFile();
+    const auto    withDisc   = [this, &disc](const QString &config, const QString &machineName) {
+        if (disc.isEmpty())
+            return config;
+        const QString given = MachineDrives::withImage(config, QDir::toNativeSeparators(disc));
+        if (given.isEmpty())
+            emit failed(tr("%1 has no drive for %2.").arg(machineName, QFileInfo(disc).fileName()));
+        return given;
+    };
+
+    if (const QString settings = plan.value(QStringLiteral("settings")).toString(); !settings.isEmpty()) {
+        if (const QString config = withDisc(settings, name); !config.isEmpty())
+            make(name, config, customise);
+        return;
+    }
+
     const QString setupId = plan.value(QStringLiteral("setup")).toString();
     if (setupId.isEmpty()) {
         make(name, {}, true);
@@ -598,18 +616,33 @@ VMManagerLibrary::create(const QVariantMap &plan, bool customise)
         emit failed(tr("There is no such setup."));
         return;
     }
+    if (const QString config = withDisc(setup->config(), setup->translatedName()); !config.isEmpty())
+        make(name, config, customise);
+}
 
-    /* An install disc goes in its drive, and the machine starts from it */
-    QString       config = setup->config();
-    const QString disc   = plan.value(QStringLiteral("disc")).toUrl().toLocalFile();
-    if (!disc.isEmpty()) {
-        config = MachineDrives::withImage(config, QDir::toNativeSeparators(disc));
-        if (config.isEmpty()) {
-            emit failed(tr("%1 has no drive for %2.").arg(setup->translatedName(), QFileInfo(disc).fileName()));
-            return;
-        }
-    }
-    make(name, config, customise);
+QVariantMap
+VMManagerLibrary::readSettings(const QString &text) const
+{
+    /* The emulator's settings name the machine in their [Machine] lines */
+    if (!MachineDrives::parse(text).value(QStringLiteral("Machine")).contains(QStringLiteral("machine")))
+        return {};
+
+    QTemporaryFile file;
+    if (!file.open() || (file.write(text.toUtf8()) < 0))
+        return {};
+    file.close();
+    const auto source = MachineHardware::Source::read(file.fileName());
+    return {
+        { QStringLiteral("hardware"), MachineHardware::hardware(source)                                              },
+        { QStringLiteral("checks"),   QVariantList { MachineChecks::roms(source, tr("This machine")) } },
+    };
+}
+
+QString
+VMManagerLibrary::settingsTextOf(const QUrl &file) const
+{
+    QFile settings(file.toLocalFile());
+    return settings.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(settings.readAll()) : QString();
 }
 
 QString

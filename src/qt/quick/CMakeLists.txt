@@ -99,6 +99,7 @@ qt_add_qml_module(bbquick
         Fold.qml
         RenameDialog.qml
         NewMachineDialog.qml
+        SettingsTextPage.qml
         ProgressBar.qml
         RomSetBanner.qml
         SetupCard.qml
