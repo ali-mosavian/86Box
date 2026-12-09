@@ -75,7 +75,7 @@
  *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
  *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask.
  *          DAC_8BIT_EN clear makes PALETTE_DATA 6 bits a channel [1]; on
- *          the RV100 only while the VGA drives the display. The
+ *          the RV100 only while the VGA drives the display [4]. The
  *          core's palette lookup is the DAC's output: the palette, then
  *          DAC_EXT_CNTL's forced data and DAC_MACRO_CNTL's gun
  *          power-downs [1]; the cursor and the overlay escape them.
@@ -88,7 +88,7 @@
  *          The VGA CRTC's timing registers, CRT00 to CRT12, are mirror
  *          bits of CRTC_H_TOTAL_DISP to CRTC_V_SYNC_STRT_WID [1]: one
  *          register under two addresses, so the BIOSes' INT 10h mode set
- *          reads back through CRTC_V_TOTAL_DISP the CRT12 it wrote.
+ *          reads back through CRTC_V_TOTAL_DISP the CRT12 it wrote [4].
  *
  *          Not modelled: the hardware icon, CRTC2 and the secondary
  *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
@@ -106,8 +106,10 @@
  *          [1] ATI Technologies, "Mobility M6 Register Reference Guide",
  *              RRG-216M6-00-01OEM Rev 0.01, August 2000: HTOTAL_CNTL
  *              (p. 2-45), CRT00 to CRT12 (pp. 2-172 to 2-179), DAC_CNTL
- *              (pp. 2-151, 2-152), DAC_EXT_CNTL and DAC_CRC_SIG1/2 (p. 2-155), DAC_CNTL2 (p. 2-157),
- *              DAC_MACRO_CNTL (p. 2-159), DISP_PWR_MAN (p. 2-147), GRPH_BUFFER_CNTL (p. 2-163),
+ *              (pp. 2-151, 2-152), DAC_EXT_CNTL and DAC_CRC_SIG1/2
+ *              (p. 2-155), DAC_CNTL2 (p. 2-157), DAC_MACRO_CNTL
+ *              (p. 2-159), DISP_PWR_MAN (p. 2-147), GRPH_BUFFER_CNTL
+ *              (p. 2-163),
  *              CRTC_H_TOTAL_DISP to CRTC_PITCH (pp. 2-200 to 2-207),
  *              CRTC_MORE_CNTL (p. 2-208), CRTC_GEN_CNTL and CRTC_EXT_CNTL
  *              (pp. 2-209 to 2-213), CRTC_STATUS (p. 2-223), CUR_OFFSET to
@@ -123,6 +125,12 @@
  *
  *          [3] xf86-video-ati 6.9.0, src/legacy_crtc.c
  *              RADEONInitCrtcBase (MIT licence).
+ *
+ *          [4] ATI video BIOSes, disassembled: Radeon 7000 PCI
+ *              113-85534-101 (the CR12 probe @c000:2192, VBE 4F09h
+ *              @c000:52d5, the mode set's palette @c000:7043) and
+ *              Radeon 7200 AGP 113-70702-100 (@c000:52da, @c000:4723,
+ *              @c000:6402).
  *
  * Authors: skiretic
  *          Ali Mosavian

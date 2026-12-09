@@ -91,6 +91,27 @@ Traced on an i440BX board with the card in the AGP slot. It differs from the 700
 - The 7000's ROM holds a VBE 2.0 information block at 4A38h, OEM string "ATI RADEON VE", and AH = A0h extended
   services (read from the ROM image, not traced).
 
+### VBE 2.0 (DOS, traced)
+
+Both BIOSes report VBE 2.0 and the same 56 modes, 53 of them graphics: 4 and 8 bpp, 15, 16, 24 and 32 bpp from
+320x200 to 1280x1024; 320x200, 320x240 and 400x300 are double scanned. The 7000 reports "ATI RADEON VE" and
+32 MB, the 7200 "ATI RAGE128" and 64 MB. Traced under X-VESA, Quake and PC Player.
+
+- 4F02h (7000 c000:4dd9) first sets internal VGA mode 62h, runs the CR12 probe below, clears video memory through
+  the banked window (pages 2N and 2N+1 per 64 KB), then programs the extended CRTC, sets CRTC_EXT_DISP_EN and loads
+  the palette (RE, trace). Each set's registers match the mode on both boards; the 7200 sets 1280x1024 interlaced
+  at 43 Hz, the 7000 at 60 Hz, as their tables give.
+- 4F05h pages through MEM_VGA_WP_SEL and _RP_SEL: window N is pages 2N and 2N+1 with VGA_ATI_LINEAR set, 8N and
+  8N+4 with it clear (7000 c000:4fca, 7200 c000:4789).
+- 4F09h and the mode set's palette load write PALETTE_DATA with DAC_8BIT_EN clear: the 7000's shifted to 8 bits in
+  extended modes, the 7200's as 6 bits ([Display](ati-radeon-display.md#palette)).
+- INT 10h AH = 00h ends with the probe (7000 c000:2192, 7200 c000:52da): CR12 = V_DISP − 1, then CRTC_V_TOTAL_DISP
+  read back. A mirror that does not follow sets BIOS_0_SCRATCH bit 7, and the BIOS then leaves CRTC_EXT_DISP_EN set
+  on a return to a text mode and skips its VGA window setup.
+
+What it relies on: the CR00-CR12 mirror bits ([Display](ati-radeon-display.md#vga-crtc-mirror-bits)), the page
+selects at A0000h, and the RV100's PALETTE_DATA width.
+
 ### What it relies on
 
 | Needs | Without it, in the emulator | Source |

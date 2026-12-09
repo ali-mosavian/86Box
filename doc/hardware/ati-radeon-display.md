@@ -74,6 +74,36 @@ bit 4 (pp. 2-174, 2-178; vid_ati_vga.c, `vga_crtc_tests`). What indices past CR1
 | | | [9] CFG_VGA_IO_DIS | 0 | RW | 1 turns the legacy VGA I/O decode off | M6 RRG p. 2-6, model |
 | | | [19:16] CFG_ATI_REV_ID | chip | R | Revision; see [Bus and memory](ati-radeon-bus.md) | M6 RRG p. 2-6 |
 
+### VGA CRTC mirror bits
+
+CR00 to CR12 hold no timing of their own for these fields: they are mirror bits of the extended CRTC's timing
+registers, so a write at either side reads back at both (M6 RRG pp. 2-172 to 2-179). The model mirrors both ways,
+in VGA and extended modes; CR11 bit 7 protects the VGA side only.
+
+| VGA | Bits | Extended field | Bits |
+| --- | --- | --- | --- |
+| CR00 | [7:0] | CRTC_H_TOTAL_DISP.CRTC_H_TOTAL | [7:0] |
+| CR01 | [7:0] | CRTC_H_TOTAL_DISP.CRTC_H_DISP | [23:16] |
+| CR04 | [7:0] | CRTC_H_SYNC_STRT_WID.CRTC_H_SYNC_STRT_CHAR | [10:3] |
+| CR05 | [4:0] | CRTC_H_SYNC_STRT_WID.CRTC_H_SYNC_WID | [20:16] |
+| CR06 | [7:0] | CRTC_V_TOTAL_DISP.CRTC_V_TOTAL | [7:0] |
+| CR07 | 0, 5 | CRTC_V_TOTAL bits 8, 9 | [9:8] |
+| CR07 | 1, 6 | CRTC_V_DISP bits 8, 9 | [25:24] |
+| CR07 | 2, 7 | CRTC_V_SYNC_STRT bits 8, 9 | [9:8] |
+| CR10 | [7:0] | CRTC_V_SYNC_STRT_WID.CRTC_V_SYNC_STRT | [7:0] |
+| CR11 | [3:0] | CRTC_V_SYNC_STRT_WID.CRTC_V_SYNC_WID | [19:16] |
+| CR12 | [7:0] | CRTC_V_TOTAL_DISP.CRTC_V_DISP | [23:16] |
+
+The blanking registers CR02, CR03, CR15 and CR16 have no mirror; the extended bits above each field's range keep
+their value at a VGA write. Not modelled: the guide's other mirror bits (CR0C/CR0D into CRTC_OFFSET, CR13 into
+CRTC_PITCH, CR18 and the line-compare bits into CRTC_VLINE) and the shadow set CR40h up, which VCRTC_IDX bit 6
+selects and FP_CRTC_* mirrors.
+
+Both BIOSes depend on it: at every mode set they write CR12 = V_DISP − 1 and read CRTC_V_TOTAL_DISP back (7000
+c000:2192). A mismatch sets BIOS_0_SCRATCH bit 7, and with it set the BIOS skips the VGA setup that turns
+VGA_MEM_PS_EN and VGA_ATI_LINEAR on (c000:6ca5) and leaves CRTC_EXT_DISP_EN set after a return to a VGA mode
+(`vga_crtc_mirror_tests`).
+
 ### CRTC_EXT_CNTL (MMIO 54h)
 
 RW, reset 0, model mask 7F0EBF7Fh. MMIO 55h is a byte alias of bits [15:8] (CRTC_EXT_CNTL_DPMS_BYTE, DDX
@@ -544,6 +574,18 @@ radeon_display.c, DDX radeon_driver.c).
 With DAC_8BIT_EN clear a 6-bit PALETTE_DATA or DAC_DATA (3C9h) channel goes into the RAM shifted left by 2 and reads
 back shifted right by 2 (M6 RRG p. 2-152). The VGA ports 3C7h to 3C9h reach the same RAM: the model gives the svga
 core an 8-bit RAMDAC and its shift flag while DAC_8BIT_EN is clear.
+
+At PALETTE_DATA the two boards' BIOSes differ, with DAC_8BIT_EN clear in both:
+
+| Board | VGA mode (EXT_DISP_EN 0) | Extended mode | BIOS code (RE) |
+| --- | --- | --- | --- |
+| Radeon 7000 (RV100) | Writes 6-bit values | Shifts them left by 2 itself, writes 8-bit values | 113-85534-101 c000:7043 (mode set's palette), c000:52d5 (VBE 4F09h) |
+| Radeon 7200 (R100) | Writes 6-bit values | Writes 6-bit values | 113-70702-100 c000:6402, c000:4723 |
+
+So the model takes PALETTE_DATA 8 bits wide on the RV100 while the extended display is on, a chip property
+(`pal6_vga`), and reads it back at the width it takes writes: the 7000's DAC state save and restore read and write
+the values unchanged (c000:70a1, c000:70cc). 3C9h keeps the 6-bit shift on both: VGA programs that set the
+palette there after a VBE set show the right colours on both boards (`palette_6bit_tests`).
 
 ### Palette at each depth
 
@@ -1378,6 +1420,7 @@ worked-example order, writes OV0_SCALE_CNTL, then unlocks; it stops the overlay 
 | Driver | Display use | Source |
 | --- | --- | --- |
 | Radeon 7000 video BIOS | Programs the clocks in the order above; reads EDID by bit-banging GPIO_DVI_DDC | trace |
+| Both video BIOSes, VBE 2.0 under DOS | CR12 probe of the mirror at each mode set; the window paged through MEM_VGA_WP_SEL; PALETTE_DATA 8-bit on the 7000 in extended modes, 6-bit on the 7200 | trace, RE |
 | Catalyst 6.2, Windows 98, Radeon 7000 | Mode set through the BIOS with the PPLL sequence above; tiled 8 bpp desktop at 118000h; offset flips through CRTC_OFFSET_CNTL's lock; a one-character border; palette through PALETTE_30_DATA; CUR_MODE 1 cursors | trace |
 | ATI 4.13.7189, Windows 98, Radeon 7200 | Stops the I2C master at start-up; DirectDraw overlay as above | trace |
 | XP in-box ati2mtag 6.14.10.6462 | 640x480x32 desktop macro tiled at 34000h, pitch 2560; CUR_MODE 2 busy cursor; EDID through GPIO_VGA_DDC; flips from the ring; an 800x600 Direct3D buffer with CRTC_PITCH 70h (896 pixels); on the 7200 it enumerates the board's Rage Theater children | trace |
@@ -1539,8 +1582,9 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991
 - ATI drivers traced on the emulator: Catalyst 6.2 under Windows 98 on the Radeon 7000 PCI; ATI 4.13.7189 under
   Windows 98 on the Radeon 7200 AGP (DirectDraw overlay probe); XP SP3 in-box ati2mtag 6.14.10.6462 and Catalyst
-  6.11; the Radeon 7000 PCI (113-85534-101) and Radeon 7200 (113-70702-100) video BIOSes; Debian 6.0 with KMS and
-  xf86-video-ati 6.13.1 on the Radeon 7000.
+  6.11; the Radeon 7000 PCI (113-85534-101) and Radeon 7200 (113-70702-100) video BIOSes, at POST and under DOS
+  VBE programs (X-VESA 1.0.3, Quake 1.06, PC Player), and disassembled; Debian 6.0 with KMS and xf86-video-ati
+  6.13.1 on the Radeon 7000.
 - The 86Box model: `src/video/ati/vid_ati_radeon_display.c`, `vid_ati_radeon_ov0.c`, `vid_ati_radeon_clock.c`,
   `vid_ati_radeon_gpio.c`, `vid_ati_radeon_i2c.c`, `vid_ati_radeon_irq.c`, and the shared `vid_ati_ov0.c`,
   `vid_ati_subpic.c`, `vid_ati_crtc.c`, `vid_ati_cursor.c`, `vid_ati_palette.c`, `vid_ati_vga.c`, `vid_ati_clock.c`,

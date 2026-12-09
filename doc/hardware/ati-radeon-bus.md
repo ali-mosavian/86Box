@@ -327,6 +327,13 @@ and writes pages 2N and 2N+1 for 64 KB window N with it, 8N and 8N+4 without (RE
 a page is 32 KB of memory, which the linear window reaches byte for byte and the planar window spreads over four
 planes, 8 KB of the window. The 7000's VBE memory clear pages its 64 KB windows as 2N and 2N+1 (C000:4E1B).
 
+The page select setup sits behind the CR12 mirror probe ([Display](ati-radeon-display.md#vga-crtc-mirror-bits)):
+with the probe failed, BIOS_0_SCRATCH bit 7 skips it and the VBE modes run with CRTC_EXT_CNTL 00008000h, every
+banked access in the first 64 KB. With the mirror, VGA_MEM_PS_EN is set after all 53 VBE 4F02h sets on both boards:
+00088048h on the 7000 and 00080048h on the 7200 for the packed modes (VGA_ATI_LINEAR under the extended display),
+VGA_ATI_LINEAR clear for the three 4 bpp planar ones. The window then pages in extended modes as in VGA ones (trace;
+`vga_page_tests`).
+
 ## Clocks
 
 ### PLL index window
