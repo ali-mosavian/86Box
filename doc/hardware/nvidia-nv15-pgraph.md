@@ -1086,6 +1086,11 @@ Rules for the restore:
 - Global state is not per channel: `INTR`, `INTR_EN`, `DEBUG_0`–`_4` and the
   tile registers stay as they are.
 
+6.50 keeps a freed channel's saved context: a channel opened next on the same
+ID gets it back. After nvclass `pg-notify-in-use` left a Celsius warning
+armed and the channel was freed, the new channel's first switch wrote
+`NOTIFY = 01000000h`, and its notifier binds raised NOTIFY_IN_USE.
+
 PIPE is saved and restored separately; NVIDIA's 71.84 driver uses the same
 ranges, order and restore steps as nouveau. nouveau saves, in order: `4400h` (32
 words), `0200h` (48), `6400h` (236), `6800h` (188), `6C00h` (12), `7000h` (76),

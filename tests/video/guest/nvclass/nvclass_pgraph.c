@@ -67,6 +67,20 @@ static u32 d3d5_class(const nvc *n)
     return on(n, CNV10) ? 0x94 : 0x54;
 }
 
+/* The NV10 family's Celsius class: 56h, or NV15's 96h. */
+static u32 celsius_class(const nvc *n)
+{
+    return on(n, C15) ? 0x96 : 0x56;
+}
+
+/* A Celsius object. 3.68, 5.32 and 6.50 refuse one in a channel that holds 94h (RM status 5 or 6) and the 71.x RMs
+   grant both, so the 94h of the cases before goes first. */
+static u32 celsius_object(nvc *n)
+{
+    nvc_object_free(n, 0x94);
+    return nvc_object_get(n, celsius_class(n), IDX);
+}
+
 /* Begins case `id` on a 32 x 32 X8R8G8B8 target with a rectangle object and a red rectangle drawn. 0 when the RM
    refused something (the case is then skipped). */
 static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
@@ -637,11 +651,11 @@ static void case_surf3d_clip(nvc *n)
    STATE_IN_USE; envytools MthdDmaNotify). Row PGR025. */
 static void case_notify_in_use(nvc *n)
 {
-    u32 h, cls = n->chip == 0x15 ? 0x96 : 0x56;
+    u32 h;
     nvc_case_begin(n, "pg-notify-in-use");
     if (n->skipping)
         return;
-    h = nvc_object_get(n, cls, IDX);
+    h = celsius_object(n);
     if (!h) {
         nvc_case_skip(n, "class refused");
         return;
@@ -649,8 +663,11 @@ static void case_notify_in_use(nvc *n)
     nvc_use(n, CTX, h);
     nvc_m(n, CTX, 0x108, 1);
     nvc_m(n, CTX, 0x180, n->notify.handle);
-    nvc_sync_error(n, CTX, "DMA_NOTIFY with a warning armed");
+    /* Where the RM goes on (3.68, 5.32, 6.50) the report stays armed, and the next notifier bind would be refused. */
+    if (!nvc_sync_error(n, CTX, "DMA_NOTIFY with a warning armed"))
+        nvc_m(n, CTX, 0x108, 0);
     nvc_case_end(n, 0);
+    nvc_object_free(n, celsius_class(n));
 }
 
 static void s_pgraph(nvc *n, int phase)
@@ -755,13 +772,15 @@ static void case_limit_color(nvc *n)
    (TO_MEMORY). The RMs set DEBUG_3 bit 23 (DMA_CHECK), so the bind is a DATA_ERROR before any read (CMN044) and
    DMA_R_PROTECTION is not reached; with no input bound, the output bind and the trigger are state errors and nothing
    is copied. The 71.x RMs stop the channel at the first error; 3.68, 5.32 and 6.50 go on, and the Y8 target keeps
-   its fill. */
+   its fill. The refused bind leaves the input an earlier case bound in PGRAPH's context, so the case takes a fresh
+   object. */
 static void case_read_protection(nvc *n)
 {
     static nvc_target t;
     u32               h, words[8], i;
     nvc_case_begin(n, "pg-read-protection");
     nvc_target_init(n, &t, NVC_S_Y8, 16, 1, 0x11);
+    nvc_object_free(n, 0x39);
     h = nvc_object_get(n, 0x39, IDX);
     if (!h) {
         nvc_case_skip(n, "class refused");
@@ -850,10 +869,9 @@ static void case_unknown_handle(nvc *n)
    DEBUG_3 bit 23); the RM's answer is logged. */
 static void case_celsius_vtx_dma(nvc *n)
 {
-    const u32 cls = on(n, C15) ? 0x96 : 0x56;
-    u32       h, clip;
+    u32 h, clip;
     nvc_case_begin(n, "pg-celsius-vtx-dma");
-    h    = nvc_object_get(n, cls, IDX);
+    h    = celsius_object(n);
     clip = nvc_object_get(n, 0x19, CLIP_INDEX);
     if (!h || !clip) {
         nvc_case_skip(n, "class refused");
@@ -863,7 +881,7 @@ static void case_celsius_vtx_dma(nvc *n)
     nvc_m(n, OBJ, 0x18C, clip);
     nvc_sync_error(n, OBJ, "vertex DMA");
     nvc_case_end(n, 0);
-    nvc_object_free(n, cls);
+    nvc_object_free(n, celsius_class(n));
 }
 
 /* D3D012, CMN023: NV15's PGRAPH has no 48h, which the RMs grant: the bind and a NOP are taken, 0304h raises
