@@ -16,6 +16,9 @@ RowLayout {
     property int shortness: 0
     // A screenshot was just taken: the camera shows a tick
     property bool screenshotTaken: false
+    // The keyboard is on the bar: its gap says what Tab and Esc do, where
+    // they fit
+    property bool keysHere: false
 
     // The narrowest the name gets before the bar stops giving way
     readonly property int nameMinimum: 60
@@ -62,8 +65,38 @@ RowLayout {
         onTurnOffRequested: root.turnOffRequested()
     }
 
+    // With the keyboard on the bar, what Tab and Esc do: in the gap where
+    // they fit, else on a pill under the bar's start
     Item {
+        id: gap
+
+        readonly property var hints: [
+            { key: qsTr("Tab"), text: qsTr("goes on, into the strip") },
+            { key: qsTr("Esc"), text: qsTr("back to the machine") }
+        ]
+        readonly property bool fits: inGap.implicitWidth <= width - 16
+
         Layout.fillWidth: true
+        Layout.fillHeight: true
+
+        KeyHints {
+            id: inGap
+
+            anchors.centerIn: parent
+            visible: root.keysHere && gap.fits
+            hints: gap.hints
+        }
+
+        Pill {
+            x: -gap.x
+            y: root.height + 10
+            visible: root.keysHere && !gap.fits
+
+            KeyHints {
+                anchors.verticalCenter: parent.verticalCenter
+                hints: gap.hints
+            }
+        }
     }
 
     RunButtons {

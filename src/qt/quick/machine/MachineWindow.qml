@@ -1,6 +1,9 @@
 // A running machine's window: the top bar, its first screen, and the foot
 // with the device strip; in full screen only the screen, with a bar at the
-// top edge. It carries out the app's commands, says why the machine is
+// top edge. With its top bar hidden the picture reaches the window's top
+// edge, and the whole top bar comes over it there, the title bar while it
+// shows. The bar's key moves the keyboard to the top bar in every state:
+// Tab goes on into the strip, Esc gives the keys back. It carries out the app's commands, says why the machine is
 // paused, shows the emulator's notices and messages, asks before closing,
 // and opens a window for each other screen. The Screen effects panel opens
 // at its side. On macOS its menus are in the system's menu bar too
@@ -27,7 +30,13 @@ Window {
     readonly property bool stripWanted: machine !== null && machine.stripShown
     // The bar comes over the picture with the mouse at the top edge: in
     // full screen, and in a window whose top bar is hidden
-    readonly property bool floating: full || (machine !== null && !topBarWanted)
+    readonly property bool floating: full || barOver
+    // A window whose top bar is hidden: the top bar itself comes over the
+    // picture
+    readonly property bool barOver: !full && machine !== null && !topBarWanted
+    // The keyboard is on the top bar or the strip, by the bar's key
+    property bool barKeys: false
+    property bool barShowing: false
     // Their room under the picture as a plain window, which is all the hug
     // sizes: hidden for full screen, they don't size the window to its
     // bare picture on the way
@@ -154,17 +163,35 @@ Window {
         return null
     }
 
-    // The bar over the picture with the keyboard on it
+    // The keyboard on the bar: the full-screen bar's in full screen, else
+    // the top bar's first control, the bar coming over the picture where
+    // it is hidden
     function showBarKeys() {
-        if (!floating)
+        if (full) {
+            fullBar.keyboard = true
+            fullBar.forceActiveFocus()
             return
-        fullBar.keyboard = true
-        fullBar.forceActiveFocus()
+        }
+        // Shown first, to take the focus; then the guest leaves Tab's way
+        barShowing = true
+        bar.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+        barKeys = true
+        barShowing = false
     }
 
     function giveKeysBack() {
         fullBar.keyboard = false
+        barKeys = false
         area.guest.forceActiveFocus()
+    }
+
+    // Whether an item is in the top bar or the strip under the picture
+    function inBars(item) {
+        for (let each = item; each; each = each.parent) {
+            if (each === bar || each === foot)
+                return true
+        }
+        return false
     }
 
     function popupUnder(menu, button) {
@@ -198,6 +225,11 @@ Window {
         screen.fullScreen = root.visibility === Window.FullScreen
         if (machine.fullScreen !== (root.visibility === Window.FullScreen) && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden)
             machine.fullScreen = root.visibility === Window.FullScreen
+    }
+    // The keys left the bars, such as for a menu or a click on the picture
+    onActiveFocusItemChanged: {
+        if (barKeys && !inBars(activeFocusItem))
+            barKeys = false
     }
     onDialogOpenChanged: {
         if (machine)
@@ -332,17 +364,11 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        MachineBar {
-            id: bar
-
+        // The top bar's room, while it is shown; hidden, it comes over the
+        // picture
+        Item {
             Layout.fillWidth: true
-            visible: root.barsShown && root.topBarWanted
-            machine: root.machine
-            screenshotTaken: cameraTick.running
-            onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
-            onPowerRequested: button => root.popupUnder(powerMenu, button)
-            onMoreRequested: button => root.popupUnder(moreMenu, button)
-            onTurnOffRequested: root.askTurnOff()
+            Layout.preferredHeight: root.barsShown && root.topBarWanted ? bar.implicitHeight : 0
         }
 
         // Anchored, not a row layout: Qt 6.4's left the panel out when the
@@ -362,7 +388,9 @@ Window {
             machine: root.machine
             screen: root.screen
             productName: root.productName
-            coveredTop: root.floating ? fullBar.y + fullBar.height : 0
+            coveredTop: root.full ? fullBar.y + fullBar.height : root.barOver && bar.visible ? bar.height : 0
+            // Tab goes from the top bar on into the strip
+            guestOnTab: !root.barKeys
 
             // Paused by hand, Space resumes; the machine takes no keys then
             Keys.onSpacePressed: event => {
@@ -396,7 +424,26 @@ Window {
             visible: root.barsShown && root.stripWanted
             machine: root.machine
             onScreensRequested: button => root.popupUnder(screensMenu, button)
+            Keys.onEscapePressed: root.giveKeysBack()
         }
+    }
+
+    // At the window's top, in its place or over the picture
+    MachineBar {
+        id: bar
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        visible: root.barsShown && (root.topBarWanted || root.barKeys || root.barShowing || reveal.shown || (root.barOver && root.menuOpen))
+        machine: root.machine
+        screenshotTaken: cameraTick.running
+        keysHere: root.barKeys
+        onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
+        onPowerRequested: button => root.popupUnder(powerMenu, button)
+        onMoreRequested: button => root.popupUnder(moreMenu, button)
+        onTurnOffRequested: root.askTurnOff()
+        Keys.onEscapePressed: root.giveKeysBack()
     }
 
     // Full screen, or the top bar hidden: the bar comes with the mouse at
@@ -406,7 +453,7 @@ Window {
 
         window: root
         active: root.floating
-        reach: fullBar.y + fullBar.height + 10
+        reach: root.full ? fullBar.y + fullBar.height + 10 : bar.height + 10
     }
 
     FullScreenBar {
@@ -417,7 +464,7 @@ Window {
         anchors.horizontalCenter: parent.horizontalCenter
         // Under the bars the system drops over the top, as macOS does
         y: (root.full ? systemFullScreen.coveredTop : 0) + 10
-        visible: root.floating && (keyboard || reveal.shown || root.menuOpen)
+        visible: root.full && (keyboard || reveal.shown || root.menuOpen)
         machine: root.machine
         screenshotTaken: cameraTick.running
         onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)

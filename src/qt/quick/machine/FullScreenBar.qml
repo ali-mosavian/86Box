@@ -1,5 +1,5 @@
-// The bar over a machine's picture, at the top centre, in full screen or in
-// a window whose top bar is hidden: the name and how it runs, the main
+// The bar over a machine's picture, at the top centre, in full screen: the
+// name and how it runs, the main
 // actions, the device in use, a screenshot, Power, More and full screen.
 // The mouse at the top edge shows it, or its keys, which also move the
 // keyboard to it: Tab and the arrows walk it, Escape gives the keyboard

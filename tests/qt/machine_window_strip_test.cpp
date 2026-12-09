@@ -102,6 +102,17 @@ dropFiles(QQuickWindow *window, const QPoint &at, const QList<QUrl> &files)
     return drop.isAccepted();
 }
 
+/* The item that has the keys is in an item made from a QML type, such as
+   MachineBar */
+bool
+holdsKeys(QQuickWindow *window, const char *type)
+{
+    for (const QQuickItem *item = window->activeFocusItem(); item; item = item->parentItem())
+        if (QByteArray(item->metaObject()->className()).startsWith(type))
+            return true;
+    return false;
+}
+
 class MachineWindowStrip : public ::testing::Test {
 protected:
     void SetUp() override
@@ -145,6 +156,32 @@ protected:
     QQuickWindow            *window = nullptr;
 };
 
+}
+
+/* Ctrl Alt M moves the keyboard to the top bar in a plain window too: its
+   gap says what Tab and Esc do, Tab goes on into the strip, and Esc gives
+   the keys back to the machine */
+TEST_F(MachineWindowStrip, TheBarsKeyMovesTheKeyboardToTheBarInAWindow)
+{
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
+    texts();
+    ASSERT_TRUE(holdsKeys(window, "MachineBar"));
+    QStringList shown = texts();
+    for (const char *text : { "Tab", "goes on, into the strip", "Esc", "back to the machine" })
+        EXPECT_TRUE(shown.contains(QString::fromUtf8(text))) << text << ": " << shown.join(", ").toStdString();
+    QTest::keyClick(window, Qt::Key_X);
+    EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_X));
+
+    for (int step = 0; step < 20 && !holdsKeys(window, "DeviceStrip"); step++)
+        QTest::keyClick(window, Qt::Key_Tab);
+    EXPECT_TRUE(holdsKeys(window, "DeviceStrip"));
+    EXPECT_TRUE(texts().contains("back to the machine"));
+
+    QTest::keyClick(window, Qt::Key_Escape);
+    texts();
+    EXPECT_FALSE(texts().contains("back to the machine"));
+    QTest::keyClick(window, Qt::Key_Y);
+    EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Y));
 }
 
 TEST_F(MachineWindowStrip, TheFootShowsTheMachinesDevices)

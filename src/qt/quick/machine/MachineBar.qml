@@ -16,6 +16,8 @@ TitleBar {
     property Machine machine
     // A screenshot was just taken: the camera shows a tick
     property bool screenshotTaken: false
+    // The keyboard is on it: its gap says what Tab and Esc do
+    property bool keysHere: false
 
     // The room each step needs; the name may shrink below the last
     readonly property var rooms: {
@@ -56,6 +58,7 @@ TitleBar {
         machine: root.machine
         shortness: root.shortness
         screenshotTaken: root.screenshotTaken
+        keysHere: root.keysHere
         onSendKeysRequested: button => root.sendKeysRequested(button)
         onPowerRequested: button => root.powerRequested(button)
         onMoreRequested: button => root.moreRequested(button)

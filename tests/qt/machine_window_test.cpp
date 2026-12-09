@@ -1099,6 +1099,43 @@ TEST_F(MachineWindowTest, AHiddenTopBarComesWithTheMouseAtTheTopEdge)
     EXPECT_FALSE(machine.fullScreen());
 }
 
+/* The item that has the keys is in an item made from a QML type, such as
+   MachineBar */
+static bool
+holdsKeys(QQuickWindow *window, const char *type)
+{
+    for (const QQuickItem *item = window->activeFocusItem(); item; item = item->parentItem())
+        if (QByteArray(item->metaObject()->className()).startsWith(type))
+            return true;
+    return false;
+}
+
+/* With the top bar hidden the picture reaches the window's top edge; the
+   bar that comes there is the whole top bar, the title bar while it shows,
+   not the full-screen one */
+TEST_F(MachineWindowTest, AHiddenTopBarComesBackWhole)
+{
+    machine.setTopBarShown(false);
+    settle(window);
+    const QQuickItem *area = findItem(window->contentItem(), [](const QQuickItem *item) { return QByteArray(item->metaObject()->className()).startsWith("ScreenArea"); });
+    ASSERT_NE(area, nullptr);
+    EXPECT_EQ(area->mapToScene({}).y(), 0);
+
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
+    settle(window);
+    EXPECT_TRUE(holdsKeys(window, "MachineBar"));
+    const QQuickItem *bar = findItem(window->contentItem(), [](const QQuickItem *item) { return QByteArray(item->metaObject()->className()).startsWith("MachineBar_"); });
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(bar->mapToScene({}).y(), 0);
+    EXPECT_EQ(bar->width(), window->width());
+    EXPECT_EQ(findItem(window->contentItem(), [](const QQuickItem *item) { return QByteArray(item->metaObject()->className()).startsWith("FullScreenBar"); }), nullptr);
+    // Over the picture: it takes none of its room
+    EXPECT_EQ(area->mapToScene({}).y(), 0);
+    QTest::keyClick(window, Qt::Key_Escape);
+    settle(window);
+    EXPECT_FALSE(texts().contains("Power"));
+}
+
 /* With the keyboard on the full-screen bar, the hint names the keys of Show
    the bar in full screen */
 TEST_F(MachineWindowTest, TheFullScreenHintNamesTheBarsOwnKeys)

@@ -17,6 +17,8 @@ FocusScope {
     // The picture's top that a bar may show over, as in full screen; the
     // pause notice stays under it
     property real coveredTop: 0
+    // Whether Tab reaches the guest; not while the keyboard walks the bars
+    property bool guestOnTab: true
 
     readonly property GuestScreen guest: guest
     readonly property bool paused: machine !== null && machine.paused
@@ -39,6 +41,7 @@ FocusScope {
 
         anchors.fill: parent
         focus: true
+        activeFocusOnTab: root.guestOnTab
         source: root.screen ? root.screen.frames : null
         input: root.machine ? root.machine.input : null
         effects: root.machine ? root.machine.effects : null
