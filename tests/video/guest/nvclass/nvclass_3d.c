@@ -2588,9 +2588,11 @@ static void c_texture_format_error(nvc *n)
     nvc_case_end(n, &t);
 }
 
-/* A TEX_NPOT_PITCH with bits 15:0 set is a data error; NVIDIA's RM takes DATA_ERROR from 0230h with any of bits 31:19
-   set by writing data[31:16] into 400E20h itself (doc/hardware/nvidia-nv15-pgraph.md, the NV10-family handler). The
-   rectangle of `*-texture-rect` then draws with its 64-byte pitch: (1.5, 0.5) the blue texel. */
+/* A TEX_NPOT_PITCH with bits 15:0 set is a data error; 29.57, 45.23 and the 71.x RMs take DATA_ERROR from 0230h
+   with any of bits 31:19 set by writing data[31:16] into 400E20h themselves (doc/hardware/nvidia-nv15-pgraph.md,
+   the NV10-family handler). 3.68, 5.32 and 6.50 have no handler and drop the method, so the same pitch goes first
+   without the error. The rectangle of `*-texture-rect` then draws with its 64-byte pitch: (1.5, 0.5) the blue
+   texel. */
 static void c_texture_pitch_error(nvc *n)
 {
     static nvc_target t;
@@ -2603,6 +2605,7 @@ static void c_texture_pitch_error(nvc *n)
     off = nvc_vram_alloc(n, sizeof(texels), 256);
     nvc_vram_write(n, off, texels, sizeof(texels));
     unit0(n, off, 0x331218D1u);
+    nvc_m(n, OBJ, 0x230, 64u << 16);
     nvc_m(n, OBJ, 0x230, 64u << 16 | 1);
     nvc_m(n, OBJ, 0x240, 4u << 16 | 2);
     textured_combiner(n);

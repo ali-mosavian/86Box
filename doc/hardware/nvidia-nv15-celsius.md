@@ -389,7 +389,7 @@ the stored value; methods and bundles order the words differently.
 | `0218h/021Ch` | TEX_OFFSET | Byte offset in the selected DMA; bits 6:0 must be 0 (128-byte aligned) | `400E00h/04h` | ok |
 | `0220h/0224h` | TEX_FORMAT | Format word, below | `400E10h/14h` (bits 0, 3, 5 dropped) | ok |
 | `0228h/022Ch` | TEX_ENABLE (control A) | Enable word, below; bit 31 and bit 5 must be 0 | `400E18h/1Ch` | ok |
-| `0230h/0234h` | TEX_NPOT_PITCH (control B) | [31:16] rectangle pitch in bytes; [15:0] must be 0 and bits 29:19 not all 0. When the method raises DATA_ERROR, NVIDIA's resource manager writes data[31:16] to `400E20h/24h` itself. | `400E20h/24h` | ok |
+| `0230h/0234h` | TEX_NPOT_PITCH (control B) | [31:16] rectangle pitch in bytes; [15:0] must be 0 and bits 29:19 not all 0. When the method raises DATA_ERROR, 29.57, 45.23 and the 71.x resource managers write data[31:16] to `400E20h/24h` themselves; 3.68, 5.32 and 6.50 drop it. | `400E20h/24h` | ok |
 | `0238h/023Ch` | control C | 32 bits stored; meaning unknown | `400E28h/2Ch` | ok |
 | `0240h/0244h` | TEX_NPOT_SIZE | [10:0] height, [26:16] width; each 1–`7FFh`, width even (bit 16 = 0) | `400E30h/34h` | ok |
 | `0248h/024Ch` | TEX_FILTER | Filter word, below | `400E38h/3Ch` | ok |
@@ -401,10 +401,12 @@ data error, DATA_ERROR under DEBUG_3 bit 20, which NVIDIA's resource managers
 set (`F5DE0830h` on NV15, `F5DE0030h` on NV10), and stores nothing; without the bit it is stored as the
 MMIO column says (envytools' MthdCelsiusTexOffset to TexPalette). TEX_FORMAT
 stores a level count past the larger side's as that side's (LEVELS below).
-The resource managers handle the `0230h` error (5.32, 6.50, 71.84 to 71.89;
-matrix case `texture-pitch-error`) and 5.32 and 6.50 drop a TEX_FORMAT one
-(`texture-format-error`); the 71.x ones (71.84, 71.86, 71.89) have no
-handler for the latter: Xid 13 with the method and data on Linux, then PFIFO
+29.57, 45.23 and the 71.x resource managers handle the `0230h` error
+(matrix case `texture-pitch-error`). 3.68, 5.32 and 6.50 have none (no test of method
+`230h` in their decompiles; 6.50 traced: `INTR` cleared, `400E20h` not
+written) and drop the method, the pitch left as it was, as 5.32 and 6.50
+drop a TEX_FORMAT one (`texture-format-error`); the 71.x ones (71.84, 71.86,
+71.89) have no handler for the latter: Xid 13 with the method and data on Linux, then PFIFO
 and PGRAPH reset through `PMC_ENABLE`, losing the channel.
 
 ```text

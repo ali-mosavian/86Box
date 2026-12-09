@@ -959,7 +959,7 @@ does the same, in this order:
 5. `NSOURCE` DATA_ERROR from Celsius `0230h`/`0234h` (classes `56h`,
    `96h`) whose data has any of bits 31:19 set: write data[31:16] into
    bits 31:16 of `MMIO 400E20h`/`400E24h`, keeping bits 15:0, and drop the
-   error.
+   error. 3.68, 5.32 and 6.50 have no such step: the method is dropped.
 6. Write every remaining bit back to `INTR`, report other `NSOURCE` causes
    to the client, handle BUFFER_NOTIFY, then write 1 to `MMIO 400720h`.
 
