@@ -14271,7 +14271,9 @@ test_compose_overlay(void)
                                               GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB8888 };
     static const gfx3d_format_t frames[]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888 };
     gfx3d_memory_t              scan_mem  = { scan, SCAN };
+    gfx3d_scanout_t            *scanout   = gfx3d_scanout_create(3);
     uint32_t                    line[SCAN_LINE];
+    uint32_t                    queued[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
     static uint32_t                palette[256];
@@ -14463,6 +14465,7 @@ test_compose_overlay(void)
                     random_walk_step(axes[a], scan_range(0, 100));
         }
         memcpy(expected, line, sizeof(line));
+        memcpy(queued, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
             const int j = y - o.y;
@@ -14481,6 +14484,80 @@ test_compose_overlay(void)
             fprintf(stderr, "compose overlay case %d: not as the reference\n", n);
             failures++;
         }
+        if (!(n % 4)) { /* on a worker, the description and its tables changed once queued */
+            gfx3d_scanout_overlay(scanout, &scan_mem, &o, y, queued + SCAN_EDGE, left, right);
+            memset(&o, 0xa5, sizeof(o));
+            memset(palette, 0x5a, sizeof(palette));
+            memset(&kernels, 0x5a, sizeof(kernels));
+            gfx3d_scanout_finish(scanout);
+            if (memcmp(queued, expected, sizeof(queued))) {
+                fprintf(stderr, "compose overlay case %d: not as the reference through the scanout\n", n);
+                failures++;
+            }
+        }
+    }
+    gfx3d_scanout_close(scanout);
+}
+
+/* A frame's overlay lines queued on three workers at once, keyed and through kernels or two taps, each as
+   gfx3d_compose_overlay composes it, the caller's memory struct its source names gone once queued; and composed at
+   once without workers. */
+static void
+test_scanout_lines(void)
+{
+    enum { SO_ROWS = 120, SO_WIDTH = 160 };
+    static uint32_t                lines[SO_ROWS][SO_WIDTH];
+    static uint32_t                expected[SO_ROWS][SO_WIDTH];
+    static gfx3d_overlay_kernels_t kernels;
+    const gfx3d_memory_t           mem = { scan, SCAN };
+
+    for (int round = 0; round < 8; round++) {
+        gfx3d_scanout_t *s      = gfx3d_scanout_create((round < 6) ? 3 : 0);
+        gfx3d_memory_t   caller = mem;
+        gfx3d_overlay_t  o;
+
+        for (size_t i = 0; i < SCAN; i++)
+            scan[i] = (uint8_t) scan_next();
+        memset(&o, 0, sizeof(o));
+        o.x                    = scan_range(-10, 40);
+        o.y                    = scan_range(-10, 40);
+        o.width                = (unsigned int) scan_range(40, 200);
+        o.height               = (unsigned int) scan_range(20, 100);
+        o.source.format        = (round % 2) ? GFX3D_FMT_YUV420 : GFX3D_FMT_YUYV;
+        o.source.buffer.pitch  = 256;
+        o.source.buffer.offset = 0x1000;
+        o.chroma[0].offset     = 0x8000;
+        o.chroma[0].pitch      = 128;
+        o.chroma[1].offset     = 0xc000;
+        o.chroma[1].pitch      = 128;
+        o.step_x.denominator = o.step_y.denominator = 1u << 20;
+        o.step_x.step                               = (uint32_t) scan_range(1 << 18, 1 << 21);
+        o.step_y.step                               = (uint32_t) scan_range(1 << 18, 1 << 21);
+        o.step_x.limit = o.step_y.limit = 100;
+        o.step_x.clamp = o.step_y.clamp = 1;
+        o.filter_x = o.filter_y = 1;
+        o.key.mode              = GFX3D_KEY_EQUAL;
+        o.key.mask              = 0x0f;
+        o.key.key               = 0x05;
+        o.source.buffer.memory  = &caller;
+        if (round % 4 >= 2) {
+            int8_t *w = &kernels.taps[0][0][0][0];
+
+            for (size_t t = 0; t < sizeof(kernels.taps); t++)
+                w[t] = (int8_t) scan_range(-16, 49);
+            o.kernels = &kernels;
+        }
+        for (int y = 0; y < SO_ROWS; y++)
+            for (int x = 0; x < SO_WIDTH; x++)
+                lines[y][x] = expected[y][x] = scan_next();
+        for (int y = 0; y < SO_ROWS; y++) {
+            gfx3d_compose_overlay(&caller, &o, y, expected[y], 0, SO_WIDTH);
+            gfx3d_scanout_overlay(s, &caller, &o, y, lines[y], 0, SO_WIDTH);
+        }
+        memset(&caller, 0, sizeof(caller));
+        gfx3d_scanout_finish(s);
+        CHECK(!memcmp(lines, expected, sizeof(lines)));
+        gfx3d_scanout_close(s);
     }
 }
 
@@ -14564,6 +14641,7 @@ main(void)
     test_cursor_and_color_straight();
     test_cursor_pairs();
     test_compose_overlay();
+    test_scanout_lines();
     test_compose_frame();
     test_compose_frame_alpha();
     test_compose_overlay_rage128();

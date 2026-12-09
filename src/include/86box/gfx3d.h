@@ -2090,6 +2090,20 @@ extern void gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t
 extern void gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y, uint32_t *line,
                                   int left, int right);
 
+/* A display's overlay lines composed on worker threads, as gfx3d_compose_overlay composes them: a line queued with
+   copies of its description, palette, kernels and memory struct, each on the worker of its row y. Its pixels are
+   the caller's again once gfx3d_scanout_finish returns, which the caller calls before anything else draws over
+   them, before the frame is shown, and before memory other than mem that a description points at changes. A
+   queued line reads memory as it holds when its worker reaches it. threads < 0: as GFX3D_SCANOUT says, 2 without
+   it; 0 composes each line at once. */
+typedef struct gfx3d_scanout_t gfx3d_scanout_t;
+
+extern gfx3d_scanout_t *gfx3d_scanout_create(int threads);
+extern void             gfx3d_scanout_close(gfx3d_scanout_t *s);
+extern void             gfx3d_scanout_overlay(gfx3d_scanout_t *s, const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
+                                              int y, uint32_t *line, int left, int right);
+extern void             gfx3d_scanout_finish(gfx3d_scanout_t *s);
+
 /* A guard of the CPU's access to memory a renderer may hold drawing of outside it, for a chip's draws and its
    CPU-side memory handlers to share. */
 typedef struct gfx3d_guard_t gfx3d_guard_t;
