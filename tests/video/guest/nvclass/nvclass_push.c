@@ -49,6 +49,22 @@ int nvc_push_kick(nvc_push *p)
     return 0;
 }
 
+/* Writes PUT as byte offset `put`, wherever the words written end, and waits up to the timeout for GET to reach it.
+   Returns GET. The channel takes nothing more: the caller gives it up. */
+u32 nvc_push_put(nvc_push *p, u32 put)
+{
+    volatile u32 sink;
+    u32          start = plat_ms();
+    if (p->cur)
+        sink = p->buf[p->cur - 1];
+    (void) sink;
+    p->control[PUT] = put;
+    while (p->control[GET] != put && plat_ms() - start < p->timeout_ms)
+        plat_pause();
+    p->stalled = 1;
+    return p->control[GET];
+}
+
 void nvc_push_words(nvc_push *p, const u32 *words, unsigned count)
 {
     unsigned i;

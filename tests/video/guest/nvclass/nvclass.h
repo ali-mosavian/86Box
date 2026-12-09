@@ -28,6 +28,8 @@ void      plat_close(nvc_file *f); /* also commits */
 void      plat_console(const char *text);
 u32       plat_ms(void);
 void      plat_pause(void);
+/* `pages` fresh pages of memory with page `hole` reserved only (none when hole >= pages); 0 on failure. Windows. */
+volatile u8 *plat_pages(u32 pages, u32 hole);
 
 /* Formatting and memory, without a C library. */
 int  nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap);
@@ -64,6 +66,10 @@ typedef struct nvc_rm {
     u32 (*close)(nvc *n, unsigned chan);
     /* Frees the client, as the end of the process does. RM status. */
     u32 (*release)(nvc *n);
+    /* Makes context DMA `handle` (class 02h, NVOS03 access `flags`: 0 read/write, 2 write-only) with limit `limit`
+       over `pages` fresh pages of system memory, of which page `hole` is only reserved (none when hole >= pages);
+       `cpu` gets the memory. A channel opened after it holds it. RM status; NULL where the front end has none. */
+    u32 (*ctxdma)(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu);
 } nvc_rm;
 
 /* Test memory a front end maps: a CPU pointer, its size and the handle of a DMA object that starts at it. */
@@ -161,6 +167,8 @@ int  nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step);
    A stopped channel is replaced and the rest of the case's methods dropped. 0 when the channel went on, -1 when it
    stopped. */
 int  nvc_sync_error(nvc *n, unsigned subc, const char *step);
+/* Gives up a channel a case left unusable: a fresh one, as after a stall. */
+void nvc_give_up_channel(nvc *n);
 /* Queues raw push-buffer words, headers the caller builds (NV4 and later). -1 without a push buffer (NV3) or once the
    case lost its channel. */
 int  nvc_raw(nvc *n, const u32 *words, unsigned count);
@@ -175,6 +183,9 @@ int  nvc_kick(nvc *n);
 int  nvc_channel(nvc *n, unsigned chan);
 /* Frees channel `chan` (not the selected one) with its objects; the next nvc_channel to it opens a fresh one. */
 u32  nvc_channel_close(nvc *n, unsigned chan);
+/* Selects a fresh channel 1: one that holds no objects yet, and every context DMA the client made before it. 0, or
+   -1 when the front end has one channel or the RM refuses (channel 0 is then selected). */
+int  nvc_fresh_channel(nvc *n);
 /* Frees the client, as the end of the process does. Nothing reaches the RM after it, so it ends the run. */
 u32  nvc_release(nvc *n);
 /* The CPU's time stamp counter, which runs on while the RM holds the CPU with interrupts off. */
@@ -344,5 +355,7 @@ void nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, uns
 void nvc_push_words(nvc_push *p, const u32 *words, unsigned count);
 /* Writes PUT; wraps to the start once past half the buffer. 0, or -1 when the channel stopped consuming. */
 int  nvc_push_kick(nvc_push *p);
+/* Writes PUT as any byte offset and waits for GET to reach it; returns GET. The channel is stalled after it. */
+u32  nvc_push_put(nvc_push *p, u32 put);
 
 #endif

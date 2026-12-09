@@ -94,13 +94,17 @@ recorded driver runs (boot, mode sets, standby, overlay).
 | 48h draw | NV4 XP | 6.50, 72.14 | one of 5Ah/5Bh per channel, so NV4's RM never sets PATCH_VALID; the draw raises PATCH_EXCEPTION | D3D011 |
 | OPERATION 6-7 | NV4 | 3.68 | 02FCh is ILLEGAL on the TNT; the RM's software method takes it (3.68 draws) | C2D331 |
 | PATCH_EXCEPTION | NV5 | 71.84, 29.57; 71.86 (`nvidia-nv5.md`) | DEBUG_3 bit 31 always set (FAD4xx31h, FBD4xx31h) | CMN046, PGR022 |
-| software-engine object | NV4, NV5 XP | 6.50, 72.14 | 67h and 7Ah refused: 5 (6.50), 0Bh (72.14) | PFI049 |
+| software-engine object | NV4, NV5 XP; Win98 71.84 | 6.50, 72.14; 71.84 | 67h and 7Ah refused: 5 (6.50), 0Bh (72.14); 7Ah refused 0Bh (71.84); 3.68 grants 7Ah (`7A-sw-tnt`) | PFI049 |
 | class the chip lacks | NV4, NV5, NV10 | 3.68, 71.84, 6.50, 72.14, 71.89 | NV4/NV5: 56h, 62h, 7Bh, 88h-8Ah, 93h-96h, 99h, 9Fh refused; NV10: 96h, 99h (4, 5 or 0Bh) | CMN023 |
 | interlaced modes | all, Win98 and XP | 3.37, 71.84; 3.43, 29.57, 6.50, 71.89 | no interlaced mode listed; XP answers DM_INTERLACED with -2; CR39 stays FFh | VGA041, DSP006 |
 | CR41 | all, Win98 and XP | as above | read, never written | VGA042 |
 | registers no driver touches | the row's chips, Win98 and XP | 71.84; 29.57, 6.50, 71.89 | no access in the recordings | PBUS006, PBUS007, PBUS013, PBUS015, PCR011, PDA018, PDA023, PFB018, PFI047, PTM010 |
 | DAC load detection | NV4-NV15 Win98 and XP | as above | TEST_CONTROL written 0 or 10000h only; 680610h never read | PDA016 |
 | NVPLL, AGP registers | NV3 | 3.37, 3.43 | 680500h and PCI 40h-4Fh never accessed | PDA002, PCI018, PCI020, PCI021 |
+| CTX_SWITCH_T trap word | NV10, NV15: all | all NV10/NV15 drivers | every 40015Ch write of the RM is 0 (traced nvclass runs) | PGR004 |
+| PRAMIN write protection | NV10, NV15: all | all NV10/NV15 drivers | the RM's frame buffer object ends at 1FCFFFFh, below the protected range at 1FD0000h (nvclass start-up log) | PFB013 |
+| DMA object over a missing page | NV4-NV15 Win98 and XP | 3.68, 5.32, 71.84, 6.50, 71.89, 72.14 | refused: 1 (3.68, 5.32, 6.50), 01020106h (71.84, 71.89, 72.14) (`pg-dma-hole`) | PGR005, PFI006 |
+| notifier shorter than its record | NV4-NV15 | 71.84, 71.89, 72.14 | an 8-byte notifier object gets limit 107h; the record fits (`notify-small`) | CMN009 |
 | DMA pusher | NV3 | 3.37, 3.43 | 3.37 sets DMA_TARGET 2 and the page table once and never starts it; 3.43 never sets it up; client channels are PIO | PFI070, PFI071, PFI084-PFI086, PFI098 |
 | PGRAPH class 1Dh | NV3 | 3.37, 3.43 | the RMs' create functions give classes 01h-03h, 05h-0Eh, 10h-12h, 14h, 15h, 17h, 18h and 1Ch (`grCreateRender` and the other `grInitCommon` callers in nv3_mini, NT4 and XP 3.43); the traces show RM 1Dh as HW 0Bh and no HW 1Dh | N3C029 |
 | clip rectangles | NV3 | 3.37, 3.43 | 400690h-4006A0h written only as context loads, CTRL 0 and full-screen rectangles (nvclass and driver recordings); 3.43 has no clip-list code; 3.37's (PM API 3F5h) is reached only through NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which no 3.37 component calls | N3C062, N3C066, N3C173, PGR120 |

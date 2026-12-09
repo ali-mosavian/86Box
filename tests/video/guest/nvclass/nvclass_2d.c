@@ -2326,11 +2326,11 @@ static void case_flip_wait(nvc *n)
    Suites mx2d, mxbind, mx7a, mx67, mxerr and mxhold run in one boot after the driver suites; mxnv1 runs in a boot of
    its own, since the RMs refuse an NV1-style surface (58h) in a channel that holds 42h or 62h. */
 
-/* The RMs that acknowledge a PGRAPH data error and let the channel go on: 3.68 and 6.50; the 71.x RMs stop the
-   channel, and 5.32 was not seen. The error cases run on those two alone. */
+/* The RMs that acknowledge a PGRAPH data error and let the channel go on: 3.68, 5.32 and 6.50; the 71.x RMs stop
+   the channel. The error cases run on those three alone. */
 static int acks_data_errors(const nvc *n)
 {
-    return nvc_streq(n->driver, "3.68") || nvc_streq(n->driver, "6.50");
+    return nvc_streq(n->driver, "3.68") || nvc_streq(n->driver, "5.32") || nvc_streq(n->driver, "6.50");
 }
 
 /* The 67h and 7Ah rows follow 29.57's handlers. Older RMs answer some of their cases otherwise (the 2D matrix runs):
@@ -3112,6 +3112,99 @@ static void s_mxnv1(nvc *n, int phase)
         case_nv1_format_error(n);
 }
 
+/* ---- surfaces alone and the RMs' own classes (suites surf-alone, nvc2d) ----
+
+   The RMs after 3.68 give one of 58h and 59h and one of 5Ah and 5Bh per channel, and refuse 58h and 59h in a channel
+   that holds 42h or 62h: the surface cases run in a fresh second channel. */
+
+/* C2D064-C2D067: 59h, the NV1-style source surface, alone (the RMs grant it without 58h): DMA, FORMAT, PITCH and
+   OFFSET, then a NOP with a notify. */
+static void case_59_alone(nvc *n)
+{
+    u32 h;
+    nvc_case_begin(n, "59-alone");
+    if (nvc_fresh_channel(n)) {
+        nvc_case_skip(n, "no second channel");
+        return;
+    }
+    h = nvc_object_get(n, 0x59, 0);
+    if (h) {
+        nvc_use(n, SRC, h);
+        nvc_m(n, SRC, 0x184, n->vram.handle);
+        nvc_m(n, SRC, 0x300, nv1_surface_format(NVC_S_X8R8G8B8));
+        nvc_m(n, SRC, 0x308, 128);
+        nvc_m(n, SRC, 0x30C, 0x1000);
+        nvc_sync(n, SRC, "surface");
+    }
+    nvc_channel(n, 0);
+    if (!h)
+        nvc_case_skip(n, "class refused");
+    else
+        nvc_case_end(n, 0);
+}
+
+/* C2D069, C2D070, C2D073, C2D074: 5Ah (colour) or 5Bh (zeta) alone: FORMAT and a valid PITCH, synced; then, where the
+   RM acknowledges a data error, a PITCH with bits outside 12:4 (envytools hwtest MthdSurfPitch). */
+static void case_surf3d_format_pitch(nvc *n, u32 cls)
+{
+    u32 h;
+    nvc_case_begin(n, "%02X-format-pitch", cls);
+    if (nvc_fresh_channel(n)) {
+        nvc_case_skip(n, "no second channel");
+        return;
+    }
+    h = nvc_object_get(n, cls, 0);
+    if (h) {
+        nvc_use(n, SURF, h);
+        nvc_m(n, SURF, 0x184, n->vram.handle);
+        nvc_m(n, SURF, 0x300, nv1_surface_format(cls == 0x5A ? NVC_S_X1R5G5B5 : NVC_S_Y16));
+        nvc_m(n, SURF, 0x308, 64);
+        nvc_m(n, SURF, 0x30C, 0);
+        nvc_sync(n, SURF, "format and pitch");
+        if (acks_data_errors(n)) {
+            nvc_m(n, SURF, 0x308, 0x2008);
+            sync_data_error(n, SURF, "pitch 2008h");
+        }
+    }
+    nvc_channel(n, 0);
+    if (!h)
+        nvc_case_skip(n, "class refused");
+    else
+        nvc_case_end(n, 0);
+}
+
+/* PFI049: on the TNT 7Ah is the RM's own class (3.68 grants it; 71.84, 6.50 and 72.14 refuse it), so the puller
+   hands its methods to the RM (CACHE_ERROR, PULL0 bit 8) and the RM runs them: GET_OFFSET (2FCh) fills notifier 0. */
+static void case_7a_sw_tnt(nvc *n)
+{
+    nvc_case_begin(n, "7A-sw-tnt");
+    if (!sw_object(n, 0x7A)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    sw_step(n, 0x2FC, 0);
+    nvc_case_end(n, 0);
+    nvc_object_free(n, 0x7A);
+}
+
+static void s_surf_alone(nvc *n, int phase)
+{
+    if (phase)
+        return;
+    case_59_alone(n);
+    case_surf3d_format_pitch(n, 0x5A);
+    case_surf3d_format_pitch(n, 0x5B);
+    nvc_channel_close(n, 1);
+}
+
+static void s_nvc2d(nvc *n, int phase)
+{
+    if (phase == 0)
+        case_ifc_y8(n, 0x61); /* C2D225 */
+    else if (n->chip < 0x10)
+        case_7a_sw_tnt(n);
+}
+
 /* ---- suites ---- */
 
 static void s_mx2d(nvc *n, int phase)
@@ -3367,5 +3460,7 @@ const nvc_suite nvc_suites_2d[] = {
     { "mxhold", s_mxhold },
     { "mxnv1", s_mxnv1 },
     { "and0", s_and0 },
+    { "surf-alone", s_surf_alone },
+    { "nvc2d", s_nvc2d },
     { 0, 0 }
 };

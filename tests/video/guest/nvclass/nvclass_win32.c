@@ -65,6 +65,18 @@ void plat_pause(void)
     Sleep(0);
 }
 
+volatile u8 *plat_pages(u32 pages, u32 hole)
+{
+    u8 *mem = (u8 *) VirtualAlloc(NULL, pages * 4096, MEM_RESERVE, PAGE_NOACCESS);
+    u32 i;
+    if (!mem)
+        return 0;
+    for (i = 0; i < pages; i++)
+        if (i != hole && !VirtualAlloc(mem + i * 4096, 4096, MEM_COMMIT, PAGE_READWRITE))
+            return 0;
+    return mem;
+}
+
 /* The compiler may emit these for structure copies and initialisers. */
 void *memset(void *d, int c, size_t n)
 {

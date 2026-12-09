@@ -688,4 +688,302 @@ static void s_pgraph(nvc *n, int phase)
     case_invalid_command(n);
 }
 
-const nvc_suite nvc_suites_pgraph[] = { { "pgraph", s_pgraph }, { 0, 0 } };
+/* ---- the rows the pgraph suite leaves (suite nvcpg) ---- */
+
+/* Context DMA handles of these cases, apart from the front ends' (4E0D0001h-4E0D0210h) and the objects'. */
+#define H_SMALL 0x4E0D0040u
+#define H_HOLE  0x4E0D0041u
+
+/* PBUS017, PBUS018, PMC003: the media port classes 4Dh (external video decoder), 4Eh (external decompressor) and 4Fh
+   (external parallel bus), asked of the RM. Their PMEDIA interrupts need a transfer, which only a granted object
+   could start: the statuses are logged. */
+static void case_media_classes(nvc *n)
+{
+    static const u32 cls[3] = { 0x4D, 0x4E, 0x4F };
+    unsigned         i, granted = 0;
+    nvc_case_begin(n, "media-classes");
+    for (i = 0; i < 3; i++)
+        if (nvc_object_try(n, cls[i], IDX)) {
+            granted++;
+            nvc_object_free(n, cls[i]);
+        }
+    nvc_log(n, "  INFO %u of the media port classes 4Dh-4Fh granted", granted);
+    nvc_case_end(n, 0);
+}
+
+/* PGR018: a rectangle whose lower half lies past the end of the surface's DMA object (the 1 MB test VRAM object):
+   LIMIT_COLOR on the chip (NSOURCE bit 4), which the model does not raise; it holds the fill in CACHE1, so the channel
+   stops. The rows inside the object are compared where the channel goes on; the RM's answer is logged. */
+static void case_limit_color(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    nvc_case_begin(n, "pg-limit-color");
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 32, 16, 0);
+    t.offset = n->vram.size - t.pitch * t.h;
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    if (!rect_object(n, &t, IDX, 1)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    rect(n, &t, &p, 4, 8, 20, 16, GREEN);
+    if (nvc_sync_error(n, OBJ, "rectangle past the limit")) {
+        nvc_case_end(n, 0);
+        return;
+    }
+    nvc_case_end(n, &t);
+}
+
+/* PGR020 probe: the M2MF's input bound to the notifier's DMA object, which every front end's RM makes class 03h
+   (TO_MEMORY). The RMs set DEBUG_3 bit 23 (DMA_CHECK), so the bind is a DATA_ERROR before any read (CMN044) and
+   DMA_R_PROTECTION is not reached; with no input bound, the output bind and the trigger are state errors and nothing
+   is copied. The 71.x RMs stop the channel at the first error; 3.68, 5.32 and 6.50 go on, and the Y8 target keeps
+   its fill. */
+static void case_read_protection(nvc *n)
+{
+    static nvc_target t;
+    u32               h, words[8], i;
+    nvc_case_begin(n, "pg-read-protection");
+    nvc_target_init(n, &t, NVC_S_Y8, 16, 1, 0x11);
+    h = nvc_object_get(n, 0x39, IDX);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    for (i = 0; i < 16 && !n->skipping; i++)
+        n->notify.cpu[0x10 + i] = (u8) (0x80 + 7 * i);
+    nvc_use(n, OBJ, h);
+    nvc_m(n, OBJ, 0x184, n->notify.handle);
+    nvc_m(n, OBJ, 0x188, n->vram.handle);
+    words[0] = 0x10;
+    words[1] = t.offset;
+    words[2] = 16;
+    words[3] = t.pitch;
+    words[4] = 16;
+    words[5] = 1;
+    words[6] = 0x101;
+    words[7] = 0;
+    nvc_mv(n, OBJ, 0x30C, words, 8);
+    if (nvc_sync_error(n, OBJ, "copy from a TO_MEMORY DMA object")) {
+        nvc_case_end(n, 0);
+        return;
+    }
+    nvc_case_end(n, &t);
+}
+
+/* PFI060: a JUMP over one word to the next: GET moves to the target and the channel goes on; the word jumped over,
+   an invalid command, is never fetched. */
+static void case_jump_mid(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               words[2];
+    if (!begin(n, "pf-jump-mid", &t, &p))
+        return;
+    if (!n->push) {
+        nvc_case_skip(n, "no push buffer");
+        return;
+    }
+    words[0] = 0x20000000u | (n->push->cur + 2) * 4;
+    words[1] = 1u << 18 | (u32) OBJ << 13 | 0x304 | 1;
+    nvc_raw(n, words, 2);
+    end_after(n, &t, &p, nvc_sync_error(n, OBJ, "after the jump"));
+}
+
+/* PFI038: a JUMP past the push buffer's DMA object limit, with PUT one word past the target: the pusher faults
+   (MEM_FAULT, PFIFO INTR bit 12) without fetching there. The 71.x RMs stop the channel; 3.68, 5.32 and 6.50 step GET
+   a word and restart the pusher, once per fault, so PUT one word on ends it (a target far past the limit faulted
+   millions of times). GET is logged and the channel given up. The target clears the 100h bytes the 71.x RMs add to
+   a DMA object's limit: 71.89 maps them over the buffer's first page again, so a JUMP to its end runs it anew. */
+static void case_past_limit(nvc *n)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               target, word;
+    if (!begin(n, "pf-past-limit", &t, &p))
+        return;
+    if (!n->push) {
+        nvc_case_skip(n, "no push buffer");
+        return;
+    }
+    target = n->push->words * 4 + 0x200;
+    word   = 0x20000000u | target;
+    nvc_raw(n, &word, 1);
+    nvc_log(n, "  INFO GET after the fault: %08X, PUT %08X", nvc_push_put(n->push, target + 4), target + 4);
+    nvc_give_up_channel(n);
+    nvc_case_end(n, 0);
+}
+
+/* PFI001: a bind of a handle no object has on subchannel 3: the puller's RAMHT lookup fails, CACHE_ERROR (PFIFO INTR
+   bit 0) with PULL0 bit 4 for the RM; its answer is logged. */
+static void case_unknown_handle(nvc *n)
+{
+    const u32 words[2] = { 1u << 18 | 3u << 13, 0x4E0DBEEFu };
+    nvc_case_begin(n, "pg-unknown-handle");
+    if (nvc_raw(n, words, 2)) {
+        nvc_case_skip(n, "no push buffer");
+        return;
+    }
+    nvc_sync_error(n, 7, "bind of an unknown handle");
+    nvc_case_end(n, 0);
+}
+
+/* PGR006: Celsius VERTEX_DMA (18Ch) bound to an object that is not a DMA object (the clip, 19h), whose word A has
+   neither the page-table nor the linear bit: INTR bit 10 with FIFO access off (and DATA_ERROR for the class under
+   DEBUG_3 bit 23); the RM's answer is logged. */
+static void case_celsius_vtx_dma(nvc *n)
+{
+    const u32 cls = on(n, C15) ? 0x96 : 0x56;
+    u32       h, clip;
+    nvc_case_begin(n, "pg-celsius-vtx-dma");
+    h    = nvc_object_get(n, cls, IDX);
+    clip = nvc_object_get(n, 0x19, CLIP_INDEX);
+    if (!h || !clip) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_use(n, OBJ, h);
+    nvc_m(n, OBJ, 0x18C, clip);
+    nvc_sync_error(n, OBJ, "vertex DMA");
+    nvc_case_end(n, 0);
+    nvc_object_free(n, cls);
+}
+
+/* D3D012, CMN023: NV15's PGRAPH has no 48h, which the RMs grant: the bind and a NOP are taken, 0304h raises
+   ILLEGAL_MTHD (NSOURCE bit 6); the RM's answer is logged. */
+static void case_illegal_48(nvc *n)
+{
+    u32 h;
+    nvc_case_begin(n, "48-illegal-nv15");
+    h = nvc_object_get(n, 0x48, IDX);
+    if (!h) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_bind(n, OBJ, h);
+    nvc_m(n, OBJ, 0x100, 0);
+    nvc_sync(n, 7, "bind and NOP");
+    nvc_m(n, OBJ, 0x304, 0);
+    nvc_sync_error(n, 7, "0304h");
+    nvc_case_end(n, 0);
+    nvc_object_free(n, 0x48);
+}
+
+/* CMN009: a notifier DMA object of 8 bytes, shorter than the 16-byte record (write-only, limit 7), bound at 0180h of
+   a clip object, then NOTIFY and a NOP. What the chip does is open; the model writes no record. 3.68, 5.32 and 6.50
+   keep the limit; the 71.x RMs add 100h bytes to it, and the record fits. The object is made before a fresh second
+   channel, which holds it. The RM's status for it, the 8 bytes after the NOP and the RM's answer are logged. */
+static void case_notify_small(nvc *n)
+{
+    volatile u8 *mem = 0;
+    u32          status, h, i;
+    nvc_case_begin(n, "notify-small");
+    if (n->skipping)
+        return;
+    if (!n->rm->ctxdma) {
+        nvc_case_skip(n, "no context DMA call in this front end");
+        return;
+    }
+    status = n->rm->ctxdma(n, H_SMALL, 2, 1, 1, 7, &mem);
+    nvc_log(n, "  notifier DMA object of 8 bytes: RM status %08X", status);
+    if (status) {
+        nvc_case_skip(n, "the RM refused the DMA object");
+        return;
+    }
+    for (i = 0; i < 8; i++)
+        mem[i] = 0x5A;
+    if (nvc_fresh_channel(n)) {
+        nvc_case_skip(n, "no second channel");
+        return;
+    }
+    h = nvc_object_get(n, 0x19, CLIP_INDEX);
+    if (h) {
+        nvc_use(n, OBJ, h);
+        nvc_m(n, OBJ, 0x180, H_SMALL);
+        nvc_m(n, OBJ, 0x104, 0);
+        nvc_m(n, OBJ, 0x100, 0);
+        nvc_m(n, OBJ, 0x180, n->notify.handle);
+        nvc_sync_error(n, OBJ, "NOTIFY into 8 bytes");
+        nvc_log(n, "  INFO the 8 bytes after it: %08X %08X", *(volatile u32 *) mem, *(volatile u32 *) (mem + 4));
+    }
+    nvc_channel(n, 0);
+    nvc_channel_close(n, 1);
+    if (!h)
+        nvc_case_skip(n, "class refused");
+    else
+        nvc_case_end(n, 0);
+}
+
+/* PGR005, PFI006: a context DMA object over three pages, the middle one reserved only (not present). Where the RM
+   makes it, M2MF reads its missing page in a fresh second channel (TLB_PRESENT_A, INTR bit 8, on the chip; the model
+   copies nothing and writes the transfer's notify with a protection fault). Every RM traced refuses it (3.68 to
+   72.14), so no DMA object of a client, push buffer included, has a page that is not present. */
+static void case_dma_hole(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *mem = 0;
+    u32               status, h, words[8];
+    nvc_case_begin(n, "pg-dma-hole");
+    if (n->skipping)
+        return;
+    if (!n->rm->ctxdma) {
+        nvc_case_skip(n, "no context DMA call in this front end");
+        return;
+    }
+    status = n->rm->ctxdma(n, H_HOLE, 0, 3, 1, 3 * 4096 - 1, &mem);
+    nvc_log(n, "  context DMA object over pages present, reserved, present: RM status %08X", status);
+    if (status) {
+        nvc_case_skip(n, "the RM refused a DMA object over a page that is not present");
+        return;
+    }
+    nvc_target_init(n, &t, NVC_S_Y8, 16, 1, 0x11);
+    if (nvc_fresh_channel(n)) {
+        nvc_case_skip(n, "no second channel");
+        return;
+    }
+    h = nvc_object_get(n, 0x39, IDX);
+    if (h) {
+        nvc_use(n, OBJ, h);
+        nvc_m(n, OBJ, 0x184, H_HOLE);
+        nvc_m(n, OBJ, 0x188, n->vram.handle);
+        words[0] = 0x1000;
+        words[1] = t.offset;
+        words[2] = 16;
+        words[3] = t.pitch;
+        words[4] = 16;
+        words[5] = 1;
+        words[6] = 0x101;
+        words[7] = 0;
+        nvc_mv(n, OBJ, 0x30C, words, 8);
+        nvc_sync_error(n, OBJ, "copy from the missing page");
+        nvc_log(n, "  INFO the target after it: %08X", nvc_target_get(n, &t, 0, 0));
+    }
+    nvc_channel(n, 0);
+    nvc_channel_close(n, 1);
+    if (!h)
+        nvc_case_skip(n, "class refused");
+    else
+        nvc_case_end(n, 0);
+}
+
+/* Error paths each in its own case, the ones that may stop the channel last and the new context DMAs after them. */
+static void s_nvcpg(nvc *n, int phase)
+{
+    if (phase != 1)
+        return;
+    case_media_classes(n);
+    case_limit_color(n);
+    case_read_protection(n);
+    case_jump_mid(n);
+    if (on(n, C15) && !nvc_streq(n->driver, "5.32"))
+        case_illegal_48(n); /* 5.32's boot froze on 48h */
+    if (on(n, CNV10))
+        case_celsius_vtx_dma(n);
+    case_unknown_handle(n);
+    case_past_limit(n);
+    case_notify_small(n);
+    case_dma_hole(n);
+}
+
+const nvc_suite nvc_suites_pgraph[] = { { "pgraph", s_pgraph }, { "nvcpg", s_nvcpg }, { 0, 0 } };

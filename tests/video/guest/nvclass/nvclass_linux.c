@@ -341,7 +341,7 @@ static u32 fe_release(nvc *n)
 }
 
 static const nvc_rm rm_ops = { "linux-nvidiactl", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen,
-                               fe_select,         fe_close, fe_release };
+                               fe_select,         fe_close, fe_release, 0 };
 
 static int run(int argc, char **argv)
 {

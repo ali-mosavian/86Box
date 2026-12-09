@@ -245,8 +245,19 @@ static u32 fe_release(nvc *n)
     return released;
 }
 
-static const nvc_rm rm = { "xp-escape", fe_alloc, fe_free,    fe_methods, fe_kick,
-                           fe_reopen,   fe_select, fe_close, fe_release };
+/* A context DMA over fresh pages, one of which may be reserved only. */
+static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
+{
+    volatile u8 *mem = plat_pages(pages, hole);
+    (void) n;
+    if (!mem)
+        return NVC_NO_CALL;
+    *cpu = mem;
+    return ctxdma_legacy(handle, flags, mem, limit);
+}
+
+static const nvc_rm rm = { "xp-escape", fe_alloc,  fe_free,  fe_methods, fe_kick,
+                           fe_reopen,   fe_select, fe_close, fe_release, fe_ctxdma };
 
 int fe_main(int argc, char **argv)
 {

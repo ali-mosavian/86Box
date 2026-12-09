@@ -349,6 +349,12 @@ static void channel_lost(nvc *n)
     n->dead = 1;
 }
 
+void nvc_give_up_channel(nvc *n)
+{
+    if (!n->skipping && !n->dead && !n->case_lost)
+        channel_lost(n);
+}
+
 int nvc_sync(nvc *n, unsigned subc, const char *step)
 {
     return nvc_sync_notify(n, subc, 0, step);
@@ -471,6 +477,19 @@ u32 nvc_channel_close(nvc *n, unsigned chan)
     nvc_fill(n->parked.subc_handle, 0, sizeof(n->parked.subc_handle));
     n->parked.generation++;
     return status;
+}
+
+int nvc_fresh_channel(nvc *n)
+{
+    if (nvc_channel(n, 0))
+        return -1;
+    nvc_kick(n); /* the case's trace mark, so a trace finds it before the methods channel 1 runs */
+    if (n->rm->close)
+        nvc_channel_close(n, 1);
+    if (!nvc_channel(n, 1))
+        return 0;
+    nvc_channel(n, 0);
+    return -1;
 }
 
 u32 nvc_release(nvc *n)
@@ -970,10 +989,16 @@ static int named(const char *suite)
     return sel_argc > 0 && nvc_selected(suite);
 }
 
-/* Suites that run only when named: the RM census, and the PGRAPH error cases, which stop channels. */
+/* Suites that run only when named: the RM census, and the PGRAPH and PFIFO error suites, which stop channels. */
 static int named_only(const nvc_suite *s)
 {
-    return s->run == s_rm || s == nvc_suites_pgraph;
+    const nvc_suite *p;
+    if (s->run == s_rm)
+        return 1;
+    for (p = nvc_suites_pgraph; p->name; p++)
+        if (p == s)
+            return 1;
+    return 0;
 }
 
 static void run_suites(nvc *n, const nvc_suite *s, int phase)

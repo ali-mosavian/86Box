@@ -3194,14 +3194,14 @@ static void t_target_x1a7(nvc *n, u32 s)
 
 /* Swizzled render target: when nvSetRenderTargetDX7 marked a texture target swizzled, nvSetD3DSurfaceState sends 53h
    FORMAT type 2 with log2 width in bits 23:16 and log2 height in 31:24. A 32x32 R5G6B5 surface, without Z, read
-   back as 1024 pixels in Morton order. */
-static void t_target_swizzled(nvc *n, u32 s)
+   back as 1024 pixels in Morton order, drawn by D3D6 class `cls`: s + 2, or 95h on 53h (named by the surface). */
+static void t_target_swizzled(nvc *n, u32 s, u32 cls)
 {
     u32 h, x, y, green = 0xFF00FF00u;
-    nvc_case_begin(n, "%02X-target-swizzled", s + 2);
+    nvc_case_begin(n, "%02X-target-swizzled", cls == s + 2 ? cls : s);
     nvc_target_init(n, &tnt_t, NVC_S_R5G6B5, 64, 16, 0);
     nvc_target_pattern(n, &tnt_t);
-    h = nvc_object_get(n, s + 2, 0);
+    h = nvc_object_get(n, cls, 0);
     if (!h || surf3d_set(n, s, 5u << 24 | 5u << 16 | 0x203u, 32, 32, 64u << 16 | 64u, tnt_t.offset, 0)) {
         nvc_case_skip(n, "class refused");
         return;
@@ -4059,7 +4059,7 @@ static void s_tnt(nvc *n, int phase)
     t_mux(n, s);
     t_previous_stage0(n, s);
     t_target_x1a7(n, s);
-    t_target_swizzled(n, s);
+    t_target_swizzled(n, s, s + 2);
 }
 
 /* MAP 6 and 5 in the stage 0 alpha word, beside the tnt suite's color word cases (combine-op6, combine-op5). */
@@ -4170,6 +4170,9 @@ static void s_tnt_errors(nvc *n, int phase)
    raises ILLEGAL_MTHD, which stops the channel. From the TNT on the triangles clip to the user clip, which 48h's 188h
    loads from a 19h object: unbound, the last case's clip stays, so the case binds one over the target. Sets up a 32x32
    X1R5G5B5 target `t` with 48h bound to it in OBJ; 0 when the case is skipped. */
+/* d48_begin goes on without PATCH_VALID: the case sends no draw. */
+static int d48_no_draw;
+
 static int d48_begin(nvc *n, nvc_target *t)
 {
     u32 h, hc, hz, clip = 0, zeta;
@@ -4222,7 +4225,7 @@ static int d48_begin(nvc *n, nvc_target *t)
     /* On NV4 the RM runs the binds and sets PATCH_VALID once both surfaces are bound (29.57 class048Validate; 3.68
        at the zeta bind; 71.84 and 6.50 not on the colour bind alone, 72.14 in some runs only): without it the draw
        raises PATCH_EXCEPTION, which 71.84 and 72.14 stop the channel on, and draws nothing. The binds still run. */
-    if (n->chip == 4 && !hz) {
+    if (n->chip == 4 && !hz && !d48_no_draw) {
         nvc_sync(n, OBJ, "binds");
         nvc_case_skip(n, "no zeta surface: NV4's RM sets PATCH_VALID only with both 5Ah and 5Bh bound");
         return 0;
@@ -4230,24 +4233,38 @@ static int d48_begin(nvc *n, nvc_target *t)
     return 1;
 }
 
-/* A green triangle through a green texture, so the texture function and the fog leave green whatever their reading. */
-static void nv3_d3d(nvc *n)
+/* 48-flat's state: a green 4x4 X1R5G5B5 texture and green fog, so the texture function and the fog leave green
+   whatever their reading. */
+static void d48_flat_state(nvc *n, u32 tex)
 {
-    static nvc_target t;
-    u32               tex, green = 0xFF00FF00u, words[8], i;
-    nvc_case_begin(n, "48-flat");
-    for (i = 0; i < 8; i++)
-        words[i] = 0x03E003E0u;
-    tex = nvc_vram_alloc(n, sizeof(words), 256);
-    nvc_vram_write(n, tex, words, sizeof(words));
-    if (!d48_begin(n, &t))
-        return;
     nvc_m(n, OBJ, 0x304, tex);
     nvc_m(n, OBJ, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
     nvc_m(n, OBJ, 0x30C, 0);
     nvc_m(n, OBJ, 0x310, 0x0000FF00u);
     nvc_m(n, OBJ, 0x314, 0x440811F0u); /* clamp, normal source, no cull, Z ALWAYS no write, color always */
     nvc_m(n, OBJ, 0x318, 0x800);
+}
+
+static u32 d48_green_texture(nvc *n)
+{
+    u32 words[8], i, tex;
+    for (i = 0; i < 8; i++)
+        words[i] = 0x03E003E0u;
+    tex = nvc_vram_alloc(n, sizeof(words), 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    return tex;
+}
+
+/* A green triangle through the green texture. */
+static void nv3_d3d(nvc *n)
+{
+    static nvc_target t;
+    u32               tex, green = 0xFF00FF00u, i;
+    nvc_case_begin(n, "48-flat");
+    tex = d48_green_texture(n);
+    if (!d48_begin(n, &t))
+        return;
+    d48_flat_state(n, tex);
     for (i = 0; i < 3; i++) {
         u32 m = 0x1000 + 0x20 * i;
         /* Slot i; the last vertex closes triangle (2,1,0). */
@@ -4605,6 +4622,167 @@ static void s_gaps_3d(nvc *n, int phase)
     t_mask(n, s, s + 1, 6, 1);
 }
 
+/* ---- the NV10 family's 53h with 95h, Celsius in two channels, 48h's state on the TNT (suite nvc3d) ---- */
+
+/* D3D020: 53h FORMAT 108h, the A8R8G8B8 target tm_begin sends as it is: the alpha byte is written. The diffuse alpha
+   80h passes d3d6_state's alpha word (primary x 1) over the pattern's FFh. */
+static void t_target_a8r8g8b8(nvc *n, u32 surf, u32 cls)
+{
+    const int d6   = (int) (cls & 1);
+    u32       want = 0x8000FF00u;
+    nvc_case_begin(n, "%02X-target-a8r8g8b8", surf);
+    if (!tm_begin(n, surf, cls, NVC_S_A8R8G8B8, tm_control(d6, TM_ALWAYS)))
+        return;
+    tm_rect(n, d6, tm_full, 0.5f, 0x80FFFFFFu, 0xFF000000u, &tm_whole);
+    nvc_sync(n, OBJ, "draw");
+    tm_ref_rect(&tnt_t, tm_full, tm_const, &want);
+    nvc_case_end(n, &tnt_t);
+}
+
+/* D3D023: 53h's zeta, Z16 under a 16-bit colour and Z24S8 (depth 31:8, stencil 7:0) under a 32-bit one, through
+   CONTROL Z enable (bit 14) and Z write (bit 24) with LESS: a red triangle at depth 0.5, then a green one at 0.25
+   over it, in front where they overlap. The zeta holds each one's depth scaled to the format's range where it was
+   drawn and the clear value elsewhere: logged, and compared within 1/256 of the range. */
+static void t_zeta(nvc *n, u32 surf, u32 cls, u32 fmt)
+{
+    static const u32   at[3][2] = { { 14, 12 }, { 22, 22 }, { 1, 1 } };
+    static const float depth[3] = { 0.25f, 0.5f, 1.0f };
+    const int          d6       = (int) (cls & 1);
+    const int          z24      = nvc_fmt_bpp(fmt) == 4;
+    const u32          full     = z24 ? 0xFFFFFFu : 0xFFFFu;
+    tri3d              tris[2];
+    nvc_target         zt;
+    unsigned           i;
+    nvc_case_begin(n, "%02X-zeta-%s", surf, z24 ? "z24s8" : "z16");
+    if (!tm_begin(n, surf, cls, fmt, tm_control(d6, 0x01024800u)))
+        return;
+    if (d6)
+        nvc_m(n, OBJ, 0x324, 0x2404050Cu); /* color: diffuse */
+    else
+        nvc_m(n, OBJ, TM_OFFSET(d6), flat_texture(n, 0xFFFF, 0));
+    nvc_copy(tris[0].xy, tri_back, sizeof(tri_back));
+    tris[0].z    = depth[1];
+    tris[0].argb = 0xFFFF0000u;
+    nvc_copy(tris[1].xy, tri_main, sizeof(tri_main));
+    tris[1].z    = depth[0];
+    tris[1].argb = 0xFF00FF00u;
+    for (i = 0; i < 2; i++)
+        tnt_triangle(n, d6, tris[i].xy, tnt_uv_mid, tris[i].z, 1.0f, tris[i].argb);
+    nvc_sync(n, OBJ, "draw");
+    zt        = tnt_t;
+    zt.offset = tm_zeta;
+    zt.fmt    = z24 ? NVC_S_Y32 : zt.fmt; /* the whole word: an X8R8G8B8 read drops bits 31:24, depth bits */
+    for (i = 0; i < 3 && !n->skipping; i++) {
+        const u32 word = nvc_target_get(n, &zt, at[i][0], at[i][1]), got = z24 ? word >> 8 : word;
+        const u32 want = (u32) (depth[i] * (float) full), diff = got > want ? got - want : want - got;
+        nvc_check(n, diff <= full >> 8, "  zeta at (%u, %u): %08X, want depth %08X", at[i][0], at[i][1], word, want);
+    }
+    ref_scene(&tnt_t, tris, 2, 1, 1.0f);
+    nvc_case_end(n, &tnt_t);
+}
+
+/* PGR051: two channels, each with its own Celsius object. Channel B has a target clip 16 pixels wide (400550h), the
+   2x2 texture (400E00h) and the textured combiners (400E40h on); channel A the full clip, no texture and the
+   untextured ones. Each draws after the other set its state, sending none: the RM's context switch must bring back
+   the channel's own. A draws a green triangle (diffuse) into the top half of a 32x64 target, B a red one (texel
+   (0, 0)) into the bottom half, cut at x = 16. */
+static void c_chan_split(nvc *n)
+{
+    static nvc_target t, half;
+    celsius           ca, cb;
+    const u32         cls = celsius_class(n), green = 0xFF00FF00u;
+    u32               x, y;
+    nvc_case_begin(n, "%02X-chan-split", cls);
+    nvc_target_init(n, &t, NVC_S_R5G6B5, 32, 64, 0);
+    nvc_target_pattern(n, &t);
+    half   = t;
+    half.h = 32;
+    nvc_kick(n);
+    if (nvc_fresh_channel(n)) {
+        nvc_case_skip(n, "no second channel");
+        return;
+    }
+    half.offset = t.offset + 32 * t.pitch;
+    if (celsius_setup(n, &cb, cls, &half, 0, 0)) {
+        nvc_channel(n, 0);
+        nvc_case_skip(n, "class refused in channel B");
+        return;
+    }
+    unit0(n, texture_2x2(n), 0x111112D1u);
+    textured_combiner(n);
+    nvc_m(n, OBJ, 0x200, 16u << 16);
+    nvc_sync(n, OBJ, "B state");
+    nvc_channel(n, 0);
+    half.offset = t.offset;
+    if (celsius_setup(n, &ca, cls, &half, 0, 0)) {
+        nvc_case_skip(n, "class refused in channel A");
+        return;
+    }
+    nvc_sync(n, OBJ, "A state");
+    nvc_channel(n, 1);
+    draw_textured(n, tri_main, 0.25f, 0.25f);
+    nvc_sync(n, OBJ, "B draws");
+    nvc_channel(n, 0);
+    draw_flat(n, tri_main, 0.0f, green);
+    nvc_sync(n, OBJ, "A draws");
+    nvc_channel_close(n, 1);
+    ref_inside(&t, tri_main, const_color, &green);
+    for (y = 0; y < 32; y++)
+        for (x = 0; x < 16; x++) {
+            const int c = coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f);
+            const u32 k = (32 + y) * t.w + x;
+            if (c < 0)
+                t.care[k] = 0;
+            else if (c > 0)
+                t.ref[k] = nvc_encode(t.fmt, 0xFFFF0000u);
+        }
+    nvc_case_end(n, &t);
+}
+
+/* D3D001, D3D003, D3D005-D3D010: 48-flat's binds and state, synced, without the draw. Under the XP RMs, which give
+   one of 5Ah and 5Bh per channel, the TNT never gets PATCH_VALID, so its state methods are all of 48h that runs
+   there. The target keeps its pattern. */
+static void d48_state_only(nvc *n)
+{
+    static nvc_target t;
+    u32               tex;
+    int               ok;
+    nvc_case_begin(n, "48-state-only");
+    tex         = d48_green_texture(n);
+    d48_no_draw = 1;
+    ok          = d48_begin(n, &t);
+    d48_no_draw = 0;
+    if (!ok)
+        return;
+    d48_flat_state(n, tex);
+    nvc_sync(n, OBJ, "state");
+    nvc_case_end(n, &t);
+}
+
+/* Phase 0: what the drivers do (two GL contexts; 48h's state on the TNT). Phase 1: 53h with 95h on the NV10 family,
+   which no driver creates there; the RMs refuse 95h beside a Celsius object and 53h beside 93h. */
+static void s_nvc3d(nvc *n, int phase)
+{
+    if (phase == 0) {
+        if (has_celsius(n))
+            c_chan_split(n);
+        if (n->chip == 4)
+            d48_state_only(n);
+        return;
+    }
+    if (n->chip < 0x10)
+        return;
+    nvc_object_free(n, 0x56);
+    nvc_object_free(n, 0x96);
+    nvc_object_free(n, 0x93);
+    t_target_a8r8g8b8(n, 0x53, 0x95);
+    t_target_swizzled(n, 0x53, 0x95);
+    t_zeta(n, 0x53, 0x95, NVC_S_R5G6B5);
+    t_zeta(n, 0x53, 0x95, NVC_S_X8R8G8B8);
+    nvc_object_free(n, 0x95);
+    nvc_object_free(n, 0x53);
+}
+
 const nvc_suite nvc_suites_3d[] = {
     /* 56h has no method that turns off the logic op that 96-logic-xor leaves on, so it draws first. */
     { "celsius-other", s_celsius_other },
@@ -4619,5 +4797,6 @@ const nvc_suite nvc_suites_3d[] = {
     { "celsius-matrix", s_celsius_matrix },
     { "tnt-errors", s_tnt_errors },
     { "gaps-3d", s_gaps_3d },
+    { "nvc3d", s_nvc3d },
     { 0, 0 }
 };

@@ -300,7 +300,7 @@ static int fe_reopen(nvc *n)
     return open_channel(n) ? -1 : 0;
 }
 
-static const nvc_rm rm = { "nv3-vxd", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen, 0, 0, 0 }; /* one channel */
+static const nvc_rm rm = { "nv3-vxd", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen, 0, 0, 0, 0 }; /* one channel */
 
 /* ---- objects, patchcords and methods ---- */
 
