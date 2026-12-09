@@ -89,7 +89,8 @@
  *
  *          A write of SCRATCH_REG0 to SCRATCH_REG5 is copied to
  *          SCRATCH_ADDR + 4n when SCRATCH_UMSK's bit n is set [1]; the
- *          drivers poll the copies for their fences.
+ *          drivers poll the copies for their fences. CP_DEBUG, reserved
+ *          for debug, keeps what is written and acts on nothing [1].
  *
  *          Catalyst 6.2's Windows 98 VXD sets the CP up in its PCI GART
  *          window at E4000000h: a 1 MB ring at E4100000h (CP_RB_CNTL
@@ -978,6 +979,7 @@ static const ati_regs_def_t cp_defs[] = {
     { RADEON_SCRATCH_ADDR,      0,               SCRATCH_ADDR_RW },
     { RADEON_CP_ME_CNTL,        ME_MODE,         ME_CNTL_RW      },
     { RADEON_CP_CSQ_STAT,       0,               0               },
+    { RADEON_CP_DEBUG,          0,               0xffffffff      },
     { RADEON_SCRATCH_REG0,      0,               0xffffffff      },
     { RADEON_SCRATCH_REG0 + 4,  0,               0xffffffff      },
     { RADEON_SCRATCH_REG0 + 8,  0,               0xffffffff      },

@@ -132,7 +132,7 @@ follows the RRG.
 | 740h | CP_CSQ_CNTL | RW | 0 | [7:0] CSQ_CNT_PRIMARY (R), [15:8] CSQ_CNT_INDIRECT (R), [31:28] CSQ_MODE | Free dwords in each queue; the stream modes (M6 RRG p. 2-129) |
 | 744h | CP_CSQ_MODE | RW | – | [6:0] INDIRECT2_START, [14:8] INDIRECT1_START | Not in the RRG. Linux KMS writes 1050h and then 4D4Dh. The DDX header also names 744h CRC_CMDFIFO_DOUT |
 | 7C0h | CP_STAT | R | 0 | below | Busy bits of the CP's units (p. 2-134) |
-| 7ECh | CP_DEBUG | RW | – | [31:0] | Debug (p. 2-134) |
+| 7ECh | CP_DEBUG | RW | 0 | [31:0] | Reserved for debug (p. 2-134). Kept, acts on nothing (`cp_debug_tests`) |
 | 7F0h | CP_CSQ_ADDR | W | – | [9:2] | Debug: CSQ entry to read (p. 2-131) |
 | 7F4h | CP_CSQ_DATA | R | 0 | [31:0] | Debug: that entry (p. 2-131) |
 | 7F8h | CP_CSQ_STAT | R | 0 | [7:0] RPTR_PRIMARY, [15:8] WPTR_PRIMARY, [23:16] RPTR_INDIRECT, [31:24] WPTR_INDIRECT | CSQ pointers (p. 2-132); they wrap at a queue's 128 dwords, as kdrive's free count assumes |
@@ -288,7 +288,7 @@ Real boards read 140h when idle: an RV100 (dumps, and under ati-tests) and an M6
 | MMIO | Register | Access | Reset | Bits | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | 1720h | WAIT_UNTIL | RW | 0 | below | Explicit sync: the write stalls at the bottom of the command FIFO until all its conditions hold (M6 RRG pp. 2-82 to 2-83). Reads 000FDBF1h, not what was written (dumps) |
-| E50h | NQWAIT_UNTIL | W | 0 | 0 WAIT_GUI_IDLE | Stalls at the top of the FIFO until 2D and 3D are idle and the FIFO is empty. Exists only in the CP's address space (p. 2-84) |
+| E50h | NQWAIT_UNTIL | W | 0 | 0 WAIT_GUI_IDLE | Stalls at the top of the FIFO until 2D and 3D are idle and the FIFO is empty. Exists only in the CP's address space (p. 2-84). No driver writes it |
 | 1724h | ISYNC_CNTL | RW | 0 | below | Implicit sync (pp. 2-80 to 2-81) |
 
 WAIT_UNTIL (M6 RRG pp. 2-82 to 2-83):
@@ -373,7 +373,7 @@ The two channels copy descriptor lists between memory and registers without the 
 
 | MMIO | Register | Access | Bits | Meaning |
 | --- | --- | --- | --- | --- |
-| 780h | DMA_GUI_TABLE_ADDR | W | 0 CP_SYNC, [31:4] TABLE_ADDR | Queue a descriptor table at an MC address. With CP_SYNC the ME may not write the backbone while the table runs (M6 RRG p. 2-135) |
+| 780h | DMA_GUI_TABLE_ADDR | W | 0 CP_SYNC, [31:4] TABLE_ADDR | Queue a descriptor table at an MC address. With CP_SYNC the ME may not write the backbone while the table runs (M6 RRG p. 2-135). No driver sets CP_SYNC |
 | 784h | DMA_GUI_SRC_ADDR | R | [31:0] | Current source address (p. 2-135) |
 | 788h | DMA_GUI_DST_ADDR | R | [31:0] | Current destination address (p. 2-135) |
 | 78Ch | DMA_GUI_COMMAND | R | as the descriptor command | Current command; BYTE_COUNT is the bytes left (p. 2-135) |
@@ -463,7 +463,8 @@ the shared format).
 - BASE_INDEX is 13 bits in Linux KMS (R100_CP_PACKET0_GET_REG, mask 1FFFh) and 11 bits in the DDX header (7FFh). The
   traced drivers write RB3D_DSTCACHE_CTLSTAT with index C97h, and Linux writes the TCL ports at 2200h and up, so at
   least 12 bits are decoded. This chapter follows KMS: a type-0 packet reaches MMIO 0h–7FFCh. The R5xx guide calls
-  [14:13] reserved (hint).
+  [14:13] reserved (hint). No driver writes an index of 1000h or more; index 1578h writes MMIO 55E0h, not
+  SCRATCH_REG0 (`type0_index_tests`).
 - Type 1: X shifts REG_INDEX2 by 11 and the Linux DRM header by 15. Their masks agree on [21:11]. No traced driver
   sends type 1, and Linux KMS rejects it.
 - COUNT is 14 bits, so a body has at most 16384 dwords. The DDX caps a packet at 4096 dwords
@@ -868,15 +869,14 @@ Environment switches:
 - **CP_CSQ_MODE (744h).** Whether the R100 has it at all; what 4D4Dh selects.
 - **ME RAM.** Width (38 or 40 bits) and read-back. Whether 7189's image and R100_cp.bin behave alike. A full
   comparison of every driver's image with R100_cp.bin.
-- **Type-0 BASE_INDEX.** Whether it is 12 or 13 bits wide.
+- **Type-0 BASE_INDEX.** Whether bit 12 decodes on a board; KMS and the R5xx guide say so.
 - **Unnamed registers.** CP_STAT bit 29. The video DMA channel's registers at 7A0h–7B4h. MMIO A10h and the 3333h that
   Catalyst 6.2 waits for on the R100.
 - **Status under load.** RBBM_STATUS with the CP enabled and the ring empty: an RV100 dump under DRI read 80010140h.
 - **GUI_IDLE interrupt.** Whether it latches on every busy-to-idle change.
 - **Cache CTLSTAT.** How long DC_BUSY and ZC_BUSY stay set. Whether DSTCACHE_CTLSTAT (1714h) reads back on the R100,
   since the RRG lists it as W.
-- **CP_SYNC.** What it does in DMA_GUI_TABLE_ADDR. The ABORT_EN protocol.
-- **NQWAIT_UNTIL.** Its behaviour from the stream.
+- **ABORT_EN.** The DMA abort protocol.
 - **Command FIFO.** How the RBBM orders the host's writes against the CP's; whether a read of a queued register waits
   behind held writes; what the host's bus does on a full FIFO. How the CP's writes fill it, for WAIT_CMDFIFO from the
   stream: the entries a type-3 packet takes.
@@ -934,7 +934,8 @@ Environment switches:
     vertical blank that takes the overlay's fields, which releases it (M6 RRG pp. 2-82, 2-228). Low only after such
     an unlock, so with none it passes at once.
   - The 2D and 3D idle and idle-clean conditions wait out the engines' time; with no destination caches, idle is
-    clean. From the stream they are met, because the CP waits for the engines before every packet.
+    clean. From the stream they are met, because the CP waits for the engines before every packet. So is
+    NQWAIT_UNTIL's WAIT_GUI_IDLE, which is stored only (`wait_for_idle_packet_tests`).
   - CRTC2's flip and VLINE, and the DMA, overlay slice-done, external, host and FIFO conditions count as met.
   - A WAIT_UNTIL the host writes stalls at the command FIFO's bottom.
   - WAIT_UNTIL reads 000FDBF1h, the dumps' value, whatever was written; a wait goes by the written value. The
@@ -955,12 +956,13 @@ Environment switches:
   r100_cp_reset expects when it waits for CP_CMDSTRM_BUSY to clear. The pointers, ring registers, scratch registers
   and ME RAM are kept. Clearing it runs the ring, as turning CSQ_MODE on does.
 - **RBBM_CNTL** keeps its fields and has no effect: no write stalls long enough to abort.
-- **Undeclared registers.** CP_CSQ_MODE, CP_DEBUG, NQWAIT_UNTIL, DSTCACHE_CTLSTAT and
+- **Undeclared registers.** CP_CSQ_MODE, NQWAIT_UNTIL, DSTCACHE_CTLSTAT and
   RB2D_DSTCACHE_CTLSTAT keep what is written. RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT read 0. A flush is done
   as soon as it is written.
 - **GUI_IDLE** is latched at reset only. INTA is CNTL & STATUS.
 - **DMA.**
-  - A table runs to its EOL at once, when TABLE_ADDR is written. CP_SYNC is not acted on.
+  - A table runs to its EOL at once, when TABLE_ADDR is written, so CP_SYNC is met: the ME cannot run between its
+    descriptors (`dma_cp_sync_tests`).
   - A byte count that is not a multiple of 4 moves its last dword whole. A table gives up after 65536 descriptors.
   - Afterwards the registers show the last descriptor: addresses past its bytes and a count of 0. LAST_TABLE_NUM
     and CURRENT_TABLE_NUM read (tables + depth − 1) mod depth.

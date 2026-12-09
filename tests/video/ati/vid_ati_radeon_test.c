@@ -4203,6 +4203,23 @@ rbbm_cntl_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* CP_DEBUG (7ECh): RW, [31:0] reserved for debug, reset 0 (M6 RRG
+   p. 2-134). No driver writes it. Declared, so the trace does not take
+   it for a gap; it keeps what is written and acts on nothing. */
+static void
+cp_debug_tests(void)
+{
+    CS           = 0xc000;
+    cpu_state.pc = 0x0042;
+    open_decoded("1");
+    nlines = 0;
+    CHECK(rd(RADEON_CP_DEBUG) == 0);
+    CHECK(logged("RADEON MMIO R [c000:00000042] off=07ec size=4 value=00000000\n"));
+    wr(RADEON_CP_DEBUG, 0xffffffff);
+    CHECK(rd(RADEON_CP_DEBUG) == 0xffffffff);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The ring held at WAIT_CRTC_PFLIP behind a flip, with n scratch writes
    queued behind the wait; the ring as cp_setup leaves it. */
 static void
@@ -10066,28 +10083,39 @@ engine_time_tests(void)
    drivers emit: the stream goes on once the engines are idle. The CP
    holds each packet until the engine work before it has taken its time,
    so a 26h is met as it runs: the scratch write behind it lands with the
-   desktop fill's 1,293 cycles, the engines idle. */
+   desktop fill's 1,293 cycles, the engines idle. So is a ring write of
+   NQWAIT_UNTIL (E50h) WAIT_GUI_IDLE [0], which stalls at the top of the
+   command FIFO until the 2D and 3D engines are idle and the FIFO is
+   empty, a register only the CP's address space has (M6 RRG p. 2-84);
+   no driver writes it. */
 static void
 wait_for_idle_packet_tests(void)
 {
-    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
-                               0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
-                               0xc0002600, 0, 0x00000579, 0xcafe0001 };
-    uint64_t       t0;
+    static const uint32_t waits[2][2] = {
+        { 0xc0002600,      0 }, /* 26h WAIT_FOR_IDLE */
+        { 0x00000e50 >> 2, 1 }  /* NQWAIT_UNTIL WAIT_GUI_IDLE */
+    };
 
-    threed_open();
-    bios_clocks();
-    t0 = tsc;
-    cp_put(sizeof(paint) / 4, paint);
-    CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    tsc = t0 + 1292;
-    dev->eng.timer.callback(dev->eng.timer.priv);
-    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0);
-    tsc = t0 + 1293;
-    dev->eng.timer.callback(dev->eng.timer.priv);
-    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && rd(RADEON_CP_RB_RPTR) == ring_end);
-    CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
-    ati_radeon7000_pci_device.close(dev);
+    for (unsigned w = 0; w < 2; w++) {
+        const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                                   0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                                   waits[w][0], waits[w][1], 0x00000579, 0xcafe0001 };
+        uint64_t       t0;
+
+        threed_open();
+        bios_clocks();
+        t0 = tsc;
+        cp_put(sizeof(paint) / 4, paint);
+        CHECK(desk(639, 479) == 6 && rd(RADEON_SCRATCH_REG0 + 4) == 0);
+        tsc = t0 + 1292;
+        dev->eng.timer.callback(dev->eng.timer.priv);
+        CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0);
+        tsc = t0 + 1293;
+        dev->eng.timer.callback(dev->eng.timer.priv);
+        CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && rd(RADEON_CP_RB_RPTR) == ring_end);
+        CHECK(rd(RADEON_RBBM_STATUS) == 0x140);
+        ati_radeon7000_pci_device.close(dev);
+    }
 }
 
 /* 26h WAIT_FOR_IDLE as ATI's XP drivers send it, one dword: the 2D
@@ -10113,6 +10141,58 @@ wait_for_idle_tests(void)
     dev->eng.timer.callback(dev->eng.timer.priv);
     CHECK(rd(RADEON_SCRATCH_REG0) == 0xcafe0001 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0002);
     CHECK(rd(RADEON_CP_RB_RPTR) == ring_end && rd(RADEON_RBBM_STATUS) == 0x140);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* DMA_GUI_TABLE_ADDR's CP_SYNC [0] keeps the micro engine off the
+   register backbone while the table runs, and TABLE_ADDR is [31:4] (M6
+   RRG p. 2-135). No driver sets it. The table runs whole inside the
+   write, so the ME cannot come between its descriptors: with the CP
+   holding a scratch write behind the desktop fill's time, a table in the
+   GART written with CP_SYNC moves its bytes to video memory and to
+   SCRATCH_REG2 at the write, the held write still waiting; that lands
+   with the fill's time. */
+static void
+dma_cp_sync_tests(void)
+{
+    const uint32_t paint[] = { 0x00000000 | (0x16e0 >> 2), DESKTOP, 0x00000000 | (0x16e8 >> 2), 0x01e00280,
+                               0xc0039a00, GMC_FILL, 0x06060606, 0, (700u << 16) | 500,
+                               0x00000579, 0xcafe0001 };
+
+    threed_open();
+    bios_clocks();
+    put32(IB, GART_LO + 0x2100);
+    put32(IB + 4, FB + 0x100);
+    put32(IB + 8, 16);
+    put32(IB + 16, GART_LO + 0x2110);
+    put32(IB + 20, RADEON_SCRATCH_REG0 + 8);
+    put32(IB + 24, EOL | INTDIS | DAS_DAIC | 4);
+    for (uint32_t i = 0; i < 5; i++)
+        put32(IB + 0x100 + i * 4, 0x11111111u * (i + 1));
+    cp_put(sizeof(paint) / 4, paint);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0);
+    wr(DMA_GUI, (GART_LO + 0x2000) | 1);
+    CHECK(vram32(0x100) == 0x11111111 && vram32(0x10c) == 0x44444444 && rd(RADEON_SCRATCH_REG0 + 8) == 0x55555555);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0 && rd(DMA_GUI + RADEON_DMA_ACT_DSCRPTR) == GART_LO + 0x2010);
+    tsc = dev->eng.timer.ts_integer;
+    dev->eng.timer.callback(dev->eng.timer.priv);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Type-0 BASE_INDEX is [12:0] on the R100 (Linux r100d.h,
+   R100_CP_PACKET0_GET_REG, 1FFFh; the DDX's radeon_reg.h masks 11 bits,
+   as on the Rage 128): a write to index 1578h, MMIO 55E0h, does not reach
+   SCRATCH_REG0 at 15E0h, as it would with bit 12 dropped, and the stream
+   goes on. No driver writes an index of 1000h or more. */
+static void
+type0_index_tests(void)
+{
+    const uint32_t pkt[] = { (0x4000 | RADEON_SCRATCH_REG0) >> 2, 0xcafe0090, (RADEON_SCRATCH_REG0 + 4) >> 2, 0xcafe0091 };
+
+    threed_open();
+    cp_put(sizeof(pkt) / 4, pkt);
+    CHECK(rd(RADEON_SCRATCH_REG0) == 0 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0091);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -10315,6 +10395,7 @@ main(void)
     bus_master_gate_tests();
     buf_swap_vram_tests();
     rbbm_cntl_tests();
+    cp_debug_tests();
     csq_count_tests();
     cp_stat_tests();
     csq_stat_tests();
@@ -10424,6 +10505,8 @@ main(void)
     engine_time_tests();
     wait_for_idle_packet_tests();
     wait_for_idle_tests();
+    dma_cp_sync_tests();
+    type0_index_tests();
     wptr_delay_tests();
     mc_idle_tests();
     dynclk_tests();

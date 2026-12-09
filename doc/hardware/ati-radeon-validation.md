@@ -41,14 +41,17 @@ documents; each fixed gap added a check that failed before its fix.
 | `overlay_tests`, `overlay_gamma_tests`, `overlay_flip_readback_tests`, `overlay_submit_history_tests`, `overlay_window_fields_tests`, `ov1_tests`, `overlay_base_addr_tests`, `overlay_coef_fields_tests`, `overlay_bandwidth_tests`, `overlay_packed_chroma_tests`, `overlay_predownscale_tests`, `overlay_pick_nearest_tests`, `overlay_swap_uv_tests`, `overlay_subpic_regs_tests`, `overlay_subpic_tests`, `overlay_untiled_tests`, `overlay_rgb_format_tests`, `overlay_deinterlace_tests`, `overlay_ecp_div_tests`, `overlay_vscan_tests`, `overlay_index_key_tests`, `overlay_key_mix_tests` | OV0 lock, flip, window, transform (S3.11 and S3.8), keys, gamma unit; FLIP_READBACK at reset, SUBMIT_HISTORY; register fields; OV1's registers; packed chroma on P23, PREDWNSC, PICK_NEAREST, SWAP_UV; the DVD subpicture's registers and blend, SUBPIC_ONLY; no tiling, RGB formats, fields and deinterlace, ECP_DIV, interlace and double scan, the 8 bpp key, CMP_MIX |
 | `irq_tests`, `dma_tests` | GEN_INT_CNTL/STATUS, vblank and vline, bus-master DMA |
 | `dma_regs_tests` | DMA_*_STATUS mask and depths, TABLE_ADDR reading 0, ACT_DSCRPTR and COMMAND after a table |
+| `dma_cp_sync_tests` | DMA_GUI_TABLE_ADDR with CP_SYNC: the table runs whole in the write, a CP write held behind engine time still waiting |
 | `cp_tests`, `cp_wait_tests`, `ov0_flip_wait_tests` | Ring, indirect buffers, microcode RAM, PM4 types, WAIT_UNTIL (the overlay flip too), scratch writeback |
 | `max_fetch_tests` | CP_RB_CNTL MAX_FETCH kept; a ring runs alike under each fetch size |
-| `wait_for_idle_packet_tests` | PACKET3 26h met as it runs: the packet behind it lands with the engine time before it |
+| `wait_for_idle_packet_tests` | PACKET3 26h and a ring NQWAIT_UNTIL WAIT_GUI_IDLE met as they run: the packet behind lands with the engine time before it |
+| `type0_index_tests` | Type-0 BASE_INDEX [12:0]: index 1578h does not reach SCRATCH_REG0 |
 | `threed_cache_ctlstat_tests` | RB3D_DSTCACHE_CTLSTAT and RB3D_ZCACHE_CTLSTAT: Linux's ring flush and the UMS DRM's read-modify-write flush, busy bits reading 0 on both boards |
 | `rptr_copy_tests` | The RPTR copy per RB_BLKSZ block and as the ring empties |
 | `buf_swap_vram_tests` | BUF_SWAP on system memory only: a ring in video memory unswapped, its IB in the GART swapped |
 | `wptr_delay_tests` | CP_RB_WPTR_DELAY's timer and limit on WPTR writes |
 | `rbbm_cntl_tests` | RBBM_CNTL at both offsets, its reset value and fields |
+| `cp_debug_tests` | CP_DEBUG reset and storage, declared in the trace |
 | `csq_count_tests` | CP_CSQ_CNTL's free dwords of each queue |
 | `cp_stat_tests` | CP_STAT's queue busy bits |
 | `csq_stat_tests` | CP_CSQ_STAT's queue pointers |

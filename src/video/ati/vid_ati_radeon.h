@@ -163,6 +163,7 @@
 #define RADEON_CP_ME_CNTL              0x07d0
 #define RADEON_CP_ME_RAM_ADDR          0x07d4 /* then ME_RAM_RADDR and ME_RAM_DATAH */
 #define RADEON_CP_ME_RAM_DATAL         0x07e0
+#define RADEON_CP_DEBUG                0x07ec
 #define RADEON_CP_CSQ_STAT             0x07f8
 #define RADEON_CP_CSQ_APER_PRIMARY     0x1000 /* to 11FCh */
 #define RADEON_CP_CSQ_APER_INDIRECT    0x1300 /* to 13FCh */
