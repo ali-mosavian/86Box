@@ -130,6 +130,11 @@ static void refused_with(nvc *n, const char *id, u32 mthd, u32 data, u32 cls, co
     }
     nvc_m(n, OBJ, mthd, data);
     end_open(n, &t, &p, nvc_sync_error(n, OBJ, "refused"), open);
+    /* The TNT2 stores a refused bind in the object's instance before it raises the error (envytools
+       nv04_pgraph_set_ctx and MthdDmaNotify), and the next bind of the object loads it: the clip bit, or the wrong
+       notifier. The RMs that go on after the error leave it there, so the next case gets a fresh object. */
+    if (cls)
+        nvc_object_free(n, 0x5E);
 }
 
 static void refused(nvc *n, const char *id, u32 mthd, u32 data)
