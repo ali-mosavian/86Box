@@ -51,6 +51,7 @@
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_scanout.h>
 #include <86box/vid_voodoo_texture.h>
+#include <86box/vid_voodoo_vin.h>
 #include <86box/vid_video_input.h>
 #include <86box/vid_philips_tuner.h>
 #include <86box/vid_tv_i2c.h>
@@ -546,17 +547,6 @@ banshee_sign_extend_13(uint32_t v)
     return (v & 0x1000u) ? (int32_t) (v | ~0x1fffu) : (int32_t) v;
 }
 
-static void
-banshee_vmi_write_vram(banshee_t *banshee, uint32_t addr, uint8_t byte, uint32_t y_line)
-{
-    if (addr >= banshee->svga.vram_max)
-        return;
-    banshee->svga.vram[addr]              = byte;
-    banshee->svga.changedvram[addr >> 12] = changeframecount;
-    if (y_line < 2048u)
-        banshee->voodoo->dirty_line[y_line] = 1;
-}
-
 static struct fm_radio_receiver_t *
 banshee_radio(void *priv)
 {
@@ -676,7 +666,8 @@ banshee_vmi_poll(void *priv)
             const uint32_t y_line   = weave ? (2u * dst_y + (odd ? 1u : 0u)) : dst_y;
             const uint32_t row_base = tiled ? (base + (y_line >> 5) * tile_pitch + (y_line & 31u) * 128u)
                                             : (base + y_line * stride);
-            const unsigned pairs    = (vbi_line ? vbi_bytes : lines[y].bytes) / 4u;
+            uint8_t        row[VPX3225D_MAX_WIDTH * 2u]; /* a field's lines are at most VPX3225D_MAX_WIDTH wide */
+            const unsigned pairs    = MIN(vbi_line ? vbi_bytes : lines[y].bytes, sizeof(row)) / 4u;
             int32_t        x_err    = x_err_init;
             uint32_t       dst_x    = 0;
 
@@ -722,14 +713,10 @@ banshee_vmi_poll(void *priv)
                     out_bytes[3] = y1;
                 }
 
-                for (uint32_t b = 0; b < 4u; ++b) {
-                    const uint32_t x_off = dst_x * 4u + b;
-                    const uint32_t addr  = tiled ? (row_base + (x_off & 127u) + (x_off >> 7) * 4096u)
-                                                 : (row_base + x_off);
-                    banshee_vmi_write_vram(banshee, addr, out_bytes[b], y_line);
-                }
+                memcpy(&row[dst_x * 4u], out_bytes, 4u);
                 ++dst_x;
             }
+            voodoo_vin_store_row(banshee->voodoo, row_base, tiled, row, dst_x * 4u, y_line);
             ++dst_y;
         }
 

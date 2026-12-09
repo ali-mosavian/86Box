@@ -252,6 +252,7 @@ add_library(voodoo OBJECT
     vid_voodoo_scanout.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_vin.c
 )
 
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))

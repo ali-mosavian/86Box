@@ -30,6 +30,7 @@
 #include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_gfx3d.h>
 #include <86box/vid_voodoo_scanout.h>
+#include <86box/vid_voodoo_vin.h>
 
 #define FB_SIZE   (1 << 21)
 #define ROW_BYTES 1024
@@ -1841,6 +1842,46 @@ check_banshee_wrap(voodoo_t *voodoo)
     b2d_expect(voodoo, "a copy from across the end of video memory", 35, 10, 0x1234);
 }
 
+/* A row the video-in port captured goes into its buffer in rows, or a tile's 128 bytes then the next tile's, and the
+   pages it wrote and its display line are marked; what lies past video memory is dropped. */
+static void
+check_banshee_video_in(voodoo_t *voodoo)
+{
+    const uint32_t base = 3 * 4096 + 5 * 128;
+    const uint32_t end  = voodoo->vram_max;
+    uint8_t        row[300];
+    int            wrong = 0;
+
+    for (uint32_t k = 0; k < sizeof(row); k++)
+        row[k] = (uint8_t) (k * 7 + 1);
+
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    memset(voodoo->changedvram, 0, (FB_SIZE >> 12) + 1);
+    memset(voodoo->dirty_line, 0, sizeof(voodoo->dirty_line));
+    voodoo_vin_store_row(voodoo, base, 0, row, sizeof(row), 17);
+    if (memcmp(&voodoo->fb_mem[base], row, sizeof(row)) || voodoo->fb_mem[base - 1] || voodoo->fb_mem[base + sizeof(row)])
+        fail("video in: a row is not its bytes in a row");
+    if ((voodoo->changedvram[3] != 2) || voodoo->changedvram[2] || voodoo->changedvram[4] || !voodoo->dirty_line[17])
+        fail("video in: a row's page or line is not marked");
+
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    memset(voodoo->changedvram, 0, (FB_SIZE >> 12) + 1);
+    voodoo_vin_store_row(voodoo, base, 1, row, sizeof(row), 18);
+    for (uint32_t k = 0; k < sizeof(row); k++)
+        wrong |= voodoo->fb_mem[base + (k & 127) + (k >> 7) * 4096] != row[k];
+    if (wrong || voodoo->fb_mem[base + 128] || voodoo->fb_mem[base + 2 * 4096 + 44])
+        fail("video in: a tiled row is not 128 bytes a tile");
+    if ((voodoo->changedvram[3] != 2) || (voodoo->changedvram[4] != 2) || (voodoo->changedvram[5] != 2) || voodoo->changedvram[6])
+        fail("video in: a tiled row's pages are not marked");
+
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    voodoo->vram_max = 2 * 4096;
+    voodoo_vin_store_row(voodoo, voodoo->vram_max - 8, 0, row, 16, 19);
+    voodoo->vram_max = end;
+    if (memcmp(&voodoo->fb_mem[2 * 4096 - 8], row, 8) || voodoo->fb_mem[2 * 4096])
+        fail("video in: a row past video memory is not dropped there");
+}
+
 /* Channel c (red 0, green 1, blue 2) of the CLUT the board's 33 clutData entries make at value v: each 8 values from
    one entry to the next interpolated, rounding down. */
 static int
@@ -2914,6 +2955,7 @@ main(int argc, char **argv)
         check_banshee_host_rows_wait(voodoo);
         check_fifo_draws_waiting_rows(voodoo);
         check_banshee_wrap(voodoo);
+        check_banshee_video_in(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
     }
