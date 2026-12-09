@@ -210,8 +210,11 @@ unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (
 
 ### Performance on the model
 
-3DMark99 Max: 2037 3DMarks, 2591 CPU 3DMarks; the run is 400 emulated seconds in 16 minutes. Before engines took time
-the driver never waited and the intro ran at about 0.3 % of real time (model, engine time).
+3DMark99 Max: 2041 3DMarks, 2596 CPU 3DMarks with gfx3d's span compiler on (2038 / 2593 with it off); the run is
+about 400 emulated seconds. Before engines took time the driver never waited and the intro ran at about 0.3 % of real
+time (model, engine time). 3DMark 2000 at 1024x768x16: 964 3DMarks; its Adventure High Detail scene draws mostly
+black from scene time 5 s (Catalyst 6.11 on XP too; the XP in-box driver and the 7200 draw it). Quake III demo four
+29.2 fps.
 
 ## Windows 98 SE: ATI 4.13.7189 on the Radeon 7200 AGP
 
@@ -343,8 +346,10 @@ sequence, traced with a 320x240 YUY2 overlay at 640x480x8, unkeyed and with a de
 
 ### Performance on the model
 
-Quake III demo four at 512x384, the size its depth clear covers: 1260 frames at 40.8 fps with CFG_ATI_REV_ID 2, 41.0
-fps with 3 (trace runs). 3DMark 2000 was run to Game 1's mission time; no score was recorded.
+Quake III demo four at 512x384, the size its depth clear covers: 1260 frames at 67.4 fps, the same on every build
+back to bcfa1a3711, traced or not, with the span compiler on or off (the 40.8-41.0 fps recorded before came from runs
+set up differently). 3DMark 2000 at 1024x768x16 with hardware T&L: 3295 3DMarks. 3DMark99 Max: 2233 3DMarks with the
+span compiler off.
 
 ## Windows XP SP3: in-box driver 6.14.10.6462
 
@@ -361,7 +366,8 @@ Available; on the 7200 AGP texture acceleration is enabled (traces).
   a 2560-byte pitch (DST_PITCH_OFFSET 4A3800D0h) (trace).
 - On the 7200, Plug and Play installs the driver during the first boot (from `services.exe`), but that boot stays on
   VGA at the welcome screen: `ati2dvag` never touches the chip after the install and the miniport only powers the CRT
-  off. Before that the miniport enumerates the BIOS multimedia table's Rage Theater children, whose start fails
+  off (CRTC_EXT_CNTL 18000800h, sync tristate and CRT off; DAC_CNTL FF60C002h, DAC_PDWN), so the screen goes black,
+  as the model blanks a powered-down DAC. Before that the miniport enumerates the BIOS multimedia table's Rage Theater children, whose start fails
   (CM_PROB_FAILED_START), and the install chain runs about two minutes longer. The second boot comes up as "Default
   Monitor on RADEON 7200 (Microsoft Corporation)", 640x480 at 32 bpp (trace, miniport RE, setup log).
 - The miniport's HwInitialize runs to the interrupt enable and stores its registry values (CRT connected, 640x480x16
