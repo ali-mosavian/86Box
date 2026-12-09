@@ -23,9 +23,14 @@
 #include "quick/qt_quick_windowframe.hpp"
 
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QWindow>
+
+extern "C" {
+#include <86box/86box.h>
+}
 
 using namespace machineui;
 
@@ -585,6 +590,23 @@ TEST_F(MachineWindowTest, CarriesOutTheAppsCommands)
     emit machine.commandTriggered(QStringLiteral("copy_raw_screenshot"));
     emit machine.commandTriggered(QStringLiteral("send_ctrl_alt_esc"));
     EXPECT_EQ(machine.calls, QStringList({ "paused:true", "screenshot:1,1,0", "sendKeys:ctrl_alt_esc" }));
+}
+
+TEST_F(MachineWindowTest, PastesAsTypingByItsKeys)
+{
+    emit machine.commandTriggered(QStringLiteral("paste_as_typing"));
+    EXPECT_EQ(machine.calls, QStringList({ "typeClipboard" }));
+}
+
+/* The input layer keeps every key of the window's own commands from the
+   program in the machine, so each one must do something here */
+TEST_F(MachineWindowTest, EveryCommandWithKeysInTheWindowIsCarriedOut)
+{
+    const QJSValue commands = window->property("commands").value<QJSValue>();
+    for (const accelKey &binding : def_acc_keys) {
+        if (binding.where == ACCEL_MACHINE_WINDOW)
+            EXPECT_TRUE(commands.property(QString::fromUtf8(binding.name)).isCallable()) << binding.name;
+    }
 }
 
 TEST_F(MachineWindowTest, ShowsTheEmulatorsNotices)

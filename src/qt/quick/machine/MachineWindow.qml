@@ -47,6 +47,7 @@ Window {
     readonly property var commands: ({
         send_ctrl_alt_del: () => machine.keyboard.send("ctrl_alt_del"),
         send_ctrl_alt_esc: () => machine.keyboard.send("ctrl_alt_esc"),
+        paste_as_typing: () => machine.keyboard.typeClipboard(),
         fullscreen: () => machine.fullScreen = !machine.fullScreen,
         toggle_ui_fullscreen: () => showBarKeys(),
         screenshot: () => machine.files.screenshot(false, false),
