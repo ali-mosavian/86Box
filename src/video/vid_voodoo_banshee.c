@@ -1576,8 +1576,7 @@ banshee_status(banshee_t *banshee)
     const svga_t *svga         = &banshee->svga;
     int           fifo_entries = FIFO_ENTRIES;
     int           swap_count   = voodoo->swap_count;
-    int           written      = voodoo->cmd_written + voodoo->cmd_written_fifo;
-    int           busy         = (written - voodoo->cmd_read) || (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr) || (voodoo->cmdfifo_depth_rd_2 != voodoo->cmdfifo_depth_wr_2) || RENDER_VOODOO_BUSY(voodoo, 0) || RENDER_VOODOO_BUSY(voodoo, 1) || RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3) || voodoo->voodoo_busy;
+    int           busy         = voodoo_engine_busy(voodoo);
     uint32_t      ret          = 0;
 
     if (fifo_entries < 0x20)
@@ -1606,7 +1605,7 @@ banshee_status(banshee_t *banshee)
         voodoo_wake_fifo_thread(voodoo);
 
 #if 0
-    banshee_log("banshee_status: busy %i  %i (%i %i)  %i   %i %i  %04x(%08x):%08x %08x\n", busy, written, voodoo->cmd_written, voodoo->cmd_written_fifo, voodoo->cmd_read, voodoo->cmdfifo_depth_rd, voodoo->cmdfifo_depth_wr, CS,cs,cpu_state.pc, ret);
+    banshee_log("banshee_status: busy %i  (%i %i %i)  %i   %i %i  %04x(%08x):%08x %08x\n", busy, voodoo->cmd_written, voodoo->cmd_written_fifo, voodoo->cmd_written_fifo_2, voodoo->cmd_read, voodoo->cmdfifo_depth_rd, voodoo->cmdfifo_depth_wr, CS,cs,cpu_state.pc, ret);
 #endif
 
     return ret;

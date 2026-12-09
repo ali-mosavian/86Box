@@ -285,6 +285,25 @@ check_fastfill_alpha_planes(voodoo_t *voodoo)
     expect("depth fill", aux_at(voodoo, 30, 25), 0x1234);
 }
 
+/* The status register reads busy while a render thread has a triangle queued and has not woken to take it: Glide
+   polls it before reading the frame buffer, which Banshee and Voodoo3 read straight from memory. */
+static void
+check_status_busy_while_triangles_queued(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_BANSHEE);
+
+    voodoo->render_threads     = 2;
+    PARAMS_WRITE_IDX(voodoo)   = 1;
+    PARAMS_READ_IDX(voodoo, 0) = 1;
+    expect("busy with a triangle queued for the second thread", voodoo_engine_busy(voodoo), 1);
+    PARAMS_READ_IDX(voodoo, 1) = 1;
+    expect("idle once both threads took it", voodoo_engine_busy(voodoo), 0);
+    voodoo->cmd_written_fifo_2++;
+    expect("busy with a command from the second CMDFIFO not run", voodoo_engine_busy(voodoo), 1);
+    voodoo->cmd_read++;
+    expect("idle once it ran", voodoo_engine_busy(voodoo), 0);
+}
+
 int
 main(void)
 {
@@ -294,6 +313,7 @@ main(void)
     check_nop_clears_counters_after_queued_triangles(voodoo);
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
+    check_status_busy_while_triangles_queued();
     printf("%d failures\n", failures);
     return failures != 0;
 }

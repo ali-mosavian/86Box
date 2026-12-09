@@ -121,6 +121,12 @@ established.
   two fifths of the counts drawing at once. nopCMD clears them once the
   triangles before it are drawn; it cleared them while the render
   threads still drew. gfx3d counts nothing yet.
+- Status busy bits. They stay set while a render thread has a triangle
+  queued, not only while it draws: a woken thread marks itself busy only
+  once it runs. Glide polls them before reading the frame buffer, which
+  Banshee and Voodoo3 read straight from memory, so a read could miss
+  one thread's rows. Banshee's status also left out commands from the
+  second CMDFIFO. Found by the tdglide guest program on a Voodoo3.
 
 ## SLI
 

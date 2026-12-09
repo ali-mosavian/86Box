@@ -396,10 +396,34 @@ voodoo_wake_render_thread(voodoo_t *voodoo)
     }
 }
 
+/* Whether a render thread has triangles: queued in its ring or one under way. Its busy flag alone rises only once
+   the woken thread runs, so a triangle just queued would read as idle. */
+static __inline int
+voodoo_render_busy(voodoo_t *voodoo)
+{
+    for (int i = 0; i < voodoo->render_threads; i++)
+        if (!PARAM_EMPTY(i) || RENDER_VOODOO_BUSY(voodoo, i))
+            return 1;
+    return 0;
+}
+
+/* The status register's busy bits: commands written and not yet run, a CMDFIFO not drained, the FIFO thread at
+   work, or a render thread with triangles. Glide polls them before it reads the frame buffer, which Banshee and
+   Voodoo3 read straight from memory. */
+static __inline int
+voodoo_engine_busy(voodoo_t *voodoo)
+{
+    const int written = voodoo->cmd_written + voodoo->cmd_written_fifo + voodoo->cmd_written_fifo_2;
+
+    return (written - voodoo->cmd_read) || (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr)
+        || (voodoo->cmdfifo_depth_rd_2 != voodoo->cmdfifo_depth_wr_2) || voodoo->voodoo_busy
+        || voodoo_render_busy(voodoo);
+}
+
 static __inline void
 voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
 {
-    while (!PARAM_EMPTY(0) || (voodoo->render_threads >= 2 && !PARAM_EMPTY(1)) || (voodoo->render_threads == 4 && (!PARAM_EMPTY(2) || !PARAM_EMPTY(3))) || RENDER_VOODOO_BUSY(voodoo, 0) || (voodoo->render_threads >= 2 && RENDER_VOODOO_BUSY(voodoo, 1)) || (voodoo->render_threads == 4 && (RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3)))) {
+    while (voodoo_render_busy(voodoo)) {
         /*The events can stay set from the last time a render thread went idle. Where they are manual-reset, the waits below would then return at once and this loop would spin*/
         thread_reset_event(voodoo->render_not_full_event[0]);
         if (voodoo->render_threads >= 2)
