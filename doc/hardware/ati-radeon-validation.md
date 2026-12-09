@@ -100,7 +100,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_wrap_once_tests` | CLAMP_S and CLAMP_T 3, 5, 6 and 7, with and without BORDER_MODE, bilinear a map before and past the texture: mirror once to the last texel or the border, GL_CLAMP's half border at the edge, Mesa's GL modes and Direct3D's MIRRORONCE as ATI's XP driver writes them |
 | `threed_wrapen_tests` | TXFILTER's WRAPEN_S and WRAPEN_T as ATI's Direct3D driver sets them for D3DRS_WRAPn: S and T take the shorter way round the map, on a quad and a line |
 | `threed_fog_source_tests` | Mesa's vertex fog, PP_FOG_COLOR source 0, fogs by the specular alpha, where Mesa puts the factor |
-| `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; none under a W buffer |
+| `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; under a W buffer by W over SE_W0_RANGE (W0_NORMALIZE), perspective-correct |
 | `threed_temp_tests` | TXCBLEND and TXABLEND's T0-T2_EQ_TCUR as ATI's XP Direct3D driver sets them for D3DTA_TEMP: the output read as Tn after, CURRENT too, colour and alpha apart |
 | `threed_stencil_tests` | Stencil ops on both chips: the RV100's as Mesa's radeon_reg.h names them, the R100's as Mesa's radeonStencilOpSeparate says its bug runs them (DEC and INC_WRAP wrap down, DEC_WRAP inverts) |
 | `threed_depth_tiling_tests` | The R100's depth where Mesa's radeon_fbo.c reads it (get_depth_z16, get_depth_z32) in 16-, 24- and 32-bit formats and after a Z-mask clear; the RV100's in rows, as Mesa's radeon_screen.c and the DDX's surfaces have it |

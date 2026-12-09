@@ -57,11 +57,12 @@
  *          combiners (vid_ati_radeon_combine.c), which may reorder the
  *          textures. PP_CNTL's FOG blends towards PP_FOG_COLOR by the
  *          specular or diffuse alpha, or under FOG_TABLE by the fog
- *          table at the pixel's depth. Each texture unit is a gfx3d
- *          texture, its CLAMP codes gfx3d's wraps, but under PP_CNTL's
- *          PLANAR_YUV [20] units 1 and 2 give unit 0 its U and V (the X
- *          server's planar video [2]), one gfx3d planar YUV texture, and
- *          under its BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its
+ *          table at the pixel's depth, Z or the W buffer's W over
+ *          SE_W0_RANGE. Each texture unit is a gfx3d texture, its
+ *          CLAMP codes gfx3d's wraps, but under PP_CNTL's PLANAR_YUV
+ *          [20] units 1 and 2 give unit 0 its U and V (the X server's
+ *          planar video [2]), one gfx3d planar YUV texture, and under
+ *          its BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its
  *          du/dv texels moving the coordinates of the unit BUMPED_MAP
  *          names by PP_ROT_MATRIX (ATI's XP driver, traces).
  *
@@ -129,8 +130,9 @@
  *              TXFILTER); InitD3DDevice and SetTexFilter0-2
  *              (D3DTEXTUREADDRESS WRAP, MIRROR, CLAMP, BORDER and
  *              MIRRORONCE as CLAMP codes 0, 1, 2, 6 and 3);
- *              Rend2Reg_ROP2; Rend2Reg_FOGTABLEMODE and SetupFogTable
- *              (table fog); Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
+ *              Rend2Reg_ROP2; Rend2Reg_FOGTABLEMODE, SetupFogTable and
+ *              Rad1SetRenderStateToHw (table fog, by W under the W
+ *              buffer); Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
  *              ComputeWBufferDepth (the W buffer's formats, range and
  *              clear values, which its and Windows 98 4.13.7189's
  *              traces of WDEPTH.EXE show alike); SetWrapModeByCoordSet
@@ -297,26 +299,29 @@ blending(const radeon_t *dev, gfx3d_state_t *st)
 }
 
 /* RB3D_ZSTENCILCNTL's DEPTH_FORMAT: the depth's bits, its word's bytes,
-   its stencil byte's place (0: none) and where it comes from: Z, or the
+   its stencil byte's place (0: none), where it comes from: Z, or the
    W buffer's float of W (7, 9, 11; ATI's drivers under Direct3D's
-   D3DZB_USEW). No driver writes the float Z formats, 3 and 5, taken as
-   integer Z; the codes not named are 16-bit Z. */
+   D3DZB_USEW), and what indexes the fog table (fog_table): the same
+   depth, W over SE_W0_RANGE as to_gfx3d gives it. No driver writes the
+   float Z formats, 3 and 5, taken as integer Z; the codes not named are
+   16-bit Z. */
 typedef struct depth_format_t {
     uint8_t              bits;
     uint8_t              bytes;
     uint8_t              stencil_shift;
     gfx3d_depth_source_t source;
+    gfx3d_fog_table_t    fog;
 } depth_format_t;
 
 static const depth_format_t depth_formats[16] = {
-    [0]  = { 16, 2, 0,  GFX3D_DEPTH_Z       },
-    [2]  = { 24, 4, 24, GFX3D_DEPTH_Z       },
-    [3]  = { 24, 4, 24, GFX3D_DEPTH_Z       },
-    [4]  = { 32, 4, 0,  GFX3D_DEPTH_Z       },
-    [5]  = { 32, 4, 0,  GFX3D_DEPTH_Z       },
-    [7]  = { 16, 2, 0,  GFX3D_DEPTH_W_FLOAT },
-    [9]  = { 24, 4, 24, GFX3D_DEPTH_W_FLOAT },
-    [11] = { 32, 4, 0,  GFX3D_DEPTH_W_FLOAT },
+    [0]  = { 16, 2, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [2]  = { 24, 4, 24, GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [3]  = { 24, 4, 24, GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [4]  = { 32, 4, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [5]  = { 32, 4, 0,  GFX3D_DEPTH_Z,       GFX3D_FOG_TABLE_DEPTH  },
+    [7]  = { 16, 2, 0,  GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
+    [9]  = { 24, 4, 24, GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
+    [11] = { 32, 4, 0,  GFX3D_DEPTH_W_FLOAT, GFX3D_FOG_TABLE_W_UNIT },
 };
 
 static const depth_format_t *
@@ -1050,17 +1055,21 @@ line_pattern(const radeon_t *dev, gfx3d_line_stipple_t *s)
 
 /* PP_FOG_COLOR's FOG_TABLE [24] with FOG_USE 0, as ATI's XP Direct3D
    driver sets table fog [5]: the fog is the table's at the pixel's
-   depth, entry i at i/255 (its SetupFogTable), FFh none. Under a W
-   buffer the driver indexes it by W over SE_W0_RANGE instead, which
-   gfx3d's tables do not take: not drawn there. */
+   depth, FFh none, the depth format's (depth_formats): Z, entry i at
+   z = i/255, or under a W buffer W over SE_W0_RANGE, entry i at W =
+   i/255 of the far plane, perspective-correct. For fog by W the driver
+   (SetupFogTable, Rad1SetRenderStateToHw) turns its Z buffer into the W
+   buffer, writes the far plane to SE_W0_RANGE and sets W0_NORMALIZE;
+   for fog by Z it turns the W buffer back, FOG_USE 0 in both, so the
+   depth format is taken as what picks the index (inferred). */
 static void
 fog_table(const radeon_t *dev, gfx3d_state_t *st)
 {
     const uint32_t fog = reg(dev, R3D_PP_FOG_COLOR);
 
-    if (!(fog & FOG_TABLE) || ((fog >> FOG_USE_SHIFT) & 3) || (depth_format(dev)->source != GFX3D_DEPTH_Z))
+    if (!(fog & FOG_TABLE) || ((fog >> FOG_USE_SHIFT) & 3))
         return;
-    st->fog_from_table = GFX3D_FOG_TABLE_DEPTH;
+    st->fog_from_table = depth_format(dev)->fog;
     for (unsigned i = 0; i < 256; i++)
         st->fog_table[i] = (uint8_t) dev->fog_table[i];
 }
@@ -1101,7 +1110,7 @@ radeon_gfx3d_begin(radeon_t *dev)
    diffuse alpha, 3 the specular alpha, an FPFOG field in place of either
    (modelled). Under vertex fog source 0 is the specular alpha too: Mesa
    writes it there, "unused for vertex fog", its factor in the specular
-   alpha [7]. Table fog is fog_table's, none under a W buffer. */
+   alpha [7]. Table fog is fog_table's. */
 static float
 fog_of(const radeon_t *dev, const radeon_vertex_t *v)
 {

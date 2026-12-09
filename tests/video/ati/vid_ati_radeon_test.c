@@ -7399,12 +7399,21 @@ threed_fog_source_tests(void)
    the rest 0: red at z 0.25 though the specular alpha says fog, the
    fog's blue at 0.75 though it says none. Index 64 and 64 entries of 0
    fog z 0.375 too, not 0.125. FOG_USE 3 keeps the specular alpha
-   (modelled: no driver sets it with FOG_TABLE). Under a W buffer
-   (DEPTH_FORMAT 7) the driver indexes the table by W, not drawn
-   (open). */
+   (modelled: no driver sets it with FOG_TABLE). Under its W buffer
+   (DEPTH_FORMAT 7, 9, 11) the driver fills entry i for W = i/255 of the
+   far plane, writes the far plane to SE_W0_RANGE and sets SE_COORD_FMT's
+   W0_NORMALIZE: the table read at W over SE_W0_RANGE. Linear fog from W
+   0 to 100 (entry i 255 - i): W 25 and 75 at one z fog a quarter and
+   three quarters, and a triangle from W 10 to W 90 across 128 pixels
+   its perspective-correct W 18 at the middle, not 50. */
 static void
 threed_fog_table_tests(void)
 {
+    const uint32_t ramp[] = { VF_D3D, VF_TRIS | (3u << VF_NUM_SHIFT),
+                              fl(0.0f), fl(0.0f), fl(0.5f), fl(1.0f / 10), 0xffff0000, 0xff000000,
+                              fl(128.0f), fl(0.0f), fl(0.5f), fl(1.0f / 90), 0xffff0000, 0xff000000,
+                              fl(0.0f), fl(128.0f), fl(0.5f), fl(1.0f / 10), 0xffff0000, 0xff000000 };
+
     threed_open();
     wr(R3D_FOG_TABLE_INDEX, 0);
     for (unsigned i = 0; i < 256; i++)
@@ -7427,10 +7436,22 @@ threed_fog_table_tests(void)
     d3d_lit(0.0f, 0.0f, 100.0f, 0.375f, 0xffff0000, 0xff000000);
     CHECK(px(20, 20) == 0xf800);
 
+    wr(R3D_FOG_TABLE_INDEX, 0);
+    for (unsigned i = 0; i < 256; i++)
+        wr(R3D_FOG_TABLE_DATA, 255 - i);
     wr(R3D_PP_FOG_COLOR, 0x010000ff);
-    wr(R3D_RB3D_ZSTENCILCNTL, 7);
-    d3d_lit(0.0f, 0.0f, 100.0f, 0.75f, 0xffff0000, 0xff000000);
-    CHECK(px(20, 20) == 0xf800);
+    wr(R3D_RB3D_DEPTHOFFSET, FB + R3D_DEPTH);
+    wr(R3D_RB3D_DEPTHPITCH, 256);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_Z);
+    wr(R3D_RB3D_ZSTENCILCNTL, (7u << ZS_Z_TEST_SHIFT) | 9); /* ALWAYS, 24-bit W */
+    wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT | SE_Z_PRE_MULT | SE_W0_NORMALIZE);
+    wr(R3D_SE_W0_RANGE, fl(100.0f));
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.5f, 1.0f / 25, 0xffff0000, 0xff000000);
+    CHECK(near565(px(20, 20), 0xbf, 0, 0x40));
+    d3d_vertex_w(0.0f, 0.0f, 100.0f, 0.5f, 1.0f / 75, 0xffff0000, 0xff000000);
+    CHECK(near565(px(20, 20), 0x40, 0, 0xbf));
+    packet3(0x29, sizeof(ramp) / 4, ramp);
+    CHECK(near565(px(63, 2), 0xd1, 0, 0x2e));
     ati_radeon7000_pci_device.close(dev);
 }
 

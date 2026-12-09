@@ -731,9 +731,12 @@ write) when table fog is on (SetupFogTable, Rad1SetRenderStateToHw); no driver w
 The 256 data writes after one index write step the index, as the Rage 128 SDK documents for that chip's
 FOG_TABLE_INDEX and _DATA. The driver sets FOG_TABLE with FOG_USE 0 (Rend2Reg_FOGTABLEMODE). Under a Z buffer entry i
 is the fog at depth i/255, FFh none; under a W buffer it writes SE_W0_RANGE as the fog end, sets SE_COORD_FMT's
-W0_NORMALIZE, and entry i is the fog at W = i/255 times that end (decompiled). The model draws the table by the pixel's
-depth (gfx3d's depth table) under a Z buffer; under a W buffer, which needs a table by W over SE_W0_RANGE that gfx3d
-lacks, it draws no fog.
+W0_NORMALIZE, and entry i is the fog at W = i/255 times that end (decompiled). The driver ties the index to the depth
+buffer: for fog by W, SetupFogTable turns D3DZB_TRUE into USEW and Rad1SetRenderStateToHw writes SE_W0_RANGE and
+W0_NORMALIZE only under USEW; for fog by Z it turns USEW back into TRUE, FOG_USE 0 in both (decompiled). The model
+reads the table at the pixel's depth: z under a Z buffer, and under a W buffer (DEPTH_FORMAT 7, 9, 11) W over
+SE_W0_RANGE, perspective-correct (gfx3d's depth table by W). That the depth format picks the index is inferred from
+the driver; no source names the chip's bit.
 
 A unit with TXFORMAT's CHROMA_KEY_ENABLE keys its texels. A texel is keyed where CHROMA_FUNC holds between the texel
 and PP_CHROMA_COLOR (1D38h), both masked by PP_CHROMA_MASK (1D3Ch) in the texel's format. Under CHROMA_KEY 0 a pixel
@@ -1421,7 +1424,7 @@ The 3D functions:
 | `threed_rect_tests` | The three traced rectangle corner orders |
 | `threed_pixel_tests` | D3D and GL blend codes, alpha test, auxiliary scissors, RE_TOP_LEFT under SCISSOR_ENABLE, fog, TFACTOR stage |
 | `threed_fog_source_tests` | FOG_USE 0 under vertex fog fogs by the specular alpha (0, 80h, FFh) |
-| `threed_fog_table_tests` | The XP driver's table load through 1D50h/1D54h; table fog by depth under a Z buffer, an index restart, FOG_USE 3, none under a W buffer |
+| `threed_fog_table_tests` | The XP driver's table load through 1D50h/1D54h; table fog by depth under a Z buffer, an index restart, FOG_USE 3; by W over SE_W0_RANGE under a W buffer: W 25 and 75 of 100 at one z, the perspective-correct W across a triangle |
 | `threed_texture_tests` | Micro-tiled RGB565 texture |
 | `threed_vertex_order_tests` | FPSPEC and FPFOG after the diffuse colour, before ST0: the specular colour added, the texel S and T pick |
 | `threed_strip_winding_tests` | A culled strip's three triangles: none with back faces culled, all with front faces culled |
@@ -1484,7 +1487,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - TCL_BYPASS against VF_CNTL TCL_ENABLE: which one routes a draw, and what a TCL draw does on the RV100.
 - Whether the R100 family honours AUX_SCISSOR_CNTL as the R200 headers define it (Catalyst programs it on the RV100).
 - Whether source 2 reads the diffuse alpha under vertex fog, the source bits being "unused" there (Mesa). Table fog:
-  the index under a W buffer (W over SE_W0_RANGE, from the driver's table), FOG_USE 2 and 3 with FOG_TABLE, the
+  what picks W over SE_W0_RANGE as the index (modelled: a W depth format), FOG_USE 2 and 3 with FOG_TABLE, the
   interpolation between entries, and what 1D54h reads.
 - The edge weights of CLAMP 6 and 7 (modelled as GL_CLAMP: half the border), and 4 and 5 under BORDER_MODE.
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
@@ -1544,8 +1547,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from
   a primitive's first vertex, and not on cube maps. Textures outside
   VRAM are copied through the memory controller at each draw that samples them.
-- Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) under a Z buffer takes the table at the depth,
-  interpolated between entries; under a W buffer no fog; FOG_USE 2 and 3 keep their vertex source. Shadow compare,
+- Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
+  buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare,
   anti-aliasing and occlusion counts are stored, not drawn.
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.

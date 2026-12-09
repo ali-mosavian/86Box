@@ -573,6 +573,10 @@ on Windows 98's 4.13.7189 and XP's 6.13.3276: the same registers on both
   16 bits with W far ≤ 256.
 - The clear writes W far in the buffer's format to RB3D_DEPTHCLEARVALUE, then a Z-mask clear: D900h, FFFFh (1000
   in 16 bits) or 4242C800h.
+- Table fog by W (decompiled only): SetupFogTable turns ZENABLE TRUE into USEW (on all but one ASIC class of
+  vSetAsicFeatures) and fills entry i for W = i/255 of W far; Rad1SetRenderStateToHw then writes W far to SE_W0_RANGE
+  and sets W0_NORMALIZE at any depth size. Fog by Z turns USEW back into TRUE
+  ([3D](ati-radeon-3d.md#pp_misc-and-pp_fog_color)).
 
 ### What it probes
 
