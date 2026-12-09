@@ -97,6 +97,19 @@ Versions:
 - **Emulator:** a PRMCIO read outside `3B0h`-`3DFh` does nothing.
 - **Report:** `nv`: call `vgaHWGetIOBase` before the first save.
 
+### RIVA 128 PGRAPH DEBUG_0 written as one fixed value
+
+- **Linux:** each state load writes `1230001Fh` to PGRAPH DEBUG_0 (`400080h`): bits 4:0 set together, from the
+  fixed NV3 PGRAPH table. It never pulses bits 3 and 2 on their own and never reads the register back.
+- **Windows:** NVIDIA's RM pulses bits 3 and 2 at each channel context load (`12300018h`, `12300014h`, then
+  `12300010h`; NT4 `nv3_mini` `grLoadChannelContext`), and reads the register back.
+- **Hardware (inferred):** runs; bits 3:0 do not read back (envytools `hwtest/pgraph_state.cc`, mask `13311110h`).
+- **Evidence:** 2.1.17 `src/riva_tbl.h:80-82` (`nv3TablePGRAPH`, entry `20h` = `1230001Fh`), loaded by
+  `src/riva_hw.c:725` (`LOAD_FIXED_STATE(nv3,PGRAPH)`). Debian 5's 2.1.10 on `nv3_pci`: 11 writes, all
+  `W 400080 1230001F`, no read; case `drv-pgraph-nv3-debug0` covers NVIDIA's drivers only.
+- **Emulator:** bit 0 resets the drawing state; the write takes either sequence.
+- **Report:** none needed.
+
 ## nouveau (DRM; DDX on top)
 
 ### Linear DMA objects without the PTE present bit
