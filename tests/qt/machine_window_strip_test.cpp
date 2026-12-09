@@ -241,6 +241,17 @@ TEST_F(MachineWindowStrip, TheFullScreenBarShowsTheSetAndEveryDevice)
 /* With the strip hidden, More reaches the drives: Devices opens the same
    All devices list as the full-screen bar, under the bar, and a drive's
    menu from it */
+/* A device's "Change in Hardware…" opens Hardware at its part, once,
+   though the full-screen bar has a strip of its own */
+TEST_F(MachineWindowStrip, ADevicesHardwareEntryOpensHardwareAtItsPart)
+{
+    QSignalSpy hardware(&machine, &Machine::hardwareRequested);
+    emit devices.hardwareWanted(QStringLiteral("network"));
+    ASSERT_EQ(hardware.count(), 1);
+    ASSERT_EQ(hardware.at(0).size(), 1);
+    EXPECT_EQ(hardware.at(0).at(0).toString(), QStringLiteral("network"));
+}
+
 TEST_F(MachineWindowStrip, MoreReachesEveryDeviceWhileTheStripIsHidden)
 {
     ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));

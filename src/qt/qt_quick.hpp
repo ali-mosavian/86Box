@@ -51,8 +51,9 @@ bool runHardware(const std::function<void()> &saved = {});
    "Restart now", which machine does (EmulatorRestart in
    qt_hardware_page.hpp does what the old Settings dialog did). saved is
    called after a change done at once is saved, as to tell the VM manager.
-   The window and its page go when it closes; machine must outlive it. */
-void openHardware(RunningMachine *machine, const std::function<void()> &saved = {});
+   The window and its page go when it closes; machine must outlive it.
+   A section, such as "network", is shown first, open or not. */
+void openHardware(RunningMachine *machine, const std::function<void()> &saved = {}, const QString &section = {});
 
 /* Loads a window by its type in Beigebox.Ui into the engine, with initial
    values for its properties. Returns it, or null when it can't be loaded. */

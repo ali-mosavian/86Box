@@ -755,7 +755,7 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
                 break;
             }
         case Source::Bus:
-            emit hardwareWanted(QStringLiteral("disks"));
+            emit hardwareWanted(QStringLiteral("storage"));
             return;
         case Source::Network:
             if (entry == QStringLiteral("hardware")) {

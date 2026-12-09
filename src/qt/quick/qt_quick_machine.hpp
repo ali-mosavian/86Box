@@ -331,7 +331,8 @@ public:
     virtual bool             checksForUpdates() const = 0;
 
     // Pages that open elsewhere; they only say so
-    Q_INVOKABLE void openHardware() { emit hardwareRequested(); }
+    /* At one of its sections first, such as "network", or at the top */
+    Q_INVOKABLE void openHardware(const QString &section = {}) { emit hardwareRequested(section); }
     /* At one of its sections first, such as "start", or at the top */
     Q_INVOKABLE void openPreferences(const QString &section = {}) { emit preferencesRequested(section); }
     Q_INVOKABLE void openScreenEffects() { emit screenEffectsRequested(); }
@@ -364,7 +365,7 @@ signals:
     /* The window should come back and to the front */
     void windowShowRequested();
 
-    void hardwareRequested();
+    void hardwareRequested(const QString &section);
     void preferencesRequested(const QString &section);
     void screenEffectsRequested();
     void memoryViewerRequested();

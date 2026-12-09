@@ -69,7 +69,8 @@ Window {
         return section ? section.label : ""
     }
 
-    // Scrolls the page to a section's heading. The section is current even
+    // Scrolls the page to a section's heading, such as "network" when a
+    // device's "Change in Hardware…" opens it. The section is current even
     // when the page ends before its heading reaches the top.
     function showSection(key) {
         for (let i = 0; i < rows.count; i++) {

@@ -273,6 +273,25 @@ TEST_F(PreferencesUi, ShowsEveryPreferenceInItsSection)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A machine asks for a section, such as Folders from its ROM notice: the
+   window goes there, open already or not */
+TEST_F(PreferencesUi, GoesToTheSectionAskedFor)
+{
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    window->resize(window->width(), 400);
+    settle(window);
+    QQuickItem *list = findItem(window->contentItem(), [](const QQuickItem *item) {
+        return item->inherits("QQuickFlickable") && (item->property("contentHeight").toDouble() > item->height() + 100);
+    });
+    ASSERT_NE(list, nullptr);
+    ASSERT_EQ(list->property("contentY").toDouble(), 0);
+
+    EXPECT_TRUE(QMetaObject::invokeMethod(this->window.get(), "showSection", Q_ARG(QVariant, QStringLiteral("advanced"))));
+    settle(window);
+    EXPECT_GT(list->property("contentY").toDouble(), 0);
+}
+
 /* Ticking a box writes the preference at once and says something changed */
 TEST_F(PreferencesUi, ATickReachesThePreferences)
 {

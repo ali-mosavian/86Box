@@ -61,9 +61,6 @@ Rectangle {
     readonly property bool popupOpen: menu.opened || list.opened || sound.opened || imageDialog.opened || diskSet.opened
                                       || confirm.opened || (!!filePicker && filePicker.asking === true)
 
-    // The user wants to change a part in Hardware, named by a row's id
-    signal hardwareWanted(string part)
-
     implicitWidth: compact ? compactRow.implicitWidth : 0
     implicitHeight: 32
     color: compact ? "transparent" : Theme.panel
@@ -84,12 +81,6 @@ Rectangle {
         function onProblem(text) {
             notice.text = text
             strip.pop(notice, strip, 8)
-        }
-
-        function onHardwareWanted(part) {
-            strip.hardwareWanted(part)
-            if (strip.machine)
-                strip.machine.openHardware()
         }
     }
 

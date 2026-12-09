@@ -10,8 +10,6 @@ Window {
 
     required property AppPreferences preferences
     property string productName: ""
-    // A section to show first, by id
-    property string section: ""
 
     width: 1040
     height: 780
@@ -20,7 +18,10 @@ Window {
     color: Theme.bg
     title: qsTr("Preferences")
 
-    Component.onCompleted: if (window.section !== "") page.show(window.section)
+    // Shows a section, by id, as quick::openPreferences asks
+    function showSection(id) {
+        page.show(id)
+    }
 
     Shortcut {
         sequences: [StandardKey.Close]

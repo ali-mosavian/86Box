@@ -289,16 +289,19 @@ protected:
         EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join(QLatin1Char('\n')));
     }
 
-    QQuickWindow *open()
+    /* first runs on the new window before it is laid out, as its opener
+       does */
+    QQuickWindow *open(QVariantMap properties = {}, const std::function<void(QObject *)> &first = {})
     {
         bbquick::setupEngine(&engine);
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport Beigebox.Ui\nHardwareWindow {}\n", QUrl(QStringLiteral("qrc:/test.qml")));
-        window.reset(component.createWithInitialProperties({
-            { "hardware", QVariant::fromValue<QObject *>(&hardware) }
-        }));
+        properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(&hardware));
+        window.reset(component.createWithInitialProperties(properties));
         EXPECT_NE(window, nullptr) << qPrintable(component.errorString());
         auto *quick = qobject_cast<QQuickWindow *>(window.get());
+        if (quick && first)
+            first(quick);
         if (quick)
             settle(quick);
         return quick;
@@ -424,6 +427,27 @@ TEST_F(HardwareUi, TheLastSectionIsCurrentAtThePagesEnd)
     page->setProperty("contentY", 0);
     settle(quick);
     EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("system"));
+}
+
+/* Opened from a machine's device, the page starts at that device's
+   section, and goes to the section asked for while it is open */
+TEST_F(HardwareUi, OpensAtTheSectionAskedFor)
+{
+    const auto showSound = [](QObject *window) { QMetaObject::invokeMethod(window, "showSection", Q_ARG(QVariant, QStringLiteral("sound"))); };
+    QQuickWindow *quick     = open({ { "height", 500 } }, showSound);
+    ASSERT_NE(quick, nullptr);
+    QQuickItem *page = named(quick->contentItem(), QStringLiteral("page"));
+    ASSERT_NE(page, nullptr);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
+    EXPECT_GT(page->property("contentY").toDouble(), 0);
+
+    page->setProperty("contentY", 0);
+    settle(quick);
+    ASSERT_EQ(window->property("currentSection").toString(), QStringLiteral("system"));
+    showSound(window.get());
+    settle(quick);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
+    EXPECT_GT(page->property("contentY").toDouble(), 0);
 }
 
 TEST_F(HardwareUi, AnAddedPartHasItsLinksUnderItsNameAndItsOptionsLeftOfItsList)

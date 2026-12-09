@@ -283,7 +283,7 @@ template <typename Socket, typename Reset>
 static void
 followManager(Socket &socket, EmulatorMachine *machine, Reset reset)
 {
-    QObject::connect(&socket, &Socket::showsettings, machine, &Machine::openHardware);
+    QObject::connect(&socket, &Socket::showsettings, machine, [machine] { machine->openHardware(); });
     QObject::connect(&socket, &Socket::pause, machine, [machine] { machine->setPaused(!machine->paused()); });
     QObject::connect(&socket, reset, machine, [machine] { emit machine->commandTriggered(QStringLiteral("hard_reset")); });
     QObject::connect(&socket, &Socket::request_shutdown, machine, [machine] { emit machine->commandTriggered(QStringLiteral("shut_down")); });
@@ -377,8 +377,8 @@ runQuickMachine(QGuiApplication &app, MachineWindowHost &host)
        showsettings: the Hardware page in this process, which saves as the
        old Settings did. */
     EmulatorRestart restart([&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
-    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart, &host] {
-        quick::openHardware(&restart, [&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); });
+    QObject::connect(machine, &Machine::hardwareRequested, &host, [&restart, &host](const QString &section) {
+        quick::openHardware(&restart, [&host] { host.settingsSaved(MachineWindowHost::Saved::MachineSettings); }, section);
     });
 
     const int ret = runEmulator(app, [] {});

@@ -278,6 +278,15 @@ namespace {
         shown->show();
         shown->requestActivate();
     }
+
+    /* Shows a section of a window opened by openOwnWindow, by its
+       showSection, whether the window was open or not; nothing for none */
+    void
+    showSection(QQuickWindow *window, const QString &section)
+    {
+        if (window && !section.isEmpty())
+            QMetaObject::invokeMethod(window, "showSection", Q_ARG(QVariant, section));
+    }
 }
 
 QQuickWindow *
@@ -395,7 +404,7 @@ runHardware(const std::function<void()> &saved)
 }
 
 void
-openHardware(RunningMachine *machine, const std::function<void()> &saved)
+openHardware(RunningMachine *machine, const std::function<void()> &saved, const QString &section)
 {
     static QPointer<QQuickWindow> shown;
     openOwnWindow(shown, "HardwareWindow", [machine, &saved](QQmlApplicationEngine *engine) {
@@ -407,6 +416,7 @@ openHardware(RunningMachine *machine, const std::function<void()> &saved)
             { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)     },
         };
     });
+    showSection(shown, section);
 }
 
 void
@@ -438,9 +448,9 @@ openPreferences(const std::function<void()> &changed, const QString &section)
         return QVariantMap {
             { QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences) },
             { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)            },
-            { QStringLiteral("section"),     section                                     },
         };
     });
+    showSection(shown, section);
 
     /* Shows what the VM manager passed on while it was in the background */
     if (shown && preferences) {

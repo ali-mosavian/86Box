@@ -239,6 +239,16 @@ Window {
         window: root
     }
 
+    // A device's "Change in Hardware…" opens Hardware at its part; here,
+    // as the window has one strip below and another in full screen
+    Connections {
+        target: root.machine ? root.machine.devices : null
+
+        function onHardwareWanted(section) {
+            root.machine.openHardware(section)
+        }
+    }
+
     Connections {
         target: root.machine ? root.machine.files : null
 

@@ -229,8 +229,9 @@ signals:
     void imageExists(const QString &name);
     /* Something the user should read, such as why an image did not go in */
     void problem(const QString &text);
-    /* The user wants to change a part in Hardware, named by a row's id */
-    void hardwareWanted(const QString &part);
+    /* The user wants to change a part in Hardware, at the Hardware page's
+       section for it, such as "storage" or "network" */
+    void hardwareWanted(const QString &section);
 
 protected:
     /* Sets every row. Rows with the same ids in the same order are updated

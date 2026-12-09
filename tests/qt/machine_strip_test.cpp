@@ -204,6 +204,28 @@ TEST_F(MachineStripTest, NetworkMenuNamesTheConnection)
     EXPECT_EQ(header().value(QStringLiteral("text")).toString(), QStringLiteral("Network 1 · Local Switch"));
 }
 
+/* A hard disk's and a network card's Hardware entries name the Hardware
+   page's sections, which it opens at */
+TEST_F(MachineStripTest, HardwareEntriesNameTheHardwarePagesSections)
+{
+    hdd[0].bus_type = HDD_BUS_SCSI;
+    hdd[0].channel  = 0x12;
+    std::strcpy(hdd[0].fn, "/vm/win98.vhd");
+    stubs::networkCards        = 1;
+    net_cards_conf[0].net_type = NET_TYPE_SLIRP;
+    devices->refresh();
+
+    QSignalSpy wanted(devices, &Devices::hardwareWanted);
+    for (const char *id : { "hdd:scsi", "net:0" }) {
+        const int row = devices->find(QString::fromLatin1(id));
+        ASSERT_GE(row, 0) << id;
+        devices->invoke(row, QStringLiteral("hardware"));
+    }
+    ASSERT_EQ(wanted.count(), 2);
+    EXPECT_EQ(wanted.at(0).at(0).toString(), QStringLiteral("storage"));
+    EXPECT_EQ(wanted.at(1).at(0).toString(), QStringLiteral("network"));
+}
+
 /* Making an image over a file asks first, as the old flash dialog did,
    and makes it over the old one once the user says so */
 TEST_F(MachineStripTest, MakingOverAFileAsksToReplaceIt)
