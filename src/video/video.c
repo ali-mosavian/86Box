@@ -804,7 +804,7 @@ void
 destroy_bitmap(bitmap_t *b)
 {
     if ((b != NULL) && (b->dat != NULL))
-        free(b->dat);
+        free(b->dat - b->guard);
 
     if (b != NULL)
         free(b);
@@ -813,9 +813,13 @@ destroy_bitmap(bitmap_t *b)
 bitmap_t *
 create_bitmap(int x, int y)
 {
-    bitmap_t *b = calloc(1, sizeof(bitmap_t));
+    bitmap_t *b   = calloc(1, sizeof(bitmap_t));
+    uint32_t *dat = calloc((size_t) x * y + BITMAP_GUARD, 4);
 
-    b->dat = calloc((size_t) x * y, 4);
+    if (dat != NULL) {
+        b->guard = BITMAP_GUARD;
+        b->dat   = dat + BITMAP_GUARD;
+    }
     for (int c = 0; c < y; c++)
         b->line[c] = &(b->dat[c * x]);
     b->w = x;

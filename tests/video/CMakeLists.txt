@@ -21,6 +21,25 @@ if(BUILD_TESTING)
     )
     add_test(NAME S3.Display COMMAND s3_display_tests)
 
+    # The svga renderers drawing a pel-panned line left of its buffer.
+    add_executable(svga_render_tests
+        vid_svga_render_test.c
+        vid_s3_test_stubs.c
+        ../../src/video/vid_svga_render.c
+    )
+    target_include_directories(svga_render_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(svga_render_tests PRIVATE
+        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+    )
+    target_link_options(svga_render_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+    )
+    add_test(NAME SVGA.Render COMMAND svga_render_tests)
+
     add_executable(s3_accel_tests
         vid_s3_accel_test.c
         vid_s3_test_stubs.c

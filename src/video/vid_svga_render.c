@@ -823,7 +823,7 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
     if (!(svga->changedvram[changed_offset] || svga->changedvram[changed_offset + 1] || svga->fullchange))
         return;
     p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
-    if (p < svga->monitor->target_buffer->line[0])
+    if (p < svga->monitor->target_buffer->line[0] - svga->monitor->target_buffer->guard)
         return;
 
     if (svga->render_line_offset) {
