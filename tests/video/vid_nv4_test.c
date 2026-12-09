@@ -1574,6 +1574,59 @@ test_2d_dvd_transparent(void)
     }
 }
 
+/* VID017, VID034: a DVD draw whose IMAGEOUT point is negative is clipped at the surface's origin as SIFM's is: DVD and
+   SIFM take the point through one method (envytools' MthdSifmXy, which stores it with its clip status and makes only
+   an odd x a data error). Point (-2, -1), 4x3 pixels of a constant input: pair (0, 1) of rows 0 and 1 is drawn, and
+   nothing before the output. Before, the draw waited in CACHE1. */
+static void
+test_2d_dvd_negative_point(void)
+{
+    static const uint8_t classes[] = { 0x38, 0x88 };
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        const uint32_t pitch = classes[c] == 0x88 ? 0x40 : 0x20;
+        nv3_rig_t     *r;
+        unsigned       wrong = 0;
+
+        if (classes[c] == 0x88 && tnt->board < NV3_RIG_GEFORCE256)
+            continue; /* NV10's class */
+        r = nv4_2d_setup(6, 0x01000000 | classes[c], 0);
+        for (unsigned at = 0; at < 4 * 0x20; at += 4)
+            put32(r, 0x4000 + at, 0xf051a551);
+        for (unsigned at = 0; at < 5 * pitch; at += 4)
+            put32(r, 0x6000 - pitch + at, 0x11223344);
+        nv4_method(r, 1, 0x184, H_VRAM);
+        nv4_method(r, 1, 0x188, H_VRAM);
+        nv4_method(r, 1, 0x18c, H_VRAM);
+        nv4_method(r, 1, 0x300, 0xfffffffe); /* (-2, -1) */
+        nv4_method(r, 1, 0x304, 0x00030004); /* 4x3 */
+        nv4_method(r, 1, 0x308, 0x00010000 | pitch);
+        nv4_method(r, 1, 0x30c, 0x6000);
+        nv4_method(r, 1, 0x310, 0x100000);
+        nv4_method(r, 1, 0x314, 0x100000);
+        nv4_method(r, 1, 0x318, 0x00040004);
+        nv4_method(r, 1, 0x31c, 0x00010020);
+        nv4_method(r, 1, 0x320, 0x4000);
+        nv4_method(r, 1, 0x324, 0);
+        nv4_method(r, 1, 0x328, 0x100000);
+        nv4_method(r, 1, 0x32c, 0x100000);
+        nv4_method(r, 1, 0x330, 0x00040004);
+        nv4_method(r, 1, 0x334, 0x00030020);
+        nv4_method(r, 1, 0x338, 0x4000);
+        nv4_method(r, 1, 0x33c, 0);
+        for (unsigned at = 0; at < 5 * pitch; at += 4) {
+            const uint32_t addr = 0x6000 - pitch + at;
+            const uint32_t expected = (addr == 0x6000 || addr == 0x6000 + pitch) ? 0xf051a551 : 0x11223344;
+            wrong += vram32(r, addr) != expected;
+        }
+        CHECK(!wrong && rd(r, 0x3210) == rd(r, 0x3270),
+              "class %02x: %u words wrong, (0, 0) %08x, (0, 1) %08x, the word before %08x; CACHE1 PUT %03x GET %03x",
+              classes[c], wrong, vram32(r, 0x6000), vram32(r, 0x6000 + pitch), vram32(r, 0x5ffc), rd(r, 0x3210),
+              rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The DVD subpicture steps IMAGEIN's columns by DU_DX from IMAGEIN_POINT's x (rounded to a pixel): each output
    pixel takes the Y at its own step, and each pair the U and V at its first pixel's step in pairs, at half of it,
    filtered as the rows are, and stores them in IMAGEOUT's 4:2:2 order. An 8-pixel ramp (Y 10h + 20h a pixel, U 40h
@@ -8317,6 +8370,7 @@ static const test_t twod_tests[] = {
     { "DVD across a switch",     test_2d_dvd_across_switch      },
     { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
     { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
+    { "DVD negative point",      test_2d_dvd_negative_point     },
     { "GDI text",                test_2d_gdi_text               },
     { "NV1 pattern on 16-bit",   test_2d_nv1_pattern_on_16_bit  },
     { "context methods",         test_2d_context_methods        },

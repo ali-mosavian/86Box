@@ -137,9 +137,10 @@ nv_dvd_blend_overlay(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, c
    pairs at half its first pixel's x, each filtered bilinear as class 77h's centre origin does; x0 is IMAGEIN_POINT's
    x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order, and an overlay of format 1 or 2 is
    blended over them by its alpha (XP 29.57's vppSubPictureEx sends format 1, which nvAlphaBlendCombination sets,
-   or 2). A draw without the output surface bound,
+   or 2). A negative IMAGEOUT point is clipped at the surface's origin, as SIFM's is: the two take it through one
+   method (envytools' MthdSifmXy, which stores it with its clip status). A draw without the output surface bound,
    or with a format, pitch, size or point the methods take only as a data error, is taken and draws nothing; envytools
-   leaves the draw untested. Returns 0 for one the model does not draw. */
+   leaves the draw untested. Returns 0 when the input or overlay cannot be read. */
 static int
 nv_dvd_draw(nv_t *d, unsigned subchannel)
 {
@@ -163,8 +164,6 @@ nv_dvd_draw(nv_t *d, unsigned subchannel)
     if (!(nv_pgraph_valid(d) & 0x10) || !in_color || !out_color || !overlay || ((out_x | width) & 1) ||
         !(pitches & 0xffff) || !out.pitch || in_width < 2 || !in_height)
         return 1;
-    if (out_x < 0 || out_y < 0)
-        return 0;
 
     nv_2d_scaled_t scaled = {
         .dma    = nv_pgraph_object(d, subchannel)[2] & 0xffff,

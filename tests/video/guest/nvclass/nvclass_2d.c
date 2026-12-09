@@ -2725,17 +2725,16 @@ static void case_blit_overlap_pitch(nvc *n, u32 cls)
     nvc_case_end(n, &t);
 }
 
-/* VID017, VID034: a DVD draw with a negative IMAGEOUT point (x -2) is the model's hold; no source gives the draw. The
-   output is 8 x 8 pixels (pairs 0-3) on a 16-pair pitch: pairs 4-14 lie outside any reading of it and are compared;
-   pairs 0-3 and the pair before each row (pair 15 of the row above) are not. */
+/* VID017, VID034: a DVD draw with a negative IMAGEOUT point (x -2) is clipped at the surface's origin, as SIFM's is
+   (nvidia-nv15-2d.md, DVD; envytools' MthdSifmXy stores the point with its clip status). The 8 x 8 output's pixels 0-5
+   take the input's pixels 2-7, its pairs 1-3, as the input steps from the point (the model's sampling); nothing lands
+   before a row's first pair. */
 static void case_dvd_negative_out(nvc *n, u32 cls)
 {
     static nvc_target t, out;
     dvd_args          a;
     u32               h, x, y;
-    nvc_case_begin(n, "%02X-dvd-negative-out-held", cls);
-    if (hold_restarts_guest(n))
-        return;
+    nvc_case_begin(n, "%02X-dvd-negative-out", cls);
     nvc_target_init(n, &t, NVC_S_Y32, 16, 8, 0x80108010u);
     a.in = nvc_vram_alloc(n, 64 * 8, 256);
     dvd_image(n, a.in, DVD_RAMP, 8, 8);
@@ -2754,15 +2753,9 @@ static void case_dvd_negative_out(nvc *n, u32 cls)
     dvd_out_point = 0x0000FFFEu;
     dvd_draw(n, h, &out, &a);
     dvd_out_point = 0;
-    if (!n->skipping && n->case_methods == -1) {
-        nvc_log(n, "  INFO held: the draw waits in CACHE1 (the model's choice; no source gives the draw)");
-        n->case_methods = 0;
-    }
     for (y = 0; y < 8; y++)
-        for (x = 0; x < 16; x++)
-            if (x < 4 || x == 15)
-                t.care[y * t.w + x] = 0;
-    t.note = "the output pairs and the pair before each row are not compared: no source gives the draw";
+        for (x = 0; x < 3; x++)
+            t.ref[y * t.w + x] = dvd_pair(DVD_RAMP, x + 1, y);
     nvc_case_end(n, &t);
 }
 

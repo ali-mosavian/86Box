@@ -1114,7 +1114,7 @@ index 4.
 | `0184h` | DMA_OVERLAY | Handle of `02h`, `3Dh`, `30h` | Subpicture memory. |
 | `0188h` | DMA_IMAGEIN | Handle of `02h`, `3Dh`, `30h` | Input image memory. |
 | `018Ch` | DMA_IMAGEOUT | Handle of `03h`, `3Dh`, `30h` | Output memory (surface index 4). |
-| `0300h` | IMAGEOUT_POINT | Point; X even | |
+| `0300h` | IMAGEOUT_POINT | Point; X even | A negative point is clipped at the surface's origin, as SIFM's: the two take the point through one method (envytools' MthdSifmXy stores it with its clip status). |
 | `0304h` | IMAGEOUT_SIZE | Size; W even | |
 | `0308h` | IMAGEOUT_FORMAT | Pitch `[15:0]`, color `[31:16]`: 1 V8YB8U8YA8, 2 YB8V8YA8U8 | `88h`: pitch a multiple of 64. `38h`: a multiple of 32 below `2000h`. |
 | `030Ch` | IMAGEOUT_OFFSET | Byte offset, 32-byte aligned | |
@@ -1601,10 +1601,11 @@ where no NV15 measurement exists.
   boot, with the Welcome window half drawn, it hung: after the free call the
   RM made no access but its vblank handler's. XP 6.50 on NV5 restarted
   there. NV10 under 3.68, NV15 under 5.32, the NV10 family under 6.50 and
-  71.86 free it each time (2D matrix runs).
-  Not implemented: `38h` and `88h` draws with a negative output point. Every other method leaves CACHE1 or
-  raises an interrupt: the test `2d:methods never wait` sends every method
-  `0100h`–`1FFCh` of every class, with no surface bound, on each board.
+  71.86 free it each time (2D matrix runs). Not implemented: a blit whose
+  source and destination overlap with different pitches (`5Fh`, `9Fh`) and,
+  on the TNT and TNT2, an M2MF copy that faults. Every other method leaves
+  CACHE1 or raises an interrupt: the test `2d:methods never wait` sends every
+  method `0100h`–`1FFCh` of every class, with no surface bound, on each board.
 - Context and operation methods of the NV4-style 2D classes (`4Ah`, `5Ch`–`5Fh`,
   `60h`, `61h`, `76h`, `77h`): PGRAPH runs them itself on NV10 and NV15 while
   `DEBUG_3` bits 29 and 30 are set, as for the native classes. nouveau (Linux 3.2)
@@ -1770,7 +1771,7 @@ where no NV15 measurement exists.
 | IIFC | INDEX_FORMAT value names and nibble order. |
 | SIFC and SIFM | Stretch and scale rounding, CENTER and CORNER origin, bilinear weights and edges, YUV source formats. |
 | TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. The values of texels of another size than the surface's: the model converts them as images do (`7B-tfc-texel-size-convert`); envytools gives the format pair, not the pixels. |
-| DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. A negative IMAGEOUT point or an odd IMAGEIN x: rnndb `nv4_dvd.xml` and envytools' DVD tests give no rule; the model holds the draw (`38`/`88-dvd-negative-out-held` compare the pairs it cannot reach). |
+| DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. The input sampled for pixels a negative IMAGEOUT point clips: the model steps the input from the point as SIFM does (`2d:DVD negative point`, `38`/`88-dvd-negative-out`). |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
 | M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. On the TNT and TNT2 no source gives the fault (NVIDIA's `cl0039.h` names status 4000h for the NV10 family's record); the model holds the copy, and `39-m2mf-limit-fault` logs it there. |
 | `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). The model advances the read index at head 0's next vertical blank, the timing Linux 71.86's Xv and Win98 5.32's OpenGL swaps rely on (`0134h = 0` before `0130h`). |
