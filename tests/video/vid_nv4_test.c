@@ -7658,6 +7658,27 @@ test_3d_celsius_logic_op(void)
     nv3_rig_destroy(r);
 }
 
+/* LINE_WIDTH (380h) keeps 9 bits in RASTER (400E88h) bits 20:12 on the GeForce2 GTS and 8 on the GeForce 256
+   (envytools' MthdCelsiusLineWidth: chipset 10h masks the value to FFh); MMIO keeps all 9 on both. Before, the method
+   kept 8 bits on both chips: the GTS drew a line of 1ABh eighths 0ABh eighths wide. */
+static void
+test_3d_celsius_line_width(void)
+{
+    const int      nv15 = tnt->board >= NV3_RIG_GEFORCE2;
+    const uint32_t kept = nv15 ? 0x1ab : 0xab;
+
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return; /* the NV10 family */
+    nv3_rig_t *r = nv4_2d_setup(4, nv15 ? 0x96 : 0x56, 0);
+
+    nv4_method(r, 1, 0x380, 0x1ab);
+    CHECK(((rd(r, 0x400e88) >> 12) & 0x1ff) == kept && rd(r, 0x3210) == rd(r, 0x3270),
+          "LINE_WIDTH 1ABh: RASTER %08x, CACHE1 PUT %03x GET %03x", rd(r, 0x400e88), rd(r, 0x3210), rd(r, 0x3270));
+    wr(r, 0x400e88, 0x1ffu << 12);
+    CHECK(((rd(r, 0x400e88) >> 12) & 0x1ff) == 0x1ff, "RASTER written 1FFh: %08x", rd(r, 0x400e88));
+    nv3_rig_destroy(r);
+}
+
 /* NV15's Celsius (96h) has COLOR_LOGIC_OP: 0D40h enables it, 0D44h takes one of the 16 GL operations (1500h CLEAR to
    150Fh SET), both kept in BLEND (400E80h) bits 16 and 15:12 (envytools). Mesa 8.0.5's nouveau_vieux sends 0D40h = 0
    in its raster state on the GeForce2 GTS; refused, the method stayed in CACHE1 and glxgears drew one frame in 6 s. */
@@ -9020,6 +9041,7 @@ static const test_t threed_tests[] = {
     { "texture map", test_3d_texture_map },
     { "busy time", test_3d_busy_time },
     { "Celsius logic op", test_3d_celsius_logic_op },
+    { "Celsius line width", test_3d_celsius_line_width },
     { "Celsius spot methods", test_3d_celsius_spot_methods },
     { "Celsius 96h logic op", test_3d_celsius96_logic_op },
     { "3D surface clip", test_3d_surface_clip },

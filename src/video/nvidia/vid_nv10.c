@@ -253,6 +253,7 @@ const nv_chip_t nv10_chip = {
     .celsius                     = 1,
     .celsius_blend_mask          = 0xfff,
     .celsius_short_min_zero      = 1,
+    .celsius_line_width_mask     = 0xff,
 };
 
 static void *

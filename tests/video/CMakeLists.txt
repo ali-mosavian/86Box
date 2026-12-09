@@ -473,7 +473,7 @@ if(BUILD_TESTING)
         "3d:D3D0 triangle" "3d:D3D0 texel origins"
         "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:STATE3D check" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:notify in use" "3d:Celsius warning report" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
         "3d:held across surfaces" "3d:held across images" "3d:held across lines and triangles" "3d:held across M2MF"
-        "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods"
+        "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods" "3d:Celsius line width"
         "3d:DMA texture bus time" "3d:vertex array bus time"
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
         "display:planar banks" "display:cursor address" "display:32-bit cursor" "display:inverting cursor"
@@ -524,7 +524,7 @@ if(BUILD_TESTING)
         "2d:GDI text"
         "2d:NV1 pattern on 16-bit"
         "2d:flip at vblank"
-        "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:DMA texture bus time" "3d:vertex array bus time")
+        "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:Celsius line width" "3d:DMA texture bus time" "3d:vertex array bus time")
     foreach(entry IN LISTS nv15_tests)
         string(FIND "${entry}" ":" colon)
         string(SUBSTRING "${entry}" 0 ${colon} group)

@@ -1247,7 +1247,8 @@ the final combiner once.
 ### Points and lines
 
 POINT_SIZE and LINE_WIDTH are in 1/8 pixel (Mesa writes size × 8; nouveau and
-Mesa initialize both to 8). With point parameters enabled (`96h:0318h`), T&L
+Mesa initialize both to 8). LINE_WIDTH keeps nine bits from NV15 on and eight on
+NV10, whose RASTER still takes nine by MMIO (envytools' MthdCelsiusLineWidth). With point parameters enabled (`96h:0318h`), T&L
 computes a per-vertex size (envytools' LT model; bypass keeps POINT_SIZE):
 
 ```text

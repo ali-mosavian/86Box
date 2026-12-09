@@ -533,6 +533,8 @@ typedef struct nv_chip_t {
     uint32_t celsius_blend_mask;          /* writable BLEND bits */
     uint8_t  celsius_short_min_zero;      /* a vertex short of -32768 becomes -0.0 (NV10; envytools'
                                              pgraph_idx_short_to_float) */
+    uint16_t celsius_line_width_mask;     /* the LINE_WIDTH bits the method keeps: 8 on NV10, 9 from NV15
+                                             (envytools' MthdCelsiusLineWidth) */
     uint32_t graph_canvas_mask;           /* NV3's writable canvas bits: x in the low half, y in the high */
 } nv_chip_t;
 

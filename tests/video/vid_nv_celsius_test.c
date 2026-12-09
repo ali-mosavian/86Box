@@ -933,7 +933,7 @@ test_raster_words(void)
                                           0x477fff00, 0xff00ff00, 0x12345678, 0x1ab };
     static const uint32_t masks[9] = { 0xfcffffcf, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
                                        0xffffffff, 0xffffffff, 0xffffffff, 0x1ff };
-    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff, .celsius_line_width_mask = 0x1ff };
     const nv_class_t *cls = &nv10_celsius_class;
     nv_t *d = calloc(1, sizeof(nv_t));
     uint32_t words[9];

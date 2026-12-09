@@ -1551,7 +1551,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case NV10_3D_COLOR_MASK: raster->color_mask = data & 0x01010101; return 1;
         case NV10_3D_DEPTH_WRITE_ENABLE: raster->depth_write = data & 1; return 1;
         case NV10_3D_SHADE_MODEL: raster->shade_model = data; return 1;
-        case NV10_3D_LINE_WIDTH: raster->line_width = data & 0xff; return 1;
+        case NV10_3D_LINE_WIDTH: raster->line_width = data & d->chip->celsius_line_width_mask; return 1;
         case NV10_3D_POLYGON_OFFSET_FACTOR:
         case NV10_3D_POLYGON_OFFSET_UNITS:
             raster->polygon_offset[(method - NV10_3D_POLYGON_OFFSET_FACTOR) >> 2] = data;
