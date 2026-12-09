@@ -52,7 +52,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
     key[2]  = (uint64_t) tex->format | ((uint64_t) (tex->signed_chroma != 0) << 8) | ((uint64_t) tex->index_shift << 16)
         | ((uint64_t) tex->index_mask << 24) | ((uint64_t) tex->index_base << 32) | ((uint64_t) (tex->zero_extend != 0) << 40)
         | ((uint64_t) (tex->opaque != 0) << 41) | ((uint64_t) (tex->pair_chroma != 0) << 42)
-        | ((uint64_t) (tex->zero_extend == GFX3D_ZERO_EXTEND_COLOR) << 43);
+        | ((uint64_t) (tex->zero_extend == GFX3D_ZERO_EXTEND_COLOR) << 43) | ((uint64_t) gfx3d_texture_chroma_log2(tex, 0) << 44)
+        | ((uint64_t) gfx3d_texture_chroma_log2(tex, 1) << 46);
     /* texels past the clamp extent decode clamped, and an odd 4:2:2 texel at the edge takes chroma from the one its
        wrap leads to */
     key[3]  = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);

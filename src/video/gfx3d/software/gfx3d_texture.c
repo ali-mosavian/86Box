@@ -289,17 +289,16 @@ chroma_pitch(const gfx3d_texture_t *tex, unsigned int k)
 {
     if (tex->chroma_pitch[k])
         return tex->chroma_pitch[k];
-    return gfx3d_level_size(tex->log2_width, gfx3d_chroma_log2(tex->format));
+    return gfx3d_level_size(tex->log2_width, gfx3d_texture_chroma_log2(tex, 0));
 }
 
-/* A planar YUV texel, luma its Y: U and V of the 2 x 2 or 4 x 4 texels it lies in, from their planes. */
+/* A planar YUV texel, luma its Y: U and V of the texels it lies in, from their planes. */
 static uint32_t
 texel_planar(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int u, int v, uint32_t luma)
 {
-    const unsigned int shift = gfx3d_chroma_log2(tex->format);
-    const uint32_t     row   = (uint32_t) v >> shift;
-    const uint32_t     col   = (uint32_t) u >> shift;
-    uint32_t           uv[2];
+    const uint32_t row = (uint32_t) v >> gfx3d_texture_chroma_log2(tex, 1);
+    const uint32_t col = (uint32_t) u >> gfx3d_texture_chroma_log2(tex, 0);
+    uint32_t       uv[2];
 
     for (unsigned int k = 0; k < 2; k++) /* U and V, unsigned */
         uv[k] = gfx3d_read_mem(mem, tex->chroma_offset[k] + row * chroma_pitch(tex, k) + col, 1)
@@ -372,16 +371,14 @@ cube_bytes(const gfx3d_texture_t *tex, uint64_t *begin, uint64_t *end)
 void
 gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
-    const unsigned int shift = gfx3d_chroma_log2(tex->format);
-
     stored_bytes(tex, level, begin, end);
     if (tex->cube)
         cube_bytes(tex, begin, end);
-    if (!shift)
+    if (!gfx3d_format_planar(tex->format))
         return;
     for (unsigned int k = 0; k < 2; k++) { /* and from the first plane's first byte to the last's last */
-        const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> shift) + 1;
-        const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> shift) + 1;
+        const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> gfx3d_texture_chroma_log2(tex, 0)) + 1;
+        const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> gfx3d_texture_chroma_log2(tex, 1)) + 1;
         const uint64_t at   = tex->chroma_offset[k];
         const uint64_t past = at + (rows - 1) * chroma_pitch(tex, k) + cols;
 
@@ -430,7 +427,7 @@ texel_stored(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
 {
     if ((tex->format == GFX3D_FMT_YUYV) || (tex->format == GFX3D_FMT_UYVY))
         return texel_422(mem, tex, level, u, u_next, v);
-    if (gfx3d_chroma_log2(tex->format))
+    if (gfx3d_format_planar(tex->format))
         return texel_planar(mem, tex, u, v, raw);
     return decode_stored(tex, raw);
 }
@@ -506,6 +503,7 @@ reads_alone(const gfx3d_texture_t *tex, unsigned int level)
         case GFX3D_FMT_UYVY:
         case GFX3D_FMT_YUV420:
         case GFX3D_FMT_YUV410:
+        case GFX3D_FMT_YUV_PLANAR:
             return 0;
         default:
             break;
@@ -678,19 +676,44 @@ nearest_coord(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter)
     return u + (weight >= 128);
 }
 
-/* The texel nearest a coordinate c in texels on an axis, as the filter reads it (nearest_coord); under the GL wraps
-   GFX3D_WRAP_CLAMP's, within the map. */
+/* The texel nearest a coordinate c in texels on an axis of a map n texels across, as the filter reads it
+   (nearest_coord); under the GL wraps GFX3D_WRAP_CLAMP's, within the map. */
+static int
+held_nearest(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, int n)
+{
+    const int u = nearest_coord(tex, c, filter);
+
+    if (!gfx3d_wrap_held(wrap))
+        return u;
+    return (u < 0) ? 0 : ((u >= n) ? (n - 1) : u);
+}
+
+/* held_nearest on an axis of log2_size and clamp_size of a level. */
 static int
 nearest_tap(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, unsigned int log2_size,
             uint32_t clamp_size, unsigned int level)
 {
-    const int u = nearest_coord(tex, c, filter);
-    int       n;
+    return held_nearest(tex, c, filter, wrap, (int) gfx3d_wrap_size(log2_size, clamp_size, level, wrap));
+}
 
-    if (!gfx3d_wrap_held(wrap))
-        return u;
-    n = (int) gfx3d_wrap_size(log2_size, clamp_size, level, wrap);
-    return (u < 0) ? 0 : ((u >= n) ? (n - 1) : u);
+/* The texel a filter reads first on an axis of a map n texels across at c texels, and in *weight how much the next
+   weighs, as filter_cell takes them: the nearest texel (held_nearest), or a bilinear filter's left texel from half a
+   texel before c, the next weighing in 256ths, or in weight_bits' fractions unless the filter rule is
+   GFX3D_FILTER_RULE_CELLS. */
+static int
+first_tap(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, int n, uint32_t *weight)
+{
+    int u;
+
+    *weight = 0;
+    if (filter == GFX3D_FILTER_NEAREST)
+        return held_nearest(tex, c, filter, wrap, n);
+    c -= 0.5f;
+    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
+        return linear_cell(tex, c, weight);
+    u       = texel_floor(c);
+    *weight = texel_fraction(c, u, tex->weight_bits ? (float) (1u << tex->weight_bits) : 256.0f);
+    return u;
 }
 
 /* Whether the keys match texel (u, v) of a level, wrapped, the border colour included. */
@@ -714,6 +737,22 @@ nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
 
     return cell_keyed(mem, tex, level, nearest_tap(tex, fu, filter, tex->wrap_s, tex->log2_width, tex->clamp_width, level),
                       nearest_tap(tex, fv, filter, tex->wrap_t, tex->log2_height, tex->clamp_height, level));
+}
+
+/* Four texels, the first, the next across, and the two below them, weighed by fx and fy as filter_cell weighs them:
+   lerped in 256ths, rounded, under GFX3D_FILTER_RULE_CELLS, else in one sum by weight_bits' fractions, else lerped
+   twice. */
+static uint32_t
+weigh_taps(const gfx3d_texture_t *tex, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t fx, uint32_t fy)
+{
+    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
+        return lerp_rounded(lerp_rounded(t00, t10, fx), lerp_rounded(t01, t11, fx), fy);
+    if (tex->weight_bits) {
+        const uint32_t texel[4] = { t00, t10, t01, t11 };
+
+        return weigh_argb(texel, fx, fy, tex->weight_bits);
+    }
+    return gfx3d_lerp_argb(gfx3d_lerp_argb(t00, t10, fx), gfx3d_lerp_argb(t01, t11, fx), fy);
 }
 
 /* The texel a filter makes of a level's texels from (u0, v0): that texel for the nearest filter, else it and the three
@@ -757,49 +796,80 @@ filter_cell(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     }
     *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (t00.keyed || t10.keyed || t01.keyed || t11.keyed)
                                                    : (t00.keyed && t10.keyed && t01.keyed && t11.keyed);
-    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
-        return lerp_rounded(lerp_rounded(t00.argb, t10.argb, fx), lerp_rounded(t01.argb, t11.argb, fx), fy);
-    if (tex->weight_bits) {
-        const uint32_t texel[4] = { t00.argb, t10.argb, t01.argb, t11.argb };
+    return weigh_taps(tex, t00.argb, t10.argb, t01.argb, t11.argb, fx, fy);
+}
 
-        return weigh_argb(texel, fx, fy, tex->weight_bits);
+/* Byte k of a planar YUV texture's texel (u, v) in its plane of w x h texels, wrapped: Y (0) of the level, U (1) or V
+   (2) of their planes, those two unsigned; past the plane under a wrap to the border, border_color's as AYUV8888
+   stores it. */
+static uint32_t
+plane_byte(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, unsigned int k, int u, int v,
+           unsigned int w, unsigned int h)
+{
+    const int      x    = wrap_coord(u, w, tex->wrap_s);
+    const int      y    = wrap_coord(v, h, tex->wrap_t);
+    const uint32_t flip = (k && tex->signed_chroma) ? 0x80 : 0;
+
+    if ((x < 0) || (y < 0))
+        return ((tex->border_color >> (16 - 8 * k)) & 0xff) ^ flip;
+    if (!k)
+        return fetch_raw(mem, tex, level, x, y) & 0xff;
+    return gfx3d_read_mem(mem, tex->chroma_offset[k - 1] + (uint32_t) y * chroma_pitch(tex, k - 1) + (uint32_t) x, 1) ^ flip;
+}
+
+/* A planar YUV texel under chroma_filtered, at (fu, fv) in texels of a level whose wraps keep to w x h: Y, U and V
+   each filtered in its own plane, U and V's at (fu, fv) over the texels a byte of theirs covers on each axis in a plane
+   of w and h over those, rounded up; then converted, alpha FFh. */
+static uint32_t
+sample_planes(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float fu, float fv,
+              gfx3d_filter_t filter, unsigned int w, unsigned int h)
+{
+    uint32_t yuv[3];
+
+    mem = gfx3d_level_memory(mem, tex, level);
+    for (unsigned int k = 0; k < 3; k++) {
+        const unsigned int sx = k ? gfx3d_texture_chroma_log2(tex, 0) : 0;
+        const unsigned int sy = k ? gfx3d_texture_chroma_log2(tex, 1) : 0;
+        const unsigned int pw = ((w - 1) >> sx) + 1;
+        const unsigned int ph = ((h - 1) >> sy) + 1;
+        uint32_t           fx;
+        uint32_t           fy;
+        const int          u0 = first_tap(tex, fu / (float) (1u << sx), filter, tex->wrap_s, (int) pw, &fx);
+        const int          v0 = first_tap(tex, fv / (float) (1u << sy), filter, tex->wrap_t, (int) ph, &fy);
+
+        yuv[k] = plane_byte(mem, tex, level, k, u0, v0, pw, ph);
+        if (filter != GFX3D_FILTER_NEAREST)
+            yuv[k] = weigh_taps(tex, yuv[k], plane_byte(mem, tex, level, k, u0 + 1, v0, pw, ph),
+                                plane_byte(mem, tex, level, k, u0, v0 + 1, pw, ph),
+                                plane_byte(mem, tex, level, k, u0 + 1, v0 + 1, pw, ph), fx, fy)
+                & 0xff;
     }
-    return gfx3d_lerp_argb(gfx3d_lerp_argb(t00.argb, t10.argb, fx), gfx3d_lerp_argb(t01.argb, t11.argb, fx), fy);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, yuv[0], yuv[1], yuv[2]);
 }
 
 static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
-    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
-    float       uu;
-    float       vv;
-    float       one;
-    int         u0;
-    int         v0;
-    uint32_t    fx;
-    uint32_t    fy;
+    const float        fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
+    const float        fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
+    const unsigned int w  = gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s);
+    const unsigned int h  = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
+    uint32_t           fx;
+    uint32_t           fy;
+    int                u0;
+    int                v0;
 
     if (filter == GFX3D_FILTER_DISCARD) {
         *keyed = 1;
         return 0;
     }
-    if (filter == GFX3D_FILTER_NEAREST)
-        return filter_cell(mem, tex, level, filter, nearest_tap(tex, fu, filter, tex->wrap_s, tex->log2_width, tex->clamp_width, level),
-                           nearest_tap(tex, fv, filter, tex->wrap_t, tex->log2_height, tex->clamp_height, level), 0, 0, keyed);
-    uu = fu - 0.5f;
-    vv = fv - 0.5f;
-    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) {
-        u0 = linear_cell(tex, uu, &fx);
-        v0 = linear_cell(tex, vv, &fy);
-    } else {
-        one = tex->weight_bits ? (float) (1u << tex->weight_bits) : 256.0f;
-        u0  = texel_floor(uu);
-        v0  = texel_floor(vv);
-        fx  = texel_fraction(uu, u0, one);
-        fy  = texel_fraction(vv, v0, one);
+    if (tex->chroma_filtered && gfx3d_format_planar(tex->format)) {
+        *keyed = 0; /* no tap is keyed */
+        return sample_planes(mem, tex, level, fu, fv, filter, w, h);
     }
+    u0 = first_tap(tex, fu, filter, tex->wrap_s, (int) w, &fx);
+    v0 = first_tap(tex, fv, filter, tex->wrap_t, (int) h, &fy);
     return filter_cell(mem, tex, level, filter, u0, v0, fx, fy, keyed);
 }
 

@@ -8659,7 +8659,8 @@ test_yuv_matrix(void)
 
 /* A planar YUV texture: Y a byte a texel in the level's rows, U and V a byte each of 2 x 2 texels, 4 x 4 for 4:1:0, in
    planes of their own, rows chroma_pitch apart or the map's width over 2 or 4; its bytes take in the planes, ahead
-   of Y or after it. The compiler draws it as the interpreter does. */
+   of Y or after it. YUV_PLANAR's U and V cover the texels its chroma_log2 gives on each axis. Under chroma_filtered Y,
+   U and V are each filtered in its own plane, then converted. The compiler draws them all as the interpreter does. */
 static void
 test_planar_yuv_texture(void)
 {
@@ -8704,6 +8705,44 @@ test_planar_yuv_texture(void)
     gfx3d_level_bytes(&tex, 0, &begin, &end);
     CHECK((begin == 65) && (end == 128 + 16));
 
+    /* a 4 x 2 4:2:0 of Y 80h, U 00h and FFh, V 80h, its matrix putting Y in red, V in green and U in blue: bilinear at
+       Y texel 1's centre, without chroma_filtered texel 1 takes chroma texel 0's U, 00h; with it U is read at chroma
+       texel 0.75, a quarter of the way to FFh, 3Fh */
+    memset(vram, 0, 128);
+    memset(vram, 0x80, 8);      /* Y */
+    vram[65] = vram[67] = 0xff; /* U: 00h FFh, and again in a second row */
+    vram[96] = vram[97] = 0x40; /* V: 40h, and C0h in a second row */
+    vram[98] = vram[99] = 0xc0;
+    gfx3d_texture_reset(&tex);
+    tex.format           = GFX3D_FMT_YUV420;
+    tex.log2_width       = 2;
+    tex.log2_height      = 1;
+    tex.chroma_offset[0] = 64;
+    tex.chroma_offset[1] = 96;
+    tex.chroma_pitch[0]  = 2;
+    tex.chroma_pitch[1]  = 2;
+    tex.mag_filter       = GFX3D_FILTER_LINEAR;
+    tex.min_filter       = GFX3D_FILTER_LINEAR;
+    tex.yuv.coef[0][0]   = 1;
+    tex.yuv.coef[1][2]   = 1;
+    tex.yuv.coef[2][1]   = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.25f, 0.0f, NULL) == 0xff804000);
+    tex.chroma_filtered = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.25f, 0.0f, NULL) == 0xff80403f);
+
+    /* YUV_PLANAR of U and V a byte each of 2 x 1 texels: Y's second row reads their second row, where 4:2:0 reads
+       their first, both nearest and filtered; its bytes take in both rows */
+    tex.chroma_filtered = 0;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, NULL) == 0xff804000);
+    tex.format         = GFX3D_FMT_YUV_PLANAR;
+    tex.chroma_log2[0] = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, NULL) == 0xff80c000);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xff8040ff);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 0) && (end == 96 + 2 + 2));
+    tex.chroma_filtered = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.75f, 0.0f, NULL) == 0xff80c03f);
+
     if (gfx3d_jit_host_compile) {
         gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
         gfx3d_vertex_t v[3];
@@ -8716,17 +8755,20 @@ test_planar_yuv_texture(void)
             v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
             v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
         }
-        for (int format = 0; format < 2; format++)
-            for (int filter = 0; filter < 2; filter++) {
-                gfx3d_state_t    st;
-                gfx3d_texture_t *t = &st.texture[0];
+        for (int format = 0; format < 3; format++)
+            for (int filter = 0; filter < 4; filter++) {
+                static const gfx3d_format_t formats[3] = { GFX3D_FMT_YUV420, GFX3D_FMT_YUV410, GFX3D_FMT_YUV_PLANAR };
+                gfx3d_state_t               st;
+                gfx3d_texture_t            *t = &st.texture[0];
 
-                compiled_texture_state(&st); /* 8x8: Y 64 bytes, then U and V 16 bytes each, or 4 */
-                t->format           = format ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420;
+                compiled_texture_state(&st); /* 8x8: Y 64 bytes, then U and V 32 bytes each at most */
+                t->format           = formats[format];
+                t->chroma_log2[0]   = 1; /* YUV_PLANAR's 2 x 1 */
                 t->chroma_offset[0] = t->level_offset[0] + 64;
-                t->chroma_offset[1] = t->level_offset[0] + 80;
-                t->mag_filter       = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+                t->chroma_offset[1] = t->level_offset[0] + 96;
+                t->mag_filter       = (filter & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
                 t->min_filter       = t->mag_filter;
+                t->chroma_filtered  = filter >> 1;
                 if (!compiled_draw_matches(jit, &st, v)) {
                     fprintf(stderr, "compiled planar YUV differs: format %d filter %d\n", format, filter);
                     failures++;

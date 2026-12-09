@@ -83,7 +83,10 @@ typedef enum gfx3d_format_t {
        its blue; green above blue in 16 bits, the colour's low bytes (doc/gfx3d/rules.md) */
     GFX3D_FMT_R8,
     GFX3D_FMT_B8,
-    GFX3D_FMT_G8B8
+    GFX3D_FMT_G8B8,
+    /* a texture's: planar as YUV420, U and V a byte each of 2^chroma_log2[0] x 2^chroma_log2[1] texels
+       (gfx3d_texture_t), YUV420's 2 x 2, YUV410's 4 x 4 and the planes between (doc/gfx3d/rules.md) */
+    GFX3D_FMT_YUV_PLANAR
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -731,7 +734,8 @@ typedef struct gfx3d_texel_order_t {
 
 /* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,
    0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1; a
-   4:2:0 texel (u, v) the chroma at (u >> 1, v >> 1) of its planes. All zero: ITU-R BT.601. */
+   4:2:0 texel (u, v) the chroma at (u >> 1, v >> 1) of its planes, a planar one's in general at u and v over the
+   texels a byte of its planes covers. All zero: ITU-R BT.601. */
 typedef struct gfx3d_yuv_matrix_t {
     int32_t      coef[3][3];
     int32_t      offset[3];
@@ -774,10 +778,20 @@ typedef struct gfx3d_texture_t {
        centre of face 0. Drawn by the interpreter alone, never bumped nor a bump map, never in spans. */
     int      cube;
     uint32_t face_offset[GFX3D_CUBE_FACES];
-    /* YUV420 and YUV410, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410, in planes of
-       their own in its memory, in rows chroma_pitch bytes apart; 0: the map's width over 2 or 4, at least 1 */
+    /* YUV420, YUV410 and YUV_PLANAR, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410,
+       2^chroma_log2[0] x 2^chroma_log2[1] for YUV_PLANAR, in planes of their own in its memory, in rows chroma_pitch
+       bytes apart; 0: the map's width over the texels a byte covers across, at least 1 */
     uint32_t chroma_offset[2];
     uint32_t chroma_pitch[2];
+    /* YUV_PLANAR: the log2 of the texels a byte of U or V covers across (0) and down (1), 0 to 2, above 2 as 2 */
+    unsigned int chroma_log2[2];
+    /* a planar YUV texture's Y, U and V each filtered in its own plane at the stage's coordinates, then converted
+       through yuv, alpha FFh: U and V at Y's coordinate in texels over the texels a byte of theirs covers on the axis,
+       in a plane of ceil(n / those texels) where Y's wrap keeps to n texels, with the texture's filters, wraps and
+       weight_bits. A tap past a plane under a wrap to the border reads that plane's byte of border_color as AYUV8888
+       stores it; no tap is keyed. 0: each texel takes the U and V nearest it, converted before the filter. Sampled by
+       the interpreter alone (doc/gfx3d/rules.md). */
+    int chroma_filtered;
     /* one a level, in place of layout and level_pitch; they stay as they are while the texture is drawn with. NULL:
        layout */
     const gfx3d_texel_order_t *order;
@@ -816,7 +830,7 @@ typedef struct gfx3d_texture_t {
        an axis */
     unsigned int       weight_bits;
     gfx3d_filter_rule_t filter_rule;
-    gfx3d_yuv_matrix_t  yuv;           /* of a YUYV, UYVY, AYUV8888, YUV420 or YUV410 texel */
+    gfx3d_yuv_matrix_t  yuv;           /* of a YUYV, UYVY, AYUV8888 or planar texel */
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
@@ -2111,12 +2125,19 @@ extern uint32_t gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d);
 /* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
 extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
 
-/* Of a planar YUV format, the log2 of the texels a side its U and V each cover: 1 for YUV420, 2 for YUV410; else 0.
-   Inline: a texture's texel reads take it. */
+/* Of a planar YUV format, the log2 of the texels a side its U and V each cover: 1 for YUV420, 2 for YUV410; else 0,
+   YUV_PLANAR's being its texture's chroma_log2. Inline: a texture's texel reads take it. */
 static inline unsigned int
 gfx3d_chroma_log2(gfx3d_format_t format)
 {
     return (format == GFX3D_FMT_YUV420) ? 1 : ((format == GFX3D_FMT_YUV410) ? 2 : 0);
+}
+
+/* Whether a format is planar YUV: YUV420, YUV410 or YUV_PLANAR. */
+static inline int
+gfx3d_format_planar(gfx3d_format_t format)
+{
+    return gfx3d_chroma_log2(format) || (format == GFX3D_FMT_YUV_PLANAR);
 }
 
 /* ARGB8888 to the format, without dithering; bits beyond the format are zero. */

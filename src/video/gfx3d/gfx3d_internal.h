@@ -884,6 +884,16 @@ gfx3d_wrap_plain(gfx3d_wrap_t mode)
     return (mode == GFX3D_WRAP_REPEAT) || (mode == GFX3D_WRAP_MIRROR) || (mode == GFX3D_WRAP_CLAMP) || (mode == GFX3D_WRAP_BORDER);
 }
 
+/* Of a planar YUV texture, the log2 of the texels a byte of its U and V covers across (axis 0) or down (1): its
+   format's, or YUV_PLANAR's chroma_log2 held to 2. */
+static inline unsigned int
+gfx3d_texture_chroma_log2(const gfx3d_texture_t *tex, unsigned int axis)
+{
+    if (tex->format != GFX3D_FMT_YUV_PLANAR)
+        return gfx3d_chroma_log2(tex->format);
+    return (tex->chroma_log2[axis] > 2) ? 2 : tex->chroma_log2[axis];
+}
+
 /* Texels across a level that wrapping keeps to on an axis: the level's size, or for the wraps that clamp
    (gfx3d_wrap_clamps) the extent it holds. */
 static inline unsigned int

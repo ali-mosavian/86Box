@@ -53,6 +53,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a texture chain split between memories (`gfx3d_texture_split`) | | by design |
 | a cube map (`samplable`) | the shader samples one face of a 2D map | debt: a cube sampler in the shader |
 | `GFX3D_WRAP_CLAMP_GL` or `_MIRROR_ONCE_GL` on a map short of its level (`clamp_width`, `clamp_height`; `samplable`) | the shader holds the coordinate to the level | debt: the map's size in the shader |
+| a planar texture with `chroma_filtered` (`samplable`) | the decode converts each texel before the shader filters | debt: the planes in the shader |
 | a colour or depth buffer in a `gfx3d_memory_t` of its own | copies come from video memory | by design |
 | a colour buffer that interleaves, or a depth buffer that does and that the draw uses (`log2_interleave`) | copies hold every row of a buffer | debt, until SLI draws on the GPU |
 | a target whose pixels a page splits (`pages_hold`) | copies go a page at a time | by design |

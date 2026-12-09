@@ -2445,7 +2445,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
-   operation, one held to a map short of its level, and one fogged from a table at W. The device runs the other two
+   operation, one held to a map short of its level, one fogged from a table at W, and one filtering a planar texture's
+   chroma in its planes. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2745,6 +2746,18 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.texture[0].clamp_width = 20;
     refused_draw_lands_in_memory(backend, "refused short clamp gl", &st, &refused, 0);
 
+    /* a planar texture whose chroma is filtered in its planes, which the decode converts before the shader filters */
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_YUV420, 3, 1, TEXELS);
+    st.texture[0].chroma_offset[0]     = TEXELS + 64;
+    st.texture[0].chroma_offset[1]     = TEXELS + 128;
+    st.texture[0].mag_filter           = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter           = GFX3D_FILTER_LINEAR;
+    refused                            = st;
+    refused.texture[0].chroma_filtered = 1;
+    refused_draw_lands_in_memory(backend, "refused filtered chroma", &st, &refused, 0);
+
     /* fog from the depth table's rule at W */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -2799,25 +2812,30 @@ test_yuv_matrix(gfx3d_renderer_t *gpu)
     check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
 }
 
-/* Planar YUV texels, 4:2:0 and 4:1:0, as the interpreter converts them: their U and V planes follow Y, where touch
-   changes them in the second and third rounds, and a state with the planes swapped draws between. */
+/* Planar YUV texels, 4:2:0, 4:1:0 and YUV_PLANAR's U and V of 2 x 1 texels, as the interpreter converts them: their U
+   and V planes follow Y, where touch changes them in the second and third rounds, and a state with the planes swapped
+   draws between. */
 static void
 test_planar_yuv(gfx3d_renderer_t *gpu)
 {
-    for (int f = 0; f < 2; f++) {
+    static const gfx3d_format_t formats[3] = { GFX3D_FMT_YUV420, GFX3D_FMT_YUV410, GFX3D_FMT_YUV_PLANAR };
+    static const char *const    names[3]   = { "yuv 4:2:0", "yuv 4:1:0", "yuv planar 2 x 1" };
+
+    for (int f = 0; f < 3; f++) {
         gfx3d_state_t st;
         gfx3d_state_t swapped;
 
         reset_memory();
         target(&st, GFX3D_FMT_ARGB8888);
-        texture(&st, f ? GFX3D_FMT_YUV410 : GFX3D_FMT_YUV420, 3, 1, TEXELS); /* Y 64 bytes, U and V 16 or 4 */
+        texture(&st, formats[f], 3, 1, TEXELS); /* Y 64 bytes, U and V 32, 16 or 4 */
         st.texture_function                 = GFX3D_TEX_REPLACE;
+        st.texture[0].chroma_log2[0]        = 1;
         st.texture[0].chroma_offset[0]      = TEXELS + 64;
         st.texture[0].chroma_offset[1]      = TEXELS + 128;
         swapped                             = st;
         swapped.texture[0].chroma_offset[0] = TEXELS + 128;
         swapped.texture[0].chroma_offset[1] = TEXELS + 64;
-        check_on_device(gpu, f ? "yuv 4:1:0" : "yuv 4:2:0", &st, &swapped, 1);
+        check_on_device(gpu, names[f], &st, &swapped, 1);
     }
 }
 
