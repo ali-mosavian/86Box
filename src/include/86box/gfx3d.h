@@ -817,11 +817,17 @@ typedef struct gfx3d_texture_t {
     int      cube;
     uint32_t face_offset[GFX3D_CUBE_FACES];
     /* faces of sizes of their own: face f a map of 2^face_log2_width[f] x 2^face_log2_height[f] texels, its rows its
-       own width apart, sampled at that size and at the footprint its own texels give; such a cube map samples one
-       level, the first, and clamp_width and clamp_height do not apply to it. 0: every face the map's size. */
+       own width apart or in its face_order, sampled at that size and at the footprint its own texels give; such a cube
+       map samples one level, the first, and clamp_width and clamp_height do not apply to it. 0: every face the map's
+       size. */
     int          face_sizes;
     unsigned int face_log2_width[GFX3D_CUBE_FACES];
     unsigned int face_log2_height[GFX3D_CUBE_FACES];
+    /* under face_sizes alone: face f's texels at the places face_order[f] gives them (gfx3d_texel_order_t, one order of
+       the face's size) from its offset, in place of its rows and of the texture's layout, tiles and order; the bytes it
+       spans are those places'. Each stays as it is while the texture is drawn with. NULL: rows its own width apart.
+       Without face_sizes not read. */
+    const gfx3d_texel_order_t *face_order[GFX3D_CUBE_FACES];
     /* YUV420, YUV410 and YUV_PLANAR, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410,
        2^chroma_log2[0] x 2^chroma_log2[1] for YUV_PLANAR, in planes of their own in its memory, in rows chroma_pitch
        bytes apart; 0: the map's width over the texels a byte covers across, at least 1 */

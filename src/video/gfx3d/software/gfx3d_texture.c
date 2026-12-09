@@ -372,6 +372,10 @@ gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *fac
     face->level_pitch[0] = 0;
     face->clamp_width    = 0;
     face->clamp_height   = 0;
+    if (tex->face_order[f]) {
+        face->order        = tex->face_order[f];
+        face->tiled_levels = 0;
+    }
 }
 
 /* A cube map level's bytes over its faces, each as gfx3d_cube_face places it. */

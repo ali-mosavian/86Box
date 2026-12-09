@@ -959,7 +959,8 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
 
 /* Face f of a cube map as the map of its own it is sampled as: its levels at their offsets moved by face_offset[f],
-   and under face_sizes of the face's size, its rows that width apart, of one level, held to no clamp size. */
+   and under face_sizes of the face's size, its rows that width apart or its texels in face_order[f]'s places, of one
+   level, held to no clamp size. */
 extern void gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *face);
 
 /* Whether a wrap keeps to clamp_width and clamp_height: GFX3D_WRAP_CLAMP and the four after

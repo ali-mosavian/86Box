@@ -8984,6 +8984,117 @@ test_cube_face_sizes(void)
     CHECK((begin == CUBE) && (end == (CUBE + 6 * 128)));
 }
 
+/* Whether stage 0 of st samples each texel of the 4x4 +X face of test_cube_face_order as sized_face_texel has it. */
+static int
+order_face_right(const gfx3d_state_t *st)
+{
+    uint16_t line;
+    float    d[3];
+    int      wrong = 0;
+
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(st, d, &line) != sized_face_texel(0, u, v);
+        }
+    return !wrong;
+}
+
+/* A cube map face of a size of its own in an order of its own (face_order): a 4x4 +X face in rows 16 texels apart,
+   through the order v[y] = 16y, samples its texels, its tiles and the texture's order not read, and spans its 64
+   places' bytes; without the order it reads packed rows, as face_sizes alone does; in 2x2-texel tiles it reads right
+   through their order; without face_sizes the order is not read, every face of the map's size alike. */
+static void
+test_cube_face_order(void)
+{
+    static const uint32_t            col[4]    = { 0, 1, 2, 3 };
+    static const uint32_t            row16[4]  = { 0, 16, 32, 48 };
+    static const uint32_t            tile_u[4] = { 0, 1, 4, 5 };  /* (x >> 1) * 4 + (x & 1) */
+    static const uint32_t            tile_v[4] = { 0, 2, 8, 10 }; /* (y >> 1) * 8 + (y & 1) * 2 */
+    static const gfx3d_texel_order_t padded    = { col, row16, 64 };
+    static const gfx3d_texel_order_t tiled     = { tile_u, tile_v, 16 };
+    static const uint32_t            face_at   = 5 * 128; /* +X last */
+    gfx3d_state_t                    st;
+    gfx3d_texture_t                 *tex = &st.texture[0];
+    uint16_t                         line;
+    uint64_t                         begin;
+    uint64_t                         end;
+    float                            d[3];
+    int                              wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    gfx3d_texture_reset(tex);
+    tex->log2_width      = 3;
+    tex->log2_height     = 3;
+    tex->wrap_s          = GFX3D_WRAP_CLAMP;
+    tex->wrap_t          = GFX3D_WRAP_CLAMP;
+    tex->cube            = 1;
+    tex->face_sizes      = 1;
+    tex->level_offset[0] = CUBE;
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        tex->face_offset[f]      = f ? ((f - 1) * 128) : face_at;
+        tex->face_log2_width[f]  = f ? 3 : 2;
+        tex->face_log2_height[f] = f ? 3 : 2;
+        for (unsigned int i = 0; f && (i < 64); i++)
+            gfx3d_store_le(vram + CUBE + tex->face_offset[f] + 2 * i, 2, sized_face_texel(f, i & 7, i >> 3));
+    }
+    for (unsigned int i = 0; i < 64; i++) /* +X's rows 16 texels apart, its padding red 31 */
+        gfx3d_store_le(vram + CUBE + face_at + 2 * i, 2,
+                       ((i & 15) < 4) ? sized_face_texel(0, i & 15, i >> 4) : (uint16_t) (0xf800 | (i << 5)));
+
+    tex->face_order[0] = &padded;
+    CHECK(order_face_right(&st));
+    for (unsigned int k = 0; k < 8; k++) { /* +Z's rows its own width apart */
+        sized_face_direction(4, (k + 0.5f) / 8.0f, (7 - k + 0.5f) / 8.0f, d);
+        wrong += cube_drawn(&st, d, &line) != sized_face_texel(4, k, 7 - k);
+    }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + face_at + 2 * 64)));
+
+    /* the texture's tiles and order are not the face's */
+    tex->tiled_levels     = 1;
+    tex->log2_tile_width  = 2;
+    tex->log2_tile_height = 1;
+    tex->order            = &tiled;
+    CHECK(order_face_right(&st));
+    tex->tiled_levels = 0;
+    tex->order        = NULL;
+
+    /* NULL: packed rows, texel (u, v) the 4v + u th */
+    tex->face_order[0] = NULL;
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(&st, d, &line) != gfx3d_load_le(vram + CUBE + face_at + 2 * (4 * v + u), 2);
+        }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + face_at + 2 * 16)));
+
+    /* 2x2-texel tiles */
+    for (unsigned int y = 0; y < 4; y++)
+        for (unsigned int x = 0; x < 4; x++)
+            gfx3d_store_le(vram + CUBE + face_at + 2 * (tile_u[x] ^ tile_v[y]), 2, sized_face_texel(0, x, y));
+    tex->face_order[0] = &tiled;
+    CHECK(order_face_right(&st));
+
+    /* without face_sizes: every face of the map's size alike, as without the orders */
+    cube_map(tex, GFX3D_LAYOUT_ROWS);
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++)
+        tex->face_order[f] = &padded;
+    for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+        cube_direction(k, d);
+        wrong += cube_drawn(&st, d, &line) != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+    }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 5 * CUBE_FACE + 32)));
+}
+
 /* A cube stage beside a 2D stage with perspective, either first, as a 2D base and a cube environment map: the cube's
    direction is taken as given, the 2D stage's s and t over its own w, and the texels add, the cube's in red and blue,
    the 2D texture's (texel n green n + 1) in green. */
@@ -13482,6 +13593,7 @@ main(void)
     test_three_textures();
     test_cube_map();
     test_cube_face_sizes();
+    test_cube_face_order();
     test_cube_map_beside_texture();
     test_batch_keeps_each_state();
     test_guard_drew_triangle();
