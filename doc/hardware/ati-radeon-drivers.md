@@ -234,9 +234,8 @@ unit and stage 2, ROPs, colour keys, non-power-of-two textures, stipple, ZPASS (
 
 3DMark99 Max: 2041 3DMarks, 2596 CPU 3DMarks with gfx3d's span compiler on (2038 / 2593 with it off); the run is
 about 400 emulated seconds. Before engines took time the driver never waited and the intro ran at about 0.3 % of real
-time (model, engine time). 3DMark 2000 at 1024x768x16: 964 3DMarks; its Adventure High Detail scene draws mostly
-black from scene time 5 s (Catalyst 6.11 on XP too; the XP in-box driver and the 7200 draw it). Quake III demo four
-29.2 fps.
+time (model, engine time). 3DMark 2000 at 1024x768x16: 964 3DMarks, its Adventure High Detail scene whole since
+40621c0a11 (mostly black from scene time 5 s before, under Catalyst 6.11 on XP too). Quake III demo four 29.1 fps.
 
 ## Windows 98 SE: ATI 4.13.7189 on the Radeon 7200 AGP
 
@@ -368,10 +367,10 @@ sequence, traced with a 320x240 YUY2 overlay at 640x480x8, unkeyed and with a de
 
 ### Performance on the model
 
-Quake III demo four at 512x384, the size its depth clear covers: 1260 frames at 67.4 fps, the same on every build
-back to bcfa1a3711, traced or not, with the span compiler on or off (the 40.8-41.0 fps recorded before came from runs
-set up differently). 3DMark 2000 at 1024x768x16 with hardware T&L: 3295 3DMarks. 3DMark99 Max: 2233 3DMarks with the
-span compiler off.
+Quake III demo four at 512x384, the size its depth clear covers: 1260 frames at 67.4-67.6 fps when Quake III's own
+DirectSound start fails, 40.7-40.9 when it starts (CL_InitCGame 14.4 s against 17.1 s), on one binary and on builds
+back to bcfa1a3711; what makes the guest's sound start is not known. 3DMark 2000 at 1024x768x16 with hardware T&L:
+3295 3DMarks. 3DMark99 Max: 2237 3DMarks with the span compiler on (2233 off).
 
 ## Windows XP SP3: in-box driver 6.14.10.6462
 
@@ -391,7 +390,9 @@ Available; on the 7200 AGP texture acceleration is enabled (traces).
   off (CRTC_EXT_CNTL 18000800h, sync tristate and CRT off; DAC_CNTL FF60C002h, DAC_PDWN), so the screen goes black,
   as the model blanks a powered-down DAC. Before that the miniport enumerates the BIOS multimedia table's Rage Theater children, whose start fails
   (CM_PROB_FAILED_START), and the install chain runs about two minutes longer. The second boot comes up as "Default
-  Monitor on RADEON 7200 (Microsoft Corporation)", 640x480 at 32 bpp (trace, miniport RE, setup log).
+  Monitor on RADEON 7200 (Microsoft Corporation)", 640x480 at 32 bpp (trace, miniport RE, setup log). Since
+  44acba3a7e (the PLL registers the guide names) the first boot reaches the desktop in about 115 emulated seconds;
+  which PLL register the miniport reads is not traced.
 - The miniport's HwInitialize runs to the interrupt enable and stores its registry values (CRT connected, 640x480x16
   default) the same on both boards (trace, RE).
 - EDID by bit-banging GPIO_VGA_DDC (MMIO 60h) (trace).
@@ -660,9 +661,9 @@ RE_WIDTH_HEIGHT 02FF03FFh. While the model clipped the clear to the window, the 
 4 s on under both Catalyst releases and right under the in-box driver; the Z-mask clear has no window
 ([HyperZ](ati-radeon-3d.md#hyperz)).
 
-Speed: 3DMark 2000 at 1024x768x16 with hardware T&L scores 2667 3DMarks on the 7200 under Catalyst 6.11 (462
-emulated seconds), 2533 under 6.13.3276 (466) and 2668 under the in-box driver (462); on the 7000, software T&L, 937
-under Catalyst 6.11 (536) and 1059 under the in-box driver (520) (sessions on the model). Catalyst 6.11 keeps
+Speed: 3DMark 2000 at 1024x768x16 with hardware T&L scores 2650 3DMarks on the 7200 under Catalyst 6.11 (462
+emulated seconds), 2530 under 6.13.3276 (466) and 2663 under the in-box driver (462); on the 7000, software T&L, 929
+under Catalyst 6.11 (538) and 1056 under the in-box driver (520) (sessions on ec81a1a878). Catalyst 6.11 keeps
 its vertex arrays in video memory; on the model each draw's first vertex read then waits for the previous draw's
 rendering, so vertex work and rasterization do not overlap.
 

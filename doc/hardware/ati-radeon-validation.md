@@ -164,31 +164,35 @@ driver facts come from these traces, read by packet and register tallies and by 
 
 ## Driver and workload matrix
 
-Results on the current model unless a build is named. Scores are the guest's own, at the emulated CPU's speed.
+Results on the current model unless a build is named; the Windows cells were last run on ec81a1a878, and the tiling
+fixes after it on Quake III (Catalyst 6.2), DxDiag and GLSTATE (6.13.3276). Scores are the guest's own, at the
+emulated CPU's speed.
 
 | OS and driver | Board | Workload | Result |
 | --- | --- | --- | --- |
 | Video BIOS | 7000, 7200 | POST | Passes; on the 7000 it takes 1.4 s of host time |
 | DOS, video BIOS VBE 2.0 | 7000, 7200 | X-VESA 1.0.3, every graphics mode; Quake 1.06 timedemo demo1 at 640x480x8 VESA; PC Player 100h and 101h | Every mode set right and drawn; 38 of 53 frames at the mode's size, the 15 double-scan modes at their raster (320x400, 320x480, 400x600); text modes back after each. Quake 24.8 fps (7000), 24.7 fps (7200), colours right on both, its mode 13h start frame whole; PC Player 44.0 and 38.2 fps. After X-VESA and Quake, PC Player's status line on the 7000 shows leftovers on its third page (6 of 23 frames at 100h, 9 of 23 at 101h): the 7000 BIOS clears 640 KB at 4F02h, the 7200 BIOS 8 MB ([Bus](ati-radeon-bus.md#vga-window-pages)); run alone on the 7000, 0 of 23. Before 3bbd461776 a text mode kept the last VBE mode and the banked window stayed on its first 64 KB; before bcf6cfd4f2 the 7000's VBE palettes came out wrong; before b67d5438c0 Quake's mode 13h start after X-VESA's 32 bpp modes was drawn at 32 bpp (`vga_depth_tests`) |
 | Win98 SE, Catalyst 6.2 | 7000 | Desktop at 8 bpp; Start menu, Notepad, Explorer drag and maximise | Right: fills, blits, SMALLTEXT, host data, halftone XOR outline; the arrow cursor from e3562b68f5; labels and taskbar text again from 127eebf9c2 (stray marks since a550e0d178) |
-| Win98 SE, Catalyst 6.2 | 7000 | 3DMark99 Max, 800x600 | Runs to its score: 2037 3DMarks, 2591 CPU 3DMarks |
+| Win98 SE, Catalyst 6.2 | 7000 | 3DMark99 Max, 800x600 | Runs to its score: 2040 3DMarks, 2595 CPU 3DMarks, span compiler on |
+| Win98 SE, Catalyst 6.2 | 7000 | 3DMark 2000, 1024x768x16 | 964 3DMarks; Adventure High Detail whole from 40621c0a11 |
 | Win98 SE, Catalyst 6.2 | 7000 | Quake III demo four | Textured, lightmapped, sky and effects right |
 | Win98 SE, Catalyst 6.2 | 7000 | Need for Speed III (Direct3D through DirectX 5) | Intro, menus and race right |
 | Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right; text with two SMALLTEXT headers a glyph under its microcode build (127eebf9c2) |
-| Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.8 fps; GL_RENDERER "Radeon DDR x86" |
-| Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Game 1 lit, fogged, shadows; Game 2 low detail 91.8 fps on its counter; Game 2 corner clipping fixed in 5e35710198 |
+| Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.7 fps with its sound started, 67.5 without; GL_RENDERER "Radeon DDR x86" |
+| Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | 3295 3DMarks; Game 1 lit, fogged, shadows; Game 2 corner clipping fixed in 5e35710198 |
+| Win98 SE, ATI 4.13.7189 | 7200 | 3DMark99 Max | 2237 3DMarks, span compiler on |
 | Win98 SE, ATI 4.13.7189 | 7200 | DirectDraw overlay, 320x240 YUY2 | Bars at the destination, keyed |
 | Win98 SE, ATI 4.13.7189 | 7200 | Need for Speed III | Intro, menus and race right |
 | WinXP SP3, in-box | 7000 | Desktop at 640x480 to 1024x768, 16 and 32 bpp; DxDiag | Right; DirectDraw and Direct3D 7, 8, 9 pass |
-| WinXP SP3, in-box | 7000 | 3DMark 2000 (software T&L), Need for Speed III, Quake III | 3DMark 2000: 1059 3DMarks in 520 emulated s; Need for Speed III right; Quake III stops at "could not load OpenGL subsystem", as the in-box driver has no OpenGL ICD |
-| WinXP SP3, in-box | 7200 | First boot | Stays on VGA at the welcome logo for 900 emulated s; the second boot reaches the desktop in 75 s ([Drivers](ati-radeon-drivers.md)) |
+| WinXP SP3, in-box | 7000 | 3DMark 2000 (software T&L), Need for Speed III, Quake III | 3DMark 2000: 1056 3DMarks in 520 emulated s; Need for Speed III right; Quake III stops at "could not load OpenGL subsystem", as the in-box driver has no OpenGL ICD |
+| WinXP SP3, in-box | 7200 | First boot | Desktop in about 115 emulated s from 44acba3a7e; before, VGA at the welcome logo for 900 s ([Drivers](ati-radeon-drivers.md)) |
 | WinXP SP3, in-box | 7200 | Modes, DxDiag | Pass, Direct3D 7 with its texture in the AGP aperture |
-| WinXP SP3, in-box | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III | 3DMark 2000: 2668 3DMarks in 462 emulated s; Need for Speed III right; Quake III as on the 7000 |
-| WinXP SP3, Catalyst 6.11 | 7000 | Modes, DxDiag, 3DMark 2000 (software T&L), Need for Speed III, Quake III | Pass; 3DMark 2000: 937 3DMarks in 536 emulated s |
+| WinXP SP3, in-box | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III | 3DMark 2000: 2663 3DMarks in 462 emulated s; Need for Speed III right; Quake III as on the 7000 |
+| WinXP SP3, Catalyst 6.11 | 7000 | Modes, DxDiag, 3DMark 2000 (software T&L), Need for Speed III, Quake III | Pass; 3DMark 2000: 929 3DMarks in 538 emulated s, Adventure whole from 40621c0a11; Quake III 37.5 fps |
 | WinXP SP3, Catalyst 6.11 and 6.13.3276, in-box | 7200 | Modes, DxDiag | Pass |
-| WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2667 3DMarks in 462 emulated s (36 minutes of host time), the same on a second copy; Game 2 drawn right after 5e35710198 |
+| WinXP SP3, Catalyst 6.11 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | Runs to its score: 2650 3DMarks in 462 emulated s; Game 2 drawn right after 5e35710198 |
 | WinXP SP3, Catalyst 6.11 | 7200 | Boot, Need for Speed III, Quake III demo four | Right; the start-up screen's logo, a keyed TRANS_BITBLT, from b316885e8e |
-| WinXP SP3, Catalyst 6.13.3276 | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III demo four | 3DMark 2000: 2533 3DMarks in 466 emulated s; the games right |
+| WinXP SP3, Catalyst 6.13.3276 | 7200 | 3DMark 2000 (hardware T&L), Need for Speed III, Quake III demo four | 3DMark 2000: 2530 3DMarks in 466 emulated s; Quake III 62.4 fps; the games right |
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 cube map probe, 82 draws | Each frame as a reference renders it apart from the emulator, but for samples exactly on a texel or face boundary; ValidateDevice passes each. Before fd332456e5 every draw showed face 5 as a flat texture |
 | Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 7 cube map probe, 82 draws | As on XP once the driver's 16 bpp gamma ramp is taken out: every frame one rising function per channel of the reference's |
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 vertex blend probe, 11 draws | Each frame as a reference renders it from Direct3D's rules, no pixel apart outside the quads' edges; ValidateDevice passes each. Before 4b912cab9b the quads stayed unblended and read their weight as their colour |
