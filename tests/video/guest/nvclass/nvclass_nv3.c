@@ -3671,6 +3671,208 @@ static void s_fifo(nvc *n, int phase)
     c_overrun(n);
 }
 
+/* ---- PGRAPH state the RM builds into an object's context (CTX_SWITCH) ---- */
+
+/* A pixel of `t` as stored, all its bits. */
+static u32 raw_pixel(nvc *n, const nvc_target *t, u32 x, u32 y)
+{
+    volatile u8 *p = n->vram.cpu + t->offset + y * t->pitch + x * t->bpp;
+    return t->bpp == 2 ? *(volatile u16 *) p : *(volatile u32 *) p;
+}
+
+/* CTX_SWITCH bit 9 is the high bit of every 16- and 32-bit pixel PGRAPH stores (nv03_pgraph_rop: bit 15, bit 31).
+   The RM builds the context of a 2D object from its patch (the operation and the chroma, plane and stencil bits),
+   the colour format (bits 3:0) and the monochrome format (bit 8) (NT grValidateRender, mthdSetColorFormat,
+   mthdSetMonochromeFormat) and never sets bit 9: a rectangle into a target whose pixels all have the high bit
+   set leaves it clear. */
+static void c_high_bit(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, x, y, k, hi = nvc_fmt_bpp(fmt) == 4 ? 0x80000000u : 0x8000u;
+    nvc_case_begin(n, "1E-high-bit-s%X", fmt);
+    nvc_target_init(n, &t, fmt, 40, 24, 0xFFFFFFFFu);
+    nvc_pipe_init(&p);
+    p.op = 3;
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    t.compare |= hi;
+    for (k = 0; k < t.w * t.h; k++)
+        t.ref[k] |= hi;
+    link(n, o, s, 0x204, 0x0E);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 0x00F8F800u);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(30, 17));
+    for (y = 3; y < 20; y++)
+        for (x = 4; x < 34; x++)
+            nvc_ref_raw(&t, (int) x, (int) y, nvc_encode(fmt, 0x00F8F800u));
+    t.note = "high bit compared: CTX_SWITCH bit 9, clear";
+    nv3_sync(n, "draw");
+    if (!n->skipping)
+        nvc_log(n, "  INFO pixel (10, 8) %08X, (0, 0) %08X", raw_pixel(n, &t, 10, 8), raw_pixel(n, &t, 0, 0));
+    end_case(n, &t);
+}
+
+/* A pattern (18h) in one input of the blend stage (11h): grValidateBlend makes the operation 1Bh with the pattern in
+   the first input (208h) and 1Ch with it in the second (20Ch), as it makes 19h and 1Ah of a surface there. No
+   source gives what PGRAPH stores for 1Bh or 1Ch (envytools nv03_pgraph_rop has neither) and no NVIDIA driver
+   patches a pattern into a blend: the rectangle is logged as INFO, not compared; the rest of the target is. */
+static void c_blend_pattern(nvc *n, u32 op_mode)
+{
+    static nvc_target t;
+    nvc_pipe          p;
+    u32               s, o, op, beta, pat, bits = 0x3CC3A55Au, x, y;
+    nvc_case_begin(n, "11-blend-pattern-%02X", op_mode);
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 40, 24, 0);
+    nvc_target_pattern(n, &t);
+    nvc_pipe_init(&p);
+    s    = surface(n, &t);
+    o    = object(n, 0x1E, 0);
+    op   = object(n, 0x11, 0);
+    beta = object(n, 0x12, 0);
+    pat  = object(n, 0x18, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return;
+    }
+    m(n, pat, 0x300, 0x00100001u);
+    m(n, pat, 0x304, 1);
+    link(n, beta, op, 0x204, 0x31);
+    link(n, op_mode == 0x1B ? pat : o, op, 0x208, 0x0E);
+    link(n, op_mode == 0x1B ? o : pat, op, 0x20C, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    m(n, beta, 0x300, 0x40000000u);
+    m(n, pat, 0x308, 0);
+    m(n, pat, 0x310, 0x800000F8u);
+    m(n, pat, 0x314, 0xFFF80000u);
+    m(n, pat, 0x318, bits);
+    m(n, pat, 0x31C, bits);
+    m(n, o, 0x300, 1);
+    m(n, o, 0x304, 0x00F8F8F8u);
+    m(n, o, 0x400, xy16(4, 3));
+    m(n, o, 0x404, xy16(30, 17));
+    for (y = 3; y < 20; y++)
+        for (x = 4; x < 34; x++)
+            t.care[y * t.w + x] = 0;
+    t.note = "rectangle logged as INFO, not compared: no source gives operations 1Bh and 1Ch";
+    nv3_sync(n, "draw");
+    nvc_log_block(n, &t, 4, 3, 8, 4, "rectangle");
+    end_case(n, &t);
+}
+
+/* NOTIFY style 1 with no event: when the next method completes PGRAPH raises INTR bit 28 and grService hands
+   notifyMethodComplete the style from NOTIFY bits 23:20, which writes the object's record; osNotifyEvent finds no
+   event (the NT RM has no call to add one). The channel goes on: a rectangle after it draws. */
+static void c_notify_style1(nvc *n)
+{
+    static nvc_target t;
+    volatile u8      *own = record(n, REC_CASE);
+    nvc_pipe          p;
+    u32               s, o;
+    nvc_case_begin(n, "1E-notify-style-1");
+    if (!(o = notify_start(n, &t, &p, H_NOTIFY_CASE, &s)))
+        return;
+    record_clear(own);
+    m(n, o, 0x104, 1);
+    second_rect(n, o, &t, &p, colors[1]);
+    nv3_sync(n, "notify");
+    record_log(n, "own", own);
+    nvc_check(n, record_written(own) && record_status(own) == 0 && record_handle(own) == o,
+              "the RM wrote the rectangle's record (notifyMethodComplete)");
+    m(n, o, 0x304, colors[2]);
+    m(n, o, 0x400, xy16(30, 2));
+    m(n, o, 0x404, xy16(6, 18));
+    nvc_ref_rect(&t, &p, 30, 2, 6, 18, 0xFF000000u | colors[2]);
+    nv3_sync(n, "after");
+    end_case(n, &t);
+}
+
+static void s_probe(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_high_bit(n, NVC_S_X1R5G5B5);
+    c_high_bit(n, NVC_S_X8R8G8B8);
+    c_blend_pattern(n, 0x1B);
+    c_blend_pattern(n, 0x1C);
+    c_notify_style1(n);
+}
+
+/* ---- the media port, 4Fh: Write (300h-308h: size, index, data) stores the data at PME 200E00h + 4 * index, one
+   byte a word for sizes 2-4, the whole word for size 1; Read (30Ch-314h) gathers the words back into info32 of slot
+   1 of the object's notifiers (9x sub_C0048F7F, NT class04FWrite and class04FRead). SetInterruptNotify (318h) sets
+   PME INTR_EN bit 16; the media port's interrupt, which only a device on the port raises, would have class04F_VMI
+   write slot 2. The model keeps PME as storage. ---- */
+
+static u32 media_start(nvc *n)
+{
+    u32 o = object(n, 0x4F, 0);
+    if (n->case_refused || !wide_notifier) {
+        n->case_refused = 1;
+        skip_case(n, "class or notifier refused");
+        return 0;
+    }
+    m(n, o, 0x180, H_NOTIFY_WIDE);
+    return o;
+}
+
+/* Writes `data` of `size` bytes at `index` and reads it back: 1 when slot 1 came with it. */
+static int media_round_trip(nvc *n, u32 o, u32 size, u32 index, u32 data)
+{
+    volatile u8 *slot1 = record(n, REC_WIDE + 0x10);
+    record_clear(slot1);
+    m(n, o, 0x300, size);
+    m(n, o, 0x304, index);
+    m(n, o, 0x308, data);
+    m(n, o, 0x30C, size);
+    m(n, o, 0x310, index);
+    m(n, o, 0x314, 0);
+    nv3_sync(n, "read");
+    record_wait(n, slot1);
+    record_log(n, "slot 1", slot1);
+    return record_written(slot1) && !record_status(slot1) && record_handle(slot1) == data;
+}
+
+static void c_media_rw(nvc *n)
+{
+    u32 o;
+    nvc_case_begin(n, "4F-media-write-read");
+    if (!(o = media_start(n)))
+        return;
+    nvc_check(n, media_round_trip(n, o, 4, 0x10, 0x5AC3E718u), "size 4: the bytes back in slot 1 (200E40h-200E4Ch)");
+    nvc_check(n, media_round_trip(n, o, 1, 0x20, 0x13579BDFu), "size 1: the word back in slot 1 (200E80h)");
+    end_case(n, 0);
+}
+
+static void c_media_interrupt(nvc *n)
+{
+    volatile u8 *slot2 = record(n, REC_WIDE + 0x20);
+    u32          o;
+    nvc_case_begin(n, "4F-media-interrupt-notify");
+    if (!(o = media_start(n)))
+        return;
+    record_clear(slot2);
+    m(n, o, 0x318, 0);
+    nv3_sync(n, "enable");
+    record_log(n, "slot 2", slot2);
+    nvc_check(n, !record_written(slot2), "no media port interrupt without a device on the port");
+    nvc_check(n, media_round_trip(n, o, 4, 0x11, 0x0F1E2D3Cu), "the object takes methods after it");
+    end_case(n, 0);
+}
+
+static void s_media(nvc *n, int phase)
+{
+    if (!phase)
+        return;
+    c_media_rw(n);
+    c_media_interrupt(n);
+}
+
 /* ---- suites ---- */
 
 static void s_2d(nvc *n, int phase)
@@ -3725,7 +3927,8 @@ static void s_d3d(nvc *n, int phase)
 static const nvc_suite nv3_suites[] = { { "rm", s_rm },     { "2d", s_2d },         { "forms", s_forms },
                                         { "48", s_d3d },     { "trap", s_trap },     { "fmt", s_fmt },
                                         { "err", s_err },    { "notify", s_notify }, { "chan", s_chan },
-                                        { "fifo", s_fifo },  { 0, 0 } };
+                                        { "probe", s_probe }, { "media", s_media },  { "fifo", s_fifo },
+                                        { 0, 0 } };
 
 /* ---- start-up ---- */
 

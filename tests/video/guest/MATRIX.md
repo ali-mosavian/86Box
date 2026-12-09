@@ -102,6 +102,9 @@ recorded driver runs (boot, mode sets, standby, overlay).
 | DAC load detection | NV4-NV15 Win98 and XP | as above | TEST_CONTROL written 0 or 10000h only; 680610h never read | PDA016 |
 | NVPLL, AGP registers | NV3 | 3.37, 3.43 | 680500h and PCI 40h-4Fh never accessed | PDA002, PCI018, PCI020, PCI021 |
 | DMA pusher | NV3 | 3.37, 3.43 | 3.37 sets DMA_TARGET 2 and the page table once and never starts it; 3.43 never sets it up; client channels are PIO | PFI070, PFI071, PFI084-PFI086, PFI098 |
+| PGRAPH class 1Dh | NV3 | 3.37, 3.43 | the RMs' create functions give classes 01h-03h, 05h-0Eh, 10h-12h, 14h, 15h, 17h, 18h and 1Ch (`grCreateRender` and the other `grInitCommon` callers in nv3_mini, NT4 and XP 3.43); the traces show RM 1Dh as HW 0Bh and no HW 1Dh | N3C029 |
+| clip rectangles | NV3 | 3.37, 3.43 | 400690h-4006A0h written only as context loads, CTRL 0 and full-screen rectangles (nvclass and driver recordings); 3.43 has no clip-list code; 3.37's (PM API 3F5h) is reached only through NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which no 3.37 component calls | N3C062, N3C066, N3C173, PGR120 |
+| PME interrupts | NV3 | 3.37, 3.43 | 4Dh and 4Fh granted, 4Eh refused (5); 4Dh capture and 4Fh's media port interrupt need a device on the media port, which the boards lack; 4Fh `318h` sets INTR_EN bit 16 and no record follows (`4F-media-interrupt-notify`) | PMC002, N3M002 |
 
 ## Reading it
 

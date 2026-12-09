@@ -88,6 +88,8 @@ Phase-1 suites of `nvclass3.exe` test what the RM does with the state the chip l
 | --- | --- |
 | `notify` | `104h` style 1 with an event (9x call 10, a Win32 event through `OpenVxDHandle`; the NT RM has none, so the case is refused there); `104h` then a trapped `300h`, after which a draw must not notify again; M2MF `328h` = 1, whose record the RM writes into the buffer notifier (`308h`), not the object's own (`100h`) |
 | `chan` | SIFM and image to memory in two PIO channels of one client: the first channel's parameters hold across the second's draw |
+| `probe` | CTX_SWITCH as the RM builds it: a rectangle into 16- and 32-bit targets whose pixels have the high bit set (the RM never sets bit 9, so it is cleared); a pattern in either input of the blend stage (operations 1Bh and 1Ch, pixels logged only); `104h` style 1 with no event (INTR bit 28, the record written, the channel goes on) |
+| `media` | the media port 4Fh: Write and Read through PME 200E00h on, the value back in slot 1; SetInterruptNotify (PME INTR_EN bit 16) with no device on the port, so no slot-2 record |
 | `fifo` | a handle the channel has no object for (a CACHE1 cache error); an overrun, 262 writes without reading the free count, for the RM's runout handler to resend from RAMRO |
 
 `2d` phase 1 also runs `16-plane-s7-saved`: the mask image solid set and a second one loaded as colour key before

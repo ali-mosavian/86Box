@@ -44,6 +44,8 @@ drv-pfifo-shadows	PFI047	NV10 NV15	*	boot	R r:0032A4-0032AC?	29.57 nvHalFifoServ
 drv-pfifo-nv3-retry	PFI065	NV3	*	boot	W r:002040 ; R r:002040 =last	NT4 nv3_mini stateFifo writes WAIT_RETRY = FFh, the XP in-box driver 1 (traced); envytools nv1_pfifo.xml
 drv-pfifo-nv3-config0	PFI073	NV3	*	boot	W r:002200 ; R r:002200 =last	NT4 nv3_mini stateFifo writes CONFIG_0 (7C0300h from nv3rm 3.37)
 drv-pfifo-nv3-cache1	PFI090	NV3	*	boot	R r:003300-0035FC	NT4 nv3_mini fifoService reads the CACHE1 method and data entries of the faulting method
+drv-nv3-prmvio	N3M009	NV3	*	boot	W r:0C03C4-0C03C5 ; R r:0C03C4?	nvidia-nv3.md "Driver behaviour": the RMs reach the sequencer through BAR0 (SR06 unlock); reads logged only, as the drivers also move the index through port 3C4h, which =last does not follow
+drv-nv3-prmcio	N3M010	NV3	*	boot	W r:6013D4-6013D5 ; R r:6013D4? ; W r:6813C8-6813C9?	nvidia-nv3.md "Driver behaviour": the RMs reach the CRTC through BAR0 and the DAC through PRMDIO; reads logged only (index also written through port 3D4h)
 drv-ptimer-9600	PTM010	NV10 NV15	*	standby	R r:009600-009608 =0|last ; W r:009600-009608?	29.57 mcPowerChipTarget_NV10 saves and restores 9600h-9608h; class177eMethod_NV10 writes 9600h = 10h and 9604h/9608h
 drv-m2mf-state	M2M016	NV4 NV5 NV10 NV15	*	boot	W r:401000-40100C ; R r:401000-40100C =last?	29.57 nvHalGrLoadChannelContext_NV04, _NV10 restore the M2MF DMA state; nvidia-nv15-pgraph.md "M2MF DMA engine"; the M2MF methods also set these, so reads are logged only
 drv-pgraph-tiling-stop	PGR011	NV10 NV15	*	boot	R r:400100 &1000000 =0 ; W r:40008C &100 =100?	29.57 nvHalTilingUpdateIdle_NV10 sets DEBUG_3 bit 8 and waits for INTR bit 24 (not modelled: the stop is never raised)

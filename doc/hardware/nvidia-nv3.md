@@ -377,7 +377,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   compare past bit 9.
 - 2D pixels are gfx3d blits: colours at 10 bits a channel, dithered into
   15 bits with NV3's ordered dither, the ROP's result compared with the chroma
-  key, and its high bit from `CTX_SWITCH` bit 9. Beta blends weigh at 5 bits.
+  key, and its high bit from `CTX_SWITCH` bit 9. The RMs build a 2D
+  object's context from its patch, colour format and monochrome format and
+  never set bit 9, so 3.37 and 3.43 draws clear the high bit
+  (`1E-high-bit-*`). Beta blends weigh at 5 bits.
   A Z point is a one-pixel blit that weighs at 4 bits at the destination's
   channel bits, with gfx3d's depth stage.
 - Notifies: a method after `104h` writes the object's record (time, status
@@ -540,22 +543,31 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   blend's first or second input. envytools blends the source with the
   pattern by beta on NV1 (`nv01_pgraph_solid_pixel`); its NV3 ROP
   (`nv03_pgraph_rop`) takes only 19h, 1Ah and 1Dh, and hwtest runs no other.
-  The model draws 1Bh and 1Ch as 1Dh.
+  The model draws 1Bh and 1Ch as 1Dh. 3.37 and 3.43 build both into the
+  context (`11-blend-pattern-*`, pixels logged); no driver patches a pattern
+  into a blend.
 - SIFC steps of 0 or below: envytools has no rule; `36-sifc-steps` logs
   what is drawn and compares only the image below.
 - IFC Y16 sources: the RM clears 300h bit 24 (`mthdSetColorFormat` masks
   `FEEFFFFFh`) and envytools reads format 4 as A16Y16, but nothing says how
   many pixels a data word holds; YUV 4:2:2 sources (formats 5, 6) have no
   decoding source. `21-ifc-cf-y16` and `-yuv422` log their pixels.
-- Clip rectangles (`400690h`–`4006A0h`): the RM loads them only in
-  `grLoadPatch`, from patch state whose setter was not found in nv3_mini;
-  no nvclass case reaches them.
+- Clip rectangles (`400690h`–`4006A0h`): no driver programs them. 3.37 and
+  3.43 write them only as context loads, `CLIPRECT_CTRL` 0 and full-screen
+  rectangles (traced). 3.43 has no clip-list code. 3.37 has it (PM API
+  `3F5h`), reached only through NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which
+  no 3.37 component calls. Exclude mode and `INTR` bit 24 stay unchecked.
 - PRM (`4000h`–`4FFFh`): envytools lists it as `UNK004000` ("???"), and
   nv3_mini reaches none of it (none of the 250 register offsets in its
   decompile). Kept as written.
 - PME (`200000h`–`200FFFh`, classes 4Dh–4Fh): the RM's `class04D*`,
   `class04E*`, `class04F*` and `mpService` are the only source; no engine
-  is modelled, only its words and `INTR`/`INTR_EN`.
+  is modelled, only its words and `INTR`/`INTR_EN`. Both RMs grant 4Dh and
+  4Fh and refuse 4Eh (status 5). 4Fh's Write (`300h`–`308h`) stores at
+  `200E00h` + 4 × index, a byte a word for sizes 2–4 and the whole word for
+  size 1; Read (`30Ch`–`314h`) gathers them into slot 1's info32
+  (`4F-media-write-read`). Its `318h` sets `INTR_EN` bit 16; the interrupts
+  need a device on the media port, which the boards lack.
 - PMC `ENABLE` (`200h`) at reset: the ELSA BIOS writes it at POST (through
   RMA, traced), so no guest reads the reset value.
 - What GREEN_0 (`1000C0h`) and RTL (`100300h`) read back, and the RTL fields
