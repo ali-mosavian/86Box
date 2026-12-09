@@ -112,5 +112,6 @@ void nvr_run_bus(nvr *n);         /* PMC, PBUS, PTIMER, PCI, PROM, PRAMIN window
 void nvr_run_fifo(nvr *n);        /* PFIFO registers and the USER area (nvreg_fifo.c) */
 void nvr_run_graph(nvr *n);       /* PGRAPH registers and DEBUG switches (nvreg_graph.c) */
 void nvr_run_display(nvr *n);     /* PCRTC, PVIDEO and overlay interrupts, cursor, VGA (nvreg_display.c) */
+void nvr_run_class(nvr *n);       /* 2D classes no RM gives: operation classes, 9Eh, alternative IDs (nvreg_class.c) */
 
 #endif

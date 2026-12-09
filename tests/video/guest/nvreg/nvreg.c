@@ -1042,6 +1042,7 @@ void nvr_run_registers(nvr *n)
     nvr_run_fifo(n);
     nvr_run_graph(n);
     nvr_run_display(n);
+    nvr_run_class(n);
 }
 
 /* ---- V2: the cursor image in instance memory ---- */

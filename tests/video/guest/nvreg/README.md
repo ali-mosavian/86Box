@@ -34,6 +34,9 @@ Build with `sh build.sh OUTDIR` (needs `gcc -m32`).
 | `greg-pvideo-*`, `greg-pramdac-video-*`, `greg-pmc-enable-pvideo` | all | display doc; xf86-video-nv | overlay buffer interrupts and PMC bit 16; PVIDEO reset |
 | `greg-cursor-address-crtc`, `greg-cursor-sync`, `greg-cursor-config` | NV10, NV15 | display doc | 60080Ch from CR2F/CR30 (not CR31); CURSYNC bit 25; CURSOR_CONFIG logged |
 | `greg-vga-*`, `greg-rma-nv3`, `greg-ddc-b-*` | all | FreeVGA; envytools `nv_vga.xml`; 45.23; nvidiafb `nv_i2c.c` | CR11 protect, 3DAh, flip-flop, CR24/CR26 (CR22 logged), CR1F and SR06 locks, BAR0 port and window aliases, banks, DDC bus B |
+| `greg-op-XX-notify`, `greg-op-XX-missing` | NV4 | envytools `hwtest/pgraph_class_op.cc`, `pgraph_mthd.h` (MthdMissing), `pgraph_mthd_misc.cc` (MthdNotify) | the TNT's operation classes 10h, 11h, 13h, 15h, 64h-67h (no RM creates them): NOP, NOTIFY and 180h raise nothing, NOTIFY without a notifier DMA a state error; each patchcord method 200h up raises INTR bit 4 and turns FIFO access off |
+| `greg-swz-9e-dma`, `-format`, `-offset` | NV15 | envytools `hwtest/pgraph_class_surf.cc` (SurfSwz, MthdDmaSurf, MthdSurfSwzFormat, MthdSurfOffset) | 9Eh's DMA_IMAGE fills BBASE5/BLIMIT5 (a base not 64-byte aligned a protection error); FORMAT stores BSWIZZLE5 and format code 0; OFFSET 64-byte aligned, else a data error |
+| `greg-alt-XX`, `greg-alt-XX-off` | NV10, NV15 | envytools `nvhw/pgraph_class.c`; `hwtest/pgraph_class_surf.cc`, `pgraph_class_sifm.cc` | with DEBUG_3 bit 16 82h, 67h, 87h and 79h take 62h's, 63h's, 89h's and 7Bh's FORMAT: a valid one raises nothing, 0 a data error; without the bit the outcome is logged |
 | `greg-cursor-image` | NV4-NV15 | NVIDIA's `riva_hw.c` (rivafb) and `nv_hw.c` (nvidiafb) | a 32x32 red cursor image at (64,64), from instance memory on NV4/NV5 (CR30 bit 7 clear) |
 
 `-cursor` runs only the last case. It needs a mode with the cursor address already set, and nvidiafb or rivafb

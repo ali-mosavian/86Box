@@ -8,4 +8,4 @@ mkdir -p "$out"
 flags="-std=gnu99 -O2 -Wall -Wextra -ffreestanding -fno-builtin -march=pentium2 -mno-sse -mno-mmx"
 cd "$here"
 gcc -m32 $flags -fno-pic -no-pie -fno-stack-protector -fno-asynchronous-unwind-tables -nostdlib -static \
-  -o "$out/greg" nvreg.c nvreg_bus.c nvreg_fifo.c nvreg_graph.c nvreg_display.c nvreg_linux.c
+  -o "$out/greg" nvreg.c nvreg_bus.c nvreg_fifo.c nvreg_graph.c nvreg_display.c nvreg_class.c nvreg_linux.c
