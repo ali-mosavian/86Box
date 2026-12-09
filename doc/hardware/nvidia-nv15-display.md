@@ -1326,7 +1326,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Flat panel | FP_TG_CONTROL bit 13 and whether the flat-panel registers affect an analog-only board. |
 | GPIO, DAC clock | Whether GPIO_EXT (`60081Ch`) and DACCLK (`68052Ch`) exist on NV10 and NV15, and what they read. |
 | DDC | The secondary connector and DDC: what sits on `CR37`/`CR36` on the TVR board, and whether PMC_ENABLE bit 0 gates the buses. |
-| Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN bit 16 (29.57 never sets it) and a Y before the first row, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. |
+| Overlay | Interrupt timing and completion semantics, STOP bit 4, POINT_IN bit 16 (29.57 never sets it) and a Y before the first row, colour-key comparison format, filtering, BASE versus OFFSET_BUFF versus LIMIT, and the conversion coefficients. FORMAT bit 0 (planar, with the UVPLANE registers): envytools' `nv10_pvideo.xml` names the bits, but nouveau, xf86-video-nv and the traced NVIDIA drivers send packed formats only, so nothing shows how a planar buffer is read; the model shows no overlay for it, and `7A-planar` checks only that the RM takes the kick. |
 | FIFO | `CR1B` and `CR20` field widths on NV15 and the effect of underflow; CFG1's reset value and meaning on NV15 (only the Linux calculations read it). |
 | Load detection | The INP0 bit 4 trigger level, which channels it compares and how termination moves it; whether TEST_CONTROL bit 28 and TESTPOINT_DATA work on NV15. |
 | Engine enable | What PMC_ENABLE bit 24 does to scanout besides the interrupt. |

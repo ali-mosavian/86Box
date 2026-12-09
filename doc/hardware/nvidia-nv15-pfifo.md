@@ -712,6 +712,19 @@ and INTR = 1, clears the subchannel's ENGINE nibble after a software bind,
 writes GET + 4, HASH = 0 again and PULL0 = 1. It resolves handles itself,
 never reads HASH and leaves the pusher running.
 
+The RMs' software classes answer by version. 3.68, 5.32 and 6.50 record an
+armed notifier only for `0100h` and methods from `0200h`; 29.57 and the 71.x
+RMs record every method but `0104h` and `0180h`. 6.50's `67h` answers
+`0220h` and `0334h` with `0114h`. 71.86 takes `0220h` after a SET_DAC but
+panics the kernel on one sent before any mode set
+([nvidia-linux-drivers.md](nvidia-linux-drivers.md)). Where 29.57
+(`class067*`, `class07A*`) takes the 71.84 client's words, Win98 3.68
+answers SET_IMAGE (`0300h`) with `0800h`, and 3.68 and 5.32 answer SET_DAC's
+second word (`0344h`) with `2000h`; after a `7Ah` SET_CONTEXT_DMA_NOTIFIES
+sent while an overlay buffer is busy, which 29.57 refuses with `0800h`,
+their GET_OFFSET leaves no record in the DMA bound before (2D matrix runs;
+their handlers are unnamed in the decompiles).
+
 ## Channels and switching
 
 CHANNEL_MODE gives each channel's mode. PUSH1 names the channel that owns

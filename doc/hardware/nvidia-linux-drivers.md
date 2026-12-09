@@ -505,6 +505,21 @@ Versions:
   enough).
 - **Report:** none: not a Linux gap; the model lacked the capability.
 
+### Class 67h's pan offset before a mode set panics the kernel
+
+- **Linux:** on a console without X, a client's `67h` SET_PAN_OFFSET (`0220h`) sent before any SET_DAC reaches the
+  RM's handler in the interrupt bottom half, which divides the offset by the head's pitch through a mode record no
+  mode set has filled: "Fatal exception in interrupt", kernel panic (GeForce 256). After a SET_DAC the RM took, the
+  same method completes.
+- **Windows:** 3.68, 5.32 and 6.50 have no `0220h` on `67h` (6.50 answers `0114h`); 29.57 takes it
+  (`class046SetPanOffset`).
+- **Hardware (inferred):** the same panic; the fault is in the RM's own state, not the chip's.
+- **Evidence:** 2D matrix runs under 71.86.15: three boots each ended about 4,700 trace lines after the only `0220h`
+  software trap, the stack `rm_isr_bh` → `_nv007843rm+0x6d`; nv-kernel's `_nv007843rm` reads the pitch through the
+  head's record. With the case sent after `67-dac`, every `67h` case passed.
+- **Emulator:** nothing to model.
+- **Report:** NVIDIA; the 71.x legacy branch is retired.
+
 ## Test notes (not driver gaps)
 
 - Debian 5's coreutils 6.10 has no `timeout` or `stdbuf`. A missing `timeout` made a working 71.86 X server look
