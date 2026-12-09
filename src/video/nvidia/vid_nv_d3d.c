@@ -306,7 +306,7 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
             return 0;
         /* DECALMASK, MODULATEMASK and ADD keep the vertex alpha with colours no gfx3d texture function pairs it
            with: the class 55h combiner computes their colours, the mask modes as NV10 translates them, a MAP 5 mux
-           on the texel alpha's MSB between the diffuse colour and the texel (or the texel times the diffuse
+           on the texel alpha's mask bit between the diffuse colour and the texel (or the texel times the diffuse
            colour); ADD the texel plus the diffuse colour */
         static const uint32_t combined[9] = { [5] = 0xa514050c, [6] = 0xac14050c, [8] = 0x250c0514 };
         if (combined[function]) {
@@ -319,6 +319,9 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
         if (state->texture[0].format & 4)
             nv_texture_key(&st->texture[0], state->key);
     }
+    /* BLEND MASK_BIT (5:4; rnndb nv4_3d.xml) 1, LSB: the mux tests the lowest alpha bit; NV10 copies bit 5 into its
+       mux select (envytools pgraph_class_emu_d3d56) */
+    st->register_combiner.mux_lsb = !(state->blend & 0x20);
     st->color_write_mask &= ~kept;
     return 1;
 }

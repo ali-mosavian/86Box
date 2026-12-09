@@ -110,6 +110,10 @@ test_fields(void)
     CHECK(same_input(rc.final.f, GFX3D_RC_FOG, 0, GFX3D_RC_UNSIGNED_IDENTITY), "final F");
     CHECK(same_input(rc.final.g, GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY), "final G");
     CHECK(rc.final.clamp_sum, "clamp sum");
+    CHECK(rc.mux_lsb, "RC_OUT_RGB(1) bit 27 clear: the mux tests the lowest bit");
+    regs.output_color[1] |= 1u << 27;
+    nv10_combiner_decode(&regs, &rc);
+    CHECK(!rc.mux_lsb, "bit 27 set: the mux tests the top bit");
 }
 
 /* A stage writes no constant, fog or zero register, nor one NV10 lacks. */

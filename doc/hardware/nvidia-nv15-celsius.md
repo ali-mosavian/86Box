@@ -497,7 +497,7 @@ texture unit 0's environment color and constant 1 for unit 1's.
 | Dot products | Bit 13 makes AB a dot product, bit 12 CD; RGB only (0 in RC_OUT_ALPHA). |
 | Mux | Bit 14: SUM = spare0 alpha < 0.5 ? AB : CD. |
 | Bias, scale | Bit 15 subtracts 0.5; bits 17:16 scale by 1, 2, 4 or 1/2. Bias with scale 4 or 1/2 is invalid. |
-| Stage count | `0284h` bits 29:28: number of general stages, 1 or 2. Bit 27 is stored; NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau set it, NVIDIA's Direct3D driver (45.23, 71.84) clears it, and neither NVIDIA driver sets the mux bit. In `0280h` bits 29:27 must be 0. |
+| Stage count | `0284h` bits 29:28: number of general stages, 1 or 2. Bit 27 is the mux select: set, the mux tests spare0 alpha's top bit, clear its lowest, as PGRAPH copies the legacy classes' BLEND MASK_BIT MSB into it (envytools `pgraph_class_emu_d3d56`). NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau set it, NVIDIA's Direct3D driver (45.23, 71.84) clears it, and neither NVIDIA driver sets the mux bit. In `0280h` bits 29:27 must be 0. |
 | Clamp | RC_FINAL1 bit 7 clamps spare0 + secondary to [0, 1]. Bits 6:5 are stored, meaning unknown; bits 4:0 must be 0. |
 
 ### Configuration, lighting model and fog methods
@@ -1478,8 +1478,9 @@ TEXTUREMAPBLEND definitions, which test the LSB in both mask modes.
 
 Both RC_OUT words are `00000C00h` (SUM to spare0), or `00004C00h` for functions
 5 and 6, where the mux picks CD when spare0 alpha, which starts as the texel
-alpha, is at least 0.5: the alpha MSB. PGRAPH also writes `96h:0284h` bits
-29:28 = 1 (one stage) and copies BLEND bit 5 into bit 27. The final combiner
+alpha, is at least 0.5 (the alpha MSB) under MASK_BIT 2, or odd (its LSB)
+under MASK_BIT 1. PGRAPH also writes `96h:0284h` bits 29:28 = 1 (one stage)
+and copies BLEND bit 5 into bit 27, the mux select. The final combiner
 comes from BLEND bits 12 (specular) and 16 (fog): RC_FINAL0 = R, or
 `13000300h | R << 16` with fog, where R is `0Ch` (spare0) or `0Eh` (spare0 +
 SPECULAR); RC_FINAL1 = `00001C80h` (alpha = spare0 alpha, sum clamped). With
@@ -2026,9 +2027,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Direct3D driver sends no constant factor. BLEND bits 2:0 of 5 and 6 draw as Kelvin's signed equations,
   gfx3d's signed reverse subtract and add: the source a two's complement byte taken from or added to the
   destination, the factors unread; no NV10 reading of them is known. A draw with code 7, or with a texture format
-  it cannot decode, is refused. The combiner mux always tests spare0 alpha ≥ 0.5
-  and ignores `96h:0284h` bit 27. NVIDIA's drivers program the combiners at
-  context setup and never use the mux.
+  it cannot decode, is refused. The combiner mux tests spare0 alpha ≥ 0.5 with
+  `96h:0284h` bit 27 set and its lowest bit with it clear (gfx3d's `mux_lsb`).
+  NVIDIA's drivers program the combiners at context setup and never use the
+  mux; the OpenGL ICD sets bit 27, the Direct3D driver clears it.
 - Polygon offset goes to gfx3d's `depth_bias` (UNITS, rounded, one stored
   depth step each) and `depth_slope_bias` (FACTOR). A polygon drawn as lines
   or points weighs FACTOR by the polygon's own greater depth step, which its
@@ -2054,8 +2056,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
   on NV4 and NV5 too. A MAP 6 stage writes its sum and the readers of that
   spare0 part, the stage 1 mux included, take its complement. Class `54h`
-  functions 5 and 6 mux on the texel alpha's MSB as the translation does,
-  also when BLEND bits 5:4 ask for the LSB (no traced driver does). MODULATE
+  functions 5 and 6, and a class `55h` MAP 5 mux, test the alpha's MSB or,
+  with BLEND bit 5 clear (MASK_BIT 1), its LSB, as the translation's bit 27
+  does; no traced driver asks for the LSB. MODULATE
   uses Av for a texture without alpha. The other functions follow the table.
   DECAL once kept Av, and 3DMark2000's smoke puffs (A4R4G4B4 texels fading
   in alpha) drew as opaque squares on the TNT. DECALMASK, MODULATEMASK and
@@ -2094,11 +2097,12 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   the border color of CLAMP_TO_BORDER and GL_CLAMP; color-key filtering at a keyed texel's edge
   and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:0238h`, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
-  combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
+  RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
   The legacy translation suggests meanings: `0290h` bits 0 and 12 fill the
   CONFIG_A and RASTER bits of CONTROL's stencil write and FLOAT Z (bit 16, Z
-  perspective, is the W buffer), and bit 27 receives the `54h` mask-bit MSB flag, so it may make the mux test
-  the alpha MSB (1) or LSB (0). NVIDIA's drivers never write `03F8h`, `0114h`
+  perspective, is the W buffer). The combiner's bit 27 receives the `54h`
+  mask-bit MSB flag; the model takes it as the mux select, the alpha MSB (1) or
+  LSB (0), which no guest has shown on the chip yet. NVIDIA's drivers never write `03F8h`, `0114h`
   or `0CF4h`; they write `03F0h` = 3 and `0238h` = 0 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
   mode 0, and never enable the mux. Searched for `0114h`, `0238h`, `03F0h` and
   `03F8h`: envytools rnndb (`nv10_3d.xml` names `03F0h` UNK03F0 and `03F8h`

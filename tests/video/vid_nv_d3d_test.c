@@ -642,10 +642,10 @@ draw_pixel(nv4_triangle_state_t *state, int multitexture, uint32_t primary, uint
     return 1;
 }
 
-/* A class 55h combiner program's pixel, every colour written. */
+/* A class 55h combiner program's pixel under BLEND `blend`, every colour written. */
 static int
-combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
-               uint32_t tex1, uint32_t *pixel)
+combiner_pixel_blend(uint32_t blend, const uint32_t alpha[2], const uint32_t color[2], uint32_t constant,
+                     uint32_t primary, uint32_t tex0, uint32_t tex1, uint32_t *pixel)
 {
     nv4_triangle_state_t state;
     memset(&state, 0, sizeof(state));
@@ -653,32 +653,46 @@ combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t consta
     memcpy(state.combine_color, color, sizeof(state.combine_color));
     state.combine_constant = constant;
     state.control = 0x3cu << 24;
+    state.blend = blend;
     return draw_pixel(&state, 1, primary, tex0, tex1, pixel);
+}
+
+/* The same, MASK_BIT MSB. */
+static int
+combiner_pixel(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, uint32_t primary, uint32_t tex0,
+               uint32_t tex1, uint32_t *pixel)
+{
+    return combiner_pixel_blend(0x20, alpha, color, constant, primary, tex0, tex1, pixel);
 }
 
 /* Class 54h DECALMASK (5) and MODULATEMASK (6) with mask bit MSB, as 3.68's DX5 state sends them (BLEND low byte
    A0h): where the texel alpha's MSB is clear the diffuse colour, where set the texel or its product with the
-   diffuse colour; the alpha is the diffuse alpha. */
+   diffuse colour; the alpha is the diffuse alpha. With mask bit LSB (BLEND low byte 90h) the texel alpha's lowest
+   bit selects (rnndb nv4_3d.xml MASK_BIT). */
 static void
 test_mask_functions(void)
 {
     static const struct {
-        unsigned function;
+        unsigned blend;
         uint32_t texel, pixel;
     } cases[] = {
-        { 5, 0x80ff8000, 0x40ff8000 },
-        { 5, 0x7fff8000, 0x40ffff00 },
-        { 6, 0x80ff8000, 0x40ff8000 },
-        { 6, 0xffff8040, 0x40ff8000 },
-        { 6, 0x7fff8000, 0x40ffff00 },
+        { 0xa5, 0x80ff8000, 0x40ff8000 },
+        { 0xa5, 0x7fff8000, 0x40ffff00 },
+        { 0xa6, 0x80ff8000, 0x40ff8000 },
+        { 0xa6, 0xffff8040, 0x40ff8000 },
+        { 0xa6, 0x7fff8000, 0x40ffff00 },
+        { 0x95, 0x01ff8000, 0x40ff8000 },
+        { 0x95, 0xfeff8000, 0x40ffff00 },
+        { 0x96, 0x01ff8000, 0x40ff8000 },
+        { 0x96, 0xfeff8000, 0x40ffff00 },
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         nv4_triangle_state_t state;
         uint32_t pixel = 0;
         memset(&state, 0, sizeof(state));
-        state.blend = 0xa0 | cases[i].function;
+        state.blend = cases[i].blend;
         CHECK(draw_pixel(&state, 0, 0x40ffff00, cases[i].texel, 0, &pixel) && pixel == cases[i].pixel,
-              "function %u, texel %08x: %08x, expected %08x", cases[i].function, cases[i].texel, pixel, cases[i].pixel);
+              "BLEND %02x, texel %08x: %08x, expected %08x", cases[i].blend, cases[i].texel, pixel, cases[i].pixel);
     }
 }
 
@@ -720,6 +734,11 @@ test_combiner_complement(void)
           (pixel & 0xffffff) == 0xff0000, "complemented alpha 40h selects a * b: %08x", pixel);
     CHECK(combiner_pixel(mux_alpha, mux_color, 0, 0xc0000000, 0x00ff0000, 0x0000ff00, &pixel) &&
           (pixel & 0xffffff) == 0x00ff00, "complemented alpha C0h selects c * d: %08x", pixel);
+    /* MASK_BIT LSB: the alpha's lowest bit selects */
+    CHECK(combiner_pixel_blend(0x10, mux_alpha, mux_color, 0, 0x41000000, 0x00ff0000, 0x0000ff00, &pixel) &&
+          (pixel & 0xffffff) == 0x00ff00, "LSB, complemented alpha 41h selects c * d: %08x", pixel);
+    CHECK(combiner_pixel_blend(0x10, mux_alpha, mux_color, 0, 0xc0000000, 0x00ff0000, 0x0000ff00, &pixel) &&
+          (pixel & 0xffffff) == 0xff0000, "LSB, complemented alpha C0h selects a * b: %08x", pixel);
 }
 
 /* A draw method translates the state once, again only after a method changed it or the target's format changed. */

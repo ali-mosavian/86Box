@@ -771,7 +771,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   combiner. 3.68's DX5 state passes TEXTUREMAPBLEND's function through with
   the mask bit MSB (BLEND low byte `A0h`, `sub_B00DC170`); the mask modes mux
   on the texel alpha's MSB, as NV10 translates them, between the diffuse
-  colour and the texel or its product with the diffuse colour.
+  colour and the texel or its product with the diffuse colour. MASK_BIT 1
+  (BLEND bit 5 clear) muxes on the alpha's LSB, in class `55h`'s MAP 5 too,
+  as NV10 copies bit 5 into its combiner's mux select (envytools
+  `pgraph_class_emu_d3d56`; rnndb `nv4_3d.xml` names the values). The TNT's
+  own reading is not checked.
 - Classes 54h and 55h draw on the TNT family with SX and SY as 12.4 fixed
   point and TU, TV and RHW without their low 6 bits (see Direct3D). Before,
   the floats were drawn: a vertex at x 4000 put its edge where the float

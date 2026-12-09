@@ -71,6 +71,9 @@ nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc)
     rc->final.f         = nv10_combiner_input(regs->final[1] >> 16);
     rc->final.g         = nv10_combiner_input(regs->final[1] >> 8);
     rc->final.clamp_sum = !!(regs->final[1] & 0x80);
+    /* RC_OUT_RGB(1) bit 27, which PGRAPH sets from the legacy classes' BLEND MASK_BIT MSB (envytools
+       pgraph_class_emu_d3d56): clear, the mux tests spare 0 alpha's lowest bit */
+    rc->mux_lsb = !(regs->output_color[1] & (1u << 27));
     rc->constant[0]     = regs->constant[0];
     rc->constant[1]     = regs->constant[1];
 }
