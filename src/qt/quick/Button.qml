@@ -28,6 +28,9 @@ T.Button {
     // Only its icons; the text stays its name for screen readers
     property bool compact: false
     property bool smallIcon: false
+    // Its icon filled, and in a color of its own, as a favourite's star
+    property bool iconFilled: false
+    property color iconColor: foreground
 
     // Its name isn't shown, only its icons
     readonly property bool nameHidden: (text === "" || compact) && iconName !== ""
@@ -79,7 +82,8 @@ T.Button {
                 visible: control.iconName !== ""
                 name: control.iconName
                 small: control.smallIcon
-                color: control.foreground
+                filled: control.iconFilled
+                color: control.iconColor
             }
 
             Label {

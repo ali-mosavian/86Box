@@ -11,6 +11,7 @@ T.ItemDelegate {
     property url picture
     property string name: ""
     property string spec: ""
+    property bool favourite: false
     property bool selected: false
     // Items after the name, at the end of its line; items declared in the
     // row itself, such as handlers, stay on the row
@@ -38,6 +39,7 @@ T.ItemDelegate {
         picture: control.picture
         name: control.name
         spec: control.spec
+        favourite: control.favourite
         dim: control.dim
     }
 }

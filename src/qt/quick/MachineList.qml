@@ -6,14 +6,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
+import "MachineStates.js" as MachineStates
 
 Rectangle {
     id: root
 
     required property Library library
     property string selectedId: ""
-    // The state of the machines shown, a Library.MachineState, or -1 for all
-    property int shownState: -1
+    // The machines shown, as MachineFilter has it
+    property int shownState: MachineStates.all
     property string view: "list"
 
     // The user opened a machine with a double click, asked for its menu with
@@ -32,8 +33,8 @@ Rectangle {
         id: shown
 
         sourceModel: root.library.machines
-        filterRoleName: root.shownState >= 0 ? "status" : ""
-        filterValue: root.shownState
+        filterRoleName: MachineStates.filterRole(root.shownState)
+        filterValue: MachineStates.filterValue(root.shownState)
         sortRoleName: order.byName ? "name" : "lastUsed"
         descending: !order.byName
     }
@@ -51,7 +52,7 @@ Rectangle {
     // Selects a machine, showing every machine when it is hidden
     function select(id) {
         if (shown.indexOf("id", id) < 0)
-            shownStatePicked(-1)
+            shownStatePicked(MachineStates.all)
         selectedId = id
     }
 

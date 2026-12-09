@@ -15,6 +15,8 @@ RowLayout {
     property string name: ""
     property int nameSize: Theme.largeSize
     property string spec: ""
+    // A favourite's name has a star after it
+    property bool favourite: false
     // The color of the parts line; a selected row lifts it to fg2
     property color dim: Theme.fg3
     // Items after the name, at the end of its line
@@ -38,13 +40,24 @@ RowLayout {
             Layout.fillWidth: true
             spacing: 8
 
+            // The name as wide as it is, giving way when short of room,
+            // with the star right after it
             Label {
                 Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 text: root.name
                 font.pixelSize: root.nameSize
                 font.weight: Theme.weightSemiBold
                 lineHeight: 20
                 lineHeightMode: Text.FixedHeight
+            }
+
+            FavouriteMark {
+                visible: root.favourite
+            }
+
+            Item {
+                Layout.fillWidth: true
             }
 
             Row {

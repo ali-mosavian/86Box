@@ -336,9 +336,60 @@ TEST_F(LibraryWindow, TheFootNamesEachKeyAsItsCommand)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* A favourite has a star after its name in the list and the table, and
+   Favourites over the list, or in the View menu, shows only those. The
+   machine's menu, the palette and the star in its details make it one or
+   stop it, and say which they do. */
+TEST_F(LibraryWindow, FavouritesAreStarredAndShownApart)
+{
+    library.add(machine("a", "Alpha", { { "favourite", true } }));
+    library.add(machine("b", "Beta"));
+    library.last         = QStringLiteral("b");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QQuickItem *list = typeItem(window, "MachineList");
+    ASSERT_NE(list, nullptr);
+    EXPECT_EQ(typeItems(list, "FavouriteMark").size(), 1);
+
+    /* Favourites is always over the list, with its count */
+    ASSERT_TRUE(clickText(window, QStringLiteral("Favourites")));
+    settle(window);
+    EXPECT_EQ(machinesShown(window, { "Alpha", "Beta" }), QStringList({ "Alpha" }));
+    QVariantList view;
+    for (const QVariant &entry : window->property("viewEntries").toList())
+        if (entry.toMap().value("checked").toBool())
+            view << entry.toMap().value("text");
+    EXPECT_EQ(view, QVariantList({ "List with details", "Favourites" }));
+    ASSERT_TRUE(clickText(window, QStringLiteral("All")));
+    settle(window);
+    EXPECT_EQ(machinesShown(window, { "Alpha", "Beta" }), QStringList({ "Alpha", "Beta" }));
+
+    /* The menu adds one, and then offers to take it away */
+    pick(window, QStringLiteral("Beta"), QStringLiteral("Add to favourites"));
+    settle(window);
+    EXPECT_EQ(typeItems(list, "FavouriteMark").size(), 2);
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Beta")));
+    EXPECT_NE(menuItem(window, QStringLiteral("Remove from favourites")), nullptr);
+    escape(window);
+    EXPECT_TRUE(palette(window, "beta").contains(QStringLiteral("Remove from favourites")));
+
+    /* The star in the details */
+    QQuickItem *star = findItem(typeItem(window, "MachineDetail"), itemHaving("objectName", QStringLiteral("favouriteStar")));
+    ASSERT_NE(star, nullptr);
+    ASSERT_TRUE(clickItem(window, star));
+    EXPECT_EQ(library.asked, QStringList({ "setFavourite b true", "setFavourite b false" }));
+
+    /* The table stars them too */
+    window->setProperty("view", QStringLiteral("table"));
+    settle(window);
+    EXPECT_EQ(typeItems(typeItem(window, "MachineTable"), "FavouriteMark").size(), 1);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The filter counts the machines in each state, and shows those in the one
    picked; paused and waiting have a segment only while a machine is so, or
-   while picked */
+   while picked; Favourites always has one */
 TEST_F(LibraryWindow, TheFilterCountsEachStateAndShowsItsMachines)
 {
     library.add(machine("a", "Alpha"));
@@ -351,8 +402,8 @@ TEST_F(LibraryWindow, TheFilterCountsEachStateAndShowsItsMachines)
 
     QQuickItem *filter = typeItem(window, "MachineFilter");
     ASSERT_NE(filter, nullptr);
-    EXPECT_EQ(shownTexts(filter), QStringList({ "All", "4", "Running", "1", "Paused", "1", "Waiting", "1" }));
-    /* All four fit beside the view toggle */
+    EXPECT_EQ(shownTexts(filter), QStringList({ "All", "4", "Running", "1", "Paused", "1", "Waiting", "1", "Favourites", "0" }));
+    /* All five fit beside the view toggle */
     QQuickItem *toggle = typeItem(window, "ViewToggle");
     ASSERT_NE(toggle, nullptr);
     EXPECT_LE(filter->mapToScene(QPointF(filter->width(), 0)).x(), toggle->mapToScene(QPointF()).x());
@@ -373,7 +424,7 @@ TEST_F(LibraryWindow, TheFilterCountsEachStateAndShowsItsMachines)
     machines->setData(machines->index(1, 0), Library::Off, Library::Status);
     machines->setData(machines->index(3, 0), Library::Off, Library::Status);
     settle(window);
-    EXPECT_EQ(shownTexts(typeItem(window, "MachineFilter")), QStringList({ "All", "4", "Running", "1" }));
+    EXPECT_EQ(shownTexts(typeItem(window, "MachineFilter")), QStringList({ "All", "4", "Running", "1", "Favourites", "0" }));
     EXPECT_EQ(machinesShown(window, names), QStringList({ "Gamma" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
@@ -805,9 +856,14 @@ TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
     ASSERT_NE(window, nullptr);
     QQuickItem *detail = typeItem(window, "MachineDetail");
     ASSERT_NE(detail, nullptr);
-    QList<QQuickItem *> buttons = typeItems(detail, "CommandButton");
-    ASSERT_GE(buttons.size(), 2);
-    EXPECT_EQ(buttons[0]->property("text").toString(), QString());
+    /* The texts of the buttons by the name, the star first */
+    const auto buttonTexts = [detail] {
+        QStringList texts;
+        for (const QQuickItem *button : typeItems(detail, "CommandButton"))
+            texts << button->property("text").toString();
+        return texts;
+    };
+    EXPECT_EQ(buttonTexts(), QStringList({ "", "", "", "Start" }));
 
     for (const int width : { 1920, 2560 }) {
         window->resize(width, 1050);
@@ -825,9 +881,7 @@ TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
         for (const QQuickItem *row : typeItems(detail, "DriveRow"))
             EXPECT_LE(row->width(), 600) << width;
     }
-    buttons = typeItems(detail, "CommandButton");
-    EXPECT_EQ(buttons[0]->property("text").toString(), QStringLiteral("Duplicate"));
-    EXPECT_EQ(buttons[1]->property("text").toString(), QStringLiteral("Open its folder"));
+    EXPECT_EQ(buttonTexts(), QStringList({ "", "Duplicate", "Open its folder", "Start" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

@@ -80,6 +80,12 @@ QtObject {
         run: machine => root.library.create({ machine: machine.id }, false)
     })
 
+    readonly property var favourite: command({
+        text: machine => machine.favourite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
+        iconName: "star",
+        run: machine => root.library.setFavourite(machine.id, !machine.favourite)
+    })
+
     readonly property var openFolder: command({
         text: () => qsTr("Open its folder"),
         iconName: "folder",
@@ -176,7 +182,7 @@ QtObject {
     })
 
     readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, kill, rename, duplicate,
-        openFolder, openScreenshots, printedPages, wipeNvram, remove]
+        favourite, openFolder, openScreenshots, printedPages, wipeNvram, remove]
 
     // On the library
 
@@ -228,6 +234,7 @@ QtObject {
             separator,
             entry(rename, machine),
             entry(duplicate, machine),
+            entry(favourite, machine),
             separator,
             entry(openFolder, machine),
             entry(openScreenshots, machine, { "detail": machine.screenshots > 0 ? String(machine.screenshots) : "" }),

@@ -90,7 +90,7 @@ public:
        "screenshot" when it has none and its newest screenshot stands in;
        empty for none. screenshots is how many screenshots it has, and
        screenshotFiles each of them as { file (a URL), time }, oldest
-       first. */
+       first. favourite says whether the user starred it. */
     enum Role {
         Id = Qt::UserRole + 1,
         Name,
@@ -113,6 +113,7 @@ public:
         DiskSize,
         Folder,
         FolderName,
+        Favourite,
     };
     Q_ENUM(Role)
 
@@ -173,6 +174,9 @@ public:
     /* Deletes a machine and its files; the window asks first */
     Q_INVOKABLE virtual void remove(const QString &id)          = 0;
     Q_INVOKABLE virtual void openFolder(const QString &id)      = 0;
+    /* Stars a machine as a favourite, or stops it being one; kept with
+       the machine */
+    Q_INVOKABLE virtual void setFavourite(const QString &id, bool favourite) = 0;
     Q_INVOKABLE virtual void openScreenshots(const QString &id) = 0;
     /* Opens the folder its printers print into, made if need be */
     Q_INVOKABLE virtual void openPrinterFolder(const QString &id) = 0;

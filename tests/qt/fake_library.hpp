@@ -80,6 +80,14 @@ public:
     void rename(const QString &id, const QString &name) override { asked << "rename " + id + " to " + name; }
     void remove(const QString &id) override { asked << "remove " + id; }
     void openFolder(const QString &id) override { asked << "openFolder " + id; }
+    /* Says "setFavourite id true|false", and keeps it as the app does */
+    void setFavourite(const QString &id, bool favourite) override
+    {
+        asked << QStringLiteral("setFavourite %1 %2").arg(id, favourite ? QStringLiteral("true") : QStringLiteral("false"));
+        const auto found = rows.match(rows.index(0, 0), rows.roleNames().key("id"), id, 1, Qt::MatchExactly);
+        if (!found.isEmpty())
+            rows.setData(found.first(), favourite, rows.roleNames().key("favourite"));
+    }
     void openScreenshots(const QString &id) override { asked << "openScreenshots " + id; }
     void openPrinterFolder(const QString &id) override { asked << "openPrinterFolder " + id; }
     void keepPicture(const QString &id) override { asked << "keepPicture " + id; }
@@ -170,6 +178,7 @@ machine(const QString &id, const QString &name, const QVariantMap &more = {})
         { "problem",     QString()                                },
         { "notice",      QString()                                },
         { "screenshots", 0                                        },
+        { "favourite",   false                                    },
         { "hardware",    QVariantList { board, memory, graphics } },
         { "drives",      QVariantList { disk }                    },
         { "checks",      QVariantList { rom }                     },

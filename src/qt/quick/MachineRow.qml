@@ -15,6 +15,7 @@ PictureRow {
     required property string problem
     required property var lastUsed
     required picture
+    required favourite
 
     trailing: MachineStatus {
         status: control.status

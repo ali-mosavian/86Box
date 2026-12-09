@@ -295,6 +295,8 @@ VMManagerSystem::loadSettings()
         if (auto newTimestamp = QDateTime::fromString(loadedTimestamp, Qt::ISODate); newTimestamp.isValid())
             lastUsedTimestamp = newTimestamp;
     }
+    favourite = config_settings->getStringValue("favourite") == QLatin1String("true");
+
     // Icon
     auto loadedIcon = config_settings->getStringValue("icon");
     if (!loadedIcon.isEmpty())
@@ -319,6 +321,10 @@ VMManagerSystem::saveSettings()
         config_settings->setStringValue("timestamp", lastUsedTimestamp.toString(Qt::ISODate));
 
     config_settings->setStringValue("icon", icon);
+    if (favourite)
+        config_settings->setStringValue("favourite", QStringLiteral("true"));
+    else
+        config_settings->remove("favourite");
 
     // Drop any other vmm.ini section that points at this config under a
     // different UUID (stale duplicates from older path casings).
@@ -392,6 +398,13 @@ void
 VMManagerSystem::setNotes(const QString &newNotes)
 {
     notes = newNotes;
+    saveSettings();
+}
+
+void
+VMManagerSystem::setFavourite(bool newFavourite)
+{
+    favourite = newFavourite;
     saveSettings();
 }
 bool

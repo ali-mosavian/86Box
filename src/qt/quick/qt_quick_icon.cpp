@@ -92,6 +92,17 @@ Icon::setSmall(bool small)
     emit smallChanged();
 }
 
+void
+Icon::setFilled(bool filled)
+{
+    if (filled == isFilled)
+        return;
+
+    isFilled = filled;
+    reload();
+    emit filledChanged();
+}
+
 bool
 Icon::exists(const QString &name)
 {
@@ -108,12 +119,14 @@ Icon::reload()
 
     /* Lines on a 24 unit grid, 1.6 units wide; 2 units in a small icon, so
        its lines stay a pixel wide at 12 px */
-    const QByteArray svg = QStringLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" "
-                                          "stroke=\"%1\" stroke-opacity=\"%2\" stroke-width=\"%3\" "
-                                          "stroke-linecap=\"round\" stroke-linejoin=\"round\">")
-                               .arg(iconColor.name(QColor::HexRgb))
+    const QString    color = iconColor.name(QColor::HexRgb);
+    const QByteArray svg   = QStringLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"%4\" fill-opacity=\"%2\" "
+                                            "stroke=\"%1\" stroke-opacity=\"%2\" stroke-width=\"%3\" "
+                                            "stroke-linecap=\"round\" stroke-linejoin=\"round\">")
+                               .arg(color)
                                .arg(iconColor.alphaF())
                                .arg(isSmall ? 2.0 : 1.6)
+                               .arg(isFilled ? color : QStringLiteral("none"))
                                .toLatin1()
         + shapes + "</svg>";
 

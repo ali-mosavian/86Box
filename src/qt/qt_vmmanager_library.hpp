@@ -46,6 +46,8 @@ public:
     void refresh();
     /* The picture or screenshots of the machine in that folder changed */
     void picturesChanged(const QString &folder);
+    /* What a machine's row says in those roles changed */
+    void changed(const VMManagerSystem *system, const QList<int> &roles);
 
 private:
     /* Watches the folders of the machines there are now */
@@ -85,6 +87,7 @@ public:
     void rename(const QString &id, const QString &name) override;
     void remove(const QString &id) override;
     void openFolder(const QString &id) override;
+    void setFavourite(const QString &id, bool favourite) override;
     void openScreenshots(const QString &id) override;
     void openPrinterFolder(const QString &id) override;
     void keepPicture(const QString &id) override;

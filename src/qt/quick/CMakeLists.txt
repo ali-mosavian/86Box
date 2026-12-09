@@ -68,6 +68,7 @@ qt_add_qml_module(bbquick
         PictureTile.qml
         ScreenRowContent.qml
         MachineRow.qml
+        FavouriteMark.qml
         PictureRow.qml
         CheckList.qml
         LibraryCommands.qml

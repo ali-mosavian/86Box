@@ -8,6 +8,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
+import "MachineStates.js" as MachineStates
 
 FocusScope {
     id: root
@@ -15,8 +16,8 @@ FocusScope {
     required property Library library
     // The machine of the row the keys are on: the window's picked machine
     property string currentId: ""
-    // The state of the machines shown, a Library.MachineState, or -1 for all
-    property int shownState: -1
+    // The machines shown, as MachineFilter has it
+    property int shownState: MachineStates.all
     property string view: "table"
     // The columns shown besides the name, by key
     property var shownKeys: ["status", "processor", "memory", "graphics", "sound", "disk", "lastUsed"]
@@ -181,8 +182,8 @@ FocusScope {
         id: shown
 
         sourceModel: root.library.machines
-        filterRoleName: root.shownState >= 0 ? "status" : ""
-        filterValue: root.shownState
+        filterRoleName: MachineStates.filterRole(root.shownState)
+        filterValue: MachineStates.filterValue(root.shownState)
         sortRoleName: root.sortColumn.sortRole
         sortKey: root.sortColumn.entry ?? ""
         descending: root.sortDescending
@@ -416,6 +417,7 @@ FocusScope {
                         required property string problem
                         required property var lastUsed
                         required property url picture
+                        required property bool favourite
                         required property var parts
                         required property var diskSize
 
@@ -520,8 +522,17 @@ FocusScope {
 
                                         Label {
                                             Layout.fillWidth: true
+                                            Layout.maximumWidth: implicitWidth
                                             text: row.name
                                             font.weight: Theme.weightSemiBold
+                                        }
+
+                                        FavouriteMark {
+                                            visible: row.favourite
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth: true
                                         }
                                     }
 

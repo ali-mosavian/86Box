@@ -24,8 +24,8 @@ Window {
     // "list", with the picked machine's details, or "table"; and whether
     // both show only the running machines
     property string view: "list"
-    // The state of the machines shown, a Library.MachineState, or -1 for all
-    property int shownState: -1
+    // The machines shown, as MachineFilter has it
+    property int shownState: MachineStates.all
     // Preferences show in place of the machines
     property bool showingPreferences: false
     // The menus are in the system's menu bar, as in every Mac app, and the
@@ -254,9 +254,9 @@ Window {
         { "kind": "radio", "text": qsTr("List with details"), "checked": window.view === "list", "run": () => window.view = "list" },
         { "kind": "radio", "text": qsTr("Table"), "checked": window.view === "table", "run": () => window.view = "table" },
         { "kind": "separator" }
-    ].concat([-1, Library.Running, Library.Paused].map(state => ({
-        "kind": "radio", "text": state === -1 ? qsTr("All machines") : MachineStates.words(state),
-        "checked": window.shownState === state, "run": () => window.shownState = state
+    ].concat([MachineStates.all, Library.Running, Library.Paused, MachineStates.favourites].map(shown => ({
+        "kind": "radio", "text": MachineStates.shownWords(shown),
+        "checked": window.shownState === shown, "run": () => window.shownState = shown
     })))
 
     LibraryCommands {

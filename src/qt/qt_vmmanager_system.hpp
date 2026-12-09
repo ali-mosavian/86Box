@@ -111,6 +111,8 @@ public:
     QString     displayName;
     QString     notes;
     QString     icon;
+    /* Starred by the user as a favourite */
+    bool favourite = false;
     QStringList searchTerms;
 
     config_hash_t config_hash;
@@ -121,6 +123,7 @@ public:
 
     void setDisplayName(const QString &newDisplayName);
     void setNotes(const QString &newNotes);
+    void setFavourite(bool newFavourite);
 
     [[nodiscard]] bool   isValid() const;
     [[nodiscard]] bool   isProcessRunning() const;

@@ -30,6 +30,8 @@ class Icon : public QQuickPaintedItem {
     Q_PROPERTY(QString name READ name WRITE setName NOTIFY nameChanged)
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
     Q_PROPERTY(bool small READ small WRITE setSmall NOTIFY smallChanged)
+    /* Its shapes filled in its color too, as a starred star */
+    Q_PROPERTY(bool filled READ filled WRITE setFilled NOTIFY filledChanged)
 
 public:
     explicit Icon(QQuickItem *parent = nullptr);
@@ -40,6 +42,8 @@ public:
     void    setColor(const QColor &color);
     bool    small() const { return isSmall; }
     void    setSmall(bool small);
+    bool    filled() const { return isFilled; }
+    void    setFilled(bool filled);
 
     void paint(QPainter *painter) override;
 
@@ -50,6 +54,7 @@ signals:
     void nameChanged();
     void colorChanged();
     void smallChanged();
+    void filledChanged();
 
 private:
     void reload();
@@ -57,6 +62,7 @@ private:
     QString      iconName;
     QColor       iconColor = Qt::black;
     bool         isSmall   = false;
+    bool         isFilled  = false;
     QSvgRenderer renderer;
 };
 

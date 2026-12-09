@@ -133,6 +133,17 @@ Flickable {
                 Layout.alignment: Qt.AlignTop
                 spacing: 6
 
+                // Filled while it is a favourite
+                CommandButton {
+                    objectName: "favouriteStar"
+                    command: root.commands.favourite
+                    machine: root.machine
+                    kind: "quiet"
+                    text: ""
+                    iconFilled: root.machine.favourite === true
+                    iconColor: iconFilled ? Theme.warn : foreground
+                }
+
                 CommandButton {
                     visible: parent.roomy
                     command: root.commands.duplicate

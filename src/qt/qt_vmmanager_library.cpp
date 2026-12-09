@@ -189,9 +189,16 @@ VMManagerRows::picturesChanged(const QString &folder)
     for (int row = 0; row < rowCount(); row++) {
         const VMManagerSystem *system = manager->getConfigObjectForIndex(mapToSource(index(row, 0)));
         if (QDir(system->config_dir).absolutePath() == folder)
-            emit dataChanged(index(row, 0), index(row, 0),
-                             { Library::Picture, Library::PictureTime, Library::PictureKind, Library::Screenshots, Library::ScreenshotFiles });
+            changed(system, { Library::Picture, Library::PictureTime, Library::PictureKind, Library::Screenshots, Library::ScreenshotFiles });
     }
+}
+
+void
+VMManagerRows::changed(const VMManagerSystem *system, const QList<int> &roles)
+{
+    for (int row = 0; row < rowCount(); row++)
+        if (manager->getConfigObjectForIndex(mapToSource(index(row, 0))) == system)
+            emit dataChanged(index(row, 0), index(row, 0), roles);
 }
 
 QHash<int, QByteArray>
@@ -251,6 +258,8 @@ VMManagerRows::data(const QModelIndex &index, int role) const
             return QDir::toNativeSeparators(system->config_dir);
         case Library::FolderName:
             return system->config_name;
+        case Library::Favourite:
+            return system->favourite;
         default:
             return QIdentityProxyModel::data(index, role);
     }
@@ -463,6 +472,15 @@ VMManagerLibrary::remove(const QString &id)
     QString error;
     if (!store->remove(system, &error))
         emit failed(error);
+}
+
+void
+VMManagerLibrary::setFavourite(const QString &id, bool favourite)
+{
+    if (VMManagerSystem *system = machine(id)) {
+        system->setFavourite(favourite);
+        rows->changed(system, { Library::Favourite });
+    }
 }
 
 void
