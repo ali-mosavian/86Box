@@ -2697,13 +2697,16 @@ static void case_9f_010c(nvc *n)
 }
 
 /* C2D197, C2D323: a blit whose source and destination overlap with different pitches (source 64 bytes, destination
-   128, one base) is the model's hold; no source gives the draw. Only the pixels outside the destination rectangle are
-   compared, which no reading lets the blit touch. */
+   128, one base; the 8 x 8 source at (0, 0) spans bytes 0-479, the destination at (2, 1) from byte 136) is the model's
+   hold; no source gives the draw. Only the pixels outside the destination rectangle are compared, which no reading
+   lets the blit touch. */
 static void case_blit_overlap_pitch(nvc *n, u32 cls)
 {
     static nvc_target t;
     u32               x, y;
     nvc_case_begin(n, "%02X-blit-overlap-pitch-held", cls);
+    if (hold_restarts_guest(n))
+        return;
     nvc_target_init(n, &t, NVC_S_X8R8G8B8, 32, 32, 0);
     nvc_target_pattern(n, &t);
     if (nvc_surf2d(n, SURF, NVC_S_X8R8G8B8, t.pitch, t.offset, t.offset) || !draw_object(n, cls, 0)) {
@@ -2715,11 +2718,11 @@ static void case_blit_overlap_pitch(nvc *n, u32 cls)
     nvc_use(n, OBJ, draw_object(n, cls, 0));
     nvc_m(n, OBJ, 0x2FC, 3);
     nvc_m(n, OBJ, 0x300, 0);
-    nvc_m(n, OBJ, 0x304, 4u << 16 | 8);
+    nvc_m(n, OBJ, 0x304, 1u << 16 | 2);
     nvc_m(n, OBJ, 0x308, 8u << 16 | 8);
     sync_held(n, OBJ, "blit");
-    for (y = 4; y < 12; y++)
-        for (x = 8; x < 16; x++)
+    for (y = 1; y < 9; y++)
+        for (x = 2; x < 10; x++)
             t.care[y * t.w + x] = 0;
     t.note = "the destination rectangle is not compared: no source gives an overlapped blit of two pitches";
     nvc_case_end(n, &t);
