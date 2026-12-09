@@ -1912,12 +1912,16 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   byte kept; 16-bit targets with Z16, 32-bit ones with Z24S8.
   `nvSetCelsiusSurfaceFormat` writes code 1 for D3DFMT_X1R5G5B5. Depth
   precision follows the active target format, also after an MMIO restore.
-  `96h:0208h` with nonzero bits 7:4 is refused, and codes 9 and `0Ah` (Y8, Y16)
-  do not draw: the channel stops at the vertex that would draw, inside its
-  primitive (`400F48h` bit 8 stays set). The next channel with the same
-  number keeps that open primitive (6.50 saves and restores it with the
-  channel's context), and its first triangle takes the stopped primitive's
-  vertices (seen in a replay of a 6.50 run).
+  `96h:0208h` with nonzero bits 7:4 is refused. Codes 9 and `0Ah` (Y8, Y16)
+  draw a byte of the colour's blue, and its green and blue bytes, green
+  above (gfx3d's B8 and G8B8), as envytools names code 9 B8; their zeta is
+  Z24S8 for B8 and Z16 for Y16, by the rule for 16-bit targets, which no
+  driver shows, as none writes either code. A refused draw stops the
+  channel at the vertex that would draw, inside its primitive (`400F48h`
+  bit 8 stays set); the next channel with the same number keeps that open
+  primitive (6.50 saves and restores it with the channel's context), and
+  its first triangle takes the stopped primitive's vertices (seen in a
+  replay of a 6.50 run with a Y8 target, before Y8 drew).
 - Class `53h`/`93h` methods `02F8h`/`02FCh` set the clip without envytools'
   data check. Class `53h` pitches and offsets need 32-byte
   alignment. Class `55h` with stencil enabled is unsupported.

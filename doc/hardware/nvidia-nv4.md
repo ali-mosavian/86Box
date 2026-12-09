@@ -261,6 +261,10 @@ family `pgraph_class_emu_d3d56.cc`):
   NVIDIA's Direct3D driver gives color 6 only to a 32-bit surface whose
   alpha mask is `7F000000h` (`nvCalculateSurfaceParams`,
   `nvSetD3DSurfaceState`, XP 29.57) and never sets `55h`'s alpha write.
+- Y8 and Y16 targets, which no `53h` color code selects and only a
+  register write sets, draw as the Celsius class draws its B8 and `0Ah`
+  targets: a byte of blue, and green and blue bytes, with a Z24S8 and a Z16
+  zeta. No driver or test shows the TNT's own; Y32 does not draw.
 
 Class 48h, NV3's Direct3D 5 triangles, is on the TNT, the TNT2 and the
 GeForce 256, not on the GeForce2 GTS (envytools' `test_invalid_class`).

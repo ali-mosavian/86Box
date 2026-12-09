@@ -136,12 +136,15 @@ nv_target_buffers(const nv4_triangle_target_t *target, gfx3d_state_t *st)
 
 /* The gfx3d format a 3D color surface of PGRAPH SURF_FORMAT `format` draws as, and in `kept` the bits of a pixel no
    gfx3d format stores, which a draw keeps: the top byte of X1A7R8G8B8, an X bit above a 7-bit alpha. Both zeta
-   layouts of a format draw alike. Returns 0 for a format no 3D class draws to. */
+   layouts of a format draw alike. Y8 and Y16, Celsius RT_FORMAT's B8 and its code 0Ah, draw as a byte of blue and as
+   green and blue bytes. Returns 0 for a format no 3D class draws to. */
 static inline int
 nv_target_color_format(unsigned format, gfx3d_format_t *color, uint32_t *kept)
 {
     *kept = 0;
     switch (format) {
+        case NV4_PGRAPH_SURF_FORMAT_Y8: *color = GFX3D_FMT_B8; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_Y16: *color = GFX3D_FMT_G8B8; return 1;
         case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
         case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: *color = GFX3D_FMT_XRGB1555; return 1;
         case NV4_PGRAPH_SURF_FORMAT_R5G6B5: *color = GFX3D_FMT_RGB565; return 1;
@@ -157,14 +160,21 @@ nv_target_color_format(unsigned format, gfx3d_format_t *color, uint32_t *kept)
     }
 }
 
-/* The bytes of a pixel of a 3D color surface of SURF_FORMAT `format`, and of its zeta: 2 for the 16-bit formats, else
-   4. */
+/* The bytes of a pixel of a 3D color surface of SURF_FORMAT `format`: 1 to 4, 4 for a format no 3D class draws to. */
 static inline unsigned
 nv_target_pixel_bytes(unsigned format)
 {
     gfx3d_format_t color;
     uint32_t kept;
-    return nv_target_color_format(format, &color, &kept) && gfx3d_bytes_per_pixel(color) == 2 ? 2 : 4;
+    return nv_target_color_format(format, &color, &kept) ? gfx3d_bytes_per_pixel(color) : 4;
+}
+
+/* The bytes of a zeta pixel beside a 3D color surface of SURF_FORMAT `format`: Z16 beside the 16-bit formats, else
+   Z24S8, which NV10 and NV15 take as they take the depth precision, from the color format. */
+static inline unsigned
+nv_target_zeta_bytes(unsigned format)
+{
+    return nv_target_pixel_bytes(format) == 2 ? 2 : 4;
 }
 
 /* Keys a texture on `raw`, a texel as its format stores it (54h COLOR_KEY_VALUE, Celsius TEX_COLOR_KEY), or under

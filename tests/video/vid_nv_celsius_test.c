@@ -381,9 +381,10 @@ test_logic_op(void)
           "XOR on R5G6B5 with the blend off and no equation: %02X", draw.state.rop);
 }
 
-/* The SURF_FORMATs RT_FORMAT's color codes 1-8 store, as the 53h/93h triangles draw them: both X1R5G5B5 layouts
+/* The SURF_FORMATs RT_FORMAT's color codes 1-0Ah store, as the 53h/93h triangles draw them: both X1R5G5B5 layouts
    (nvSetCelsiusSurfaceFormat writes code 1 for D3DFMT_X1R5G5B5), R5G6B5, X8R8G8B8, A8R8G8B8, and X1A7R8G8B8 with its
-   top byte kept. COLOR_MASK enables the G and B bits. */
+   top byte kept; then Y8 as a byte of blue and Y16 as green and blue bytes, a pixel of one and two bytes, their zeta
+   Z24S8 and Z16. COLOR_MASK enables the G and B bits. */
 static void
 test_target_formats(void)
 {
@@ -394,7 +395,8 @@ test_target_formats(void)
     } cases[] = { { 2, GFX3D_FMT_XRGB1555, 0x03ff },     { 3, GFX3D_FMT_XRGB1555, 0x03ff },
                   { 5, GFX3D_FMT_RGB565, 0x07ff },       { 7, GFX3D_FMT_XRGB8888, 0xffff },
                   { 9, GFX3D_FMT_XRGB8888, 0xffff },     { 0xa, GFX3D_FMT_XRGB8888, 0xffff },
-                  { 0xb, GFX3D_FMT_XRGB8888, 0xffff },   { 0xc, GFX3D_FMT_ARGB8888, 0xffff } };
+                  { 0xb, GFX3D_FMT_XRGB8888, 0xffff },   { 0xc, GFX3D_FMT_ARGB8888, 0xffff },
+                  { 1, GFX3D_FMT_B8, 0x00ff },           { 6, GFX3D_FMT_G8B8, 0xffff } };
     nv10_celsius_raster_t raster;
     nv10_celsius_draw_t draw;
     memset(&raster, 0, sizeof(raster));
@@ -406,7 +408,13 @@ test_target_formats(void)
     raster.color_mask = 0x01000000;
     CHECK(nv10_celsius_translate(&raster, 9, 24, 0, &draw) && !draw.state.color_write_mask,
           "X1A7R8G8B8 keeps its top byte: %08x", draw.state.color_write_mask);
-    CHECK(!nv10_celsius_translate(&raster, 1, 16, 0, &draw), "Y8 does not draw");
+    CHECK(!nv10_celsius_translate(&raster, 0xd, 24, 0, &draw), "Y32 does not draw");
+    CHECK(nv_target_pixel_bytes(1) == 1 && nv_target_zeta_bytes(1) == 4, "Y8: %u, zeta %u", nv_target_pixel_bytes(1),
+          nv_target_zeta_bytes(1));
+    CHECK(nv_target_pixel_bytes(6) == 2 && nv_target_zeta_bytes(6) == 2, "Y16: %u, zeta %u", nv_target_pixel_bytes(6),
+          nv_target_zeta_bytes(6));
+    CHECK(nv_target_pixel_bytes(0xc) == 4 && nv_target_zeta_bytes(0xc) == 4 && nv_target_zeta_bytes(5) == 2,
+          "A8R8G8B8 and R5G6B5");
 }
 
 /* A rectangular texture samples rows of its pitch, its coordinates divided by its power-of-two size. */

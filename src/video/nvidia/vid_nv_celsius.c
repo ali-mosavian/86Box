@@ -382,8 +382,8 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     const uint32_t channels = ((raster->color_mask & 0x1000000) ? 0xff000000 : 0) |
                               ((raster->color_mask & 0x10000) ? 0x00ff0000 : 0) |
                               ((raster->color_mask & 0x100) ? 0x0000ff00 : 0) | ((raster->color_mask & 1) ? 0x000000ff : 0);
-    st->color_write_mask = gfx3d_bytes_per_pixel(st->color_format) == 2 ? gfx3d_pack_color(st->color_format, channels) :
-                                                                           channels & ~kept;
+    st->color_write_mask = gfx3d_bytes_per_pixel(st->color_format) < 4 ? gfx3d_pack_color(st->color_format, channels) :
+                                                                          channels & ~kept;
     return 1;
 }
 
@@ -457,9 +457,10 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned color_bytes = nv_target_pixel_bytes(format);
     // NV10 and NV15 derive depth precision from the color surface format.
-    const unsigned depth_bits = color_bytes == 2 ? 16 : 24;
+    const unsigned zeta_bytes = nv_target_zeta_bytes(format);
+    const unsigned depth_bits = zeta_bytes == 2 ? 16 : 24;
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
-    const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
+    const unsigned depth_bytes = (raster->depth_enable || stencil) ? zeta_bytes : 0;
     nv4_triangle_target_t target;
     if (!nv_target_surfaces(d, nv_surface_type(d) & 3, color_bytes, depth_bytes, celsius->target_clip, &target))
         return 1;

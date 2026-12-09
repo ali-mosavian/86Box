@@ -234,12 +234,9 @@ static uint32_t
 nv_d3d_write_mask(gfx3d_format_t format, uint32_t control)
 {
     const unsigned channels = (control >> 26) & 15;
-    if (format == GFX3D_FMT_RGB565)
-        return ((channels & 2) ? 0xf800 : 0) | ((channels & 4) ? 0x07e0 : 0) | ((channels & 8) ? 0x001f : 0);
-    if (gfx3d_bytes_per_pixel(format) == 2)
-        return ((channels & 2) ? 0x7c00 : 0) | ((channels & 4) ? 0x03e0 : 0) | ((channels & 8) ? 0x001f : 0);
-    return ((channels & 1) ? 0xff000000 : 0) | ((channels & 2) ? 0x00ff0000 : 0) | ((channels & 4) ? 0x0000ff00 : 0) |
-           ((channels & 8) ? 0x000000ff : 0);
+    const uint32_t argb = ((channels & 1) ? 0xff000000 : 0) | ((channels & 2) ? 0x00ff0000 : 0) |
+                          ((channels & 4) ? 0x0000ff00 : 0) | ((channels & 8) ? 0x000000ff : 0);
+    return gfx3d_bytes_per_pixel(format) < 4 ? gfx3d_pack_color(format, argb) : argb;
 }
 
 /* Translates a channel's Direct3D state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
@@ -267,7 +264,7 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     st->depth_test = (state->control & 0x4000) != 0;
     st->depth_func = nv_d3d_compare((state->control >> 16) & 15);
     st->depth_write = (state->control & 0x1000000) != 0;
-    st->depth_bits = gfx3d_bytes_per_pixel(st->color_format) == 2 ? 16 : 24;
+    st->depth_bits = nv_target_zeta_bytes(color_format) == 2 ? 16 : 24;
     /* Z24S8: the depth in bits 31:8 above the stencil, as nvClear2 fills it (depth << 8 | stencil) */
     st->depth_shift = st->depth_bits == 24 ? 8 : 0;
     /* Bit 23, the W buffer: the depth is 1/RHW, which the drivers' RHW scale puts at 1 on the far plane. FLOAT Z
@@ -491,7 +488,7 @@ nv_d3d_draw(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, un
     const unsigned pixel_bytes = nv_target_pixel_bytes(format);
     /* the zeta for a Z test or write, or a stencil test */
     const unsigned depth_bytes =
-        (state->control & 0x01004000) || nv_d3d_stencil_enabled(state, multitexture) ? pixel_bytes : 0;
+        (state->control & 0x01004000) || nv_d3d_stencil_enabled(state, multitexture) ? nv_target_zeta_bytes(format) : 0;
     nv4_triangle_target_t target;
     int32_t clip[4];
     nv_ctx_clip_3d(d, clip);

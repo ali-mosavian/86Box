@@ -434,7 +434,9 @@ test_translate_dx5(void)
     state.blend = (state.blend & ~15u) | 9;
     CHECK(!nv_d3d_translate(&state, 5, 1, 0, &draw), "texture function 9 does not draw");
     CHECK(nv_d3d_translate(&state, 5, 0, 0, &draw), "untextured, the texture function does not matter");
-    CHECK(!nv_d3d_translate(&state, 1, 0, 0, &draw), "color format 1 does not draw");
+    CHECK(!nv_d3d_translate(&state, 0xd, 0, 0, &draw), "Y32 does not draw");
+    CHECK(nv_d3d_translate(&state, 1, 0, 0, &draw) && draw.state.color_format == GFX3D_FMT_B8 &&
+              draw.state.depth_bits == 24, "Y8, which only a register write sets, draws as Celsius B8 with 24-bit depth");
     CHECK(nv_d3d_translate(&state, 0xc, 0, 0, &draw) && draw.state.depth_bits == 24 &&
           draw.state.color_format == GFX3D_FMT_ARGB8888, "A8R8G8B8 draws with 24-bit depth");
 }
