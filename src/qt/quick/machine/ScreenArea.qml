@@ -14,6 +14,9 @@ FocusScope {
     property string productName: ""
     // Only the machine's own window says why it is paused
     property bool showsPause: true
+    // The picture's top that a bar may show over, as in full screen; the
+    // pause notice stays under it
+    property real coveredTop: 0
 
     readonly property GuestScreen guest: guest
     readonly property bool paused: machine !== null && machine.paused
@@ -55,7 +58,7 @@ FocusScope {
 
     PausePill {
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 38
+        y: Math.max(38, root.coveredTop + 12)
         visible: root.showsPause && reason !== Machine.NotPaused
         machine: root.machine
         productName: root.productName

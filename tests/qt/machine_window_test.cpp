@@ -806,6 +806,27 @@ TEST_F(MachineWindowTest, InFullScreenTheBarComesWithItsKeys)
     EXPECT_FALSE(machine.fullScreen());
 }
 
+/* Paused in full screen, the bar shows over the picture without hiding the
+   Paused notice: the notice sits under the bar's place */
+TEST_F(MachineWindowTest, InFullScreenTheBarLeavesThePausedNoticeShowing)
+{
+    machine.reason = Machine::ByUser;
+    emit machine.runStateChanged();
+    machine.setFullScreen(true);
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
+    settle(window);
+    const auto ofType = [](const char *type) {
+        return [type](const QQuickItem *item) { return QByteArray(item->metaObject()->className()).startsWith(type) && item->isVisible(); };
+    };
+    QQuickItem *bar  = findItem(window->contentItem(), ofType("FullScreenBar"));
+    QQuickItem *pill = findItem(window->contentItem(), ofType("PausePill"));
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(pill, nullptr);
+    const QRectF barRect  = bar->mapRectToScene(QRectF(0, 0, bar->width(), bar->height()));
+    const QRectF pillRect = pill->mapRectToScene(QRectF(0, 0, pill->width(), pill->height()));
+    EXPECT_FALSE(barRect.intersects(pillRect)) << barRect.bottom() << " " << pillRect.top();
+}
+
 /* With the keyboard on the full-screen bar, the hint names the keys of Show
    the bar in full screen */
 TEST_F(MachineWindowTest, TheFullScreenHintNamesTheBarsOwnKeys)

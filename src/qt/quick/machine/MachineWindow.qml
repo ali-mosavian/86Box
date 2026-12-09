@@ -321,6 +321,7 @@ Window {
             machine: root.machine
             screen: root.screen
             productName: root.productName
+            coveredTop: root.full ? fullBar.y + fullBar.height : 0
 
             // Paused by hand, Space resumes; the machine takes no keys then
             Keys.onSpacePressed: event => {
