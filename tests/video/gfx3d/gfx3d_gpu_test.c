@@ -2828,7 +2828,7 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     st.depth_write       = 1;
     st.depth_func        = GFX3D_CMP_LESS;
     refused              = st;
-    refused.count_passed = 1;
+    refused.count_pixels = 1;
     refused_draw_lands_in_memory(backend, "refused passed count", &st, &refused, 0);
 
     /* bytes that swap: of the colour, of the depth and of a texture */

@@ -1034,12 +1034,9 @@ typedef struct gfx3d_state_t {
     gfx3d_stencil_op_t stencil_depth_fail; /* it passed and the depth test failed */
     gfx3d_stencil_op_t stencil_pass;       /* both passed, or the depth test is off */
 
-    /* the draw adds to its renderer's count of fragments passed (gfx3d_renderer_passed) each pixel that the clip, the
-       stipple, the keys (the texels', the combiner's and the destination's), the alpha test, the stencil test and the
-       depth test let through, a test that is off letting every one through, whether its colour, depth or stencil is
-       then written or not: OpenGL's count of the samples passed (ARB_occlusion_query), one sample a pixel. Drawn by the
-       interpreter alone. */
-    int count_passed;
+    /* the draw adds the pixels it walks to its renderer's counters (gfx3d_counters_t, gfx3d_renderer_counters). Drawn
+       by the interpreter alone. */
+    int count_pixels;
 
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */
@@ -1716,9 +1713,31 @@ typedef struct gfx3d_coverage_t {
 /* Whether gfx3d_draw and gfx3d_line give what they cover, which costs a walk of their rows; else they give 0. */
 extern void gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count);
 
-/* The renderer's count of the fragments its counted draws passed (gfx3d_state_t's count_passed), 64 bits wrapping, and
-   a value to count on from. Each draw adds to it by the time it is in video memory: read or set it after
-   gfx3d_synchronize, else a draw held before it counts after it. 0 when the renderer is created. */
+/* What the counted draws (gfx3d_state_t's count_pixels) did with the pixels they walked inside the clip, 64 bits each,
+   wrapping. A pixel counts in walked, and in the first test that drops it, in the order of the fields below, or in
+   passed. A test that is off drops none; a stencil test that fails counts in depth, as the depth test, before every
+   test after it. */
+typedef struct gfx3d_counters_t {
+    uint64_t walked;                            /* inside the clip, before any test */
+    uint64_t stippled;                          /* the stipple */
+    uint64_t depth;                             /* the depth or the stencil test */
+    uint64_t texel_keyed;                       /* a stage's texel key */
+    uint64_t texel_masked;                      /* the texel alpha mask */
+    uint64_t combine_keyed[GFX3D_COMBINE_KEYS]; /* each key of the combiner, the first that matches */
+    uint64_t alpha;                             /* the alpha test */
+    uint64_t dest_keyed;                        /* the destination key */
+    /* every test let it through, its colour, depth or stencil then written or not: OpenGL's count of the samples passed
+       (ARB_occlusion_query), one sample a pixel */
+    uint64_t passed;
+} gfx3d_counters_t;
+
+/* The renderer's counters, and values to count on from. Each draw adds to them by the time it is in video memory:
+   read or set them after gfx3d_synchronize, else a draw held before it counts after it. 0 when the renderer is
+   created. */
+extern void gfx3d_renderer_counters(gfx3d_renderer_t *renderer, gfx3d_counters_t *counters);
+extern void gfx3d_renderer_set_counters(gfx3d_renderer_t *renderer, const gfx3d_counters_t *counters);
+
+/* The counters' passed alone, read and set as gfx3d_renderer_counters. */
 extern uint64_t gfx3d_renderer_passed(gfx3d_renderer_t *renderer);
 extern void     gfx3d_renderer_set_passed(gfx3d_renderer_t *renderer, uint64_t passed);
 

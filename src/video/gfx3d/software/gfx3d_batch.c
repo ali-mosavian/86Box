@@ -45,10 +45,10 @@
  *          other memory, which it keeps no account of: work writing other
  *          memory waits for a batch that samples any.
  *
- *          Each worker counts the fragments its rows of the counted
- *          draws pass (gfx3d_state_t's count_passed) apart, and the flush
- *          adds the counts up once every worker is done, so no count is
- *          shared while the workers draw.
+ *          Each worker counts the pixels of its rows of the counted
+ *          draws (gfx3d_state_t's count_pixels) apart, and the flush adds
+ *          the counts up once every worker is done, so no count is shared
+ *          while the workers draw.
  *
  *          Based on the ATI Rage 128's parallel rasterizer
  *          (src/video/vid_ati_rage128_raster.c),
@@ -107,7 +107,7 @@ typedef struct batch_draw_t {
 typedef struct worker_t {
     gfx3d_batch_t *batch;
     unsigned int   row;
-    uint64_t       passed; /* the worker's own, read by the flush once it is done */
+    gfx3d_counters_t counts; /* the worker's own, read by the flush once it is done */
     thread_t      *thread;
     event_t       *wake; /* a batch is ready, or the batch is closing */
     event_t       *done; /* this worker drew the batch */
@@ -143,7 +143,7 @@ struct gfx3d_batch_t {
     /* for a memory told of writes, the bytes each draw wrote, ranges that touch joined */
     range_t      told[BATCH_TOLD];
     unsigned int told_count;
-    uint64_t     passed; /* counted draws' fragments in memory, the workers' added at a flush */
+    gfx3d_counters_t counts; /* the counted draws' in memory, the workers' added at a flush */
 
     worker_t worker[BATCH_MAX_WORKERS];
 };
@@ -264,16 +264,16 @@ texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int *other)
     return r;
 }
 
-/* Draws the rows of row of rows of a draw, counting to passed, as gfx3d_draw_triangle_rows. */
+/* Draws the rows of row of rows of a draw, counting to counters, as gfx3d_draw_triangle_rows. */
 static void
 draw_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const draw_call_t *c, unsigned int row, unsigned int rows,
-          const gfx3d_compiled_t *compiled, uint64_t *passed)
+          const gfx3d_compiled_t *compiled, gfx3d_counters_t *counters)
 {
     if (c->line)
         gfx3d_draw_line_rows(mem, st, c->v[0], c->v[1], c->last_pixel, c->pixel_center, row, rows, compiled,
-                             c->stipple, passed);
+                             c->stipple, counters);
     else
-        gfx3d_draw_triangle_rows(mem, st, c->v[0], c->v[1], c->v[2], c->pixel_center, row, rows, compiled, passed);
+        gfx3d_draw_triangle_rows(mem, st, c->v[0], c->v[1], c->v[2], c->pixel_center, row, rows, compiled, counters);
 }
 
 static void
@@ -287,7 +287,7 @@ batch_run(gfx3d_batch_t *b, worker_t *w)
                (d->line > 1) ? &b->stipples[d->line - 2] : NULL
         };
 
-        draw_rows(&b->quiet, &s->state, &c, w->row, b->workers, &s->compiled, &w->passed);
+        draw_rows(&b->quiet, &s->state, &c, w->row, b->workers, &s->compiled, &w->counts);
     }
 }
 
@@ -355,8 +355,7 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
         for (unsigned int i = 0; i < b->workers; i++) {
             thread_wait_event(b->worker[i].done, -1);
             thread_reset_event(b->worker[i].done);
-            b->passed += b->worker[i].passed;
-            b->worker[i].passed = 0;
+            gfx3d_counters_take(&b->counts, &b->worker[i].counts);
         }
         tell_kept(b);
     }
@@ -371,13 +370,10 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
     memset(&b->sampled, 0, sizeof(b->sampled));
 }
 
-uint64_t
-gfx3d_batch_take_passed(gfx3d_batch_t *b)
+void
+gfx3d_batch_take_counters(gfx3d_batch_t *b, gfx3d_counters_t *counters)
 {
-    const uint64_t passed = b->passed;
-
-    b->passed = 0;
-    return passed;
+    gfx3d_counters_take(counters, &b->counts);
 }
 
 unsigned int
@@ -545,7 +541,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const dra
         const gfx3d_compiled_t compiled = { fn, 0 };
 
         gfx3d_batch_flush(b);
-        draw_rows(&b->mem, st, call, 0, 1, &compiled, &b->passed);
+        draw_rows(&b->mem, st, call, 0, 1, &compiled, &b->counts);
         return;
     }
 

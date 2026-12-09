@@ -12,8 +12,8 @@
  *          (gfx3d_batch.c). A blit, or a line or a triangle of one, goes
  *          into memory at once, after the batch when it reads bytes the
  *          batch writes or writes bytes the batch reads or writes, else
- *          while the batch holds its triangles. A counted draw's fragments
- *          (gfx3d_state_t's count_passed) count on the thread that draws
+ *          while the batch holds its triangles. A counted draw's pixels
+ *          (gfx3d_state_t's count_pixels) count on the thread that draws
  *          them, the batch's as its flush adds them up.
  *
  * Authors: Ali Mosavian
@@ -31,7 +31,7 @@ typedef struct software_t {
     gfx3d_batch_t   *batch; /* NULL: one thread */
     gfx3d_jit_mode_t jit_mode;
     gfx3d_jit_t     *jit;    /* NULL: the interpreter */
-    uint64_t         passed; /* counted draws' fragments drawn on the caller's thread, and a closed batch's */
+    gfx3d_counters_t counts; /* the counted draws' drawn on the caller's thread, and a closed batch's */
 } software_t;
 
 /* Batches with more than one thread; verify checks each row on the caller's thread, so it draws with one. */
@@ -40,7 +40,7 @@ apply_threads(software_t *sw)
 {
     if (sw->batch) {
         gfx3d_batch_flush(sw->batch);
-        sw->passed += gfx3d_batch_take_passed(sw->batch);
+        gfx3d_batch_take_counters(sw->batch, &sw->counts);
     }
     gfx3d_batch_close(sw->batch);
     sw->batch = gfx3d_batch_create(&sw->mem, (sw->jit_mode == GFX3D_JIT_VERIFY) ? 1 : sw->threads);
@@ -77,7 +77,7 @@ software_draw(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, 
     if (sw->batch)
         gfx3d_batch_draw(sw->batch, state, compiled.fn, v0, v1, v2, pixel_center);
     else
-        gfx3d_draw_triangle_rows(&sw->mem, state, v0, v1, v2, pixel_center, 0, 1, &compiled, &sw->passed);
+        gfx3d_draw_triangle_rows(&sw->mem, state, v0, v1, v2, pixel_center, 0, 1, &compiled, &sw->counts);
     return 1;
 }
 
@@ -92,7 +92,7 @@ software_draw_line(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t 
     if (sw->batch)
         gfx3d_batch_draw_line(sw->batch, state, compiled.fn, v0, v1, last_pixel, pixel_center, stipple);
     else
-        gfx3d_draw_line_rows(&sw->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, &compiled, stipple, &sw->passed);
+        gfx3d_draw_line_rows(&sw->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, &compiled, stipple, &sw->counts);
     return 1;
 }
 
@@ -208,14 +208,14 @@ software_held_reads(const void *priv, gfx3d_extent_t *reads)
         gfx3d_batch_sampled(sw->batch, reads);
 }
 
-static uint64_t
-software_take_passed(void *priv)
+static void
+software_take_counters(void *priv, gfx3d_counters_t *counters)
 {
-    software_t    *sw     = (software_t *) priv;
-    const uint64_t passed = sw->passed + (sw->batch ? gfx3d_batch_take_passed(sw->batch) : 0);
+    software_t *sw = (software_t *) priv;
 
-    sw->passed = 0;
-    return passed;
+    gfx3d_counters_take(counters, &sw->counts);
+    if (sw->batch)
+        gfx3d_batch_take_counters(sw->batch, counters);
 }
 
 static void
@@ -255,5 +255,5 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .held_reads        = software_held_reads,
     .set_threads       = software_set_threads,
     .set_jit           = software_set_jit,
-    .take_passed       = software_take_passed
+    .take_counters     = software_take_counters
 };

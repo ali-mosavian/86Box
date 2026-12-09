@@ -293,7 +293,7 @@ test_count_passed(void)
         st.depth_test   = 1;
         st.depth_write  = 1;
         st.depth_func   = GFX3D_CMP_LESS;
-        st.count_passed = 1;
+        st.count_pixels = 1;
         memset(vram, 0, sizeof(vram));
         for (int y = 0; y < HEIGHT; y++)
             for (int x = 0; x < WIDTH; x++)
@@ -321,7 +321,7 @@ test_count_passed(void)
         other.alpha_func = GFX3D_CMP_NEVER;
         square_16(renderer, &other, 8, 0.0f);
         other              = st;
-        other.count_passed = 0;
+        other.count_pixels = 0;
         square_16(renderer, &other, 8, 0.0f);
         other                    = st;
         other.depth_test         = 0;
@@ -350,10 +350,149 @@ test_count_passed(void)
 
         state_rgb565(&st);
         CHECK(gfx3d_jit_covered(&st, &layout));
-        st.count_passed = 1;
+        st.count_pixels = 1;
         CHECK(!gfx3d_jit_covered(&st, &layout));
     }
 #endif
+}
+
+/* Draws square_16 at x and depth z, and checks what the renderer counted against want, then clears the counters. */
+static void
+counted_square(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x, float z, const gfx3d_counters_t *want,
+               const char *what)
+{
+    static const gfx3d_counters_t none;
+    gfx3d_counters_t              got;
+
+    square_16(renderer, st, x, z);
+    gfx3d_synchronize(renderer);
+    gfx3d_renderer_counters(renderer, &got);
+    if (memcmp(&got, want, sizeof(got))) {
+        fprintf(stderr,
+                "%s: walked %llu stippled %llu depth %llu texel keyed %llu masked %llu combine keyed %llu %llu alpha %llu "
+                "dest keyed %llu passed %llu\n",
+                what, (unsigned long long) got.walked, (unsigned long long) got.stippled, (unsigned long long) got.depth,
+                (unsigned long long) got.texel_keyed, (unsigned long long) got.texel_masked,
+                (unsigned long long) got.combine_keyed[0], (unsigned long long) got.combine_keyed[1],
+                (unsigned long long) got.alpha, (unsigned long long) got.dest_keyed, (unsigned long long) got.passed);
+        failures++;
+    }
+    gfx3d_renderer_set_counters(renderer, &none);
+}
+
+/* A counted draw (count_pixels) counts each pixel it walks inside the clip, and each in the first test that drops it,
+   in the order stipple, depth or stencil, a texel's key, the texel alpha mask, the combiner's keys in turn, the alpha
+   test and the destination key; or as passed. Squares of 16 x 16 pixels: one in front of a cleared depth buffer passes
+   256; one behind half of it fails 128 on depth, also when a key would drop them, and the key drops the 128 left; a
+   stipple of every other column drops 128 first; the first combine key that matches counts, then the second; a
+   texel's key comes before the texel mask; a stencil test that fails counts as depth before an alpha test that fails;
+   the destination key. A draw that is not counted counts nothing. The same on one thread and four, compiled or not:
+   the span compilers leave a counted draw to the interpreter. */
+static void
+test_count_pixels(void)
+{
+    const uint32_t tex = PITCH * 24; /* a row of the colour buffer no square reaches */
+
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        gfx3d_state_t     st;
+        gfx3d_state_t     other;
+        gfx3d_counters_t  want;
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        state_rgb565(&st);
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_LESS;
+        st.count_pixels = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                gfx3d_store_le(vram + PITCH * HEIGHT + y * PITCH + x * 2, 2, 0xffff);
+
+        memset(&want, 0, sizeof(want));
+        want.walked = want.passed = 256;
+        counted_square(renderer, &st, 0, 0.25f, &want, "in front");
+        want.depth = want.passed = 128;
+        counted_square(renderer, &st, 8, 0.75f, &want, "half behind");
+
+        other                             = st;
+        other.combine                     = 1;
+        other.combiner.color.rgb.a.source = GFX3D_SOURCE_ITERATED;
+        other.combiner.key[0].source      = GFX3D_SOURCE_ITERATED;
+        other.combiner.key[0].test.func   = GFX3D_CMP_EQUAL;
+        other.combiner.key[0].test.mask   = 0;
+        other.combiner.key[1]             = other.combiner.key[0];
+        want.passed                       = 0;
+        want.combine_keyed[0]             = 128;
+        counted_square(renderer, &other, 8, 0.5f, &want, "half behind, keyed");
+        other.depth_test                = 0;
+        other.combiner.key[0].test.func = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.combine_keyed[1] = 256;
+        counted_square(renderer, &other, 8, 0.75f, &want, "the second key");
+
+        other            = st;
+        other.depth_test = 0;
+        other.stipple    = 1;
+        for (int r = 0; r < 32; r++)
+            other.stipple_pattern[r] = 0xaaaaaaaau;
+        other.alpha_test = 1;
+        other.alpha_func = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked   = 256;
+        want.stippled = want.alpha = 128;
+        counted_square(renderer, &other, 8, 0.75f, &want, "stippled, alpha");
+
+        other                    = st;
+        other.depth_test         = 0;
+        other.depth_bits         = 24;
+        other.depth_shift        = 8;
+        other.depth_buffer.pitch = WIDTH * 4;
+        other.stencil_test       = 1;
+        other.stencil_func       = GFX3D_CMP_NEVER;
+        other.alpha_test         = 1;
+        other.alpha_func         = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.depth = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "stencil");
+
+        other               = st;
+        other.depth_test    = 0;
+        other.dest_key.mode = GFX3D_KEY_EQUAL;
+        other.dest_key.mask = 0;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.dest_keyed = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "destination key");
+
+        for (int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + tex + i * 4, 4, 0x80404040); /* alpha's low bit clear */
+        other                  = st;
+        other.depth_test       = 0;
+        other.textures         = 1;
+        other.texture_function = GFX3D_TEX_REPLACE;
+        small_texture(&other.texture[0], tex);
+        other.texture[0].format = GFX3D_FMT_ARGB8888;
+        other.texel_alpha_mask  = GFX3D_TEXEL_ALPHA_CUT;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.texel_masked = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "texel mask");
+        other.texture[0].key[0].func = GFX3D_CMP_ALWAYS;
+        want.texel_masked            = 0;
+        want.texel_keyed             = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "texel key");
+
+        other              = st;
+        other.count_pixels = 0;
+        memset(&want, 0, sizeof(want));
+        counted_square(renderer, &other, 8, 0.0f, &want, "uncounted");
+        gfx3d_renderer_close(renderer);
+    }
 }
 
 /* The nearer of two overlapping triangles stays, whichever is drawn first. */
@@ -14385,6 +14524,7 @@ main(void)
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
     test_count_passed();
+    test_count_pixels();
     test_wrap_modes();
     test_jit_refuses_wraps();
     test_wrap_mirror_complement();

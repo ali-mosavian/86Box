@@ -166,7 +166,7 @@ gfx3d_combine_drops(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_
     run_stages(c, stages, in, &v);
     for (int k = 0; k < GFX3D_COMBINE_KEYS; k++)
         if ((c->key[k].test.func != GFX3D_CMP_NEVER) && gfx3d_key_matches(&c->key[k].test, source(c->key[k].source, &v)))
-            return 1;
+            return k + 1;
     return 0;
 }
 

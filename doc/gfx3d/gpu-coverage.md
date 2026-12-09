@@ -56,7 +56,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | `GFX3D_WRAP_CLAMP_GL` or `_MIRROR_ONCE_GL` on a map short of its level (`clamp_width`, `clamp_height`; `samplable`) | the shader holds the coordinate to the level | debt: the map's size in the shader |
 | a planar texture with `chroma_filtered` (`samplable`) | the decode converts each texel before the shader filters | debt: the planes in the shader |
 | a texture that samples anisotropically (`gfx3d_texture_anisotropic`; `samplable`) | a host GPU's anisotropy is its own rule | debt: the samples in the shader |
-| `count_passed` | the renderer counts the fragments a draw in memory passes | debt: an occlusion query on the device |
+| `count_pixels` | the renderer counts the pixels of a draw in memory | debt: a count pass on the device (SDL_gpu fragment shaders get no writable storage) |
 | a colour buffer, a depth buffer the draw uses or a texture (`samplable`) whose bytes swap (`byte_xor`) | copies and the texture cache hold bytes as memory stores them | debt: the swap in the copies' and textures' uploads and read-backs |
 | a texture of signed channels (`signed_channels`; `samplable`) | the decode reads texels unsigned | debt: the flip in the decode |
 | a stage sampling a `GFX3D_FMT_L6V5U5` texture itself (`samplable`) | a bump format, sampled where bumps are | by design, as a bump map |

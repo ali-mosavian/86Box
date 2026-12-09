@@ -48,7 +48,7 @@ typedef struct draw_t {
     unsigned int          floats; /* the planes' first floats a span steps: gfx3d_attr_floats; the rest are 0 */
     float                 pixel_center;
     unsigned int          covered;
-    unsigned int          passed; /* by the interpreter: the pixels the tests let through (gfx3d_state_t's count_passed) */
+    gfx3d_counters_t      counts; /* by the interpreter: what the tests did with the pixels (gfx3d_state_t's count_pixels) */
     unsigned int          row;    /* the rows drawn: the colour buffer's own rows % rows == row */
     unsigned int          rows;
     gfx3d_compiled_t      compiled;
@@ -367,6 +367,13 @@ attr_color(const gfx3d_attr_t *c)
         | (uint32_t) clamp255(c->b);
 }
 
+/* What a stage's texel does to its pixel: a key of the texel's or the texel alpha mask drops it, or it is drawn. */
+typedef enum sampled_t {
+    SAMPLED_KEYED,
+    SAMPLED_MASKED,
+    SAMPLED
+} sampled_t;
+
 /* Whether stage i's texel alpha takes the texel alpha mask. */
 static inline int
 masks_alpha(const gfx3d_state_t *st, unsigned int i)
@@ -375,19 +382,19 @@ masks_alpha(const gfx3d_state_t *st, unsigned int i)
 }
 
 /* Stage i's texel into a pixel's inputs, at a level of detail of the whole level and fraction given: under the texel
-   alpha mask, which reads the alpha of masked_by, and diffuse_texel. 0 when no pixel is drawn. */
-static int
+   alpha mask, which reads the alpha of masked_by, and diffuse_texel. */
+static sampled_t
 stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t masked_by, unsigned int level,
             unsigned int fraction, gfx3d_inputs_t *in)
 {
     if (masks_alpha(st, i) && !mask_texel_alpha(st->texel_alpha_mask, masked_by, in->iterated, &texel))
-        return 0;
+        return SAMPLED_MASKED;
     if ((i == 0) && st->diffuse_texel)
         texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
     in->texel[i]    = texel;
     in->level[i]    = level;
     in->fraction[i] = fraction;
-    return 1;
+    return SAMPLED;
 }
 
 /* Moves a stage's coordinates (s, t) by the bump map's texel at the pixel, as gfx3d_bump_t says; returns the texel. */
@@ -434,9 +441,8 @@ luminance_texel(uint32_t texel, float l)
 }
 
 /* Stage i's texel of the texture tex at (s, t), a level of detail and the pixel's anisotropic footprint a (NULL: none),
-   taken times a bump's luminance (NULL: none), into a pixel's inputs, of the level of detail it sampled at. 0 when no
-   pixel is drawn. */
-static int
+   taken times a bump's luminance (NULL: none), into a pixel's inputs, of the level of detail it sampled at. */
+static sampled_t
 sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_texture_t *tex, float s, float t,
           float lod, const gfx3d_aniso_t *a, const float *luminance, gfx3d_inputs_t *in)
 {
@@ -448,7 +454,7 @@ sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, co
     unsigned int          fraction;
 
     if (keyed)
-        return 0;
+        return SAMPLED_KEYED;
     if (luminance)
         texel = luminance_texel(texel, *luminance);
     gfx3d_texture_detail(tex, at, &level, &fraction);
@@ -487,7 +493,7 @@ cube_face(const float d[3])
 
 /* Stage i's texel of a cube map: the face its direction picks (gfx3d_cube_face), at the face's coordinates, and the
    level of detail of their derivatives in its texels, from the direction's by the quotient rule. */
-static int
+static sampled_t
 sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
             const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
 {
@@ -527,9 +533,10 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
     return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, NULL, NULL, in);
 }
 
-int
-gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
-                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+/* gfx3d_sample_stage, saying what the texel does to its pixel. */
+static sampled_t
+sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+             const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
 {
     const gfx3d_texture_t *tex    = &st->texture[i];
     const gfx3d_coord_t   *c      = &p->tex[i];
@@ -554,9 +561,16 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     return sample_at(mem, st, i, tex, s, t, lod, &a, st->bump.luminance ? &lum : NULL, in);
 }
 
+int
+gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+{
+    return sample_stage(mem, st, i, p, dx, dy, in) == SAMPLED;
+}
+
 /* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as
    gfx3d_sample_stage samples a triangle's; span_mask_filtered masks by the filtered texel. */
-static int
+static sampled_t
 sample_span_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *q, gfx3d_inputs_t *in)
 {
     const gfx3d_texture_t    *tex       = &st->texture[0];
@@ -570,7 +584,7 @@ sample_span_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3
 
     texel = gfx3d_sample_fixed(tex->memory ? tex->memory : mem, tex, &c, &keyed, nearest ? &masked_by : NULL, &level, &fraction);
     if (keyed)
-        return 0;
+        return SAMPLED_KEYED;
     return stage_texel(st, 0, texel, nearest ? masked_by : texel, level, fraction, in);
 }
 
@@ -893,13 +907,22 @@ covered_alpha(uint32_t color, unsigned int n)
     return (color & 0xffffff) | ((((color >> 24) * n + 8) >> 4) << 24);
 }
 
+/* Counts a pixel a test dropped: in that test's counter by, or in depth where the depth or the stencil test failed
+   (depth_passed 0), which counts before the tests after it. */
+static inline void
+count_drop(gfx3d_counters_t *n, int depth_passed, uint64_t *by)
+{
+    (*(depth_passed ? by : &n->depth))++;
+}
+
 /* gfx3d_shade_span's pixels, flat as read_pixel has it, or with fixed those of a span of gfx3d_draw_fixed_spans, its
-   sums at span->x: one pipeline from the pixel's inputs on, inlined at each call, a copy for each flat and fixed.
-   Returns the pixels the tests let through, as count_passed counts them. */
-__attribute__((always_inline)) static inline unsigned int
-shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+   sums at span->x: one pipeline from the pixel's inputs on, inlined at each call, a copy for each flat, fixed and
+   count. With count it adds what the tests did with the pixels to counts, as gfx3d_counters_t counts them; without,
+   it counts nothing and costs nothing for it. */
+__attribute__((always_inline)) static inline void
+shade_pixels(int flat, int fixed, int count, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
              const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const gfx3d_fixed_span_t *span,
-             gfx3d_dither_carry_t *carry, const uint8_t *coverage)
+             gfx3d_dither_carry_t *carry, const uint8_t *coverage, gfx3d_counters_t *counts)
 {
     const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
@@ -913,10 +936,15 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
     int                   keyed;
     gfx3d_attr_t          p;
     gfx3d_fixed_span_t    q;
+    gfx3d_counters_t      n; /* with count: the drops; passed apart, kept in a register */
     unsigned int          passed = 0;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
-        return 0;
+        return;
+    if (count) {
+        memset(&n, 0, sizeof(n));
+        n.walked = (uint64_t) (xe - xs);
+    }
     gfx3d_combiner_of(st, &combiner);
     keyed = uses_combiner(flat, st) && gfx3d_combiner_keyed(&combiner);
 
@@ -946,9 +974,14 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
         uint32_t            stencil = 0;
         uint32_t            tested;
         uint32_t            prefog;
+        sampled_t           sampled = SAMPLED;
+        int                 key;
 
-        if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
+        if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1)) {
+            if (count)
+                n.stippled++;
             continue;
+        }
         if (st->depth_test || st->stencil_test || st->alpha_in_depth)
             cell = read_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes);
         if (st->depth_test)
@@ -956,18 +989,26 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
         if (st->stencil_test) {
             stencil = (cell >> st->stencil_shift) & 0xff;
             s_pass  = gfx3d_compare(st->stencil_func, st->stencil_ref & st->stencil_mask, stencil & st->stencil_mask);
-        } else if (!z_pass)
+        } else if (!z_pass) {
+            if (count)
+                n.depth++;
             continue;
+        }
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
         in.depth     = fixed ? z : depth16(p.z);
         in.fog       = fixed ? 0 : pixel_fog(st, p.fog, zc, p.w);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
-            if (!(fixed ? sample_span_stage(mem, st, &q, &in) : gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in)))
+            if ((sampled = (fixed ? sample_span_stage(mem, st, &q, &in) : sample_stage(mem, st, stage, &p, dx, dy, &in))) != SAMPLED)
                 break;
-        if ((stage < st->textures) || (keyed && gfx3d_combine_drops(&combiner, stage, &in)))
+        key = ((stage < st->textures) || !keyed) ? 0 : gfx3d_combine_drops(&combiner, stage, &in);
+        if ((stage < st->textures) || key) {
+            if (count)
+                count_drop(&n, z_pass && s_pass,
+                           key ? &n.combine_keyed[key - 1] : ((sampled == SAMPLED_MASKED) ? &n.texel_masked : &n.texel_keyed));
             continue;
+        }
         if (st->textures)
             texel_alpha = in.texel[0] >> 24;
         color = combine_inputs(flat, st, &combiner, stage, &in, c);
@@ -988,8 +1029,11 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
             color  = covered_alpha(color, coverage[x - x0]);
             tested = covered_alpha(tested, coverage[x - x0]);
         }
-        if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, tested, texel_alpha, diffuse_a), st->alpha_ref))
+        if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, tested, texel_alpha, diffuse_a), st->alpha_ref)) {
+            if (count)
+                count_drop(&n, z_pass && s_pass, &n.alpha);
             continue;
+        }
         if (st->stencil_test) {
             const gfx3d_stencil_op_t op = !s_pass ? st->stencil_fail : (z_pass ? st->stencil_pass : st->stencil_depth_fail);
             uint32_t                 s  = stencil_op(op, stencil, st->stencil_ref);
@@ -997,12 +1041,19 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
             s = (stencil & ~(uint32_t) st->stencil_write_mask) | (s & st->stencil_write_mask);
             if (s != stencil)
                 write_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
-            if (!s_pass || !z_pass)
+            if (!s_pass || !z_pass) {
+                if (count)
+                    n.depth++;
                 continue;
+            }
         }
-        if ((st->dest_key.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&st->dest_key, dest_pixel(flat, mem, st, x, y)))
+        if ((st->dest_key.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&st->dest_key, dest_pixel(flat, mem, st, x, y))) {
+            if (count)
+                n.dest_keyed++;
             continue;
-        passed++;
+        }
+        if (count)
+            passed++;
         if (st->alpha_in_depth) {
             const uint32_t alpha = write_color(flat, fixed, mem, st, x, y, color, prefog, cell & 0xff, carry);
 
@@ -1014,45 +1065,74 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
             write_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes, z << zshift, zmax << zshift);
         write_color(flat, fixed, mem, st, x, y, color, prefog, 0, carry);
     }
-    return passed;
+    if (count) {
+        n.passed = passed;
+        gfx3d_counters_take(counts, &n);
+    }
 }
 
-/* The copies of shade_pixels, each a function of its own, so each keeps its registers as if alone. */
-__attribute__((noinline)) static unsigned int
+/* The copies of shade_pixels, each a function of its own, so each keeps its registers as if alone; the _counted ones
+   count to counts. */
+__attribute__((noinline)) static void
 shade_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
            const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    return shade_pixels(1, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL);
+    shade_pixels(1, 0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL, NULL);
 }
 
-__attribute__((noinline)) static unsigned int
+__attribute__((noinline)) static void
+shade_flat_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_counters_t *counts)
+{
+    shade_pixels(1, 0, 1, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL, counts);
+}
+
+__attribute__((noinline)) static void
 shade_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    return shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL);
+    shade_pixels(0, 0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL, NULL);
 }
 
-__attribute__((noinline)) static unsigned int
+__attribute__((noinline)) static void
+shade_any_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_counters_t *counts)
+{
+    shade_pixels(0, 0, 1, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL, counts);
+}
+
+__attribute__((noinline)) static void
 shade_fixed_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
                  gfx3d_dither_carry_t *carry)
 {
-    return shade_pixels(1, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL);
+    shade_pixels(1, 1, 0, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL, NULL);
 }
 
-__attribute__((noinline)) static unsigned int
+__attribute__((noinline)) static void
 shade_fixed_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
                 gfx3d_dither_carry_t *carry)
 {
-    return shade_pixels(0, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL);
+    shade_pixels(0, 1, 0, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL, NULL);
+}
+
+/* The fixed spans' copy that counts, flat or not: counted spans are rare enough to share one. */
+__attribute__((noinline)) static void
+shade_fixed_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
+                    gfx3d_dither_carry_t *carry, gfx3d_counters_t *counts)
+{
+    shade_pixels(0, 1, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL, counts);
 }
 
 /* shade_pixels' copy of a smoothed primitive's pixels, the sixteenths of each that its shape holds in coverage from x0
-   on. */
-__attribute__((noinline)) static unsigned int
+   on; counted to counts, NULL counting none. */
+__attribute__((noinline)) static void
 shade_covered(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
-              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const uint8_t *coverage)
+              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const uint8_t *coverage, gfx3d_counters_t *counts)
 {
-    return shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, coverage);
+    if (counts)
+        shade_pixels(0, 0, 1, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, coverage, counts);
+    else
+        shade_pixels(0, 0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, coverage, NULL);
 }
 
 /* Whether the state's pixels take shade_pixels' flat copy. */
@@ -1064,30 +1144,44 @@ shades_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st)
         && !st->color_buffer.byte_xor && !st->depth_buffer.byte_xor;
 }
 
-/* gfx3d_shade_span, returning the pixels the tests let through. */
-static unsigned int
+/* gfx3d_shade_span, adding what the tests did with the pixels to counts; NULL counts none. */
+static void
 shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
-           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_counters_t *counts)
 {
-    if (shades_flat(mem, st))
-        return shade_flat(mem, st, y, x0, x1, start, dx, dy);
-    return shade_any(mem, st, y, x0, x1, start, dx, dy);
+    const int flat = shades_flat(mem, st);
+
+    if (counts && flat)
+        shade_flat_counted(mem, st, y, x0, x1, start, dx, dy, counts);
+    else if (counts)
+        shade_any_counted(mem, st, y, x0, x1, start, dx, dy, counts);
+    else if (flat)
+        shade_flat(mem, st, y, x0, x1, start, dx, dy);
+    else
+        shade_any(mem, st, y, x0, x1, start, dx, dy);
 }
 
 void
 gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    shade_span(mem, st, y, x0, x1, start, dx, dy);
+    shade_span(mem, st, y, x0, x1, start, dx, dy, NULL);
 }
 
-/* Adds n, the pixels a draw of the state let through, to *passed where the state counts them (count_passed); NULL
+/* Where a draw of the state counts its pixels: to counts where it counts them (count_pixels), else nowhere (NULL). */
+static inline gfx3d_counters_t *
+counting(const gfx3d_state_t *st, gfx3d_counters_t *counts)
+{
+    return st->count_pixels ? counts : NULL;
+}
+
+/* Moves n, what a draw of the state counted, to *counters where the state counts its pixels (count_pixels); NULL
    counts none. */
 static void
-tally(const gfx3d_state_t *st, uint64_t *passed, unsigned int n)
+tally(const gfx3d_state_t *st, gfx3d_counters_t *counters, gfx3d_counters_t *n)
 {
-    if (passed && st->count_passed)
-        *passed += n;
+    if (counters && st->count_pixels)
+        gfx3d_counters_take(counters, n);
 }
 
 static void
@@ -1353,7 +1447,7 @@ shade_run(draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_t *sta
     if (x0 != x_start)
         attr_step(&at, &d->planes.dx, (float) (x0 - x_start), d->floats);
     if (!d->compiled.fn) /* the span compilers leave a counted draw here */
-        d->passed += shade_span(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+        shade_span(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy, counting(st, &d->counts));
     else if (!d->compiled.verify)
         d->compiled.fn(&d->span, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else
@@ -1604,8 +1698,8 @@ smooth_run(draw_t *d, int y, int x0, int x1, const uint8_t *coverage)
         if (runs[i].x0 != x0)
             attr_step(&at, &d->planes.dx, (float) (runs[i].x0 - x0), d->floats);
         d->covered += (unsigned int) (runs[i].x1 - runs[i].x0);
-        d->passed += shade_covered(d->mem, st, y, runs[i].x0, runs[i].x1, &at, &d->planes.dx, &d->planes.dy,
-                                   coverage + (runs[i].x0 - x0));
+        shade_covered(d->mem, st, y, runs[i].x0, runs[i].x1, &at, &d->planes.dx, &d->planes.dy,
+                      coverage + (runs[i].x0 - x0), counting(st, &d->counts));
         if (d->reports)
             report_row(d, y, runs[i].x0, runs[i].x1);
     }
@@ -1648,11 +1742,11 @@ draw_smoothed(draw_t *d, const smooth_shape_t *s, double x_lo, double y_lo, doub
 }
 
 /* A line smoothed: the rectangle of width, at least 1, along it from v0 to v1, its attributes from v0's to v1's along
-   it, a flat colour v0's, under a stipple, if any, of row of rows; the pixels it let through counted to passed (tally). */
+   it, a flat colour v0's, under a stipple, if any, of row of rows; what its tests did with its pixels counted to counters (tally). */
 static unsigned int
 smooth_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
             float width, float pixel_center, const gfx3d_line_stipple_t *stipple, unsigned int row, unsigned int rows,
-            uint64_t *passed)
+            gfx3d_counters_t *counters)
 {
     const double       dx     = (double) v1->x - v0->x;
     const double       dy     = (double) v1->y - v0->y;
@@ -1694,13 +1788,13 @@ smooth_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vert
     draw_init(&d, mem, line_state(st, &own), pixel_center, row, rows, NULL);
     draw_smoothed(&d, &s, fmin(v0->x, v1->x) - half, fmin(v0->y, v1->y) - half, fmax(v0->x, v1->x) + half,
                   fmax(v0->y, v1->y) + half);
-    tally(st, passed, d.passed);
+    tally(st, counters, &d.counts);
     return d.covered;
 }
 
 unsigned int
 gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v, float size,
-                        float pixel_center, uint64_t *passed)
+                        float pixel_center, gfx3d_counters_t *counters)
 {
     const double   r = (size > 0.0f) ? (double) size * 0.5 : 0.0;
     gfx3d_state_t  own;
@@ -1718,7 +1812,7 @@ gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, cons
     d.planes.base = prepare(st, &v->attr, gfx3d_slots_read(st));
     draw_init(&d, mem, triangle_state(st, v, &own), pixel_center, 0, 1, NULL);
     draw_smoothed(&d, &s, v->x - r, v->y - r, v->x + r, v->y + r);
-    tally(st, passed, d.passed);
+    tally(st, counters, &d.counts);
     return d.covered;
 }
 
@@ -1789,7 +1883,7 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
 unsigned int
 gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                          const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
-                         unsigned int rows, const gfx3d_compiled_t *compiled, uint64_t *passed)
+                         unsigned int rows, const gfx3d_compiled_t *compiled, gfx3d_counters_t *counters)
 {
     const double        ex1  = (double) v1->x - v0->x;
     const double        ey1  = (double) v1->y - v0->y;
@@ -1846,7 +1940,7 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
         smooth_triangle(&d, v0, v1, v2, area);
     else
         gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
-    tally(st, passed, d.passed);
+    tally(st, counters, &d.counts);
     return d.covered;
 }
 
@@ -2058,18 +2152,16 @@ line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_verte
     }
 }
 
-/* Shades pixels x0 <= x < x1 of row y through the clip rectangles; returns those the tests let through. */
-static unsigned int
+/* Shades pixels x0 <= x < x1 of row y through the clip rectangles, adding what the tests did with them to counts. */
+static void
 shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *at,
-              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_counters_t *counts)
 {
     gfx3d_clip_run_t   runs[2 * GFX3D_MAX_CLIP_RECTS];
-    const unsigned int n      = clipped_runs(st, y, x0, x1, runs);
-    unsigned int       passed = 0;
+    const unsigned int n = clipped_runs(st, y, x0, x1, runs);
 
     for (unsigned int k = 0; k < n; k++)
-        passed += shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
-    return passed;
+        shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy, counts);
 }
 
 /* Whether a span state's texture samples from the spans' fixed-point coordinates: of a plain wrap, not a cube map. */
@@ -2096,11 +2188,11 @@ gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const
 
 unsigned int
 gfx3d_draw_fixed_spans_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans,
-                               unsigned int count, gfx3d_dither_carry_t *carry, uint64_t *passed)
+                               unsigned int count, gfx3d_dither_carry_t *carry, gfx3d_counters_t *counters)
 {
     const int            flat    = shades_flat(mem, st);
     unsigned int         covered = 0;
-    unsigned int         through = 0;
+    gfx3d_counters_t     through = { 0 };
     gfx3d_dither_carry_t own;
     gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
 
@@ -2123,11 +2215,15 @@ gfx3d_draw_fixed_spans_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *s
         n = clipped_runs(st, sp->y, cx0, cx1, runs);
         for (unsigned int k = 0; k < n; k++) {
             covered += (unsigned int) (runs[k].x1 - runs[k].x0);
-            through += flat ? shade_fixed_flat(mem, st, sp, runs[k].x0, runs[k].x1, carry)
-                            : shade_fixed_any(mem, st, sp, runs[k].x0, runs[k].x1, carry);
+            if (st->count_pixels)
+                shade_fixed_counted(mem, st, sp, runs[k].x0, runs[k].x1, carry, &through);
+            else if (flat)
+                shade_fixed_flat(mem, st, sp, runs[k].x0, runs[k].x1, carry);
+            else
+                shade_fixed_any(mem, st, sp, runs[k].x0, runs[k].x1, carry);
         }
     }
-    tally(st, passed, through);
+    tally(st, counters, &through);
     return covered;
 }
 
@@ -2164,11 +2260,11 @@ gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     return gfx3d_draw_stippled_wide_line(mem, st, v0, v1, width, pixel_center, NULL);
 }
 
-/* gfx3d_draw_stippled_wide_line of the state the line draws with (line_state); the pixels it let through counted to
-   passed (tally). */
+/* gfx3d_draw_stippled_wide_line of the state the line draws with (line_state); what its tests did with its pixels
+   counted to counters (tally). */
 static unsigned int
 draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-               float width, float pixel_center, const gfx3d_line_stipple_t *stipple, uint64_t *passed)
+               float width, float pixel_center, const gfx3d_line_stipple_t *stipple, gfx3d_counters_t *counters)
 {
     const double       dx    = (double) v1->x - v0->x;
     const double       dy    = (double) v1->y - v0->y;
@@ -2188,7 +2284,7 @@ draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_v
     gfx3d_attr_t       along;
     gfx3d_attr_t       across;
     unsigned int       covered = 0;
-    unsigned int       through = 0;
+    gfx3d_counters_t   through = { 0 };
     int                first;
     int                last;
     int64_t            m0 = 0; /* the major pixel at v0's end */
@@ -2222,16 +2318,16 @@ draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_v
         if (!xm) {
             if (gfx3d_buffer_holds_row(&st->color_buffer, p)) {
                 covered += (unsigned int) (q1 - q0);
-                through += shade_clipped(mem, st, p, q0, q1, &at, &across, &along);
+                shade_clipped(mem, st, p, q0, q1, &at, &across, &along, counting(st, &through));
             }
         } else
             for (int q = q0; q < q1; q++)
                 if (gfx3d_buffer_holds_row(&st->color_buffer, q)) {
                     covered++;
-                    through += shade_clipped(mem, st, q, p, p + 1, &at, &along, &across);
+                    shade_clipped(mem, st, q, p, p + 1, &at, &along, &across, counting(st, &through));
                 }
     }
-    tally(st, passed, through);
+    tally(st, counters, &through);
     return covered;
 }
 
@@ -2246,13 +2342,13 @@ gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st
 unsigned int
 gfx3d_draw_wide_line_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                              const gfx3d_vertex_t *v1, float width, float pixel_center,
-                             const gfx3d_line_stipple_t *stipple, uint64_t *passed)
+                             const gfx3d_line_stipple_t *stipple, gfx3d_counters_t *counters)
 {
     gfx3d_state_t own;
 
     if (st->smooth & GFX3D_SMOOTH_LINES)
-        return smooth_line(mem, st, v0, v1, width, pixel_center, stipple, 0, 1, passed);
-    return draw_wide_line(mem, line_state(st, &own), v0, v1, width, pixel_center, stipple, passed);
+        return smooth_line(mem, st, v0, v1, width, pixel_center, stipple, 0, 1, counters);
+    return draw_wide_line(mem, line_state(st, &own), v0, v1, width, pixel_center, stipple, counters);
 }
 
 unsigned int
@@ -2273,21 +2369,21 @@ gfx3d_draw_stippled_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
 unsigned int
 gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row, unsigned int rows,
-                     const gfx3d_compiled_t *compiled, const gfx3d_line_stipple_t *stipple, uint64_t *passed)
+                     const gfx3d_compiled_t *compiled, const gfx3d_line_stipple_t *stipple, gfx3d_counters_t *counters)
 {
     line_t        ln;
     draw_t        d;
     gfx3d_state_t own;
 
     if (st->smooth & GFX3D_SMOOTH_LINES)
-        return smooth_line(mem, st, v0, v1, 1.0f, pixel_center, stipple, row, rows, passed);
+        return smooth_line(mem, st, v0, v1, 1.0f, pixel_center, stipple, row, rows, counters);
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
     DRAW_CLEAR(&d);
     line_planes(st, v0, v1, &ln, pixel_center, &d.planes);
     draw_init(&d, mem, line_state(st, &own), pixel_center, row, rows, compiled);
     walk_line(st, &ln, stipple, draw_span, &d);
-    tally(st, passed, d.passed);
+    tally(st, counters, &d.counts);
     return d.covered;
 }
 

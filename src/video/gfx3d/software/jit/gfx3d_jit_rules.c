@@ -181,7 +181,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
         || (st->depth_source != GFX3D_DEPTH_Z) || (st->depth_slope_bias != 0.0f)
         || st->depth_bias || st->depth_test_constant || st->alpha_in_depth || (st->dest_alpha == GFX3D_DEST_ALPHA_ADD)
-        || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY) || !blend_compiled(st) || st->count_passed
+        || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY) || !blend_compiled(st) || st->count_pixels
         || (st->combine && !combine_compiled(st))
         || !dither_compiled(st)) /* on the interpreter */
         return 0;

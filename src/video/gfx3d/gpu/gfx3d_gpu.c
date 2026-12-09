@@ -2124,7 +2124,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT) || (st->depth_test_constant && st->depth_write)
         || (st->alpha_in_depth && !planes_drawable(st))
         || ((st->depth_test || st->depth_write) && ((st->depth_slope_bias != 0.0f) || !depth_drawable(st)))
-        || (st->smooth & GFX3D_SMOOTH_POLYGONS) || st->count_passed
+        || (st->smooth & GFX3D_SMOOTH_POLYGONS) || st->count_pixels
         || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY)
         || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS)) || (st->blend && !shader_blended(st) && !constant_drawable(st))
         || !dither_drawable(st) || !combiner_drawable(st) || gfx3d_bumps(st)
@@ -2135,7 +2135,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
            table, alpha planes read or tested, a slope term in the depth bias, which the depth the shader writes
            leaves the device's own no part in, a float depth of widths given, polygon smoothing (the renderer draws smoothed lines and points in
-           memory), a count of the fragments passed, destination key, constant colour, raster operation, blend
+           memory), counted pixels, destination key, constant colour, raster operation, blend
            rounding its sum once, fixed function
            weighing by a constant's colour and by its alpha apart, dither or combiner the shader has not, a bump map,
            nearest keys, split chains, buffers outside video memory, pixels across pages,
