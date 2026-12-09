@@ -133,8 +133,19 @@ saw these, with the status each RM returns:
 | `53h` | `93h` | — | 5 | 6 | `02010106h` |
 
 The last column holds what any of those RMs returned (`17h` and `18h` were
-tried on 71.84 and 72.14 only). On the GeForce 256, 3.68 gives `93h` beside
-`5Ah` and `5Bh`, and `53h` beside `93h`. `42h` is refused once `58h` exists, too
+tried on 71.84 and 72.14 only). Those RMs keep, per channel, one bit for each
+kind of context object and refuse a second object of a kind with
+`02010106h`, whatever its handle; the free clears the bit (Linux 71.86
+`nv004150rm`, `nv004152rm`, with one class-to-kind map per chip family,
+`nv004046rm`-`nv004048rm`). The kinds: `12h`; `72h`; `17h`, `57h`; `18h`,
+`44h`; `19h`; `43h`; `38h`, `88h`; `42h`, `58h`, `59h`, `62h`; `53h`, `5Ah`,
+`5Bh`, `93h`; `52h`, `9Eh`. It is not a resource running out: each of the 91
+`02010106h` refusals of a full class-program run (NV4 to NV15, Win98, XP and
+Linux) came while the channel held an object of the same kind, and with each
+case's objects freed when it ends only cases that ask for two of a kind are
+refused (`1Fh` blits with `58h` and `59h`, `48h` with `5Ah` and `5Bh`). On
+the GeForce 256, 3.68 gives `93h` beside `5Ah` and `5Bh`, and `53h` beside
+`93h`. `42h` is refused once `58h` exists, too
 (3.68, status 5). The 71.x and 72.x RMs refuse `66h`
 and `76h` with `0Bh`, as 71.84 refuses classes it does not offer (`10h`, `11h`,
 `13h`, `15h`); 3.68, 5.32 and 6.50 allocate them. A case that needs

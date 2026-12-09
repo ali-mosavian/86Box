@@ -167,6 +167,43 @@ void nvc_log(nvc *n, const char *fmt, ...)
 
 /* ---- objects and methods ---- */
 
+/* Handles of objects freed, to catch a later bind of one: a handle a script kept past the case or suite that
+   allocated it. Such a bind, and the methods on a subchannel whose object went, are logged STALE and not sent: the
+   RM would stop the channel on a handle it no longer has. A subchannel whose object went holds SUBC_GONE until the
+   next bind, one whose bind was dropped SUBC_STALE. */
+#define GONE_RING  256
+#define SUBC_GONE  0xFFFFFFFFu
+#define SUBC_STALE 0xFFFFFFFEu
+static u32      gone[GONE_RING];
+static unsigned gone_next;
+
+static void forget(nvc *n, const nvc_object *o)
+{
+    unsigned s;
+    gone[gone_next++ % GONE_RING] = o->handle;
+    for (s = 0; s < 8; s++)
+        if (n->subc_handle[s] == o->handle)
+            n->subc_handle[s] = SUBC_GONE;
+}
+
+static int is_gone(nvc *n, u32 handle)
+{
+    unsigned i;
+    for (i = 0; i < n->object_count; i++)
+        if (n->objects[i].handle == handle && n->objects[i].generation == n->generation)
+            return 0;
+    for (i = 0; i < GONE_RING; i++)
+        if (gone[i] == handle)
+            return 1;
+    return 0;
+}
+
+static void stale(nvc *n, const char *what, u32 value)
+{
+    nvc_log(n, "  STALE: %s %08X: its object went at the end of an earlier case or suite", what, value);
+    n->case_check = 1;
+}
+
 static nvc_object *object_find(nvc *n, u32 cls, u32 index)
 {
     unsigned i;
@@ -227,6 +264,7 @@ u32 nvc_object_try(nvc *n, u32 cls, u32 index)
                     (index & 0xFF);
         o->notify_bound = 0;
         o->user         = 0;
+        o->in_case      = n->in_case;
         o->status       = n->rm->alloc(n, o->handle, cls);
         nvc_log(n, "  alloc class %02Xh handle %08X: RM status %08X %s", cls, o->handle, o->status,
                 status_name(o->status));
@@ -251,8 +289,10 @@ void nvc_object_free(nvc *n, u32 cls)
             n->objects[keep++] = *o;
             continue;
         }
-        if (!o->status && !n->dead)
+        if (!o->status && !n->dead) {
             nvc_log(n, "  free class %02Xh handle %08X: RM status %08X", cls, o->handle, n->rm->free(n, o->handle));
+            forget(n, o);
+        }
     }
     n->object_count = keep;
 }
@@ -274,8 +314,16 @@ u32 nvc_object_status(nvc *n, u32 cls, u32 index)
 
 void nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
-    if (!n->dead && !n->skipping && !n->case_lost)
-        n->rm->methods(n, subc, mthd, data, count);
+    if (n->dead || n->skipping || n->case_lost)
+        return;
+    if (mthd && n->subc_handle[subc & 7] >= SUBC_STALE) {
+        if (n->subc_handle[subc & 7] == SUBC_GONE)
+            stale(n, "method on a subchannel, data", data[0]);
+        n->subc_handle[subc & 7] = SUBC_STALE;
+        return;
+    }
+    n->rm->methods(n, subc, mthd, data, count);
+    n->unsynced = 1;
 }
 
 void nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data)
@@ -290,6 +338,11 @@ void nvc_mf(nvc *n, unsigned subc, u32 mthd, float value)
 
 void nvc_bind(nvc *n, unsigned subc, u32 handle)
 {
+    if (handle && !n->skipping && !n->dead && is_gone(n, handle)) {
+        stale(n, "bind of", handle);
+        n->subc_handle[subc & 7] = SUBC_STALE;
+        return;
+    }
     nvc_m(n, subc, 0, handle);
     n->subc_handle[subc & 7] = handle;
 }
@@ -325,8 +378,10 @@ static int notify_with(nvc *n, unsigned subc, u32 value)
         return -1;
     start = plat_ms();
     while (plat_ms() - start < n->timeout_ms) {
-        if (*status != 0x8000)
+        if (*status != 0x8000) {
+            n->unsynced = 0;
             return *status;
+        }
         plat_pause();
     }
     return -1;
@@ -353,6 +408,7 @@ static void channel_lost(nvc *n)
         n->dead = 1;
         return;
     }
+    nvc_fill(n->subc_handle, 0, sizeof(n->subc_handle)); /* the fresh channel has nothing bound */
     h = nvc_object_get(n, 0x19, CLIP_INDEX);
     if (h) {
         nvc_use(n, 7, h);
@@ -364,6 +420,73 @@ static void channel_lost(nvc *n)
     }
     nvc_log(n, "WEDGED after %s: a fresh channel does not complete a clip rectangle either", n->case_id);
     n->dead = 1;
+}
+
+/* Frees the selected channel's objects, the newest first: those allocated in cases, or all of them. The 7x RMs
+   (71.84, 71.86, 71.89, 72.14) keep one context object of a kind in a channel and refuse another with 02010106h,
+   whatever its index; the kinds, from Linux 71.86's per-chip class maps (nv004046rm, nv004047rm, nv004048rm): 12h;
+   72h; 17h, 57h; 18h, 44h; 19h; 43h; 38h, 88h; 42h, 58h, 59h, 62h; 53h, 5Ah, 5Bh, 93h; 52h, 9Eh. Objects kept for
+   later cases made those cases refused, and in a long run they filled the table. Objects of an earlier generation
+   went with their channel; refused ones were never made. */
+static void free_objects(nvc *n, int cases_only)
+{
+    unsigned i = n->object_count, keep = 0;
+    while (i--) {
+        nvc_object *o = &n->objects[i];
+        u32         status;
+        if (cases_only && !o->in_case)
+            continue;
+        if (o->generation == n->generation && !o->status && !n->dead && !n->skipping) {
+            status = n->rm->free(n, o->handle);
+            if (status)
+                nvc_log(n, "  free class %02Xh handle %08X: RM status %08X", o->cls, o->handle, status);
+            forget(n, o);
+        }
+        o->cls = NVC_NO_CALL; /* gone */
+    }
+    for (i = 0; i < n->object_count; i++)
+        if (n->objects[i].cls != NVC_NO_CALL)
+            n->objects[keep++] = n->objects[i];
+    n->object_count = keep;
+}
+
+/* The selected channel's case objects. First the channel runs out what it was sent, on its clip (one made for it
+   where the case made none there), so no method still in the push buffer finds its object gone; a channel that
+   does not is replaced, as after a stall, and its objects go with it. */
+static void free_channel_case_objects(nvc *n)
+{
+    nvc_object *clip;
+    int         result;
+    if (n->unsynced && n->chip >= 4 && !n->dead && !n->skipping && !n->case_lost) {
+        nvc_object_try(n, 0x19, CLIP_INDEX);
+        clip = object_find(n, 0x19, CLIP_INDEX);
+        if (!clip || clip->status) {
+            nvc_log(n, "  end of case: channel %u has methods not synced and no clip to sync on", n->chan);
+        } else {
+            nvc_use(n, 7, clip->handle);
+            result = notify(n, 7);
+            if (result)
+                nvc_log(n, "  end of case: channel %u did not run out its methods (%s %04X)", n->chan,
+                        result == -1 ? "no notifier" : "notifier status", (u32) result & 0xFFFF);
+            if (result == -1)
+                channel_lost(n);
+        }
+    }
+    free_objects(n, 1);
+}
+
+/* A case's objects go when it ends, in both channels: the other one is selected for its frees, as the RM frees an
+   object through its channel. */
+static void free_case_objects(nvc *n)
+{
+    unsigned i, chan = n->chan, other = 0;
+    free_channel_case_objects(n);
+    for (i = 0; i < n->parked.object_count; i++)
+        other |= n->parked.objects[i].in_case && n->parked.objects[i].generation == n->parked.generation;
+    if (other && !nvc_channel(n, chan ^ 1)) {
+        free_channel_case_objects(n);
+        nvc_channel(n, chan);
+    }
 }
 
 void nvc_give_up_channel(nvc *n)
@@ -427,6 +550,7 @@ int nvc_raw(nvc *n, const u32 *words, unsigned count)
     if (!n->push || n->skipping || n->dead || n->case_lost)
         return -1;
     nvc_push_words(n->push, words, count);
+    n->unsynced = 1;
     return 0;
 }
 
@@ -455,10 +579,12 @@ static void swap_channel(nvc *n)
     c.object_count = n->object_count;
     nvc_copy(c.subc_handle, n->subc_handle, sizeof(c.subc_handle));
     c.generation = n->generation;
+    c.unsynced   = n->unsynced;
     nvc_copy(n->objects, n->parked.objects, sizeof(c.objects));
     n->object_count = n->parked.object_count;
     nvc_copy(n->subc_handle, n->parked.subc_handle, sizeof(c.subc_handle));
     n->generation = n->parked.generation;
+    n->unsynced   = n->parked.unsynced;
     n->parked     = c;
 }
 
@@ -493,6 +619,7 @@ u32 nvc_channel_close(nvc *n, unsigned chan)
     n->parked.object_count = 0;
     nvc_fill(n->parked.subc_handle, 0, sizeof(n->parked.subc_handle));
     n->parked.generation++;
+    n->parked.unsynced = 0;
     return status;
 }
 
@@ -749,6 +876,7 @@ void nvc_case_begin(nvc *n, const char *fmt, ...)
     n->skipping = n->dead || n->resume[0] != 0;
     if (n->skipping && nvc_streq(n->case_id, n->resume))
         n->resume[0] = 0;
+    n->in_case = !n->skipping && !n->dead;
     nvc_log(n, "CASE %s", n->case_id);
     /* A mark in the method stream: a NOP on the clip object whose data numbers the case, so an emulator trace of
        PFIFO splits into cases. NV3's PIO classes have no NOP. A clip object the RM refuses is the 19h cases' own
@@ -921,6 +1049,8 @@ void nvc_case_end(nvc *n, nvc_target *t)
         n->fail++;
     else
         n->pass++;
+    free_case_objects(n);
+    n->in_case = 0;
     if (n->log)
         plat_sync(n->log);
 }
@@ -949,6 +1079,8 @@ void nvc_case_skip(nvc *n, const char *why)
         n->refused++;
     else
         n->skipped++;
+    free_case_objects(n);
+    n->in_case = 0;
     if (n->log)
         plat_sync(n->log);
 }
@@ -1009,6 +1141,7 @@ static void s_rm(nvc *n, int phase)
         nvc_case_begin(n, "%02X-rm", classes[i]);
         if (n->skipping)
             continue;
+        free_case_objects(n); /* the mark's clip: the 7x RMs take one 19h a channel */
         status = n->rm->alloc(n, handle, classes[i]);
         nvc_log(n, "  alloc class %02Xh handle %08X: RM status %08X %s", classes[i], handle, status,
                 status_name(status));
@@ -1054,6 +1187,8 @@ static void run_suites(nvc *n, const nvc_suite *s, int phase)
         nvc_log(n, "SUITE %s phase %d", s->name, phase);
         n->case_lost = 0;
         s->run(n, phase);
+        n->in_case = 0;
+        free_objects(n, 0);
     }
 }
 

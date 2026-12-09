@@ -93,6 +93,7 @@ typedef struct nvc_object {
     u32 generation;       /* channel generation it belongs to */
     int notify_bound;
     u32 user;             /* what the scripts already set up on it */
+    int in_case;          /* allocated in a case: freed when the case ends (else when the suite ends) */
 } nvc_object;
 
 /* What the core keeps per channel; the channel not selected waits here. */
@@ -101,6 +102,7 @@ typedef struct nvc_chan {
     unsigned   object_count;
     u32        subc_handle[8];
     u32        generation;
+    int        unsynced;
 } nvc_chan;
 
 struct nvc {
@@ -130,6 +132,8 @@ struct nvc {
     u32         case_mark;    /* cases begun on NV4 and later, the number each one's NOP carries */
     int         case_lost;    /* the current case lost its channel: the rest of its methods are dropped, since their
                                  handles name objects of the old channel and would trap in the fresh one */
+    int         in_case;      /* between a case's begin and its result */
+    int         unsynced;     /* methods went out in this channel since its last notifier came back */
     u32         subc_handle[8];
     nvc_object  objects[NVC_MAX_OBJECTS];
     unsigned    object_count;
@@ -148,7 +152,9 @@ struct nvc {
 void nvc_log(nvc *n, const char *fmt, ...);
 
 /* Objects and methods. */
-u32  nvc_object_get(nvc *n, u32 cls, u32 index); /* allocates once per channel; 0 when the RM refuses */
+/* Allocates once per case: the objects a case allocates are freed when it ends, those allocated outside a case
+   when the suite ends. 0 when the RM refuses. */
+u32  nvc_object_get(nvc *n, u32 cls, u32 index);
 u32  nvc_object_try(nvc *n, u32 cls, u32 index); /* the same, for an object the case can do without */
 u32  nvc_object_status(nvc *n, u32 cls, u32 index);
 void nvc_object_free(nvc *n, u32 cls);        /* frees every object of the class in this channel */

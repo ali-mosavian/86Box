@@ -1452,9 +1452,6 @@ static void s_pattern(nvc *n, int phase)
         nvc_sync(n, OBJ, "fill");
         nvc_ref_rect(&t, &p, 3, 2, 26, 24, 0xFF000000u);
         nvc_case_end(n, &t);
-        /* Back to the monochrome pattern for the other cases. */
-        nvc_use(n, CTX, h);
-        nvc_m(n, CTX, 0x30C, 1);
     }
 }
 
@@ -2273,7 +2270,6 @@ static void case_overlay_stop_once(nvc *n)
         sw_method(n, 0x120, 0);
     }
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x7A);
 }
 
 /* The GeForce2 flip loop of Linux 71.86 (_nv000906X sets READ 0, WRITE 1, MAX 2; _nv000487X sends per frame
@@ -2401,8 +2397,6 @@ static void case_color_pattern(nvc *n, unsigned array, u32 sfmt)
     nvc_sync(n, OBJ, "fill");
     nvc_ref_rect(&t, &p, 3, 2, 26, 24, 0xFF000000u);
     nvc_case_end(n, &t);
-    nvc_use(n, CTX, h);
-    nvc_m(n, CTX, 0x30C, 1);
 }
 
 /* C2D049, C2D050: 42h/62h FORMAT 0Ch and 0Dh are valid and select no format, so a rectangle draws nothing; a FORMAT
@@ -2906,7 +2900,6 @@ static void case_overlay_key_now(nvc *n)
         sw_method(n, 0x120, 0);
     }
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x7A);
 }
 
 /* VID037: SET_CONTEXT_DMA_NOTIFIES while a buffer is busy is refused (class07ASetNotifyCtxDma answers 800h), so the
@@ -2935,7 +2928,6 @@ static void case_overlay_notify_busy(nvc *n)
         sw_method(n, 0x120, 0);
     }
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x7A);
 }
 
 /* VID052: FORMAT bit 0 (planar) on a kick: no source shows the overlay it draws (not modelled: nothing shown), so the
@@ -2951,7 +2943,6 @@ static void case_overlay_planar(nvc *n)
         overlay_kick(n, overlay_format | 1, 1000, "planar kick");
     sw_method(n, 0x120, 0);
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x7A);
 }
 
 /* SW003-SW019: 67h's methods as the Win98 71.84 RM's own client sends them (its trace: 184h-198h the frame-buffer
@@ -2961,16 +2952,15 @@ static void case_overlay_planar(nvc *n)
 #define SW_CURSOR 0xC0000000u /* step data: the cursor image's offset */
 #define SW_LUT    0xC0000001u /* step data: the palette's offset */
 
-static int case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned count, unsigned old)
+static void case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned count, unsigned old)
 {
-    u32      cursor, lut, word, i;
-    int      ok;
+    u32 cursor, lut, word, i;
     nvc_case_begin(n, "67-%s", name);
     if (rm_answers_otherwise(n, old))
-        return 0;
+        return;
     if (!sw_object(n, 0x67)) {
         nvc_case_skip(n, "class refused");
-        return 0;
+        return;
     }
     /* a transparent 32 x 32 cursor (A1R5G5B5 0) and an identity palette, after the notifier memory sw_object took */
     cursor = nvc_vram_alloc(n, 32 * 32 * 2, 1024);
@@ -2986,9 +2976,7 @@ static int case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned cou
     }
     for (i = 0; i < count && !n->case_methods; i++)
         sw_any(n, steps[i][0], steps[i][1] == SW_CURSOR ? cursor : steps[i][1] == SW_LUT ? lut : steps[i][1]);
-    ok = !n->skipping && !n->case_methods;
     nvc_case_end(n, 0);
-    return ok;
 }
 
 static void s_mx67(nvc *n, int phase)
@@ -2998,7 +2986,7 @@ static void s_mx67(nvc *n, int phase)
     {
         const u32 binds[6][2] = { { 0x184, n->vram.handle }, { 0x188, n->vram.handle }, { 0x18C, n->vram.handle },
                                   { 0x190, n->vram.handle }, { 0x194, n->vram.handle }, { 0x198, n->vram.handle } };
-        const u32 pan[1][2] = { { 0x220, 0 } }, get[1][2] = { { 0x2FC, 0 } };
+        const u32 get[1][2] = { { 0x2FC, 0 } };
         const u32 point[1][2] = { { 0x330, 100u << 16 | 100 } };
         const u32 ctl[1][2] = { { 0x334, sw_notes(n)->handle } };
         const u32 cur[3][2] = { { 0x194, n->vram.handle }, { 0x320, SW_CURSOR }, { 0x324, 1u << 16 | 32u << 8 | 32 } };
@@ -3009,6 +2997,9 @@ static void s_mx67(nvc *n, int phase)
         const u32 dac[8][2] = { { 0x340, 0x02580320u }, { 0x344, 0x01200320u }, { 0x348, 0x00580358u },
                                 { 0x34C, 0x002B0258u }, { 0x350, 0x00030259u }, { 0x354, 0x02830440u },
                                 { 0x358, 0x000020CBu }, { 0x35C, 0x10010004u } };
+        const u32 dac_pan[9][2] = { { 0x340, 0x02580320u }, { 0x344, 0x01200320u }, { 0x348, 0x00580358u },
+                                    { 0x34C, 0x002B0258u }, { 0x350, 0x00030259u }, { 0x354, 0x02830440u },
+                                    { 0x358, 0x000020CBu }, { 0x35C, 0x10010004u }, { 0x220, 0 } };
         case_67(n, "dma-binds", binds, 6, 0);
         case_67(n, "get-offset", get, 1, 0);
         case_67(n, "cursor-point", point, 1, 0);
@@ -3023,10 +3014,12 @@ static void s_mx67(nvc *n, int phase)
         case_67(n, "stop-dac", stop_dac, 1, 0);
         /* 3.68 to 6.50's 67h lacks 220h and 334h (6.50 answers 0114h); 29.57 and the 71.x RMs take them
            (class046SetPanOffset, class046SetCtxDmaCursorControl: a mapped DMA of at least 18h bytes). Pan goes
-           after a SET_DAC the RM took: 71.86's pan handler reads the head's mode, which no mode set has filled on a
-           console without X, and faults in its interrupt bottom half (a kernel panic, 2D matrix runs). */
-        if (case_67(n, "dac", dac, 8, 2) && n->driver[0] == '7')
-            case_67(n, "pan", pan, 1, 0);
+           after a SET_DAC the RM took, on the same object: 71.86's pan handler reads the head's mode, which no mode
+           set has filled on a console without X, and faults in its interrupt bottom half (a kernel panic, 2D matrix
+           runs); 71.89 on a fresh object restarts XP. The steps stop at the first the RM refuses. */
+        case_67(n, "dac", dac, 8, 2);
+        if (n->driver[0] == '7')
+            case_67(n, "pan", dac_pan, 9, 0);
     }
 }
 
@@ -3048,7 +3041,6 @@ static void case_surf3d_dma(nvc *n, u32 cls)
     nvc_probe(n, SURF, 0x184, n->vram.handle);
     nvc_probe(n, SURF, 0x30C, 0);
     nvc_case_end(n, 0);
-    nvc_object_free(n, cls);
 }
 
 /* C2D080: 58h FORMAT 5 is a data error and selects no format, so a 1Eh rectangle draws nothing (envytools hwtest
@@ -3184,7 +3176,6 @@ static void case_7a_sw_tnt(nvc *n)
     }
     sw_step(n, 0x2FC, 0);
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x7A);
 }
 
 static void s_surf_alone(nvc *n, int phase)

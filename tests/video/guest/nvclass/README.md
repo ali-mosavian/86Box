@@ -50,6 +50,13 @@ with an `EXCEPTION code at address` line.
 On NV4 and later each case begins with a NOP (method 100h) on the clip object whose data is `4E5Cxxxx`, the number
 the log gives as `trace mark`, so an emulator trace of the methods PFIFO passes (`NV4_TRACE=1`) splits by case.
 
+On NV4 and later a case's objects are freed when it ends, in both channels, after a notify on the channel's clip
+object runs out what the case sent; nothing a case made reaches the next. The 7x RMs (71.84, 71.86, 71.89, 72.14)
+take one object of a kind in a channel and refuse a second with 02010106h (the kinds are in the 2D chapter), so
+objects kept for later cases made those cases REFUSED; freed, the RM's tables hold what an application's would.
+A bind of a freed object's handle, or a method on a subchannel whose object went, is logged `STALE` and not sent,
+and fails the case it falls in.
+
 ## Two channels
 
 The `chan` suite (`nvclass_chan.c`, NV4 and later) opens a second DMA channel in the same client, with its own

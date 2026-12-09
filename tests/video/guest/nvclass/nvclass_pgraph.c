@@ -164,12 +164,10 @@ static void refused_with(nvc *n, const char *id, u32 mthd, u32 data, u32 cls, co
         }
     }
     nvc_m(n, OBJ, mthd, data);
-    end_open(n, &t, &p, nvc_sync_error(n, OBJ, "refused"), open);
     /* The TNT2 stores a refused bind in the object's instance before it raises the error (envytools
        nv04_pgraph_set_ctx and MthdDmaNotify), and the next bind of the object loads it: the clip bit, or the wrong
-       notifier. The RMs that go on after the error leave it there, so the next case gets a fresh object. */
-    if (cls)
-        nvc_object_free(n, 0x5E);
+       notifier. The RMs that go on after the error leave it there; the case's objects go when it ends. */
+    end_open(n, &t, &p, nvc_sync_error(n, OBJ, "refused"), open);
 }
 
 static void refused(nvc *n, const char *id, u32 mthd, u32 data)
@@ -678,7 +676,6 @@ static void case_notify_in_use(nvc *n)
     if (!nvc_sync_error(n, CTX, "DMA_NOTIFY with a warning armed"))
         nvc_m(n, CTX, 0x108, 0);
     nvc_case_end(n, 0);
-    nvc_object_free(n, celsius_class(n));
 }
 
 static void s_pgraph(nvc *n, int phase)
@@ -892,7 +889,6 @@ static void case_celsius_vtx_dma(nvc *n)
     nvc_m(n, OBJ, 0x18C, clip);
     nvc_sync_error(n, OBJ, "vertex DMA");
     nvc_case_end(n, 0);
-    nvc_object_free(n, celsius_class(n));
 }
 
 /* D3D012, CMN023: NV15's PGRAPH has no 48h, which the RMs grant: the bind and a NOP are taken, 0304h raises
@@ -912,7 +908,6 @@ static void case_illegal_48(nvc *n)
     nvc_m(n, OBJ, 0x304, 0);
     nvc_sync_error(n, 7, "0304h");
     nvc_case_end(n, 0);
-    nvc_object_free(n, 0x48);
 }
 
 /* CMN009: a notifier DMA object of 8 bytes, shorter than the 16-byte record (write-only, limit 7), bound at 0180h of
