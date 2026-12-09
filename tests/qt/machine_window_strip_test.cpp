@@ -47,7 +47,7 @@ machineRows()
 {
     const QVariantMap insert {
         { QStringLiteral("id"),   QStringLiteral("insert")                 },
-        { QStringLiteral("text"), QStringLiteral("Insert a disc image…") },
+        { QStringLiteral("text"), QStringLiteral("Insert an image…") },
         { QStringLiteral("ask"),  QStringLiteral("open")                   }
     };
     const QVariantList eject {
@@ -241,7 +241,7 @@ TEST_F(MachineWindowStrip, TheFullScreenBarShowsTheSetAndEveryDevice)
 /* With the strip hidden, More reaches the drives: Devices opens the same
    All devices list as the full-screen bar, under the bar, and a drive's
    menu from it */
-/* A device's "Change in Hardware…" opens Hardware at its part, once,
+/* A device's "Change hardware…" opens Hardware at its part, once,
    though the full-screen bar has a strip of its own */
 TEST_F(MachineWindowStrip, ADevicesHardwareEntryOpensHardwareAtItsPart)
 {
@@ -285,9 +285,11 @@ TEST_F(MachineWindowStrip, TheKeysGoBackToTheGuestAfterTheChooser)
     picker->setProperty("systemChoosers", false);
 
     ASSERT_TRUE(clickText(window, QStringLiteral("D: WIN98SE")));
-    ASSERT_TRUE(texts().contains(QStringLiteral("Insert a disc image…")));
-    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Insert a disc image…")));
+    ASSERT_TRUE(texts().contains(QStringLiteral("Insert an image…")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Insert an image…")));
     ASSERT_TRUE(texts().contains(QStringLiteral("Type the file's path."))) << texts().join(", ").toStdString();
+    // Titled after the act, without the dots
+    EXPECT_TRUE(texts().contains(QStringLiteral("Insert an image")));
     QTest::keyClick(window, Qt::Key_X);
     EXPECT_FALSE(machine.recorded.keys.contains(Qt::Key_X));
 

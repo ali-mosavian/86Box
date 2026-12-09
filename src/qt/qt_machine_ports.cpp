@@ -223,7 +223,6 @@ usbPortKind()
     kind.latched         = true;
     kind.dumps           = patterns({ "img", "ima", "bin", "raw" }) + archivePatterns();
     kind.accepts         = kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a flash image…");
     kind.menu.iconName   = QStringLiteral("usb");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::History;
     kind.menu.filters    = filtersWithArchives(Words::tr("Flash drive images"), kind.accepts);
@@ -329,7 +328,6 @@ pcCardKind()
     kind.iconName        = QStringLiteral("pccard");
     kind.dumps           = patterns({ "img", "ima", "bin", "raw" });
     kind.accepts         = kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a card image…");
     kind.menu.iconName   = QStringLiteral("folder");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::History;
     kind.menu.filters    = filters(Words::tr("CompactFlash images"), kind.accepts);

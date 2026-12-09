@@ -73,7 +73,7 @@ machineRows()
                      { QStringLiteral("title"), QStringLiteral("D: CD-ROM") },
                      { QStringLiteral("image"), QStringLiteral("WIN98SE") },
                      { QStringLiteral("light"), Devices::Idle },
-                     { QStringLiteral("menu"), QVariantList { entry("insert", "Insert a disc image…"), entry("eject", "Eject") } } },
+                     { QStringLiteral("menu"), QVariantList { entry("insert", "Insert an image…"), entry("eject", "Eject") } } },
         QVariantMap { { QStringLiteral("id"), QStringLiteral("hdd:ide") },
                      { QStringLiteral("place"), Devices::Disk },
                      { QStringLiteral("title"), QStringLiteral("IDE hard disks") },
@@ -185,7 +185,7 @@ TEST_F(MacMenuBarTest, DevicesListsTheGroupsWithWhatIsInThem)
 TEST_F(MacMenuBarTest, ADevicesPickGoesToItsRow)
 {
     QSignalSpy picked(object.get(), SIGNAL(devicePicked(int, QVariant, QVariant)));
-    ASSERT_TRUE(pick({ "Devices", "D: CD-ROM" }, "Insert a disc image…"));
+    ASSERT_TRUE(pick({ "Devices", "D: CD-ROM" }, "Insert an image…"));
     ASSERT_TRUE(pick({ "Devices", "A: Floppy" }, "Next disk — Disk 2 of 2, TWO.IMG"));
     ASSERT_TRUE(pick({ "Devices" }, "IDE hard disks — win98.vhd · 8 GB"));
     ASSERT_EQ(picked.size(), 3);

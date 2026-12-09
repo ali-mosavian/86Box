@@ -16,6 +16,7 @@
 #include "qt_machine_history.hpp"
 #include "qt_quick_devices.hpp"
 #include "qt_quick_format.hpp"
+#include "qt_quick_phrases.hpp"
 
 #include <QFileInfo>
 
@@ -84,7 +85,7 @@ DeviceMenus::driveMenu(const Drive &drive, const State &state)
         return state.only;
 
     QVariantList menu = state.first;
-    menu.append(entry(QStringLiteral("insert"), drive.insertText, drive.iconName, askFor(QStringLiteral("open"))));
+    menu.append(entry(QStringLiteral("insert"), Phrases::insertImage(), drive.iconName, askFor(QStringLiteral("open"))));
     if (has(InsertProtected))
         menu.append(entry(QStringLiteral("insertProtected"), tr("Insert write-protected…"), QStringLiteral("lock"),
                           askFor(QStringLiteral("open"))));

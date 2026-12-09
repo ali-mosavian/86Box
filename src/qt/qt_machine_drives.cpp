@@ -364,7 +364,6 @@ cassetteKind()
     kind.indicator       = IND_CASSETTE;
     kind.iconName        = QStringLiteral("tape");
     kind.accepts         = patterns({ "cas", "wav", "pcm", "raw", "cdr" });
-    kind.menu.insertText = Words::tr("Insert a tape image…");
     kind.menu.iconName   = QStringLiteral("tape");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Deck | DeviceMenus::History;
     kind.menu.filters    = filters(Words::tr("Tape images"), kind.accepts);
@@ -430,7 +429,6 @@ cartridgeKind()
     kind.indicator       = IND_CARTRIDGE;
     kind.iconName        = QStringLiteral("cart");
     kind.accepts         = patterns({ "a", "b", "jrc" });
-    kind.menu.insertText = Words::tr("Insert a cartridge image…");
     kind.menu.iconName   = QStringLiteral("cart");
     kind.menu.features   = DeviceMenus::History;
     kind.menu.filters    = filters(Words::tr("Cartridge images"), kind.accepts);
@@ -516,7 +514,6 @@ floppyKind()
     kind.dumps   = patterns({ "bin", "im?" }) + archivePatterns();
     kind.accepts = patterns({ "0??", "1??", "??0", "86f", "cq", "cq?", "d??", "flp", "hdm", "json", "td0", "*fd?", "mfm", "xdf" })
         + kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("floppy");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::HostDrive
         | DeviceMenus::ProtectToggle | DeviceMenus::ExactCopy | DeviceMenus::History;
@@ -615,7 +612,6 @@ cdromKind()
     kind.dumps   = archivePatterns();
     kind.accepts = patterns({ "iso", "bin", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })
         + kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("cd");
     kind.menu.features   = DeviceMenus::Folder | DeviceMenus::HostDrive | DeviceMenus::BlankDisc | DeviceMenus::CdAudio | DeviceMenus::History;
     kind.menu.filters    = filtersWithArchives(Words::tr("Disc images"), kind.accepts);
@@ -713,7 +709,6 @@ rdiskKind()
     kind.iconName        = QStringLiteral("zip");
     kind.dumps           = patterns({ "im?" }) + archivePatterns();
     kind.accepts         = patterns({ "rdi", "sdi", "zdi" }) + kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("zip");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
         | DeviceMenus::History;
@@ -787,7 +782,6 @@ moKind()
     kind.iconName        = QStringLiteral("mo");
     kind.dumps           = patterns({ "im?" }) + archivePatterns();
     kind.accepts         = patterns({ "mdi" }) + kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a disk image…");
     kind.menu.iconName   = QStringLiteral("mo");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
         | DeviceMenus::History;
@@ -852,7 +846,6 @@ tapeKind()
     kind.latched         = true;
     kind.iconName        = QStringLiteral("tape");
     kind.accepts         = patterns({ "tap" });
-    kind.menu.insertText = Words::tr("Insert a tape image…");
     kind.menu.iconName   = QStringLiteral("tape");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::ProtectToggle | DeviceMenus::History;
     kind.menu.filters    = filters(Words::tr("Tape images"), kind.accepts);
@@ -934,7 +927,6 @@ mdKind()
     kind.iconName        = QStringLiteral("mo");
     kind.dumps           = patterns({ "img" });
     kind.accepts         = patterns({ "mdi" }) + kind.dumps;
-    kind.menu.insertText = Words::tr("Insert a disc image…");
     kind.menu.iconName   = QStringLiteral("mo");
     kind.menu.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::ProtectToggle | DeviceMenus::History;
     kind.menu.filters    = filters(Words::tr("MD DATA images"), kind.accepts);

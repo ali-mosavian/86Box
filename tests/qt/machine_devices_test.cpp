@@ -131,7 +131,6 @@ DeviceMenus::Drive
 floppy()
 {
     DeviceMenus::Drive drive;
-    drive.insertText = QStringLiteral("Insert a disk image…");
     drive.iconName   = QStringLiteral("floppy");
     drive.features   = DeviceMenus::InsertProtected | DeviceMenus::NewImage | DeviceMenus::Folder | DeviceMenus::ProtectToggle
         | DeviceMenus::ExactCopy | DeviceMenus::History;
@@ -142,7 +141,6 @@ DeviceMenus::Drive
 cdrom()
 {
     DeviceMenus::Drive drive;
-    drive.insertText = QStringLiteral("Insert a disc image…");
     drive.features   = DeviceMenus::HostDrive | DeviceMenus::BlankDisc | DeviceMenus::CdAudio | DeviceMenus::History;
     drive.hostText   = QStringLiteral("Use a drive of this computer");
     return drive;

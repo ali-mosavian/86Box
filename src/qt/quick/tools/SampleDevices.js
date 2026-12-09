@@ -103,7 +103,7 @@ function networkMenu(card, connected) {
         { "id": "disconnect", "kind": "radio", "text": "Cable unplugged", "checked": !connected,
           "subtext": "The machine sees the link go down." },
         { "kind": "separator" },
-        { "id": "hardware", "text": "Change in Hardware…", "iconName": "sliders" }
+        { "id": "hardware", "text": "Change hardware…", "iconName": "sliders" }
     ]
 }
 

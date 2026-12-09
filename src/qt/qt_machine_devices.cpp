@@ -19,6 +19,7 @@
 #include "qt_machine_drives.hpp"
 #include "qt_machine_sound.hpp"
 #include "qt_media_archives.hpp"
+#include "qt_quick_phrases.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -505,7 +506,7 @@ MachineDevices::rowOf(const Source &source) const
                                                         { { QStringLiteral("kind"), QStringLiteral("radio") },
                                                           { QStringLiteral("checked"), connected } }),
                                      disconnect, DeviceMenus::separator(),
-                                     action(QStringLiteral("hardware"), tr("Change in Hardware…"), QStringLiteral("sliders")) } }
+                                     action(QStringLiteral("hardware"), Phrases::changeHardware(), QStringLiteral("sliders")) } }
                 };
             }
         case Source::Sound:

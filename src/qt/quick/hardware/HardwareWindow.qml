@@ -70,7 +70,7 @@ Window {
     }
 
     // Scrolls the page to a section's heading, such as "network" when a
-    // device's "Change in Hardware…" opens it, and keeps it there as the
+    // device's "Change hardware…" opens it, and keeps it there as the
     // page lays out until the user scrolls. The section is current even
     // when the page ends before its heading reaches the top.
     property string wantedSection: ""

@@ -40,9 +40,9 @@ public:
         History         = 1 << 9,
     };
 
-    /* A kind of drive's words and features */
+    /* A kind of drive's words and features; its first entry is every
+       drive's Insert an image… (Phrases) */
     struct Drive {
-        QString     insertText;
         QString     iconName;
         int         features = 0;
         QStringList filters;

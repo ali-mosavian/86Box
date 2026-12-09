@@ -26,6 +26,7 @@
 #include "qt_machine_devices.hpp"
 #include "qt_machine_drives.hpp"
 #include "qt_machine_strip.hpp"
+#include "qt_quick_phrases.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -224,6 +225,27 @@ TEST_F(MachineStripTest, HardwareEntriesNameTheHardwarePagesSections)
     ASSERT_EQ(wanted.count(), 2);
     EXPECT_EQ(wanted.at(0).at(0).toString(), QStringLiteral("storage"));
     EXPECT_EQ(wanted.at(1).at(0).toString(), QStringLiteral("network"));
+}
+
+/* One phrase for one act: every drive's menu, tape, cartridge, flash and
+   card too, begins with Insert an image…, and the network card's way to
+   its hardware reads Change hardware…, as everywhere else */
+TEST_F(MachineStripTest, EveryDriveInsertsAnImageAndHardwareIsChangedByOnePhrase)
+{
+    for (const DriveKind &kind : driveKinds()) {
+        const QVariantList menu = DeviceMenus::driveMenu(kind.menu, {});
+        ASSERT_FALSE(menu.isEmpty()) << qPrintable(kind.id);
+        EXPECT_EQ(menu.first().toMap().value(QStringLiteral("text")).toString(), Phrases::insertImage()) << qPrintable(kind.id);
+    }
+
+    stubs::networkCards        = 1;
+    net_cards_conf[0].net_type = NET_TYPE_SLIRP;
+    devices->refresh();
+    const QVariantList menu = devices->row(devices->find(QStringLiteral("net:0"))).value(QStringLiteral("menu")).toList();
+    QStringList        texts;
+    for (const QVariant &entry : menu)
+        texts << entry.toMap().value(QStringLiteral("text")).toString();
+    EXPECT_TRUE(texts.contains(Phrases::changeHardware())) << texts.join(", ").toStdString();
 }
 
 /* Making an image over a file asks first, as the old flash dialog did,
