@@ -675,7 +675,7 @@ find_package(Qt6 COMPONENTS Qml Quick QuickControls2 Svg REQUIRED)
 add_subdirectory(quick)
 target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_vmmanager_library.hpp qt_vmmanager_librarystate.hpp
     qt_vmmanager_hardware.cpp qt_vmmanager_hardware.hpp qt_vmmanager_checks.cpp qt_vmmanager_checks.hpp
-    qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp
+    qt_vmmanager_setups.cpp qt_vmmanager_setups.hpp qt_vmmanager_picturewatch.cpp qt_vmmanager_picturewatch.hpp
     qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
 # The Hardware page: the parts engine, the emulator's parts table by
 # section, its dialogs and the disk image maker
