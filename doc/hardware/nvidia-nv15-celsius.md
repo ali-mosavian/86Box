@@ -1267,8 +1267,9 @@ Smoothing (`96h:031Ch`–`0324h`), polygon modes, polygon offset and the edge fl
 the OpenGL meanings of their enums. Polygon offset adds FACTOR (`0384h`) times
 the triangle's greater depth step, along a row or down a column, and UNITS
 (`0388h`) stored depth steps to a polygon's depth, under the enable of how the
-polygon is drawn: `0338h` filled, `0334h` as lines, `0330h` as points. Line and
-point primitives take none. Mesa passes glPolygonOffset's factor and units
+polygon is drawn: `0338h` filled, `0334h` as lines, `0330h` as points; drawn
+as lines or points, FACTOR weighs the polygon's step, as glPolygonOffset's
+does. Line and point primitives take none. Mesa passes glPolygonOffset's factor and units
 unchanged, and the 5.32 GL ICD sends them with the three enables
 (`sub_69630CB0`); `nvSetCelsiusMiscState` sends D3DRS_ZBIAS as all three
 enables, FACTOR = −bias / 4 and UNITS = −bias.
@@ -2030,7 +2031,8 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   context setup and never use the mux.
 - Polygon offset goes to gfx3d's `depth_bias` (UNITS, rounded, one stored
   depth step each) and `depth_slope_bias` (FACTOR). A polygon drawn as lines
-  or points takes UNITS alone, as gfx3d gives lines and points no slope.
+  or points weighs FACTOR by the polygon's own greater depth step, which its
+  lines and points take as gfx3d's `depth_slope`.
 - Points draw as squares, sized as [Points and lines](#points-and-lines)
   says, at least one pixel; lines with the programmed width; smoothing is
   ignored. A triangle in POLYGON_MODE LINE or POINT for its facing, after

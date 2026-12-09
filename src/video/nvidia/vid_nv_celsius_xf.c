@@ -818,7 +818,7 @@ nv10_xf_add_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t
 /* POLYGON_OFFSET_FACTOR and _UNITS (0384h/0388h) for a polygon's triangles, lines or points, whose RASTER enable
    (0330h FILL, 0334h LINE, 0338h POINT) is `enable`: the factor weighs the triangle's greater depth step and the units
    count stored depth steps, as glPolygonOffset's (Mesa's nv10_emit_polygon_offset sends both unchanged;
-   nvSetCelsiusMiscState sends ZBIAS as -bias / 4 and -bias). gfx3d gives lines and points none of the slope. */
+   nvSetCelsiusMiscState sends ZBIAS as -bias / 4 and -bias). An outline weighs its polygon's step (depth_slope). */
 static void
 nv10_xf_polygon_offset(const nv10_celsius_raster_t *state, unsigned enable, nv10_celsius_primitive_t *out)
 {
@@ -829,16 +829,17 @@ nv10_xf_polygon_offset(const nv10_celsius_raster_t *state, unsigned enable, nv10
 }
 
 /* Draws a triangle facing `front` in POLYGON_MODE LINE or POINT (038Ch front, 0390h back) after culling: the edge
-   from each vertex with its edge flag to the next, or that vertex, as lines of LINE_WIDTH or points. The edges are the
-   triangle's own; those its clipping makes are not drawn. */
+   from each vertex with its edge flag to the next, or that vertex, as lines of LINE_WIDTH or points, offset by the
+   polygon's depth step `slope`. The edges are the triangle's own; those its clipping makes are not drawn. */
 static void
 nv10_xf_outline(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, int transform,
                 const float limits[4], const nv10_celsius_vertex_t *vertices, const nv10_xf_vertex_t *input, int front,
-                nv10_celsius_primitive_t *out)
+                float slope, nv10_celsius_primitive_t *out)
 {
     const int lines = state->polygon_mode[!front] == NV10_3D_POLYGON_MODE_LINE;
     out->kind       = lines ? NV10_CELSIUS_LINE : NV10_CELSIUS_POINT;
     nv10_xf_polygon_offset(state, lines ? NV10_CELSIUS_OFFSET_LINE_ENABLE : NV10_CELSIUS_OFFSET_POINT_ENABLE, out);
+    out->depth_slope = slope;
     if (nv10_xf_cull(state, front))
         return;
     for (unsigned i = 0; i < 3; i++) {
@@ -922,13 +923,15 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
     if (corner_count >= 3)
         corner_count = nv10_xf_depth_clip(state, window, polygon, corner_count);
     if (corner_count >= 3) {
-        float area = 0.0f;
-        for (unsigned i = 2; i < corner_count; i++)
+        float area = 0.0f, slope = 0.0f;
+        for (unsigned i = 2; i < corner_count; i++) {
             area += nv10_xf_area(&polygon[0], &polygon[i - 1], &polygon[i]);
+            slope = fmaxf(slope, gfx3d_depth_slope_of(&polygon[0], &polygon[i - 1], &polygon[i]));
+        }
         const int      front = nv10_xf_front(state, area);
         const uint32_t mode  = state->polygon_mode[!front];
         if (mode == NV10_3D_POLYGON_MODE_LINE || mode == NV10_3D_POLYGON_MODE_POINT) {
-            nv10_xf_outline(state, window, transform, limits, vertices, input, front, out);
+            nv10_xf_outline(state, window, transform, limits, vertices, input, front, slope, out);
             return 1;
         }
     }

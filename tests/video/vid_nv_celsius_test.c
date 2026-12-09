@@ -38,6 +38,7 @@ static unsigned      drawn_lines;    /* lines the draws carry */
 static float         drawn_ends[16][4]; /* x0, y0, x1, y1 of each */
 static float         drawn_fog;         /* the fog factor of the last draw's first vertex */
 static gfx3d_vertex_t drawn_triangle[3]; /* the last draw's first triangle */
+static nv10_celsius_primitive_t drawn_primitive; /* the last draw's primitive */
 static unsigned      draws;
 
 void
@@ -243,6 +244,7 @@ nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3
     (void) batches;
     (void) texels;
     drawn = *state;
+    drawn_primitive = *primitive;
     drawn_fog = primitive->count ? primitive->vertex[0][0].attr.fog : -1.0f;
     if (primitive->kind == NV10_CELSIUS_TRIANGLE && primitive->count)
         memcpy(drawn_triangle, primitive->vertex[0], sizeof(drawn_triangle));
@@ -1213,7 +1215,8 @@ test_constant_blend(void)
 
 /* Polygon offset (0330h-0338h enables, 0384h factor, 0388h units), as nvSetCelsiusMiscState sends D3D's ZBIAS 16:
    factor -4 on the triangle's greater depth step, units -16 stored depth steps. A polygon's triangles take it under
-   the FILL enable, its outline under LINE; a line primitive never. */
+   the FILL enable, its outline under LINE, the factor on the polygon's own depth step, as glPolygonOffset offsets a
+   polygon drawn as lines; a line primitive never. */
 static void
 test_polygon_offset(void)
 {
@@ -1241,6 +1244,20 @@ test_polygon_offset(void)
     cls->method(d, cls, 0, 0, 0x334, 1);
     draw_triangle(d, cls);
     CHECK(drawn.depth_bias == -16, "an outline under LINE: bias %d", drawn.depth_bias);
+    /* a sloped triangle's outline, its depth 0, 30000 and 0 */
+    cls->method(d, cls, 0, 0, 0xdfc, 5);
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0xc18, float_word(v == 1 ? 40.0f : 2.0f));
+        cls->method(d, cls, 0, 0, 0xc1c, float_word(v == 2 ? 40.0f : 2.0f));
+        cls->method(d, cls, 0, 0, 0xc20, float_word(v == 1 ? 30000.0f : 0.0f));
+        cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    }
+    cls->method(d, cls, 0, 0, 0xdfc, 0);
+    const float slope = gfx3d_depth_slope_of(&drawn_primitive.vertex[0][0], &drawn_primitive.vertex[1][0],
+                                             &drawn_primitive.vertex[2][0]);
+    CHECK(drawn_primitive.kind == NV10_CELSIUS_LINE && drawn_primitive.count == 3 && slope > 0.0f &&
+              drawn.depth_slope == slope && drawn.depth_slope_bias == -4.0f,
+          "a sloped outline takes its polygon's step: %g, want %g", (double) drawn.depth_slope, (double) slope);
     cls->method(d, cls, 0, 0, 0xdfc, 2);
     for (unsigned v = 0; v < 2; v++) {
         cls->method(d, cls, 0, 0, 0xc18, float_word(v ? 30.0f : 4.0f));
@@ -1249,8 +1266,8 @@ test_polygon_offset(void)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     }
     cls->method(d, cls, 0, 0, 0xdfc, 0);
-    CHECK(drawn.depth_bias == 0 && drawn.depth_slope_bias == 0.0f, "a line primitive: bias %d",
-          drawn.depth_bias);
+    CHECK(drawn.depth_bias == 0 && drawn.depth_slope_bias == 0.0f && drawn.depth_slope == 0.0f,
+          "a line primitive: bias %d", drawn.depth_bias);
     free(d);
 }
 

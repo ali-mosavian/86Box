@@ -54,6 +54,13 @@ typedef struct {
 
 static int failures;
 
+/* gfx3d's log, which these tests leave silent */
+void
+pclog(const char *fmt, ...)
+{
+    (void) fmt;
+}
+
 /* What a primitive drew, as the vectors keep it: a point as the two triangles gfx3d_point draws of it. */
 static nv_xf_output_t
 output_of(int result, const nv10_celsius_primitive_t *primitive)

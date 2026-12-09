@@ -292,6 +292,7 @@ typedef struct {
     unsigned       count; /* points, lines or triangles to draw */
     int32_t        depth_bias;       /* its polygon offset, as gfx3d_state_t has it */
     float          depth_slope_bias;
+    float          depth_slope;      /* an outline's: its polygon's depth step (gfx3d_depth_slope_of) */
     float          size[NV10_CELSIUS_TRIANGLES]; /* point i's size or line i's width, in pixels */
     gfx3d_vertex_t vertex[NV10_CELSIUS_TRIANGLES][3];
 } nv10_celsius_primitive_t;
