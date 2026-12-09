@@ -528,6 +528,34 @@ the layout and both orders.
   NCC table at the address they last loaded into that table, so a
   program that refills one buffer keeps the old table; Voodoo3's
   always loads it.
+- Every Glide 2 downloads a level through texBaseAddr, with a tLOD
+  without the multibase bit, from the start address it is given; with
+  grTexMultibase, a range's levels go from its own address placed by its
+  largest level. The bases grTexMultibaseAddress writes only take part
+  in drawing. Found in each grTexDownloadMipMapLevelPartial and
+  grTexMultibaseAddress decompile; the tdglide texmem suite agrees.
+- grTexCombine and grTexMipMapMode of every Glide 2 add tLOD's lod_odd
+  to what grTexSource's evenOdd set when the unit is trilinear
+  (lodBlend) and its colour combine zeroes the other input with a
+  1 - factor, the second pass of trilinear on one unit; grTexSource sets
+  lod_odd from evenOdd again.
+- grLfbLock(READ_ONLY) of Voodoo Graphics' and Voodoo2's Glide reads
+  through the LFB, so the lower left origin (lfbMode bit 13) flips the
+  rows; Voodoo Banshee's and Voodoo3's hands out the buffer's memory,
+  top down whatever the origin. Found in each grLfbLock decompile;
+  tdglide's lfbread suite agrees.
+- Each Glide 2 sends a GrVertex's W, S and T as its parameter list says:
+  the vertex's W to every unit, TMU0's own W to the texture units with
+  GR_STWHINT_W_DIFF_TMU0, the first active unit's S and T to it and
+  every unit after, TMU1's own W or S and T with its hint; a unit is
+  active when grTexCombine takes its texel. Found in each parameter list
+  decompile; tdglide's stw suite agrees.
+- Voodoo Graphics' grDrawPlanarPolygonVertexList sends the fan through
+  grDrawTriangle up to the first triangle drawn: it skips a degenerate
+  one and stops at a culled one. The triangles after the first drawn
+  keep its gradients and are not culled. Voodoo2's and Voodoo3's call
+  grDrawPolygonVertexList, so each triangle is culled. Found in each
+  decompile; tdglide's prim suite agrees.
 - 3dfx's Windows 9x driver from the Voodoo3 3000 install CD
   (3dfx32v3.dll 4.12.01.1213, OpenGL ICD 1.0.0.0507) shows a frame
   through the overlay, for Direct3D and OpenGL alike. Under Need for
