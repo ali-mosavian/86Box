@@ -105,6 +105,10 @@ The pusher reads its pushbuffer over the host bus: `CACHE1_DMA_TARGET` 2 for
 PCI, 3 for AGP, whose page table holds aperture addresses the bridge's GART
 translates. NVIDIA 3.37 uses 2 on PCI boards; on an AGP board Direct3D's
 pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
+Each Direct3D kick writes `DMA_TARGET`, `PAGE_TABLE`, `TLB_TAG`
+`FFFFFFFFh`, `TLB_PTE`, `COUNT`, `GET` and `DMA_STATE` 0, then `CONTROL`
+1; the end of the count raises `INTR` bit 12, which the RM clears
+(3DMark2000 on `nv3_pci`, 3562 kicks, `drv-nv3-d3d-pusher`).
 
 ## AGP
 
