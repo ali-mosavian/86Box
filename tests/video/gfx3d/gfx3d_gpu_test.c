@@ -2446,8 +2446,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
    operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
-   chroma in its planes, one filtered anisotropically, and one counting the fragments it passes, whose count is
-   software's. The device runs the other two
+   chroma in its planes, one filtered anisotropically, one counting the fragments it passes, whose count is
+   software's, and one with a float depth of z or of a W in widths given. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2767,6 +2767,33 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                            = st;
     refused.texture[0].chroma_filtered = 1;
     refused_draw_lands_in_memory(backend, "refused filtered chroma", &st, &refused, 0);
+
+    /* a float depth: z, in the IEEE single's layout and in half floats, and W in widths given, under the stencil byte */
+    for (int k = 0; k < 3; k++) {
+        static const char *names[3] = { "refused float z", "refused half float z", "refused float w widths" };
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        if (k == 2)
+            depth_stencil(&st, 1);
+        else {
+            st.depth_test  = 1;
+            st.depth_write = 1;
+            st.depth_func  = GFX3D_CMP_LESS;
+        }
+        if (k == 0) {
+            st.depth_bits         = 32;
+            st.depth_buffer.pitch = WIDTH * 4;
+        }
+        refused              = st;
+        refused.depth_source = (k == 2) ? GFX3D_DEPTH_W_FLOAT : GFX3D_DEPTH_Z_FLOAT;
+        if (k) {
+            refused.depth_float.exponent_bits = (k == 2) ? 8 : 5;
+            refused.depth_float.mantissa_bits = (k == 2) ? 16 : 10;
+            refused.depth_float.bias          = (k == 2) ? 127 : 15;
+        }
+        refused_draw_lands_in_memory(backend, names[k], &st, &refused, 0);
+    }
 
     /* a count of the fragments passed, which software keeps */
     reset_memory();

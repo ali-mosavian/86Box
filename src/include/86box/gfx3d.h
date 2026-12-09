@@ -202,9 +202,27 @@ typedef enum gfx3d_fog_table_t {
 typedef enum gfx3d_depth_source_t {
     GFX3D_DEPTH_Z,         /* z, 0 to 1, over the depth's range */
     GFX3D_DEPTH_W_FLOAT16, /* gfx3d_w_float16 of w, as the 3dfx Voodoo's W buffer stores it, in 16 bits */
-    GFX3D_DEPTH_W_FLOAT,   /* gfx3d_w_float of w in depth_bits: W = 1 / w as a float */
-    GFX3D_DEPTH_W_FIXED    /* gfx3d_w_fixed of gfx3d_w_unit of w: W held to 0 to 1, over the depth's range as z */
+    GFX3D_DEPTH_W_FLOAT,   /* gfx3d_w_float of w in depth_bits: W = 1 / w as a float; in depth_float's layout, given */
+    GFX3D_DEPTH_W_FIXED,   /* gfx3d_w_fixed of gfx3d_w_unit of w: W held to 0 to 1, over the depth's range as z */
+    GFX3D_DEPTH_Z_FLOAT    /* z, 0 to 1, as a float of depth_float's layout */
 } gfx3d_depth_source_t;
+
+/* A float depth's layout, after IEEE 754's binary formats: a value v of 0 or more stored as (E << mantissa_bits) | M,
+   v = 2^(E - bias) (1 + M / 2^mantissa_bits) for an E of 1 up and 2^(1 - bias) M / 2^mantissa_bits for an E of 0, the
+   mantissa truncated and v held to the field's largest, (1 << (exponent_bits + mantissa_bits)) - 1, which infinity
+   stores; a sign bit above the exponent where sign_bits is 1, always clear, for neither z nor W is below 0. So stored
+   values order as v does, and the depth test, depth_bias and clears take them as they take z. An exponent_bits of 0,
+   as all fields 0, keeps the layouts of before, by depth_bits: for GFX3D_DEPTH_Z_FLOAT the IEEE single's {8, 23, 127}
+   with its sign in 32 bits, its top 24 bits {8, 15, 127} with its sign in 24 and {4, 12, 7} without one in 16; for
+   GFX3D_DEPTH_W_FLOAT gfx3d_w_float's, which are those but for a W at infinity, the IEEE single's infinity in 32 and
+   24 bits. Given, a layout serves either source in the depth_bits it fits, 24 under the stencil byte too: xemu's two
+   float depths among them, {4, 12, 7, 0} in 16 bits and {8, 16, 127, 0}, the IEEE single's bits 30-7, in 24. */
+typedef struct gfx3d_depth_float_t {
+    unsigned int exponent_bits;
+    unsigned int mantissa_bits;
+    int          bias;
+    unsigned int sign_bits; /* 0 or 1 */
+} gfx3d_depth_float_t;
 
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
 typedef enum gfx3d_dither_matrix_t {
@@ -944,6 +962,7 @@ typedef struct gfx3d_state_t {
     unsigned int    depth_bits;  /* 16, 24 (in 32-bit words) or 32 */
     unsigned int    depth_shift; /* the depth's lowest bit in its word: 0, or 8 for 24 bits in [31:8] */
     gfx3d_depth_source_t depth_source;
+    gfx3d_depth_float_t  depth_float; /* GFX3D_DEPTH_Z_FLOAT's and GFX3D_DEPTH_W_FLOAT's layout; all 0 as before */
     int32_t              depth_bias; /* added to the depth as stored, held to its range */
     /* times a triangle's greater depth step, along a row or down a column, in the depth's stored units, added before
        depth_bias, the sum held to the range, as glPolygonOffset's factor and Direct3D 9's slope-scaled depth bias

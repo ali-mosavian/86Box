@@ -53,7 +53,7 @@ typedef enum gfx3d_jit_decode_t {
 #define GFX3D_JIT_UNITS (GFX3D_JIT_TEXTURES + 2)
 
 /* The state is compiled: up to GFX3D_JIT_TEXTURES stages, a target format of a layout, buffers in rows or tiles
-   whose pitch fits 31 bits, a depth of 16, 24 or 32 bits, no register combiner, and no count of the pixels passed
+   whose pitch fits 31 bits, a depth of z (GFX3D_DEPTH_Z) in 16, 24 or 32 bits, no register combiner, and no count of the pixels passed
    (count_passed), which the interpreter keeps; layout is the target's. */
 extern int gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout);
 

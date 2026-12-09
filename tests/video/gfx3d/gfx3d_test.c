@@ -1574,6 +1574,126 @@ test_depth_sources(void)
     }
 }
 
+/* A depth as a float of depth_float's layout (IEEE 754's binary formats): z 0.5, 0.25 and 1 store the IEEE single's
+   3F000000h, 3E800000h and 3F800000h, 0.5 its top 24 bits 3F0000h in 24, and half floats {5, 10, 15} with a sign 3800h
+   for 0.5 and 3553h for 0.333, the mantissa truncated (rounded, 3554h); all fields 0 in 16 bits are {4, 12, 7}, 6000h; xemu's
+   two layouts, {4, 12, 7} and {8, 16, 127} without a sign, 6000h and 7E0000h, the latter in 24 bits under the stencil
+   byte, which stays; an E of 0 holds 2^-8 as 400h; the 24 bits of all fields 0 given, {8, 15, 127} with a sign, as
+   they do. The same layouts given to a W: 0.3 stores 8AAAh as before, 2 stores 7E0000h, and 1024, past the exponent,
+   the field's largest; the IEEE single's given, W 4 as 40800000h. The nearer of two triangles wins under LESS,
+   whichever comes first, in the IEEE single and in half floats, on four threads; the span compiler refuses it. */
+static void
+test_z_float(void)
+{
+    static const struct {
+        gfx3d_depth_source_t source;
+        unsigned int         bits, shift;
+        gfx3d_depth_float_t  layout;
+        float                at; /* z, or w */
+        uint32_t             want;
+    } cases[] = {
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.5f,        0x3f000000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.25f,       0x3e800000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    1.0f,        0x3f800000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.0f,        0          },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 0, { 0, 0, 0, 0 },    0.5f,        0x3f0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 0, { 8, 15, 127, 1 }, 0.5f,        0x3f0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 5, 10, 15, 1 },  0.5f,        0x3800     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 5, 10, 15, 1 },  0.333f,      0x3553     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 0, 0, 0, 0 },    0.5f,        0x6000     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 4, 12, 7, 0 },   0.5f,        0x6000     },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 8, { 8, 16, 127, 0 }, 0.5f,        0x7e0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 4, 12, 7, 0 },   1.0f / 256,  0x0400     },
+        { GFX3D_DEPTH_W_FLOAT, 16, 0, { 4, 12, 7, 0 },   0.3f,        0x8aaa     },
+        { GFX3D_DEPTH_W_FLOAT, 24, 8, { 8, 16, 127, 0 }, 2.0f,        0x7e0000   },
+        { GFX3D_DEPTH_W_FLOAT, 16, 0, { 4, 12, 7, 0 },   1.0f / 1024, 0xffff     },
+        { GFX3D_DEPTH_W_FLOAT, 32, 0, { 8, 23, 127, 1 }, 0.25f,       0x40800000 }
+    };
+    gfx3d_state_t st;
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        const int      w     = cases[i].source == GFX3D_DEPTH_W_FLOAT;
+        const float    z     = w ? 0.5f : cases[i].at;
+        const uint32_t bytes = (cases[i].bits == 16) ? 2 : 4;
+        const uint32_t at    = PITCH * HEIGHT + PITCH + bytes;
+        gfx3d_vertex_t v[3]  = { vertex(0, 0, z, 0xff4080c0), vertex(8, 0, z, 0xff4080c0), vertex(0, 8, z, 0xff4080c0) };
+        uint32_t       word;
+
+        for (int n = 0; w && (n < 3); n++)
+            v[n].attr.w = cases[i].at;
+        state_rgb565(&st);
+        st.gouraud      = 0;
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_ALWAYS;
+        st.depth_bits   = cases[i].bits;
+        st.depth_shift  = cases[i].shift;
+        st.depth_source = cases[i].source;
+        st.depth_float  = cases[i].layout;
+        memset(vram, 0xa5, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        word = gfx3d_load_le(vram + at, bytes);
+        if ((cases[i].bits == 24) && !cases[i].shift)
+            word &= 0xffffff;
+        else if (cases[i].shift)
+            CHECK((word & 0xff) == 0xa5);
+        if ((word >> cases[i].shift) != cases[i].want) {
+            fprintf(stderr, "float depth case %d: %x, want %x\n", (int) i, word >> cases[i].shift, cases[i].want);
+            failures++;
+        }
+    }
+
+    for (int layout = 0; layout < 2; layout++) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, 4);
+        for (int order = 0; order < 2; order++) {
+            const float          z[2] = { order ? 0.75f : 0.25f, order ? 0.25f : 0.75f };
+            const uint32_t       c[2] = { order ? 0xff0000ff : 0xffff0000, order ? 0xffff0000 : 0xff0000ff };
+            const gfx3d_vertex_t a[3] = { vertex(0, 0, z[0], c[0]), vertex(12, 0, z[0], c[0]), vertex(0, 12, z[0], c[0]) };
+            const gfx3d_vertex_t b[3] = { vertex(2, 2, z[1], c[1]), vertex(14, 2, z[1], c[1]), vertex(2, 14, z[1], c[1]) };
+
+            state_rgb565(&st);
+            st.gouraud      = 0;
+            st.depth_test   = 1;
+            st.depth_write  = 1;
+            st.depth_func   = GFX3D_CMP_LESS;
+            st.depth_source = GFX3D_DEPTH_Z_FLOAT;
+            if (layout) {
+                st.depth_float.exponent_bits = 5;
+                st.depth_float.mantissa_bits = 10;
+                st.depth_float.bias          = 15;
+                st.depth_float.sign_bits     = 1;
+            } else {
+                st.depth_bits         = 32;
+                st.depth_buffer.pitch = PITCH;
+            }
+            memset(vram, 0xff, sizeof(vram));
+            memset(vram, 0, PITCH * HEIGHT);
+            gfx3d_draw(renderer, &st, &a[0], &a[1], &a[2], 0.5f);
+            gfx3d_draw(renderer, &st, &b[0], &b[1], &b[2], 0.5f);
+            gfx3d_synchronize(renderer);
+            CHECK(pixel(4, 4) == 0xf800); /* red, at z 0.25 */
+        }
+        gfx3d_renderer_close(renderer);
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&st, &layout) == 0);
+        st.depth_source = GFX3D_DEPTH_Z;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* A triangle's depth takes depth_slope_bias times its greater depth step, in the depth's stored units, before
    depth_bias, the sum held to the range: the plane z = 0.25 + x / 1024 - y / 2048 of a 16-bit depth is at pixel
    (2, 1) 16496 less a quarter, as stored, 16495 rounded down, and its greater step a 1024th, 63.999 as stored; a
@@ -12896,6 +13016,7 @@ main(void)
     test_combine_keys();
     test_w_float();
     test_depth_sources();
+    test_z_float();
     test_depth_slope_bias();
     test_depth_slope_outline();
     test_depth_w_fixed();

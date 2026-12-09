@@ -39,6 +39,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a stencil its depth's words do not hold apart (`stencil_fits`) | a depth and stencil image holds them apart | by design |
 | `fog_from_table` `GFX3D_FOG_TABLE_DEPTH`, `GFX3D_FOG_TABLE_W_UNIT` | the fog table | debt, G1 |
 | `depth_test_constant` with a depth write | | debt, G1 |
+| `GFX3D_DEPTH_Z_FLOAT`, or `GFX3D_DEPTH_W_FLOAT` with `depth_float` given, with a depth test or write (`depth_drawable`) | the shader's W encoder holds the widths of before | debt: the widths as data in the shader's encoder |
 | `depth_slope_bias` with a depth test or write | the shader writes the depth, which the device's slope bias never reaches | debt: the slope term in the shader |
 | `alpha_in_depth` that a blend or test reads (`planes_drawable`) | the alpha planes are the depth image | debt, G1 |
 | `dest_key` | the destination key | debt, G1 |

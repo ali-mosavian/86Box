@@ -19,6 +19,7 @@
 #ifndef VIDEO_GFX3D_INTERNAL_H
 #define VIDEO_GFX3D_INTERNAL_H
 
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 #include <86box/gfx3d.h>
@@ -246,7 +247,8 @@ _Static_assert(offsetof(gfx3d_attr_t, tex) == (9 * sizeof(float)), "the coordina
 static inline int
 gfx3d_reads_w(const gfx3d_state_t *st)
 {
-    return (st->depth_source != GFX3D_DEPTH_Z) || (st->fog_from_table == GFX3D_FOG_TABLE_W) || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT);
+    return ((st->depth_source != GFX3D_DEPTH_Z) && (st->depth_source != GFX3D_DEPTH_Z_FLOAT))
+        || (st->fog_from_table == GFX3D_FOG_TABLE_W) || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT);
 }
 
 /* The coordinate slots a draw reads, bit i for slot i (gfx3d_reads_coords). */
@@ -514,17 +516,65 @@ gfx3d_w_float16(float w)
     return (v > 0xffff) ? 0xffff : v;
 }
 
+/* A value of 0 or more as a float depth of the layout stores it (gfx3d_depth_float_t, after IEEE 754's binary
+   formats): its exponent plus the bias above its mantissa's bits after the leading one, truncated, and below
+   2^(1 - bias) an exponent field of 0 over the value times 2^(mantissa_bits + bias - 1), truncated; held to the
+   field's largest, which infinity stores. 0 for not a number. */
+static inline uint32_t
+gfx3d_float_depth(double v, const gfx3d_depth_float_t *f)
+{
+    const uint32_t largest = (uint32_t) ((UINT64_C(1) << (f->exponent_bits + f->mantissa_bits)) - 1);
+    int            x;
+    double         m;
+    int64_t        e;
+
+    if (!(v > 0.0))
+        return 0;
+    if (isinf(v))
+        return largest;
+    m = frexp(v, &x); /* v = m 2^x, m from 0.5 up */
+    e = (int64_t) x - 1 + f->bias;
+    if (e >= (int64_t) (UINT64_C(1) << f->exponent_bits))
+        return largest;
+    if (e >= 1)
+        return ((uint32_t) e << f->mantissa_bits) | (uint32_t) ldexp(m * 2.0 - 1.0, (int) f->mantissa_bits);
+    return (uint32_t) ldexp(v, (int) f->mantissa_bits + f->bias - 1);
+}
+
+/* The float layout a depth is stored in (gfx3d_depth_float_t): the state's depth_float where its exponent_bits is
+   given, else by depth_bits the IEEE single's {8, 23, 127} with its sign, its top 24 bits {8, 15, 127} with its sign,
+   or {4, 12, 7}. */
+static inline const gfx3d_depth_float_t *
+gfx3d_depth_float_of(const gfx3d_state_t *st)
+{
+    static const gfx3d_depth_float_t single = { 8, 23, 127, 1 };
+    static const gfx3d_depth_float_t top    = { 8, 15, 127, 1 };
+    static const gfx3d_depth_float_t small  = { 4, 12, 7, 0 };
+
+    if (st->depth_float.exponent_bits)
+        return &st->depth_float;
+    return (st->depth_bits > 24) ? &single : ((st->depth_bits > 16) ? &top : &small);
+}
+
+/* W = 1 / w in a float depth's layout, a w of 0 or less, or not a number, a W at infinity. */
+static inline uint32_t
+gfx3d_w_float_in(float w, const gfx3d_depth_float_t *f)
+{
+    return gfx3d_float_depth((w > 0.0f) ? (double) (1.0f / w) : INFINITY, f);
+}
+
 /* W = 1 / w as a float W buffer stores it in bits 16, 24 or 32: the IEEE single's bits in 32 and its top 24 in 24;
    in 16 its exponent biased by 7 over the top 12 bits of its mantissa, from 2^-6 up to 2^9, 0xffff from 2^9 and W
-   times 2^18 below 2^-6 (an exponent field of 0). A w of 0 or less, or not a number, is a W at infinity. */
+   times 2^18 below 2^-6 (an exponent field of 0). A w of 0 or less, or not a number, is a W at infinity. The layouts
+   of a depth_float of 0, but for infinity in 32 and 24 bits, the IEEE single's. */
 static inline uint32_t
 gfx3d_w_float(float w, unsigned int bits)
 {
+    static const gfx3d_depth_float_t small = { 4, 12, 7, 0 };
     union {
         float    f;
         uint32_t u;
     } W;
-    int e;
 
     if (w > 0.0f)
         W.f = 1.0f / w;
@@ -534,12 +584,7 @@ gfx3d_w_float(float w, unsigned int bits)
         return W.u;
     if (bits > 16)
         return W.u >> 8;
-    e = (int) (W.u >> 23) - 127;
-    if (e >= 9)
-        return 0xffff;
-    if (e >= -6)
-        return ((uint32_t) (e + 7) << 12) | ((W.u >> 11) & 0xfff);
-    return (uint32_t) (W.f * 262144.0f);
+    return gfx3d_float_depth(W.f, &small);
 }
 
 /* W = 1 / w held to 0 to 1, the W GFX3D_DEPTH_W_FIXED stores, apart from how it stores it (gfx3d_w_fixed). It takes no

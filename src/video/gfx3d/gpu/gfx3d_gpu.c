@@ -1852,6 +1852,14 @@ splits_alpha(const gfx3d_state_t *st)
     return !after || !st->depth_write || passes_again(st->depth_func);
 }
 
+/* Whether the shader forms the state's depth: not z as a float, nor W in a float layout given (gfx3d_depth_float_t),
+   whose widths its encoder does not take as data. */
+static int
+depth_drawable(const gfx3d_state_t *st)
+{
+    return (st->depth_source != GFX3D_DEPTH_Z_FLOAT) && ((st->depth_source != GFX3D_DEPTH_W_FLOAT) || !st->depth_float.exponent_bits);
+}
+
 /* Whether the device draws the alpha planes: the shader stores the alpha the pixel leaves as its depth, so nothing may
    read the destination alpha the depth words hold, nor test the depth they no longer hold. */
 static int
@@ -2114,7 +2122,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT) || (st->depth_test_constant && st->depth_write)
         || (st->alpha_in_depth && !planes_drawable(st))
-        || ((st->depth_test || st->depth_write) && (st->depth_slope_bias != 0.0f))
+        || ((st->depth_test || st->depth_write) && ((st->depth_slope_bias != 0.0f) || !depth_drawable(st)))
         || (st->smooth & GFX3D_SMOOTH_POLYGONS) || st->count_passed
         || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY)
         || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS)) || (st->blend && !shader_blended(st) && !constant_drawable(st))
@@ -2124,7 +2132,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
            table, alpha planes read or tested, a slope term in the depth bias, which the depth the shader writes
-           leaves the device's own no part in, polygon smoothing (the renderer draws smoothed lines and points in
+           leaves the device's own no part in, a float depth of widths given, polygon smoothing (the renderer draws smoothed lines and points in
            memory), a count of the fragments passed, destination key, constant colour, raster operation, blend
            rounding its sum once, fixed function
            weighing by a constant's colour and by its alpha apart, dither or combiner the shader has not, a bump map,
