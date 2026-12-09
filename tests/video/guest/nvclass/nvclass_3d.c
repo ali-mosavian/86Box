@@ -3905,18 +3905,14 @@ static void t_texturelod(nvc *n, u32 surf, u32 cls)
 {
     static const float left[4] = { -2.0f, -2.0f, 16.0f, 34.0f }, right[4] = { 16.0f, -2.0f, 34.0f, 34.0f };
     u32                diffuse = 0xFF4080C0u;
-    int                before, r;
     nvc_case_begin(n, "%02X-combine-texturelod", cls);
     if (!tm_begin(n, surf, cls, NVC_S_A8R8G8B8, tm_control(1, TM_ALWAYS)))
         return;
     nvc_m(n, OBJ, 0x324, 0x250C041Cu);
     tm_rect(n, 1, left, 0.5f, diffuse, 0xFF000000u, &tm_whole);
     if (cls == 0x95) {
-        before = n->case_methods;
-        r      = nvc_sync(n, OBJ, "draw");
-        if (r) {
-            n->case_methods = before;
-            nvc_check(n, 1, "the RM reported argument 7 (sync %d)", r);
+        if (nvc_sync_error(n, OBJ, "draw")) {
+            nvc_check(n, 1, "the RM stopped the channel at argument 7");
             nvc_case_end(n, 0);
             return;
         }
@@ -4006,7 +4002,9 @@ static void t_target_format(nvc *n, u32 surf, u32 cls, u32 code)
 /* ---- 48h patch slots ---- */
 
 /* 48h 0200h, a patch context slot, with a null handle: the chip passes 0200h-020Ch to the RM as MISSING_HW
-   (envytools hwtest/pgraph_class_d3d0.cc; the NV3 interface of class 17h, doc/hardware/nvidia-nv3.md). Method only. */
+   (envytools hwtest/pgraph_class_d3d0.cc; the NV3 interface of class 17h, doc/hardware/nvidia-nv3.md). Method only.
+   3.68 and 6.50 complete it; the 71.x RMs stop the channel (DEAD000Bh in their error notifier, PFIFO and PGRAPH
+   reset), so the step is an error step and only the trace shows the MISSING_HW. */
 static void t_d3d0_patch(nvc *n)
 {
     u32 h;
@@ -4018,7 +4016,7 @@ static void t_d3d0_patch(nvc *n)
     }
     nvc_use(n, OBJ, h);
     nvc_m(n, OBJ, 0x200, 0);
-    nvc_sync(n, OBJ, "patch slot 0200h");
+    nvc_sync_error(n, OBJ, "patch slot 0200h");
     nvc_case_end(n, 0);
 }
 
