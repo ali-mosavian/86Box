@@ -1422,6 +1422,42 @@ static void c_bypass_zrows(nvc *n)
     nvc_case_end(n, &t);
 }
 
+/* W buffer: for D3DZB_USEW 30.82's Direct3D (sub_B02D1100) sends CONFIG 290h with bit 16, the CONFIG_A bit 23 that
+   54h's CONTROL bit 23 sets on NV10. A far red triangle (1/RHW 0.5), then a near green one (0.25), both at window Z
+   one half, LESS with writes, through the bypass with W scale 1: by W the near one is in front where they overlap,
+   by Z it fails there. The zeta word at (14, 12), under green, is logged as INFO: how the chip stores W is not
+   documented. A 16-bit target gets Z16, a 32-bit one Z24S8. */
+static void c_wbuffer(nvc *n, u32 fmt)
+{
+    static nvc_target t;
+    nvc_target        zt;
+    celsius           c;
+    tri3d             tris[2];
+    nvc_case_begin(n, "%02X-wbuffer-s%X", celsius_class(n), fmt);
+    if (celsius_begin(n, &c, &t, fmt, 1, 0xFFFFFFFFu))
+        return;
+    nvc_copy(tris[0].xy, tri_back, sizeof(tri_back));
+    tris[0].z    = 0.5f;
+    tris[0].argb = 0xFFFF0000u;
+    nvc_copy(tris[1].xy, tri_main, sizeof(tri_main));
+    tris[1].z    = 0.25f;
+    tris[1].argb = 0xFF00FF00u;
+    nvc_m(n, OBJ, 0x290, 0x00110001u);
+    nvc_m(n, OBJ, 0x30C, 1);
+    nvc_m(n, OBJ, 0x35C, 1);
+    nvc_m(n, OBJ, 0x354, 0x201);
+    bypass_rows(n, 1.0f, 1.0f, c.z24 ? 16777215.0f : 65535.0f, 0, 0, 0);
+    draw_bypass(n, tris[0].xy, 0.5f, 1.0f / tris[0].z, tris[0].argb);
+    draw_bypass(n, tris[1].xy, 0.5f, 1.0f / tris[1].z, tris[1].argb);
+    nvc_sync(n, OBJ, "draw");
+    zt        = t;
+    zt.offset = c.zeta;
+    nvc_log(n, "  INFO zeta at (14, 12) under 1/RHW 0.25: %08X", nvc_target_get(n, &zt, 14, 12));
+    ref_scene(&t, tris, 2, 1, 1.0f);
+    t.note = "W depth compared only by order: 1/RHW 0.25 before 0.5";
+    nvc_case_end(n, &t);
+}
+
 /* 1648h-1654h, which the 45.23 GL ICD sends (sub_6958C600) and the RM keeps
    (nvHalGrSetViewportOffsetBased_NV10): on the fourth word it loads PIPE 64D0h, the bypass offset row 450h also
    writes. Offset 450h = 0, then 1648h = 4, 2; the inputs are tri_main less (4, 2). The software method tables of the
@@ -4184,6 +4220,8 @@ static void s_celsius_gaps(nvc *n, int phase)
             c_fog_table(n, &fog_cases[i]);
         c_bypass_rows(n);
         c_bypass_zrows(n);
+        c_wbuffer(n, NVC_S_R5G6B5);
+        c_wbuffer(n, NVC_S_A8R8G8B8);
         c_sw_viewport_offset(n);
         c_sw_material_emission(n);
         c_sw_state(n);
