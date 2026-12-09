@@ -73,7 +73,9 @@
  *          The DAC's comparators report a load on each forced channel
  *          while DAC_EXT_CNTL forces data and DAC_CMP_EN is set: the
  *          board's monitor is on the primary DAC [2]. DAC_PDWN blanks the
- *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask. The
+ *          display. DAC_CNTL's DAC_MASK is the VGA core's pixel mask.
+ *          DAC_8BIT_EN clear makes PALETTE_DATA 6 bits a channel [1]; on
+ *          the RV100 only while the VGA drives the display. The
  *          core's palette lookup is the DAC's output: the palette, then
  *          DAC_EXT_CNTL's forced data and DAC_MACRO_CNTL's gun
  *          power-downs [1]; the cursor and the overlay escape them.
@@ -1039,6 +1041,22 @@ dac_width(radeon_t *dev)
         dev->svga.adv_flags |= FLAG_RAMDAC_SHIFT;
 }
 
+/* PALETTE_DATA's width: 8 bits a channel with DAC_8BIT_EN, otherwise 6,
+   shifted left by 2 into the palette on a write and right by 2 on a read
+   [1]. On the RV100 the 6-bit DAC is the VGA's alone: its BIOS shifts
+   6-bit values left by 2 itself before it writes them in an extended
+   mode, and writes them as they are in a VGA mode (RE: Radeon 7000 PCI
+   113-85534-101 @c000:52d5 VBE 4F09h, @c000:7043 the mode set's palette);
+   the R100's writes them as they are in both (RE: Radeon 7200
+   113-70702-100 @c000:4723, @c000:6402). Reads take the writes' width
+   (modelled): the 7000 BIOS's DAC state save reads PALETTE_DATA and its
+   restore writes the values back (@c000:70a1, @c000:70cc). */
+static int
+palette_dac8(const radeon_t *dev)
+{
+    return (stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN) || (dev->chip->pal6_vga && extended(dev));
+}
+
 /* The palette has one internal index, which W_INDEX [7:0] and R_INDEX
    [23:16] both read: the field at shift of index, just set or moved on
    by a data access, sets it [1]. */
@@ -1070,7 +1088,7 @@ display_read(ati_regs_t *regs, uint32_t off, uint32_t mask, uint32_t *val)
                 | ((dev->disp.frame & 1) ? CRTC_FRAME : 0);
             return 1;
         case RADEON_PALETTE_DATA:
-            *val = ati_palette_read(&dev->disp.palette, &dev->svga, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            *val = ati_palette_read(&dev->disp.palette, &dev->svga, palette_dac8(dev));
             palette_index(dev, dev->disp.palette.index, PALETTE_R_INDEX);
             return 1;
         case RADEON_PALETTE_30_DATA:
@@ -1148,7 +1166,7 @@ display_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
                 palette_index(dev, val, PALETTE_R_INDEX);
             return 1;
         case RADEON_PALETTE_DATA:
-            ati_palette_write(&dev->disp.palette, svga, val, mask, !!(stored(dev, RADEON_DAC_CNTL) & DAC_8BIT_EN));
+            ati_palette_write(&dev->disp.palette, svga, val, mask, palette_dac8(dev));
             palette_index(dev, dev->disp.palette.index, PALETTE_W_INDEX);
             radeon_display_palette_touched(dev);
             return 1;

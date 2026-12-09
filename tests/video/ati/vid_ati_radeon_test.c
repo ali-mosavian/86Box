@@ -2793,6 +2793,54 @@ blank_screen_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* PALETTE_DATA with DAC_8BIT_EN clear. The R100 takes 6 bits a channel,
+   shifted into the 8-bit RAM, in every mode [M6 RRG p. 2-152]: the 7200's
+   BIOS writes its 6-bit tables and VBE 4F09h data as they are (Radeon
+   7200 113-70702-100 @c000:6402, c000:4723). The RV100 does so only
+   while the VGA drives the display: the 7000's BIOS shifts them left by
+   2 itself in extended modes and writes them as they are in VGA ones
+   (Radeon 7000 PCI 113-85534-101 @c000:7043, c000:52d5). Reads follow
+   the writes' width; the 7000 BIOS's DAC state save and restore read and
+   write PALETTE_DATA as it is (@c000:70a1, c000:70cc). */
+static void
+palette_6bit_tests(void)
+{
+    static const device_t *const cards[] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
+
+    for (unsigned c = 0; c < 2; c++) {
+        const int rv100 = (c == 0);
+
+        open_decoded_card(cards[c], NULL);
+        CHECK(!(rd(RADEON_DAC_CNTL) & 0x100));
+        /* One entry whose channels are Quake's grey entries 1, 4 and 5,
+           as each BIOS's VBE 4F09h writes them in 640x480x8. */
+        wr(RADEON_CRTC_H_TOTAL_DISP, 0x004f0063);
+        wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x01df020c);
+        wr(RADEON_CRTC_GEN_CNTL, 0x03000200);
+        wr8(RADEON_PALETTE_INDEX, 1);
+        wr(RADEON_PALETTE_DATA, rv100 ? 0x000c3c48 : 0x00030f12);
+        CHECK(dev->svga.vgapal[1].r == 0x0c && dev->svga.vgapal[1].g == 0x3c && dev->svga.vgapal[1].b == 0x48);
+        CHECK(dev->svga.pallook[1] == makecol32(0x0c, 0x3c, 0x48));
+        wr8(RADEON_PALETTE_INDEX + 2, 1);
+        CHECK(rd(RADEON_PALETTE_DATA) == (rv100 ? 0x000c3c48u : 0x00030f12u));
+
+        /* A VGA mode: 6 bits on both. */
+        wr(RADEON_CRTC_GEN_CNTL, 0);
+        wr8(RADEON_PALETTE_INDEX, 2);
+        wr(RADEON_PALETTE_DATA, 0x00030f12);
+        CHECK(dev->svga.pallook[2] == makecol32(0x0c, 0x3c, 0x48));
+        wr8(RADEON_PALETTE_INDEX + 2, 2);
+        CHECK(rd(RADEON_PALETTE_DATA) == 0x00030f12);
+
+        /* DAC_8BIT_EN: 8 bits on both, in either mode. */
+        wr(RADEON_DAC_CNTL, rd(RADEON_DAC_CNTL) | 0x100);
+        wr8(RADEON_PALETTE_INDEX, 3);
+        wr(RADEON_PALETTE_DATA, 0x00030f12);
+        CHECK(dev->svga.pallook[3] == makecol32(0x03, 0x0f, 0x12));
+        cards[c]->close(dev);
+    }
+}
+
 /* PALETTE_INDEX: one internal index, which W_INDEX and R_INDEX both
    read; a byte write of either sets it, a write of both sets the write
    index's, and each PALETTE_DATA or PALETTE_30_DATA access moves it on
@@ -11418,6 +11466,7 @@ main(void)
     vga_dac_tests();
     vga_dac_gate_tests();
     palette_index_tests();
+    palette_6bit_tests();
     dac_output_tests();
     dac_cntl_tests();
     direct_palette_tests();

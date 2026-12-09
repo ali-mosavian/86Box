@@ -281,6 +281,7 @@ typedef struct radeon_chip_t {
     radeon_zmask_t zmask;
     uint8_t        stencil_bug; /* the R100's stencil ops: DEC and INC_WRAP do DEC_WRAP, DEC_WRAP and INVERT do INVERT */
     uint8_t        depth_tiled; /* the 3D engine's depth in the depth tiles (the R100's), not in rows */
+    uint8_t        pal6_vga;    /* PALETTE_DATA's 6-bit DAC only while the VGA drives the display (RV100); 8 bits in extended modes */
 } radeon_chip_t;
 
 #define RADEON_TCL_VECTORS 512 /* the TCL's vector memory, octwords of four floats */

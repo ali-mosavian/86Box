@@ -102,9 +102,12 @@
    cleared; the rest HiZ data), its first entry counted in tiles (the
    7189 driver's clears; the DRM's [8]). The R100's stencil ops have
    the bug Mesa works around [9], and it always writes its depth tiled,
-   the RV100 in rows [9][11]. */
+   the RV100 in rows [9][11]. With DAC_8BIT_EN clear the R100's
+   PALETTE_DATA takes 6 bits a channel in every mode [1], the RV100's only
+   while the VGA drives the display: its BIOS writes 8-bit values there in
+   extended modes (vid_ati_radeon_display.c). */
 static const radeon_chip_t radeon_rv100 = {
-    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }
+    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }, .pal6_vga = 1
 };
 static const radeon_chip_t radeon_r100 = {
     .ati_rev     = 3,
