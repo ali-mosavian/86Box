@@ -211,3 +211,14 @@ TEST_F(ScreenEffectsPanelTest, AWindowThatHugsItsPictureMakesRoomForThePanel)
     EXPECT_TRUE(gone(window, "Applied from top to bottom. The picture changes as you go."));
     EXPECT_TRUE(QTest::qWaitFor([&] { return window->width() == alone; }, 1000)) << window->width();
 }
+
+/* A preset's step is a float, so 0.01 came out as three decimals */
+TEST_F(ScreenEffectsPanelTest, AValueShowsAsManyDecimalsAsItsStep)
+{
+    machine.effectStore.presets.append({ QStringLiteral("/effects/fine.glslp"), QStringLiteral("fine"), QStringLiteral("OpenGL"),
+                                         { { QStringLiteral("FINE"), QStringLiteral("Fine"), 0, 1, double(0.01f), 0.1 } } });
+    ASSERT_TRUE(machine.screenEffects.add(QStringLiteral("/effects/fine.glslp")));
+    machine.screenEffects.setValue("FINE", 0.5);
+    openPanel();
+    EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickTextInput", "text", QStringLiteral("0.50"))), nullptr);
+}

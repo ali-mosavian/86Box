@@ -12,8 +12,13 @@ RowLayout {
     // { id, text, from, to, step, value, standard }
     property var setting: ({})
     readonly property bool changed: setting.value !== setting.standard
-    // As many decimals as its step has
-    readonly property int decimals: setting.step > 0 && setting.step < 1 ? Math.min(3, Math.ceil(-Math.log10(setting.step) - 1e-9)) : 0
+    // As many decimals as its step has, up to three; a preset's step is a
+    // float, so 0.01 is read to six figures
+    readonly property int decimals: {
+        const step = String(Number(Number(setting.step).toPrecision(6)))
+        const point = step.indexOf(".")
+        return step.includes("e") ? 3 : point < 0 ? 0 : Math.min(3, step.length - point - 1)
+    }
 
     signal chosen(real value)
     signal reset
