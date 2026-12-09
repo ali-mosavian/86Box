@@ -21,6 +21,8 @@ It ties the chip references (`doc/hardware/nvidia-*.md`) to the guest programs b
 
 ## How cases are listed
 
+- A glob followed by `@` and chips (`pg-patch-0@NV4`) counts on those chips only: the case reaches the row
+  there and runs another path on the others.
 - From traces: the class trace of each case (`NV4_TRACE`, `NV_TRACE_RECORD`: RM class, PGRAPH class, methods) on
   a chip of the row hits the row's key, and the case ran there with a verdict other than SKIP or REFUSED.
 - By hand, after reading the source: register and path cases (`greg-*`, `gsys-*`), the PGRAPH and PFIFO probes
