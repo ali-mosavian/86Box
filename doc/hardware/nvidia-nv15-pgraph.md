@@ -341,6 +341,10 @@ For every method except `0000h`, PGRAPH decodes the class in
   checks ownership of the 3D state through `STATE3D` at `MMIO 40077Ch`.
 - A method the class does not define, or data out of range, raises `INTR` bit
   20 with the reason in `NSOURCE`.
+- A class the chip lacks raises ILLEGAL_MTHD for every method but `0000h`
+  and `0100h` (envytools' `test_invalid_class`, which covers class 0 too and
+  leaves NOP out). The model takes NOP there. An object whose words read 0, as
+  after a load of a cleared context, is class 0.
 
 The class number alone decides the interface. Two classes with the same role
 but different numbers, such as `5Fh` and `9Fh`, share hardware and differ in
@@ -1136,9 +1140,11 @@ channel that holds PGRAPH right away, so the seeds reach the chip either way.
 The clear covers the whole copy, and 6.50's load writes all of it back: the
 subchannel cache (`CTX_CACHE1`–`5`), `CTX_SWITCH1`–`5` and the 2D state. A
 channel whose copy reaches the chip finds every object bound before the 3D
-object at class 0 and its surfaces reset. Traced on 3.68: with a `94h` object
-made while another channel held PGRAPH, the next methods on the `5Eh`
-subchannel bound before it raised illegal class 0 errors until the guest hung.
+object at class 0 and its surfaces reset. Traced on 3.68 and 6.50: with a
+`94h` object made while another channel held PGRAPH, the next methods on the
+`5Eh` subchannel bound before it raised ILLEGAL_MTHD one by one. The model
+held the NOP of the case's sync in CACHE1 with no interrupt, and 3.68's guest
+hung on it (8166 interrupts, all vblank); it now takes the NOP.
 A program that needs the seeds makes its 3D objects while another channel holds
 PGRAPH, then binds and sets what it uses; nvclass does for `56h` and `96h`.
 

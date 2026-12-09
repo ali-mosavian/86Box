@@ -4923,6 +4923,23 @@ test_2d_absent_class(void)
     nv3_rig_destroy(r);
 }
 
+/* A subchannel whose object words read 0, as after a resource manager's load of a context it cleared: class 0, which
+   no chip has (envytools' test_invalid_class runs it), so NOTIFY raises ILLEGAL_MTHD and NOP is taken as by any class
+   the chip lacks. Before, NOP stayed in CACHE1 with no interrupt, and 3.68's sync on it never returned. */
+static void
+test_2d_class_zero(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0, 0);
+
+    nv4_method(r, 1, 0x104, 0);
+    CHECK(nv4_illegal_raised(r), "NOTIFY of class 0: INTR %08x NSOURCE %08x", rd(r, 0x400100), rd(r, 0x400108));
+    nv4_method(r, 1, 0x100, 0);
+    CHECK(!rd(r, 0x400100) && rd(r, 0x400720) == 1 && rd(r, 0x3210) == rd(r, 0x3270),
+          "NOP of class 0: INTR %08x FIFO %08x, CACHE1 PUT %03x GET %03x", rd(r, 0x400100), rd(r, 0x400720),
+          rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
 /* nouveau's NV04 EXA (Debian 7) creates NV1's beta class (12h) and sets BETA_1D31 (300h) to 7F800000h; refused, the
    method stayed in CACHE1 and its X server stopped there. */
 static void
@@ -8938,6 +8955,7 @@ static const test_t twod_tests[] = {
     { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
     { "beta1 class (12h)",         test_2d_beta1_class             },
     { "absent class",              test_2d_absent_class            },
+    { "class 0",                   test_2d_class_zero              },
     { "hardware class lists",      test_2d_hw_class_lists          },
     { "alternative class IDs", test_2d_alt_class_ids },
     { "WAIT_FOR_IDLE",         test_2d_wait_for_idle },

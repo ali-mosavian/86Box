@@ -178,7 +178,9 @@ three inputs), raise the missing-hardware interrupt (`PGRAPH_INTR` bit 4)
 and turn FIFO access off. Any other method raises ILLEGAL_MTHD. NV5 has
 none of them: there `64h`–`66h` are images ([NV5](nvidia-nv5.md)), and the
 others are absent. Neither chip has NV10's `62h`, `7Bh` or `89h` (envytools'
-`pgraph.cc`); the model took their binds and format methods before.
+`pgraph.cc`); the model took their binds and format methods before. Class 0,
+the class of an object whose words read 0, is absent on every chip; the model
+held its NOP in CACHE1 with no interrupt before, and now takes it.
 
 Two channels drawing 2D share PGRAPH; the resource manager keeps them apart.
 On the context-switch interrupt 29.57's `nvHalGrUnloadChannelContext_NV04`

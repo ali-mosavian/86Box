@@ -368,10 +368,11 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         // PM_TRIGGER signals the performance counters, which PGRAPH's state does not include (envytools' MthdPmTrigger).
     } else if (kind == NV_METHOD_PATCH) {
         nv4_bind_patch(d, subchannel, data);
-    } else if (method == NV3_GRAPH_NOTIFY && class_id) {
+    } else if (method == NV3_GRAPH_NOTIFY) {
         nv_pgraph_notify(d, subchannel, data);
-    } else if (method == NV4_GRAPH_NOP && class_id) {
-        // Nop has no work. It still completes an armed notifier.
+    } else if (method == NV4_GRAPH_NOP) {
+        // Nop has no work. It still completes an armed notifier. Class 0 is a class the chip lacks like any other
+        // (envytools' test_invalid_class), which takes NOP too.
     } else if ((cls->flip_base && method >= NV15_GRAPH_FLIP_SET_READ && method <= NV15_GRAPH_FLIP_WAIT) ||
                ((cls->rules & NV_CLASS_FLIP_HEAD) && method == NV15_GRAPH_FLIP_CRTC_INCR_READ)) {
         if (!nv_surface_flip_method(d, cls->flip_base, method, data))
