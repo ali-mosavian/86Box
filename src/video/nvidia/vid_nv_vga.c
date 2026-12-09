@@ -245,6 +245,15 @@ nv_vga_render_off(svga_t *s)
         memset(&s->monitor->target_buffer->line[line][x], 0, (size_t) width * sizeof(uint32_t));
 }
 
+/* A VGA mode's pixels a character clock, as the svga core counts them with the screen on: 9 in a text mode, 8 with
+   SR01 bit 0 or in a graphics mode, twice that with the half dot clock (SR01 bit 3). */
+static unsigned
+nv_vga_character_width(const svga_t *s)
+{
+    const int text = !(s->gdcreg[6] & 1) && !(s->attrregs[0x10] & 1);
+    return (text && !(s->seqregs[1] & 1) ? 9u : 8u) << ((s->seqregs[1] & 8) ? 1 : 0);
+}
+
 /* Direct-color pixels pass through the palette when GENERAL_CONTROL bit 4 says so; the identity leaves them as they
    are. */
 static void
@@ -327,8 +336,8 @@ nv_vga_recalc(svga_t *s)
     // CR1A bits 7:6 turn the horizontal and vertical syncs off: DPMS standby, suspend and off (nouveau's
     // nv_crtc_dpms). With no sync the monitor shows nothing, nor with the DAC powered down (TEST_CONTROL bit 16).
     s->dpms = (s->crtc[0x1a] & 0xc0) != 0 || (d->ramdac_test_control & NV4_PRAMDAC_DAC_POWER_DOWN);
-    // The svga core's own DPMS lines count the width in character clocks, which extended scanout keeps in pixels.
-    s->dpms_render = pixel_format ? nv_vga_render_off : NULL;
+    // The svga core's own DPMS lines count the width in character clocks, which the model keeps in pixels.
+    s->dpms_render = nv_vga_render_off;
     if (pixel_format)
         s->scrollcache = s->half_pixel = 0;
     if (pixel_format) {
@@ -345,13 +354,14 @@ nv_vga_recalc(svga_t *s)
             s->hdisp = s->hdisp / s->dots_per_clock * 8;
             s->dots_per_clock = 8;
         }
-        if (s->scrblank || !(s->crtc[0x17] & 0x80)) {
-            // The screen is off (SR01 bit 5) or the CRTC stopped: black, at the mode's width. The svga core left the
-            // width in character clocks, a size its DPMS state would keep.
-            s->hdisp *= 8;
-            s->dots_per_clock = 8;
-            s->render = nv_vga_render_off;
-        }
+    }
+    if (s->scrblank || !(s->crtc[0x17] & 0x80)) {
+        // The screen is off (SR01 bit 5) or the CRTC stopped: black, at the mode's width, whose timing the monitor
+        // still sees. The svga core left the width in character clocks, a size its DPMS state would keep.
+        const unsigned dots = pixel_format ? 8 : nv_vga_character_width(s);
+        s->hdisp *= dots;
+        s->dots_per_clock = dots;
+        s->render = nv_vga_render_off;
     }
     if (d->chip->crtc_timing_extensions) {
         nv_vga_extend_timing(s);

@@ -307,9 +307,12 @@ byte pan moves the picture (traced, all four chips).
 `CR1A` bits 7:6 turn the horizontal and vertical syncs off: DPMS standby
 (`80h`), suspend (`40h`) and off (`C0h`), as nouveau's `nv_crtc_dpms` and
 rivafb write them. With either sync off the model shows a black frame of the
-screen's last size (the svga core's DPMS state). Extended scanout with the
-screen off (`SR01` bit 5) or the CRTC stopped (`CR17` bit 7 clear) is black
-at the mode's width.
+screen's last size (the svga core's DPMS state). With the screen off (`SR01`
+bit 5) or the CRTC stopped (`CR17` bit 7 clear) the frame is black at the
+mode's width, whose timing the monitor still sees: 9 or 8 pixels a
+character in text modes (`SR01` bit 0), 8 in graphics and extended modes,
+twice that with `SR01` bit 3. NVIDIA's Linux 71.86 leaves its text mode so
+through ACPI standby (gsys-lx), where the model's frame was 80 pixels wide.
 
 Detonator 6.50 for Windows 2000 and XP turns the monitor off but never to low
 power. Its miniport (no symbols; addresses at its image base `10000h`) answers

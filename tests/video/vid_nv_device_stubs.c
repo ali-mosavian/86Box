@@ -525,13 +525,15 @@ nv_test_recompute(svga_t *svga)
     svga->rowoffset     = svga->crtc[0x13];
     svga->hdisp_time = 0;
     svga->htotal = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
-    /* the width as svga_recalctimings leaves it in a graphics mode: character clocks of 8 pixels, 16 with the half dot
-       clock (SR01 bit 3), or, with the screen off (SR01 bit 5) or the CRTC stopped (CR17 bit 7 clear), character
-       clocks */
-    svga->scrblank = svga->seqregs[1] & 0x20;
-    svga->hdisp    = svga->crtc[1] + 1;
+    /* the width as svga_recalctimings leaves it: character clocks of 8 pixels in a graphics mode, 9 in a text mode
+       (8 with SR01 bit 0), twice that with the half dot clock (SR01 bit 3), or, with the screen off (SR01 bit 5) or
+       the CRTC stopped (CR17 bit 7 clear), character clocks */
+    svga->scrblank       = svga->seqregs[1] & 0x20;
+    svga->hdisp          = svga->crtc[1] + 1;
+    svga->dots_per_clock = 1;
     if (!svga->scrblank && (svga->crtc[0x17] & 0x80)) {
-        svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+        const int text       = !(svga->gdcreg[6] & 1) && !(svga->attrregs[0x10] & 1);
+        svga->dots_per_clock = (text && !(svga->seqregs[1] & 1) ? 9 : 8) << ((svga->seqregs[1] & 8) ? 1 : 0);
         svga->hdisp *= svga->dots_per_clock;
     }
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
@@ -608,6 +610,12 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
             svga->seqregs[svga->seqaddr] = val;
             if (svga->seqaddr == 4) /* as svga_out */
                 svga->chain4 = val & 8;
+            break;
+        case 0x3ce:
+            svga->gdcaddr = val & 0x0f;
+            break;
+        case 0x3cf:
+            svga->gdcreg[svga->gdcaddr & 0x0f] = val;
             break;
         case 0x3c0: /* the attribute controller's index and data, as svga_out */
         case 0x3c1:

@@ -857,7 +857,7 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   same mode (`NV4_TRACE`).
 - `CR1A` bits 7:6 (sync off) put the display in DPMS: a black frame of
   the screen's last size ([display chapter](nvidia-nv15-display.md)), and
-  extended scanout with the screen off keeps the mode's width. nouveau's DPMS
+  a mode with the screen off keeps its width (text modes too). nouveau's DPMS
   off (Debian 7, `xset dpms force off`) writes `SR01` bit 5, then `CR17` bit
   7 clear and `CR1A` = `C4h`. Before, the stopped CRTC left the old 640×480
   picture on screen, and the screen-off width, in character clocks, made it

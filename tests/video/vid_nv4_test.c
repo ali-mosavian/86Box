@@ -8267,6 +8267,38 @@ test_display_dpms(void)
     nv3_rig_destroy(r);
 }
 
+/* A text or VGA graphics mode with the screen off (SR01 bit 5) keeps its timing, which the monitor still sees: 80
+   characters of 9 pixels (8 with SR01 bit 0) or a graphics mode's 8, black. NVIDIA's Linux drivers blank the console
+   so for DPMS standby. The model counted that width in character clocks, an 80-pixel frame. */
+static void
+test_display_screen_off_width(void)
+{
+    static const struct {
+        uint8_t  cr01, gr06, ar10, sr01;
+        unsigned width;
+    } states[] = { { 0x4f, 0x0e, 0x0c, 0x00, 720 }, { 0x4f, 0x0e, 0x0c, 0x20, 720 }, { 0x4f, 0x0e, 0x0c, 0x21, 640 },
+                   { 0x4f, 0x05, 0x01, 0x21, 640 }, { 0x27, 0x05, 0x01, 0x29, 640 } }; /* modes 3, 12h, 0Dh */
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x17, 0xa3);
+    crtc_write(r, 0x28, 0x00);
+    for (unsigned i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+        crtc_write(r, 0x01, states[i].cr01);
+        nv3_rig_out(r, 0x3ce, 0x06);
+        nv3_rig_out(r, 0x3cf, states[i].gr06);
+        (void) nv3_rig_in(r, 0x3da);
+        nv3_rig_out(r, 0x3c0, 0x30);
+        nv3_rig_out(r, 0x3c0, states[i].ar10);
+        nv3_rig_out(r, 0x3c4, 1);
+        nv3_rig_out(r, 0x3c5, states[i].sr01);
+        nv3_rig_display(r, &display);
+        CHECK(display.width == states[i].width, "CR01 %02x GR06 %02x AR10 %02x SR01 %02x: %u pixels, not %u",
+              states[i].cr01, states[i].gr06, states[i].ar10, states[i].sr01, display.width, states[i].width);
+    }
+    nv3_rig_destroy(r);
+}
+
 /* CR24 bit 7 reads the attribute controller's flip-flop (1: the next 3C0h write is data) and CR26 its index as 3C0h
    reads it, palette address source bit 5 included (envytools nv_vga.xml AR_STATE and ARX; nouveau nvreg.h: "ro copy of
    0x60.3c0"). The model kept them as plain storage, so a write read back in place of the state. */
@@ -8901,6 +8933,7 @@ static const test_t display_tests[] = {
     { "inverting cursor", test_display_cursor_inverting },
     { "double-scanned cursor", test_display_cursor_double_scan },
     { "DPMS",             test_display_dpms             },
+    { "screen-off width", test_display_screen_off_width },
     { "PCRTC GPIO",       test_display_pcrtc_gpio       },
     { "DAC power-down",   test_display_dac_power_down   },
     { "interlace",        test_display_interlace        },
