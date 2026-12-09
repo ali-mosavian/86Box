@@ -12466,6 +12466,22 @@ ref_blank(const gfx3d_overlay_t *o, int k, int c)
     return (int) (o->blank[k] >> (16 - 8 * c)) & 0xff;
 }
 
+/* A stored U or V about 128: with signed_chroma its top bit flipped. */
+static int
+ref_stored_chroma(const gfx3d_overlay_t *o, int stored)
+{
+    return o->signed_chroma ? (stored ^ 0x80) : stored;
+}
+
+/* U (index 0) or V (1) of texel (u, v) of its own plane, about 128. */
+static int
+ref_plane_chroma(const gfx3d_overlay_t *o, int index, int64_t u, int v, int *ok)
+{
+    const gfx3d_buffer_t *b = &o->chroma[index];
+
+    return ref_stored_chroma(o, ref_wrapped_byte(o->source.wrap, (int64_t) b->offset + (int64_t) v * b->pitch + u, ok));
+}
+
 /* Y (channel 0), U (1) or V (2) of texel u, or of pair u for U and V, of row v. */
 static int
 ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
@@ -12483,9 +12499,7 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
             return ref_blank(o, k, channel);
         if (!channel)
             return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) r * sf->buffer.pitch + u, ok);
-        return ref_wrapped_byte(sf->wrap,
-                                (int64_t) o->chroma[channel - 1].offset + (int64_t) r * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
-                                ok);
+        return ref_plane_chroma(o, channel - 1, (2 * (int64_t) u) >> sh, r, ok);
     }
     if (!ref_blank_row(o, k, &v))
         return ref_blank(o, k, channel);
@@ -12493,7 +12507,7 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     if (sf->wrap) {
         if (!channel)
             return scan[(pair + (yuyv ? 0 : 1) + 2 * (u & 1)) & (SCAN - 1)];
-        return scan[(pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))) & (SCAN - 1)];
+        return ref_stored_chroma(o, scan[(pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))) & (SCAN - 1)]);
     }
     if ((pair < 0) || ((pair + 4) > SCAN)) {
         *ok = 0;
@@ -12501,7 +12515,7 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     }
     if (!channel)
         return scan[pair + (yuyv ? 0 : 1) + 2 * (u & 1)];
-    return scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))];
+    return ref_stored_chroma(o, scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))]);
 }
 
 /* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8, or AI88's low byte, through the
@@ -12676,8 +12690,7 @@ ref_kernel_texel(const gfx3d_overlay_t *o, int yuv, int c, int u, int v, int *ok
     if (!yuv)
         return ref_overlay_rgb(o, c, u, v, ok);
     if (c && o->planar_steps && ref_planar(sf->format))
-        return ref_blank_row(o, 1, &v) ? ref_wrapped_byte(sf->wrap, (int64_t) o->chroma[c - 1].offset + (int64_t) v * o->chroma[c - 1].pitch + u, ok)
-                                       : ref_blank(o, 1, c);
+        return ref_blank_row(o, 1, &v) ? ref_plane_chroma(o, c - 1, u, v, ok) : ref_blank(o, 1, c);
     return ref_overlay_byte(o, c, u, v, ok);
 }
 
@@ -12784,10 +12797,7 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
                 val[c] = ref_blank(o, 1, c);
         else
             for (int c = 1; c < 3; c++)
-                val[c] = ref_wrapped_byte(sf->wrap,
-                                          (int64_t) o->chroma[c - 1].offset + (int64_t) cy * o->chroma[c - 1].pitch
-                                              + ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k),
-                                          ok);
+                val[c] = ref_plane_chroma(o, c - 1, ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k), cy, ok);
     }
 }
 
@@ -13366,6 +13376,60 @@ test_compose_overlay_merge(void)
     }
 }
 
+/* Signed chroma: U and V two's complement, as Apple's 'yuv2' stores them, read with their top bits flipped. A YUYV
+   pixel of Y 80h, U and V 00h shows 828282h, the grey of U and V 80h, and without signed_chroma 00FF00h; halfway
+   between pairs of U 10h and 30h a bilinear overlay reads U A0h, blue C3h under Y 80h and V 00h (80h), and without
+   it U 20h, blue 0. A YUV420 source alike, its U and V in planes of their own. */
+static void
+test_compose_overlay_signed_chroma(void)
+{
+    static const gfx3d_format_t formats[2] = { GFX3D_FMT_YUYV, GFX3D_FMT_YUV420 };
+    static const struct {
+        uint8_t  u[2]; /* of pairs 0 and 1 */
+        int      signed_chroma;
+        uint32_t mask;
+        uint32_t want;
+    } cases[] = {
+        { { 0x00, 0x00 }, 1, 0xffffff, 0x828282 },
+        { { 0x00, 0x00 }, 0, 0xffffff, 0x00ff00 },
+        { { 0x10, 0x30 }, 1, 0x0000ff, 0x0000c3 },
+        { { 0x10, 0x30 }, 0, 0x0000ff, 0x000000 }
+    };
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[1];
+
+    memset(&o, 0, sizeof(o));
+    o.width            = 1;
+    o.height           = 1;
+    o.step_x           = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y           = o.step_x;
+    o.chroma_x         = (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 }; /* halfway between pairs 0 and 1 */
+    o.filter_x         = 1;
+    o.chroma[0].offset = 0x500;
+    o.chroma[1].offset = 0x600;
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++)
+        for (int f = 0; f < 2; f++) {
+            memset(scan, 0, SCAN);
+            memset(scan + 0x400, 0x80, 2); /* YUV420's Y */
+            for (int p = 0; p < 2; p++) {
+                scan[4 * p]     = 0x80; /* YUYV: Y, U, Y, V */
+                scan[4 * p + 1] = cases[n].u[p];
+                scan[4 * p + 2] = 0x80;
+                scan[0x500 + p] = cases[n].u[p];
+            }
+            o.source.format        = formats[f];
+            o.source.buffer.offset = f ? 0x400 : 0;
+            o.signed_chroma        = cases[n].signed_chroma;
+            line[0]                = 0x11000000;
+            gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+            if ((line[0] & cases[n].mask) != cases[n].want) {
+                fprintf(stderr, "overlay signed chroma case %zu format %d: %08x\n", n, f, line[0]);
+                failures++;
+            }
+        }
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -13729,7 +13793,7 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 21000; n++) {
+    for (int n = 0; n < 24000; n++) {
         gfx3d_overlay_t    o;
         const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
@@ -13737,6 +13801,7 @@ test_compose_overlay(void)
         const int          taps   = n >= 12000; /* and those before four-tap kernels */
         const int          blanks = n >= 15000; /* and those before blank rows */
         const int          merges = n >= 18000; /* and those before a merge */
+        const int          signs  = n >= 21000; /* and those before signed chroma */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -13897,6 +13962,8 @@ test_compose_overlay(void)
             o.merge.alpha_inv      = scan_next() % 2;
             o.merge.premultiplied  = scan_next() % 2;
         }
+        if (signs)
+            o.signed_chroma = scan_next() % 2;
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
@@ -14005,6 +14072,7 @@ main(void)
     test_compose_overlay_kernels();
     test_compose_overlay_blank_rows();
     test_compose_overlay_merge();
+    test_compose_overlay_signed_chroma();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();

@@ -1980,7 +1980,10 @@ typedef struct gfx3d_overlay_merge_t {
      source's texels; 1: U and V, of their pairs or their planes), reads blank[k] where r < blank_top[k] or r >=
      blank_top[k] + active_rows[k], else memory row r - blank_top[k]; a filter weighs a blank texel as any other.
      Channel c of blank[k] (Y, U and V, or red, green and blue) is its byte 2 - c, as the filters take them: after
-     an RGB source's widening and palette. 0: every row from memory.
+     a YUV source's signed_chroma, an RGB source's widening and palette. 0: every row from memory.
+   - With signed_chroma a YUV source's U and V, packed or planar, are two's complement, as Apple's 'yuv2' stores
+     them: each byte read from memory with its top bit flipped, ahead of the filters, subpicture, keys and matrix,
+     which then weigh signed values. RGB sources ignore it. 0: unsigned, about 128.
    - The overlay's pixel merges with the line's as merge says; all zero, it stores its own where it shows.
    - Pixel i covers line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each from its own d; x, width,
      left, right and the keys' positions are in pixels. The source row j is (y - overlay y) >> y_shift, as an
@@ -2020,6 +2023,7 @@ typedef struct gfx3d_overlay_t {
     unsigned int                   active_rows[2];
     uint32_t                       blank[2];
     gfx3d_overlay_merge_t          merge;
+    int                            signed_chroma; /* YUV sources: U and V are two's complement */
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x

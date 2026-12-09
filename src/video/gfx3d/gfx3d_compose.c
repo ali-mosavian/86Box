@@ -287,13 +287,21 @@ overlay_blank(const gfx3d_overlay_t *o, unsigned int k, unsigned int c)
     return (int32_t) ((o->blank[k] >> (16 - 8 * c)) & 0xff);
 }
 
+/* A YUV source's stored U or V as the filters take it, about 128: with signed_chroma two's complement, as Apple's
+   'yuv2' stores them, its top bit flipped. */
+static inline int32_t
+overlay_stored_chroma(const gfx3d_overlay_t *o, uint32_t stored)
+{
+    return (int32_t) (stored ^ (o->signed_chroma ? 0x80 : 0));
+}
+
 /* U (index 0) or V (1) of texel (u, v) of its own plane, or its blank. */
 static int32_t
 overlay_plane_byte(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, unsigned int index, int u, int v, int *ok)
 {
     if (!overlay_active_row(o, 1, &v))
         return overlay_blank(o, 1, 1 + index);
-    return (int32_t) overlay_read(m, gfx3d_address(&o->chroma[index], u, v, 1), 1, o->source.wrap, ok);
+    return overlay_stored_chroma(o, overlay_read(m, gfx3d_address(&o->chroma[index], u, v, 1), 1, o->source.wrap, ok));
 }
 
 /* floor(a / 2^n). */
@@ -399,7 +407,7 @@ overlay_chroma(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int p, int v, 
         return overlay_plane_byte(m, o, index, (int) ((uint32_t) p * 2) >> shift, v >> shift, ok);
     if (!overlay_active_row(o, 1, &v))
         return overlay_blank(o, 1, 1 + index);
-    return (int32_t) ((gfx3d_pair_chroma(sf->format, overlay_pair(m, sf, p, v, ok)) >> (8 * index)) & 0xff);
+    return overlay_stored_chroma(o, (gfx3d_pair_chroma(sf->format, overlay_pair(m, sf, p, v, ok)) >> (8 * index)) & 0xff);
 }
 
 /* An axis's taps at distance k: its texel, and where it filters the next and the next's weight of 256, a half with
