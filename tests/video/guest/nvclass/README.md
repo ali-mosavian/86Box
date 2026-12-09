@@ -82,6 +82,11 @@ The RM keeps an object in software until it has what it needs: 37h takes its ima
 nothing), 47h needs its colour format (300h), a pattern's monochrome format (304h: 0 LE, else CGA6) is applied when
 the patch is built. The RM sets PGRAPH DEBUG_2 bit 28, so an object switch drops the D3D state.
 
+3.37 leaves a freed surface in any patch other than the channel's current one, and in its current one too when the
+surface sits in a slot other than its index (a surface patched into an input). A later unload of that patch then
+faults and Windows restarts. Case objects join the sync rectangle's patch, so each case frees its surfaces after
+its other objects and the sync rectangle, and the sync objects are made again.
+
 Phase-1 suites of `nvclass3.exe` test what the RM does with the state the chip leaves:
 
 | Suite | Cases |

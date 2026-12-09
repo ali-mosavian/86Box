@@ -67,10 +67,17 @@ static volatile u8 *chan;
 static int          stalled;
 static u32          bound[8];
 static unsigned     next_subc;
-static u32          sync_rect;
-static u32          case_objects[MAX_CASE_OBJECTS], other_objects[MAX_CASE_OBJECTS];
-static unsigned     case_count, other_count;
-static int          in_other; /* the second channel is current */
+static u32          sync_rect, sync_cord, sync_surf; /* the current channel's sync objects */
+static int          in_other;                        /* the second channel is current */
+
+/* The objects a case allocated in one channel, oldest first, and which of them are surfaces (3Eh). */
+typedef struct obj_list {
+    u32      handle[MAX_CASE_OBJECTS];
+    u8       surface[MAX_CASE_OBJECTS];
+    unsigned count;
+} obj_list;
+
+static obj_list case_objects, other_objects;
 
 /* ---- RM calls ---- */
 
@@ -320,39 +327,76 @@ static u32 object(nvc *n, u32 cls, int keep)
         n->case_refused = 1;
         return 0;
     }
-    if (!keep && !in_other && case_count < MAX_CASE_OBJECTS)
-        case_objects[case_count++] = h;
-    else if (!keep && in_other && other_count < MAX_CASE_OBJECTS)
-        other_objects[other_count++] = h;
+    if (!keep) {
+        obj_list *l = in_other ? &other_objects : &case_objects;
+        if (l->count < MAX_CASE_OBJECTS) {
+            l->handle[l->count]    = h;
+            l->surface[l->count++] = cls == 0x3E;
+        }
+    }
     return h;
 }
 
-/* Frees the objects of `list`, the newest first, in the current channel. */
-static void free_objects(u32 *list, unsigned *count)
+static int sync_objects(nvc *n);
+static int nv3_sync(nvc *n, const char *step);
+
+static void free_object(u32 h)
 {
     unsigned s;
-    while (*count) {
-        u32 h = list[--*count];
-        for (s = 0; s < 8; s++)
-            if (bound[s] == h)
-                bound[s] = 0;
-        rm_free(chan_handle, h);
-    }
+    if (!h)
+        return;
+    for (s = 0; s < 8; s++)
+        if (bound[s] == h)
+            bound[s] = 0;
+    rm_free(chan_handle, h);
 }
 
+/* Frees a case's objects in the current channel, the newest first, and renews the channel's sync objects. 3.37
+   keeps a surface that an object brought into a patch in that patch until the patch goes: freeing the surface
+   clears it only from the channel's current patch, and there only from the slot of its own surface index, while a
+   surface patched into an input (204h) sits in another slot. Case objects join the sync rectangle's patch, which
+   outlived every case: it kept freed surfaces, and once one's memory was reused the RM's next unload of the patch
+   (a 3Eh's 300h) took a garbage channel from it and faulted, restarting Windows after 175 cases. So the surfaces
+   go after every other object and after the sync rectangle and its patchcord, when no patch holds them. The new
+   sync rectangle draws once here, so the RM builds its patch before the next case, as the first one's was: built
+   in a case, it put the RM's work between the halves of `25-itm-two-channels`, whose second store then came out
+   wrong in the emulator. A case that allocated nothing (skipped or refused) leaves the sync objects as they are. */
+static void free_objects(nvc *n, obj_list *l)
+{
+    unsigned i, surfaces;
+    if (!l->count)
+        return;
+    for (surfaces = 0; surfaces < 2; surfaces++) {
+        for (i = l->count; i--;)
+            if (l->surface[i] == surfaces)
+                free_object(l->handle[i]);
+        if (!surfaces) {
+            free_object(sync_rect);
+            free_object(sync_cord);
+        }
+    }
+    free_object(sync_surf);
+    l->count  = 0;
+    sync_rect = sync_cord = sync_surf = 0;
+    if (n->dead)
+        return;
+    if (sync_objects(n)) {
+        nvc_log(n, "WEDGED after %s: the RM refused new sync objects", n->case_id);
+        n->dead = 1;
+        return;
+    }
+    nv3_sync(n, "new sync objects");
+}
+
+static void free_other_objects(nvc *n);
+
+/* The first channel's objects while it still has PGRAPH from the case's last sync, then the second's. Freed the other
+   way round, an image to memory (25h) of the first channel went without PGRAPH, and XP 3.43 restarted at the end of
+   the run when the client went (see free_other_objects). */
 static void free_case_objects(nvc *n)
 {
-    free_objects(case_objects, &case_count);
-    (void) n;
-}
-
-/* The second channel's objects of a case, freed while that channel is current and synced. Kept to the end of the
-   run, a fifth surface (3Eh) in that channel came back with RM status 5 from 3.37; and the RM drops an image to
-   memory's element of its DMA only while the object's channel has PGRAPH (grDeleteImageMem). */
-static void free_other_objects(void)
-{
-    if (in_other)
-        free_objects(other_objects, &other_count);
+    free_objects(n, &case_objects);
+    free_other_objects(n);
 }
 
 static unsigned subc_of(nvc *n, u32 h)
@@ -441,8 +485,8 @@ static int sync_objects(nvc *n)
 {
     u32 s, cord;
     sync_rect = object(n, 0x1E, 1);
-    s         = object(n, 0x3E, 1);
-    cord      = object(n, 0x0E, 1);
+    sync_surf = s = object(n, 0x3E, 1);
+    sync_cord = cord = object(n, 0x0E, 1);
     if (!sync_rect || !s || !cord)
         return -1;
     m(n, s, 0x304, H_FBDMA);
@@ -538,7 +582,7 @@ static void skip_case(nvc *n, const char *why)
    the registers of one channel (grUnloadCurrentChannelContext) and load the other's (grLoadChannelContext). ---- */
 
 typedef struct channel_state {
-    u32          handle, sync_rect;
+    u32          handle, sync_rect, sync_cord, sync_surf;
     volatile u8 *chan;
     int          stalled;
     u32          bound[8];
@@ -555,6 +599,8 @@ static void swap_channel(void)
     unsigned      s;
     here.handle    = chan_handle;
     here.sync_rect = sync_rect;
+    here.sync_cord = sync_cord;
+    here.sync_surf = sync_surf;
     here.chan      = chan;
     here.stalled   = stalled;
     here.next_subc = next_subc;
@@ -562,6 +608,8 @@ static void swap_channel(void)
         here.bound[s] = bound[s];
     chan_handle = other.handle;
     sync_rect   = other.sync_rect;
+    sync_cord   = other.sync_cord;
+    sync_surf   = other.sync_surf;
     chan        = other.chan;
     stalled     = other.stalled;
     next_subc   = other.next_subc;
@@ -599,6 +647,19 @@ static void leave_other(void)
 {
     if (in_other)
         swap_channel();
+}
+
+/* The second channel's objects of a case, freed after the case's result while that channel is current and synced,
+   so the frees and the new sync objects add no RM work between the two channels' halves of a case. Kept to the end
+   of the run, a fifth surface (3Eh) in that channel came back with RM status 5 from 3.37; and the RM drops an image
+   to memory's element of its DMA only while the object's channel has PGRAPH (grDeleteImageMem). */
+static void free_other_objects(nvc *n)
+{
+    if (!other_objects.count || enter_other(n))
+        return;
+    nv3_sync(n, "second channel before the free");
+    free_objects(n, &other_objects);
+    leave_other();
 }
 
 /* ---- the RM's verdict on every class number asked about ---- */
@@ -1811,7 +1872,6 @@ static void c_sifm_channels(nvc *n)
     sifm_out(n, o2, 2, 2, 4, 3, 2u << 20);
     sifm_in(n, o2, img);
     nv3_sync(n, "second channel");
-    free_other_objects();
     leave_other();
     sifm_in(n, o, img2);
     for (i = 0; i < 48; i++)
@@ -1863,7 +1923,6 @@ static void c_itm_channels(nvc *n)
     m(n, o2, 0x310, 64);
     m(n, o2, 0x314, test_off + u.offset + 12 * u.pitch);
     nv3_sync(n, "second channel");
-    free_other_objects();
     leave_other();
     m(n, o, 0x314, test_off + dst.offset + 1 * dst.pitch + 4 * 4);
     for (y = 0; y < 8; y++)
@@ -2002,7 +2061,6 @@ static void c_image_channels(nvc *n, const image_split *c)
     c->setup(n, o2, 2, 2, w / 2, 2);
     m_data(n, o2, c->data_method, 32, data2, mono ? 2 : 8);
     nv3_sync(n, "second channel");
-    free_other_objects();
     leave_other();
     m_data(n, o, c->data_method, 32, data + 2 * c->per_row, 2 * c->per_row);
     if (mono)
@@ -2059,7 +2117,6 @@ static void c_polyline_channels(nvc *n)
     m(n, o2, 0x608, colors[3]);
     m(n, o2, 0x60C, xy16(20, 5));
     nv3_sync(n, "second channel");
-    free_other_objects();
     leave_other();
     m(n, o, 0x608, colors[2]);
     m(n, o, 0x60C, xy16(8, 20));

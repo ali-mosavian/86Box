@@ -281,6 +281,21 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   - A rectangle never patched to a surface fails `grValidateRender` on its
     colour: the RM error-notifies `0C000117h`, and the notify asked for
     before the patch is never completed (`1E-notify-unwired`).
+- **Freed surfaces in patches** (3.37's `nv3rm.vxd`; nvclass's NV3 run on
+  Windows 98, `NV4_TRACE` and guest memory dumped at the bind and at the
+  reset): an object joins a patch of its channel that shares an input with
+  it and differs in none, and fills the patch's empty surface slots. Those
+  slots stay when the object goes. Freeing a surface (`3Eh`) clears it only
+  from the channel's current patch, and only from the slot of its own
+  index; a surface patched into an input (`204h`) sits in another slot. So
+  a patch that outlives a surface keeps a pointer to freed memory. Once
+  the memory was reused, the RM's next unload of that patch (for a `3Eh`'s
+  `300h`) took the object there, with a channel word of `10040001h`, and
+  Windows restarted. In nvclass the patch was the sync rectangle's, joined
+  by `1F-trap-input`'s blit, whose second source (`4E1001E8h`, index 2)
+  sat in slot 3; Windows restarted 175 cases on, at
+  `37-trap-output-format`. RM code, so a board does the same; nvclass now
+  frees surfaces after every other object and its sync rectangle.
 - **Large modes and the full-screen DOS box** (3.37 and 3.43, `gsys-desk`):
   both list 1600x1200 at 16 bpp and set `CR2D` bit 0 for it (horizontal
   total past 255 characters). Giving the screen to a full-screen DOS box,
