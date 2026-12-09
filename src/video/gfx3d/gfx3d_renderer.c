@@ -408,7 +408,7 @@ line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_
     if (span_state(state))
         return covered;
     if (state->smooth & GFX3D_SMOOTH_LINES) /* drawn in memory, half a pixel about it */
-        return wide_line(renderer, state, v0, v1, 1.0f, pixel_center, NULL);
+        return wide_line(renderer, state, v0, v1, 1.0f, pixel_center, stipple);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center, stipple));
     if (!renderer->ops->draw_line

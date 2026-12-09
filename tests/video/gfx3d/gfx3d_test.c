@@ -7234,6 +7234,78 @@ test_smooth(void)
 #endif
 }
 
+/* Fails where the pixels of a smoothed line under a stipple start differ, of rows y0 on, from those holding the
+   sixteenths of held at walked pixel i, x = from + i * step, of the 8 the stipple draws, and none at the others. */
+static void
+check_smooth_stippled(const char *name, const gfx3d_line_stipple_t *start, int from, int step, int y0, const int *held,
+                      int rows)
+{
+    for (int i = 0; i < 8; i++)
+        for (int r = 0; r < rows; r++) {
+            const int      x    = from + i * step;
+            const uint32_t got  = gfx3d_load_le(vram + ((y0 + r) * WIDTH + x) * 4, 4);
+            const uint32_t want = smooth_pixel(stipple_bit(start, (unsigned int) i) ? (unsigned int) held[r] : 0);
+
+            if (got != want) {
+                fprintf(stderr, "smooth stippled %s at %d,%d: %08x, want %08x\n", name, x, y0 + r, got, want);
+                failures++;
+            }
+        }
+}
+
+/* A smoothed line under a stipple holds the samples of the pieces the stipple draws, piece i those i to i + 1 major
+   pixels along it from its first end, as the unsmoothed line draws walked pixel i: one along y = 4.25 from x = 2 to 10
+   and back, one 2 wide along y = 4.5, in memory and by a renderer, compiled or not and on four threads, which moves the
+   stipple on past the line's 8 walked pixels. */
+static void
+test_smooth_stipple(void)
+{
+    static const gfx3d_line_stipple_t start   = { 0x5b3, 12, 2, 3, 1 };
+    static const int                  thin[2] = { 4, 12 };
+    static const int                  wide[3] = { 8, 16, 8 };
+    const uint32_t                    color   = 0xff102030;
+    const gfx3d_vertex_t              a       = vertex(2, 4.25f, 0, color);
+    const gfx3d_vertex_t              b       = vertex(10, 4.25f, 0, color);
+    const gfx3d_vertex_t              c       = vertex(2, 4.5f, 0, color);
+    const gfx3d_vertex_t              d       = vertex(10, 4.5f, 0, color);
+    gfx3d_renderer_t                 *renderer;
+    gfx3d_state_t                     st;
+
+    state_smooth(&st, GFX3D_SMOOTH_LINES);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_line(&mem, &st, &a, &b, 0, 0.5f, &start);
+    check_smooth_stippled("line", &start, 2, 1, 3, thin, 2);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_line(&mem, &st, &b, &a, 0, 0.5f, &start);
+    check_smooth_stippled("line back", &start, 9, -1, 3, thin, 2);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_wide_line(&mem, &st, &c, &d, 2.0f, 0.5f, &start);
+    check_smooth_stippled("wide line", &start, 2, 1, 3, wide, 3);
+
+    renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    if (!renderer)
+        return;
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_line_stipple_t s = start;
+        gfx3d_line_stipple_t past;
+
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_stippled_line(renderer, &st, &a, &b, 0, 0.5f, &s);
+        gfx3d_synchronize(renderer);
+        check_smooth_stippled("renderer line", &start, 2, 1, 3, thin, 2);
+        stipple_after(&start, 8, &past);
+        CHECK((s.position == past.position) && (s.repeated == past.repeated));
+        s = start;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_stippled_wide_line(renderer, &st, &c, &d, 2.0f, 0.5f, &s);
+        gfx3d_synchronize(renderer);
+        check_smooth_stippled("renderer wide line", &start, 2, 1, 3, wide, 3);
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* Smoothed triangles, lines, wide lines and points blended over one another by a renderer, compiled or not and on four
    threads, as the interpreter draws them; and under a state smoothing only the others, triangles and the square of a
    point under polygon smoothing alone, as without smoothing. */
@@ -14345,6 +14417,7 @@ main(void)
     test_renderer_target_channels();
     test_smooth();
     test_renderer_smooth();
+    test_smooth_stipple();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();

@@ -1516,19 +1516,38 @@ clipped_runs(const gfx3d_state_t *st, int y, int x0, int x1, gfx3d_clip_run_t ru
 
 /* ---- Smoothing (gfx3d_state_t's smooth) ---- */
 
+/* Whether a stipple draws walked pixel i of a line; NULL draws every pixel. */
+static int
+stipple_draws(const gfx3d_line_stipple_t *stipple, uint32_t i)
+{
+    unsigned int position;
+    unsigned int repeated;
+
+    if (!stipple)
+        return 1;
+    position = stipple->position;
+    repeated = stipple->repeated;
+    gfx3d_line_place_advance(&position, &repeated, stipple->length, stipple->repeat, i);
+    return (stipple->bits >> (position & 31)) & 1;
+}
+
 /* A smoothed primitive's shape: a triangle's corners and its edges from them, turned to a positive area, and whether
-   each holds a sample point right on it; a line's first end at corner 0, its direction, length and half width; a
-   point's centre at corner 0 and its radius squared. */
+   each holds a sample point right on it; a line's first end at corner 0, its direction, length and half width, the
+   share of its length along its major axis and its stipple, if any; a point's centre at corner 0 and its radius
+   squared. */
 typedef struct smooth_shape_t {
-    gfx3d_smooth_t kind;
-    double         ax[3], ay[3], ex[3], ey[3];
-    int            tie[3];
-    double         ux, uy, length, half;
-    double         r2;
+    gfx3d_smooth_t              kind;
+    double                      ax[3], ay[3], ex[3], ey[3];
+    int                         tie[3];
+    double                      ux, uy, length, half, major;
+    double                      r2;
+    const gfx3d_line_stipple_t *stipple;
 } smooth_shape_t;
 
 /* Whether the shape holds the point (x, y). A sample on an edge goes to the triangle that walks the edge up, or
-   rightwards along a row, as the two that share it walk it opposite ways. */
+   rightwards along a row, as the two that share it walk it opposite ways. A stippled line holds the samples of the
+   pieces its stipple draws, piece i those i to i + 1 major pixels along it from its first end, as the unsmoothed line
+   draws walked pixel i. */
 static int
 smooth_holds(const smooth_shape_t *s, double x, double y)
 {
@@ -1541,7 +1560,8 @@ smooth_holds(const smooth_shape_t *s, double x, double y)
         const double along  = px * s->ux + py * s->uy;
         const double across = py * s->ux - px * s->uy;
 
-        return (along >= 0.0) && (along < s->length) && (across >= -s->half) && (across < s->half);
+        return (along >= 0.0) && (along < s->length) && (across >= -s->half) && (across < s->half)
+            && stipple_draws(s->stipple, (uint32_t) (along * s->major));
     }
     for (int k = 0; k < 3; k++) {
         const double e = s->ex[k] * (y - s->ay[k]) - s->ey[k] * (x - s->ax[k]);
@@ -1628,10 +1648,11 @@ draw_smoothed(draw_t *d, const smooth_shape_t *s, double x_lo, double y_lo, doub
 }
 
 /* A line smoothed: the rectangle of width, at least 1, along it from v0 to v1, its attributes from v0's to v1's along
-   it, a flat colour v0's, of row of rows; the pixels it let through counted to passed (tally). */
+   it, a flat colour v0's, under a stipple, if any, of row of rows; the pixels it let through counted to passed (tally). */
 static unsigned int
 smooth_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-            float width, float pixel_center, unsigned int row, unsigned int rows, uint64_t *passed)
+            float width, float pixel_center, const gfx3d_line_stipple_t *stipple, unsigned int row, unsigned int rows,
+            uint64_t *passed)
 {
     const double       dx     = (double) v1->x - v0->x;
     const double       dy     = (double) v1->y - v0->y;
@@ -1646,13 +1667,15 @@ smooth_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vert
     if (!(length > 0.0) || !isfinite(length) || !isfinite(half))
         return 0;
     memset(&s, 0, sizeof(s));
-    s.kind   = GFX3D_SMOOTH_LINES;
-    s.ax[0]  = v0->x;
-    s.ay[0]  = v0->y;
-    s.ux     = dx / length;
-    s.uy     = dy / length;
-    s.length = length;
-    s.half   = half;
+    s.kind    = GFX3D_SMOOTH_LINES;
+    s.ax[0]   = v0->x;
+    s.ay[0]   = v0->y;
+    s.ux      = dx / length;
+    s.uy      = dy / length;
+    s.length  = length;
+    s.half    = half;
+    s.major   = fmax(fabs(dx), fabs(dy)) / length;
+    s.stipple = stipple;
     DRAW_CLEAR(&d);
 #define SMOOTH_PLANE(f)                                                          \
     d.planes.dx.f   = (float) (((double) a1.f - a0.f) * dx / (length * length)); \
@@ -1951,21 +1974,6 @@ line_span(const gfx3d_state_t *st, int64_t y, int64_t x0, int64_t x1, gfx3d_span
         span(priv, (int) y, (int) x0, (int) x1);
 }
 
-/* Whether a stipple draws walked pixel i of a line; NULL draws every pixel. */
-static int
-stipple_draws(const gfx3d_line_stipple_t *stipple, uint32_t i)
-{
-    unsigned int position;
-    unsigned int repeated;
-
-    if (!stipple)
-        return 1;
-    position = stipple->position;
-    repeated = stipple->repeated;
-    gfx3d_line_place_advance(&position, &repeated, stipple->length, stipple->repeat, i);
-    return (stipple->bits >> (position & 31)) & 1;
-}
-
 /* Calls span for the major pixels a to b of a line at minor pixel q that its stipple draws, walked from its first:
    a pixel a row, or runs of a row. */
 static void
@@ -2243,7 +2251,7 @@ gfx3d_draw_wide_line_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
     gfx3d_state_t own;
 
     if (st->smooth & GFX3D_SMOOTH_LINES)
-        return smooth_line(mem, st, v0, v1, width, pixel_center, 0, 1, passed);
+        return smooth_line(mem, st, v0, v1, width, pixel_center, stipple, 0, 1, passed);
     return draw_wide_line(mem, line_state(st, &own), v0, v1, width, pixel_center, stipple, passed);
 }
 
@@ -2272,7 +2280,7 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     gfx3d_state_t own;
 
     if (st->smooth & GFX3D_SMOOTH_LINES)
-        return smooth_line(mem, st, v0, v1, 1.0f, pixel_center, row, rows, passed);
+        return smooth_line(mem, st, v0, v1, 1.0f, pixel_center, stipple, row, rows, passed);
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
     DRAW_CLEAR(&d);
