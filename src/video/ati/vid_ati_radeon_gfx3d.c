@@ -58,12 +58,12 @@
  *          textures. PP_CNTL's FOG blends towards PP_FOG_COLOR by the
  *          specular or diffuse alpha, or under FOG_TABLE by the fog
  *          table at the pixel's depth. Each texture unit is a gfx3d
- *          texture, but under PP_CNTL's PLANAR_YUV [20] units 1 and 2
- *          give unit 0 its U and V (the X server's planar video [2]),
- *          one gfx3d planar YUV texture, and under its
- *          BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its du/dv
- *          texels moving the coordinates of the unit BUMPED_MAP names
- *          by PP_ROT_MATRIX (ATI's XP driver, traces).
+ *          texture, its CLAMP codes gfx3d's wraps, but under PP_CNTL's
+ *          PLANAR_YUV [20] units 1 and 2 give unit 0 its U and V (the X
+ *          server's planar video [2]), one gfx3d planar YUV texture, and
+ *          under its BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its
+ *          du/dv texels moving the coordinates of the unit BUMPED_MAP
+ *          names by PP_ROT_MATRIX (ATI's XP driver, traces).
  *
  *          PP_CNTL's STIPPLE_ENABLE [0] keeps the pixels the stipple
  *          RAM's pattern sets (vid_ati_radeon_3d.c), RE_MISC's offsets
@@ -125,9 +125,12 @@
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
  *              UpdateTextureContext, SetChromaKey and
  *              InitHWRegistersToD3DRenderStates (the colour key, the
- *              line pattern's top byte); Rend2Reg_ROP2;
- *              Rend2Reg_FOGTABLEMODE and SetupFogTable (table fog);
- *              Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
+ *              line pattern's top byte, BORDER_MODE on every
+ *              TXFILTER); InitD3DDevice and SetTexFilter0-2
+ *              (D3DTEXTUREADDRESS WRAP, MIRROR, CLAMP, BORDER and
+ *              MIRRORONCE as CLAMP codes 0, 1, 2, 6 and 3);
+ *              Rend2Reg_ROP2; Rend2Reg_FOGTABLEMODE and SetupFogTable
+ *              (table fog); Rend2Reg_LINEPATTERN; Rend2Reg_ZENABLE and
  *              ComputeWBufferDepth (the W buffer's formats, range and
  *              clear values, which its and Windows 98 4.13.7189's
  *              traces of WDEPTH.EXE show alike); SetWrapModeByCoordSet
@@ -469,19 +472,26 @@ texel_format(unsigned f, gfx3d_format_t *out)
     return 1;
 }
 
+/* TXFILTER's CLAMP_S [25:23] or CLAMP_T [29:27] code clamp, without and
+   with BORDER_MODE [31] [1]: wrap, mirror, clamp to the last texel,
+   mirror once to it, clamp to the border, mirror once to it, GL's clamp
+   (the coordinate held to the map before the filter) and GL's mirror
+   once to it. Under BORDER_MODE GL's two read the border instead, as
+   Mesa writes GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER [8];
+   ATI's Direct3D driver sets BORDER_MODE on every unit and writes
+   D3DTADDRESS_MIRRORONCE as 3, BORDER as 6 [5]. No driver writes 4 or
+   5, read alike under either mode (modelled). */
 static gfx3d_wrap_t
 wrap(unsigned clamp, int border_mode)
 {
-    /* wrap, mirror, clamp to the last texel, mirror once, clamp to the
-       border, mirror once to it, GL's clamp, mirror once to it: the
-       mirror-once modes and GL's clamp as their nearest kin (modelled).
-       Under BORDER_MODE GL's clamps clamp to the border, as Mesa writes
-       GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER [8]. */
-    static const gfx3d_wrap_t modes[8] = { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_CLAMP,
-                                           GFX3D_WRAP_BORDER, GFX3D_WRAP_BORDER, GFX3D_WRAP_CLAMP, GFX3D_WRAP_CLAMP };
+    static const gfx3d_wrap_t modes[2][8] = {
+        { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_MIRROR_ONCE, GFX3D_WRAP_BORDER,
+         GFX3D_WRAP_MIRROR_ONCE_BORDER, GFX3D_WRAP_CLAMP_GL, GFX3D_WRAP_MIRROR_ONCE_GL     },
+        { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_MIRROR_ONCE, GFX3D_WRAP_BORDER,
+         GFX3D_WRAP_MIRROR_ONCE_BORDER, GFX3D_WRAP_BORDER,   GFX3D_WRAP_MIRROR_ONCE_BORDER }
+    };
 
-    clamp &= 7;
-    return (border_mode && (clamp >= 6)) ? GFX3D_WRAP_BORDER : modes[clamp];
+    return modes[!!border_mode][clamp & 7];
 }
 
 /* TXFILTER's LOD_BIAS: a signed byte, -1 at -128 and 4 at 127 [1]. */

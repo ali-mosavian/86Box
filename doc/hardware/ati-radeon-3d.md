@@ -538,7 +538,7 @@ Unit n's six registers are at 1C54h + 18h·n (TXFILTER, TXFORMAT, TXOFFSET, TXCB
 | [25:23] | CLAMP_S | [Wrap codes](#filters-lod-and-wraps) |
 | 26 | WRAPEN_T | The same of T, for D3DRS_WRAPn's V |
 | [29:27] | CLAMP_T | As CLAMP_S |
-| 31 | BORDER_MODE | 0 OpenGL, 1 Direct3D (Mesa sets it for GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER, radeonSetTexWrap) |
+| 31 | BORDER_MODE | 0 OpenGL, 1 Direct3D (Mesa sets it for GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER, radeonSetTexWrap; ATI's XP Direct3D driver on every unit) |
 
 xf86-video-ati's Xv writes 11100003h: linear, clamp to the last texel, YUV_TO_RGB.
 
@@ -1216,11 +1216,18 @@ LOD bias: the byte is signed, −1.0 ≤ bias < 4.0; Mesa maps [−1, 0] onto [�
 | 0 | WRAP | GL_REPEAT | repeat |
 | 1 | MIRROR | GL_MIRRORED_REPEAT | mirror |
 | 2 | CLAMP_LAST | GL_CLAMP_TO_EDGE | clamp to the last texel |
-| 3 | MIRROR_CLAMP_LAST | GL_MIRROR_CLAMP_TO_EDGE | clamp |
+| 3 | MIRROR_CLAMP_LAST | GL_MIRROR_CLAMP_TO_EDGE | mirror once (texel c < 0 is −1 − c), then the last texel |
 | 4 | CLAMP_BORDER | (unused) | border colour |
-| 5 | MIRROR_CLAMP_BORDER | (unused) | border colour |
-| 6 | CLAMP_GL | GL_CLAMP; with BORDER_MODE 1 GL_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
-| 7 | MIRROR_CLAMP_GL | GL_MIRROR_CLAMP; with BORDER_MODE 1 GL_MIRROR_CLAMP_TO_BORDER | clamp; with BORDER_MODE 1 border colour |
+| 5 | MIRROR_CLAMP_BORDER | (unused) | mirror once, then the border colour |
+| 6 | CLAMP_GL | GL_CLAMP; with BORDER_MODE 1 GL_CLAMP_TO_BORDER | S held to 0-1 before the filter: nearest the last texel, bilinear half the border at the edge; with BORDER_MODE 1 border colour |
+| 7 | MIRROR_CLAMP_GL | GL_MIRROR_CLAMP; with BORDER_MODE 1 GL_MIRROR_CLAMP_TO_BORDER | \|S\|, then as 6; with BORDER_MODE 1 mirror once, then the border colour |
+
+BORDER_MODE changes only codes 6 and 7 (Mesa radeon_tex.c, radeonSetTexWrap). ATI's XP Direct3D driver sets it on
+all three units at init and maps D3DTEXTUREADDRESS through a table: WRAP 0, MIRROR 1, CLAMP 2, BORDER 6, MIRRORONCE 3
+(6.13.3276's ati3d1ag.dll, InitHWRegistersToD3DRenderStates, InitD3DDevice and SetTexFilter0-2, decompiled). No
+driver writes 4 or 5; the model reads them alike under either mode. The half border at a GL_CLAMP edge is OpenGL
+1.x's GL_CLAMP as Mesa's swrast draws it; the chip's own edge weights are not documented. Each code is gfx3d's wrap
+of the same rule (`threed_wrap_once_tests`).
 
 WRAPEN_S and WRAPEN_T are Direct3D's texture wrapping: ATI's XP Direct3D driver writes D3DRS_WRAPn's U and V bits into
 unit n's bits 22 and 26 (6.13.3276's ati3d1ag.dll, SetWrapModeByCoordSet and SetTexFilter_WrapUVW0-2, decompiled), and
@@ -1422,6 +1429,7 @@ The 3D functions:
 | `threed_fill_rule_tests` | Centres on top and left edges drawn, on right and bottom not; a shared diagonal drawn once |
 | `threed_wrapen_tests` | WRAPEN_S and WRAPEN_T alone and together: S and T from 0.875 to 0.125 run through 1.0; a line too |
 | `threed_border_mode_tests` | CLAMP 6 and 7 with BORDER_MODE read the border colour past S or T 1; 6 without it the last texel |
+| `threed_wrap_once_tests` | CLAMP_S and CLAMP_T 3, 5, 6 and 7, with and without BORDER_MODE, bilinear a map before and a map past the texture |
 | `threed_route_tests` | ST_ROUTE and a texture behind the GART |
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
@@ -1478,6 +1486,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - Whether source 2 reads the diffuse alpha under vertex fog, the source bits being "unused" there (Mesa). Table fog:
   the index under a W buffer (W over SE_W0_RANGE, from the driver's table), FOG_USE 2 and 3 with FOG_TABLE, the
   interpolation between entries, and what 1D54h reads.
+- The edge weights of CLAMP 6 and 7 (modelled as GL_CLAMP: half the border), and 4 and 5 under BORDER_MODE.
 - The RV100 Z-mask: which mask bits keep a tile (Catalyst's FFFFFFFFh keeps, 0 clears), and the DRM's "2x8 4x1
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h.
@@ -1529,8 +1538,8 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
   red and dv + 128 as green.
 - Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters
-  as their plain kin; mirror-once and GL clamp as the nearest gfx3d wrap; one NON_POWER2 level, no NON_POWER2 DXT,
-  NON_POWER2 wraps other than clamps wrap at the next power of two; 4:2:2 texels take their own pair's chroma and
+  as their plain kin; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
+  border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
   4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from
   a primitive's first vertex, and not on cube maps. Textures outside

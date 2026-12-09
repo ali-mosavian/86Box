@@ -1127,7 +1127,8 @@ wrap_mirror(rr *r)
 {
     if (!rr_case(r, "rreg-e-wrap-mirror",
                  "Mesa radeon_tex.c radeonSetTexWrap: CLAMP 1 GL_MIRRORED_REPEAT, 3 GL_MIRROR_CLAMP_TO_EDGE, 6 "
-                 "GL_CLAMP, 7 GL_MIRROR_CLAMP (BORDER_MODE 0)"))
+                 "GL_CLAMP, 7 GL_MIRROR_CLAMP (BORDER_MODE 0); ATI's XP Direct3D driver: MIRRORONCE as 3 under "
+                 "BORDER_MODE 1 (InitD3DDevice, decompiled)"))
         return;
     t3   g;
     ctex t;
@@ -1142,6 +1143,9 @@ wrap_mirror(rr *r)
     const float near[4] = { -2.0f, -2.0f, 2.0f, 2.0f }, lin[4] = { -0.5f, -0.5f, 1.5f, 1.5f };
     wrap_draw(r, &g, &t, 1, 1, 0, near, 0, off, "mirror, nearest", 0);
     wrap_draw(r, &g, &t, 3, 3, 0, near, 0, off, "mirror once, clamp to edge, nearest", 0);
+    wrap_draw(r, &g, &t, 3, 3, 1, near, 0, off, "mirror once, clamp to edge, BORDER_MODE 1 (MIRRORONCE), nearest", 0);
+    wrap_draw(r, &g, &t, 6, 6, 0, near, 0, off, "GL clamp, nearest: the edge", 0);
+    wrap_draw(r, &g, &t, 7, 7, 0, near, 0, off, "GL mirror clamp, nearest", 0);
     wrap_draw(r, &g, &t, 1, 1, 0, lin, 1, off, "mirror, linear x2", LIN_TOL);
     wrap_draw(r, &g, &t, 3, 3, 0, lin, 1, off, "mirror once, clamp to edge, linear x2", LIN_TOL);
     wrap_draw(r, &g, &t, 6, 6, 0, lin, 1, off, "GL clamp, linear x2: half the border at the edge", LIN_TOL);
@@ -1153,8 +1157,9 @@ static void
 border(rr *r)
 {
     if (!rr_case(r, "rreg-e-border",
-                 "Mesa radeon_tex.c: GL_CLAMP_TO_BORDER is CLAMP 6 with BORDER_MODE (D3D) [31]; radeonPackColor "
-                 "PP_BORDER_COLOR_n ARGB8888; 3D doc CLAMP codes 4, 5"))
+                 "Mesa radeon_tex.c: GL_CLAMP_TO_BORDER is CLAMP 6 with BORDER_MODE (D3D) [31], "
+                 "GL_MIRROR_CLAMP_TO_BORDER 7 with it; radeonPackColor PP_BORDER_COLOR_n ARGB8888; 3D doc CLAMP "
+                 "codes 4, 5"))
         return;
     t3   g;
     ctex t;
@@ -1181,8 +1186,12 @@ border(rr *r)
     wrap_draw(r, &g, &t, 6, 6, 1, near, 0, off, "CLAMP 6, BORDER_MODE 1 (GL_CLAMP_TO_BORDER), nearest", 0);
     wrap_draw(r, &g, &t, 6, 6, 0, near, 0, off, "CLAMP 6, BORDER_MODE 0 (GL_CLAMP), nearest: the edge", 0);
     wrap_draw(r, &g, &t, 5, 5, 0, near, 0, off, "CLAMP 5: mirror once, then the border", 0);
+    wrap_draw(r, &g, &t, 5, 5, 1, near, 0, off, "CLAMP 5, BORDER_MODE 1: mirror once, then the border", 0);
+    wrap_draw(r, &g, &t, 7, 7, 1, near, 0, off, "CLAMP 7, BORDER_MODE 1 (GL_MIRROR_CLAMP_TO_BORDER), nearest", 0);
     wrap_draw(r, &g, &t, 4, 4, 0, near, 1, off, "CLAMP 4, linear x2: blended with the border", LIN_TOL);
+    wrap_draw(r, &g, &t, 5, 5, 0, near, 1, off, "CLAMP 5, linear x2: mirror once, blended with the border", LIN_TOL);
     wrap_draw(r, &g, &t, 6, 6, 1, near, 1, off, "CLAMP 6, BORDER_MODE 1, linear x2", LIN_TOL);
+    wrap_draw(r, &g, &t, 7, 7, 1, near, 1, off, "CLAMP 7, BORDER_MODE 1, linear x2", LIN_TOL);
     t3_close(r);
 }
 

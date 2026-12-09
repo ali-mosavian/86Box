@@ -97,6 +97,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE as ATI's OpenGL driver writes glLogicOp: XOR, COPY_INVERTED, COPY, and off |
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_border_mode_tests` | GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER as Mesa writes them (CLAMP 6 or 7 with BORDER_MODE) read the border colour; GL_CLAMP (6 alone) the last texel under nearest |
+| `threed_wrap_once_tests` | CLAMP_S and CLAMP_T 3, 5, 6 and 7, with and without BORDER_MODE, bilinear a map before and past the texture: mirror once to the last texel or the border, GL_CLAMP's half border at the edge, Mesa's GL modes and Direct3D's MIRRORONCE as ATI's XP driver writes them |
 | `threed_wrapen_tests` | TXFILTER's WRAPEN_S and WRAPEN_T as ATI's Direct3D driver sets them for D3DRS_WRAPn: S and T take the shorter way round the map, on a quad and a line |
 | `threed_fog_source_tests` | Mesa's vertex fog, PP_FOG_COLOR source 0, fogs by the specular alpha, where Mesa puts the factor |
 | `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; none under a W buffer |

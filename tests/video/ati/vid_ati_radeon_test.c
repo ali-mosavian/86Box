@@ -6689,6 +6689,14 @@ near565(uint16_t v, int r, int g, int b)
     return (abs((v >> 11) - (r >> 3)) <= 1) && (abs(((v >> 5) & 63) - (g >> 2)) <= 1) && (abs((v & 31) - (b >> 3)) <= 1);
 }
 
+/* An RGB565 pixel within a step of each channel of the mean of RGB565
+   colours a and b. */
+static int
+mean565(uint16_t v, uint16_t a, uint16_t b)
+{
+    return near565(v, ((a >> 11) + (b >> 11)) * 4, (((a >> 5) & 63) + ((b >> 5) & 63)) * 2, ((a & 31) + (b & 31)) * 4);
+}
+
 static void
 threed_open_card(const device_t *card)
 {
@@ -8167,6 +8175,79 @@ threed_border_mode_tests(void)
         d3d_textured_quad(32.0f, 1, off, 1.0f);
         CHECK((px(4, 4) == 0x07e0) && (px(24, 4) == cases[k].past) && (px(4, 24) == cases[k].past));
     }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Texel (u, v) of a 16x16 RGB565 texture whose neighbours differ by two
+   steps of red across and four of green down. */
+static uint16_t
+wide565(unsigned u, unsigned v)
+{
+    return (uint16_t) (((2 * u) << 11) | ((4 * v) << 5) | 16);
+}
+
+/* TXFILTER's CLAMP_S [25:23] and CLAMP_T [29:27] codes 3, 5, 6 and 7,
+   without and with BORDER_MODE [31] [Mesa radeon_reg.h; radeon_tex.c,
+   radeonSetTexWrap]: 3 mirrors once and holds to the last texel
+   (GL_MIRROR_CLAMP_TO_EDGE, and Direct3D's MIRRORONCE under the
+   BORDER_MODE ATI's XP driver sets on every unit [ati3d1ag.dll
+   6.13.3276, InitD3DDevice and InitHWRegistersToD3DRenderStates,
+   decompiled]); 5 mirrors once and reads the border past the map; 6 is
+   GL_CLAMP, the coordinate held to the map before the filter, so a
+   bilinear tap past it reads the border, and under BORDER_MODE
+   GL_CLAMP_TO_BORDER; 7 is GL_MIRROR_CLAMP, mirrored once and then as
+   6, and under BORDER_MODE GL_MIRROR_CLAMP_TO_BORDER. A 16x16 texture,
+   bilinear, a texel a pixel, its border white, drawn a map before it
+   and a map past it on the axis under test, the other axis clamped to
+   its last texel: pixel 3 reads texel -13, then texel 19. */
+static void
+threed_wrap_once_tests(void)
+{
+    enum {
+        BORDER = -1, /* the border */
+        HALF   = -2  /* half the border, half the edge texel */
+    };
+    static const struct {
+        uint32_t code;
+        uint32_t border_mode;
+        int      before; /* the texel read at -13 */
+        int      past;   /* at 19 */
+    } cases[] = {
+        { 3, 0, 12,     15     },
+        { 3, 1, 12,     15     },
+        { 5, 0, 12,     BORDER },
+        { 5, 1, 12,     BORDER },
+        { 6, 0, HALF,   HALF   },
+        { 6, 1, BORDER, BORDER },
+        { 7, 0, 12,     HALF   },
+        { 7, 1, 12,     BORDER },
+    };
+    static const float off[2] = { -1.0f, 1.0f };
+
+    threed_open();
+    for (unsigned v = 0; v < 16; v++)
+        for (unsigned u = 0; u < 16; u++)
+            memcpy(&dev->svga.vram[R3D_TEX + v * 32 + u * 2], &(uint16_t) { wide565(u, v) }, 2);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12)); /* RGB565, 16x16, in rows */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    wr(R3D_PP_BORDER_COLOR(0), 0xffffffff);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++)
+        for (unsigned axis = 0; axis < 2; axis++)
+            for (unsigned side = 0; side < 2; side++) {
+                const int      at    = side ? cases[k].past : cases[k].before;
+                const unsigned edge  = side ? 15 : 0;
+                const unsigned along = (at >= 0) ? (unsigned) at : edge;
+                const uint16_t texel = axis ? wide565(edge, along) : wide565(along, edge);
+                const uint32_t codes = axis ? ((2u << 23) | (cases[k].code << 27)) : ((cases[k].code << 23) | (2u << 27));
+
+                wr(R3D_PP_TXFILTER(0), codes | (cases[k].border_mode << 31) | 3); /* bilinear */
+                d3d_textured_quad(16.0f, 1, &off[side], 1.0f);
+                CHECK(mean565(px(3, 3), (at == BORDER) ? 0xffff : texel, (at >= 0) ? texel : 0xffff));
+            }
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -11179,6 +11260,7 @@ main(void)
     threed_color_key_tests();
     threed_i8_alpha_tests();
     threed_border_mode_tests();
+    threed_wrap_once_tests();
     threed_wrapen_tests();
     threed_route_tests();
     threed_combine_tests();
