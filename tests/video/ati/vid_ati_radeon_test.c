@@ -3167,6 +3167,48 @@ overlay_predownscale_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* The luma, G on the ramp's transform, of output pixel x on line y. */
+static int
+overlay_g(int y, int x)
+{
+    return (int) ((overlay_line(y)[x] >> 8) & 0xff);
+}
+
+/* OV0_HORZ_PICK_NEAREST and OV0_VERT_PICK_NEAREST, OV0_SCALE_CNTL [2] and
+   [3], fix the horizontal and the vertical filter phase at 0 (M6 RRG
+   p. 2-229: "1=FIX H_ALPHA = 0"). No driver sets them: the DDX leaves
+   them clear and the 7189 driver writes OV0_SCALE_CNTL 41000B40h. A
+   checkerboard of luma 16 and 235 scaled up 2:1 both ways from 3.0: the
+   odd outputs fall halfway, phase 4, where COEF_4 blends two pixels or
+   lines; with a bit set they take the phase-0 tap, the pixel or line the
+   output before them took. */
+static void
+overlay_pick_nearest_tests(void)
+{
+    bitmap_t *bm;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    for (int y = 0; y < 240; y++)
+        for (int x = 0; x < 320; x++)
+            dev->svga.vram[0x70000 + y * 640 + x * 2] = ((x ^ y) & 1) ? 235 : 16;
+    wr(0x0480, 0x04000800);
+    wr(0x0424, 0x00080000);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(10, 20) == 235);
+    CHECK(overlay_g(10, 21) > 16 && overlay_g(10, 21) < 235);
+    CHECK(overlay_g(11, 20) > 16 && overlay_g(11, 20) < 235);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) | 0x4);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(10, 21) == 235);
+    CHECK(overlay_g(11, 20) > 16 && overlay_g(11, 20) < 235);
+    wr(OV0_SCALE_CNTL, rd(OV0_SCALE_CNTL) | 0x8);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_g(11, 20) == 235 && overlay_g(11, 21) == 235);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* OV0_TEST's OV0_SWAP_UV swaps Cb and Cr ahead of the transform (M6 RRG
    p. 2-248): on the ramp, B = Cb of pair 10 reads Cr, 128. */
 static void
@@ -10253,6 +10295,7 @@ main(void)
     overlay_bandwidth_tests();
     overlay_packed_chroma_tests();
     overlay_predownscale_tests();
+    overlay_pick_nearest_tests();
     overlay_swap_uv_tests();
     overlay_subpic_regs_tests();
     overlay_subpic_tests();

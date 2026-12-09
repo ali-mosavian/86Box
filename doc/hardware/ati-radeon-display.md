@@ -880,8 +880,8 @@ M6 RRG p. 2-229, plus DDX names marked.
 | Bits | Field | Meaning | Model |
 | --- | --- | --- | --- |
 | 1 | NO_READ_BEHIND_SCAN | Fetch timing | Stored |
-| 2 | HORZ_PICK_NEAREST | Horizontal phase fixed at 0 | Yes |
-| 3 | VERT_PICK_NEAREST | Vertical phase fixed at 0 | Yes |
+| 2 | HORZ_PICK_NEAREST | Horizontal phase fixed at 0 ("FIX H_ALPHA = 0"); no driver sets it | Yes: phase-0 taps at each output's position (`overlay_pick_nearest_tests`) |
+| 3 | VERT_PICK_NEAREST | Vertical phase fixed at 0; no driver sets it | Yes, as bit 2 (`overlay_pick_nearest_tests`) |
 | 4 | SIGNED_UV | Chroma is signed | Logged, not shown |
 | [7:5] | GAMMA_SEL | Hard-coded curve: 0 1.0, 1 0.85, 2 1.1, 3 1.2, 4 1.45, 5 1.7, 6 2.2, 7 2.5 | Yes |
 | [11:8] | SURFACE_FORMAT | See [Formats](#buffers-and-formats) | Yes |
