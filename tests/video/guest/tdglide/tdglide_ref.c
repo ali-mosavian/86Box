@@ -115,7 +115,8 @@ u16
 tdg_wfloat(float oow)
 {
     /* SST-1 5.19, the depth pipeline: the W iterator is 16.32 fixed point; the depth is the inverse of a float with a
-       4-bit exponent (leading zeros of bits 31:16) and a 12-bit mantissa (the bits below the leading one). */
+       4-bit exponent (leading zeros of bits 31:16) and a 12-bit mantissa (the bits below the leading one). With bits
+       31:16 all zero the diagram gives exponent Fh and mantissa 1 (MAME's 0xffff is the farthest instead). */
     double w = (double) oow * 4294967296.0;
     u32    hi, lo;
     int    exp;
@@ -123,7 +124,7 @@ tdg_wfloat(float oow)
     if (w >= 4294967296.0)
         return 0;
     if (w < 65536.0)
-        return 0xffff;
+        return 0xf001;
     lo = (u32) w;
     hi = lo >> 16;
     for (exp = 0; !(hi & 0x8000UL); exp++)

@@ -371,6 +371,11 @@ the layout and both orders.
 
 ## Model choices
 
+- A W whose fraction has none of its top 16 bits set is the depth
+  float F001h: exponent Fh and mantissa 1, as the SST-1 and Voodoo2
+  depth pipeline diagrams have it. MAME takes it as FFFFh, the
+  farthest.
+
 - The detail factor saturates at max. MAME keeps the shifted factor in
   8 bits before comparing it with max, so it wraps past 255.
 - On gfx3d a TMU's levels start at whole map lod_min, and tLOD's lod_min
