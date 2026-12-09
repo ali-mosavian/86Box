@@ -520,8 +520,11 @@ static void case_missing(nvc *n)
     refused(n, "pg-missing-0200", 0x200, 0);
 }
 
-/* A rectangle without a surface: taken, nothing drawn; whether PGRAPH raises STATE_INVALID is open
-   (nvidia-nv15-2d.md). Row CMN042. */
+/* A rectangle from an object with no surface bound: taken, nothing drawn on the TNT (its RM sets PATCH_VALID only with
+   the surface bound, so the draw raises PATCH_EXCEPTION) and the NV10 family (no surface in word A); whether PGRAPH
+   raises STATE_INVALID there is open (nvidia-nv15-2d.md). The TNT2's RMs set DEBUG_3 bit 31 IGNORE_PATCHVALID, under
+   which no bit of word A gates a draw (envytools rnndb nv4_pgraph.xml; the RMs clear the surface bit whenever they
+   rewrite word A, nvidia-nv5.md), so it draws on the surface pair PGRAPH holds, the target's. Row CMN042. */
 static void case_no_surface(nvc *n)
 {
     static nvc_target t;
@@ -538,6 +541,8 @@ static void case_no_surface(nvc *n)
     nvc_m(n, OBJ, 0x304, RED);
     nvc_m(n, OBJ, 0x400, 2u << 16 | 2);
     nvc_m(n, OBJ, 0x404, 12u << 16 | 12);
+    if (on(n, C5))
+        nvc_ref_rect(&t, &p, 2, 2, 12, 12, 0xFF000000u | RED);
     nvc_sync_error(n, OBJ, "no surface");
     nvc_case_end(n, &t);
 }

@@ -1601,7 +1601,8 @@ where no NV15 measurement exists.
   GeForce 256 and GeForce2 GTS have none of NV4's operation classes; the
   GeForce2 GTS has no `48h`.
 - Draws without their state: a draw method of an object with no destination
-  surface bound (context word A bits 24 or 25) or set up (`CTX_VALID` bits 0
+  surface bound (context word A bits 24 or 25; the TNT2 under IGNORE_PATCHVALID
+  checks no bind, [NV5](nvidia-nv5.md)) or set up (`CTX_VALID` bits 0
   and 8, and 1 and 9 for the blit's source), with the invalid color format 0,
   or with a GDI bitmap format other than 1 or 2, is taken and draws nothing.
   envytools leaves draws untested on NV4 and later ("XXX test me"), so whether

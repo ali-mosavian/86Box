@@ -204,6 +204,9 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   objects; NVIDIA's Windows drivers and 71.86 set bit 31 (`FAD4xx31h`).
   With bit 31 set no bit of word A gates a draw: bits 25–30 record the
   binds (envytools' `MthdCtxSurf2D` and the other bind methods set them),
+  so an object with no surface bound draws on the surface pair PGRAPH holds
+  (nvclass `pg-no-surface` on 3.68, 6.50, 71.84, 72.14 and Linux 71.86;
+  the TNT's RM sets PATCH_VALID only with a surface bound),
   and the RMs of 6.50, 71.84 and 72.14 clear bit 25 whenever they rewrite
   word A with `DEBUG_3` bits 29–31 set (29.57's
   `nvHalGrSetObjectContext_NV04`). They do so for the colour conversion of
