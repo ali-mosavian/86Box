@@ -411,14 +411,21 @@ opaque_alpha(const gfx3d_texture_t *tex)
     return tex->opaque ? 0xff000000 : 0;
 }
 
-/* A texel as ARGB8888 as it is stored, before opaque. */
+/* What a texel as stored is flipped by as it is read: the top bits of its signed channels (signed_channels). */
+static uint32_t
+signed_flip(const gfx3d_texture_t *tex)
+{
+    return tex->signed_channels ? gfx3d_signed_bits(tex->format, tex->signed_channels) : 0;
+}
+
+/* A texel as ARGB8888 as it is stored, its signed channels flipped, before opaque. */
 static uint32_t
 decode_stored(const gfx3d_texture_t *tex, uint32_t raw)
 {
     uint32_t uv;
 
     if (tex->format != GFX3D_FMT_AYUV8888)
-        return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
+        return gfx3d_unpack_color(tex->format, raw ^ signed_flip(tex), tex->palette) & gfx3d_texel_mask(tex);
     uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
     return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), raw >> 24, (raw >> 16) & 0xff, uv >> 8, uv & 0xff);
 }
@@ -533,6 +540,7 @@ typedef struct reader_t {
     unsigned int           h;
     uint32_t               mask;   /* gfx3d_texel_mask's */
     uint32_t               opaque; /* opaque_alpha's */
+    uint32_t               flip;   /* signed_flip's */
 } reader_t;
 
 static void
@@ -548,6 +556,7 @@ reader_of(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     r->h      = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     r->mask   = gfx3d_texel_mask(tex);
     r->opaque = opaque_alpha(tex);
+    r->flip   = signed_flip(tex);
 }
 
 /* Texel (x, y) of the level, wrapped already, as fetch_wrapped reads it. */
@@ -561,8 +570,8 @@ read_alone(const reader_t *r, int x, int y)
 
     if (tex->format == GFX3D_FMT_CI8)
         raw = tex->index_base | ((raw >> tex->index_shift) & tex->index_mask);
-    /* decode_stored, its mask taken once */
-    tap.argb  = ((tex->format == GFX3D_FMT_AYUV8888) ? decode_stored(tex, raw) : (gfx3d_unpack_color(tex->format, raw, tex->palette) & r->mask))
+    /* decode_stored, its flip and mask taken once */
+    tap.argb = ((tex->format == GFX3D_FMT_AYUV8888) ? decode_stored(tex, raw) : (gfx3d_unpack_color(tex->format, raw ^ r->flip, tex->palette) & r->mask))
         | r->opaque;
     tap.keyed = 0;
     return tap;

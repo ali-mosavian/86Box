@@ -783,6 +783,9 @@ typedef struct gfx3d_rgb_yuv_matrix_t {
 
 #define GFX3D_ZERO_EXTEND_COLOR 2 /* a texture's zero_extend: the colours alone */
 
+#define GFX3D_SIGNED_RGB        1 /* a texture's signed_channels: red, green and blue, or the intensity or luminance */
+#define GFX3D_SIGNED_ALPHA      2 /* and its alpha */
+
 #define GFX3D_TEXEL_KEYS 2
 
 typedef struct gfx3d_texture_t {
@@ -871,6 +874,13 @@ typedef struct gfx3d_texture_t {
     gfx3d_filter_rule_t filter_rule;
     gfx3d_yuv_matrix_t  yuv;           /* of a YUYV, UYVY, AYUV8888 or planar texel */
     int                signed_chroma; /* YUV: U and V are two's complement */
+    /* channels stored as two's complement, of GFX3D_SIGNED_RGB, _ALPHA or both: each one's top bit flipped as the
+       format stores it, before widening and the filter, so it reads biased by half its range as DUDV88's do (a byte
+       of 10h, +16, reads 90h), the filter weighs it linearly, and GFX3D_RC_HALF_BIAS_NORMAL reads it back signed.
+       The keys compare the texel flipped; the border keeps its own. A format whose texels do not store their channels
+       (CI4, CI8, the block and codebook formats), a YUV one, whose U and V signed_chroma takes, and a bump format
+       ignore it; I8's one byte, colour and alpha, flips under either. 0: unsigned. Sampled by the interpreter alone. */
+    unsigned int        signed_channels;
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
                                           GFX3D_ZERO_EXTEND_COLOR the colours alone, the alpha with its high bits */

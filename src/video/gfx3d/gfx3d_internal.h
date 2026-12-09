@@ -930,6 +930,11 @@ gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
    with it widens each channel with zero low bits instead of its high bits. */
 extern uint32_t gfx3d_zero_extend_mask(gfx3d_format_t format);
 
+/* The bits of a texel as a format stores it that hold the top bits of its channels a texture's signed_channels names
+   (GFX3D_SIGNED_RGB, _ALPHA): what a texel of them is flipped by as it is read; 0 for a format whose texels do not
+   store channels of their own, a YUV or a bump format. */
+extern uint32_t gfx3d_signed_bits(gfx3d_format_t format, unsigned int channels);
+
 /* The bytes of one 4x4 block of a compressed format; 0 for a format of whole texels. */
 extern unsigned int gfx3d_block_bytes(gfx3d_format_t format);
 

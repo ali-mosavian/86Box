@@ -404,6 +404,40 @@ gfx3d_zero_extend_mask(gfx3d_format_t format)
     }
 }
 
+uint32_t
+gfx3d_signed_bits(gfx3d_format_t format, unsigned int channels)
+{
+    static const struct {
+        uint32_t color; /* the top bits of red, green and blue, or of the intensity or luminance */
+        uint32_t alpha;
+    } top[] = {
+        [GFX3D_FMT_RGB332]        = { 0x92,       0          },
+        [GFX3D_FMT_ARGB1555]      = { 0x4210,     0x8000     },
+        [GFX3D_FMT_XRGB1555]      = { 0x4210,     0          },
+        [GFX3D_FMT_RGB565]        = { 0x8410,     0          },
+        [GFX3D_FMT_ARGB4444]      = { 0x888,      0x8000     },
+        [GFX3D_FMT_RGB888]        = { 0x808080,   0          },
+        [GFX3D_FMT_ARGB8888]      = { 0x808080,   0x80000000 },
+        [GFX3D_FMT_XRGB8888]      = { 0x808080,   0          },
+        [GFX3D_FMT_AI44]          = { 0x08,       0x80       },
+        [GFX3D_FMT_A8]            = { 0,          0x80       },
+        [GFX3D_FMT_Y8]            = { 0x80,       0          },
+        [GFX3D_FMT_I8]            = { 0x80,       0x80       }, /* one byte, colour and alpha */
+        [GFX3D_FMT_AI88]          = { 0x80,       0x8000     },
+        [GFX3D_FMT_XRGB8888_LOW2] = { 0x808080,   0          },
+        [GFX3D_FMT_ARGB2101010]   = { 0x20080200, 0x80000000 },
+        [GFX3D_FMT_Y16]           = { 0x8000,     0          },
+        [GFX3D_FMT_R8]            = { 0x80,       0          },
+        [GFX3D_FMT_B8]            = { 0x80,       0          },
+        [GFX3D_FMT_G8B8]          = { 0x8080,     0          },
+        [GFX3D_FMT_RGBA8888]      = { 0x80808000, 0x80       },
+    };
+
+    if ((size_t) format >= (sizeof(top) / sizeof(top[0])))
+        return 0;
+    return ((channels & GFX3D_SIGNED_RGB) ? top[format].color : 0) | ((channels & GFX3D_SIGNED_ALPHA) ? top[format].alpha : 0);
+}
+
 unsigned int
 gfx3d_block_bytes(gfx3d_format_t format)
 {

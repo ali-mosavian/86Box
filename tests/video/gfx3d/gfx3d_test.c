@@ -5844,6 +5844,113 @@ test_register_combiner_draws(void)
     CHECK(gfx3d_load_le(vram + WIDTH * 4 + 4, 4) == 0xff204010);
 }
 
+/* Pixel (1, 1) of a triangle st draws into an ARGB8888 target WIDTH pixels across, stage 0 at (s, t) at every pixel. */
+static uint32_t
+argb8888_at(const gfx3d_state_t *st, float s, float t)
+{
+    gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+
+    for (int i = 0; i < 3; i++) {
+        v[i].attr.tex[0].s = s;
+        v[i].attr.tex[0].t = t;
+    }
+    memset(vram, 0, WIDTH * 4 * 8);
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    return gfx3d_load_le(vram + WIDTH * 4 + 4, 4);
+}
+
+/* Texels whose channels are two's complement (signed_channels): each channel's top bit flipped as stored, before
+   widening and the filter. An ARGB8888 texel of 10h a byte reads 90h, +16 through HALF_BIAS_NORMAL, and 10h, -112,
+   without; texels 10h and F0h halfway read 80h, 0, where a flip after the filter would read 0; RGB and ALPHA flip
+   their own channels; an RGB565 texel's red and blue of 2 and green of 4 flip to 18 and 36 and widen to 94h and 92h
+   (10h unsigned, 90h had the widened byte flipped); a key compares the texel flipped. The span compiler and the GPU
+   backends leave it to the interpreter. */
+static void
+test_signed_channels(void)
+{
+    const uint32_t         tex = 2048;
+    const gfx3d_rc_input_t one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    gfx3d_state_t          st;
+    gfx3d_state_t          rc;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) /* columns of 10h, F0h, 10h, F0h */
+        gfx3d_store_le(vram + tex + i * 4, 4, (i & 1) ? 0xf0f0f0f0 : 0x10101010);
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.gouraud            = 0;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], tex);
+    st.texture[0].format = GFX3D_FMT_ARGB8888;
+
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x10101010);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB | GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x90909090);
+    CHECK(argb8888_at(&st, 0.375f, 0.125f) == 0x70707070);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x10909090);
+    st.texture[0].signed_channels = GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x90101010);
+
+    /* halfway between texels 0 and 1 */
+    st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB | GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.25f, 0.125f) == 0x80808080);
+    st.texture[0].mag_filter = GFX3D_FILTER_NEAREST;
+    st.texture[0].min_filter = GFX3D_FILTER_NEAREST;
+
+    /* through the register combiner: texel 0's colour and alpha less 128/255, +16 signed, held to 0 unsigned and
+       -112 negated */
+    rc                  = st;
+    rc.register_combine = 1;
+    rc_reset(&rc.register_combiner, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY),
+             rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY));
+    rc.register_combiner.stages              = 1;
+    rc.register_combiner.stage[0].rgb.a      = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_HALF_BIAS_NORMAL);
+    rc.register_combiner.stage[0].rgb.b      = one;
+    rc.register_combiner.stage[0].rgb.ab_out = GFX3D_RC_SPARE0;
+    rc.register_combiner.stage[0].alpha      = rc.register_combiner.stage[0].rgb;
+    rc.register_combiner.stage[0].alpha.a    = rc_in(GFX3D_RC_TEXTURE0, 1, GFX3D_RC_HALF_BIAS_NORMAL);
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x10101010);
+    rc.texture[0].signed_channels = 0;
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x00000000);
+    rc.register_combiner.final.d.mapping = GFX3D_RC_SIGNED_NEGATE;
+    rc.register_combiner.final.g.mapping = GFX3D_RC_SIGNED_NEGATE;
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x70707070);
+
+    /* a key on the texel as it reads */
+    st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key  = 0x90909090;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0);
+    st.texture[0].key[0].func = GFX3D_CMP_NEVER;
+
+    /* RGB565: before widening */
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + tex + i * 2, 2, (2 << 11) | (4 << 5) | 2);
+    st.texture[0].format          = GFX3D_FMT_RGB565;
+    st.texture[0].signed_channels = 0;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff101010);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff949294);
+    st.texture[0].signed_channels = GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff101010);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].signed_channels = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* The stencil on pixel (1, 1) of 32-bit depth cells: each operation on the stencil test failing, the depth test
    failing and both passing, masked compares and writes, the stencil above a 24-bit depth or below one in [31:8], an
    alpha-test discard leaving the stencil as it is, and the stencil with the depth test off. The pixel's depth is
@@ -13348,6 +13455,7 @@ main(void)
     test_register_combiner_nv4();
     test_register_combiner_mux_lsb();
     test_register_combiner_draws();
+    test_signed_channels();
     test_stencil();
     test_stipple_and_table_fog();
     test_raster_operation();

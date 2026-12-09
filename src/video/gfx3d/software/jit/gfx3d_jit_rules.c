@@ -187,7 +187,8 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         return 0;
     for (unsigned int i = 0; i < st->textures; i++)
         if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || st->texture[i].cube
-            || !gfx3d_wrap_plain(st->texture[i].wrap_s) || !gfx3d_wrap_plain(st->texture[i].wrap_t) || st->texture[i].byte_xor)
+            || !gfx3d_wrap_plain(st->texture[i].wrap_s) || !gfx3d_wrap_plain(st->texture[i].wrap_t) || st->texture[i].byte_xor
+            || st->texture[i].signed_channels)
             return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory
         || !gfx3d_layout_rows(st->color_buffer.layout) || st->color_buffer.byte_xor)

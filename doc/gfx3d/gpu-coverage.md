@@ -58,6 +58,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a texture that samples anisotropically (`gfx3d_texture_anisotropic`; `samplable`) | a host GPU's anisotropy is its own rule | debt: the samples in the shader |
 | `count_passed` | the renderer counts the fragments a draw in memory passes | debt: an occlusion query on the device |
 | a colour buffer, a depth buffer the draw uses or a texture (`samplable`) whose bytes swap (`byte_xor`) | copies and the texture cache hold bytes as memory stores them | debt: the swap in the copies' and textures' uploads and read-backs |
+| a texture of signed channels (`signed_channels`; `samplable`) | the decode reads texels unsigned | debt: the flip in the decode |
 | a colour or depth buffer in a `gfx3d_memory_t` of its own | copies come from video memory | by design |
 | a colour buffer that interleaves, or a depth buffer that does and that the draw uses (`log2_interleave`) | copies hold every row of a buffer | debt, until SLI draws on the GPU |
 | a target whose pixels a page splits (`pages_hold`) | copies go a page at a time | by design |
