@@ -125,9 +125,9 @@ x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
 {
     static const unsigned int at8888[4] = { 24, 16, 8, 0 };
 
-    if ((l->bytes == 4) && (l->ch[0].bits == 8))
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_ARGB8888))
         return;
-    if (l->bytes == 4) {
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_XRGB8888)) {
         x64_alu_ri(a, X64_AND, 0, X64_RAX, 0xffffff);
         return;
     }

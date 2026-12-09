@@ -145,9 +145,9 @@ a64jit_pack(a64_t *a, const gfx3d_jit_layout_t *l)
 {
     static const unsigned int at8888[4] = { 24, 16, 8, 0 };
 
-    if ((l->bytes == 4) && (l->ch[0].bits == 8))
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_ARGB8888))
         return;
-    if (l->bytes == 4) {
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_XRGB8888)) {
         a64_mov_imm(a, 4, 0xffffff);
         a64_and(a, 0, 0, 0, 4);
         return;

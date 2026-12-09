@@ -987,6 +987,76 @@ test_dudv88_texel(void)
     CHECK(pixel(5, 5) == (((0xc0 >> 3) << 11) | ((0x40 >> 2) << 5) | 0x1f));
 }
 
+/* RGBA8888, ARGB8888 rotated right by 8: a texel of 11223344h reads ARGB 44112233h; a target of it stores ARGB
+   44112233h as 11223344h, and 01010101h added over that as 12233445h. Drawn by the interpreter and the span compiler,
+   which decodes the texel itself, on one thread and on four. */
+static void
+test_rgba8888(void)
+{
+    const uint32_t    tex      = 2048;
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     textured;
+    gfx3d_state_t     target;
+
+    CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_RGBA8888) == 4);
+    CHECK(gfx3d_format_has_alpha(GFX3D_FMT_RGBA8888));
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_RGBA8888, 0x11223344, NULL) == 0x44112233);
+    CHECK(gfx3d_pack_color(GFX3D_FMT_RGBA8888, 0x44112233) == 0x11223344);
+    if (!renderer) {
+        CHECK(!"a software renderer");
+        return;
+    }
+    state_rgb565(&textured);
+    textured.color_format     = GFX3D_FMT_ARGB8888;
+    textured.clip_right       = PITCH / 4;
+    textured.clip_bottom      = 16;
+    textured.textures         = 1;
+    textured.texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&textured.texture[0], tex);
+    textured.texture[0].format = GFX3D_FMT_RGBA8888;
+    target                     = textured;
+    target.color_format        = GFX3D_FMT_RGBA8888;
+    target.textures            = 0;
+    target.gouraud             = 0;
+
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x44112233), vertex(8, 0, 0, 0x44112233), vertex(0, 8, 0, 0x44112233) };
+
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        v[1].attr.tex[0].s = 1.0f;
+        v[2].attr.tex[0].t = 1.0f;
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + tex + i * 4, 4, 0x11223344);
+        gfx3d_draw(renderer, &textured, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x44112233);
+
+        target.blend = 0;
+        gfx3d_draw(renderer, &target, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x11223344);
+        target.blend     = 1;
+        target.blend_src = GFX3D_BLEND_ONE;
+        target.blend_dst = GFX3D_BLEND_ONE;
+        v[0]             = vertex(0, 0, 0, 0x01010101);
+        gfx3d_draw(renderer, &target, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x12233445);
+    }
+    gfx3d_renderer_close(renderer);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&textured, &layout) && gfx3d_jit_stage_inline(&textured, 0));
+        CHECK(gfx3d_jit_covered(&target, &layout));
+    }
+#endif
+}
+
 /* Bump mapping moves stage 0's coordinates by the matrix times the map's du and dv over 128 before it samples: the
    environment map shows moved by whole texels. The map samples at slot 1's coordinates, which no stage draws with;
    held at texel (2, 2) there, every pixel moves by that texel's du. Those coordinates go through perspective as a
@@ -12809,6 +12879,7 @@ main(void)
     test_guard_reads();
     test_triangle_planes();
     test_dudv88_texel();
+    test_rgba8888();
     test_bump_moves_coordinates();
     test_attr_floats();
     test_attr_pad_unread();

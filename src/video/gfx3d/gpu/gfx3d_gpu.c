@@ -463,6 +463,7 @@ target_layout(gfx3d_format_t format, int bits[4])
         { GFX3D_FMT_RGB888,   SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
         { GFX3D_FMT_XRGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
         { GFX3D_FMT_ARGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 8 } },
+        { GFX3D_FMT_RGBA8888, SH_MIX_CHANNELS,  { 8, 8, 8, 8 } },
         { GFX3D_FMT_AI44,     SH_MIX_INTENSITY, { 4, 4, 4, 4 } },
         { GFX3D_FMT_A8,       SH_MIX_CHANNELS,  { 0, 0, 0, 8 } },
         { GFX3D_FMT_Y8,       SH_MIX_LUMA,      { 8, 8, 8, 0 } },
@@ -1372,12 +1373,31 @@ place(gpu_t *v, texture_t *t, int width, int height)
     return 1;
 }
 
-/* Whether gfx3d_fetch_texel would take the texels of a level as they lie in memory: ARGB8888 in rows, unkeyed, not
-   clamped short of the level. */
+/* The bytes of a texel of 32 bits that hold its red, green, blue and alpha, for each format a level's texels can be
+   taken from as they lie in memory. */
+static const uint8_t *
+plain_bytes(gfx3d_format_t format)
+{
+    static const struct {
+        gfx3d_format_t format;
+        uint8_t        at[4];
+    } plain[] = {
+        { GFX3D_FMT_ARGB8888, { 2, 1, 0, 3 } },
+        { GFX3D_FMT_RGBA8888, { 3, 2, 1, 0 } }
+    };
+
+    for (size_t i = 0; i < (sizeof(plain) / sizeof(plain[0])); i++)
+        if (plain[i].format == format)
+            return plain[i].at;
+    return NULL;
+}
+
+/* Whether gfx3d_fetch_texel would take the texels of a level as they lie in memory: bytes of plain_bytes in rows,
+   unkeyed, not clamped short of the level. */
 static int
 plain_texels(const gfx3d_texture_t *tex, unsigned int level)
 {
-    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !tex->order && !gfx3d_level_tiled(tex, level)
+    return plain_bytes(tex->format) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !tex->order && !gfx3d_level_tiled(tex, level)
         && !gfx3d_texture_keyed(tex)
         && (gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s) == gfx3d_level_size(tex->log2_width, level))
         && (gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t) == gfx3d_level_size(tex->log2_height, level));
@@ -1392,12 +1412,13 @@ decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int 
 
     if (!tmem->pages && plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
         const uint8_t *in = tmem->base + row;
+        const uint8_t *at = plain_bytes(tex->format);
 
         for (int u = 0; u < w; u++, in += 4, out += 4) {
-            out[0] = in[2];
-            out[1] = in[1];
-            out[2] = in[0];
-            out[3] = in[3];
+            out[0] = in[at[0]];
+            out[1] = in[at[1]];
+            out[2] = in[at[2]];
+            out[3] = in[at[3]];
         }
         memset(out, 0, (size_t) (width - w) * 4 * sizeof(uint16_t));
         return;

@@ -1624,6 +1624,7 @@ packs_back(gfx3d_format_t format)
         case GFX3D_FMT_ARGB4444:
         case GFX3D_FMT_RGB888:
         case GFX3D_FMT_ARGB8888:
+        case GFX3D_FMT_RGBA8888:
             return 1;
         default:
             return 0;

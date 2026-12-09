@@ -21,6 +21,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "software/jit/gfx3d_jit_rules.h"
 
 int
@@ -33,12 +34,21 @@ gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l)
         [GFX3D_FMT_ARGB4444] = { 2, { { 4, 12 }, { 4, 8 }, { 4, 4 }, { 4, 0 } }  },
         [GFX3D_FMT_XRGB8888] = { 4, { { 0, 0 }, { 8, 16 }, { 8, 8 }, { 8, 0 } }  },
         [GFX3D_FMT_ARGB8888] = { 4, { { 8, 24 }, { 8, 16 }, { 8, 8 }, { 8, 0 } } },
+        [GFX3D_FMT_RGBA8888] = { 4, { { 8, 0 }, { 8, 24 }, { 8, 16 }, { 8, 8 } } },
     };
 
     if (((size_t) format >= (sizeof(table) / sizeof(table[0]))) || !table[format].bytes)
         return 0;
     *l = table[format];
     return 1;
+}
+
+int
+gfx3d_jit_layout_is(const gfx3d_jit_layout_t *l, gfx3d_format_t format)
+{
+    gfx3d_jit_layout_t own;
+
+    return gfx3d_jit_layout_of(format, &own) && !memcmp(l, &own, sizeof(own));
 }
 
 uint32_t

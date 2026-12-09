@@ -60,6 +60,9 @@ extern int gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout
 /* The layout of a target format; 0 for one without. */
 extern int gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l);
 
+/* Whether a layout is the format's own, as a pack that takes ARGB8888 as it is, or its colour alone, asks. */
+extern int gfx3d_jit_layout_is(const gfx3d_jit_layout_t *l, gfx3d_format_t format);
+
 /* The adds of add_step_fraction for a step fraction d, as one dword of bytes b g r 0; 0 for a target it leaves. */
 extern uint32_t gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d);
 

@@ -3013,6 +3013,36 @@ test_target_channels(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* RGBA8888, ARGB8888 rotated right by 8, drawn by the device as in memory: texels of it replaced, nearest and
+   filtered, from the decode's rows as they lie in memory, and a target of it shaded and blended over by its
+   destination's alpha. */
+static void
+test_rgba8888(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_RGBA8888, 4, 1, TEXELS);
+    st.texture_function = GFX3D_TEX_REPLACE;
+    check_on_device(gpu, "rgba8888 texels", &st, NULL, 1);
+    st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+    check_on_device(gpu, "rgba8888 texels filtered", &st, NULL, 1);
+    for (int blend = 0; blend < 2; blend++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGBA8888);
+        st.blend     = blend;
+        st.blend_src = GFX3D_BLEND_DST_ALPHA;
+        st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+        check_on_device(gpu, blend ? "rgba8888 target blended" : "rgba8888 target", &st, NULL, blend ? 2 : 1);
+    }
+    gfx3d_renderer_close(gpu);
+}
+
 /* A level of detail held to min_lod, drawn by the device as in memory: mipmaps linear and nearest, held to 1.5 and past
    the last level, over triangles the texture both magnifies and minifies into. */
 static void
@@ -4061,6 +4091,7 @@ main(int argc, char **argv)
     test_swizzled_buffers(backend);
     test_blend_signed(backend);
     test_target_channels(backend);
+    test_rgba8888(backend);
     test_min_lod(backend);
     test_rc_mux_lsb(backend);
     test_smooth(backend);

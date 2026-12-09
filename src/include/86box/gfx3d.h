@@ -86,7 +86,9 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_G8B8,
     /* a texture's: planar as YUV420, U and V a byte each of 2^chroma_log2[0] x 2^chroma_log2[1] texels
        (gfx3d_texture_t), YUV420's 2 x 2, YUV410's 4 x 4 and the planes between (doc/gfx3d/rules.md) */
-    GFX3D_FMT_YUV_PLANAR
+    GFX3D_FMT_YUV_PLANAR,
+    /* ARGB8888 rotated right by 8: red in 31-24, green in 23-16, blue in 15-8, alpha in 7-0 */
+    GFX3D_FMT_RGBA8888
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
