@@ -243,6 +243,20 @@ check_triangles_out(void)
     expect("past 24 bits: fbiTrianglesOut", voodoo_triangles_out(voodoo), 0);
 }
 
+/* status bits 11:10 name the buffer the monitor shows (SST-1 spec 5.1): the one of the buffers fbiInit2 spaces that
+   the display starts at. Glide's sst1InitClearSwapPending reads them to leave buffer 0 shown. */
+static void
+check_displayed_buffer(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_2);
+
+    voodoo->fbiInit2 = 75u << 11; /* buffers 300 KB apart */
+    for (uint32_t buffer = 0; buffer < 3; buffer++) {
+        voodoo->front_offset = buffer * 75u * 4096u;
+        expect("the displayed buffer", voodoo_displayed_buffer(voodoo), buffer);
+    }
+}
+
 static void
 fastfill(voodoo_t *voodoo, uint32_t fbz, int left, int right, int low, int high, uint32_t za)
 {
@@ -335,6 +349,7 @@ main(void)
     check_fastfill_alpha_planes(voodoo);
     check_status_busy_while_triangles_queued();
     check_triangles_out();
+    check_displayed_buffer();
     printf("%d failures\n", failures);
     return failures != 0;
 }

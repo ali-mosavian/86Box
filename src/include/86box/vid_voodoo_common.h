@@ -828,6 +828,22 @@ voodoo_pixel_counter(const voodoo_t *voodoo, int counter)
     return sum & 0xffffff;
 }
 
+/* How far apart the colour buffers of a Voodoo Graphics or Voodoo2 are: fbiInit2's buffer offset, in 4 KB pages. */
+static inline uint32_t
+voodoo_buffer_spacing(const voodoo_t *voodoo)
+{
+    return ((voodoo->fbiInit2 >> 11) & 511) * 4096;
+}
+
+/* The buffer the monitor shows, status bits 11:10 (SST-1 spec 5.1): the one the display starts at. */
+static inline uint32_t
+voodoo_displayed_buffer(const voodoo_t *voodoo)
+{
+    const uint32_t spacing = voodoo_buffer_spacing(voodoo);
+
+    return spacing ? (voodoo->front_offset / spacing) & 3 : 0;
+}
+
 /* fbiTrianglesOut's register, Voodoo2 on (5.34): the triangles walked, held to its 24 bits. */
 static inline uint32_t
 voodoo_triangles_out(const voodoo_t *voodoo)

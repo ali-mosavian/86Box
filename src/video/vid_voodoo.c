@@ -141,7 +141,7 @@ voodoo_update_queued_buffers(voodoo_t *voodoo)
 void
 voodoo_recalc(voodoo_t *voodoo)
 {
-    uint32_t buffer_offset = ((voodoo->fbiInit2 >> 11) & 511) * 4096;
+    uint32_t buffer_offset = voodoo_buffer_spacing(voodoo);
 
     if (voodoo->type >= VOODOO_BANSHEE)
         return;
@@ -453,6 +453,7 @@ voodoo_readl(uint32_t addr, void *priv)
                         temp |= (7 << 28);
                     if (!voodoo->v_retrace)
                         temp |= 0x40;
+                    temp |= voodoo_displayed_buffer(voodoo) << 10;
 
                     if (busy)
                         temp |= 0x380; /*Busy*/

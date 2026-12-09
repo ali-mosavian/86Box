@@ -124,6 +124,9 @@ established.
   The register read nothing and bit 1 did nothing. No Glide 2 reads it
   (grTriStats keeps its own counts); found going through the register
   list.
+- status bits 11:10 name the buffer the monitor shows (SST-1 spec 5.1),
+  the one the display starts at. They read 0. Glide's init
+  (sst1InitClearSwapPending) reads them to leave buffer 0 shown.
 - Each render thread counts into its own set of counters, and a read
   sums the sets. The threads shared one set, unlocked, and lost up to
   two fifths of the counts drawing at once. nopCMD clears them once the
