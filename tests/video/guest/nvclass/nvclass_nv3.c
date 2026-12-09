@@ -1397,31 +1397,76 @@ static void c_zpoint(nvc *n, int alpha_test)
 
 /* ---- Direct3D 5 class 48h ---- */
 
+/* A vertex into 48h `d3d`: `fog_tri` holds the fog byte (31:24), the triangles it closes (23:0) and its slot (3:0);
+   colour `color`, at (x, y), depth 0.5, 1/w 1, texture coordinates (u, v). */
+static void d3d_vertex(nvc *n, u32 d3d, u32 fog_tri, u32 color, float x, float y, float u, float v)
+{
+    u32 w[8];
+    w[0] = fog_tri;
+    w[1] = color;
+    w[2] = nvc_fbits(x);
+    w[3] = nvc_fbits(y);
+    w[4] = nvc_fbits(0.5f);
+    w[5] = nvc_fbits(1.0f);
+    w[6] = nvc_fbits(u);
+    w[7] = nvc_fbits(v);
+    pio_write(n, subc_of(n, d3d), 0x1000 + 0x20 * (fog_tri & 15), w, 8);
+}
+
 /* Triangle `tri` (three X, Y pairs) into vertex slots 0-2 of 48h `d3d`: the last vertex closes triangle (2,1,0); every
    vertex samples the texture's middle and has specular `specular`. */
 static void d3d_triangle(nvc *n, u32 d3d, const float *tri, u32 specular)
 {
     u32 i;
-    for (i = 0; i < 3; i++) {
-        u32 base = 0x1000 + 0x20 * i, v[8];
-        v[0] = 0xFF000000u | (i == 2 ? 0x222012u : i * 0x111111u);
-        v[1] = specular;
-        v[2] = nvc_fbits(tri[2 * i]);
-        v[3] = nvc_fbits(tri[2 * i + 1]);
-        v[4] = nvc_fbits(0.5f);
-        v[5] = nvc_fbits(1.0f);
-        v[6] = nvc_fbits(0.5f);
-        v[7] = nvc_fbits(0.5f);
-        pio_write(n, subc_of(n, d3d), base, v, 8);
-    }
+    for (i = 0; i < 3; i++)
+        d3d_vertex(n, d3d, 0xFF000000u | (i == 2 ? 0x222012u : i * 0x111111u), specular, tri[2 * i], tri[2 * i + 1],
+                   0.5f, 0.5f);
 }
 
-/* As both drivers wire it: the D3D image through a clip stage (10h, a clip rectangle 19h) into a 16-bit surface;
-   zeta through a 45h object, 46h patchcords both ways. The texture and the vertices are pure green. Mode 1 adds
-   alpha (318h, outside the RM's 300h-314h window). Mode 2 syncs on the rectangle between the state and the
-   vertices: both RMs set PGRAPH DEBUG_2 bit 28, so the object switch drops the D3D state, the vertices raise a
-   missing-state interrupt and nothing is drawn. Mode 3 sets the colour key of 308h (bit 16 on, bits 15:0 the
-   X1R5G5B5 key): a triangle keyed on the texture's green draws nothing, one keyed on red draws green. */
+/* A 48h object as both drivers wire it: the D3D image through a clip stage (10h, a clip rectangle 19h) into `t`, a
+   32x32 X1R5G5B5 target holding the pattern; zeta through a 45h object, 46h patchcords both ways; the 4x4 texture of
+   eight words `texels` at its texture offset (304h). 0 when the RM refuses a class, the case then skipped. */
+static u32 d3d_patch(nvc *n, nvc_target *t, const u32 *texels)
+{
+    u32 s, d3d, op, c, z, zeta, tex, back;
+    nvc_target_init(n, t, NVC_S_X1R5G5B5, 32, 32, 0);
+    nvc_target_pattern(n, t);
+    tex = nvc_vram_alloc(n, 8 * sizeof(*texels), 4096);
+    nvc_vram_write(n, tex, texels, 8 * sizeof(*texels));
+    zeta = nvc_vram_alloc(n, t->pitch * t->h, 4096);
+    s    = surface(n, t);
+    d3d  = object(n, 0x48, 0);
+    op   = object(n, 0x10, 0);
+    c    = object(n, 0x19, 0);
+    z    = object(n, 0x45, 0);
+    if (n->case_refused) {
+        skip_case(n, "class refused");
+        return 0;
+    }
+    m(n, z, 0x304, H_FBDMA);
+    m(n, z, 0x308, t->pitch);
+    m(n, z, 0x30C, test_off + zeta);
+    m(n, z, 0x300, 0x01010001u);
+    link(n, c, op, 0x204, 0x0E);
+    link(n, d3d, op, 0x208, 0x0E);
+    link(n, op, s, 0x204, 0x0E);
+    link(n, z, d3d, 0x208, 0x46);
+    back = object(n, 0x46, 0);
+    m(n, d3d, 0x204, back);
+    m(n, z, 0x204, back);
+    m(n, c, 0x300, 0);
+    m(n, c, 0x304, xy16(t->w, t->h));
+    m(n, d3d, 0x100, H_NOTIFY);
+    m(n, d3d, 0x300, H_FBDMA);
+    m(n, d3d, 0x304, test_off + tex);
+    return d3d;
+}
+
+/* The texture and the vertices are pure green. Mode 1 adds alpha (318h, outside the RM's 300h-314h window). Mode 2
+   syncs on the rectangle between the state and the vertices: both RMs set PGRAPH DEBUG_2 bit 28, so the object switch
+   drops the D3D state, the vertices raise a missing-state interrupt and nothing is drawn. Mode 3 sets the colour key
+   of 308h (bit 16 on, bits 15:0 the X1R5G5B5 key): a triangle keyed on the texture's green draws nothing, one keyed
+   on red draws green. */
 static void c_d3d(nvc *n, int mode)
 {
     static const char *const names[4] = { "", "-alpha", "-switch", "-color-key" };
@@ -1431,42 +1476,13 @@ static void c_d3d(nvc *n, int mode)
     static const float keyed[6] = { 2.0f, 2.0f, 14.0f, 2.0f, 2.0f, 14.0f }, shown[6] = { 17.0f, 17.0f, 30.0f, 17.0f,
                                                                                          17.0f, 30.0f };
     const u32          format = 1u << 20 | 2u << 24 | 2u << 28; /* X1R5G5B5, 4x4 */
-    u32                s, d3d, op, c, z, zeta, tex, words[8], green = 0xFF00FF00u, i;
+    u32                d3d, words[8], green = 0xFF00FF00u, i;
     nvc_case_begin(n, "48-flat%s", names[mode]);
-    nvc_target_init(n, &t, NVC_S_X1R5G5B5, 32, 32, 0);
-    nvc_target_pattern(n, &t);
     for (i = 0; i < 8; i++)
         words[i] = 0x03E003E0u;
-    tex = nvc_vram_alloc(n, sizeof(words), 4096);
-    nvc_vram_write(n, tex, words, sizeof(words));
-    zeta = nvc_vram_alloc(n, t.pitch * t.h, 4096);
-    s    = surface(n, &t);
-    d3d  = object(n, 0x48, 0);
-    op   = object(n, 0x10, 0);
-    c    = object(n, 0x19, 0);
-    z    = object(n, 0x45, 0);
-    if (n->case_refused) {
-        skip_case(n, "class refused");
+    d3d = d3d_patch(n, &t, words);
+    if (!d3d)
         return;
-    }
-    m(n, z, 0x304, H_FBDMA);
-    m(n, z, 0x308, t.pitch);
-    m(n, z, 0x30C, test_off + zeta);
-    m(n, z, 0x300, 0x01010001u);
-    link(n, c, op, 0x204, 0x0E);
-    link(n, d3d, op, 0x208, 0x0E);
-    link(n, op, s, 0x204, 0x0E);
-    link(n, z, d3d, 0x208, 0x46);
-    {
-        u32 back = object(n, 0x46, 0);
-        m(n, d3d, 0x204, back);
-        m(n, z, 0x204, back);
-    }
-    m(n, c, 0x300, 0);
-    m(n, c, 0x304, xy16(t.w, t.h));
-    m(n, d3d, 0x100, H_NOTIFY);
-    m(n, d3d, 0x300, H_FBDMA);
-    m(n, d3d, 0x304, test_off + tex);
     m(n, d3d, 0x308, mode == 3 ? format | 1u << 16 | 0x03E0 : format);
     m(n, d3d, 0x30C, 0);
     m(n, d3d, 0x310, 0x0000FF00u);
@@ -1489,6 +1505,57 @@ static void c_d3d(nvc *n, int mode)
             nvc_ref_flat_triangle(&t, tri, green);
     }
     nv3_sync(n, "draw");
+    end_case(n, &t);
+}
+
+/* CONFIG bits 1:0, the interpolator: ZOH_MS (0) and ZOH (1) sample the nearest texel, FOH (2) bilinear. A 4x4
+   texture, rows 0 and 1 red, green, blue, white by column, rows 2 and 3 red, red, green, green, across the target at
+   8 pixels a texel, u = (x + 1/4) / 32 so that no pixel, sampled at its corner or its centre, lies on a texel's edge;
+   v 1/4 for the nearest filters, 3/4 for FOH. ZOH_MS samples Direct3D's grid, the one
+   48h's translation gives CORNER (envytools' hwtest): texel x / 8. ZOH and FOH centre texel i at u x 4 = i: ZOH takes
+   texel (x + 4) / 8, clamped; FOH is red to x 7 and green from x 16, mixed between. 3.37 sends ZOH_MS for point
+   sampling and FOH with its coordinates 7/16 texel back. The rows at the rectangle's edges are left out. */
+static void c_d3d_origin(nvc *n, u32 interpolator)
+{
+    static const char *const names[3] = { "zoh-ms", "zoh", "foh" };
+    static const u32         rgbw[4]  = { 0x7C00u, 0x03E0u, 0x001Fu, 0x7FFFu };
+    static nvc_target        t;
+    const float              v = interpolator == 2 ? 0.75f : 0.25f;
+    u32                      d3d, words[8] = { 0 }, x, y;
+    nvc_case_begin(n, "48-origin-%s", names[interpolator]);
+    for (y = 0; y < 4; y++)
+        for (x = 0; x < 4; x++) {
+            const u32 k = nvc_morton(x, y, 2, 2);
+            words[k / 2] |= (y < 2 ? rgbw[x] : rgbw[x / 2]) << 16 * (k & 1);
+        }
+    d3d = d3d_patch(n, &t, words);
+    if (!d3d)
+        return;
+    m(n, d3d, 0x308, 1u << 20 | 2u << 24 | 2u << 28); /* X1R5G5B5, 4x4 */
+    m(n, d3d, 0x30C, 0);
+    m(n, d3d, 0x310, 0);
+    m(n, d3d, 0x314, 0x440811F0u | interpolator); /* clamp, normal source, no cull, Z ALWAYS no write, color always */
+    /* (-8.25, 4)-(39.75, 28) at u -1/4 to 5/4, no fog: slot 2 closes triangle (2,1,0), slot 3 (3,2,1). */
+    d3d_vertex(n, d3d, 0x000000u, 0xFFFFFFFFu, -8.25f, 4.0f, -0.25f, v);
+    d3d_vertex(n, d3d, 0x111111u, 0xFFFFFFFFu, 39.75f, 4.0f, 1.25f, v);
+    d3d_vertex(n, d3d, 0x222012u, 0xFFFFFFFFu, -8.25f, 28.0f, -0.25f, v);
+    d3d_vertex(n, d3d, 0x333123u, 0xFFFFFFFFu, 39.75f, 28.0f, 1.25f, v);
+    nv3_sync(n, "draw");
+    for (y = 3; y <= 28; y++)
+        for (x = 0; x < t.w; x++) {
+            const u32 k = y * t.w + x;
+            if (y < 5 || y > 26 || (interpolator == 2 && x > 7 && x < 16))
+                t.care[k] = 0;
+            else if (interpolator == 0)
+                t.ref[k] = rgbw[x / 8];
+            else if (interpolator == 1)
+                t.ref[k] = rgbw[(x + 4) / 8 < 3 ? (x + 4) / 8 : 3];
+            else
+                t.ref[k] = rgbw[x < 8 ? 0 : 1];
+        }
+    nvc_log(n, "  INFO row 16 at x 3, 4, 7, 8, 11, 12: %04X %04X %04X %04X %04X %04X", nvc_target_get(n, &t, 3, 16),
+            nvc_target_get(n, &t, 4, 16), nvc_target_get(n, &t, 7, 16), nvc_target_get(n, &t, 8, 16),
+            nvc_target_get(n, &t, 11, 16), nvc_target_get(n, &t, 12, 16));
     end_case(n, &t);
 }
 
@@ -3644,6 +3711,8 @@ static void s_d3d(nvc *n, int phase)
     int mode;
     if (!phase) {
         c_d3d(n, 0);
+        for (mode = 0; mode < 3; mode++)
+            c_d3d_origin(n, (u32) mode);
         c_zpoint(n, 0);
         c_zpoint(n, 1);
     }
