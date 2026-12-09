@@ -7,8 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of a machine's picture in the Library: when its screen
- *          has settled (ScreenSettle, fed events and times), and the
- *          picture's files in its folder (MachinePicture).
+ *          has settled (ScreenSettle, fed events and times), the
+ *          picture's files in its folder (MachinePicture), and taking it
+ *          from what the machine shows (PictureTaker, on a fake machine
+ *          and clock).
  *
  * Authors: Ali Mosavian
  *
@@ -16,6 +18,7 @@
  */
 #include <gtest/gtest.h>
 
+#include "qt_machine_picturetaker.hpp"
 #include "qt_machine_settle.hpp"
 #include "qt_machinepicture.hpp"
 
@@ -261,4 +264,148 @@ TEST(MachinePicture, AChosenScreenshotStaysInItsFolder)
     EXPECT_EQ(QImage(shown.file).pixel(0, 0), qRgb(255, 255, 0));
     EXPECT_TRUE(QFile::exists(shot));
     EXPECT_TRUE(MachinePicture::chooseFile(folder.path(), folder.filePath("gone.png")).isNull());
+}
+
+namespace {
+
+/* A machine as PictureTaker sees it: its screen, whether it is held, its
+   drives' use and the clock, each set by the test, which then lets the
+   taker look */
+struct Watched {
+    QImage        frame;
+    bool          held   = false;
+    quint32       drives = 0;
+    qint64        now    = 0;
+    QTemporaryDir folder;
+
+    PictureTaker::Sight sight()
+    {
+        return { [this] { return frame; }, [this] { return held; }, [this] { return drives; }, [this] { return now; } };
+    }
+
+    /* The taker looks at each time from now to until, a second apart */
+    void run(PictureTaker &taker, qint64 until)
+    {
+        for (; now <= until; now += 1000)
+            taker.look();
+        now = until;
+    }
+
+    /* The colour of the picture taken, or none */
+    QRgb taken() const
+    {
+        const QImage picture(QDir(folder.path()).filePath("picture.png"));
+        return picture.isNull() ? 0 : picture.pixel(0, 0);
+    }
+};
+
+/* The firmware's text screen, and the system's screen in another mode */
+const QImage firmware = screen(Qt::black, true, QSize(720, 400));
+const QImage desktop  = screen(QColor(0, 128, 128), true, QSize(640, 480));
+
+/* A machine that shows its firmware, then its system in another mode 3 s
+   after it starts */
+void
+boot(Watched &machine, PictureTaker &taker)
+{
+    const qint64 start = machine.now;
+    machine.frame      = screen(Qt::black, false, QSize(720, 400));
+    machine.run(taker, start + 1000);
+    machine.frame = firmware;
+    machine.run(taker, start + 3000);
+    machine.frame = desktop;
+    machine.run(taker, start + 3000);
+}
+
+}
+
+/* Once the system has finished starting, its screen is the picture taken */
+TEST(PictureTaker, TakesTheScreenOnceSettled)
+{
+    Watched      machine;
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    boot(machine, taker);
+    machine.run(taker, 7000);
+    EXPECT_EQ(machine.taken(), 0u);
+    machine.run(taker, 8000);
+    EXPECT_EQ(machine.taken(), desktop.pixel(0, 0));
+}
+
+/* Drives in use and a paused machine put the picture off */
+TEST(PictureTaker, BusyDrivesAndPausingPutItOff)
+{
+    Watched      machine;
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    boot(machine, taker);
+    for (int i = 0; i < 10; i++) {
+        machine.drives++;
+        machine.run(taker, machine.now + 1000);
+    }
+    machine.held = true;
+    machine.run(taker, machine.now + 20000);
+    EXPECT_EQ(machine.taken(), 0u);
+    machine.held = false;
+    machine.run(taker, machine.now + 5000);
+    EXPECT_EQ(machine.taken(), desktop.pixel(0, 0));
+}
+
+/* A machine that never settles and had no picture gets the last screen
+   that was not blank as it leaves */
+TEST(PictureTaker, LeavingWithNoPictureTakesTheLastScreenNotBlank)
+{
+    Watched      machine;
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    machine.frame = firmware;
+    machine.run(taker, 30000);
+    EXPECT_EQ(machine.taken(), 0u);
+    machine.frame = screen(Qt::black);
+    machine.run(taker, 31000);
+    taker.leave();
+    EXPECT_EQ(machine.taken(), firmware.pixel(0, 0));
+}
+
+/* A machine that had a picture keeps it when it never settles */
+TEST(PictureTaker, LeavingKeepsThePictureItHad)
+{
+    Watched machine;
+    MachinePicture::saveTaken(machine.folder.path(), screen(Qt::red, true));
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    machine.frame = firmware;
+    machine.run(taker, 30000);
+    taker.leave();
+    EXPECT_EQ(machine.taken(), qRgb(255, 0, 0));
+}
+
+/* Each start takes it again; nothing more while the machine is used */
+TEST(PictureTaker, EachStartTakesItAgain)
+{
+    Watched      machine;
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    boot(machine, taker);
+    machine.run(taker, 9000);
+    const QImage later = screen(Qt::blue, true, QSize(640, 480));
+    machine.frame      = later;
+    machine.run(taker, 30000);
+    EXPECT_EQ(machine.taken(), desktop.pixel(0, 0));
+
+    taker.restart();
+    boot(machine, taker);
+    machine.frame = later;
+    machine.run(taker, machine.now + 6000);
+    EXPECT_EQ(machine.taken(), later.pixel(0, 0));
+}
+
+/* A window that closes while the machine carries on leaves a picture of
+   the last screen, and the one taken once it settles replaces it */
+TEST(PictureTaker, AWindowClosingEarlyStillLetsItSettle)
+{
+    Watched      machine;
+    PictureTaker taker(machine.folder.path(), machine.sight());
+    boot(machine, taker);
+    taker.leave();
+    EXPECT_EQ(machine.taken(), desktop.pixel(0, 0));
+    const QImage later = screen(Qt::blue, true, QSize(640, 480));
+    machine.frame      = later;
+    machine.run(taker, machine.now + 5000);
+    EXPECT_EQ(machine.taken(), later.pixel(0, 0));
 }

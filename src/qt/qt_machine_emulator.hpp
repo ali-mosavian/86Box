@@ -9,8 +9,9 @@
  *          EmulatorMachine and EmulatorScreen, the running machine and its
  *          monitors for the Qt Quick machine window, over the emulator: its
  *          run control, screens, sound and window settings, with its parts
- *          (mouse, keyboard, composite colours, closing, files and tools)
- *          each in a class of its own.
+ *          (mouse, keyboard, composite colours, closing, files, tools and
+ *          the picture it takes for the Library) each in a class of its
+ *          own.
  *
  * Authors: Ali Mosavian
  *
@@ -34,6 +35,7 @@
 #include "qt_machine_keyboard.hpp"
 #include "qt_machine_messages.hpp"
 #include "qt_machine_mouse.hpp"
+#include "qt_machine_picturetaker.hpp"
 #include "qt_machine_tools.hpp"
 #include "qt_quick_machine.hpp"
 
@@ -174,6 +176,7 @@ private:
     EmulatorCloseFlow                          *closingParts;
     EmulatorFiles                              *fileParts;
     EmulatorTools                              *toolParts;
+    PictureTaker                               *pictureTaker = nullptr;
     std::array<std::atomic<MonitorFrames *>, 2> monitorFrames {};
     QList<QObject *>                            shownScreens;
     QPointer<QObject>                           deviceModel;

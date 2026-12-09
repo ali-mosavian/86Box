@@ -19,6 +19,7 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QUrl>
@@ -30,6 +31,7 @@ extern "C" {
 #include <86box/86box.h>
 #include <86box/config.h>
 #include <86box/device.h>
+#include <86box/indicator.h>
 #include <86box/keyboard.h>
 #include <86box/machine.h>
 #include <86box/mouse.h>
@@ -43,6 +45,16 @@ extern "C" {
 static_assert(MONITORS_NUM == 2, "EmulatorMachine keeps the frames of two monitors");
 
 namespace {
+
+/* A count that moves while any of the machine's drives is used */
+quint32
+driveUse()
+{
+    quint32 count = 0;
+    for (const indicator_kind_t kind : { IND_CASSETTE, IND_FLOPPY, IND_CDROM, IND_RDISK, IND_MO, IND_TAPE, IND_MD, IND_HDD })
+        count += indicator_accesses(kind);
+    return count;
+}
 
 /* The machine whose log the emulator's lines go to */
 std::atomic<MachineLog *> logged { nullptr };
@@ -324,6 +336,20 @@ EmulatorMachine::EmulatorMachine(EmulatorMessages *messages, QObject *parent)
     , fileParts(new EmulatorFiles(this, lines, [this](int monitor) { return frames(monitor); }, this))
     , toolParts(new EmulatorTools(this, this))
 {
+    /* Its picture in the Library, taken once the system inside has started */
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    const auto firstFrame = [this] {
+        MonitorFrames *first = frames(0);
+        return first ? first->frame() : QImage();
+    };
+    const auto held = [this] { return paused(); };
+    const auto now  = [clock] { return clock->elapsed(); };
+    pictureTaker    = new PictureTaker(QString::fromUtf8(usr_path), { firstFrame, held, driveUse, now }, this);
+    pictureTaker->watch();
+    connect(closingParts, &EmulatorCloseFlow::shuttingDown, pictureTaker, &PictureTaker::leave);
+    connect(closingParts, &CloseFlow::windowHideRequested, pictureTaker, &PictureTaker::leave);
+
     queue->setLog(lines);
     logged     = lines;
     pclog_hook = logLine;
@@ -713,6 +739,7 @@ EmulatorMachine::speedUpdated()
 void
 EmulatorMachine::hardwareUpdated()
 {
+    pictureTaker->restart();
     mouseParts->hardwareUpdated();
     compositeParts->hardwareUpdated();
     toolParts->hardwareUpdated();

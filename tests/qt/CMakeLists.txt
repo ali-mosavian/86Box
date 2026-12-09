@@ -342,10 +342,11 @@ if(APPLE)
     add_test(NAME MachineUi.MenuRoles COMMAND menu_roles_tests)
 endif()
 
-# A machine's picture in the Library: when its screen has settled, and the
-# picture's files in its folder
+# A machine's picture in the Library: when its screen has settled, the
+# picture's files in its folder, and taking it from what the machine shows
 add_executable(machine_picture_tests machine_picture_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_settle.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_machinepicture.cpp)
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machinepicture.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_picturetaker.cpp)
 target_include_directories(machine_picture_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
+set_target_properties(machine_picture_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_picture_tests PRIVATE Qt6::Gui GTest::gtest GTest::gtest_main)
 add_test(NAME MachinePicture.Base COMMAND machine_picture_tests)
