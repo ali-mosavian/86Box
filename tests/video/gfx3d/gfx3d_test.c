@@ -14517,6 +14517,7 @@ test_scanout_lines(void)
         gfx3d_scanout_t *s      = gfx3d_scanout_create(defer ? GFX3D_SCANOUT_DEFERRED : (round < 6) ? 3 : 0);
         gfx3d_memory_t   caller = mem;
         gfx3d_overlay_t  o;
+        gfx3d_cursor_t   c;
 
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
@@ -14552,9 +14553,25 @@ test_scanout_lines(void)
         for (int y = 0; y < SO_ROWS; y++)
             for (int x = 0; x < SO_WIDTH; x++)
                 lines[y][x] = expected[y][x] = before[y][x] = scan_next();
+        /* a cursor over the overlay's rows, its rows from the caller's memory or from the one composed from */
+        memset(&c, 0, sizeof(c));
+        c.kind          = (round % 2) ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_AND_XOR;
+        c.x             = scan_range(-20, 120);
+        c.y             = scan_range(0, 60);
+        c.width         = 64;
+        c.height        = 32;
+        c.buffer.offset = 0xe000;
+        c.buffer.pitch  = 256;
+        c.buffer.memory = (round % 4 < 2) ? &caller : NULL;
+        c.colors[0]     = scan_next();
+        c.colors[1]     = scan_next();
         for (int y = 0; y < SO_ROWS; y++) {
             gfx3d_compose_overlay(&caller, &o, y, expected[y], 0, SO_WIDTH);
             gfx3d_scanout_overlay(s, &caller, &o, y, lines[y], 0, SO_WIDTH);
+            if (round % 3) {
+                gfx3d_compose_cursor(&caller, &c, y, expected[y], 0, SO_WIDTH);
+                gfx3d_scanout_cursor(s, &caller, &c, y, lines[y], 0, SO_WIDTH);
+            }
         }
         memset(&caller, 0, sizeof(caller));
         if (defer)

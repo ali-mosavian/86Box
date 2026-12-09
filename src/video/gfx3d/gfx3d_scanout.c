@@ -6,15 +6,15 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Triangle pipeline: a display's overlay lines composed on
- *          worker threads.
+ *          Triangle pipeline: a display's overlay and cursor lines
+ *          composed on worker threads.
  *
- *          A chip describes an overlay line as its display scans it and
- *          hands it here; a worker composes it from its own copy of the
- *          description, the palette and kernels it points at and the
- *          memory, so the emulation thread only describes. A line goes
- *          to the worker of its row, so two lines over one row compose
- *          in order. Deferred, there is no worker: the lines wait for
+ *          A chip describes an overlay or cursor line as its display
+ *          scans it and hands it here; a worker composes it from its own
+ *          copy of the description, the palette and kernels it points at
+ *          and the memory, so the emulation thread only describes. A
+ *          line goes to the worker of its row, so lines over one row
+ *          compose in order, a cursor over the overlay under it. Deferred, there is no worker: the lines wait for
  *          the finish, which composes them, so a finish missing shows
  *          on every run rather than on a slow one. Its pixels are the
  *          chip's again once
@@ -45,6 +45,8 @@
 /* A queued line, with the description's tables and memory its own. */
 typedef struct scanout_line_t {
     gfx3d_memory_t          mem;
+    int                     is_cursor; /* the cursor's, else the overlay's */
+    gfx3d_cursor_t          cursor;
     gfx3d_overlay_t         overlay;
     gfx3d_overlay_kernels_t kernels;
     uint32_t                palette[256];
@@ -79,7 +81,10 @@ compose_next(scanout_worker_t *w, unsigned int done)
 {
     const scanout_line_t *l = &w->lines[done % SCANOUT_LINES];
 
-    gfx3d_compose_overlay(&l->mem, &l->overlay, l->y, l->line, l->left, l->right);
+    if (l->is_cursor)
+        gfx3d_compose_cursor(&l->mem, &l->cursor, l->y, l->line, l->left, l->right);
+    else
+        gfx3d_compose_overlay(&l->mem, &l->overlay, l->y, l->line, l->left, l->right);
     atomic_store(&w->done, done + 1);
 }
 
@@ -210,6 +215,36 @@ own_memory(const gfx3d_buffer_t *b, gfx3d_buffer_t *own, const gfx3d_memory_t *m
         own->memory = copy;
 }
 
+/* The worker of row y, and its next line, for the caller to fill: its memory, row and span set. */
+static scanout_line_t *
+queue_line(gfx3d_scanout_t *s, scanout_worker_t **worker, const gfx3d_memory_t *mem, int y, uint32_t *line, int left,
+           int right)
+{
+    scanout_worker_t  *w      = &s->worker[((uint32_t) y >> 1) % s->workers];
+    const unsigned int queued = atomic_load(&w->queued);
+    scanout_line_t    *l;
+
+    if ((queued - atomic_load(&w->done)) >= SCANOUT_LINES)
+        worker_finish(w);
+    l        = &w->lines[queued % SCANOUT_LINES];
+    l->mem   = *mem;
+    l->line  = line;
+    l->y     = y;
+    l->left  = left;
+    l->right = right;
+    *worker  = w;
+    return l;
+}
+
+/* The worker's next line queued, the worker woken where it sleeps. */
+static void
+queued_line(scanout_worker_t *w)
+{
+    atomic_store(&w->queued, atomic_load(&w->queued) + 1);
+    if (atomic_load(&w->sleeping))
+        thread_set_event(w->wake);
+}
+
 void
 gfx3d_scanout_overlay(gfx3d_scanout_t *s, const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y,
                       uint32_t *line, int left, int right)
@@ -217,19 +252,14 @@ gfx3d_scanout_overlay(gfx3d_scanout_t *s, const gfx3d_memory_t *mem, const gfx3d
     const gfx3d_overlay_t *o = overlay;
     scanout_worker_t      *w;
     scanout_line_t        *l;
-    unsigned int           queued;
 
     if (!s || !s->workers) {
         gfx3d_compose_overlay(mem, overlay, y, line, left, right);
         return;
     }
-    w      = &s->worker[((uint32_t) y >> 1) % s->workers];
-    queued = atomic_load(&w->queued);
-    if ((queued - atomic_load(&w->done)) >= SCANOUT_LINES)
-        worker_finish(w);
-    l          = &w->lines[queued % SCANOUT_LINES];
-    l->mem     = *mem;
-    l->overlay = *o;
+    l            = queue_line(s, &w, mem, y, line, left, right);
+    l->is_cursor = 0;
+    l->overlay   = *o;
     if (o->palette) {
         memcpy(l->palette, o->palette, sizeof(l->palette));
         l->overlay.palette = l->palette;
@@ -243,13 +273,25 @@ gfx3d_scanout_overlay(gfx3d_scanout_t *s, const gfx3d_memory_t *mem, const gfx3d
     own_memory(&o->chroma[1], &l->overlay.chroma[1], mem, &l->mem);
     own_memory(&o->keys.frame.buffer, &l->overlay.keys.frame.buffer, mem, &l->mem);
     own_memory(&o->subpicture.pixels, &l->overlay.subpicture.pixels, mem, &l->mem);
-    l->line  = line;
-    l->y     = y;
-    l->left  = left;
-    l->right = right;
-    atomic_store(&w->queued, queued + 1);
-    if (atomic_load(&w->sleeping))
-        thread_set_event(w->wake);
+    queued_line(w);
+}
+
+void
+gfx3d_scanout_cursor(gfx3d_scanout_t *s, const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, int y, uint32_t *line,
+                     int left, int right)
+{
+    scanout_worker_t *w;
+    scanout_line_t   *l;
+
+    if (!s || !s->workers) {
+        gfx3d_compose_cursor(mem, cursor, y, line, left, right);
+        return;
+    }
+    l            = queue_line(s, &w, mem, y, line, left, right);
+    l->is_cursor = 1;
+    l->cursor    = *cursor;
+    own_memory(&cursor->buffer, &l->cursor.buffer, mem, &l->mem);
+    queued_line(w);
 }
 
 void
