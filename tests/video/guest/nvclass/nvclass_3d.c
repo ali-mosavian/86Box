@@ -2239,7 +2239,7 @@ static void c_unknown_methods(nvc *n)
 }
 
 /* An 8-bit B8 (code 9) or 16-bit Y16 (0Ah) colour target: as envytools' nvhw keeps RGB on Y8 and Y16 targets, the
-   pixel's low byte (blue) or low 16 bits. Gap C9: the model refuses the draw. */
+   pixel's low byte (blue) or low 16 bits. Gap C9: the model refused the draw before it drew gfx3d's B8 and G8B8. */
 static u32 low_bits(u32 d, const nvc_target *t, const void *ctx)
 {
     (void) d;
@@ -2342,6 +2342,181 @@ static void c_texture_min_lod(nvc *n)
     nvc_m(n, OBJ, 0xDFC, 0);
     nvc_sync(n, OBJ, "draw");
     ref_inside(&t, tri_main, const_color, &green);
+    nvc_case_end(n, &t);
+}
+
+/* MIN_LOD 1 under a magnified draw: as GL_TEXTURE_MIN_LOD, the level of detail is held to at least 1 before the
+   magnify or minify choice, so the minify filter, nearest-mipmap-nearest, samples level 1 and the magnify filter,
+   linear, does not. A red 4x4 level 0, a 2x2 level 1 blue at (0, 0) and red elsewhere, sampled flat at (0.375, 0.25):
+   blue; linear on level 1 blends blue with red. Whether the chip holds the level before the choice is open (gap
+   C28). */
+static void c_texture_min_lod_mag(nvc *n)
+{
+    static nvc_target t;
+    static u16        texels[22];
+    celsius           c;
+    u32               blue = 0xFF0000FFu, off;
+    unsigned          i;
+    nvc_case_begin(n, "%02X-texture-min-lod-mag", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 0, 0))
+        return;
+    for (i = 0; i < 21; i++)
+        texels[i] = i == 16 ? 0x001F : 0xF800;
+    off = nvc_vram_alloc(n, sizeof(texels), 256);
+    nvc_vram_write(n, off, texels, sizeof(texels));
+    unit0(n, off, 0x112232D1u);        /* R5G6B5, 3 levels, 4x4 */
+    nvc_m(n, OBJ, 0x228, 0x44008000u); /* enabled, MIN_LOD 1, MAX_LOD 2 */
+    nvc_m(n, OBJ, 0x248, 0x23000000u); /* minify nearest-mipmap-nearest, magnify linear */
+    textured_combiner(n);
+    draw_textured(n, tri_main, 0.375f, 0.25f);
+    nvc_sync(n, OBJ, "draw");
+    ref_inside(&t, tri_main, const_color, &blue);
+    nvc_case_end(n, &t);
+}
+
+/* Untextured, unlit triangle as draw_flat, each vertex at its own depth. */
+static void draw_flat_z(nvc *n, const float *v, const float *z, u32 argb)
+{
+    unsigned i;
+    nvc_m(n, OBJ, 0xDFC, 5);
+    for (i = 0; i < 3; i++) {
+        nvc_m(n, OBJ, 0xC6C, rgba(argb));
+        mf3(n, 0xC00, v[2 * i], v[2 * i + 1], z[i]);
+    }
+    nvc_m(n, OBJ, 0xDFC, 0);
+}
+
+/* The depth plane of the outline case: 1000 + 1200 x + 400 y depth units. */
+static float outline_z(float x, float y)
+{
+    return 1000.0f + 1200.0f * x + 400.0f * y;
+}
+
+/* Polygon offset of an outline: POLYGON_MODE LINE with the edge flags set, POLYGON_OFFSET_LINE, FACTOR -4, UNITS 0.
+   As glPolygonOffset offsets a polygon drawn as lines, FACTOR weighs the polygon's own greater depth step, 1200 a
+   pixel. A red quad over the target on the depth plane, then the triangle's outline in green on the same plane,
+   LESS: the offset brings c_polygon_edge's seven outline pixels in front; without the slope they tie and stay red
+   (gap C14). */
+static void c_polygon_offset_outline(nvc *n)
+{
+    static const float tri[6]   = { 4.25f, 4.25f, 27.25f, 8.25f, 24.25f, 27.25f };
+    static const float quad[12] = { 0, 0, 32, 0, 0, 32, 32, 0, 32, 32, 0, 32 };
+    static const u8    line[][2] = { { 10, 5 }, { 16, 6 }, { 21, 7 }, { 26, 14 }, { 25, 21 }, { 10, 11 }, { 17, 19 } };
+    static nvc_target  t;
+    celsius            c;
+    u32                red = 0xFFFF0000u, green = 0xFF00FF00u, x, y;
+    float              z[3];
+    unsigned           i, k;
+    nvc_case_begin(n, "%02X-polygon-offset-outline", celsius_class(n));
+    if (celsius_begin(n, &c, &t, NVC_S_R5G6B5, 1, 0xFFFFFFFFu))
+        return;
+    nvc_m(n, OBJ, 0x30C, 1);
+    nvc_m(n, OBJ, 0x35C, 1);
+    nvc_m(n, OBJ, 0x354, 0x201);
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < 3; i++)
+            z[i] = outline_z(quad[6 * k + 2 * i], quad[6 * k + 2 * i + 1]);
+        draw_flat_z(n, quad + 6 * k, z, red);
+    }
+    nvc_m(n, OBJ, 0x38C, 0x1B01);
+    nvc_m(n, OBJ, 0x390, 0x1B01);
+    nvc_m(n, OBJ, 0xCEC, 1);
+    nvc_m(n, OBJ, 0x334, 1);
+    nvc_mf(n, OBJ, 0x384, -4.0f);
+    nvc_mf(n, OBJ, 0x388, 0.0f);
+    for (i = 0; i < 3; i++)
+        z[i] = outline_z(tri[2 * i], tri[2 * i + 1]);
+    draw_flat_z(n, tri, z, green);
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++)
+            t.ref[y * t.w + x] = nvc_encode(t.fmt, red);
+    ref_edges_unsure(&t, tri, 2.0f);
+    for (i = 0; i < sizeof(line) / sizeof(line[0]); i++) {
+        k         = line[i][1] * t.w + line[i][0];
+        t.ref[k]  = nvc_encode(t.fmt, green);
+        t.care[k] = 1;
+    }
+    t.note = "seven outline pixels and the rest of the target are compared";
+    nvc_case_end(n, &t);
+}
+
+/* What a smoothed primitive covers of pixel (x, y): the samples of a 4 x 4 grid at the centres of its sixteenths
+   inside `inside`, pixel (x, y) spanning x to x + 1. */
+static unsigned smooth_samples(int (*inside)(float, float), u32 x, u32 y)
+{
+    unsigned i, j, count = 0;
+    for (j = 0; j < 4; j++)
+        for (i = 0; i < 4; i++)
+            count += (unsigned) inside((float) x + 0.125f + 0.25f * (float) i, (float) y + 0.125f + 0.25f * (float) j);
+    return count;
+}
+
+/* The smoothed triangle: (8.5, 4.5), (28.5, 4.5), (8.5, 26), a column and a row of pixels half covered. */
+static const float smooth_tri[6] = { 8.5f, 4.5f, 28.5f, 4.5f, 8.5f, 26.0f };
+
+static int in_smooth_tri(float px, float py)
+{
+    return coverage(smooth_tri, px, py, 0.0f) != 0 && px > 8.5f && py > 4.5f;
+}
+
+/* Whether pixel (x, y)'s centre lies within a pixel of the smoothed triangle's long edge. */
+static int near_smooth_edge(u32 x, u32 y)
+{
+    const float d = 21.5f * ((float) x + 0.5f - 28.5f) + 20.0f * ((float) y + 0.5f - 4.5f);
+    return d * d < 21.5f * 21.5f + 20.0f * 20.0f;
+}
+
+/* The smoothed line: (4, 10.25) to (28, 10.25), 1 wide. */
+static int in_smooth_line(float px, float py)
+{
+    return px >= 4.0f && px <= 28.0f && py >= 9.75f && py <= 10.75f;
+}
+
+/* LINE_SMOOTH (0320h) or POLYGON_SMOOTH (0324h) with SRC_ALPHA, ONE_MINUS_SRC_ALPHA blending, as OpenGL draws a
+   smoothed primitive: green, its alpha weighed by the part of each pixel the line's rectangle or the triangle holds,
+   over the pattern. The pixels where the triangle's long edge or the line's ends decide are not compared. */
+static void c_smooth(nvc *n, int lines)
+{
+    static nvc_target t;
+    celsius           c;
+    blend_ctx         b = { 0x8006, 0x302, 0x303, 0, 0 };
+    u32               x, y;
+    nvc_case_begin(n, "%02X-%s-smooth", celsius_class(n), lines ? "line" : "polygon");
+    if (celsius_begin(n, &c, &t, NVC_S_X8R8G8B8, 0, 0))
+        return;
+    nvc_m(n, OBJ, 0x304, 1);
+    nvc_m(n, OBJ, 0x344, 0x302);
+    nvc_m(n, OBJ, 0x348, 0x303);
+    nvc_m(n, OBJ, 0x350, 0x8006);
+    nvc_m(n, OBJ, 0x358, 0x00010101u); /* alpha writes off: X8R8G8B8 */
+    if (lines) {
+        nvc_m(n, OBJ, 0x320, 1);
+        nvc_m(n, OBJ, 0x380, 8); /* 1 pixel wide */
+        nvc_m(n, OBJ, 0xDFC, 2);
+        nvc_m(n, OBJ, 0xC6C, rgba(0xFF00FF00u));
+        mf3(n, 0xC00, 4.0f, 10.25f, 0);
+        nvc_m(n, OBJ, 0xC6C, rgba(0xFF00FF00u));
+        mf3(n, 0xC00, 28.0f, 10.25f, 0);
+        nvc_m(n, OBJ, 0xDFC, 0);
+    } else {
+        nvc_m(n, OBJ, 0x324, 1);
+        draw_flat(n, smooth_tri, 0.0f, 0xFF00FF00u);
+    }
+    nvc_sync(n, OBJ, "draw");
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++) {
+            const u32      k = y * t.w + x;
+            const unsigned s = smooth_samples(lines ? in_smooth_line : in_smooth_tri, x, y);
+            if (lines ? (x <= 5 || x >= 26) && (y == 9 || y == 10) : near_smooth_edge(x, y))
+                t.care[k] = 0;
+            else if (s) {
+                b.src    = ((255u * s + 8) >> 4) << 24 | 0x00FF00u;
+                t.ref[k] = blended(t.ref[k], &t, &b) & nvc_fmt_mask(t.fmt);
+            }
+        }
+    t.tolerance = 2;
+    t.note      = "the 4 x 4 samples, their rounding and the pixel centre are the model's; the chip's smoothing is open";
     nvc_case_end(n, &t);
 }
 
@@ -4409,6 +4584,27 @@ static void s_celsius_matrix(nvc *n, int phase)
     }
 }
 
+/* The cases of the fixes that drew on gfx3d's B8 and G8B8 targets, its minimum level of detail, an outline's slope, its
+   smoothing and its mux on the alpha's low bit: the Celsius ones, then the TNT mask bit LSB, whose 93h objects free
+   the Celsius ones on NV10 and NV15. */
+static void s_gaps_3d(nvc *n, int phase)
+{
+    u32 s;
+    if (has_celsius(n) && phase == 1) {
+        c_texture_min_lod_mag(n);
+        c_polygon_offset_outline(n);
+        c_smooth(n, 0);
+        c_smooth(n, 1);
+        c_target_low_bits(n, NVC_S_Y16, 0xA);
+        c_target_low_bits(n, NVC_S_Y8, 9);
+    }
+    s = tnt_surface(n, phase);
+    if (!s || phase != 1)
+        return;
+    t_mask(n, s, s + 1, 5, 1);
+    t_mask(n, s, s + 1, 6, 1);
+}
+
 const nvc_suite nvc_suites_3d[] = {
     /* 56h has no method that turns off the logic op that 96-logic-xor leaves on, so it draws first. */
     { "celsius-other", s_celsius_other },
@@ -4422,5 +4618,6 @@ const nvc_suite nvc_suites_3d[] = {
     { "celsius-gaps", s_celsius_gaps },
     { "celsius-matrix", s_celsius_matrix },
     { "tnt-errors", s_tnt_errors },
+    { "gaps-3d", s_gaps_3d },
     { 0, 0 }
 };
