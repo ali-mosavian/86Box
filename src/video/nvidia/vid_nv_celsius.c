@@ -349,6 +349,10 @@ nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_forma
     st->blend_dst = nv10_celsius_blend((raster->blend >> 8) & 15);
     st->blend_color = raster->blend_color;
     st->dither = raster->dither != 0;
+    /* LINE_SMOOTH and POLYGON_SMOOTH as OpenGL's, by gfx3d's coverage; POINT_SMOOTH not, as Direct3D sends
+       POINTSPRITEENABLE to it */
+    st->smooth = ((raster->raster_enables & NV10_CELSIUS_LINE_SMOOTH_ENABLE) ? GFX3D_SMOOTH_LINES : 0) |
+                 ((raster->raster_enables & NV10_CELSIUS_POLYGON_SMOOTH_ENABLE) ? GFX3D_SMOOTH_POLYGONS : 0);
     st->specular = raster->specular != 0;
     for (unsigned unit = 0; unit < 2; unit++) {
         draw->texture_size[unit][0] = draw->texture_size[unit][1] = 1.0f;

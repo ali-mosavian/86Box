@@ -2036,8 +2036,17 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   or points weighs FACTOR by the polygon's own greater depth step, which its
   lines and points take as gfx3d's `depth_slope`.
 - Points draw as squares, sized as [Points and lines](#points-and-lines)
-  says, at least one pixel; lines with the programmed width; smoothing is
-  ignored. A triangle in POLYGON_MODE LINE or POINT for its facing, after
+  says, at least one pixel; lines with the programmed width. LINE_SMOOTH and
+  POLYGON_SMOOTH draw through gfx3d's `smooth`: each pixel's alpha weighed by
+  the share of a 4 x 4 grid of samples the line's rectangle or the triangle
+  holds, as OpenGL applies a smoothed primitive's coverage; an outline's lines
+  take LINE_SMOOTH. The grid and the rounding are gfx3d's, not the chip's,
+  which is not known. NVIDIA's OpenGL driver sends GL_LINE_SMOOTH and
+  GL_POLYGON_SMOOTH to `0320h` and `0324h` (5.32), its Direct3D driver
+  EDGEANTIALIAS to `0320h` (`nvSetCelsiusMiscState`, XP 29.57). POINT_SMOOTH
+  is stored and not applied: the OpenGL driver sends GL_POINT_SMOOTH to
+  `031Ch`, the Direct3D driver POINTSPRITEENABLE, so which the chip draws is
+  open. A triangle in POLYGON_MODE LINE or POINT for its facing, after
   culling, draws the edges or vertices whose edge flag is set as lines or
   points. Quads hide the diagonal of their two triangles and a POLYGON its
   fan's inner edges; its last fan triangle draws at END, which closes it.

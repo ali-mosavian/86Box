@@ -1334,6 +1334,40 @@ test_w_buffer(void)
           zeta);
 }
 
+/* LINE_SMOOTH_ENABLE (0320h) and POLYGON_SMOOTH_ENABLE (0324h) smooth lines and polygons through gfx3d; POINT_SMOOTH
+   (031Ch), where Direct3D sends POINTSPRITEENABLE, does not. */
+static void
+test_smoothing(void)
+{
+    static const struct {
+        uint32_t method, data;
+        uint8_t  smooth;
+    } steps[] = {
+        { 0x320, 1, GFX3D_SMOOTH_LINES },
+        { 0x324, 1, GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POLYGONS },
+        { 0x31c, 1, GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POLYGONS },
+        { 0x320, 0, GFX3D_SMOOTH_POLYGONS },
+        { 0x324, 0, 0 },
+    };
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 0, 0, 0x440 + 4 * i, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0));
+    }
+    cls->method(d, cls, 0, 0, 0x398, float_word(65536.0f));
+    for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        cls->method(d, cls, 0, 0, steps[i].method, steps[i].data);
+        draw_triangle(d, cls);
+        CHECK(drawn.smooth == steps[i].smooth, "%03Xh = %u: smooth %u, want %u", steps[i].method, steps[i].data,
+              drawn.smooth, steps[i].smooth);
+    }
+    free(d);
+}
+
 /* TEX_FORMAT wrap modes 1-5 (Mesa's nv10_state_tex.c: GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE,
    GL_CLAMP_TO_BORDER, GL_CLAMP): 5 clamps the coordinate to the map like 3, the border colour aside. */
 static void
@@ -1506,6 +1540,7 @@ main(void)
     test_polygon_outline();
     test_polygon_offset();
     test_w_buffer();
+    test_smoothing();
     test_constant_blend();
     test_window_clip();
     test_texture_data_errors();
