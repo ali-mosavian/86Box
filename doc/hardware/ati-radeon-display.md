@@ -299,17 +299,18 @@ CRTC_OFFSET alignment (M6 RRG p. 2-204): 8 bytes at 4, 8 and 24 bpp, 16 bytes at
 | 4 | RGB565 | 2 | Shown |
 | 5 | RGB888 | 3 | Shown |
 | 6 | aRGB8888 | 4 | Shown |
-| 7 | aRGB4444 | 2 | Not shown |
-| 8 | aIndex88 | 2 | Not shown |
+| 7 | aRGB4444 | 2 | Shown (`alpha_depth_tests`) |
+| 8 | aIndex88, low byte the index | 2 | Shown through the palette |
 
 ```text
 pitch_bytes = CRTC_PITCH[10:0] * 8 * bpp / 8      (units of 8 pixels at every depth)
 DDX/Linux:   CRTC_PITCH = (width * bpp + bpp * 8 − 1) / (bpp * 8), copied to [26:16]
 ```
 
-Colour channels of 4 and 5 bits widen to 8 by DAC_CNTL.DAC_EXPAND_MODE: 0 appends zeros, 1 repeats the top bits
-(M6 RRG p. 2-151); 1- and 4-bit alpha always widen by repeating (p. 2-209). CRTC_PITCH [26:16] is the right-eye
-pitch; drivers copy the left one there.
+Colour channels of 4, 5 and 6 bits widen to 8 by DAC_CNTL.DAC_EXPAND_MODE: 0 appends zeros, 1 repeats the top bits
+(M6 RRG p. 2-151), then go through the palette; aRGB4444's 4-bit channels too (p. 2-209). 1- and 4-bit alpha always
+widen by repeating (p. 2-209); the alpha is not shown, and the overlay's keyer compares it. CRTC_PITCH [26:16] is the
+right-eye pitch; drivers copy the left one there.
 
 ### Macro tiling
 
@@ -1273,9 +1274,10 @@ The model turns the unit into an 8-bit ramp for gfx3d: `ramp[c] = min((out(4c) �
 
 The overlay shows inside its window where CMP_MIX's OR or AND of the two key functions is true (M6 RRG p. 2-248;
 overlay_key_mix_tests). A graphics key is in range when every channel
-lies in [LOW, HIGH]. A graphics format without alpha needs ALPHA_LOW 00h and ALPHA_HIGH FFh (M6 RRG). At 8 bpp the
+lies in [LOW, HIGH]. A graphics format without alpha needs ALPHA_LOW 00h and ALPHA_HIGH FFh (M6 RRG). A 1- or 4-bit
+alpha widens by repeat whatever DAC_EXPAND_MODE says (p. 2-209; aRGB4444 in `alpha_depth_tests`). At 8 bpp the
 index stands in every channel, as the DDX programs it: `r = g = b = index` (radeon_video.c RADEONSetColorKey;
-overlay_index_key_tests). The DDX keys with
+overlay_index_key_tests); aIndex88's index too, its high byte the alpha (model). The DDX keys with
 `component << (8 − weight)` per channel, LOW = rgb and HIGH = FF000000h | rgb, KEY_CNTL = GRAPHICS in range | VIDEO
 false | OR (20h). With 16 bpp and DAC_EXPAND_MODE 1, white 565 keys as FFh in each channel (model, overlay_tests).
 
@@ -1551,7 +1553,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   registers read the vertical counter as CRTC_V_DISP.
 - Interlaced vertical counts are whole-frame, as Linux programs them, and halved per field; the horizontal blank is
   the sync pulse.
-- Not modelled: the hardware icon, CRTC2 and the secondary palette, aRGB4444 and aIndex88, a display outside
+- Not modelled: the hardware icon, CRTC2 and the secondary palette, a display outside
   video memory, DAC_CRC_FIELD, CRTC_MORE_CNTL's retrace modes, auto-centring and stretch, the display FIFO, HTOTAL_CNTL's PLL slip, the FP, TMDS,
   LVDS and TV blocks, the DVI I2C master, CRTC_GUI_TRIG_VLINE's stall.
 - Cursor mode 3 blends by alpha, rounding down. Modes 4 to 7 show nothing.

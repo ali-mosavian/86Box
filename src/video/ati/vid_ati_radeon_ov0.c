@@ -37,10 +37,11 @@
  *            DDX leaves it linear.
  *          - Range keys: OV0_GRPH_KEY_CLR_LOW and _HIGH on the frame's
  *            pixel after the DAC widens it to 8 bits a channel
- *            (DAC_EXPAND_MODE), each channel in range; OV0_KEY_CNTL's
- *            functions false, true, in range and not in range, and
- *            OV0_CMP_MIX's OR or AND [1]. At 8 bpp the index is each
- *            channel, as the DDX keys it [2].
+ *            (DAC_EXPAND_MODE; a 1- or 4-bit alpha by repeat), each
+ *            channel in range; OV0_KEY_CNTL's functions false, true, in
+ *            range and not in range, and OV0_CMP_MIX's OR or AND [1]. At
+ *            8 bpp and in aIndex 88 the index is each colour channel, as
+ *            the DDX keys it at 8 bpp [2].
  *          - DISP_MERGE_CNTL's key mode, which shows the overlay where
  *            the key mix is true.
  *          - The DVD subpicture unit at 540h to 588h (vid_ati_subpic.c),
@@ -451,70 +452,66 @@ channel_range(unsigned int n, gfx3d_widen_t widen, unsigned int low, unsigned in
     return (h >= 0) && (l <= (unsigned int) h) && (l < (1u << n));
 }
 
+/* The frame formats' channels the keyer compares [1]: alpha, red, green
+   and blue, none where bits is 0. An index stands in every colour
+   channel, as the DDX keys it at 8 bpp [2]. */
+typedef struct key_channels_t {
+    gfx3d_format_t format;
+    channel_t      ch[4];
+} key_channels_t;
+
+static const key_channels_t key_channels[] = {
+    { GFX3D_FMT_CI8,      { { 0, 0 }, { 0, 8 }, { 0, 8 }, { 0, 8 } }   },
+    { GFX3D_FMT_AI88,     { { 8, 8 }, { 0, 8 }, { 0, 8 }, { 0, 8 } }   },
+    { GFX3D_FMT_ARGB1555, { { 15, 1 }, { 10, 5 }, { 5, 5 }, { 0, 5 } } },
+    { GFX3D_FMT_ARGB4444, { { 12, 4 }, { 8, 4 }, { 4, 4 }, { 0, 4 } }  },
+    { GFX3D_FMT_RGB565,   { { 0, 0 }, { 11, 5 }, { 5, 6 }, { 0, 5 } }  },
+    { GFX3D_FMT_RGB888,   { { 0, 0 }, { 16, 8 }, { 8, 8 }, { 0, 8 } }  },
+    { GFX3D_FMT_XRGB8888, { { 0, 0 }, { 16, 8 }, { 8, 8 }, { 0, 8 } }  },
+};
+
 /* OV0_GRPH_KEY_CLR_LOW and _HIGH, 8-bit ARGB limits on the widened pixel
    [1], as a range key on the stored pixel of the frame's format: each
    channel's lowest and highest value that widens into its limits. Every
    channel is in range just where every widened one is, since widening
-   keeps the order. A pixel with no alpha has the full one, FFh. At 8 bpp
-   the index stands in every colour channel [2]. 0 when no pixel is in
-   range. */
+   keeps the order. The colour channels widen as DAC_EXPAND_MODE says, a
+   1- or 4-bit alpha by repeat [1]; a pixel with no alpha has the full
+   one, FFh. An index takes the range its channels share. 0 when no pixel
+   is in range. */
 static int
 graphics_range(gfx3d_format_t format, gfx3d_widen_t widen, uint32_t low, uint32_t high, gfx3d_color_key_t *key)
 {
-    static const channel_t argb1555[4] = {
-        { 15, 1 },
-        { 10, 5 },
-        { 5,  5 },
-        { 0,  5 }
-    };
-    static const channel_t rgb565[4] = {
-        { 0,  0 },
-        { 11, 5 },
-        { 5,  6 },
-        { 0,  5 }
-    };
-    static const channel_t rgb888[4] = {
-        { 0,  0 },
-        { 16, 8 },
-        { 8,  8 },
-        { 0,  8 }
-    };
-    const channel_t *ch;
+    const channel_t *ch  = NULL;
+    uint32_t         set = 0;
     unsigned int     lo;
     unsigned int     hi;
 
     key->mode   = GFX3D_KEY_RANGE;
     key->format = format;
     key->low = key->high = 0;
-    if ((format != GFX3D_FMT_ARGB1555) && ((high >> 24) < 0xff))
-        return 0;
-    switch (format) {
-        case GFX3D_FMT_CI8:
-            lo        = MAX(MAX((low >> 16) & 0xff, (low >> 8) & 0xff), low & 0xff);
-            hi        = MIN(MIN((high >> 16) & 0xff, (high >> 8) & 0xff), high & 0xff);
-            key->low  = lo;
-            key->high = hi;
-            return lo <= hi;
-        case GFX3D_FMT_ARGB1555:
-            ch = argb1555;
-            break;
-        case GFX3D_FMT_RGB565:
-            ch = rgb565;
-            break;
-        case GFX3D_FMT_RGB888:
-        case GFX3D_FMT_XRGB8888:
-            ch = rgb888;
-            break;
-        default:
-            return 0;
+    for (size_t f = 0; f < (sizeof(key_channels) / sizeof(key_channels[0])); f++) {
+        if (key_channels[f].format == format)
+            ch = key_channels[f].ch;
     }
+    if (!ch || (!ch[0].bits && ((high >> 24) < 0xff)))
+        return 0;
     for (int c = 0; c < 4; c++) {
+        const uint32_t field = ((1u << ch[c].bits) - 1) << ch[c].shift;
+
         if (!ch[c].bits)
             continue;
-        if (!channel_range(ch[c].bits, widen, (low >> (24 - 8 * c)) & 0xff, (high >> (24 - 8 * c)) & 0xff, &lo, &hi))
+        if (!channel_range(ch[c].bits, c ? widen : GFX3D_WIDEN_REPEAT, (low >> (24 - 8 * c)) & 0xff,
+                           (high >> (24 - 8 * c)) & 0xff, &lo, &hi))
             return 0;
-        key->low |= lo << ch[c].shift;
-        key->high |= hi << ch[c].shift;
+        if (set & field) {
+            lo = MAX(lo, (key->low & field) >> ch[c].shift);
+            hi = MIN(hi, (key->high & field) >> ch[c].shift);
+            if (lo > hi)
+                return 0;
+        }
+        key->low  = (key->low & ~field) | (lo << ch[c].shift);
+        key->high = (key->high & ~field) | (hi << ch[c].shift);
+        set |= field;
     }
     return 1;
 }

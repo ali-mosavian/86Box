@@ -18,7 +18,9 @@
  *          controller's space, in rows or, with
  *          CRTC_OFFSET_CNTL's CRTC_TILE_EN, in macro tiles
  *          (vid_ati_radeon_surface.c), and gfx3d composes each line
- *          through the palette [1]. A tiled start is decoded the way
+ *          through the palette [1]. aRGB 4444's 4-bit channels widen as
+ *          DAC_EXPAND_MODE says, as 5- and 6-bit ones do, and aIndex 88's
+ *          low byte is an index [1]. A tiled start is decoded the way
  *          xf86-video-ati computes it: the 2 KB tile, its row and the
  *          byte in the row [3]. The svga core's scan address counts the
  *          display's lines (a row offset of 8 bytes), so double scan and
@@ -93,8 +95,7 @@
  *          reads back through CRTC_V_TOTAL_DISP the CRT12 it wrote [4].
  *
  *          Not modelled: the hardware icon, CRTC2 and the secondary
- *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), the aRGB 4444 and
- *          aIndex 88 depths (no gfx3d frame source), a display outside
+ *          palette (DAC_CNTL2 PALETTE_ACCESS_CNTL), a display outside
  *          video memory, DAC_CRC_FIELD, the VGA CRTC's shadow set, and
  *          the other mirror bits the guide gives: CRT0C and CRT0D of
  *          CRTC_OFFSET, CRT13 of CRTC_PITCH, CRT18 of CRTC_VLINE.
@@ -488,13 +489,14 @@ dac_lookup(radeon_t *dev)
 /* ------------------------------------------------------------------ */
 /* Scan-out.                                                           */
 /* ------------------------------------------------------------------ */
-/* CRTC_PIX_WIDTH's formats [1]; 0 for none gfx3d shows. aRGB 8888's and
-   1555's alpha are not shown. */
+/* CRTC_PIX_WIDTH's formats [1]; 0 for none gfx3d shows. aRGB 8888's,
+   1555's and 4444's alpha and aIndex 88's are not shown. */
 static gfx3d_format_t
 pixel_format(uint32_t pix_width, int *shown)
 {
     static const gfx3d_format_t formats[] = { 0, GFX3D_FMT_I4, GFX3D_FMT_CI8, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB565,
-                                              GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888 };
+                                              GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB4444,
+                                              GFX3D_FMT_AI88 };
 
     *shown = (pix_width >= 1) && (pix_width < (sizeof(formats) / sizeof(formats[0])));
     return *shown ? formats[pix_width] : GFX3D_FMT_CI8;

@@ -3842,6 +3842,72 @@ overlay_key_mix_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* Pixel (x, y) of a 640-pixel 16 bpp frame at video memory 0. */
+static void
+frame16(int x, int y, uint16_t v)
+{
+    dev->svga.vram[y * 1280 + x * 2]     = (uint8_t) v;
+    dev->svga.vram[y * 1280 + x * 2 + 1] = (uint8_t) (v >> 8);
+}
+
+/* A linear palette ramp, entry 5 blue. */
+static void
+palette_ramp(void)
+{
+    wr(RADEON_PALETTE_INDEX, 0);
+    for (uint32_t i = 0; i < 256; i++)
+        wr(RADEON_PALETTE_DATA, (i == 5) ? 0x0000ff : i * 0x010101);
+}
+
+/* CRTC_PIX_WIDTH 7, aRGB 4444, and 8, aIndex 88 (M6 RRG p. 2-209): the
+   4-bit colour channels widen as DAC_EXPAND_MODE says, zero filled or
+   repeated, then go through the palette; aIndex 88's low byte is an
+   index; the alpha is not shown. The overlay's keyer compares the
+   widened channels and the 4-bit alpha repeated whatever DAC_EXPAND_MODE
+   says; aIndex 88's index stands in every colour channel. Pixel 400 of
+   line 10 lies outside the overlay's window, 250 under its red half. */
+static void
+alpha_depth_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7000_pci_device, 7);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    palette_ramp();
+    frame16(400, 10, 0x8a5f);
+    frame16(250, 10, 0x8a5f);
+    wr(RADEON_DAC_CNTL, 0xff600102);
+    CHECK(draw_line(10)[400] == 0xffa050f0);
+    wr(RADEON_DAC_CNTL, 0xff604102);
+    CHECK(draw_line(10)[400] == 0xffaa55ff);
+    wr(RADEON_DAC_CNTL, 0xff600102);
+    wr(0x04ec, 0x88a050f0);
+    wr(0x04f0, 0x88a050f0);
+    wr(0x04f4, 0x00000020);
+    line = overlay_line(10);
+    CHECK(line[250] == 0xfffb0000 && line[50] == 0xff000000);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+
+    overlay_open(&ati_radeon7000_pci_device, 8);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    palette_ramp();
+    frame16(400, 10, 0x7f05);
+    frame16(250, 10, 0x7f05);
+    frame16(260, 10, 0x7e05);
+    CHECK(draw_line(10)[400] == 0xff0000ff);
+    wr(0x04ec, 0x7f050505);
+    wr(0x04f0, 0x7f050505);
+    wr(0x04f4, 0x00000020);
+    line = overlay_line(10);
+    CHECK(line[250] == 0xfffb0000 && line[260] == 0xff0000ff && line[50] == 0xff000000);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -11722,6 +11788,7 @@ main(void)
     overlay_vscan_tests();
     overlay_index_key_tests();
     overlay_key_mix_tests();
+    alpha_depth_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();
