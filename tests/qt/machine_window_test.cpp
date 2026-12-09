@@ -341,6 +341,8 @@ TEST_F(MachineWindowTest, ClosingAsksWhatHappensToTheMachine)
     machine.closeFlow.kept = CloseFlow::Asks;
     window->close();
     EXPECT_TRUE(texts().contains("MS-DOS 6.22 is still running"));
+    // A slip on Close can't turn the machine off for good
+    EXPECT_TRUE(texts().contains("Shut it down is never kept as the answer: it is asked every time."));
     EXPECT_TRUE(window->isVisible());
     EXPECT_TRUE(machine.calls.contains("dialogOpen:true"));
     ASSERT_TRUE(clickText(window, QStringLiteral("Pause it")));

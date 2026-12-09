@@ -117,7 +117,7 @@ EmulatorCloseFlow::step() const
 void
 EmulatorCloseFlow::close(Action how, bool remember)
 {
-    if (remember)
+    if (remember && AppSettings::keepsCloseAction(how))
         store(how);
     if (!supervised || (how == Ask))
         how = ShutDown;

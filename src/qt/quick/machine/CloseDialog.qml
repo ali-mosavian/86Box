@@ -1,6 +1,7 @@
 // What closing the window does to a machine that still runs: keep it
 // running, pause it, or shut it down, and whether to always do that for this
-// machine. MachineWindow opens it when closing asks.
+// machine; Shut it down is never kept, it is asked every time. MachineWindow
+// opens it when closing asks.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -70,6 +71,15 @@ Dialog {
                 }
             }
         }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        text: qsTr("Shut it down is never kept as the answer: it is asked every time.")
+        color: Theme.fg3
+        font.pixelSize: Theme.smallSize
+        wrapMode: Text.Wrap
     }
 
     footerStart: CheckBox {

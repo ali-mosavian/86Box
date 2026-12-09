@@ -39,6 +39,9 @@ bool guestTakesSystemKeys(int systemKeys, bool fullScreen);
 CloseFlow::Action closeAction(const char *machinesOwn, int windowCloseAction);
 /* The name a machine keeps for an answer, or none where it is the app's */
 const char *keptCloseAction(CloseFlow::Action action, int windowCloseAction);
+/* Whether an answer may be kept as the machine's own: Shut it down never
+   is, so a slip on Close can't turn the machine off unasked */
+bool keepsCloseAction(CloseFlow::Action action);
 
 /* The questions the window asks before it acts on the machine */
 enum class Question {

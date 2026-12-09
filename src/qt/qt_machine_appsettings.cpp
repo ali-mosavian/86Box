@@ -65,9 +65,10 @@ AppSettings::guestTakesSystemKeys(int systemKeys, bool fullScreen)
 CloseFlow::Action
 AppSettings::closeAction(const char *machinesOwn, int windowCloseAction)
 {
+    /* One an older build kept and this one never keeps asks again */
     for (int i = CloseFlow::Ask; machinesOwn && (i <= CloseFlow::ShutDown); ++i) {
         if (!std::strcmp(machinesOwn, closeNames[i]))
-            return CloseFlow::Action(i);
+            return keepsCloseAction(CloseFlow::Action(i)) ? CloseFlow::Action(i) : CloseFlow::Ask;
     }
     return appsCloseAction(windowCloseAction);
 }
@@ -76,6 +77,12 @@ const char *
 AppSettings::keptCloseAction(CloseFlow::Action action, int windowCloseAction)
 {
     return (action == appsCloseAction(windowCloseAction)) ? nullptr : closeNames[action];
+}
+
+bool
+AppSettings::keepsCloseAction(CloseFlow::Action action)
+{
+    return action != CloseFlow::ShutDown;
 }
 
 bool
