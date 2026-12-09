@@ -126,6 +126,7 @@ Rectangle {
                             required property int index
 
                             width: parent.width
+                            place: index
                             effect: root.effects.effects[index] || ({})
                             count: root.count
                             selected: root.effects.selected === index

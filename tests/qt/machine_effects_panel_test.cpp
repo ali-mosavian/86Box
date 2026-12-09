@@ -222,3 +222,21 @@ TEST_F(ScreenEffectsPanelTest, AValueShowsAsManyDecimalsAsItsStep)
     openPanel();
     EXPECT_NE(findItem(window->contentItem(), itemWith("QQuickTextInput", "text", QStringLiteral("0.50"))), nullptr);
 }
+
+/* Each row took the delegate's index for its own, as 0, so only the first
+   moved; the panel scrolls here, as in a short window */
+TEST_F(ScreenEffectsPanelTest, ARowIsDraggedByItsGripWhereThePanelScrolls)
+{
+    window->resize(1200, 360);
+    openPanel();
+    QQuickItem *grip = findItem(window->contentItem(), itemWith("QQuickItem", "objectName", QStringLiteral("grip scanlines-sharp")));
+    ASSERT_NE(grip, nullptr);
+    const QPoint from = grip->mapToScene(QPointF(grip->width() / 2, grip->height() / 2)).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, {}, from);
+    for (int up = 4; up <= 40; up += 4)
+        QTest::mouseMove(window, from - QPoint(0, up));
+    QTest::mouseRelease(window, Qt::LeftButton, {}, from - QPoint(0, 40));
+    settle(window);
+    ASSERT_EQ(machine.effectStore.stored.effects.size(), 2);
+    EXPECT_EQ(machine.effectStore.stored.effects.at(0).path, FakeEffectsStore::path(2));
+}

@@ -13,7 +13,8 @@ Rectangle {
 
     // { name, path, on, needs, problem, changed }
     property var effect: ({})
-    property int index: 0
+    // Where it is in the list; not "index", which a delegate's own hides
+    property int place: 0
     property int count: 0
     property bool selected: false
 
@@ -58,6 +59,7 @@ Rectangle {
 
             // Six dots to drag the row by
             Item {
+                objectName: "grip " + (root.effect.name || "")
                 implicitWidth: 12
                 implicitHeight: 18
 
@@ -87,8 +89,8 @@ Rectangle {
                     onActiveChanged: {
                         if (active)
                             return
-                        const to = Math.max(0, Math.min(root.count - 1, root.index + Math.round(translation.y / root.height)))
-                        if (to !== root.index)
+                        const to = Math.max(0, Math.min(root.count - 1, root.place + Math.round(translation.y / root.height)))
+                        if (to !== root.place)
                             root.moveRequested(to)
                     }
                 }
@@ -121,9 +123,9 @@ Rectangle {
                 size: "small"
                 kind: "quiet"
                 iconName: "up"
-                enabled: root.index > 0
+                enabled: root.place > 0
                 Accessible.name: qsTr("Move %1 up").arg(root.effect.name || "")
-                onClicked: root.moveRequested(root.index - 1)
+                onClicked: root.moveRequested(root.place - 1)
             }
 
             Button {
@@ -131,9 +133,9 @@ Rectangle {
                 size: "small"
                 kind: "quiet"
                 iconName: "down"
-                enabled: root.index < root.count - 1
+                enabled: root.place < root.count - 1
                 Accessible.name: qsTr("Move %1 down").arg(root.effect.name || "")
-                onClicked: root.moveRequested(root.index + 1)
+                onClicked: root.moveRequested(root.place + 1)
             }
 
             Button {
