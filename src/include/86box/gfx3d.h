@@ -1908,7 +1908,10 @@ typedef struct gfx3d_subpicture_t {
 /* An overlay's keys in place of its key, as the ATI Mach64's OVERLAY_KEY_CNTL compares and mixes them. graphics
    compares the pixel of frame at the screen pixel, as stored (OFF: never matches, nor where the pixel lies outside
    its memory), video the overlay's pixel as RGB888, its top byte 0; the overlay shows where bit (graphics matched * 2
-   + video matched) of mix is set. */
+   + video matched) of mix is set. With video_ahead video compares, top byte 0, the bytes the matrix takes: V (or under
+   rgb_matrix red) in 23:16, Y (green) in 15:8 and U (blue) in 7:0, after the filters, signed_chroma, gains and
+   subpicture, each held to 0 to 255, and with the controls ahead of them; an RGB source without rgb_matrix compares
+   its pixel still. */
 typedef struct gfx3d_overlay_keys_t {
     int               enable;
     gfx3d_surface_t   frame; /* the displayed pixels, of 1 to 4 bytes; pixel (x + frame_dx, y + frame_dy) at screen pixel (x, y) */
@@ -1917,6 +1920,7 @@ typedef struct gfx3d_overlay_keys_t {
     uint8_t           mix;
     int               frame_dx; /* the frame's column of the screen's first pixel */
     int               frame_dy; /* the frame's row of the screen line, less the line */
+    int               video_ahead; /* video compares the bytes ahead of the matrix */
 } gfx3d_overlay_keys_t;
 
 /* An overlay's four-tap filters, in place of its two-tap ones. taps[a][p][f][t] weighs tap t of axis a (0 x, 1 y) for

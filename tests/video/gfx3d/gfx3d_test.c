@@ -12828,6 +12828,19 @@ ref_overlay_matrix(const gfx3d_overlay_t *o, int controls, int64_t yy, int64_t u
     return ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
 }
 
+/* Y, U and V each held to 0 to 255, V in 23:16, Y in 15:8 and U in 7:0: what a video key ahead of the matrix
+   compares. */
+static uint32_t
+ref_lanes(int64_t yy, int64_t uu, int64_t vv)
+{
+    const int64_t c[3] = { vv, yy, uu };
+    uint32_t      out  = 0;
+
+    for (int n = 0; n < 3; n++)
+        out |= (uint32_t) ((c[n] < 0) ? 0 : ((c[n] > 255) ? 255 : c[n])) << (16 - 8 * n);
+    return out;
+}
+
 /* The overlay's pixel (i, j) over screen pixel (x, y) of the line's d; *stores whether it shows. j counts the screen's
    lines from the overlay's top, the source's row j >> y_shift of them. */
 static uint32_t
@@ -12844,6 +12857,7 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     int64_t                uu;
     int64_t                vv;
     uint32_t               out;
+    uint32_t               lanes;
 
     *stores = 0;
     if (!o->keys.enable && (o->key.mode == GFX3D_KEY_EQUAL) && ((d ^ o->key.key) & o->key.mask))
@@ -12912,19 +12926,24 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
                 uu = c[1];
                 vv = c[2];
             }
-            out = ref_overlay_matrix(o, 0, yy, uu, vv);
+            lanes = ref_lanes(yy, uu, vv);
+            out   = ref_overlay_matrix(o, 0, yy, uu, vv);
         } else {
             const int64_t cb = uu - 128;
             const int64_t cr = vv - 128;
 
-            yy  = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
-            uu  = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
-            vv  = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
-            out = ref_overlay_matrix(o, 1, yy, uu, vv);
+            lanes = ref_lanes(yy, uu, vv); /* ahead of the controls */
+            yy    = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
+            uu    = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
+            vv    = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
+            out   = ref_overlay_matrix(o, 1, yy, uu, vv);
         }
     }
-    if (!yuv && o->rgb_matrix) /* the filtered channels as Y green, U blue and V red */
-        out = ref_overlay_matrix(o, 0, (out >> 8) & 0xff, out & 0xff, (out >> 16) & 0xff);
+    if (!yuv) { /* the filtered channels, red V, green Y and blue U */
+        lanes = out;
+        if (o->rgb_matrix)
+            out = ref_overlay_matrix(o, 0, (out >> 8) & 0xff, out & 0xff, (out >> 16) & 0xff);
+    }
     if (!ok)
         return d;
     if (o->keys.enable) {
@@ -12939,7 +12958,7 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
         for (int b = 0; b < bytes; b++) /* with wrap, each byte modulo the memory's size */
             raw |= (uint32_t) ref_wrapped_byte(kk->frame.wrap, a + b, &in) << (8 * b);
         g = in && ref_key_matches(&kk->graphics, raw);
-        if (!((kk->mix >> (g * 2 + ref_key_matches(&kk->video, out))) & 1))
+        if (!((kk->mix >> (g * 2 + ref_key_matches(&kk->video, kk->video_ahead ? lanes : out))) & 1))
             return d;
     }
     *stores = 1;
@@ -13507,6 +13526,96 @@ test_compose_overlay_rgb_matrix(void)
     }
 }
 
+/* Whether overlay o shows over a line pixel 5A5A5Ah, a colour it never takes. */
+static int
+video_key_shows(const gfx3d_overlay_t *o)
+{
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    uint32_t       line[1]  = { 0x115a5a5a };
+
+    gfx3d_compose_overlay(&scan_mem, o, 0, line, 0, 1);
+    return line[0] != 0x115a5a5a;
+}
+
+/* The video key ahead of the matrix: graphics OFF, mix 0Ah (where video matched), video RANGE 700000h to 90FFFFh,
+   V (red) 70h to 90h. A YUYV pixel of Y 10h, U and V 80h shows with video_ahead and not without, as it converts to
+   black; halfway between pairs of V 60h and A0h a bilinear overlay keys on the mean 80h, the nearest V 60h not. V
+   stored 00h keys under signed_chroma, V A0h under gains taking it to 80h, and V 80h under controls taking it to 0.
+   An RGB565 texel F800h under an inverting ramp keys on its pixel 00FFFFh without rgb_matrix (red 00h to 10h), with
+   video_ahead or not, and with rgb_matrix on its red FFh (F0h to FFh), not its pixel 47FFFFh. */
+static void
+test_compose_overlay_video_key(void)
+{
+    static uint32_t ramp[256];
+    gfx3d_overlay_t o;
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_YUYV;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.chroma_x            = (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 }; /* halfway between pairs 0 and 1 */
+    o.keys.enable         = 1;
+    o.keys.video          = (gfx3d_color_key_t) { GFX3D_KEY_RANGE, GFX3D_FMT_XRGB8888, 0, 0, 0x700000, 0x90ffff };
+    o.keys.mix            = 0x0a;
+    for (int p = 0; p < 2; p++) { /* Y, U, Y, V */
+        scan[4 * p]     = 0x10;
+        scan[4 * p + 1] = 0x80;
+        scan[4 * p + 2] = 0x10;
+        scan[4 * p + 3] = 0x80;
+    }
+    CHECK(!video_key_shows(&o));
+    o.keys.video_ahead = 1;
+    CHECK(video_key_shows(&o));
+
+    scan[3] = 0x60; /* V of pairs 0 and 1 */
+    scan[7] = 0xa0;
+    CHECK(!video_key_shows(&o));
+    o.filter_x = 1;
+    CHECK(video_key_shows(&o));
+    o.filter_x = 0;
+
+    scan[3] = 0x00;
+    CHECK(!video_key_shows(&o));
+    o.signed_chroma = 1;
+    CHECK(video_key_shows(&o));
+    o.signed_chroma = 0;
+
+    scan[3] = 0xa0;
+    CHECK(!video_key_shows(&o));
+    o.gains = (gfx3d_video_gains_t) { 1, 0, 0, 0, 0 }; /* U and V 128 */
+    CHECK(video_key_shows(&o));
+    memset(&o.gains, 0, sizeof(o.gains));
+
+    scan[3]    = 0x80;
+    o.controls = (gfx3d_video_controls_t) { 1, 4096, 0, 0, 0 }; /* U and V 0 */
+    CHECK(video_key_shows(&o));
+    memset(&o.controls, 0, sizeof(o.controls));
+
+    o.source.format   = GFX3D_FMT_RGB565;
+    o.palette         = ramp;
+    scan[0]           = 0x00; /* F800h */
+    scan[1]           = 0xf8;
+    o.keys.video.low  = 0x000000;
+    o.keys.video.high = 0x10ffff;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 0;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 1;
+    o.rgb_matrix       = 1;
+    CHECK(!video_key_shows(&o));
+    o.keys.video.low  = 0xf00000;
+    o.keys.video.high = 0xffffff;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 0;
+    CHECK(!video_key_shows(&o));
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -13870,7 +13979,7 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 27000; n++) {
+    for (int n = 0; n < 30000; n++) {
         gfx3d_overlay_t    o;
         const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
@@ -13880,6 +13989,7 @@ test_compose_overlay(void)
         const int          merges = n >= 18000; /* and those before a merge */
         const int          signs  = n >= 21000; /* and those before signed chroma */
         const int          lanes  = n >= 24000; /* and those before an RGB source through the matrix */
+        const int          ahead  = n >= 27000; /* and those before a video key ahead of the matrix */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -14044,6 +14154,8 @@ test_compose_overlay(void)
             o.signed_chroma = scan_next() % 2;
         if (lanes)
             o.rgb_matrix = scan_next() % 2;
+        if (ahead)
+            o.keys.video_ahead = scan_next() % 2;
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
@@ -14154,6 +14266,7 @@ main(void)
     test_compose_overlay_merge();
     test_compose_overlay_signed_chroma();
     test_compose_overlay_rgb_matrix();
+    test_compose_overlay_video_key();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();
