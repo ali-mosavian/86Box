@@ -827,6 +827,32 @@ TEST_F(MachineWindowTest, InFullScreenTheBarLeavesThePausedNoticeShowing)
     EXPECT_FALSE(barRect.intersects(pillRect)) << barRect.bottom() << " " << pillRect.top();
 }
 
+/* With the top bar hidden, the mouse at the window's top edge brings the
+   bar over the picture, as in full screen, so its More menu can show the
+   top bar again; the bar's keys bring it too */
+TEST_F(MachineWindowTest, AHiddenTopBarComesWithTheMouseAtTheTopEdge)
+{
+    machine.setTopBarShown(false);
+    settle(window);
+    const int middle = window->width() / 2;
+    QTest::mouseMove(window, QPoint(middle, window->height() / 2));
+    settle(window);
+    EXPECT_FALSE(texts().contains("Power"));
+
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
+    EXPECT_TRUE(texts().contains("Power"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_FALSE(texts().contains("Power"));
+
+    QTest::mouseMove(window, QPoint(middle, 1));
+    settle(window);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Screen")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Show the top bar")));
+    EXPECT_TRUE(machine.topBarShown());
+    EXPECT_FALSE(machine.fullScreen());
+}
+
 /* With the keyboard on the full-screen bar, the hint names the keys of Show
    the bar in full screen */
 TEST_F(MachineWindowTest, TheFullScreenHintNamesTheBarsOwnKeys)

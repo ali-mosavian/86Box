@@ -1,8 +1,9 @@
-// The bar over a machine in full screen, at the top centre: the name and how
-// it runs, the main actions, the device in use, a screenshot, Power, More
-// and Leave full screen. The mouse at the top edge shows it, or its keys,
-// which also move the keyboard to it: Tab and the arrows walk it, Escape
-// gives the keyboard back. MachineWindow holds it.
+// The bar over a machine's picture, at the top centre, in full screen or in
+// a window whose top bar is hidden: the name and how it runs, the main
+// actions, the device in use, a screenshot, Power, More and full screen.
+// The mouse at the top edge shows it, or its keys, which also move the
+// keyboard to it: Tab and the arrows walk it, Escape gives the keyboard
+// back. MachineWindow holds it.
 import QtQuick
 import QtQuick.Layouts
 import Beigebox.Ui
@@ -110,12 +111,14 @@ FocusScope {
         }
 
         Button {
+            readonly property bool full: root.machine !== null && root.machine.fullScreen
+
             size: "small"
             kind: "quiet"
-            iconName: "shrink"
-            text: qsTr("Leave full screen")
+            iconName: full ? "shrink" : "expand"
+            text: full ? qsTr("Leave full screen") : qsTr("Full screen")
             hint: root.keys("fullscreen")
-            onClicked: root.machine.fullScreen = false
+            onClicked: root.machine.fullScreen = !full
         }
     }
 }

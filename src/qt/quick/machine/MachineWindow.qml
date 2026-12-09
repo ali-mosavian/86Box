@@ -24,6 +24,9 @@ Window {
     // The bars it shows as a plain window, which full screen hides
     readonly property bool topBarWanted: machine !== null && machine.topBarShown
     readonly property bool stripWanted: machine !== null && machine.stripShown
+    // The bar comes over the picture with the mouse at the top edge: in
+    // full screen, and in a window whose top bar is hidden
+    readonly property bool floating: full || (machine !== null && !topBarWanted)
     // Their room under the picture as a plain window, which is all the hug
     // sizes: hidden for full screen, they don't size the window to its
     // bare picture on the way
@@ -150,9 +153,9 @@ Window {
         return null
     }
 
-    // The full-screen bar with the keyboard on it
+    // The bar over the picture with the keyboard on it
     function showBarKeys() {
-        if (!full)
+        if (!floating)
             return
         fullBar.keyboard = true
         fullBar.forceActiveFocus()
@@ -338,7 +341,7 @@ Window {
             machine: root.machine
             screen: root.screen
             productName: root.productName
-            coveredTop: root.full ? fullBar.y + fullBar.height : 0
+            coveredTop: root.floating ? fullBar.y + fullBar.height : 0
 
             // Paused by hand, Space resumes; the machine takes no keys then
             Keys.onSpacePressed: event => {
@@ -359,12 +362,13 @@ Window {
         }
     }
 
-    // Full screen: the bar comes with the mouse at the top edge
+    // Full screen, or the top bar hidden: the bar comes with the mouse at
+    // the top edge
     TopEdgeReveal {
         id: reveal
 
         window: root
-        active: root.full
+        active: root.floating
         reach: fullBar.y + fullBar.height + 10
     }
 
@@ -375,8 +379,8 @@ Window {
 
         anchors.horizontalCenter: parent.horizontalCenter
         // Under the bars the system drops over the top, as macOS does
-        y: systemFullScreen.coveredTop + 10
-        visible: root.full && (keyboard || reveal.shown || root.menuOpen)
+        y: (root.full ? systemFullScreen.coveredTop : 0) + 10
+        visible: root.floating && (keyboard || reveal.shown || root.menuOpen)
         machine: root.machine
         screenshotTaken: cameraTick.running
         onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
