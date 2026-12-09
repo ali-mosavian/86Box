@@ -799,17 +799,24 @@ typedef struct gfx3d_texture_t {
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
     gfx3d_layout_t       layout;                        /* rows: level_pitch apart */
-    /* A cube map: six faces of the map's size, face f's level l at level_offset[l] + face_offset[f], modulo 2^32. Its
-       stage reads its coordinates (s, t, w) as the direction (x, y, z) it looks along, at any positive scale, and
-       interpolates them linearly across the screen, never divided by w nor, under perspective, taken times it: a caller
-       gives them times the reciprocal W for perspective. The face is that of the direction's largest component, x
-       before y before z on a tie (Mesa's swrast); its coordinates are OpenGL's and Direct3D's (OpenGL 1.3, "Cube Map
-       Texture Selection"), and it is sampled as a map of its own, with the texture's wraps and filters, no filter
-       reading across faces, at the footprint its face coordinates' derivatives give (or fixed_lod), under any lod_rule
-       but GFX3D_LOD_TRIANGLE_W, which it does not take. A direction of no length, infinite or not a number samples the
-       centre of face 0. Drawn by the interpreter alone, never bumped nor a bump map, never in spans. */
+    /* A cube map: six faces of the map's size, or of their own (face_sizes), face f's level l at level_offset[l] +
+       face_offset[f], modulo 2^32. Its stage reads its coordinates (s, t, w) as the direction (x, y, z) it looks along,
+       at any positive scale, and interpolates them linearly across the screen, never divided by w nor, under
+       perspective, taken times it: a caller gives them times the reciprocal W for perspective. The face is that of the
+       direction's largest component, x before y before z on a tie (Mesa's swrast); its coordinates are OpenGL's and
+       Direct3D's (OpenGL 1.3, "Cube Map Texture Selection"), and it is sampled as a map of its own, with the texture's
+       wraps and filters, no filter reading across faces, at the footprint its face coordinates' derivatives give (or
+       fixed_lod), under any lod_rule but GFX3D_LOD_TRIANGLE_W, which it does not take. A direction of no length,
+       infinite or not a number samples the centre of face 0. Drawn by the interpreter alone, never bumped nor a bump
+       map, never in spans. */
     int      cube;
     uint32_t face_offset[GFX3D_CUBE_FACES];
+    /* faces of sizes of their own: face f a map of 2^face_log2_width[f] x 2^face_log2_height[f] texels, its rows its
+       own width apart, sampled at that size and at the footprint its own texels give; such a cube map samples one
+       level, the first, and clamp_width and clamp_height do not apply to it. 0: every face the map's size. */
+    int          face_sizes;
+    unsigned int face_log2_width[GFX3D_CUBE_FACES];
+    unsigned int face_log2_height[GFX3D_CUBE_FACES];
     /* YUV420, YUV410 and YUV_PLANAR, of one level: U (0) and V (1), a byte each of 2 x 2 texels, 4 x 4 for YUV410,
        2^chroma_log2[0] x 2^chroma_log2[1] for YUV_PLANAR, in planes of their own in its memory, in rows chroma_pitch
        bytes apart; 0: the map's width over the texels a byte covers across, at least 1 */

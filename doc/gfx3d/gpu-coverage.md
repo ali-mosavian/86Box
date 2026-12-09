@@ -52,7 +52,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a texture keyed on its nearest texel or by a `key_rule`; `GFX3D_FILTER_RULE_CELLS`; `GFX3D_LOD_TRIANGLE_W` (`samplable`) | | debt, G1 |
 | `GFX3D_LOD_MAX_DERIVATIVE`, `GFX3D_MIP_OTHER_ALPHA` (`samplable`) | span rules: spans draw in memory | by design |
 | a texture chain split between memories (`gfx3d_texture_split`) | | by design |
-| a cube map (`samplable`) | the shader samples one face of a 2D map | debt: a cube sampler in the shader |
+| a cube map, its faces of the map's size or of their own (`face_sizes`) (`samplable`) | the shader samples one face of a 2D map | debt: a cube sampler in the shader |
 | `GFX3D_WRAP_CLAMP_GL` or `_MIRROR_ONCE_GL` on a map short of its level (`clamp_width`, `clamp_height`; `samplable`) | the shader holds the coordinate to the level | debt: the map's size in the shader |
 | a planar texture with `chroma_filtered` (`samplable`) | the decode converts each texel before the shader filters | debt: the planes in the shader |
 | a texture that samples anisotropically (`gfx3d_texture_anisotropic`; `samplable`) | a host GPU's anisotropy is its own rule | debt: the samples in the shader |

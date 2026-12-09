@@ -910,10 +910,11 @@ gfx3d_level_size(unsigned int log2_size, unsigned int level)
     return 1u << gfx3d_level_log2(log2_size, level);
 }
 
+/* The last level a texture samples: the first alone of a cube map whose faces have sizes of their own (face_sizes). */
 static inline unsigned int
 gfx3d_last_level(const gfx3d_texture_t *tex)
 {
-    return tex->levels ? (tex->levels - 1) : 0;
+    return (tex->levels && !(tex->cube && tex->face_sizes)) ? (tex->levels - 1) : 0;
 }
 
 /* The level that holds texels for a level of detail that selects level: it, or the next one when its parity holds
@@ -953,9 +954,13 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 }
 
 /* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
-   whole bands of rows, a cube map's level its six faces' from the first's to past the last's, a texture whose bytes
-   swap (byte_xor) whole 32-bit words. */
+   whole bands of rows, a cube map's level its six faces' from the first's to past the last's, each of its own size
+   under face_sizes, a texture whose bytes swap (byte_xor) whole 32-bit words. */
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
+
+/* Face f of a cube map as the map of its own it is sampled as: its levels at their offsets moved by face_offset[f],
+   and under face_sizes of the face's size, its rows that width apart, of one level, held to no clamp size. */
+extern void gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *face);
 
 /* Whether a wrap keeps to clamp_width and clamp_height: GFX3D_WRAP_CLAMP and the four after
    GFX3D_WRAP_MIRROR_COMPLEMENT. */

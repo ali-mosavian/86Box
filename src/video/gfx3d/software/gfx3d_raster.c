@@ -463,8 +463,8 @@ cube_face(const float d[3])
     return 4 + (d[2] < 0.0f);
 }
 
-/* Stage i's texel of a cube map: the face its direction picks, at the face's coordinates, and the level of detail of
-   their derivatives, from the direction's by the quotient rule. */
+/* Stage i's texel of a cube map: the face its direction picks (gfx3d_cube_face), at the face's coordinates, and the
+   level of detail of their derivatives in its texels, from the direction's by the quotient rule. */
 static int
 sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
             const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
@@ -490,6 +490,7 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
         sc = 0.0f;
         tc = 0.0f;
     }
+    gfx3d_cube_face(tex, f, &face);
     if (gfx3d_stage_needs_lod(tex)) {
         for (int k = 0; k < 2; k++) {
             const float dsc = (float) cube_axes[f].s_sign * g[k][cube_axes[f].s];
@@ -499,12 +500,8 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
             ds[k] = 0.5f * (dsc * ma - sc * dma) / (ma * ma);
             dt[k] = 0.5f * (dtc * ma - tc * dma) / (ma * ma);
         }
-        lod = footprint_lod(tex, ds[0], dt[0], ds[1], dt[1], NULL);
+        lod = footprint_lod(&face, ds[0], dt[0], ds[1], dt[1], NULL);
     }
-    face      = *tex;
-    face.cube = 0;
-    for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
-        face.level_offset[l] += tex->face_offset[f];
     return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, NULL, in);
 }
 

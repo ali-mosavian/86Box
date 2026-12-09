@@ -240,7 +240,7 @@ shares_bytes(const gfx3d_memory_t *a, const gfx3d_memory_t *b)
 static range_t
 texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int *other)
 {
-    const unsigned int    levels = tex->levels ? tex->levels : 1;
+    const unsigned int    levels = gfx3d_last_level(tex) + 1;
     const gfx3d_memory_t *tmem   = tex->memory ? tex->memory : mem;
     range_t               r      = { 0, 0 };
 

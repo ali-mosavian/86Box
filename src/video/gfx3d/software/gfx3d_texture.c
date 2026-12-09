@@ -357,19 +357,39 @@ stored_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, ui
     *end = *begin + (ci4 ? ((last >> 1) + 1) : ((last + 1) * bpp));
 }
 
-/* A cube map level's bytes over its faces, from face 0's at their offset from it. */
-static void
-cube_bytes(const gfx3d_texture_t *tex, uint64_t *begin, uint64_t *end)
+void
+gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *face)
 {
-    const uint64_t bytes = *end - *begin;
-    uint64_t       lo    = UINT64_MAX;
-    uint64_t       hi    = 0;
+    *face      = *tex;
+    face->cube = 0;
+    for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
+        face->level_offset[l] += tex->face_offset[f];
+    if (!tex->face_sizes)
+        return;
+    face->log2_width     = tex->face_log2_width[f];
+    face->log2_height    = tex->face_log2_height[f];
+    face->levels         = 1;
+    face->level_pitch[0] = 0;
+    face->clamp_width    = 0;
+    face->clamp_height   = 0;
+}
+
+/* A cube map level's bytes over its faces, each as gfx3d_cube_face places it. */
+static void
+cube_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+{
+    gfx3d_texture_t face;
+    uint64_t        lo = UINT64_MAX;
+    uint64_t        hi = 0;
 
     for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
-        const uint64_t at = (uint32_t) (*begin + tex->face_offset[f]);
+        uint64_t at;
+        uint64_t past;
 
+        gfx3d_cube_face(tex, f, &face);
+        stored_bytes(&face, level, &at, &past);
         lo = (at < lo) ? at : lo;
-        hi = ((at + bytes) > hi) ? (at + bytes) : hi;
+        hi = (past > hi) ? past : hi;
     }
     *begin = lo;
     *end   = hi;
@@ -378,9 +398,10 @@ cube_bytes(const gfx3d_texture_t *tex, uint64_t *begin, uint64_t *end)
 void
 gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
-    stored_bytes(tex, level, begin, end);
     if (tex->cube)
-        cube_bytes(tex, begin, end);
+        cube_bytes(tex, level, begin, end);
+    else
+        stored_bytes(tex, level, begin, end);
     for (unsigned int k = 0; gfx3d_format_planar(tex->format) && (k < 2); k++) { /* and from the first plane's first byte to the last's last */
         const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> gfx3d_texture_chroma_log2(tex, 0)) + 1;
         const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> gfx3d_texture_chroma_log2(tex, 1)) + 1;

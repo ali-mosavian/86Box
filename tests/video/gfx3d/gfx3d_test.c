@@ -8803,6 +8803,102 @@ test_cube_map(void)
 #endif
 }
 
+/* Face f's texel (x, y) of test_cube_face_sizes: red f + 1, green y, blue x. */
+static uint16_t
+sized_face_texel(unsigned int f, unsigned int x, unsigned int y)
+{
+    return (uint16_t) (((f + 1) << 11) | (y << 5) | x);
+}
+
+/* The direction that looks at face coordinates (s, t) of +X (f 0) or +Z (f 4). */
+static void
+sized_face_direction(unsigned int f, float s, float t, float d[3])
+{
+    d[0] = f ? (2.0f * s - 1.0f) : 1.0f;
+    d[1] = 1.0f - 2.0f * t;
+    d[2] = f ? 1.0f : (1.0f - 2.0f * s);
+}
+
+/* A cube map whose faces have sizes of their own (face_sizes): a 4x4 +X face among 8x8 faces samples its halves at
+   its size, its rows 4 texels apart whatever level_pitch says, and +Z at 8x8; a footprint of 1.5 texels of an 8x8
+   face magnifies the 4x4 face, its level of detail its own; of two levels it samples the first, and its bytes end at
+   the 4x4 face's last, placed after the others. */
+static void
+test_cube_face_sizes(void)
+{
+    static const float still[3] = { 0.0f, 0.0f, 0.0f };
+    gfx3d_state_t      st;
+    gfx3d_texture_t   *tex = &st.texture[0];
+    uint16_t           line;
+    uint64_t           begin;
+    uint64_t           end;
+    float              d[3];
+    int                wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    gfx3d_texture_reset(tex);
+    tex->log2_width      = 3;
+    tex->log2_height     = 3;
+    tex->level_pitch[0]  = 8;
+    tex->wrap_s          = GFX3D_WRAP_CLAMP;
+    tex->wrap_t          = GFX3D_WRAP_CLAMP;
+    tex->cube            = 1;
+    tex->face_sizes      = 1;
+    tex->level_offset[0] = CUBE;
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        const unsigned int log2 = f ? 3 : 2;
+
+        tex->face_offset[f]      = f ? ((f - 1) * 128) : (5 * 128); /* +X last */
+        tex->face_log2_width[f]  = log2;
+        tex->face_log2_height[f] = log2;
+        for (unsigned int y = 0; y < (1u << log2); y++)
+            for (unsigned int x = 0; x < (1u << log2); x++)
+                gfx3d_store_le(vram + CUBE + tex->face_offset[f] + 2 * ((y << log2) + x), 2, sized_face_texel(f, x, y));
+    }
+
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(&st, d, &line) != sized_face_texel(0, u, v);
+        }
+    for (unsigned int k = 0; k < 8; k++) {
+        sized_face_direction(4, (k + 0.5f) / 8.0f, (7 - k + 0.5f) / 8.0f, d);
+        wrong += cube_drawn(&st, d, &line) != sized_face_texel(4, k, 7 - k);
+    }
+    CHECK(!wrong);
+
+    /* s 0.5 between texels 1 and 2 of the 4x4 face, 3/16 of it a pixel: 0.75 texels, magnified by the nearest filter */
+    {
+        const float ddx[3] = { 0.0f, 0.0f, -0.375f };
+
+        tex->min_filter = GFX3D_FILTER_LINEAR;
+        sized_face_direction(0, 0.5f, 0.375f, d);
+        CHECK(cube_sampled(&st, d, ddx, still).texel[0] == gfx3d_unpack_color(GFX3D_FMT_RGB565, sized_face_texel(0, 2, 1), NULL));
+        tex->min_filter = GFX3D_FILTER_NEAREST;
+    }
+
+    /* one level */
+    tex->levels          = 2;
+    tex->level_offset[1] = CUBE + 1024; /* zeros */
+    tex->mip_filter      = GFX3D_MIP_NEAREST;
+    tex->fixed_lod       = 1;
+    tex->lod             = 1.0f;
+    sized_face_direction(4, 0.6875f, 0.1875f, d);
+    CHECK(cube_drawn(&st, d, &line) == sized_face_texel(4, 5, 1));
+    CHECK(gfx3d_last_level(tex) == 0);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 5 * 128 + 32)));
+
+    /* 0: faces of the map's size */
+    tex->face_sizes = 0;
+    CHECK(gfx3d_last_level(tex) == 1);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 6 * 128)));
+}
+
 /* A cube stage beside a 2D stage with perspective, either first, as a 2D base and a cube environment map: the cube's
    direction is taken as given, the 2D stage's s and t over its own w, and the texels add, the cube's in red and blue,
    the 2D texture's (texel n green n + 1) in green. */
@@ -13300,6 +13396,7 @@ main(void)
     test_attr_pad_unread();
     test_three_textures();
     test_cube_map();
+    test_cube_face_sizes();
     test_cube_map_beside_texture();
     test_batch_keeps_each_state();
     test_guard_drew_triangle();
