@@ -202,6 +202,9 @@ public:
     void openMachineFolder() override { record("openMachineFolder"); }
     void openLogFile() override { record("openLogFile"); }
     bool hasLogFile() const override { return true; }
+    void useScreenAsPicture() override { record("useScreenAsPicture"); }
+    void useAsPicture(const QString &file) override { record("useAsPicture", file); }
+    void undoPicture() override { record("undoPicture"); }
 };
 
 class FakeTools : public MachineTools, Recorder {

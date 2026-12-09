@@ -688,6 +688,34 @@ TEST_F(MachineWindowTest, ASavedScreenshotShowsItsCard)
     EXPECT_TRUE(machine.calls.contains("copyPicture:" + file));
 }
 
+/* More makes the screen as it is now the machine's picture; the notice
+   says so and offers Undo while it shows */
+TEST_F(MachineWindowTest, MoreUsesTheScreenAsItsPictureWithUndo)
+{
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Use this screen as its picture")));
+    EXPECT_TRUE(machine.calls.contains("useScreenAsPicture"));
+    emit machine.saved.pictureChosen(QString());
+    EXPECT_TRUE(shownSoon(QStringLiteral("This screen is now its picture")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Undo")));
+    EXPECT_TRUE(machine.calls.contains("undoPicture"));
+}
+
+/* The screenshot's card offers it as the machine's picture */
+TEST_F(MachineWindowTest, AScreenshotsCardOffersItAsThePicture)
+{
+    QTemporaryDir folder;
+    const QString file = folder.filePath(QStringLiteral("msdos622-0015.png"));
+    QImage        picture(64, 48, QImage::Format_RGB32);
+    picture.fill(Qt::blue);
+    ASSERT_TRUE(picture.save(file));
+    emit machine.saved.screenshotTaken(file, 0);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Use as its picture")));
+    EXPECT_TRUE(machine.calls.contains("useAsPicture:" + file));
+    emit machine.saved.pictureChosen(file);
+    EXPECT_TRUE(shownSoon(QStringLiteral("This screenshot is now its picture")));
+}
+
 TEST_F(MachineWindowTest, ANarrowWindowKeepsEveryButton)
 {
     window->setWidth(1200);

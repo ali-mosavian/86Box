@@ -1,5 +1,6 @@
 // "Screenshot saved" at the top right of a machine's screen: a small picture,
-// the file's name, and Show in folder and Copy. A copied screenshot says
+// the file's name, and Show in folder, Copy and Use as its picture, which
+// makes it the machine's picture in the Library. A copied screenshot says
 // "Screenshot copied" with no name. It goes after four seconds, or once the
 // mouse leaves it. show() brings it.
 import QtQuick
@@ -99,6 +100,12 @@ Item {
                     text: qsTr("Copy")
                     font.pixelSize: Theme.smallSize
                     onClicked: root.machine.files.copyPicture(root.file)
+                }
+
+                LinkButton {
+                    text: qsTr("Use as its picture")
+                    font.pixelSize: Theme.smallSize
+                    onClicked: root.machine.files.useAsPicture(root.file)
                 }
             }
         }

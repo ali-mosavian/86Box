@@ -279,6 +279,11 @@ Window {
     Connections {
         target: root.machine ? root.machine.files : null
 
+        function onPictureChosen(file) {
+            area.notify(file !== "" ? qsTr("This screenshot is now its picture") : qsTr("This screen is now its picture"), "", "check",
+                        qsTr("Undo"), () => root.machine.files.undoPicture())
+        }
+
         function onScreenshotTaken(file, screen) {
             if (screen === 0) {
                 area.showScreenshot(file)

@@ -1,6 +1,7 @@
 // One short notice on a small rounded card, such as "Fast forward is off".
 // Keys go where the text has %1, as in "Press %1 to free the mouse"; an icon
-// may lead it. Notices shows them; it never takes the keyboard.
+// may lead it, and an action, such as Undo, may end it. Notices shows them;
+// it never takes the keyboard.
 import QtQuick
 import Beigebox.Ui
 
@@ -10,6 +11,9 @@ Pill {
     property string text: ""
     property string keys: ""
     property string iconName: ""
+    property string actionText: ""
+
+    signal acted
 
     readonly property int split: keys !== "" ? text.indexOf("%1") : -1
 
@@ -44,5 +48,13 @@ Pill {
         visible: text !== ""
         text: root.split >= 0 ? root.text.slice(root.split + 2).trim() : ""
         font.pixelSize: Theme.smallSize
+    }
+
+    LinkButton {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.actionText !== ""
+        text: root.actionText
+        font.pixelSize: Theme.smallSize
+        onClicked: root.acted()
     }
 }

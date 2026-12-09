@@ -6,9 +6,9 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          MachineFiles, part of the running Machine: its screenshots, and
- *          the folders and log file it keeps. The app implements it over
- *          the emulator; the tests on a fake.
+ *          MachineFiles, part of the running Machine: its screenshots, its
+ *          picture in the Library, and the folders and log file it keeps.
+ *          The app implements it over the emulator; the tests on a fake.
  *
  * Authors: Ali Mosavian
  *
@@ -43,10 +43,19 @@ public:
     Q_INVOKABLE virtual void openLogFile()                    = 0;
     Q_INVOKABLE virtual bool hasLogFile() const               = 0;
 
+    /* Its picture in the Library, apart from its screenshots: the first
+       screen as it is now, or a saved screenshot, becomes the picture and
+       is kept; undo puts back the one it had before */
+    Q_INVOKABLE virtual void useScreenAsPicture()              = 0;
+    Q_INVOKABLE virtual void useAsPicture(const QString &file) = 0;
+    Q_INVOKABLE virtual void undoPicture()                     = 0;
+
 signals:
     /* A screenshot of a screen, by its index, was saved to file, or copied
        when file is empty */
     void screenshotTaken(const QString &file, int screen);
+    /* The picture is now the screen, or the screenshot in file */
+    void pictureChosen(const QString &file);
 };
 
 #endif

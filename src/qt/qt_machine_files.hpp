@@ -8,7 +8,8 @@
  *
  *          EmulatorFiles, the running machine's screenshots and folders for
  *          the Qt Quick window: pictures of its monitors saved where the
- *          emulator saves its own, and its folders opened on the desktop.
+ *          emulator saves its own, the picture the user chooses for the
+ *          Library, and its folders opened on the desktop.
  *
  * Authors: Ali Mosavian
  *
@@ -45,12 +46,17 @@ public:
     void openMachineFolder() override;
     void openLogFile() override;
     bool hasLogFile() const override;
+    void useScreenAsPicture() override;
+    void useAsPicture(const QString &file) override;
+    void undoPicture() override;
 
     /* Takes the pictures a monitor's frames give as they are drawn */
     void watch(MonitorFrames *frames);
 
 private:
     void save(const QImage &picture, int screen, bool copy);
+    /* Notes what MachinePicture answered a choice, for undo, and says so */
+    void chosen(const QByteArray &before, const QString &file);
 
     /* A screenshot asked of a screen's window: which screen, and whether
        it is copied */
@@ -64,6 +70,9 @@ private:
     FramesOf          framesOf;
     int               lastTag = 0;
     QHash<int, Asked> asked;
+    /* The chosen picture before the last choice, empty for none; null
+       when there is nothing to undo */
+    QByteArray chosenBefore;
 };
 
 #endif

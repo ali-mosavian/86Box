@@ -7,7 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          EmulatorFiles: screenshots as the window shows them or as the
- *          machine drew them, saved or copied, and the machine's folders.
+ *          machine drew them, saved or copied, the picture chosen for the
+ *          Library, and the machine's folders.
  *
  * Authors: Ali Mosavian
  *
@@ -22,6 +23,7 @@
 #include <QGuiApplication>
 #include <QUrl>
 
+#include "qt_machinepicture.hpp"
 #include "qt_quick_machine.hpp"
 
 extern "C" {
@@ -143,4 +145,35 @@ bool
 EmulatorFiles::hasLogFile() const
 {
     return log_path[0] && QFileInfo::exists(QString::fromUtf8(log_path));
+}
+
+void
+EmulatorFiles::useScreenAsPicture()
+{
+    if (MonitorFrames *source = framesOf(0))
+        chosen(MachinePicture::choose(QString::fromUtf8(usr_path), source->frame()), QString());
+}
+
+void
+EmulatorFiles::useAsPicture(const QString &file)
+{
+    chosen(MachinePicture::chooseFile(QString::fromUtf8(usr_path), file), file);
+}
+
+void
+EmulatorFiles::chosen(const QByteArray &before, const QString &file)
+{
+    if (before.isNull()) {
+        log->markProblem(tr("The machine's picture could not be saved in %1").arg(QString::fromUtf8(usr_path)), MachineLog::Error);
+        return;
+    }
+    chosenBefore = before;
+    emit pictureChosen(file);
+}
+
+void
+EmulatorFiles::undoPicture()
+{
+    if (!chosenBefore.isNull() && MachinePicture::restore(QString::fromUtf8(usr_path), chosenBefore))
+        chosenBefore = QByteArray();
 }

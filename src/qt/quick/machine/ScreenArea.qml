@@ -21,8 +21,8 @@ FocusScope {
     readonly property GuestScreen guest: guest
     readonly property bool paused: machine !== null && machine.paused
 
-    function notify(text, keys, iconName) {
-        notices.show(text, keys, iconName)
+    function notify(text, keys, iconName, actionText, action) {
+        notices.show(text, keys, iconName, actionText, action)
     }
 
     function showScreenshot(file) {

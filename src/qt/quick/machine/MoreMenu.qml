@@ -1,5 +1,6 @@
 // The More menu of the machine's window: full screen, its devices while the
-// strip is hidden, its hardware and folder; the first screen's size, pixels and
+// strip is hidden, its hardware, folder and picture in the Library; the first
+// screen's size, pixels and
 // shape; volume and fast forward; submenus for the screen, the mouse and
 // keyboard, tools, and help. Every entry of the old window's menus has its
 // place here, in the bars or in Preferences.
@@ -55,6 +56,13 @@ Menu {
         iconName: "folder"
         text: qsTr("Open its folder")
         onTriggered: root.machine.files.openMachineFolder()
+    }
+
+    // The screen as it is now becomes its picture in the Library, kept
+    MenuItem {
+        iconName: "camera"
+        text: qsTr("Use this screen as its picture")
+        onTriggered: root.machine.files.useScreenAsPicture()
     }
 
     MenuSeparator {}
