@@ -31,7 +31,16 @@
  *          against VS_EYE_VECTOR) normalised. A local light is attenuated
  *          with ENABLE_RANGE_ATTEN by 1 / (c + l d + q d^2), or by the
  *          scalar 1/c with CONSTANT_RANGE_ATTEN, and a spot (IS_SPOT) by
- *          (L.S)^exponent inside its cutoff's cosine, S at HWVSPOT [1].
+ *          (L.S)^exponent inside its cutoff's cosine, S at HWVSPOT [1];
+ *          with DUAL_CONE as well, by Direct3D's two cones [4]: ATI's
+ *          Direct3D drivers write the cutoff scalar as 1 / (cos(theta/2)
+ *          - cos(phi/2)) and SS_LIGHT_DCD as -cos(phi/2) times that, so
+ *          L.S * cutoff + DCD, held to 0 to 1, to the exponent (the
+ *          falloff) is Direct3D's spot factor, 0 where it is not above 0
+ *          (traces [2], inferred from their values). A local light
+ *          reaches no vertex whose squared distance passes
+ *          SS_LIGHT_RANGE_CUTOFF: the drivers write Direct3D's range
+ *          squared there [2], Mesa FLT_MAX [1].
  *          The sums start at VS_GLOBAL_AMBIENT; each term is times its
  *          LIGHT_MODEL_CTL source: STATE_PREMULT 1 (the driver has
  *          multiplied the material in, the emissive into the global
@@ -61,8 +70,11 @@
  *          (GL 1.2.1 2.13.1 [3]; Mesa keeps the TCL for two-sided
  *          lighting only while the front and back materials match [1]).
  *
- *          Not modelled, as no trace shows them: LIGHT_ALPHA, the DUAL_CONE ATI's driver sets on its
- *          directional lights, SPECULAR_THRESH and the range cutoff.
+ *          Not modelled: LIGHT_ALPHA, as no trace shows it, the
+ *          DUAL_CONE ATI's drivers set on lights that are no spot, which
+ *          their frames show changes nothing, and SPECULAR_THRESH, the
+ *          N.H the drivers put where (N.H)^shininess falls under 1/512,
+ *          too small to show [2].
  *
  *          Relevant literature:
  *
@@ -72,11 +84,16 @@
  *              and LIGHT_MODEL_CTL) and radeon_state_init.c.
  *
  *          [2] Radeon 7200 traces under ATI's 4.13.7189 driver:
- *              3DMark2000 Game 1 through Direct3D's hardware T&L.
+ *              3DMark2000 Game 1 through Direct3D's hardware T&L; and
+ *              under it and XP's 6.13.3276, a Direct3D 7 probe of
+ *              directional, point and spot lights.
  *
  *          [3] M. Segal, K. Akeley, "The OpenGL Graphics System: A
  *              Specification", version 1.2.1, 1999, 2.13.1 (lighting)
  *              and 3.10 (fog).
+ *
+ *          [4] Microsoft, DirectX 7.0 SDK, "Mathematics of Direct3D
+ *              Lighting" (attenuation, range and spotlight model).
  *
  * Authors: Ali Mosavian
  *
@@ -111,6 +128,7 @@
 #define PL_SPECULAR       0x04
 #define PL_LOCAL          0x08
 #define PL_SPOT           0x10
+#define PL_DUAL_CONE      0x20
 #define PL_RANGE_ATTEN    0x40
 #define PL_CONSTANT_ATTEN 0x80
 
@@ -126,8 +144,10 @@
 #define VS_GLOBAL_AMBIENT 122
 #define VS_FOG_PARAM      123 /* -, C, D */
 
-#define SS_SPOT_EXPONENT  8 /* scalars, each + the light */
+#define SS_LIGHT_DCD      0 /* scalars, each + the light */
+#define SS_SPOT_EXPONENT  8
 #define SS_SPOT_CUTOFF    16
+#define SS_RANGE_CUTOFF   32
 #define SS_CONSTANT_ATTEN 40
 
 enum {
@@ -189,6 +209,8 @@ radeon_tcl_color_begin(const radeon_t *dev, radeon_tcl_color_t *c)
         l->constant      = dev->tcl.scalar[SS_CONSTANT_ATTEN + i];
         l->spot_exponent = dev->tcl.scalar[SS_SPOT_EXPONENT + i];
         l->spot_cutoff   = dev->tcl.scalar[SS_SPOT_CUTOFF + i];
+        l->spot_dcd      = dev->tcl.scalar[SS_LIGHT_DCD + i];
+        l->range         = dev->tcl.scalar[SS_RANGE_CUTOFF + i];
         c->lights++;
     }
 }
@@ -209,30 +231,46 @@ factor(const radeon_tcl_color_t *c, uint32_t model, unsigned term, const radeon_
     }
 }
 
+/* Spot light l's factor at the cosine between its axis and the
+   direction from it. Under DUAL_CONE, Direct3D's two cones [2][4]: the line
+   cosine * SPOT_CUTOFF + DCD, held to 0 to 1, to the exponent, 0 where
+   the line is not above 0; else GL's single cone [1][3]: the cosine to
+   the exponent, 0 below the cutoff. */
+static float
+spot(const radeon_tcl_light_t *l, float cosine)
+{
+    if (l->ctl & PL_DUAL_CONE) {
+        const float t = cosine * l->spot_cutoff + l->spot_dcd;
+
+        return (t > 0.0f) ? powf(fminf(t, 1.0f), l->spot_exponent) : 0.0f;
+    }
+    return (cosine < l->spot_cutoff) ? 0.0f : powf(fmaxf(cosine, 0.0f), l->spot_exponent);
+}
+
 /* Light l's weight at the vertex: 1, or a local light's attenuation and
-   spot, and the direction towards it. */
+   spot, 0 past its range, and the direction towards it. */
 static float
 toward(const radeon_tcl_light_t *l, const float *pos, float *dir)
 {
     float weight = 1.0f;
-    float d;
+    float d2, d;
 
     memcpy(dir, l->position, 3 * sizeof(float));
     if (!(l->ctl & PL_LOCAL))
         return weight;
     for (unsigned k = 0; k < 3; k++)
         dir[k] -= pos[k];
-    d = sqrtf(radeon_tcl_dot3(dir, dir));
+    d2 = radeon_tcl_dot3(dir, dir);
+    d  = sqrtf(d2);
     radeon_tcl_normalise(dir);
+    if (d2 > l->range)
+        return 0.0f;
     if (l->ctl & PL_CONSTANT_ATTEN)
         weight = l->constant;
     else if (l->ctl & PL_RANGE_ATTEN)
         weight = 1.0f / (l->attenuation[0] + l->attenuation[1] * d + l->attenuation[2] * d * d);
-    if (l->ctl & PL_SPOT) {
-        const float cosine = radeon_tcl_dot3(dir, l->spot);
-
-        weight = (cosine < l->spot_cutoff) ? 0.0f : weight * powf(fmaxf(cosine, 0.0f), l->spot_exponent);
-    }
+    if (l->ctl & PL_SPOT)
+        weight *= spot(l, radeon_tcl_dot3(dir, l->spot));
     return isfinite(weight) ? weight : 0.0f;
 }
 

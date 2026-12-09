@@ -280,7 +280,7 @@ typedef struct radeon_clip_vertex_t {
 
 /* A light as a TCL draw takes it: its PER_LIGHT_CTL byte, its colours,
    where it is (a direction towards it, or a local one's position), its
-   half vector or spot direction, its attenuation and spot terms. */
+   half vector or spot direction, its attenuation, spot and range terms. */
 typedef struct radeon_tcl_light_t {
     uint8_t ctl;
     float   ambient[3], diffuse[3], specular[3];
@@ -289,6 +289,8 @@ typedef struct radeon_tcl_light_t {
     float   attenuation[3]; /* constant, linear, quadratic */
     float   constant;       /* the 1 / constant attenuation CONSTANT_RANGE_ATTEN takes */
     float   spot_exponent, spot_cutoff;
+    float   spot_dcd; /* SS_LIGHT_DCD: the dual cone's offset */
+    float   range;    /* SS_LIGHT_RANGE_CUTOFF: the squared distance a local light reaches */
 } radeon_tcl_light_t;
 
 /* The vertex blend UCP_VERT_BLEND_CTL sets up: the matrices a position

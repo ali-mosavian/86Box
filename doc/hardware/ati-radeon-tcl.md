@@ -46,6 +46,7 @@ Traces cited below:
 | XP in-box trace | ati2mtag 6.14.10.6462, Windows XP SP3, Radeon 7200 AGP, DxDiag Direct3D 7, 8 and 9 tests |
 | Mesa 7.7.1 trace | Mesa 7.7.1 r100 DRI, radeon KMS, Debian 6.0, Radeon 7200 AGP and 7000 PCI, Quake III demo four |
 | Catalyst 6.2 trace | Catalyst 6.2, Windows 98 SE, Radeon 7000 PCI, Quake III demo four |
+| Light probe traces | ATI 4.13.7189 Direct3D (Windows 98 SE) and 6.13.3276 (XP SP3), Radeon 7200 AGP, a Direct3D 7 hardware-T&L probe drawing quads lit by directional, point and spot lights, one to eight at once |
 
 ### Which chips have it
 
@@ -317,12 +318,16 @@ Register k holds light 2k in [7:0] and light 2k + 1 in [23:16] (Mesa radeon_reg.
 | 2 / 18 | ENABLE_SPECULAR | Add the light's specular term | Mesa; model |
 | 3 / 19 | IS_LOCAL | Positional light (Mesa: position w ≠ 0) | Mesa radeon_state.c; model |
 | 4 / 20 | IS_SPOT | Spot cone (Mesa: cutoff ≠ 180°) | Mesa radeon_state.c; model |
-| 5 / 21 | DUAL_CONE | Name only; ATI's Direct3D drivers set it on directional lights | Mesa radeon_reg.h; traces |
+| 5 / 21 | DUAL_CONE | With IS_SPOT, Direct3D's two cones on the cutoff scalar and DCD ([Lighting](#lighting)); ATI's Direct3D drivers set it on every light, and without IS_SPOT it changes nothing | Mesa radeon_reg.h; light probe traces and frames |
 | 6 / 22 | ENABLE_RANGE_ATTEN | Attenuate by 1/(c + l·d + q·d²), (q, l, c) at octword 104 + i | Mesa radeon_state.c radeonLightfv, radeon_context.h |
 | 7 / 23 | CONSTANT_RANGE_ATTEN | Attenuate by scalar 40 + i, 1/c; Mesa sets it for a constant term alone | Mesa radeon_state.c radeonLightfv, radeon_context.h |
 
 Mesa sets bits 0–2 together on glEnable(GL_LIGHTi). Both ATI Direct3D drivers write 27h for an enabled directional light
-and 26h for a disabled one (7189 D3D, XP in-box traces). The 7189 GL driver writes 0 (trace).
+and 26h for a disabled one (7189 D3D, XP in-box traces). For a point light they write EFh with a constant attenuation
+alone and 6Fh with a linear or quadratic term, for a spot FFh and 7Fh; bit 7 can stay set from a slot's last local
+light (A7h on a directional one). They give the enabled lights hardware slots of their own, not Direct3D's indices:
+light 3 alone went to slot 0, lights 1 and 2 to slots 2 and 3 (light probe traces). The 7189 GL driver writes 0
+(trace).
 
 ### 2280h and SE_TCL_STATE_FLUSH (2284h)
 
@@ -367,8 +372,8 @@ Octword addresses and names come from Mesa radeon_reg.h. Vectors are (x, y, z, w
 | 64 + i (i 0–7) | VS_LIGHT_AMBIENT | Light i ambient RGBA | Mesa radeon_state.c |
 | 72 + i | VS_LIGHT_DIFFUSE | Light i diffuse RGBA | same |
 | 80 + i | VS_LIGHT_SPECULAR | Light i specular RGBA | same |
-| 88 + i | VS_LIGHT_DIRPOS | Infinite: unit vector towards the light, w 0; local: position (x, y, z, w) | Mesa radeon_state.c |
-| 96 + i | VS_LIGHT_HWVSPOT | Infinite: half vector, w 0; local: negated spot direction, w 0 | Mesa radeon_state.c |
+| 88 + i | VS_LIGHT_DIRPOS | Infinite: unit vector towards the light, w 0; local: position (x, y, z, w) | Mesa radeon_state.c; the Direct3D drivers the same: a directional light's direction negated and normalised, a point or spot light's eye-space position with w 1 (light probe traces) |
+| 96 + i | VS_LIGHT_HWVSPOT | Infinite: half vector, w 0; local: negated spot direction, w 0 | Mesa radeon_state.c; the Direct3D drivers the same, the half vector normalize(L + (0, 0, −1)) without LOCAL_VIEWER (light probe traces) |
 | 104 + i | VS_LIGHT_ATTENUATION | (quadratic, linear, constant, 0) | Mesa radeon_context.h |
 | 112–115 | VS_MATRIX_EYE2CLIP | Projection; Mesa never writes it, both ATI Direct3D drivers do | Mesa radeon_reg.h; traces |
 | 116 + p (p 0–5) | VS_UCP | User clip plane p | Mesa radeon_state.c |
@@ -398,11 +403,11 @@ drivers' IT_MODELVIEW is the inverse transpose of the full 4x4 modelview: rows 0
 
 | Dword | Name | Contents | Source |
 | --- | --- | --- | --- |
-| 0 + i | SS_LIGHT_DCD | Mesa never writes it; the Direct3D drivers write 0 | Mesa radeon_reg.h; traces |
-| 8 + i | SS_LIGHT_SPOT_EXPONENT | Spot exponent | Mesa radeon_state.c |
-| 16 + i | SS_LIGHT_SPOT_CUTOFF | cos(cutoff angle) | Mesa radeon_state.c |
-| 24 + i | SS_LIGHT_SPECULAR_THRESH | Mesa: never written; 7189 D3D: 0.4585 (3EEAC0C7h) with shininess 8; XP: 0 with shininess 0 | Mesa; traces |
-| 32 + i | SS_LIGHT_RANGE_CUTOFF | Mesa: FLT_MAX; Direct3D drivers: 0 | Mesa radeon_state_init.c; traces |
+| 0 + i | SS_LIGHT_DCD | Dual cone offset: a Direct3D spot's −cos(φ/2) / (cos(θ/2) − cos(φ/2)), else 0; Mesa never writes it | Mesa radeon_reg.h; light probe traces |
+| 8 + i | SS_LIGHT_SPOT_EXPONENT | Spot exponent; Direct3D's falloff | Mesa radeon_state.c; light probe traces |
+| 16 + i | SS_LIGHT_SPOT_CUTOFF | cos(cutoff angle); under DUAL_CONE a Direct3D spot's 1 / (cos(θ/2) − cos(φ/2)) | Mesa radeon_state.c; light probe traces |
+| 24 + i | SS_LIGHT_SPECULAR_THRESH | Mesa: never written; Direct3D drivers: 512^(−1/P) for shininess P (0.4585, 3EEAC0C7h, for 8), 0 with specular off | Mesa; traces |
+| 32 + i | SS_LIGHT_RANGE_CUTOFF | Squared distance a local light reaches. Mesa: FLT_MAX; Direct3D drivers: the range squared, or the squared distance where the attenuation falls to 1/255 if nearer; 0 for directional lights | Mesa radeon_state_init.c; traces |
 | 40 + i | (no name) | 1/constant attenuation, FLT_MAX when the constant is 0 | Mesa radeon_state.c |
 | 48 | SS_VERT_GUARD_CLIP_ADJ | Guard band, y, cut | Mesa radeon_reg.h |
 | 49 | SS_VERT_GUARD_DISCARD_ADJ | Guard band, y, discard | same |
@@ -413,8 +418,9 @@ drivers' IT_MODELVIEW is the inverse transpose of the full 4x4 modelview: rows 0
 Mesa writes 1.0 to scalars 48–51 (Mesa radeon_state_init.c), as do the 7189 GL driver and Mesa 7.7.1 (traces). The
 Direct3D drivers write the guard band described under [Clipping](#clipping-and-the-guard-band).
 
-0.4585 is 512^(-1/8), the N·H below which (N·H)^8 drops under 1/512. That fits a specular cut-off threshold and XP's 0
-for shininess 0, but no source says so (inferred).
+0.4585 is 512^(-1/8), the N·H below which (N·H)^8 drops under 1/512; the light probe traces show 512^(−1/P) for P 8, 10
+and 12 on both Direct3D drivers. That fits a specular cut-off threshold, but no source says so (inferred). The range
+cutoff with attenuation (0.3, 0.4, 0.5) and range 100 is 491.66, where 0.3 + 0.4d + 0.5d² = 255 (traces).
 
 ### Size and wrap
 
@@ -497,10 +503,13 @@ light i whose ENABLE is set:
 ```
 infinite light:  L = DIRPOS.xyz                         w_i = 1
 local light:     L = normalize(DIRPOS.xyz - P), d = |DIRPOS.xyz - P|
+                 w_i = 0 if d² > scalar[32+i]            (RANGE_CUTOFF)
                  w_i = scalar[40+i]                      with CONSTANT_RANGE_ATTEN
                      = 1 / (c + l·d + q·d²)              with ENABLE_RANGE_ATTEN   (c, l, q from octword 104+i)
                  IS_SPOT, S = HWVSPOT.xyz:  w_i = 0 if L·S < scalar[16+i],
                                             else w_i · max(L·S, 0)^scalar[8+i]
+                 IS_SPOT and DUAL_CONE:     t = L·S · scalar[16+i] + scalar[i]
+                                            w_i = 0 if t ≤ 0, else w_i · min(t, 1)^scalar[8+i]
 V = normalize(-P) with LOCAL_VIEWER, else normalize(-VS_EYE_VECTOR.xyz)
 H = HWVSPOT.xyz for an infinite light without LOCAL_VIEWER, else normalize(L + V)
 
@@ -524,6 +533,14 @@ each channel clamped to [0, 1], times 255
 | 3 VERTEX_SPECULAR | input specular / 255 | input specular / 255 | name; model |
 
 - Lighting runs only with LIGHTING_ENABLE and COMPUTE_DIFFUSE or COMPUTE_SPECULAR (model).
+- DUAL_CONE gives Direct3D 7's spot factor: with the cutoff 1 / (cos(θ/2) − cos(φ/2)) and DCD −cos(φ/2) times that, t
+  is (ρ − cos(φ/2)) / (cos(θ/2) − cos(φ/2)), 1 inside the inner cone, 0 outside the outer one, to the falloff between
+  (DirectX 7.0 SDK, "Mathematics of Direct3D Lighting"; the meaning read from the light probe traces' values, inferred).
+  For θ = φ the drivers write a cutoff near 294077 for a hard edge. RANGE_CUTOFF holds Direct3D's range squared, so a
+  local light lights nothing past its range, its ambient too, as Direct3D's attenuation of 0 there.
+- The light probe checks the whole equation on 4.13.7189 and 6.13.3276: each cell's inner vertices as Direct3D 7 lights
+  them, within 1.5 565 levels, for directional, point and spot lights, ambient, emissive, specular with and without a
+  local viewer, a moved view and up to eight lights ([Validation](ati-radeon-validation.md)).
 - The output diffuse colour is replaced only under COMPUTE_DIFFUSE (model).
 - ATI's Direct3D drivers premultiply. The 7189 D3D trace has light diffuse colours up to 3.5 and all sources PREMULT.
   The model does not clamp light colours before the sum.
@@ -775,6 +792,30 @@ Mesa's form is one 24-dword vector write `(64 + i, 8)` and one 6-dword scalar wr
 LIGHT_MODEL_CTL's SPECULAR_LIGHTS, COMBINE and LOCAL_LIGHT_VEC_GL from init (Mesa radeon_state.c,
 radeon_state_init.c).
 
+### Point and spot lights
+
+ATI's Direct3D drivers (4.13.7189 and 6.13.3276, light probe traces) write a local light as the directional one above,
+in the same order. A spot light, θ 0.4, φ 1.0, falloff 1, range 100, attenuation (1, 0, 0), 1.5 before a quad at eye
+z 3, pointing along +z:
+
+```
+00000880h 00080058h   000A8881h                    octwords 88, 96, 104, 11 dwords
+  C019999Ah 3FD33333h 3FC00000h 3F800000h          DIRPOS   (-2.4, 1.65, 1.5, 1): eye-space position
+  80000000h 80000000h BF800000h 00000000h          HWVSPOT  (0, 0, -1, 0): the spot direction negated
+  00000000h 00000000h 3F800000h                    ATTENUATION (q 0, l 0, c 1)
+00000882h 00080000h   00008883h C1090286h          scalar 0  DCD -8.56312 = -cos(0.5) / (cos(0.2) - cos(0.5))
+00000882h 00080008h   00008883h 3F800000h          scalar 8  exponent 1 (the falloff)
+00000882h 00080010h   00008883h 411C1F35h          scalar 16 cutoff 9.75762 = 1 / (cos(0.2) - cos(0.5))
+00000882h 00080018h   00028883h 0 461C4000h 3F800000h
+                                                   scalars 24, 32, 40: threshold 0, range cutoff 10000, 1/c 1
+LIGHT_MODEL_CTL 00000205h, PER_LIGHT_CTL_0 002600FFh
+```
+
+A point light writes the same block with PER_LIGHT_CTL EFh (6Fh with a linear or quadratic term), DCD, exponent and
+cutoff 0, and HWVSPOT left as it was; range 0.9 gives the range cutoff 0.81 (3F4F5C29h). Without a local viewer
+(LIGHT_MODEL_CTL 221h) a directional light's HWVSPOT is normalize(L + (0, 0, −1)), and VS_EYE_VECTOR stays (0, 0, 1)
+(traces).
+
 ### Fogged lit draw (ATI 4.13.7189, 3DMark 2000 Game 1)
 
 After the light block above, a lit and fogged draw of 33 indices (7189 D3D trace; matrix uploads as in the next
@@ -905,6 +946,8 @@ PER_LIGHT_CTL_0 = 27h:
 | `tcl_light_space_tests` | LIGHT_IN_MODELSPACE: the normal and a local light's position as fetched, not through the matrices |
 | `tcl_rescale_tests` | RESCALE_NORMALS by VS_EYE_VECTOR.w, then NORMALIZE_NORMALS |
 | `tcl_attenuation_tests` | Light 1's (q, l, c) at octword 105 and CONSTANT_RANGE_ATTEN's 1/c at scalar 41 |
+| `tcl_dual_cone_tests` | The Direct3D drivers' spot (FFh, θ 0.4, φ 1.0: cutoff 9.75762, DCD −8.56312): falloff 1 and 2 in the penumbra, 0 outside the outer cone, held at 1 inside the inner one; without DUAL_CONE, GL's cosine cutoff |
+| `tcl_range_tests` | RANGE_CUTOFF as the range squared: a point light (EFh) 3 away lit under cutoffs 10000 and 9.5, its diffuse and ambient cut under 4; a directional light with cutoff 0 lit |
 
 `BOX_VIDEO_TRACE=1` logs every register and CP access, including each index and data port dword. The driver tables in
 this chapter come from such logs, read packet by packet. `RADEON_GFX3D` picks the gfx3d backend that rasterises TCL
@@ -926,10 +969,9 @@ output. The TCL arithmetic itself runs in `src/video/ati/vid_ati_radeon_tcl*.c` 
 - What VS_MATRIX_EYE2CLIP is used for, given that both Direct3D drivers write it.
 - UCP_VERT_BLEND_CTL bit 15, FORCE_W_TO_ONE, WGT_MINUS_ONE clear, the 7189 GL driver's planes with neither
   IN_CLIP_SPACE nor IN_MODEL_SPACE, and which position IN_MODEL_SPACE tests when blending.
-- LIGHT_NO_NORMAL_AMBIENT_ONLY, LOCAL_LIGHT_VEC_GL, LIGHT_ALPHA and DUAL_CONE.
-- SPECULAR_THRESH (0.4585 = 512^(−1/8) suggests a cut-off), RANGE_CUTOFF (Direct3D writes 0, Mesa FLT_MAX) and
-  SS_LIGHT_DCD.
-- The sense of DIRPOS for Direct3D lights.
+- LIGHT_NO_NORMAL_AMBIENT_ONLY, LOCAL_LIGHT_VEC_GL, LIGHT_ALPHA, and DUAL_CONE without IS_SPOT.
+- SPECULAR_THRESH (512^(−1/P) suggests a cut-off); whether RANGE_CUTOFF is gated by a PER_LIGHT bit, and the dual
+  cone's precision, hold at 1 and value at t ≤ 0 with exponent 0.
 - The lit alpha source.
 - STATE_MULT and the vertex sources when the colour is absent.
 - Whether fog needs LIGHTING_ENABLE (Mesa's comment against the 7189 D3D trace).
@@ -964,8 +1006,8 @@ These are choices of the 86Box model, not established hardware behaviour.
     Z is 0, a missing W or Q is 1.
   - A computed set without TEXGEN_TEXMAT_k_ENABLE, or of an unknown input, is input set k.
   - Bits 15 and 31 of UCP_VERT_BLEND_CTL.
-  - LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY and DUAL_CONE.
-  - SPECULAR_THRESH, RANGE_CUTOFF and SS_LIGHT_DCD.
+  - LIGHT_ALPHA, LOCAL_LIGHT_VEC_GL, LIGHT_NO_NORMAL_AMBIENT_ONLY, and DUAL_CONE without IS_SPOT.
+  - SPECULAR_THRESH.
 - On an RV100 a TCL_ENABLE draw draws nothing.
 - Vertex inputs: each weight is kept from the last vertex that carried it, any draw; no other field is kept.
 - Clipping:
@@ -979,7 +1021,9 @@ These are choices of the 86Box model, not established hardware behaviour.
 - Lighting:
   - The arithmetic is host float32, following GL 1.2.1 on Mesa's layout.
   - The attenuation octword is read as (q, l, c). CONSTANT_RANGE_ATTEN uses scalar 40 + i as the factor.
-  - Spot and attenuation apply to local lights only.
+  - Spot, attenuation and RANGE_CUTOFF apply to local lights only; the cut is d² > RANGE_CUTOFF, in the lighting
+    space.
+  - The dual cone's t is held to 1, and gives 0 at t ≤ 0 whatever the exponent (Direct3D 7's spot factor).
   - Specular is gated by N·L > 0 and SPECULAR_LIGHTS.
   - The PREMULT emissive factor is 0. The PREMULT alpha is VS_GLOBAL_AMBIENT.w.
   - Light colours are not clamped; the outputs are clamped to [0, 1].
@@ -1019,6 +1063,8 @@ These are choices of the 86Box model, not established hardware behaviour.
   7.4.12–7.4.13: VAP_GB_* guard-band registers (later chip, hint only).
 - M. Segal, K. Akeley, *The OpenGL Graphics System: A Specification*, version 1.2.1, 1999: 2.13.1 (lighting), 3.10
   (fog).
+- Microsoft, DirectX 7.0 SDK documentation, "Mathematics of Direct3D Lighting": attenuation and range, the spotlight
+  model (θ, φ, falloff), the halfway vector with and without a local viewer.
 - [vgamuseum radeon7200.txt](https://vgamuseum.info/images/doc/ati/radeon7200.txt) and
   [radeon7000.txt](https://vgamuseum.info/images/doc/ati/radeon7000.txt): Direct3D and OpenGL caps under Catalyst 6.5 on
   Windows XP (8 lights, 6 clip planes, 4 blend units, no guard band, no sphere mapping).

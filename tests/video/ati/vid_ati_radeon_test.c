@@ -10,6 +10,7 @@
    vid_ati_radeon_gart.c), the host apertures' surfaces
    (vid_ati_radeon_surface.c), the DMA channels (vid_ati_radeon_dma.c), the
    command processor (vid_ati_radeon_cp.c), and the trace. */
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -10174,7 +10175,8 @@ tcl_twoside_tests(void)
 
 /* Lighting with every source STATE_PREMULT, alpha 1, and light 0 an
    infinite one down +z, diffuse red 0.25, nothing else (Mesa's layout,
-   radeon_state.c). */
+   radeon_state.c); every light's range cutoff FLT_MAX, as Mesa sets it
+   (radeon_state_init.c). */
 static void
 tcl_red_light_open(void)
 {
@@ -10184,6 +10186,9 @@ tcl_red_light_open(void)
     tcl_vector(122, 0, 0, 0, 1);
     tcl_vector(72, 0.25f, 0, 0, 0);
     tcl_vector(88, 0, 0, 1, 0);
+    wr(TCL_SCALAR_INDX, 32 | (1u << 16));
+    for (unsigned i = 0; i < 8; i++)
+        wr(TCL_SCALAR_DATA, fl(FLT_MAX));
     wr(TCL_OUT_FMT, 0x80000089);
     wr(TCL_OUT_SEL, 0x00000003);
 }
@@ -10268,6 +10273,102 @@ tcl_attenuation_tests(void)
     wr(TCL_SCALAR_DATA, fl(0.25f));
     tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
     CHECK(near565(px(128, 128), 64, 0, 0));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* tcl_lit lit by light 0 at h above (1, 1, 0.5), the point its corners
+   are all equally far from, with every scalar memory word light 0's spot
+   and range read. */
+static void
+tcl_spot_light(float h, uint32_t ctl, float dcd, float exponent, float cutoff, float range)
+{
+    const float scalars[5] = { dcd, exponent, cutoff, 0, range };
+
+    wr(TCL_PER_LIGHT_0, ctl);
+    tcl_vector(88, 1, 1, 0.5f + h, 1);
+    wr(TCL_SCALAR_INDX, 0 | (8u << 16));
+    for (unsigned i = 0; i < 5; i++)
+        wr(TCL_SCALAR_DATA, fl(scalars[i]));
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+}
+
+/* A local light as ATI's Direct3D drivers send it (7189 and XP 6.13.3276
+   traces of the light probe): octword 104 + i (0, 0, 1), scalar 40 + i
+   1/c 1, the colours premultiplied, and PER_LIGHT_CTL EFh for a point
+   light, FFh for a spot. */
+static void
+tcl_d3d_local_light_open(float red, float green)
+{
+    tcl_red_light_open();
+    tcl_vector(64, 0, green, 0, 0);
+    tcl_vector(72, red, 0, 0, 0);
+    tcl_vector(96, 0, 0, 1, 0);
+    tcl_vector(104, 0, 0, 1, 0);
+    wr(TCL_SCALAR_INDX, 40 | (1u << 16));
+    wr(TCL_SCALAR_DATA, fl(1.0f));
+}
+
+/* Direct3D's spot light on the TCL (7189 and XP traces): IS_SPOT with
+   DUAL_CONE (bit 5), HWVSPOT the spot's direction negated, and the two
+   cones as a line on L.S: for theta 0.4 and phi 1.0 scalar 16 + i holds
+   1 / (cos(theta / 2) - cos(phi / 2)), 9.75762 (411C1F35h), scalar i
+   (SS_LIGHT_DCD) -cos(phi / 2) times that, -8.56312 (C1090286h), scalar
+   8 + i the falloff. The spot factor is that line held to 0 to 1, to the
+   falloff, Direct3D 7's: 7 above, L.S = N.L = 0.92717, the line 0.48388,
+   red 1 x 0.92717 x 0.48388 = 114, falloff 2 55; 2 above, outside the
+   outer cone, 0, falloff 2 too; 50 above, inside the inner cone, the line
+   past 1 but the spot 1, red 0.6 x 0.9984 = 153 (180 unheld). Without
+   DUAL_CONE (Mesa, radeon_state.c) the cutoff is GL's cosine: 0.9 lets 7
+   above through, red 0.92717 x 0.92717 = 219, 0.95 not. */
+static void
+tcl_dual_cone_tests(void)
+{
+    const float dcd = -8.563116f, cutoff = 9.757619f;
+
+    tcl_d3d_local_light_open(1, 0);
+    tcl_spot_light(7, 0xff, dcd, 1, cutoff, 10000);
+    CHECK(near565(px(128, 128), 114, 0, 0));
+    tcl_spot_light(7, 0xff, dcd, 2, cutoff, 10000);
+    CHECK(near565(px(128, 128), 55, 0, 0));
+    tcl_spot_light(2, 0xff, dcd, 2, cutoff, 10000);
+    CHECK(near565(px(128, 128), 0, 0, 0));
+    tcl_vector(72, 0.6f, 0, 0, 0);
+    tcl_spot_light(50, 0xff, dcd, 1, cutoff, 10000);
+    CHECK(near565(px(128, 128), 153, 0, 0));
+
+    tcl_vector(72, 1, 0, 0, 0);
+    tcl_spot_light(7, 0xdf, 0, 1, 0.9f, 10000);
+    CHECK(near565(px(128, 128), 219, 0, 0));
+    tcl_spot_light(7, 0xdf, 0, 1, 0.95f, 10000);
+    CHECK(near565(px(128, 128), 0, 0, 0));
+    ati_radeon7200_agp_device.close(dev);
+}
+
+/* Direct3D's light range on the TCL (7189 and XP traces): scalar 32 + i,
+   SS_LIGHT_RANGE_CUTOFF, holds the range squared (0.81 for 0.9, 10000 for
+   100; nearer, where the attenuation falls to 1/255), 0 for a directional
+   light. A local light reaches no vertex farther than that, nor does its
+   ambient; Mesa writes FLT_MAX there (radeon_state_init.c). tcl_lit's
+   corners are 3 from the light, 1.5 above (1, 1, 0.5): red 0.75 x 1/3 =
+   64 and green 128 with a cutoff of 10000 or 9.5, none with 4, which a
+   cutoff on the distance would keep. A directional light down +z with a
+   cutoff of 0 stays lit: red 191, green 128. */
+static void
+tcl_range_tests(void)
+{
+    static const float cutoffs[3] = { 10000, 9.5f, 4 };
+
+    tcl_d3d_local_light_open(0.75f, 0.5f);
+    for (unsigned k = 0; k < 3; k++) {
+        tcl_spot_light(1, 0xef, 0, 0, 0, cutoffs[k]);
+        CHECK(near565(px(128, 128), (k < 2) ? 64 : 0, (k < 2) ? 128 : 0, 0));
+    }
+    tcl_vector(88, 0, 0, 1, 0);
+    wr(TCL_SCALAR_INDX, 32 | (1u << 16));
+    wr(TCL_SCALAR_DATA, 0);
+    wr(TCL_PER_LIGHT_0, 0x27);
+    tcl_draw_format(VF_Z | VF_N0 | VF_PKCOLOR, 6, tcl_lit, 3, tcl_tri, 3);
+    CHECK(near565(px(128, 128), 191, 128, 0));
     ati_radeon7200_agp_device.close(dev);
 }
 
@@ -11662,6 +11763,8 @@ main(void)
     tcl_light_space_tests();
     tcl_rescale_tests();
     tcl_attenuation_tests();
+    tcl_dual_cone_tests();
+    tcl_range_tests();
     tcl_blend_tests();
     tcl_tween_tests();
     tcl_texgen_tests();
