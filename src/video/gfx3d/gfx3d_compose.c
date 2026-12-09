@@ -340,6 +340,13 @@ overlay_subpicture(const gfx3d_memory_t *mem, const gfx3d_subpicture_t *sp, uint
         c[ch] = (c[ch] * (15 - k) + (int32_t) ((entry >> (16 - 8 * ch)) & 0xff) * k + 7) / 15;
 }
 
+/* Y, U and V through matrix m to RGB888, then the overlay's palette as a gamma ramp. */
+static uint32_t
+overlay_matrix(const gfx3d_overlay_t *o, const gfx3d_yuv_matrix_t *m, int32_t y, int32_t u, int32_t v)
+{
+    return ramp_rgb(gfx3d_yuv_argb(m, 0, y, u, v) & 0xffffff, o->palette);
+}
+
 /* Y, U and V of overlay pixel i of line j through its gains and subpicture, or its controls, and its matrix to RGB888,
    then its palette as a gamma ramp. */
 static uint32_t
@@ -362,7 +369,7 @@ overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uin
         }
         if (o->subpicture.enable)
             overlay_subpicture(mem, &o->subpicture, i >> o->hold_log2, j, yuv);
-        return ramp_rgb(gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&o->yuv), 0, yuv[0], yuv[1], yuv[2]) & 0xffffff, o->palette);
+        return overlay_matrix(o, gfx3d_yuv_matrix_of(&o->yuv), yuv[0], yuv[1], yuv[2]);
     }
     cb = (int64_t) u - 128;
     cr = (int64_t) v - 128;
@@ -370,7 +377,18 @@ overlay_rgb(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, uint32_t i, uin
     y = (int32_t) (((int64_t) y - 16) * c->contrast / 4096 + c->brightness);
     u = (int32_t) ((cb * c->cosine - cr * c->sine) / 4096);
     v = (int32_t) ((cr * c->cosine + cb * c->sine) / 4096);
-    return ramp_rgb(gfx3d_yuv_argb(&o->yuv, 0, y, u, v) & 0xffffff, o->palette);
+    return overlay_matrix(o, &o->yuv, y, u, v);
+}
+
+/* An RGB source's filtered RGB888 as it shows: with rgb_matrix through the matrix as a YUV pixel of Y its green, U its
+   blue and V its red, and the palette; else as it is, its palette met ahead of the filters. */
+static uint32_t
+overlay_rgb_matrix(const gfx3d_overlay_t *o, uint32_t rgb)
+{
+    if (!o->rgb_matrix)
+        return rgb;
+    return overlay_matrix(o, gfx3d_yuv_matrix_of(&o->yuv), (int32_t) ((rgb >> 8) & 0xff), (int32_t) (rgb & 0xff),
+                          (int32_t) ((rgb >> 16) & 0xff));
 }
 
 /* The bytes of 4:2:2 pair p of row v, its two texels read apart. */
@@ -445,7 +463,8 @@ overlay_weigh(const gfx3d_overlay_t *o, int32_t a, int32_t b, uint32_t w)
     return (a * ((1 << n) - f) + b * f + (1 << (n - 1))) >> n;
 }
 
-/* The RGB888 of an RGB source's texel (u, v), or its blank. */
+/* The RGB888 of an RGB source's texel (u, v) as the filters take it, through the palette but with rgb_matrix, or its
+   blank. */
 static uint32_t
 overlay_color(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, int *ok)
 {
@@ -455,7 +474,7 @@ overlay_color(const gfx3d_memory_t *m, const gfx3d_overlay_t *o, int u, int v, i
     if (!overlay_active_row(o, 0, &v))
         return o->blank[0] & 0xffffff;
     return layer_color(sf->format, overlay_read(m, gfx3d_address(&sf->buffer, u, v, bytes), bytes, sf->wrap, ok), o->widen,
-                       o->palette);
+                       o->rgb_matrix ? NULL : o->palette);
 }
 
 /* Channel c of texel t (pair t for U and V) of row v: Y (0), U (1) or V (2) of a YUV source, red (0), green (1) or
@@ -501,14 +520,15 @@ overlay_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const gfx3d_o
     int32_t                u;
     int32_t                v;
 
-    if (!yuv && !x.w && !y->w) { /* the nearest texel, its colour */
-        *rgb = overlay_color(m, o, x.t, y->t, &ok);
-        return ok;
-    }
     if (!yuv) {
-        *rgb = 0;
-        for (unsigned int channel = 0; channel < 3; channel++)
-            *rgb |= (uint32_t) overlay_value(m, o, channel, &x, y, &ok) << (16 - 8 * channel);
+        if (!x.w && !y->w) /* the nearest texel, its colour */
+            *rgb = overlay_color(m, o, x.t, y->t, &ok);
+        else {
+            *rgb = 0;
+            for (unsigned int channel = 0; channel < 3; channel++)
+                *rgb |= (uint32_t) overlay_value(m, o, channel, &x, y, &ok) << (16 - 8 * channel);
+        }
+        *rgb = overlay_rgb_matrix(o, *rgb);
         return ok;
     }
     if (o->chroma_x.denominator) /* the pairs at steps of their own */
@@ -727,7 +747,7 @@ overlay_kernel_sample(const gfx3d_memory_t *mem, const gfx3d_memory_t *m, const 
 
     overlay_kernel_value(m, o, &l->luma, &x, kn->taps[0][0][x.phase], luma, &ok);
     if (!overlay_yuv(o->source.format)) {
-        *rgb = ((uint32_t) luma[0] << 16) | ((uint32_t) luma[1] << 8) | (uint32_t) luma[2];
+        *rgb = overlay_rgb_matrix(o, ((uint32_t) luma[0] << 16) | ((uint32_t) luma[1] << 8) | (uint32_t) luma[2]);
         return ok;
     }
     if (overlay_planar_steps(o)) {

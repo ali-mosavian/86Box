@@ -12575,7 +12575,8 @@ ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const 
     return (uint32_t) ((ch[0] << 16) | (ch[1] << 8) | ch[2]);
 }
 
-/* Channel c (red 0, green 1, blue 2) of an RGB overlay source's texel (u, v). */
+/* Channel c (red 0, green 1, blue 2) of an RGB overlay source's texel (u, v), through the palette but with
+   rgb_matrix. */
 static int
 ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
 {
@@ -12588,7 +12589,7 @@ ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     for (int b = 0; b < bytes; b++)
         raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) u * bytes + b, ok)
             << (8 * b);
-    return (int) (ref_layer_color(sf->format, raw, o->widen, o->palette) >> (16 - 8 * channel)) & 0xff;
+    return (int) (ref_layer_color(sf->format, raw, o->widen, o->rgb_matrix ? NULL : o->palette) >> (16 - 8 * channel)) & 0xff;
 }
 
 /* a and b by the top n bits of w of 256, rounding. */
@@ -12801,6 +12802,32 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
     }
 }
 
+/* Y, U and V through the overlay's matrix, BT.601 when it is all zero but under the controls, then its palette. */
+static uint32_t
+ref_overlay_matrix(const gfx3d_overlay_t *o, int controls, int64_t yy, int64_t uu, int64_t vv)
+{
+    const int bt601 = !controls && ref_matrix_zero(&o->yuv);
+    int64_t   rgb[3];
+
+    if (bt601) {
+        rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
+        rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
+        rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
+    } else {
+        for (int c = 0; c < 3; c++)
+            rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+    }
+    for (int c = 0; c < 3; c++) {
+        const int64_t shift = bt601 ? 8 : o->yuv.shift;
+        const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
+
+        rgb[c] = (q > 255) ? 255 : q;
+        if (o->palette)
+            rgb[c] = (o->palette[rgb[c]] >> (16 - 8 * c)) & 0xff;
+    }
+    return ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
+}
+
 /* The overlay's pixel (i, j) over screen pixel (x, y) of the line's d; *stores whether it shows. j counts the screen's
    lines from the overlay's top, the source's row j >> y_shift of them. */
 static uint32_t
@@ -12816,7 +12843,6 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     int64_t                yy;
     int64_t                uu;
     int64_t                vv;
-    int64_t                rgb[3];
     uint32_t               out;
 
     *stores = 0;
@@ -12886,34 +12912,19 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
                 uu = c[1];
                 vv = c[2];
             }
-            if (ref_matrix_zero(&o->yuv)) {
-                rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
-                rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
-                rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
-            } else {
-                for (int c = 0; c < 3; c++)
-                    rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
-            }
+            out = ref_overlay_matrix(o, 0, yy, uu, vv);
         } else {
             const int64_t cb = uu - 128;
             const int64_t cr = vv - 128;
 
-            yy = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
-            uu = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
-            vv = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
-            for (int c = 0; c < 3; c++)
-                rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+            yy  = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
+            uu  = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
+            vv  = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
+            out = ref_overlay_matrix(o, 1, yy, uu, vv);
         }
-        for (int c = 0; c < 3; c++) {
-            const int64_t shift = ref_matrix_zero(&o->yuv) ? 8 : o->yuv.shift;
-            const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
-
-            rgb[c] = (q > 255) ? 255 : q;
-            if (o->palette)
-                rgb[c] = (o->palette[rgb[c]] >> (16 - 8 * c)) & 0xff;
-        }
-        out = ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
     }
+    if (!yuv && o->rgb_matrix) /* the filtered channels as Y green, U blue and V red */
+        out = ref_overlay_matrix(o, 0, (out >> 8) & 0xff, out & 0xff, (out >> 16) & 0xff);
     if (!ok)
         return d;
     if (o->keys.enable) {
@@ -13430,6 +13441,72 @@ test_compose_overlay_signed_chroma(void)
         }
 }
 
+/* An RGB source through the matrix: its widened channels filter, then go through yuv as a YUV pixel of Y its green, U
+   its blue and V its red, then the palette. An RGB565 texel F800h shows FF0000h under the lane identity (red from V,
+   green from Y, blue from U), 0000FFh with U and V swapped, B80000h under BT.601 (Y and U 0, V FFh), and without
+   rgb_matrix FF0000h through neither. Texels 0000h and F800h filtered halfway under a ramp of e^2 / 510 show
+   palette[80h]'s red, 20h, with rgb_matrix, and without it the mean of palette[00h]'s and palette[FFh]'s, 40h (the
+   ramp twice, 08h). */
+static void
+test_compose_overlay_rgb_matrix(void)
+{
+    static const gfx3d_yuv_matrix_t identity = {
+        { { 0, 0, 256 }, { 256, 0, 0 }, { 0, 256, 0 } },
+        { 0,             0,             0             },
+        8
+    };
+    static const gfx3d_yuv_matrix_t swapped = {
+        { { 0, 256, 0 }, { 256, 0, 0 }, { 0, 0, 256 } },
+        { 0,             0,             0             },
+        8
+    };
+    static const gfx3d_yuv_matrix_t bt601; /* all zero */
+    static const struct {
+        const gfx3d_yuv_matrix_t *yuv;
+        int                       rgb_matrix;
+        int                       filtered;
+        uint32_t                  want;
+    } cases[] = {
+        { &identity, 1, 0, 0xff0000 },
+        { &swapped,  1, 0, 0x0000ff },
+        { &bt601,    1, 0, 0xb80000 },
+        { &swapped,  0, 0, 0xff0000 },
+        { &identity, 1, 1, 0x200000 },
+        { &identity, 0, 1, 0x400000 }
+    };
+    static uint32_t ramp[256];
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[1];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (e * e / 510) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_RGB565;
+    o.source.buffer.pitch = 64;
+    o.step_y              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    scan[3]               = 0xf8; /* texel 1: F800h */
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++) {
+        const int filtered = cases[n].filtered;
+
+        scan[1]      = filtered ? 0x00 : 0xf8; /* texel 0 */
+        o.step_x     = filtered ? (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 } : o.step_y;
+        o.filter_x   = filtered;
+        o.palette    = filtered ? ramp : NULL;
+        o.yuv        = *cases[n].yuv;
+        o.rgb_matrix = cases[n].rgb_matrix;
+        line[0]      = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+        if (line[0] != (0x11000000 | cases[n].want)) {
+            fprintf(stderr, "overlay rgb matrix case %zu: %08x\n", n, line[0]);
+            failures++;
+        }
+    }
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -13793,7 +13870,7 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 24000; n++) {
+    for (int n = 0; n < 27000; n++) {
         gfx3d_overlay_t    o;
         const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
@@ -13802,6 +13879,7 @@ test_compose_overlay(void)
         const int          blanks = n >= 15000; /* and those before blank rows */
         const int          merges = n >= 18000; /* and those before a merge */
         const int          signs  = n >= 21000; /* and those before signed chroma */
+        const int          lanes  = n >= 24000; /* and those before an RGB source through the matrix */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -13964,6 +14042,8 @@ test_compose_overlay(void)
         }
         if (signs)
             o.signed_chroma = scan_next() % 2;
+        if (lanes)
+            o.rgb_matrix = scan_next() % 2;
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
@@ -14073,6 +14153,7 @@ main(void)
     test_compose_overlay_blank_rows();
     test_compose_overlay_merge();
     test_compose_overlay_signed_chroma();
+    test_compose_overlay_rgb_matrix();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();

@@ -1955,7 +1955,10 @@ typedef struct gfx3d_overlay_merge_t {
    them, the pair texels u & ~1 and u | 1), where the key matches the line's pixel (OFF: everywhere) and the texels it
    reads lie wholly inside the source's memory.
    - An ARGB1555, RGB565 or ARGB8888 source shows its colour, widened and through its palette, without the controls
-     and matrix; it filters as a YUV source does, each channel after the palette.
+     and matrix; it filters as a YUV source does, each channel after the palette. With rgb_matrix it filters its
+     channels as widened, ahead of the palette, then takes them through yuv (BT.601 when all zero) as a YUV pixel of Y
+     its green, U its blue and V its red, and then the palette; the controls, gains and subpicture stay with YUV
+     sources.
    - A YUV420 or YUV410 source reads Y a byte a texel, and U and V of its first pixel of a pair in planes chroma[0] and
      chroma[1], in the source's memory, at (u >> 1, v >> 1) or (u >> 2, v >> 2).
    - A source filters along y with filter_y, between rows v and v + 1, and then along x with filter_x: Y, or each
@@ -1980,7 +1983,8 @@ typedef struct gfx3d_overlay_merge_t {
      source's texels; 1: U and V, of their pairs or their planes), reads blank[k] where r < blank_top[k] or r >=
      blank_top[k] + active_rows[k], else memory row r - blank_top[k]; a filter weighs a blank texel as any other.
      Channel c of blank[k] (Y, U and V, or red, green and blue) is its byte 2 - c, as the filters take them: after
-     a YUV source's signed_chroma, an RGB source's widening and palette. 0: every row from memory.
+     a YUV source's signed_chroma, an RGB source's widening and, without rgb_matrix, its palette. 0: every row from
+     memory.
    - With signed_chroma a YUV source's U and V, packed or planar, are two's complement, as Apple's 'yuv2' stores
      them: each byte read from memory with its top bit flipped, ahead of the filters, subpicture, keys and matrix,
      which then weigh signed values. RGB sources ignore it. 0: unsigned, about 128.
@@ -2016,7 +2020,7 @@ typedef struct gfx3d_overlay_t {
     gfx3d_subpicture_t     subpicture;
     gfx3d_widen_t          widen;      /* RGB sources */
     /* 256 XRGB8888 entries, a gamma ramp each channel of a pixel goes through: an RGB source's texels after their
-       widening, a YUV source's pixel after its matrix; NULL: none */
+       widening, or with rgb_matrix its pixel after the matrix; a YUV source's pixel after its matrix; NULL: none */
     const uint32_t                *palette;
     const gfx3d_overlay_kernels_t *kernels; /* NULL: filter_x and filter_y */
     int                            blank_top[2]; /* rows of blank above plane k's active rows; signed */
@@ -2024,6 +2028,7 @@ typedef struct gfx3d_overlay_t {
     uint32_t                       blank[2];
     gfx3d_overlay_merge_t          merge;
     int                            signed_chroma; /* YUV sources: U and V are two's complement */
+    int                            rgb_matrix;    /* RGB sources: through yuv as Y green, U blue and V red */
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x
