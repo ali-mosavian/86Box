@@ -26,6 +26,7 @@ RowLayout {
     signal sendKeysRequested(Item button)
     signal powerRequested(Item button)
     signal moreRequested(Item button)
+    signal turnOffRequested
 
     spacing: 4
 
@@ -58,6 +59,7 @@ RowLayout {
         Layout.leftMargin: 6
         machine: root.machine
         brief: root.shortness >= 4
+        onTurnOffRequested: root.turnOffRequested()
     }
 
     Item {

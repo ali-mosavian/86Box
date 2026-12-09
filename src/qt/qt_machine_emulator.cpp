@@ -601,7 +601,7 @@ EmulatorMachine::setFastForward(bool on)
 }
 
 void
-EmulatorMachine::restart()
+EmulatorMachine::pressResetButton()
 {
     config_changed = 2;
     pc_reset_hard();

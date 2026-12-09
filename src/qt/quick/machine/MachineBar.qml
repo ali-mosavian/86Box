@@ -41,6 +41,7 @@ TitleBar {
     signal sendKeysRequested(Item button)
     signal powerRequested(Item button)
     signal moreRequested(Item button)
+    signal turnOffRequested
 
     leftPadding: 8
     rightPadding: 8
@@ -58,6 +59,7 @@ TitleBar {
         onSendKeysRequested: button => root.sendKeysRequested(button)
         onPowerRequested: button => root.powerRequested(button)
         onMoreRequested: button => root.moreRequested(button)
+        onTurnOffRequested: root.turnOffRequested()
     }
 
     // The measures, which take no room in the row: in a plain hidden item,

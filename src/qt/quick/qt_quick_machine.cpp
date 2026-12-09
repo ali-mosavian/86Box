@@ -178,3 +178,23 @@ Machine::Machine(QObject *parent)
     : QObject(parent)
 {
 }
+
+void
+Machine::restart()
+{
+    pressResetButton();
+    if (asked) {
+        asked = false;
+        emit powerAskedChanged();
+    }
+}
+
+void
+Machine::shutDown()
+{
+    pressPowerButton();
+    if (!asked) {
+        asked = true;
+        emit powerAskedChanged();
+    }
+}

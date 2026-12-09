@@ -666,6 +666,39 @@ TEST_F(MachineWindowTest, TheSizeRowScalesTheScreen)
     EXPECT_FALSE(machine.screen()->resizable());
 }
 
+/* Shut down presses the power button; a system that ignores it leaves the
+   status saying so, in place of the speed, with Turn off now beside it,
+   which asks first */
+TEST_F(MachineWindowTest, AskedToShutDownShowsUntilTheMachineGoesOff)
+{
+    ASSERT_TRUE(clickText(window, QStringLiteral("Power")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Shut down")));
+    EXPECT_TRUE(machine.calls.contains("pressPowerButton"));
+    ASSERT_TRUE(gone(window, QStringLiteral("Presses its power button, so the system can close itself.")));
+    QStringList shown = texts();
+    EXPECT_TRUE(shown.contains("Asked to shut down")) << shown.join(", ").toStdString();
+    EXPECT_FALSE(shown.contains("100%"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Turn off now")));
+    EXPECT_TRUE(texts().contains("Turn MS-DOS 6.22 off now?")) << texts().join(", ").toStdString();
+    EXPECT_FALSE(machine.calls.contains("turnOff"));
+    // A restart answers it
+    QTest::keyClick(window, Qt::Key_Escape);
+    ASSERT_TRUE(gone(window, QStringLiteral("Turn MS-DOS 6.22 off now?")));
+    machine.restart();
+    EXPECT_FALSE(texts().contains("Asked to shut down"));
+}
+
+TEST_F(MachineWindowTest, AMachineWhoseButtonSuspendsIsAskedToSuspend)
+{
+    machine.button = Machine::Suspend;
+    emit machine.hardwareChanged();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Power")));
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Suspend")));
+    ASSERT_TRUE(gone(window, QStringLiteral("Presses its power button, which suspends it.")));
+    EXPECT_TRUE(texts().contains("Asked to suspend")) << texts().join(", ").toStdString();
+    EXPECT_TRUE(texts().contains("Turn off now"));
+}
+
 TEST_F(MachineWindowTest, RestartAsksFirstUnlessToldNotTo)
 {
     ASSERT_TRUE(clickText(window, QStringLiteral("Power")));

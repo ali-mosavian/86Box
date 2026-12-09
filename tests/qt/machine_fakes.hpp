@@ -356,6 +356,7 @@ public:
     QString     docs;
     // Whether the build checks for updates
     bool        checks       = true;
+    PowerButton button       = PowerOff;
     bool        isSupervised = true;
     PauseReason reason       = NotPaused;
     int         percent      = 100;
@@ -407,7 +408,7 @@ public:
     ScreenEffects    *effects() const override { return const_cast<ScreenEffects *>(&screenEffects); }
     QVariantMap       keys() const override { return shortcuts; }
     QVariantMap       keySequences() const override { return sequences; }
-    PowerButton       powerButton() const override { return PowerOff; }
+    PowerButton       powerButton() const override { return button; }
     GuestInput       *input() const override { return const_cast<RecordedInput *>(&recorded); }
     MachineMouse     *mouse() const override { return const_cast<FakeMouse *>(&pointer); }
     MachineKeyboard  *keyboard() const override { return const_cast<FakeKeyboard *>(&keys_); }
@@ -451,7 +452,7 @@ public:
         forward = on;
         emit runStateChanged();
     }
-    void restart() override { record("restart"); }
+    void pressResetButton() override { record("restart"); }
     void pressPowerButton() override { record("pressPowerButton"); }
     void turnOff() override { record("turnOff"); }
     void setDialogOpen(bool open) override { record("dialogOpen", open); }

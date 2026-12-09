@@ -22,7 +22,7 @@ QtObject {
         { "iconName": "power", "text": suspends ? qsTr("Suspend") : qsTr("Shut down"),
           "subtext": suspends ? qsTr("Presses its power button, which suspends it.")
                               : qsTr("Presses its power button, so the system can close itself."),
-          "enabled": button !== Machine.NoPowerButton, "run": () => machine.pressPowerButton() },
+          "enabled": button !== Machine.NoPowerButton, "run": () => machine.shutDown() },
         MenuEntries.keyed(machine, "hard_reset", {
             "iconName": "restart", "text": qsTr("Restart"),
             "subtext": qsTr("Presses its reset button. Unsaved work is lost."),

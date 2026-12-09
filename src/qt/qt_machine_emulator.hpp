@@ -117,7 +117,7 @@ public:
 
     void setPaused(bool paused) override;
     void setFastForward(bool on) override;
-    void restart() override;
+    void pressResetButton() override;
     void pressPowerButton() override;
     void turnOff() override;
     void setDialogOpen(bool open) override;

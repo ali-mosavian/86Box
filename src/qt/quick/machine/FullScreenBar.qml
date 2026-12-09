@@ -18,6 +18,7 @@ FocusScope {
     signal sendKeysRequested(Item button)
     signal powerRequested(Item button)
     signal moreRequested(Item button)
+    signal turnOffRequested
     // The keyboard goes back to the machine
     signal done
 
@@ -54,6 +55,7 @@ FocusScope {
         RunStatus {
             Layout.leftMargin: 6
             machine: root.machine
+            onTurnOffRequested: root.turnOffRequested()
         }
 
         BarSeparator {

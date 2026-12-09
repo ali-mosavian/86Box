@@ -247,6 +247,9 @@ class Machine : public QObject {
        }, for menus the system draws, as the macOS menu bar */
     Q_PROPERTY(QVariantMap keySequences READ keySequences NOTIFY keysChanged)
     Q_PROPERTY(PowerButton powerButton READ powerButton NOTIFY hardwareChanged)
+    /* Its power button was pressed and it has not gone off or restarted:
+       a system that ignores the button leaves it so */
+    Q_PROPERTY(bool powerAsked READ powerAsked NOTIFY powerAskedChanged)
 
     // Sound
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY soundChanged)
@@ -334,10 +337,12 @@ public:
 
     Q_INVOKABLE virtual void setPaused(bool paused)  = 0;
     Q_INVOKABLE virtual void setFastForward(bool on) = 0;
-    /* Presses the reset button */
-    Q_INVOKABLE virtual void restart() = 0;
-    /* Presses the power button, so the system can close itself */
-    Q_INVOKABLE virtual void pressPowerButton() = 0;
+    /* Presses the reset button, which answers a pressed power button */
+    Q_INVOKABLE void restart();
+    /* Presses the power button, so the system can close itself, and says
+       so until it goes off or restarts */
+    Q_INVOKABLE void shutDown();
+    bool             powerAsked() const { return asked; }
     /* Like pulling the plug: the machine stops and its window closes */
     Q_INVOKABLE virtual void turnOff() = 0;
     /* One of the window's own dialogs opened or closed; the machine may
@@ -368,6 +373,7 @@ signals:
     void runStateChanged();
     void speedChanged();
     void hardwareChanged();
+    void powerAskedChanged();
     void fullScreenChanged();
     void screensChanged();
     void keysChanged();
@@ -392,6 +398,14 @@ signals:
     void slotListRequested(const QString &bus);
     void aboutRequested();
     void updatesRequested();
+
+protected:
+    /* The machine's own buttons */
+    virtual void pressResetButton() = 0;
+    virtual void pressPowerButton() = 0;
+
+private:
+    bool asked = false;
 };
 
 #endif

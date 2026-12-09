@@ -342,6 +342,7 @@ Window {
             onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
             onPowerRequested: button => root.popupUnder(powerMenu, button)
             onMoreRequested: button => root.popupUnder(moreMenu, button)
+            onTurnOffRequested: root.askTurnOff()
         }
 
         // Anchored, not a row layout: Qt 6.4's left the panel out when the
@@ -422,6 +423,7 @@ Window {
         onSendKeysRequested: button => root.popupUnder(sendKeysMenu, button)
         onPowerRequested: button => root.popupUnder(powerMenu, button)
         onMoreRequested: button => root.popupUnder(moreMenu, button)
+        onTurnOffRequested: root.askTurnOff()
         onDone: root.giveKeysBack()
     }
 
