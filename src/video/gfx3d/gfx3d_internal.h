@@ -63,6 +63,9 @@ typedef struct gfx3d_backend_ops_t {
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
     void (*set_jit)(void *priv, gfx3d_jit_mode_t mode);                    /* NULL: never compiles */
+    /* the fragments its counted draws in memory passed (gfx3d_state_t's count_passed) since it last gave them, which
+       it then counts from 0; NULL: it draws none, refusing them */
+    uint64_t (*take_passed)(void *priv);
 } gfx3d_backend_ops_t;
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
@@ -108,11 +111,12 @@ extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *mem
 /* As gfx3d_draw_triangle, drawing only the rows y whose own row of the colour buffer, y >> its log2_interleave, %
    rows == row, each with the compiled span (NULL: the interpreter). A row's pixels do not depend on the rows drawn
    before it, so the rows' owners together draw what one caller does. A row tells its memory what it wrote; rows drawn on other threads draw in a copy whose written
-   is NULL, the caller telling on the thread that draws. */
+   is NULL, the caller telling on the thread that draws. A state that counts the pixels its tests let through
+   (count_passed) adds those of its rows to *passed, the drawing thread's own; NULL counts none. */
 extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
                                              const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
-                                             unsigned int rows, const gfx3d_compiled_t *compiled);
+                                             unsigned int rows, const gfx3d_compiled_t *compiled, uint64_t *passed);
 
 /* The pixels gfx3d_draw_triangle and gfx3d_draw_stippled_line return, without drawing them. */
 extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
@@ -120,11 +124,21 @@ extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_ve
 extern unsigned int gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                      int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple);
 
-/* As gfx3d_draw_stippled_line, drawing only the rows of row of rows, as gfx3d_draw_triangle_rows. */
+/* As gfx3d_draw_stippled_line, drawing only the rows of row of rows and counting them to passed, as
+   gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
                                          unsigned int rows, const gfx3d_compiled_t *compiled,
-                                         const gfx3d_line_stipple_t *stipple);
+                                         const gfx3d_line_stipple_t *stipple, uint64_t *passed);
+
+/* gfx3d_draw_stippled_wide_line and gfx3d_draw_fixed_spans, counting to passed as gfx3d_draw_triangle_rows. */
+extern unsigned int gfx3d_draw_wide_line_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
+                                                 const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float width,
+                                                 float pixel_center, const gfx3d_line_stipple_t *stipple,
+                                                 uint64_t *passed);
+extern unsigned int gfx3d_draw_fixed_spans_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
+                                                   const gfx3d_fixed_span_t *spans, unsigned int count,
+                                                   gfx3d_dither_carry_t *carry, uint64_t *passed);
 
 /* A line as gfx3d_draw_stippled_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
    planes[2] * y of the attributes perspective takes as s * w and t * w, and span(priv, y, x0, x1) for each run of
@@ -460,6 +474,9 @@ extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_st
                                             const gfx3d_line_stipple_t *stipple);
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
+/* The fragments the batch's counted draws passed (gfx3d_state_t's count_passed) since it last gave them, of those in
+   video memory: each worker counts its rows and the flush adds them up; then 0. */
+extern uint64_t     gfx3d_batch_take_passed(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
 extern unsigned int gfx3d_batch_states(const gfx3d_batch_t *batch);  /* states kept for them */
 /* The bytes of video memory the batch's draws sample, empty for none. */
@@ -1077,9 +1094,10 @@ gfx3d_blend_constant(gfx3d_blend_t f)
 }
 
 /* A point gfx3d_point draws smoothed (gfx3d_state_t's smooth): the disc of its size about v, every pixel v's
-   attributes; returns the pixels drawn inside the clip rectangle, before depth and alpha tests. */
+   attributes; returns the pixels drawn inside the clip rectangle, before depth and alpha tests, and counts to passed
+   as gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v,
-                                            float size, float pixel_center);
+                                            float size, float pixel_center, uint64_t *passed);
 
 /* Whether a blend operation reads the source as a two's complement byte, its factors unread. */
 static inline int

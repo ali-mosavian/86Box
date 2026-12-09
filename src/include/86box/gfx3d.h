@@ -969,6 +969,13 @@ typedef struct gfx3d_state_t {
     gfx3d_stencil_op_t stencil_depth_fail; /* it passed and the depth test failed */
     gfx3d_stencil_op_t stencil_pass;       /* both passed, or the depth test is off */
 
+    /* the draw adds to its renderer's count of fragments passed (gfx3d_renderer_passed) each pixel that the clip, the
+       stipple, the keys (the texels', the combiner's and the destination's), the alpha test, the stencil test and the
+       depth test let through, a test that is off letting every one through, whether its colour, depth or stencil is
+       then written or not: OpenGL's count of the samples passed (ARB_occlusion_query), one sample a pixel. Drawn by the
+       interpreter alone. */
+    int count_passed;
+
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */
     int                      specular;
@@ -1641,6 +1648,12 @@ typedef struct gfx3d_coverage_t {
 
 /* Whether gfx3d_draw and gfx3d_line give what they cover, which costs a walk of their rows; else they give 0. */
 extern void gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count);
+
+/* The renderer's count of the fragments its counted draws passed (gfx3d_state_t's count_passed), 64 bits wrapping, and
+   a value to count on from. Each draw adds to it by the time it is in video memory: read or set it after
+   gfx3d_synchronize, else a draw held before it counts after it. 0 when the renderer is created. */
+extern uint64_t gfx3d_renderer_passed(gfx3d_renderer_t *renderer);
+extern void     gfx3d_renderer_set_passed(gfx3d_renderer_t *renderer, uint64_t passed);
 
 /* As gfx3d_draw_triangle; the pixels may reach video memory only at a synchronize. Draws batch while their
    states match byte for byte, so states start from gfx3d_state_reset. */

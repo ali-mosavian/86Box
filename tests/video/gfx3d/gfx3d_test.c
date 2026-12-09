@@ -254,6 +254,108 @@ test_shared_edge_covers_once(void)
             CHECK(pixel(x, y) == (((x >= 2) && (x < 18) && (y >= 2) && (y < 18)) ? 0x0841 : 0));
 }
 
+/* A square of 16 x 16 pixels at (x, 0) and depth z, as two triangles. */
+static void
+square_16(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x, float z)
+{
+    const gfx3d_vertex_t v[4] = { vertex(x, 0, z, 0xff00ff00), vertex(x + 16, 0, z, 0xff00ff00), vertex(x, 16, z, 0xff00ff00),
+                                  vertex(x + 16, 16, z, 0xff00ff00) };
+
+    gfx3d_draw(renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw(renderer, st, &v[1], &v[3], &v[2], 0.5f);
+}
+
+/* A counted draw adds each pixel its tests let through to its renderer's count, written or not, as OpenGL's
+   SAMPLES_PASSED counts them (ARB_occlusion_query): of two squares of 16 x 16, the second 8 to the right of the first
+   and behind it under LESS, the first adds 256 and the second the 128 left of it; without a depth test every pixel
+   counts, also when none is written; a stencil or an alpha test that fails adds none, and so does a draw that is not
+   counted; a wide line, drawn in memory, its pixels. set_passed starts the count again from its value. The same on
+   one thread and on four, whose counts the synchronize adds up, compiled or not: the span compilers leave a counted
+   draw to the interpreter. */
+static void
+test_count_passed(void)
+{
+    const gfx3d_vertex_t line[2] = { vertex(2, 20.5f, 0.5f, 0xffffffff), vertex(12, 20.5f, 0.5f, 0xffffffff) };
+
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        gfx3d_state_t     st;
+        gfx3d_state_t     other;
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        CHECK(gfx3d_renderer_passed(renderer) == 0);
+        state_rgb565(&st);
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_LESS;
+        st.count_passed = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                gfx3d_store_le(vram + PITCH * HEIGHT + y * PITCH + x * 2, 2, 0xffff);
+
+        square_16(renderer, &st, 0, 0.25f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 256);
+        gfx3d_renderer_set_passed(renderer, 0);
+        square_16(renderer, &st, 8, 0.75f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 128);
+
+        gfx3d_renderer_set_passed(renderer, 1000);
+        other                  = st;
+        other.depth_test       = 0;
+        other.depth_write      = 0;
+        other.color_write_mask = 0;
+        square_16(renderer, &other, 8, 0.75f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 1256);
+
+        other            = st;
+        other.alpha_test = 1;
+        other.alpha_func = GFX3D_CMP_NEVER;
+        square_16(renderer, &other, 8, 0.0f);
+        other              = st;
+        other.count_passed = 0;
+        square_16(renderer, &other, 8, 0.0f);
+        other                    = st;
+        other.depth_test         = 0;
+        other.depth_bits         = 24;
+        other.depth_shift        = 8;
+        other.depth_buffer.pitch = WIDTH * 4;
+        other.stencil_test       = 1;
+        other.stencil_func       = GFX3D_CMP_NEVER;
+        square_16(renderer, &other, 8, 0.0f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 1256);
+
+        gfx3d_renderer_set_passed(renderer, 0);
+        other            = st;
+        other.depth_test = 0;
+        gfx3d_wide_line(renderer, &other, &line[0], &line[1], 1.0f, 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 10);
+        gfx3d_renderer_close(renderer);
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+        gfx3d_state_t      st;
+
+        state_rgb565(&st);
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.count_passed = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* The nearer of two overlapping triangles stays, whichever is drawn first. */
 static void
 test_depth_keeps_nearer(void)
@@ -2000,13 +2102,13 @@ test_paged_memory(void)
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
             if (i == 20) {
                 gfx3d_draw_line(&unpaged, &ref, &v[0], &v[1], 1, 0.5f);
                 if (batch)
                     gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f, NULL);
                 else
-                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code, NULL);
+                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code, NULL, NULL);
             }
         }
         if (batch) {
@@ -2098,7 +2200,7 @@ test_memory_written(void)
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
         }
         if (batch) {
             gfx3d_batch_flush(batch);
@@ -3966,7 +4068,7 @@ test_compiled_rows(void)
             else if (pass == 1)
                 gfx3d_batch_draw(batch, &st, interpreted_span, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked);
+                gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked, NULL);
         }
         gfx3d_batch_flush(batch);
         if (pass)
@@ -4009,7 +4111,7 @@ test_jit_depth_written_before_color(void)
     CHECK(code.fn != NULL);
     memset(jvram, 0, sizeof(jvram));
     if (code.fn)
-        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
     CHECK(!memcmp(jvram, expected, sizeof(jvram)));
     gfx3d_jit_close(jit);
 }
@@ -4125,7 +4227,7 @@ compiled_draw_matches(gfx3d_jit_t *jit, const gfx3d_state_t *st, const gfx3d_ver
     if (!code.fn)
         return -1;
     memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-    gfx3d_draw_triangle_rows(&compiled_mem, st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+    gfx3d_draw_triangle_rows(&compiled_mem, st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
     return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
 }
 
@@ -6537,7 +6639,7 @@ test_smooth(void)
         check_smoothed("line under 1 wide", line, sizeof(line) / sizeof(line[0]));
         state_smooth(&st, GFX3D_SMOOTH_POINTS);
         memset(vram, 0, sizeof(vram));
-        gfx3d_draw_smooth_point(&mem, &st, &p, 2.0f, 0.5f);
+        gfx3d_draw_smooth_point(&mem, &st, &p, 2.0f, 0.5f, NULL);
         check_smoothed("point", point, sizeof(point) / sizeof(point[0]));
     }
 
@@ -6610,7 +6712,7 @@ test_renderer_smooth(void)
                 gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
                 gfx3d_draw_line(&mem, &st, &v[0], &v[1], 0, 0.5f);
                 gfx3d_draw_wide_line(&mem, &st, &v[1], &v[2], 2.5f, 0.5f);
-                gfx3d_draw_smooth_point(&mem, &st, &p, 3.0f, 0.5f);
+                gfx3d_draw_smooth_point(&mem, &st, &p, 3.0f, 0.5f, NULL);
                 gfx3d_draw_triangle(&mem, &plain, &v[2], &v[1], &q, 0.5f);
                 gfx3d_point(renderer, &plain, &q, 3.0f, 0.5f);
                 gfx3d_synchronize(renderer);
@@ -10152,7 +10254,7 @@ test_interleaved_rows(void)
         v[1]                  = vertex((float) W, 0.0f, 0.5f, 0);
         v[2]                  = vertex(0.0f, (float) ROWS, 0.5f, 0);
         for (unsigned int row = 0; row < 2; row++)
-            owned[row] = gfx3d_draw_triangle_rows(&pmem, &st, &v[0], &v[1], &v[2], 0.5f, row, 2, NULL);
+            owned[row] = gfx3d_draw_triangle_rows(&pmem, &st, &v[0], &v[1], &v[2], 0.5f, row, 2, NULL, NULL);
         CHECK(owned[0] && owned[1]);
         CHECK((owned[0] + owned[1]) == gfx3d_draw_triangle(&pmem, &st, &v[0], &v[1], &v[2], 0.5f));
     }
@@ -12751,6 +12853,7 @@ main(void)
     test_nan_attributes_draw_zero();
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
+    test_count_passed();
     test_wrap_modes();
     test_jit_refuses_wraps();
     test_wrap_mirror_complement();

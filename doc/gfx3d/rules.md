@@ -55,6 +55,7 @@ evidence for each. A change that adds such a rule adds its row. "None cited" mar
 | `gfx3d_draw_spans` | spans a trapezoid engine walks | 3D Rage, Rage Pro trapezoids and 3D lines | Mach64 RRG-G02700 ch. 6; VT/RAGE RRG 4-46; ATI3DCIF 4.03.2510 |
 | `gfx3d_memory_t` entries' low bits | a page entry's bits below `page_shift` XOR into the offset in its page, swapping blocks of it | NV15, 128-bit DDR tiles | envytools tile_translate_addr |
 | `log2_interleave`, `phase` | a buffer holds every 2^n-th row alone; draws and fills leave out the rest, dither and stipple read the screen's row | Voodoo 2, each board of an SLI pair | as 86Box's Voodoo 2 SLI keeps them: the board by initEnable's master/slave bit, screen row y at its row y >> 1; no trace |
+| `count_passed`, `gfx3d_renderer_passed` | a count of 64 bits of the pixels a draw's clip, stipple, keys, alpha, stencil and depth tests let through, a test that is off letting all through, written or not; read after `gfx3d_synchronize`, the threads' counts added up there | Radeon R100 (a count of the fragments passing stencil and depth, zeroed by a write and stored to memory on request) | OpenGL's ARB_occlusion_query SAMPLES_PASSED, one sample a pixel; Mesa's r100 query objects (radeon_queryobj.c) clear the count, draw, then store it; whether the chip counts the alpha test's and keys' rejects none cited |
 
 ## Blits
 

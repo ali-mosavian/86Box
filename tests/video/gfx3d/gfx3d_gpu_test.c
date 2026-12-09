@@ -2446,7 +2446,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
    operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
-   chroma in its planes, and one filtered anisotropically. The device runs the other two
+   chroma in its planes, one filtered anisotropically, and one counting the fragments it passes, whose count is
+   software's. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2454,9 +2455,11 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
                              const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_renderer_t *cpu = gfx3d_renderer_create(&cpu_mem, GFX3D_BACKEND_SOFTWARE);
     uint64_t          draws;
     int               diff;
 
+    gfx3d_renderer_set_jit(cpu, GFX3D_JIT_OFF);
     for (int i = 0; i < 3; i++) {
         const gfx3d_vertex_t a = random_vertex();
         const gfx3d_vertex_t b = random_vertex();
@@ -2465,13 +2468,19 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
 
         if ((i == 1) && line) {
             gfx3d_line(gpu, s, &a, &b, 1, 0.5f);
-            gfx3d_draw_line(&cpu_mem, s, &a, &b, 1, 0.5f);
+            gfx3d_line(cpu, s, &a, &b, 1, 0.5f);
             continue;
         }
         gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
-        gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
+        gfx3d_draw(cpu, s, &a, &b, &c, 0.5f);
     }
     gfx3d_synchronize(gpu);
+    gfx3d_synchronize(cpu);
+    if (gfx3d_renderer_passed(gpu) != gfx3d_renderer_passed(cpu)) {
+        fprintf(stderr, "%s: %llu fragments passed, software %llu\n", name, (unsigned long long) gfx3d_renderer_passed(gpu),
+                (unsigned long long) gfx3d_renderer_passed(cpu));
+        failures++;
+    }
     if (gfx3d_renderer_backend(gpu) != backend) {
         fprintf(stderr, "%s: now drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
         failures++;
@@ -2486,6 +2495,7 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
+    gfx3d_renderer_close(cpu);
     gfx3d_renderer_close(gpu);
 }
 
@@ -2757,6 +2767,16 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                            = st;
     refused.texture[0].chroma_filtered = 1;
     refused_draw_lands_in_memory(backend, "refused filtered chroma", &st, &refused, 0);
+
+    /* a count of the fragments passed, which software keeps */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test        = 1;
+    st.depth_write       = 1;
+    st.depth_func        = GFX3D_CMP_LESS;
+    refused              = st;
+    refused.count_passed = 1;
+    refused_draw_lands_in_memory(backend, "refused passed count", &st, &refused, 0);
 
     /* a texture filtered anisotropically */
     reset_memory();
