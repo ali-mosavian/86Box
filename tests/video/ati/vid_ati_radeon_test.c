@@ -3979,6 +3979,63 @@ overlay_key_mix_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* Whether the overlay shows at pixel x of line 10, over black graphics,
+   under OV0_KEY_CNTL key and OV0_VID_KEY_CLR_LOW and _HIGH. */
+static int
+overlay_video_keyed(uint32_t key, uint32_t low, uint32_t high, int x)
+{
+    wr(0x04e4, low);
+    wr(0x04e8, high);
+    wr(0x04f4, key);
+    return overlay_line(10)[x] != 0xff000000;
+}
+
+/* The video key: OV0_VID_KEY_CLR_LOW and _HIGH, 10-bit limits on the
+   lanes Cr or red [29:20], Y or green [19:10] and Cb or blue [9:0] ahead
+   of the transform and gamma (M6 RRG pp. 2-246, 2-247); VIDEO_KEY_FN 2 in
+   range, 3 not (p. 2-248). A lane holds the 8-bit value times four, as
+   the DDX's transform offsets take Y 16 at 64 and chroma 128 at 512
+   (radeon_video.c RADEONSetTransform): Y 401 to 803 holds luma 101 to
+   200. On the ramp pixel x has Y x, Cb x / 2 and Cr 80h, which the
+   transform drops from red: the key still sees Cr 512. An aRGB8888 source
+   keys its red in the Cr lane. Graphics key false, OR. */
+static void
+overlay_video_key_tests(void)
+{
+    static const struct {
+        uint32_t fn;
+        uint32_t low;
+        uint32_t high;
+        int      x;
+        int      shows;
+    } keys[] = {
+        { 2, 0x00064400, 0x3ffc8fff, 100, 0 },
+        { 2, 0x00064400, 0x3ffc8fff, 101, 1 },
+        { 2, 0x00064400, 0x3ffc8fff, 200, 1 },
+        { 2, 0x00064400, 0x3ffc8fff, 201, 0 },
+        { 3, 0x00064400, 0x3ffc8fff, 100, 1 },
+        { 3, 0x00064400, 0x3ffc8fff, 101, 0 },
+        { 2, 0x20000000, 0x200fffff, 50,  1 }, /* Cr 512 */
+        { 2, 0x20400000, 0x204fffff, 50,  0 }, /* Cr 516 */
+        { 2, 0x3ff00000, 0x3fffffff, 50,  0 }, /* 3FFh: past 255 x 4 */
+    };
+    bitmap_t *bm;
+
+    overlay_ramp_open();
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++)
+        CHECK(overlay_video_keyed(keys[k].fn, keys[k].low, keys[k].high, keys[k].x) == keys[k].shows);
+    for (uint32_t a = 0x70000; a < 0x70000 + 256 * 640; a += 4)
+        *(uint32_t *) &dev->svga.vram[a] = 0x00123456;
+    wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xf00u) | 0x10000600);
+    wr(0x0484, 0);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_video_keyed(2, 0x04800000, 0x048fffff, 50) && !overlay_video_keyed(2, 0x15800000, 0x158fffff, 50));
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Pixel (x, y) of a 640-pixel 16 bpp frame at video memory 0. */
 static void
 frame16(int x, int y, uint16_t v)
@@ -12003,6 +12060,7 @@ main(void)
     overlay_vscan_tests();
     overlay_index_key_tests();
     overlay_key_mix_tests();
+    overlay_video_key_tests();
     alpha_depth_tests();
     merge_alpha_tests();
     irq_tests();

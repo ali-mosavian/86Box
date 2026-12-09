@@ -54,7 +54,11 @@
  *            channel in range; OV0_KEY_CNTL's functions false, true, in
  *            range and not in range, and OV0_CMP_MIX's OR or AND [1]. At
  *            8 bpp and in aIndex 88 the index is each colour channel, as
- *            the DDX keys it at 8 bpp [2].
+ *            the DDX keys it at 8 bpp [2]. OV0_VID_KEY_CLR_LOW and _HIGH
+ *            on the filtered pixel's lanes ahead of the transform, 10 bits
+ *            each, the 8-bit value times four (the DDX's transform offsets
+ *            [2]) [1]; OV0_SWAP_UV, which the guide does not place, swaps
+ *            after them (inferred). Neither driver uses the video key.
  *          - OV0_P1_BLANK_LINES_AT_TOP and _P23_: blank source lines
  *            above and below the surface's, scaled with them [1], each
  *            the source's black, YCbCr or RGB (inferred).
@@ -85,10 +89,9 @@
  *          black around the video. The model shows key mode as a plain
  *          key mix, the global alphas left out.
  *
- *          Not modelled: the video key (it compares YCbCr before the
- *          transform, which gfx3d's overlay does not have; neither driver
- *          uses it), OV0_TEST's OV0_SUBPIC_ONLY and the subpicture on an
- *          RGB source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay OV1.
+ *          Not modelled: OV0_TEST's OV0_SUBPIC_ONLY and the subpicture on
+ *          an RGB source, OV0_CRTC_SEL 1 (CRTC2), and the second overlay
+ *          OV1.
  *          With BOX_VIDEO_TRACE set, the first use of each logs.
  *
  *          Relevant literature:
@@ -132,6 +135,8 @@
 
 #define OV0_PIPELINE_CNTL  0x0408
 #define OV0_BASE_ADDR      0x043c
+#define OV0_VID_KEY_LOW    0x04e4
+#define OV0_VID_KEY_HIGH   0x04e8
 #define OV0_GRPH_KEY_LOW   0x04ec
 #define OV0_GRPH_KEY_HIGH  0x04f0
 #define OV0_TEST           0x04f8
@@ -560,6 +565,32 @@ graphics_range(gfx3d_format_t format, gfx3d_widen_t widen, uint32_t low, uint32_
     return 1;
 }
 
+/* OV0_VID_KEY_CLR_LOW and _HIGH, 10-bit limits on the lanes ahead of the
+   transform and gamma, Cb or blue at [9:0], Y or green at [19:10], Cr or
+   red at [29:20] [1], as a range key on gfx3d's bytes the matrix takes, U
+   (blue) at 7:0, Y (green) at 15:8, V (red) at 23:16 (video_ahead). A
+   lane holds the 8-bit value times four, as the DDX's transform offsets
+   take Y 16 at 64 and chroma 128 at 512 [2], so the 8-bit value v is in
+   range where low <= 4v <= high: from ceil(low / 4) to floor(high / 4).
+   0 when no pixel is in range. */
+static int
+video_range(uint32_t low, uint32_t high, gfx3d_color_key_t *key)
+{
+    key->mode   = GFX3D_KEY_RANGE;
+    key->format = GFX3D_FMT_XRGB8888;
+    key->low = key->high = 0;
+    for (unsigned int lane = 0; lane < 3; lane++) {
+        const uint32_t lo = (((low >> (10 * lane)) & 0x3ff) + 3) >> 2;
+        const uint32_t hi = ((high >> (10 * lane)) & 0x3ff) >> 2;
+
+        if (lo > hi)
+            return 0;
+        key->low |= lo << (8 * lane);
+        key->high |= hi << (8 * lane);
+    }
+    return 1;
+}
+
 /* One of OV0_KEY_CNTL's functions on whether its pixel is in range:
    false, true, in range, not in range [1]. */
 static int
@@ -579,7 +610,10 @@ key_fn(uint32_t fn, int in_range)
 
 /* The keys and their mix: the overlay shows where OV0_CMP_MIX's OR or AND
    of the two functions is true (DISP_MERGE_CNTL's key mode) [1]. The
-   video key's pixel is never in range (not modelled). */
+   video key compares the filtered pixel, "the overlay/subpicture blend
+   unit output", ahead of the transform [1]; the guide keeps two more
+   filter bits with OV0_FLAG_CNTRL's LUMA_ and CHROMA_10BIT_EN, which no
+   driver sets and gfx3d's 8-bit filter drops. */
 static int
 keys(const radeon_t *dev, gfx3d_overlay_keys_t *k)
 {
@@ -597,8 +631,9 @@ keys(const radeon_t *dev, gfx3d_overlay_keys_t *k)
                                &k->graphics);
     if (!any)
         k->graphics.mode = GFX3D_KEY_OFF;
-    if (vfn >= 2)
-        unmodelled(dev, 0, "OV0_KEY_CNTL video key", cntl);
+    k->video_ahead = 1;
+    if (!video_range(active(dev, OV0_VID_KEY_LOW), active(dev, OV0_VID_KEY_HIGH), &k->video))
+        k->video.mode = GFX3D_KEY_OFF;
     for (int g = 0; g < 2; g++)
         for (int v = 0; v < 2; v++) {
             const int gk = key_fn(gfn, g);

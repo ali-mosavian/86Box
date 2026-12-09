@@ -1127,14 +1127,15 @@ The accumulator steps once per line the CRTC scans, as the DDX's V_INC shift imp
 RADEONDisplayVideo: one more interlaced, one less double-scanned); under interlace each field starts it over (model;
 overlay_vscan_tests).
 
-For DVD letterboxing the scaler shows BLNK_LN_AT_TOP_M1 + 1 blank source lines, then ACTIVE_LINES_M1 + 1 lines of
-the surface, then blank lines to the window's end, scaling them all (M6 RRG p. 2-233); a value below −1 starts the
-surface that many lines in. P23 is for a planar source's U and V: a packed source's chroma lies in its P1 lines, and
-the DDX writes P23 7FFh (one active line) for YUY2, 7189 007707FFh, both showing colour on every line. The guide says
-only "black": the model's blank is the source's black in the lanes, YCbCr black (Y 10h, Cb Cr 80h), which the
-drivers' transforms make black, or RGB 0, black bypassed, each through the transform and gamma as a texel (inferred). The vertical filter weighs a blank line as any other, so
-the line under the surface's last one blends into black when its taps reach past it (a planar source's last luma line
-at 1:1); above the first line the taps hold at it (`overlay_blank_lines_tests`, `overlay_gart_tests`).
+For DVD letterboxing the scaler shows BLNK_LN_AT_TOP_M1 + 1 blank source lines, then ACTIVE_LINES_M1 + 1 lines of the
+surface, then blank lines to the window's end, scaling them all (M6 RRG p. 2-233); a value below −1 starts the surface
+that many lines in. P23 is for a planar source's U and V: a packed source's chroma lies in its P1 lines, and the DDX
+writes P23 7FFh (one active line) for YUY2, 7189 007707FFh, both showing colour on every line. The guide says only
+"black": the model's blank is the source's black in the lanes, YCbCr black (Y 10h, Cb Cr 80h), which the drivers'
+transforms make black, or RGB 0, black bypassed, each through the transform and gamma as a texel (inferred). The
+vertical filter weighs a blank line as any other, so the line under the surface's last one blends into black when its
+taps reach past it (a planar source's last luma line at 1:1); above the first line the taps hold at it
+(`overlay_blank_lines_tests`, `overlay_gart_tests`).
 
 ### Filters
 
@@ -1180,15 +1181,15 @@ drops the R100's three low bits on the RV100. Offsets are S11.1 at [12:0] (DDX r
 CHIP_FAMILY_RADEON and `(int)(v × 256) & FFFh` at << 20 or << 4 otherwise. ATI's 7189 driver on the R100 writes
 coefficients with non-zero S3.11 low bits (B: CA3h at [31:17]).
 
-The pipe has three lanes, which the video key's limits name "Cr or red" [29:20], "Y or green" [19:10] and "Cb or
-blue" [9:0] (M6 RRG pp. 2-246, 2-247). Every source goes through the transform in them: a YUV source's Cr, Y and Cb,
-an RGB source's red, green and blue (model, from the lane names; overlay_bypass_tests). OV0_SCALE_CNTL.
-LIN_TRANS_BYPASS bypasses the conversion for any source (p. 2-231): each lane shows on its own channel, Cr or red on
-red, Y or green on green, Cb or blue on blue, as LIN_TRANS_A to _F of 0, 10000000h, 10000000h, 0, 1000h, 0 would.
-OV0_TEST.SWAP_UV swaps "the U and V components (and also the R and B components in RGB modes)" (p. 2-248): the model
-swaps the Cb and Cr columns of the transform, an RGB source's blue and red, bypassed or not. The guide does not place
-the swap in the pipe; the video key, ahead of the transform, sees the lanes unswapped (model). Order: filters, key,
-transform, gamma (p. 2-246: the key is on "the data before color conversion or gamma adjustment").
+The pipe has three lanes, which the video key's limits name "Cr or red" [29:20], "Y or green" [19:10] and "Cb or blue"
+[9:0] (M6 RRG pp. 2-246, 2-247). Every source goes through the transform in them: a YUV source's Cr, Y and Cb, an RGB
+source's red, green and blue (model, from the lane names; overlay_bypass_tests). OV0_SCALE_CNTL.LIN_TRANS_BYPASS
+bypasses the conversion for any source (p. 2-231): each lane shows on its own channel, Cr or red on red, Y or green on
+green, Cb or blue on blue, as LIN_TRANS_A to _F of 0, 10000000h, 10000000h, 0, 1000h, 0 would. OV0_TEST.SWAP_UV swaps
+"the U and V components (and also the R and B components in RGB modes)" (p. 2-248): the model swaps the Cb and Cr
+columns of the transform, an RGB source's blue and red, bypassed or not. The guide does not place the swap in the
+pipe; the video key, ahead of the transform, sees the lanes unswapped (model). Order: filters, key, transform, gamma
+(p. 2-246: the key is on "the data before color conversion or gamma adjustment").
 
 DDX offsets (Loff 64, Coff 512, contrast c, brightness b, the gamma's OvGammaCont g):
 
@@ -1221,9 +1222,9 @@ Y = 16 gives about 0.
 ### Gamma
 
 The gamma unit follows the transform, on its 10-bit output, for every source: an RGB source meets it after the
-filters, halfway between black and white rows at 128 shows 136 under gamma 1.1 (`overlay_bypass_tests`). Inputs 80h to 37Fh follow the curve OV0_SCALE_CNTL.
-GAMMA_SEL picks; the rest follow six programmable segments, each an offset at its base input and a slope (M6 RRG
-pp. 2-250 to 2-252).
+filters, halfway between black and white rows at 128 shows 136 under gamma 1.1 (`overlay_bypass_tests`). Inputs 80h to
+37Fh follow the curve OV0_SCALE_CNTL.GAMMA_SEL picks; the rest follow six programmable segments, each an offset at
+its base input and a slope (M6 RRG pp. 2-250 to 2-252).
 
 | MMIO | Register | Inputs | Offset field | Slope field | Reset | Model mask |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1281,7 +1282,7 @@ The model turns the unit into an 8-bit ramp for gfx3d: `ramp[c] = min((out(4c) �
 | Register | Bits | Meaning | Source |
 | --- | --- | --- | --- |
 | OV0_GRPH_KEY_CLR_LOW / HIGH | [7:0] B, [15:8] G, [23:16] R, [31:24] A | Graphics key range, on 8-bit channels after the DAC widens them | M6 RRG p. 2-247 |
-| OV0_VID_KEY_CLR_LOW / HIGH | [9:0] Cb or B, [19:10] Y or G, [29:20] Cr or R | Video key range, compared before the colour transform | p. 2-246 |
+| OV0_VID_KEY_CLR_LOW / HIGH | [9:0] Cb or B, [19:10] Y or G, [29:20] Cr or R | Video key range, 10 bits a lane, compared before the colour transform and gamma | pp. 2-246, 2-247 |
 | OV0_KEY_CNTL | [1:0] VIDEO_KEY_FN | 0 false, 1 true, 2 in range, 3 not in range | p. 2-248 |
 | | [5:4] GRAPHICS_KEY_FN | Same codes | p. 2-248 |
 | | 8 CMP_MIX | 0 OR, 1 AND of the two results | p. 2-248 |
@@ -1301,6 +1302,18 @@ index stands in every channel, as the DDX programs it: `r = g = b = index` (rade
 overlay_index_key_tests); aIndex88's index too, its high byte the alpha (model). The DDX keys with
 `component << (8 − weight)` per channel, LOW = rgb and HIGH = FF000000h | rgb, KEY_CNTL = GRAPHICS in range | VIDEO
 false | OR (20h). With 16 bpp and DAC_EXPAND_MODE 1, white 565 keys as FFh in each channel (model, overlay_tests).
+
+The video key compares "the overlay/subpicture blend unit output ... before color conversion or gamma adjustment"
+(M6 RRG pp. 2-246, 2-247): the filtered pixel's lanes, Cr or red, Y or green, Cb or blue, after SIGNED_UV and the
+subpicture. VIDEO_KEY_FN 2 holds where all three lanes are in range, 3 where any is not (p. 2-248). A lane holds the
+8-bit value times four: the DDX's transform offsets take Y 16 at 64 and chroma 128 at 512 (radeon_video.c
+RADEONSetTransform). So an 8-bit v is in range where LOW ≤ 4v ≤ HIGH, from ⌈LOW / 4⌉ to ⌊HIGH / 4⌋; a lane whose
+⌈LOW / 4⌉ passes ⌊HIGH / 4⌋ keys nothing (model, `overlay_video_key_tests`). The key sees the filtered pixel: the guide
+suggests PICK_NEAREST "if source keying is absolutely needed" (p. 2-229). OV0_FLAG_CNTRL's LUMA_ and CHROMA_10BIT_EN
+(p. 2-246) keep two more filter bits, which the model's 8-bit filter drops: under them a key would err by under one
+8-bit step at its limits; no driver sets them. The guide does not place SWAP_UV against the key; the model swaps at the
+transform, so the key sees the source's own Cb and Cr (inferred). No driver uses the video key: the DDX writes
+VIDEO_KEY_FN_FALSE and Catalyst 7189 OV0_KEY_CNTL 10h or 20h (traced).
 
 In key mode the guide weights graphics by GRPH_ALPHA where the key is false and the overlay by OV0_ALPHA where it is
 true. Catalyst 7189 writes DISP_MERGE_CNTL FF000000h (graphics alpha 0), which by the guide would black out the
@@ -1367,8 +1380,7 @@ set, and ATI's XP multimedia player writes only 0 to it.
 | OV0_FLAG_CNTRL | [3:0] HI_PRI_MCREQ (reset 8), 8 FORCE, 12 LUMA_10BIT, 13 CHROMA_10BIT | Fetch priority, 10-bit sources | Stored |
 | OV0_SLICE_CNTL | | | Stored |
 
-Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, SUBPIC_ONLY or the
-subpicture with an RGB source,
+Not modelled, each logged once under BOX_VIDEO_TRACE: SUBPIC_ONLY or the subpicture with an RGB source,
 CRTC_SEL 1 and OV1, more than 64 MB of buffers outside video memory, and unknown formats.
 
 ### Worked example: DDX register values
@@ -1536,6 +1548,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_vscan_tests` | The vertical accumulator per field line under interlace, per line under double scan |
 | `overlay_index_key_tests` | The 8 bpp graphics key on a nonzero index |
 | `overlay_key_mix_tests` | CMP_MIX's OR and AND of the graphics and video key functions |
+| `overlay_video_key_tests` | The video key's 10-bit lanes ahead of the transform, VIDEO_KEY_FN 2 and 3, an RGB source's red in the Cr lane |
 | `irq_tests` | GEN_INT_CNTL and GEN_INT_STATUS as Linux drives them |
 | `trace_tests` | BOX_VIDEO_TRACE lines for MMIO, PLL and VGA accesses, and unclaimed registers |
 
@@ -1608,7 +1621,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   PREDWNSC as a 2:1 drop;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; an RGB source through the transform as Cr red,
-  Y green, Cb blue, from the lane names; SWAP_UV at the transform, after the video key; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
+  Y green, Cb blue, from the lane names; SWAP_UV at the transform, after the video key; the video key's lanes the 8-bit
+  values times four, from ⌈LOW / 4⌉ to ⌊HIGH / 4⌋; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
   switch; the alpha modes unkeyed, rounding down, global mode's GRPH_ALPHA on every pixel while the overlay is off; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
   lines the source's black (YCbCr Y 10h, Cb Cr 80h; RGB 0), weighed by the filter, the taps held above the first line; filter sums in
   32nds rounded to nearest and clamped to a byte.

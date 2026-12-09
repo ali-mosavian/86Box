@@ -1603,7 +1603,9 @@ vid_key(rr *r)
 {
     if (!rr_case(r, "rreg-ov0-vid-key",
                  "M6 RRG pp. 2-246, 2-248: VID_KEY_CLR_LOW/HIGH on the source before the transform (Cb [9:0], Y "
-                 "[19:10], Cr [29:20], 10 bits), VIDEO_KEY_FN 2 in range, 3 not"))
+                 "[19:10], Cr [29:20], 10 bits), VIDEO_KEY_FN 2 in range, 3 not; display doc: a lane is the 8-bit "
+                 "value times four (the DDX's transform offsets), an RGB source's red, green, blue in the Cr, Y, Cb "
+                 "lanes"))
         return;
     begin(r);
     ovl c;
@@ -1616,6 +1618,22 @@ vid_key(rr *r)
     c.v[O_KEY] = 0x03;
     ov_show(r, &c);
     ov_shot(r, "vkey-out", &c);
+    cfg_std(r, &c);
+    set6(&c, O_LT0, LT_GREY);
+    c.v[O_KEY]  = 0x02;
+    c.v[O_VKLO] = 400u << 20;            /* Cr 400 (100), Y and Cb from 0 */
+    c.v[O_VKHI] = 720u << 20 | 0xfffffu; /* Cr 720 (180), Y and Cb to 3FFh */
+    ov_show(r, &c);
+    ov_shot(r, "vkey-cr", &c);
+    cfg_std(r, &c);
+    src_rgb(r, &c, FMT_ARGB8888);
+    c.v[O_KEY]  = 0x02;
+    c.v[O_VKLO] = 400u << 20; /* red 100 to 180 */
+    c.v[O_VKHI] = 720u << 20 | 0xfffffu;
+    ov_show(r, &c);
+    ov_shot(r, "vkey-rgb", &c);
+    rr_note(r, "vkey-cr keys Cr through GREY, which shows Y alone: a key after the transform would see no Cr; vkey-rgb "
+               "keys an aRGB8888 source's red in the Cr lane; nearest taps, so the filtered pixel is the texel");
 }
 
 static void
