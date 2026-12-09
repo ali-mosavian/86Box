@@ -6287,6 +6287,89 @@ trans_blit_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The 2D packets without the GMC, 11h PAINT, 12h BITBLT, 13h SMALLTEXT,
+   14h HOSTDATA_BLT, 15h POLYLINE, 18h POLYSCANLINES, 1Ah PAINT_MULTI, 1Bh
+   BITBLT_MULTI and 1Ch TRANS_BITBLT, are the CNTL packets 91h to 9Ch less
+   the GMC dword and its setup, drawn with the latched GUI state
+   (xf86-video-r128 r128_reg.h: R128_CCE_PACKET3_PAINT 11h beside
+   R128_CCE_PACKET3_CNTL_PAINT 91h, and so on; the R5xx guide keeps the
+   pairs, a hint). No R100 driver sends them. Each is drawn on a cleared
+   corner of a linear 8 bpp surface, 1024 bytes a line, with its GMC and
+   brush latched by MMIO, then as its CNTL form carrying them: the same
+   pixels, and some. The blits read a pattern at x 40 to 55 whose odd
+   pixels are 1Ch's key. */
+static void
+twod_no_gmc_tests(void)
+{
+    const uint32_t copy = GMC_COPY & ~3u; /* default pitch-offsets */
+    const uint32_t text = 0x73cc12f0;     /* host data, mono leaving the background */
+    const struct {
+        uint8_t  op;
+        uint32_t gmc;
+        uint32_t n;
+        uint32_t data[8];
+    } pkt[] = {
+        { 0x11, GMC_FILL, 2, { yx(2, 2), yx(10, 6) }                                                             },
+        { 0x12, copy,     3, { 40u << 16, (2u << 16) | 8, (8u << 16) | 4 }                                       },
+        { 0x13, text,     5, { 0xfc, yx(4, 12), 0x07080901, 0x183c66c3, 0x00c3663c }                             },
+        { 0x14, text,     7, { 0xfc, 0, yx(16, 2), (7u << 16) | 8, 2, 0x183c66c3, 0x00c3663c }                   },
+        { 0x15, GMC_FILL, 3, { yx(2, 12), yx(10, 12), yx(10, 15) }                                               },
+        { 0x18, GMC_FILL, 5, { 1, 2, (3u << 16) | 4, (8u << 16) | 2, (20u << 16) | 12 }                          },
+        { 0x1a, GMC_FILL, 4, { (2u << 16) | 3, (6u << 16) | 4, (20u << 16) | 8, (5u << 16) | 2 }                 },
+        { 0x1b, copy,     6, { 40u << 16, 0, (4u << 16) | 4, (44u << 16) | 4, (20u << 16) | 10, (6u << 16) | 3 } },
+        { 0x1c, copy,     6, { 0x01000004, 0x33, 0, 40u << 16, (4u << 16) | 4, (16u << 16) | 8 }                 }
+    };
+
+    for (unsigned i = 0; i < sizeof(pkt) / sizeof(pkt[0]); i++) {
+        const int brush = ((pkt[i].gmc >> 4) & 0xf) == 13; /* solid: a colour dword */
+        uint8_t   got[2][16][32];
+        uint8_t   drawn = 0;
+        int       ok    = 1;
+
+        open_decoded(NULL);
+        harness_ram_alloc();
+        cp_setup();
+        wr(RADEON_CP_CSQ_CNTL, CP_ON);
+        ring_end = 0;
+        wr(0x16e0, LINEAR);
+        wr(0x16e8, 0x1fff1fff);
+        for (int y = 0; y < 8; y++)
+            for (int x = 40; x < 56; x++)
+                dev->svga.vram[y * 1024 + x] = ((x + y) & 1) ? 0x33 : (uint8_t) (0x80 + y * 16 + x - 40);
+        for (int cntl = 0; cntl < 2; cntl++) {
+            uint32_t ring[12];
+            uint32_t n = 1;
+
+            for (int y = 0; y < 16; y++)
+                memset(&dev->svga.vram[y * 1024], 0, 32);
+            if (cntl) {
+                ring[n++] = pkt[i].gmc;
+                if (brush)
+                    ring[n++] = 0x5a;
+            } else {
+                wr(0x146c, pkt[i].gmc);
+                wr(0x147c, 0x5a);
+            }
+            memcpy(&ring[n], pkt[i].data, pkt[i].n * 4);
+            n += pkt[i].n;
+            ring[0] = 0xc0000000 | ((n - 2) << 16) | ((pkt[i].op | (cntl ? 0x80u : 0)) << 8);
+            cp_put(n, ring);
+            ok &= rd(RADEON_CP_RB_RPTR) == ring_end;
+            gfx3d_guard_synchronize(dev->lane.guard);
+            for (int y = 0; y < 16; y++)
+                memcpy(got[cntl][y], &dev->svga.vram[y * 1024], 32);
+        }
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 32; x++)
+                drawn |= got[0][y][x];
+        ok &= drawn && !memcmp(got[0], got[1], sizeof(got[0]));
+        if (!ok)
+            fprintf(stderr, "packet %02xh: ", pkt[i].op);
+        CHECK(ok);
+        ati_radeon7000_pci_device.close(dev);
+    }
+}
+
 /* The 3D engine (vid_ati_radeon_3d.c, vid_ati_radeon_gfx3d.c) as
    Catalyst 6.2 drives it on Windows 98: inline vertices in its OpenGL
    driver's packet 25h and its Direct3D driver's 29h, Z-mask clears in
@@ -10436,6 +10519,7 @@ main(void)
     threed_cache_ctlstat_tests();
     smalltext_tests();
     trans_blit_tests();
+    twod_no_gmc_tests();
     mpeg_tests();
     mpeg_row_order_tests();
     threed_reset_tests();

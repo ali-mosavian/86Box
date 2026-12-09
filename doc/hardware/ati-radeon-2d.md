@@ -467,8 +467,10 @@ less one ([CP chapter](ati-radeon-cp.md)). The CP sends the 3D opcodes to the 3D
 | 2Ch | LOAD_PALETTE | — | XP in-box | DDX |
 
 The open-source drivers send only 94h, 9Ah and 9Bh; the Linux UMS checker rejects 19h, 1Dh, 1Eh and 2Ch (Linux 2.6.32
-radeon_state.c). No R100 source names the forms 11h to 18h and 1Ah to 1Ch; the model takes them as the Rage 128 does,
-the forms with opcode bit 7 clear, carrying only the data block and drawing with the latched state.
+radeon_state.c). No R100 source names the forms 11h to 18h and 1Ah to 1Ch, and no R100 driver sends them; the model
+takes them as the Rage 128 does (xf86-video-r128 r128_reg.h pairs R128_CCE_PACKET3_PAINT 11h with CNTL_PAINT 91h, and
+so on): the forms with opcode bit 7 clear, carrying only the data block and drawing with the latched state. Each draws
+as its CNTL form with the latched GMC and brush (`twod_no_gmc_tests`).
 
 ### Settings
 

@@ -85,6 +85,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `brush_origin_tests` | The 9Ah brush origin from GMC [31]'s BRUSH_Y_X, XP's 8 − (origin & 7) |
 | `polyline_tests` | 95h: joints once, no closing segment, LAST_PEL, the 32x1 phase carried |
 | `trans_blit_tests` | The colour compare's sense: function 4 skips the key |
+| `twod_no_gmc_tests` | 11h-15h, 18h and 1Ah-1Ch: each draws with the latched GMC and brush as its CNTL form does |
 | `mpeg_tests` | Packet 31h as ATI's DXVA driver sends it: intra and inter macroblocks from 19E4h's base, the pitch from RB3D_COLORPITCH, the authentication port's handshake, scrambled blocks and the key's steps |
 | `mpeg_row_order_tests` | The mode word's luma orders 0-2 and chroma order 1 on intra macroblocks |
 | `threed_reset_tests` | RE_WIDTH_HEIGHT's reset, the RV100's after POST |
