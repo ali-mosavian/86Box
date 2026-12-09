@@ -507,6 +507,7 @@ typedef struct radeon_t {
         uint32_t       bytes[RADEON_OV0_BUFFERS];
         uint32_t       seq;
     } ov0_stage;
+    gfx3d_scanout_t *ov0_scanout; /* the overlay's lines composed on workers (vid_ati_radeon_ov0.c) */
 
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
@@ -724,9 +725,12 @@ void radeon_display_redraw(radeon_t *dev);
 
 /* vid_ati_radeon_ov0.c: the OV0 video overlay, on the block the Rage 128
    shares (vid_ati_ov0.c), with its colour transform, keys and merge.
-   radeon_ov0_draw is the svga core's overlay hook. */
+   radeon_ov0_draw is the svga core's overlay hook; it queues lines on
+   gfx3d_scanout workers, which radeon_ov0_finish waits for. */
 extern const ati_regs_table_t radeon_ov0_regs;
+void                          radeon_ov0_init(radeon_t *dev);
 void                          radeon_ov0_reset(radeon_t *dev);
+void                          radeon_ov0_finish(radeon_t *dev);
 void                          radeon_ov0_close(radeon_t *dev);
 void                          radeon_ov0_vblank(radeon_t *dev);
 void                          radeon_ov0_draw(svga_t *svga, int displine);

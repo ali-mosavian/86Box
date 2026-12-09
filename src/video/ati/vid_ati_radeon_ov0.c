@@ -838,6 +838,8 @@ stage(radeon_t *dev, const ov0_buffer_t *b, unsigned n)
     }
     if (same)
         return 1;
+    /* the lines queued still read the copies */
+    gfx3d_scanout_finish(dev->ov0_scanout);
     if (total > STAGE_MAX) {
         unmodelled(dev, 1, "buffers outside video memory over 64 MB, bytes", (uint32_t) MIN(total, UINT32_MAX));
         return 0;
@@ -945,7 +947,18 @@ radeon_ov0_draw(svga_t *svga, int displine)
     merge(dev, &o);
     if (!place_buffers(dev, &o))
         return;
-    gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
+    /* on a worker, but at once where a cursor draws over the line next */
+    if (svga->hwcursor_on || svga->dac_hwcursor_on)
+        gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
+    else
+        gfx3d_scanout_overlay(dev->ov0_scanout, &vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0,
+                              svga->hdisp);
+}
+
+void
+radeon_ov0_finish(radeon_t *dev)
+{
+    gfx3d_scanout_finish(dev->ov0_scanout);
 }
 
 /* ------------------------------------------------------------------ */
@@ -961,6 +974,12 @@ radeon_ov0_vblank(radeon_t *dev)
 }
 
 void
+radeon_ov0_init(radeon_t *dev)
+{
+    dev->ov0_scanout = gfx3d_scanout_create(GFX3D_SCANOUT_SETTING);
+}
+
+void
 radeon_ov0_reset(radeon_t *dev)
 {
     ati_ov0_init(&dev->ov0, &radeon_ov0_chip, dev);
@@ -972,6 +991,8 @@ radeon_ov0_reset(radeon_t *dev)
 void
 radeon_ov0_close(radeon_t *dev)
 {
+    gfx3d_scanout_close(dev->ov0_scanout);
+    dev->ov0_scanout = NULL;
     free(dev->ov0_stage.memory.base);
     memset(&dev->ov0_stage, 0, sizeof(dev->ov0_stage));
 }

@@ -977,6 +977,8 @@ radeon_vblank_start(svga_t *svga)
 {
     radeon_t *dev = (radeon_t *) svga->priv;
 
+    /* the frame's overlay lines in place before it is shown and its CRC taken */
+    radeon_ov0_finish(dev);
     if (crtc_held(dev))
         return;
     dev->disp.vblank_save = 1;

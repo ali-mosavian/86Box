@@ -3017,9 +3017,10 @@ static const uint32_t ov0_gamma_7189[6] = { 0x01800000, 0x013c0030, 0x013c0057, 
 #define OV0_GAMMA_0_F     0x0d40
 #define DISP_MERGE_CNTL   0x0d60
 
-/* Line y with the overlay over it, as svga_poll draws it. */
+/* Line y with the overlay handed over, as svga_poll draws it: queued
+   (main sets GFX3D_SCANOUT=defer, so a queued line waits for the finish). */
 static const uint32_t *
-overlay_line(int y)
+overlay_queue(int y)
 {
     svga_t         *svga = &dev->svga;
     const uint32_t *line;
@@ -3029,6 +3030,17 @@ overlay_line(int y)
     line                = draw_line(y);
     svga->overlay_draw(svga, y + svga->y_add);
     svga->overlay_on = 0;
+    return line;
+}
+
+/* Line y with the overlay over it, finished as the vertical blank finishes
+   it before the frame is shown. */
+static const uint32_t *
+overlay_line(int y)
+{
+    const uint32_t *line = overlay_queue(y);
+
+    radeon_ov0_finish(dev);
     return line;
 }
 
@@ -4521,6 +4533,54 @@ overlay_gart_tests(void)
     line = overlay_line(238);
     CHECK(line[50] == want.px[1][50] && line[250] == want.px[1][250]);
     CHECK(overlay_line(239)[50] == want.px[1][50]);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Overlay lines compose off the emulation thread: a queued line is the
+   frame's until the vertical blank, which finishes it before the frame
+   is shown and its CRC taken; one a hardware cursor draws over next is
+   composed at once; and a stage taken again mid-frame lets the lines
+   queued read the copy they were queued from first. */
+static void
+overlay_queue_tests(void)
+{
+    bitmap_t       *bm;
+    const uint32_t *line;
+    const uint32_t *next;
+    uint32_t        frame;
+
+    overlay_open(&ati_radeon7200_agp_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    frame = draw_line(10)[50];
+    CHECK(frame != 0xfffcfcfc);
+    line = overlay_queue(10);
+    CHECK(line[50] == frame);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(line[50] == 0xfffcfcfc && line[250] == 0xfffb0000);
+
+    dev->svga.hwcursor_on = 1;
+    line                  = overlay_queue(12);
+    dev->svga.hwcursor_on = 0;
+    CHECK(line[50] == 0xfffcfcfc);
+    radeon_ov0_finish(dev);
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+
+    overlay_open(&ati_radeon7000_pci_device, 2);
+    bm = target_alloc();
+    ovl_gart_on();
+    ovl_to_gart(0x70000, 240 * 640);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_queue(10);
+    for (uint32_t a = 0x70000; a < 0x70000 + 240 * 640; a++)
+        if (((a - 0x70000) % 640) < 320)
+            *ovl_gart(a) = *ovl_gart(a + 320);
+    radeon_ov0_vblank(dev);
+    next = overlay_queue(11);
+    radeon_ov0_finish(dev);
+    CHECK((line[50] != line[250]) && (next[50] == line[250]) && (next[250] == line[250]));
     target_free(bm);
     ati_radeon7000_pci_device.close(dev);
 }
@@ -12675,6 +12735,7 @@ trace_tests(void)
 int
 main(void)
 {
+    setenv("GFX3D_SCANOUT", "defer", 1);
     config_tests();
     r100_agp_tests();
     mc_channel_tests();
@@ -12773,6 +12834,7 @@ main(void)
     address_space_tests();
     master_abort_tests();
     overlay_gart_tests();
+    overlay_queue_tests();
     overlay_gart_subpic_tests();
     dma_tests();
     dma_regs_tests();

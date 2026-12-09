@@ -1074,6 +1074,7 @@ radeon_init(const device_t *info)
 
     radeon_gpio_init(dev, board->monitor_pad);
     radeon_i2c_init(dev);
+    radeon_ov0_init(dev);
     /* No slot yet: the reset's INTA update must reach no card. */
     dev->pci_slot = PCI_CARD_INVALID;
     radeon_reset(dev);

@@ -1629,6 +1629,10 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   switch; the alpha modes unkeyed, rounding down, global mode's GRPH_ALPHA on every pixel while the overlay is off; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
   lines the source's black (YCbCr Y 10h, Cb Cr 80h; RGB 0), weighed by the filter, the taps held above the first line; filter sums in
   32nds rounded to nearest and clamped to a byte.
+- OV0 lines compose on gfx3d_scanout's workers (GFX3D_SCANOUT, 2 by default; `defer` for a run where a missed finish
+  always shows). The vertical blank finishes them before the frame is shown and its DAC CRC taken; a line a hardware
+  cursor draws over composes at once, and a stage taken again mid-frame finishes the lines queued first. A queued line
+  reads video memory as it holds when composed, never past the frame's end.
 
 ## Sources
 
