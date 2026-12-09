@@ -56,11 +56,14 @@ static const cls_info *info(u32 cls)
     return 0;
 }
 
+/* Set by suite and0: every class's plain copy is SRCCOPY_AND. */
+static int copy_and;
+
 /* The plain copy: SRCCOPY (3), or SRCCOPY_AND (0) on the NV1-style classes, which take operations 0-2 only (NV4's
-   RMs after 3.68 stop the channel on 3); it copies an opaque source the same. */
+   RMs after 3.68 stop the channel on 3), and under copy_and; it copies an opaque source the same. */
 static u32 copy_op(const cls_info *ci)
 {
-    return ci->nv1 ? 0 : 3;
+    return ci->nv1 || copy_and ? 0 : 3;
 }
 
 /* NV1/NV3-style classes are what NVIDIA's drivers use on the RIVA 128 and nothing uses them later. */
@@ -273,8 +276,10 @@ static int bind_key;
 static unsigned bind_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, nvc_target *t)
 {
     unsigned want;
-    if (!bind_op)
+    if (!bind_op) {
+        p->op = copy_op(ci);
         return 0;
+    }
     want = op_inputs(n, p, ci, t->fmt, bind_op, 0x5A);
     if (bind_op == 1 && ci->clip) {
         ctx_clip(n, p, 5, 4, 19, 17);
@@ -311,7 +316,7 @@ static const char *conv_suffix(void)
 static const char *bind_suffix(void)
 {
     if (!bind_op)
-        return "";
+        return copy_and ? "-op0" : "";
     if (bind_key)
         return "-binds-key";
     return bind_op == 1 ? "-binds-op1" : bind_op == 2 ? "-binds-op2" : "-binds-op4";
@@ -602,6 +607,12 @@ static void case_blit(nvc *n, u32 cls, u32 sfmt, u32 op, u32 rop, int key)
     nvc_case_begin(n, "%02X-blit-s%X-op%u-r%02X%s", cls, sfmt, op, rop, key ? "-key" : "");
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
+    /* An A8R8G8B8 surface's every fifth pixel has alpha 0, for SRCCOPY_AND. */
+    if (sfmt == NVC_S_A8R8G8B8)
+        for (y = 0; y < 32; y++)
+            for (x = 0; x < 32; x++)
+                if ((x + y) % 5 == 0)
+                    nvc_target_set(n, &t, (u32) x, (u32) y, t.ref[y * 32 + x] & 0x00FFFFFFu);
     nvc_copy(src, t.ref, sizeof(src));
     nvc_pipe_init(&p);
     want = op_inputs(n, &p, ci, sfmt, op, rop);
@@ -761,14 +772,6 @@ static void case_ifc(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int key
     for (y = 0; y < h_in; y++)
         for (x = 0; x < w_out; x++)
             nvc_ref_plot(&t, &p, 3 + x, 7 + y, seen[y * w_in + x]);
-    /* Whether SRCCOPY_AND drops a source pixel of alpha 0 awaits hardware; the model draws it. */
-    if (op == 0)
-        for (y = 0; y < h_in; y++)
-            for (x = 0; x < w_out; x++)
-                if (!(seen[y * w_in + x] >> 24)) {
-                    t.care[(7 + y) * t.w + 3 + x] = 0;
-                    t.note = "source pixels of alpha 0 not compared: SRCCOPY_AND's alpha test awaits hardware";
-                }
     nvc_case_end(n, &t);
 }
 
@@ -831,24 +834,30 @@ static void suite_ifc(nvc *n, u32 cls, int phase)
         case_ifc(n, cls, NVC_S_X8R8G8B8, 5, 2, 0xCC, 0);
 }
 
-/* Indexed upload: 8-bit indices into an R5G6B5 palette in VRAM. */
-static void case_iifc(nvc *n, u32 cls, u32 sfmt)
+/* Indexed upload: 8-bit indices into a palette in VRAM of colour format `cf` (3E8h, as IFC's): 1 R5G6B5, or 4
+   A8R8G8B8, whose every fifth entry has alpha 0. */
+static void case_iifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
 {
     const cls_info *ci = info(cls);
     static nvc_target t;
     nvc_pipe        p;
-    u16             palette[256];
-    u32             lut, i, x, y, word = 0;
+    static u32      palette[256];
+    u32             kind = ifc_kind[cf], bytes = cf >= 4 ? 4 : 2, lut, i, x, y, word = 0;
+    static u8       entries[256 * 4];
     unsigned        want;
-    nvc_case_begin(n, "%02X-iifc-s%X%s%s", cls, sfmt, bind_suffix(), conv_suffix());
+    nvc_case_begin(n, "%02X-iifc-s%X%s%s%s", cls, sfmt, cf == 4 ? "-c4" : "", bind_suffix(), conv_suffix());
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
     want = bind_inputs(n, &p, ci, &t);
-    for (i = 0; i < 256; i++)
-        palette[i] = (u16) pack_pixel(NVC_K_R5G6B5, image_colors[i & 7] ^ (i & 0x80 ? 0x00FFFFFFu : 0));
-    lut = nvc_vram_alloc(n, sizeof(palette), 256);
-    nvc_vram_write(n, lut, palette, sizeof(palette));
+    for (i = 0; i < 256; i++) {
+        u32 c = image_colors[i & 7] ^ (i & 0x80 ? 0x00FFFFFFu : 0), b;
+        palette[i] = pack_pixel(kind, i % 5 ? c : c & 0x00FFFFFFu);
+        for (b = 0; b < bytes; b++)
+            entries[i * bytes + b] = (u8) (palette[i] >> (8 * b));
+    }
+    lut = nvc_vram_alloc(n, 256 * bytes, 256);
+    nvc_vram_write(n, lut, entries, 256 * bytes);
     if (surfaces(n, ci, &t, t.offset) || !draw_object(n, cls, want)) {
         nvc_case_skip(n, "class or context refused");
         return;
@@ -858,7 +867,7 @@ static void case_iifc(nvc *n, u32 cls, u32 sfmt)
     if (cls == 0x64 || (cls == 0x60 && !conversion && n->chip < 0x10))
         nvc_m(n, OBJ, 0x3E0, cls == 0x64 ? conversion : 0);
     nvc_m(n, OBJ, 0x3E4, bind_sent_op(ci));
-    nvc_m(n, OBJ, 0x3E8, 1);
+    nvc_m(n, OBJ, 0x3E8, cf);
     nvc_m(n, OBJ, 0x3EC, 0);
     nvc_m(n, OBJ, 0x3F0, lut);
     nvc_m(n, OBJ, 0x3F4, 6u << 16 | 5);
@@ -872,7 +881,7 @@ static void case_iifc(nvc *n, u32 cls, u32 sfmt)
                 nvc_m(n, OBJ, 0x400 + 4 * ((y * 16 + x) / 4), word);
                 word = 0;
             }
-            nvc_ref_plot(&t, &p, 5 + (int) x, 6 + (int) y, nvc_color_argb(NVC_K_R5G6B5, palette[index]));
+            nvc_ref_plot(&t, &p, 5 + (int) x, 6 + (int) y, nvc_color_argb(kind, palette[index]));
         }
     nvc_sync(n, OBJ, "indexed image");
     nvc_case_end(n, &t);
@@ -1473,11 +1482,11 @@ static void s_iifc(nvc *n, int phase)
 {
     if (phase)
         return;
-    case_iifc(n, 0x60, NVC_S_R5G6B5);
-    case_iifc(n, 0x60, NVC_S_X8R8G8B8);
+    case_iifc(n, 0x60, NVC_S_R5G6B5, 1);
+    case_iifc(n, 0x60, NVC_S_X8R8G8B8, 1);
     if (n->chip >= 5) {
-        case_iifc(n, 0x64, NVC_S_R5G6B5);
-        case_iifc(n, 0x64, NVC_S_X8R8G8B8);
+        case_iifc(n, 0x64, NVC_S_R5G6B5, 1);
+        case_iifc(n, 0x64, NVC_S_X8R8G8B8, 1);
     }
 }
 static void s_sifc(nvc *n, int phase)
@@ -3066,6 +3075,27 @@ static void case_nv1_format_error(nvc *n)
     nvc_case_end(n, &t);
 }
 
+/* C2D325, CMN033: SRCCOPY_AND (operation 0) drops the source pixels of alpha 0 of an image and of a blit from an
+   A8R8G8B8 surface (envytools' class list: 64h, "source copy with 0-alpha discard"); IFC's own op-0 cases are in
+   its suites. Every source here has alpha-0 pixels. */
+static void s_and0(nvc *n, int phase)
+{
+    if (phase != 1)
+        return;
+    copy_and = 1;
+    case_blit(n, 0x5F, NVC_S_A8R8G8B8, 0, 0xCC, 0);
+    case_blit(n, 0x5F, NVC_S_A8R8G8B8, 3, 0xCC, 0);
+    case_sifc(n, 0x76, NVC_S_X8R8G8B8, 4);
+    case_sifc(n, 0x76, NVC_S_R5G6B5, 2);
+    case_sifm(n, 0x77, NVC_S_X8R8G8B8, 3, 1, 0);
+    case_sifm(n, 0x77, NVC_S_R5G6B5, 1, 1, 0);
+    case_sifm(n, 0x77, NVC_S_X8R8G8B8, 3, 2, 0);
+    if (n->chip < 0x10)
+        case_iifc(n, 0x60, NVC_S_X8R8G8B8, 4);
+    if (n->chip >= 5)
+        case_iifc(n, 0x64, NVC_S_X8R8G8B8, 4);
+    copy_and = 0;
+}
 static void s_mxnv1(nvc *n, int phase)
 {
     if (phase != 1)
@@ -3112,9 +3142,9 @@ static void s_mx2d(nvc *n, int phase)
     /* C2D202, C2D212, C2D229, C2D237, C2D257, C2D285, C2D294, C2D301: COLOR_CONVERSION 0 (DITHER) */
     conversion = 0;
     if (n->chip < 0x10)
-        case_iifc(n, 0x60, NVC_S_R5G6B5);
+        case_iifc(n, 0x60, NVC_S_R5G6B5, 1);
     if (n->chip >= 5) {
-        case_iifc(n, 0x64, NVC_S_R5G6B5);
+        case_iifc(n, 0x64, NVC_S_R5G6B5, 1);
         case_ifc(n, 0x65, NVC_S_R5G6B5, 4, 3, 0xCC, 0);
         case_sifc(n, 0x66, NVC_S_R5G6B5, 4);
         case_sifm(n, 0x63, NVC_S_R5G6B5, 3, 1, 0);
@@ -3136,7 +3166,7 @@ static void bind_case(nvc *n, u32 cls)
         case 0x5C: case_line(n, cls, NVC_S_R5G6B5, 0); break;
         case 0x5D: case_triangle(n, cls, NVC_S_R5G6B5, 0); break;
         case 0x60:
-        case 0x64: case_iifc(n, cls, NVC_S_R5G6B5); break;
+        case 0x64: case_iifc(n, cls, NVC_S_R5G6B5, 1); break;
         case 0x76:
         case 0x66: case_sifc(n, cls, NVC_S_R5G6B5, 1); break;
         default: case_sifm(n, cls, NVC_S_R5G6B5, 7, 1, 0); break;
@@ -3336,5 +3366,6 @@ const nvc_suite nvc_suites_2d[] = {
     { "mxerr", s_mxerr },
     { "mxhold", s_mxhold },
     { "mxnv1", s_mxnv1 },
+    { "and0", s_and0 },
     { 0, 0 }
 };

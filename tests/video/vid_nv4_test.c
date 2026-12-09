@@ -6706,6 +6706,99 @@ test_2d_blend_operations(void)
     }
 }
 
+/* SRCCOPY_AND (operation 0) drops a source pixel of alpha 0 (envytools' PGRAPH class list: 64h, "source copy with
+   0-alpha discard"): a blit from an A8R8G8B8 pair, A8R8G8B8 and A1R5G5B5 images, stretched and scaled ones, and an
+   indexed one's palette entries. Each draws pixels of alpha 0 and 80h (A1R5G5B5: 0 and 1) at (1, 1) and (2, 1) of an
+   A8R8G8B8 pair; under SRCCOPY (3) both store. X8R8G8B8 pixels have no alpha, in an image or an X8R8G8B8 pair, nor
+   do the solid shapes' and the GDI's colours, which come in X formats only (envytools' MthdSolidFormat): a top byte
+   of 0 stores under SRCCOPY_AND as under SRCCOPY. Before, SRCCOPY_AND stored every pixel. */
+static void
+test_2d_srccopy_and(void)
+{
+    static const struct {
+        const char *what;
+        uint32_t    word0, word1, surface;
+        int         keeps, solid, blit, scaled, palette; /* keeps: SRCCOPY_AND stores what SRCCOPY does */
+        uint32_t    pixels[2]; /* the source's, at its point; a solid colour's at [0] */
+        unsigned    count;
+        uint32_t    methods[12][2];
+    } cases[] = {
+        { "IFC 61h A8R8G8B8", 0x01000061, 0x0d00, 0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 5,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 },
+            { 0x404, 0x80ff8040 } } },
+        { "IFC 61h A1R5G5B5", 0x01000061, 0x0600, 0xa, 0, 0, 0, 0, 0, { 0x7c00, 0xfc00 }, 4,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0xfc007c00 } } },
+        { "SIFC 76h A8R8G8B8", 0x01000076, 0, 0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 9,
+          { { 0x300, 4 }, { 0x304, 0x00010002 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 },
+            { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x00ff8040 }, { 0x404, 0x80ff8040 } } },
+        { "SIFM 77h A8R8G8B8", 0x01000077, 0, 0xa, 0, 0, 0, 1, 0, { 0x00ff8040, 0x80ff8040 }, 11,
+          { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 },
+            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010008 }, { 0x408, 0x8000 },
+            { 0x40c, 0 } } },
+        { "SIFM 77h A1R5G5B5", 0x01000077, 0, 0xa, 0, 0, 0, 1, 0, { 0x7c00, 0xfc00 }, 11,
+          { { 0x300, 1 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 },
+            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 },
+            { 0x40c, 0 } } },
+        { "IIFC 60h A8R8G8B8 palette", 0x01000060, 0x0d00, 0xa, 0, 0, 0, 0, 1, { 0x00ff8040, 0x80ff8040 }, 6,
+          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010002 }, { 0x3fc, 0x00010002 },
+            { 0x400, 0x00000100 } } },
+        { "blit 5Fh from A8R8G8B8", 0x0100005f, 0, 0xa, 0, 0, 1, 0, 0, { 0x00ff8040, 0x80ff8040 }, 3,
+          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } } },
+        { "IFC 61h X8R8G8B8", 0x01000061, 0x0e00, 0xa, 1, 0, 0, 0, 0, { 0x00ff8040, 0x00102030 }, 5,
+          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 },
+            { 0x404, 0x00102030 } } },
+        { "blit 5Fh from X8R8G8B8", 0x0100005f, 0, 6, 1, 0, 1, 0, 0, { 0x00ff8040, 0x00102030 }, 3,
+          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } } },
+        { "rectangle 5Eh", 0x0100005e, 0x0e00, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 }, 3,
+          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } } },
+        { "GDI bitmap 4Ah", 0x0100004a, 0x0e01, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 }, 6,
+          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 },
+            { 0x800, 0xffffffff } } },
+    };
+    const uint32_t destination = 0x11223344;
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        uint32_t stored[2][2]; /* [SRCCOPY_AND, SRCCOPY][pixel] */
+        for (unsigned o = 0; o < 2; o++) {
+            nv3_rig_t     *r     = nv4_2d_setup(cases[c].surface, cases[c].word0 | (o ? 3u : 0u) << 15, cases[c].word1);
+            const int      half  = cases[c].pixels[0] < 0x10000 && cases[c].pixels[1] < 0x10000 && !cases[c].solid;
+            const unsigned bytes = half ? 2 : 4; /* a scaled source's pixels: A1R5G5B5 or A8R8G8B8 */
+
+            for (unsigned x = 0; x < 4; x++)
+                put32(r, SURFACE_PITCH + 4 * x, destination);
+            for (unsigned i = 0; i < 2 && !cases[c].solid; i++) {
+                if (cases[c].blit)
+                    put32(r, 8 * SURFACE_PITCH + 4 + 4 * i, cases[c].pixels[i]);
+                if (cases[c].palette)
+                    put32(r, 0x8000 + 4 * i, cases[c].pixels[i]);
+                if (cases[c].scaled)
+                    memcpy(nv3_rig_vram(r) + 0x8000 + bytes * i, &cases[c].pixels[i], bytes);
+            }
+            if (cases[c].scaled || cases[c].palette) {
+                wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source, or the palette */
+                nv4_method(r, 1, 0, H_DRAW);
+            }
+            for (unsigned m = 0; m < cases[c].count; m++)
+                nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400100) & tnt->error_intr),
+                  "%s, operation %u: CACHE1 PUT %03x GET %03x, INTR %08x", cases[c].what, o ? 3 : 0, rd(r, 0x3210),
+                  rd(r, 0x3270), rd(r, 0x400100));
+            stored[o][0] = vram32(r, SURFACE_PITCH + 4);
+            stored[o][1] = vram32(r, SURFACE_PITCH + 8);
+            CHECK(vram32(r, SURFACE_PITCH) == destination && vram32(r, SURFACE_PITCH + 12) == destination,
+                  "%s, operation %u: around it %08x %08x", cases[c].what, o ? 3 : 0, vram32(r, SURFACE_PITCH),
+                  vram32(r, SURFACE_PITCH + 12));
+            nv3_rig_destroy(r);
+        }
+        for (unsigned i = 0; i < (cases[c].solid ? 1u : 2u); i++) {
+            const uint32_t expected = !i && !cases[c].keeps ? destination : stored[1][i];
+            CHECK(stored[1][i] != destination, "%s: SRCCOPY stores pixel %u (%08x)", cases[c].what, i, stored[1][i]);
+            CHECK(stored[0][i] == expected, "%s: SRCCOPY_AND pixel %u %08x, not %08x", cases[c].what, i, stored[0][i],
+                  expected);
+        }
+    }
+}
+
 /* Celsius's methods never wait on a value (envytools' pgraph_class_celsius.cc). A state value it does not take, and a
    state method inside a primitive, is a warning: the method is taken without effect and NOTIFY bits 30:28 keep the
    first warning's code (1 a value it does not take, 2 one out of range, 4 inside a primitive). WARNING (108h) arms the
@@ -8671,6 +8764,7 @@ static const test_t twod_tests[] = {
     { "swizzled destinations", test_2d_swizzled_destinations },
     { "SIFM values", test_2d_sifm_values },
     { "blend operations", test_2d_blend_operations },
+    { "SRCCOPY_AND alpha 0", test_2d_srccopy_and },
     { "context notifier binds",    test_2d_context_notify_bind     },
     { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
     { "M2MF fault",                test_2d_m2mf_fault              },

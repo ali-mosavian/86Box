@@ -269,6 +269,8 @@ nv_ctx_combine(nv_t *d, uint32_t context_a, nv_2d_combine_t *combine)
                     operation == 5 ? NV_2D_BLEND : NV_2D_ROP;
     // OPERATION 6 and 7, data errors whose bits PGRAPH keeps, leave the destination as it is (no source says).
     combine->rop = operation == 1 ? ctx->rop : operation > 5 ? 0xaa : 0xcc;
+    // SRCCOPY_AND drops a source pixel of alpha 0 (envytools' class list: 64h, "source copy with 0-alpha discard").
+    combine->alpha_discard = operation == 0;
     combine->beta = (uint8_t) (ctx->beta >> 23);
     combine->beta4 = ctx->beta4;
     // A monochrome colour reaches the surface by the format CTX_FORMAT records for it (bits 13:8 and 21:16).

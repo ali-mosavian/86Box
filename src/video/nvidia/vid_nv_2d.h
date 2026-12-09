@@ -76,6 +76,7 @@ enum {
 typedef struct {
     unsigned               mode; /* NV_2D_ROP, NV_2D_PREMULTIPLY, NV_2D_BLEND or NV_2D_BETA */
     uint8_t                rop;  /* 0xcc copies the source */
+    int                    alpha_discard; /* SRCCOPY_AND: an image's or a blit's source pixel of alpha 0 stores nothing */
     uint8_t                beta; /* 0 to FFh */
     uint32_t               beta4;
     const nv_2d_pattern_t *pattern;

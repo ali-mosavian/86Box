@@ -188,6 +188,15 @@ nv_2d_blend(gfx3d_blit_t *op, const nv_2d_combine_t *combine)
     op->blend.rgb.c.complement = 0;
 }
 
+/* A surface source under SRCCOPY_AND: its pixels of alpha 0 store nothing, by their format's alpha, FFh in a format
+   without one (doc/hardware/nvidia-nv15-2d.md, Operations). */
+static void
+nv_2d_discard_alpha(gfx3d_blit_t *op, const nv_2d_combine_t *combine)
+{
+    if (combine->alpha_discard)
+        op->source.alpha_mask = GFX3D_ALPHA_MASK_DROP_ZERO;
+}
+
 /* A blit onto `surface` through the combine's ROP and, when the ROP reads one, its pattern, or through its blend,
    which weighs a surface source alone; and through NV3's pixel pipeline when `pixel` is set; unclipped, without
    rectangles. */
@@ -611,6 +620,9 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
                                                                                   GFX3D_CONVERT_CHANNELS;
         op.source.key_converted = 1;
     }
+    // Of the surfaces only an A8R8G8B8 pair's pixels have alpha; X8R8G8B8's and Y32's top bytes are none.
+    if (blit->source.alpha)
+        nv_2d_discard_alpha(&op, &blit->combine);
     if (blit->source_memory) {
         op.source.surface.buffer.memory = blit->source_memory;
         op.source.surface.wrap = 0;
@@ -855,6 +867,7 @@ nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t
     op->source.surface.format = formats[image->pixels];
     op->source.surface.buffer.memory = pixels;
     op->source.convert = raw ? GFX3D_CONVERT_BYTES : GFX3D_CONVERT_CHANNELS;
+    nv_2d_discard_alpha(op, combine);
     if (image->pixel) {
         op->source.convert = image->pixel->convert;
         if (image->pixel->source_key.mode != GFX3D_KEY_OFF) {

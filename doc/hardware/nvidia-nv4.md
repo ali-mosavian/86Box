@@ -193,6 +193,16 @@ switches draw as on one channel under 3.68 (Win98), 6.50 and 29.57 (XP) on
 the TNT and 71.84 and 72.14 on the TNT2 (nvclass two-channel cases, traced;
 those RMs refuse `66h` and the TNT2's `76h`).
 
+Under SRCCOPY_AND (operation 0) an image's source pixels of alpha 0, and an
+A8R8G8B8 pair's in a blit, store nothing (envytools' class list, `64h`;
+[2D chapter](nvidia-nv15-2d.md), Operations). Solid and GDI colours come in
+X formats and never drop. Before, every pixel stored. On the TNT PGRAPH
+answers the OPERATION methods with ILLEGAL and the RM sets the operation in
+the object (traced). The nvclass `and0` cases (`5Fh` from an A8R8G8B8 pair,
+`76h`, `77h`, `60h` with an A8R8G8B8 palette), `61h`'s op-0 cases and the
+NV1-style `21h`, `36h` and `37h`, whose plain copy is operation 0, went from
+PIXELS-DIFFER to PASS under 3.68 on the TNT and 6.50 (XP) on the TNT2.
+
 ## Direct3D
 
 Classes 54h and 55h are the shared ones, drawn through gfx3d
