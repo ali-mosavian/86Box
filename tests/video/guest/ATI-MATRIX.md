@@ -50,7 +50,7 @@ or fail on its own. It ties the chip references (`doc/hardware/ati-radeon*.md`) 
 
 ## Counts
 
-818 rows: 616 done, 184 closed (N), 17 design, 1 gap (DXVA playback through ATI's driver, which has no guest run).
+818 rows: 619 done, 181 closed (N), 17 design, 1 gap (DXVA playback through ATI's driver, which has no guest run).
 By kind: 395 pm4, 316 reg, 40 probe, 36 drv, 14 x, 17 none. 53 rows have an `atidrv` check, 10 a self-checking
 probe case; 46 still name a driver workload with no check written (POST, DOS, Linux X and a few Windows desktop
 paths).

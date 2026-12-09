@@ -156,6 +156,15 @@ void rr_vfill32(rr *r, u32 off, u32 bytes, u32 v);
 /* Video memory for the case, aligned to align bytes (a power of two); its offset. Everything allocated goes back
    at the next rr_case. The CPU sees offset o at r->vram + o, the engines at the MC address r->fb_mc + o. */
 u32 rr_alloc(rr *r, u32 bytes, u32 align);
+
+/* Byte (xb, y)'s offset in a colour surface of pitch p bytes: in micro tiles of 16 bytes by 2 lines (Mesa commit
+   4837ea30, Linux radeon_state.c); in macro tiles of 256 bytes by 8 lines along bands (xf86-video-ati 6.9.0
+   legacy_crtc.c), a pair's tiles swapped on odd bands where p / 256 is even; in both, micro tiles in macro tiles of
+   128 bytes by 16 lines, laid out as macro tiles of pitch 2p and half the lines (the pairs and both: ATI's
+   6.13.3276 atioglxx.dll, decompiled). */
+u32 rr_tile_micro(u32 p, u32 xb, u32 y);
+u32 rr_tile_macro(u32 p, u32 xb, u32 y);
+u32 rr_tile_macro_micro(u32 p, u32 xb, u32 y);
 static inline u32
 rr_mc(rr *r, u32 off)
 {

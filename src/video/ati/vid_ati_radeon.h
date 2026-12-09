@@ -638,10 +638,11 @@ void radeon_engine_wake(radeon_t *dev);
    video memory, and the host apertures' surfaces. */
 typedef enum radeon_tiling_t {
     RADEON_TILE_LINEAR,
-    RADEON_TILE_MACRO,   /* 256 bytes by 8 lines */
-    RADEON_TILE_MICRO,   /* 16 bytes by 2 lines */
-    RADEON_TILE_DEPTH32, /* the 32-bit depth tiles: 16 x 16 pixels */
-    RADEON_TILE_DEPTH16  /* the 16-bit depth tiles: 32 x 16 pixels */
+    RADEON_TILE_MACRO,       /* 256 bytes by 8 lines */
+    RADEON_TILE_MICRO,       /* 16 bytes by 2 lines */
+    RADEON_TILE_MACRO_MICRO, /* micro tiles in macro tiles of 128 bytes by 16 lines */
+    RADEON_TILE_DEPTH32,     /* the 32-bit depth tiles: 16 x 16 pixels */
+    RADEON_TILE_DEPTH16      /* the 16-bit depth tiles: 32 x 16 pixels */
 } radeon_tiling_t;
 /* A surface of pitch bytes a line from offset, of pixels bytes wide, as
    gfx3d addresses it. */

@@ -280,21 +280,6 @@ rop3(u32 rop, u32 p, u32 s, u32 d)
     return res;
 }
 
-/* Byte (xb, y) of a tiled surface of pitch bytes: a macro tile is 256 bytes by 8 lines, 2 KB, the tiles along bands
-   (xf86-video-ati 6.9.0 legacy_crtc.c); a micro tile 16 bytes by 2 lines (Mesa commit 4837ea30, Linux
-   radeon_state.c). */
-static u32
-macro_at(u32 xb, u32 y, u32 pitch)
-{
-    return (y >> 3) * pitch * 8 + (xb >> 8) * 2048 + (y & 7) * 256 + (xb & 255);
-}
-
-static u32
-micro_at(u32 xb, u32 y, u32 pitch)
-{
-    return (y >> 1) * pitch * 2 + (xb >> 4) * 32 + (y & 1) * 16 + (xb & 15);
-}
-
 /* A mono pattern bit: the leftmost pixel in bit 7 of its byte, or bit 0 with BYTE_PIX_ORDER (M6 RRG p. 2-117). */
 static u32
 mono_bit(u32 byte, u32 x, int lsb)
@@ -469,7 +454,7 @@ dst_tile(rr *r)
     rr_flush_idle(r);
     for (u32 y = 5; y < 11; y++)
         for (u32 x = 60; x < 70; x++)
-            ref[macro_at(x * 4, y, 512) >> 2] = 0x00a0b0c0;
+            ref[rr_tile_macro(512, x * 4, y) >> 2] = 0x00a0b0c0;
     rr_compare(r, "fill through DST_TILE 1, raw memory", &t, ref, 0);
 }
 
@@ -541,7 +526,7 @@ src_tile(rr *r)
     rr_flush_idle(r);
     for (u32 j = 0; j < 8; j++)
         for (u32 i = 0; i < 12; i++) {
-            u32 a                      = macro_at((58 + i) * 4, 4 + j, 512);
+            u32 a                      = rr_tile_macro(512, (58 + i) * 4, 4 + j);
             ref[(3 + j) * d.w + 2 + i] = seedv((a % 512) / 4, a / 512, 6);
         }
     rr_compare(r, "copy from a macro-tiled source", &d, ref, 0);
@@ -720,7 +705,7 @@ tile_macro(rr *r)
     settle(r);
     for (u32 y = 3; y < 14; y++)
         for (u32 x = 40; x < 100; x++)
-            ref[macro_at(x * 4, y, 512) >> 2] = 0x5a000000u | (y << 16) | x;
+            ref[rr_tile_macro(512, x * 4, y) >> 2] = 0x5a000000u | (y << 16) | x;
     rr_compare(r, "BITBLT_MULTI into a macro-tiled surface, raw memory", &t, ref, 0);
 }
 
@@ -745,14 +730,15 @@ tile_micro(rr *r)
     rr_flush_idle(r);
     for (u32 j = 0; j < 6; j++)
         for (u32 i = 0; i < 12; i++)
-            ref[micro_at((2 + i) * 4, 1 + j, 128) >> 2] = 0x5a000000u | (j << 16) | i;
+            ref[rr_tile_micro(128, (2 + i) * 4, 1 + j) >> 2] = 0x5a000000u | (j << 16) | i;
     rr_compare(r, "register copy into a micro-tiled surface, raw memory", &t, ref, 0);
 }
 
 static void
 tile_both(rr *r)
 {
-    if (!begin(r, "rreg-2d-tile-both", "M6 RRG p. 2-91 tiling 3 (macro and micro): layout not documented"))
+    if (!begin(r, "rreg-2d-tile-both", "M6 RRG p. 2-91 tiling 3 (macro and micro); micro tiles in macro tiles (6.13.3276 "
+                                       "atioglxx.dll, decompiled)"))
         return;
     if (!ring(r))
         return;
@@ -771,13 +757,13 @@ tile_both(rr *r)
     /* every source pixel lands once inside the surface's 8 KB, nothing past it */
     static u8 seen[2048];
     memset(seen, 0, sizeof(seen));
-    u32 once = 0, other = 0, macro = 0;
+    u32 once = 0, other = 0, both = 0;
     for (u32 a = 0; a < 8192; a += 4) {
         u32 v = vrd32(r, base + a), x = v & 0xffff, y = (v >> 16) & 0xff;
         if ((v >> 24) == 0x5a && x < 128 && y < 16 && !seen[y * 128 + x]) {
             seen[y * 128 + x] = 1;
             once++;
-            macro += macro_at(x * 4, y, 512) == a;
+            both += rr_tile_macro_micro(512, x * 4, y) == a;
         } else
             other++;
     }
@@ -788,8 +774,7 @@ tile_both(rr *r)
         for (u32 x = 0; x < g.w; x++)
             past += rr_px(r, &g, x, y) != seedv(x, y, 19);
     rr_check(r, "dwords changed past the surface", 0, past);
-    rr_note(r, "the layout of tiling 3 is an open check; the model draws it as macro tiled");
-    rr_info(r, "pixels at their macro-tile address", macro);
+    rr_check(r, "source pixels at their macro and micro tiled address", 2048, both);
 }
 
 /* The PCI GART as Linux r100_pci_gart_enable sets it, at GART_MC, with MC_FB_LOCATION cut to video memory so the
@@ -921,7 +906,7 @@ gart_tiled(rr *r)
     u32 bad = 0;
     for (u32 y = 0; y < 16; y++)
         for (u32 x = 0; x < 128; x++) {
-            u32 a = macro_at(x * 4, y, 512) >> 2, got = dst[a], want = 0x5a000000u | (y << 16) | x;
+            u32 a = rr_tile_macro(512, x * 4, y) >> 2, got = dst[a], want = 0x5a000000u | (y << 16) | x;
             if (got != want && bad++ < 4)
                 rr_note(r, "tiled GART pixel (%u,%u) at dword %x got %x want %x", x, y, a, got, want);
         }
@@ -1640,7 +1625,7 @@ dp_cntl_tile(rr *r)
     rr_flush_idle(r);
     for (u32 y = 5; y < 11; y++)
         for (u32 x = 60; x < 70; x++)
-            ref[macro_at(x * 4, y, 512) >> 2] = 0x00c1c2c3;
+            ref[rr_tile_macro(512, x * 4, y) >> 2] = 0x00c1c2c3;
     rr_compare(r, "fill through DP_CNTL [4:3] 1, raw memory", &t, ref, 0);
     rr_check_mask(r, "DST_X after the fill", 0x3fff, 60, rd(r, DST_X));
     rr_check_mask(r, "DST_Y after the fill", 0x3fff, 5, rd(r, DST_Y));

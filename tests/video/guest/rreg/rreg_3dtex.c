@@ -567,21 +567,24 @@ count_off(rr *r, const t3 *g, u32 x0, u32 y0, u32 x1, u32 y1, u32 v, u32 tol)
 
 enum { LIN,
        MICRO,
-       MACRO };
+       MACRO,
+       MACRO_MICRO };
 
 /* The layout of a level of row bytes rb under TXOFFSET's tiling bits. */
 static u32
 lay_of(u32 tiling, u32 rb)
 {
+    const u32 micro = tiling & (TXO_MICRO | TXO_OPT);
+
     if ((tiling & TXO_MACRO) && rb >= 256)
-        return MACRO;
-    return (tiling & (TXO_MICRO | TXO_OPT)) ? MICRO : LIN;
+        return micro ? MACRO_MICRO : MACRO;
+    return micro ? MICRO : LIN;
 }
 
 static u32
 lay_pitch(u32 lay, u32 rb)
 {
-    if (lay == MACRO)
+    if ((lay == MACRO) || (lay == MACRO_MICRO))
         return rb;
     if (lay == MICRO)
         return rb < 16 ? 16 : (rb + 15) & ~15u;
@@ -591,19 +594,32 @@ lay_pitch(u32 lay, u32 rb)
 static u32
 lay_rows(u32 lay, u32 h)
 {
-    return lay == MACRO ? (h + 7) & ~7u : lay == MICRO ? (h + 1) & ~1u
-                                                       : h;
+    switch (lay) {
+        case MACRO_MICRO:
+            return (h + 15) & ~15u;
+        case MACRO:
+            return (h + 7) & ~7u;
+        case MICRO:
+            return (h + 1) & ~1u;
+        default:
+            return h;
+    }
 }
 
-/* Byte xb of row y: macro tiles of 2 KB (256 bytes by 8 rows), micro tiles of 32 bytes (16 by 2), or rows. */
+/* Byte xb of row y: in macro tiles, micro tiles, both (rr_tile_*), or rows. */
 static u32
 lay_addr(u32 lay, u32 pitch, u32 xb, u32 y)
 {
-    if (lay == MACRO)
-        return ((((y >> 3) * pitch + xb) >> 8) << 11) + (xb & 255) + (y & 7) * 256;
-    if (lay == MICRO)
-        return (y >> 1) * 2 * pitch + (xb >> 4) * 32 + (y & 1) * 16 + (xb & 15);
-    return y * pitch + xb;
+    switch (lay) {
+        case MACRO_MICRO:
+            return rr_tile_macro_micro(pitch, xb, y);
+        case MACRO:
+            return rr_tile_macro(pitch, xb, y);
+        case MICRO:
+            return rr_tile_micro(pitch, xb, y);
+        default:
+            return y * pitch + xb;
+    }
 }
 
 /* Writes w x h elements of bpp bytes (texels, or DXT blocks) from src rows at video memory offset off in layout
@@ -2392,9 +2408,9 @@ tex_levels(rr *r)
         const pk   *p;
         const char *what;
     } k[3] = {
-        { 5, 5, 4,  4, 0,                     &pk_565,  "RGB565 32x32 in rows, levels 0-5"                      },
-        { 5, 5, 15, 5, TXO_MICRO,             &pk_4444, "ARGB4444 32x32 micro tiled, levels 0-5"                },
-        { 7, 7, 4,  4, TXO_MACRO | TXO_MICRO, &pk_565,  "RGB565 128x128 macro (level 0) then micro, levels 0-7" },
+        { 5, 5, 4,  4, 0,                     &pk_565,  "RGB565 32x32 in rows, levels 0-5"                                },
+        { 5, 5, 15, 5, TXO_MICRO,             &pk_4444, "ARGB4444 32x32 micro tiled, levels 0-5"                          },
+        { 7, 7, 4,  4, TXO_MACRO | TXO_MICRO, &pk_565,  "RGB565 128x128 macro and micro (level 0) then micro, levels 0-7" },
     };
     for (u32 i = 0; i < 3; i++) {
         t3  g;
@@ -2488,8 +2504,8 @@ dxt_tiled(rr *r)
         u32         side, tiling;
         const char *what;
     } k[2] = {
-        { 16,  TXO_MICRO,             "DXT1 16x16 micro tiled"                         },
-        { 128, TXO_MACRO | TXO_MICRO, "DXT1 128x128 macro tiled (256-byte block rows)" },
+        { 16,  TXO_MICRO,             "DXT1 16x16 micro tiled"                                   },
+        { 128, TXO_MACRO | TXO_MICRO, "DXT1 128x128 macro and micro tiled (256-byte block rows)" },
     };
     for (u32 i = 0; i < 2; i++) {
         t3  g;

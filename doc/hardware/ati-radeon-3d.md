@@ -1175,9 +1175,13 @@ macro-tiled buffer with pitch p bytes is at tile ((y >> 3)·p + x) >> 8 (2 KB ea
 inside it (xf86-video-ati 6.9.0 legacy_crtc.c, the display start). Where a band holds an even number of tiles (p / 256
 even), the tiles of each pair swap on odd bands: tile index XOR 1 when y & 8. That is the guide's 16-line
 "checkerboarding" (M6 RRG p. 2-205), from ATI's XP OpenGL driver, which reads its back buffer on the CPU this way
-(6.13.3276's atioglxx.dll, decompiled). Its general function lays a buffer both macro and micro tiled as micro tiles
-in macro tiles of 16 lines, the same swap on bit 4 of y; the model takes that as macro tiled. A micro-tiled byte (x, y) at pitch p is at (y >> 1)·2p + (x >> 4)·32 + (y & 1)·16 +
-(x & 15) (Mesa commit 4837ea30, Linux radeon_state.c; `threed_texture_tests`). The CPU reaches a tiled buffer as rows
+(6.13.3276's atioglxx.dll, decompiled). A micro-tiled byte (x, y) at pitch p is at (y >> 1)·2p + (x >> 4)·32 +
+(y & 1)·16 + (x & 15) (Mesa commit 4837ea30, Linux radeon_state.c; `threed_texture_tests`). A buffer both macro and
+micro tiled holds micro tiles in macro tiles of 128 bytes by 16 lines: byte (x, y) at pitch p lies where the macro
+layout at pitch 2p puts byte (x & 15) + ((x & ~15) << 1) + (y & 1)·16 of line y >> 1, so the pairs (p / 128 even) swap
+on bit 4 of y (the same driver's general address function; `macro_micro_tests`, rreg `rreg-e-color-macro-micro`).
+Every block reads both bits this way: SURFn TILE_MODE 1, the 2D engine's tiling 3, RB3D_COLORPITCH's bits 16 and 17
+and TXOFFSET's bits 2 and 3. The CPU reaches a tiled buffer as rows
 through a SURFACE aperture ([Bus and memory](ati-radeon-bus.md)). Catalyst 6.2 keeps its 640×480 desktop macro tiled
 at VRAM 118000h, pitch 768 (trace).
 
@@ -1210,7 +1214,7 @@ textures this way (traces), Mesa likewise (radeon_mipmap_tree.c). Per level i of
 | --- | --- |
 | Size | width = max(1, 2^(w − i)), height likewise; DXT counts 4×4 blocks, rounded up |
 | Row bytes | width × texel bytes (block bytes for DXT) |
-| Macro | TXOFFSET bit 2 set and row bytes ≥ 256: pitch = row bytes, rows rounded up to 8 |
+| Macro | TXOFFSET bit 2 set and row bytes ≥ 256: pitch = row bytes, rows rounded up to 8; with [4:3] non-zero too, micro tiles in macro tiles, rows rounded up to 16 |
 | Micro | else TXOFFSET [4:3] non-zero: pitch = row bytes rounded up to 16 (at least 16), rows rounded up to 2 |
 | Linear | else pitch = row bytes rounded up to 32 |
 | Next level | offset + pitch × rows |
@@ -1221,7 +1225,8 @@ placed as texels of the tile. Cube maps store all levels of face 0, then of face
 texture is one level of TEX_SIZE texels, rows TEX_PITCH + 32 bytes apart.
 
 Worked layout, Catalyst 6.2's 256×256 DXT1 texture at E01DB00Ch (macro and micro): level 0 at +0 (512-byte rows,
-macro), level 1 at +8000h (256, macro), level 2 at +A000h (128, micro), then +A800h, +AA00h, +AA80h, +AAA0h,
+macro and micro, uploaded with DST_TILE 3), level 1 at +8000h (256, macro and micro), level 2 at +A000h (128, micro,
+DST_TILE 2), then +A800h, +AA00h, +AA80h, +AAA0h,
 +AAC0h and level 8 at +AAE0h. A 32×32 ARGB4444 texture at E0206008h (micro): +0, +800h, +A00h, +A80h, +AC0h,
 +AE0h (`threed_level_tests`).
 
@@ -1543,6 +1548,7 @@ The 3D functions:
 | `threed_three_stages_tests` | Three stages as ATI's drivers fold them, T1 read twice; a TFACTOR a stage, two values on combine units, three on register combiners |
 | `threed_temp_tests` | T0-T2_EQ_TCUR: a stage's output read as T0 (textured) and T1 (not), CURRENT too, kept past a later stage, the alpha alone, a DOT3 sum in T0's alpha |
 | `threed_mixed_level_tests`, `threed_padded_level_tests`, `threed_level_tests` | Level offsets, pitches and tilings |
+| `threed_macro_micro_texture_tests` | A 128x128 RGB565 texture under TXOFFSET 0Ch read at the ICD's micro-in-macro addresses |
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_dxt35_tests` | DXT23 and DXT45 blocks: four colours with c0 < c1, DXT3's 4-bit alpha, DXT5's eight-level alpha |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
@@ -1600,7 +1606,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
   tiles"; the R100 HiZ data encoding; ZMASKOFFSET; Z-mask RAM size; the compressed tile format; whether 1C30h-1C34h
   are the same flip-flops as 3230h-3234h; what memory past a buffer's last full entry row the chip writes.
 - Catalyst's unknown registers 1D60h, 2D64h, 3260h.
-- MICRO_TILE_OPT; macro and micro together on the R100 (only ATI's colour address function gives it).
+- MICRO_TILE_OPT.
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, MC_ENABLE.
 - T0-T2_EQ_TCUR on hardware (decompiled only); T3_EQ_TCUR and what T3 reads on a three-unit chip.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and

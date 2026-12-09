@@ -3036,25 +3036,8 @@ pat_ref(const rr_surf *s)
             ref_put(x, y, pat_px(x, y));
 }
 
-/* Byte (xb, y) of a buffer of pitch p bytes: in rows, micro tiles, macro tiles (the 3D chapter's Colour buffer
-   tiling, after Mesa commit 4837ea30, xf86-video-ati 6.9.0 legacy_crtc.c and ATI's 6.13.3276 atioglxx.dll). */
+/* A colour buffer's layout: rr_tile_micro, rr_tile_macro or rr_tile_macro_micro. */
 typedef u32 (*layout_fn)(u32 p, u32 xb, u32 y);
-
-static u32
-lay_micro(u32 p, u32 xb, u32 y)
-{
-    return (y >> 1) * 2 * p + (xb >> 4) * 32 + (y & 1) * 16 + (xb & 15);
-}
-
-static u32
-lay_macro(u32 p, u32 xb, u32 y)
-{
-    u32 tiles = p >> 8, tile = (xb >> 8) + tiles * (y >> 3);
-
-    if (!(tiles & 1) && (y & 8)) /* the pair's tiles swap on odd bands */
-        tile ^= 1;
-    return (tile << 11) + (xb & 255) + (y & 7) * 256;
-}
 
 /* The 32-bit colour buffer read at a layout's addresses. */
 static const u32 *
@@ -3064,16 +3047,6 @@ grab_layout(rr *r, const g3 *g, layout_fn at)
         for (u32 x = 0; x < g->c.w; x++)
             grab_buf[y * g->c.w + x] = vrd32(r, g->c.off + at(g->c.pitch, 4 * x, y));
     return grab_buf;
-}
-
-static u32
-layout_off(rr *r, const g3 *g, layout_fn at)
-{
-    const u32 *got = grab_layout(r, g, at);
-    u32        n   = 0;
-    for (u32 i = 0; i < g->c.w * g->c.h; i++)
-        n += got[i] != ref[i];
-    return n;
 }
 
 static void
@@ -3089,14 +3062,7 @@ e_color_micro(rr *r)
     pat_draw(r, 64, 8);
     g3_sync(r);
     pat_ref(&g.c);
-    cmp_near(r, "micro-tiled", grab_layout(r, &g, lay_micro), 64, 8, 0);
-    rr_note(r, "macro and micro tiling together are not described (the model takes macro): logged");
-    g3_clear(r, &g, 0);
-    reg(r, RB3D_COLORPITCH, 64u | (3u << 16));
-    pat_draw(r, 64, 8);
-    g3_sync(r);
-    rr_info(r, "both bits: pixels unlike the micro layout", layout_off(r, &g, lay_micro));
-    rr_info(r, "both bits: pixels unlike the macro layout", layout_off(r, &g, lay_macro));
+    cmp_near(r, "micro-tiled", grab_layout(r, &g, rr_tile_micro), 64, 8, 0);
     reg(r, RB3D_COLORPITCH, 64);
     g3_close(r);
 }
@@ -3116,9 +3082,33 @@ e_color_macro_order(rr *r)
     pat_draw(r, 128, 16);
     g3_sync(r);
     pat_ref(&g.c);
-    cmp_near(r, "macro-tiled", grab_layout(r, &g, lay_macro), 128, 16, 0);
+    cmp_near(r, "macro-tiled", grab_layout(r, &g, rr_tile_macro), 128, 16, 0);
     reg(r, RB3D_COLORPITCH, 128);
     g3_close(r);
+}
+
+static void
+e_color_macro_micro(rr *r)
+{
+    static const u32 widths[2] = { 64, 96 };
+    g3               g;
+    if (!rr_case(r, "rreg-e-color-macro-micro",
+                 "3D chapter Colour buffer tiling: both bits, micro tiles in macro tiles of 128 bytes by 16 lines, laid "
+                 "out as macro tiles of pitch 2p and half the lines, pairs swapping on odd bands (6.13.3276 "
+                 "atioglxx.dll, decompiled)"))
+        return;
+    for (u32 i = 0; i < 2; i++) {
+        if (!g3_open(r, &g, widths[i], 32, CFMT_ARGB8888))
+            return;
+        reg(r, RB3D_COLORPITCH, widths[i] | (3u << 16));
+        pat_draw(r, widths[i], 32);
+        g3_sync(r);
+        pat_ref(&g.c);
+        cmp_near(r, i ? "unpaired, 384 bytes a line" : "paired, 256 bytes a line",
+                 grab_layout(r, &g, rr_tile_macro_micro), widths[i], 32, 0);
+        reg(r, RB3D_COLORPITCH, widths[i]);
+        g3_close(r);
+    }
 }
 
 static void
@@ -4468,6 +4458,7 @@ rr_cases_3dgeom(rr *r)
     e_color_offset(r);
     e_color_micro(r);
     e_color_macro_order(r);
+    e_color_macro_micro(r);
     e_color_endian(r);
     e_z16(r);
     e_stencil(r);

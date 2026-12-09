@@ -605,14 +605,6 @@ surf_set(rr *r, u32 n, u32 lower, u32 bytes, u32 info)
     wr(r, SURF_INFO(n), info);
 }
 
-/* Colour macro tiling as the doc gives it (Catalyst 6.2's desktop through SURFACE0): rows of pitch bytes in bands of
-   8 lines, each band 2 KB tiles of 256 bytes by 8 lines. */
-static u32
-macro_off(u32 pitch, u32 x, u32 y)
-{
-    return (y / 8) * pitch * 8 + (x / 256) * 2048 + (y % 8) * 256 + x % 256;
-}
-
 #define SURF_PITCH 768 /* Catalyst 6.2's SURF0_INFO 30h: PITCHSEL x 16 bytes */
 #define SURF_ROWS  16
 
@@ -1903,13 +1895,13 @@ surface_macro(rr *r)
         u32 x = i % SURF_PITCH, y = i / SURF_PITCH;
         if ((y == 10 && x == 300) || (y == 3 && x >= 252 && x < 260))
             continue;
-        int miss = vrd32(r, base + macro_off(SURF_PITCH, x, y)) != (0x52520000u | i);
+        int miss = vrd32(r, base + rr_tile_macro(SURF_PITCH, x, y)) != (0x52520000u | i);
         bad += miss;
         bad8 += miss && y >= 8;
     }
-    u32 edge = vrd8(r, base + macro_off(SURF_PITCH, 254, 3)) | (u32) vrd8(r, base + macro_off(SURF_PITCH, 255, 3)) << 8
-        | (u32) vrd8(r, base + macro_off(SURF_PITCH, 256, 3)) << 16 | (u32) vrd8(r, base + macro_off(SURF_PITCH, 257, 3)) << 24;
-    u32 cat = vrd32(r, base + macro_off(SURF_PITCH, 300, 10));
+    u32 edge = vrd8(r, base + rr_tile_macro(SURF_PITCH, 254, 3)) | (u32) vrd8(r, base + rr_tile_macro(SURF_PITCH, 255, 3)) << 8
+        | (u32) vrd8(r, base + rr_tile_macro(SURF_PITCH, 256, 3)) << 16 | (u32) vrd8(r, base + rr_tile_macro(SURF_PITCH, 257, 3)) << 24;
+    u32 cat = vrd32(r, base + rr_tile_macro(SURF_PITCH, 300, 10));
     surf_restore(r, &s);
     rr_check(r, "dwords written through SURFACE0 found off the macro tile layout", 0, bad);
     rr_check(r, "row 10, column 300 through aperture 1 at +6144 + 2048 + 512 + 44", 0x5252b172u, cat);
@@ -2013,8 +2005,8 @@ surface_overlap(rr *r)
     wr(r, SURFACE_CNTL, 0);
     vwr32(r, base + SURF_PITCH, 0x5252b077u); /* SURF0's (0, 1), SURF1's (768, 0) */
     wr(r, SURFACE_CNTL, 0x100);
-    u32 at0 = vrd32(r, base + macro_off(SURF_PITCH, 0, 1)) == 0x5252b077u;
-    u32 at1 = vrd32(r, base + macro_off(1024, 768, 0)) == 0x5252b077u;
+    u32 at0 = vrd32(r, base + rr_tile_macro(SURF_PITCH, 0, 1)) == 0x5252b077u;
+    u32 at1 = vrd32(r, base + rr_tile_macro(1024, 768, 0)) == 0x5252b077u;
     surf_restore(r, &s);
     rr_info(r, "the winner: 0 SURF0, 1 SURF1, FFh neither", at0 ? 0 : at1 ? 1
                                                                           : 0xff);

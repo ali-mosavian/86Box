@@ -72,9 +72,11 @@
  *          Textures lie as Catalyst lays them out (traces): the levels
  *          one after another from TXOFFSET, a level macro tiled while
  *          TXOFFSET's MACRO_TILE is set and its rows are 256 bytes or
- *          more, else micro tiled while MICRO_TILE is set, else linear;
- *          a tiled row at least 16 bytes, a linear row a multiple of 32
- *          [3]; the rows a whole number of tiles high. A compressed
+ *          more (micro tiles in macro tiles with MICRO_TILE too, as the
+ *          2D engine's DST_TILE 3 uploads them), else micro tiled while
+ *          MICRO_TILE is set, else linear; a tiled row at least 16
+ *          bytes, a linear row a multiple of 32 [3]; the rows a whole
+ *          number of tiles high. A compressed
  *          level's rows are rows of its 4x4 blocks.
  *
  *          Relevant literature:
@@ -1024,9 +1026,9 @@ radeon_3d_level(unsigned format, unsigned log2_width, unsigned log2_height, uint
         }
         row_bytes = width * bytes;
         if ((tiling & 0x04) && (row_bytes >= 256)) {
-            l.tiling = RADEON_TILE_MACRO;
+            l.tiling = (tiling & 0x18) ? RADEON_TILE_MACRO_MICRO : RADEON_TILE_MACRO;
             l.pitch  = row_bytes;
-            high     = 8;
+            high     = (tiling & 0x18) ? 16 : 8;
         } else if (tiling & 0x18) {
             l.tiling = RADEON_TILE_MICRO;
             l.pitch  = (MAX(row_bytes, 16) + 15) & ~15u;

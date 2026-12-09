@@ -376,14 +376,6 @@ yuv_at(u32 kind, u32 n, u32 x, u32 y, u8 *Y, u8 *U, u8 *V)
     }
 }
 
-/* A byte's offset in a macro-tiled surface: 2 KB tiles of 256 bytes by 8 lines, side by side along 8-line bands
-   (display chapter, "Macro tile"). */
-static u32
-tile_off(u32 pitch, u32 xb, u32 y)
-{
-    return ((y >> 3) * (pitch >> 8) + (xb >> 8)) * 2048 + (y & 7) * 256 + (xb & 255);
-}
-
 /* A VYUY422 surface (bytes Y0 U Y1 V a pixel pair; the pair's chroma from its first pixel). */
 static void
 draw_yuy2(rr *r, u32 off, u32 pitch, u32 w, u32 h, u32 kind, u32 n, int tiled)
@@ -393,7 +385,7 @@ draw_yuy2(rr *r, u32 off, u32 pitch, u32 w, u32 h, u32 kind, u32 n, int tiled)
             u8 y0, y1, u, v, u1, v1;
             yuv_at(kind, n, 2 * k, y, &y0, &u, &v);
             yuv_at(kind, n, 2 * k + 1, y, &y1, &u1, &v1);
-            u32 o = tiled ? tile_off(pitch, 4 * k, y) : y * pitch + 4 * k;
+            u32 o = tiled ? rr_tile_macro(pitch, 4 * k, y) : y * pitch + 4 * k;
             vwr32(r, off + o, y0 | (u32) u << 8 | (u32) y1 << 16 | (u32) v << 24);
         }
 }

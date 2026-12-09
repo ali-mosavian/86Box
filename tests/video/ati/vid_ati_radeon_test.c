@@ -7856,6 +7856,92 @@ macro_pair_tests(void)
     ati_radeon7200_agp_device.close(dev);
 }
 
+/* ATI's XP OpenGL driver's place for a byte of a colour buffer both
+   macro and micro tiled (6.13.3276's atioglxx.dll, its general address
+   function, decompiled): micro tiles of 16 bytes by 2 lines, their two
+   lines side by side, laid out as icd_macro lays a buffer of twice the
+   pitch and half the lines. */
+static uint32_t
+icd_macro_micro(uint32_t pitch, uint32_t xb, uint32_t y)
+{
+    return icd_macro(pitch * 2, (xb & 15) | ((xb & ~15u) << 1) | ((y & 1) << 4), y >> 1);
+}
+
+/* Every block lays micro tiles in macro tiles as icd_macro_micro does:
+   the CPU through a SURFACEn in TILE_MODE 1 at 768 and 1024 bytes a
+   line; the 3D engine's colour buffer under COLOR_MACRO and COLOR_MICRO
+   at 96 pixels of 32 bits (three tiles a band, unpaired) and 256
+   (paired); and the 2D engine's DST_TILE 3, as Catalyst 6.2 uploads
+   Quake III's textures (trace), across a tile and a band. */
+static void
+macro_micro_tests(void)
+{
+    static const uint32_t pitches[2] = { 768, 1024 };
+    static const uint32_t widths[2]  = { 96, 256 };
+    const uint32_t        dst[]      = { 0xc0059b00, GMC_COPY, LINEAR, (3u << 30) | (16u << 22) | ((FB + R3D_COLOR) >> 10),
+                                         (0u << 16) | 0, (120u << 16) | 14, (16u << 16) | 6 };
+    int                   ok         = 1;
+
+    threed_open_card(&ati_radeon7200_agp_device);
+    wr(RADEON_SURFACE_CNTL, 0);
+    wr(RADEON_SURFACE0_LOWER_BOUND, R3D_COLOR);
+    for (unsigned p = 0; p < 2; p++) {
+        const uint32_t pitch = pitches[p];
+
+        wr(RADEON_SURFACE0_LOWER_BOUND + 4, R3D_COLOR + pitch * 64 - 1);
+        wr(RADEON_SURFACE0_LOWER_BOUND + 8, (pitch / 16) | (1u << 16));
+        for (uint32_t i = 0; i < pitch * 64; i += 4)
+            dev->lfb_mapping.write_l(LFB + R3D_COLOR + i, (i * 0x9e3779b1u) ^ p, dev);
+        for (uint32_t i = 0; i < pitch * 64; i += 4) {
+            uint32_t v;
+
+            memcpy(&v, &dev->svga.vram[R3D_COLOR + icd_macro_micro(pitch, i % pitch, i / pitch)], 4);
+            ok &= v == ((i * 0x9e3779b1u) ^ p);
+        }
+    }
+    CHECK(ok);
+    wr(RADEON_SURFACE_CNTL, 0x100);
+
+    /* Pixels 28 to 69 of lines 3 to 34: three tiles, three bands. */
+    for (unsigned w = 0; w < 2; w++) {
+        const uint32_t pitch = widths[w] * 4;
+
+        memset(&dev->svga.vram[R3D_COLOR], 0, pitch * 48);
+        wr(R3D_RB3D_COLORPITCH, widths[w] | COLOR_MACRO | COLOR_MICRO);
+        wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+        d3d_rect(28, 3, 70, 35, 0.5f);
+        gfx3d_guard_synchronize(dev->lane.guard);
+        ok = 1;
+        for (uint32_t y = 0; y < 48; y++)
+            for (uint32_t x = 0; x < widths[w]; x++) {
+                uint32_t v;
+
+                memcpy(&v, &dev->svga.vram[R3D_COLOR + icd_macro_micro(pitch, x * 4, y)], 4);
+                ok &= v == (((x >= 28) && (x < 70) && (y >= 3) && (y < 35)) ? 0xffffffff : 0);
+            }
+        CHECK(ok);
+    }
+
+    /* At 8 bpp, 1024 bytes a line: 16x6 bytes to bytes 120 to 135 of
+       lines 14 to 19. */
+    memset(&dev->svga.vram[R3D_COLOR], 0, 1024 * 32);
+    for (uint32_t y = 0; y < 6; y++)
+        for (uint32_t x = 0; x < 16; x++)
+            dev->svga.vram[y * 1024 + x] = macro_byte(x, y);
+    wr(0x16e8, 0x1fff1fff); /* DEFAULT_SC_BOTTOM_RIGHT */
+    cp_put(sizeof(dst) / 4, dst);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    ok = 1;
+    for (uint32_t y = 0; y < 32; y++)
+        for (uint32_t x = 0; x < 1024; x++) {
+            const int in = (x >= 120) && (x < 136) && (y >= 14) && (y < 20);
+
+            ok &= dev->svga.vram[R3D_COLOR + icd_macro_micro(1024, x, y)] == (in ? macro_byte(x - 120, y - 14) : 0);
+        }
+    CHECK(ok);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* Direct3D's W buffer as ATI's drivers set it (XP 6.13.3276 decompiled,
    its and Windows 98 4.13.7189's traces): DEPTH_FORMAT 7, 9 or 11 under
    ZENABLE D3DZB_USEW, W0 as 1/W, the depth W = 1/W0 as a float, divided
@@ -10442,6 +10528,46 @@ threed_mixed_level_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A texel of a 128x128 RGB565 texture, each its own. */
+static uint16_t
+mm_texel(unsigned u, unsigned v)
+{
+    return (uint16_t) ((u << 9) | (v << 2) | 1);
+}
+
+/* A 128x128 RGB565 texture under TXOFFSET 0Ch, its level 0 in micro
+   tiles in macro tiles (256-byte rows) as icd_macro_micro lays them,
+   each texel read where it lies. */
+static void
+threed_macro_micro_texture_tests(void)
+{
+    const float off[1] = { 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    for (unsigned v = 0; v < 128; v++)
+        for (unsigned u = 0; u < 128; u++) {
+            const uint16_t t = mm_texel(u, v);
+
+            memcpy(&dev->svga.vram[R3D_TEX + icd_macro_micro(256, u * 2, v)], &t, 2);
+        }
+    wr(R3D_RB3D_COLORPITCH, 256);
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (7u << 8) | (7u << 12)); /* RGB565, 128x128 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x0c);        /* macro and micro tiled */
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a);
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    d3d_textured_quad(128.0f, 1, off, 1.0f);
+    for (unsigned y = 0; y < 128; y++)
+        for (unsigned x = 0; x < 128; x++)
+            ok &= px((int) x, (int) y) == mm_texel(x, y);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* Anisotropic filtering: TXFILTER's MIN_FILTER 8-11 under MAX_ANISO
    [7:5], 0-4 for 1:1 to 16:1, as Mesa writes them for
    EXT_texture_filter_anisotropic [radeon_tex.c radeonSetTexFilter],
@@ -11830,9 +11956,10 @@ threed_perspective_tests(void)
     }
 }
 
-/* A texture's levels follow each other from TXOFFSET, a level in macro
-   tiles where a row fills one, in micro tiles below that, as Catalyst
-   uploads them in Quake III (trace). */
+/* A texture's levels follow each other from TXOFFSET, a level in micro
+   tiles in macro tiles where a row fills a macro tile, in micro tiles
+   below that, as Catalyst uploads them in Quake III (trace: DST_TILE 3,
+   then 2). */
 static void
 threed_level_tests(void)
 {
@@ -11841,9 +11968,9 @@ threed_level_tests(void)
     /* 256x256 DXT1 at E01DB00Ch: rows of 4x4 blocks, uploaded at +0,
        +8000h, +A000h, ... +AAE0h */
     l = radeon_3d_level(12, 8, 8, 0x0c, 0);
-    CHECK(l.offset == 0 && l.pitch == 512 && l.tiling == RADEON_TILE_MACRO);
+    CHECK(l.offset == 0 && l.pitch == 512 && l.tiling == RADEON_TILE_MACRO_MICRO);
     l = radeon_3d_level(12, 8, 8, 0x0c, 1);
-    CHECK(l.offset == 0x8000 && l.pitch == 256 && l.tiling == RADEON_TILE_MACRO);
+    CHECK(l.offset == 0x8000 && l.pitch == 256 && l.tiling == RADEON_TILE_MACRO_MICRO);
     l = radeon_3d_level(12, 8, 8, 0x0c, 2);
     CHECK(l.offset == 0xa000 && l.pitch == 128 && l.tiling == RADEON_TILE_MICRO);
     l = radeon_3d_level(12, 8, 8, 0x0c, 8);
@@ -12674,6 +12801,7 @@ main(void)
     threed_zbias_tests();
     surface_depth_tests();
     macro_pair_tests();
+    macro_micro_tests();
     threed_rect_tests();
     threed_pixel_tests();
     threed_fog_source_tests();
@@ -12707,6 +12835,7 @@ main(void)
     threed_three_stages_tests();
     threed_temp_tests();
     threed_mixed_level_tests();
+    threed_macro_micro_texture_tests();
     threed_dxt_tiled_tests();
     threed_dxt35_tests();
     threed_padded_level_tests();

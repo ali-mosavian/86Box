@@ -675,7 +675,7 @@ SURFn_INFO F303FFh (m).
 A host access to BAR0 at an offset inside [LOWER, UPPER] of a surface with PITCHSEL ≠ 0, while translation is on,
 sees the tiled surface as rows of PITCHSEL × 16 bytes from LOWER. The model translates the colour tilings with the
 macro tile of 256 bytes by 8 lines, paired tiles swapped on odd bands
-([3D](ati-radeon-3d.md#colour-buffer-tiling); macro with micro as macro), and the depth tilings with the R100's depth tiles,
+and micro tiles in macro tiles for TILE_MODE 1 ([3D](ati-radeon-3d.md#colour-buffer-tiling)), and the depth tilings with the R100's depth tiles,
 pixel (x, y) of the rows at Mesa's tiled address ([3D](ati-radeon-3d.md#depth-buffer-tiling)): the DDX gives the
 R100's DRI depth buffer such a surface, PITCHSEL its bytes / 16, "rely on surface regs to translate the addresses"
 (radeon_driver.c RADEONChangeSurfaces, radeon_dri.c), and Mesa reads at radeon_fbo.c's addresses only without one.
@@ -1059,6 +1059,7 @@ Tests in `tests/video/ati/vid_ati_radeon_test.c` (CTest `ATI.Radeon`, target `at
 | `bus_master_gate_tests` | BUS_MASTER_EN clear and BUS_MASTER_DIS set each stop bus reads, writes and GART table reads, video memory still reached; the CP's ring and an IB in the GART held, then run at the COMMAND or BUS_CNTL write that opens the gate |
 | `surface_tests` | Catalyst's macro-tiled desktop through SURFACE0, both apertures, tile-crossing accesses |
 | `macro_pair_tests` | Macro tiles at ATI's ICD's addresses: SURFACE0 at 3, 4 and 10 tiles a band, the 3D colour buffer at 32 bpp, a 2D copy across a pair and a band |
+| `macro_micro_tests` | Micro tiles in macro tiles at the ICD's addresses: SURFACE0 TILE_MODE 1 at 768 and 1024 bytes a line, the 3D colour buffer paired and unpaired, a 2D copy into tiling 3 across a tile and a band |
 | `surface_depth_tests` | TILE_MODE 2 and 3 at Mesa's depth addresses on both chips, a byte inside a pixel, PITCHSEL bit 0 ignored for 32-bit depth; the R100's 3D depth read back as rows |
 | `surface_swap_tests` | surface and NONSURF byte swaps per aperture, a surface with PITCHSEL 0, translation off, bytes and words, a dword across a surface's end |
 | `surface_flags_tests` | SURFACE_ACCESS_FLAGS for a surface, NONSURF, LINEAR and the VGA window; the SURFn_INFO mirrors; SURFACE_ACCESS_CLR; moved bounds |
@@ -1134,7 +1135,7 @@ the renderer backend and does not affect this block.
   takes an aperture as a BAR0 offset does. Of PMCSR only the power state is kept; D1 and D2 change only the DAC.
 - ROMIDCFG reads 6 (ST serial ROM) on both boards: the 7000's flash is a Winbond W25P10, an M25P10-compatible part,
   and the AGP RV100 dump reads 6; the 7200's ROM part is not known.
-- Surfaces: first match wins; macro with micro as macro; the depth tilings in the R100's depth tiles on the RV100
+- Surfaces: first match wins; the depth tilings in the R100's depth tiles on the RV100
   too (no source gives the RV100's, whose 3D engine keeps depth in rows); HOST_PATH_CNTL stored but for
   HDP_APER_CNTL.
 - Byte swaps follow the surfaces with SURF_TRANSLATION_DIS set, as that field says; code 3 swaps nothing.

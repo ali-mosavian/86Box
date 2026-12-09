@@ -129,6 +129,28 @@ rr_vfill32(rr *r, u32 off, u32 bytes, u32 v)
 }
 
 u32
+rr_tile_micro(u32 p, u32 xb, u32 y)
+{
+    return (y >> 1) * 2 * p + (xb >> 4) * 32 + (y & 1) * 16 + (xb & 15);
+}
+
+u32
+rr_tile_macro(u32 p, u32 xb, u32 y)
+{
+    u32 tiles = p >> 8, tile = (xb >> 8) + tiles * (y >> 3);
+
+    if (!(tiles & 1) && (y & 8))
+        tile ^= 1;
+    return (tile << 11) + (xb & 255) + (y & 7) * 256;
+}
+
+u32
+rr_tile_macro_micro(u32 p, u32 xb, u32 y)
+{
+    return rr_tile_macro(2 * p, (xb & 15) | ((xb & ~15u) << 1) | ((y & 1) << 4), y >> 1);
+}
+
+u32
 rr_alloc(rr *r, u32 bytes, u32 align)
 {
     u32 off = (r->heap + align - 1) & ~(align - 1);

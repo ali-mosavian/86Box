@@ -19,10 +19,11 @@
  *          tiles, the tiles of each pair change places on odd bands, as
  *          ATI's XP OpenGL driver reads its colour buffer back [8]: the
  *          guide's 16-line "checkerboarding" [1]. A surface both macro
- *          and micro tiled is taken as macro tiled [3]. Every block that
- *          reaches a tiled surface, the host apertures here, the CRTC
- *          and the engines, takes its layout from radeon_tile_buffer,
- *          so they agree on it.
+ *          and micro tiled lies in micro tiles inside macro tiles of 128
+ *          bytes by 16 lines, paired the same way on 16-line bands [8].
+ *          Every block that reaches a tiled surface, the host apertures
+ *          here, the CRTC and the engines, takes its layout from
+ *          radeon_tile_buffer, so they agree on it.
  *
  *          A depth surface lies in rows, or in the depth tiles the
  *          R100's 3D engine always writes [6]: 32-bit depth in blocks of
@@ -113,9 +114,10 @@
  *              translate the addresses".
  *
  *          [8] ATI Radeon XP display driver 6.13.3276, atioglxx.dll,
- *              decompiled: the colour buffer's CPU address function
- *              (and its general one), which swaps the pair's tile on odd
- *              bands when pitch / 256 is even. Named as a source only.
+ *              decompiled: the colour buffer's CPU address function,
+ *              which swaps the pair's tile on odd bands when pitch / 256
+ *              is even, and its general one, which lays micro tiles in
+ *              macro tiles. Named as a source only.
  *
  * Authors: Ali Mosavian
  *
@@ -196,44 +198,56 @@ static const gfx3d_swizzle_t depth16_tiles = {
     .bit[11]           = { .x = 0x10, .y = 0x10 },
 };
 
-/* Macro tiles in pairs [8], as block swizzles of pixels 2^s bytes wide,
-   s 0 to 4: blocks of a pair, 512 bytes by 8 lines; address bits [7:s]
-   x's, [10:8] y[2:0], 11 the pair's tile, x[8 - s] ^ y3. */
-#define PAIR_BIT(i, s)                                                                                  \
-    {                                                                                                   \
-        .x = (((i) >= (s)) && ((i) < 8)) ? (1u << ((i) - (s))) : (((i) == 11) ? (1u << (8 - (s))) : 0), \
-        .y = (((i) >= 8) && ((i) < 11)) ? (1u << ((i) - 8)) : (((i) == 11) ? 0x08 : 0)                  \
+/* An address bit of a colour tiling as a block swizzle's bit for pixels
+   2^s bytes wide: the parity of the byte column's bit c and the line's
+   bit l, -1 for neither; a column bit under the pixel picks nothing. */
+#define TBIT(c, l, s)                                                                  \
+    {                                                                                  \
+        .x = ((c) >= (s)) ? (1u << ((c) - (s))) : 0, .y = ((l) >= 0) ? (1u << (l)) : 0 \
     }
-#define MACRO_PAIRS(s)                                                       \
-    {                                                                        \
-        .log2_block_width = 9 - (s), .log2_block_height = 3, .low_bits = 12, \
-        .bit = { PAIR_BIT(0, s),                                             \
-                 PAIR_BIT(1, s),                                             \
-                 PAIR_BIT(2, s),                                             \
-                 PAIR_BIT(3, s),                                             \
-                 PAIR_BIT(4, s),                                             \
-                 PAIR_BIT(5, s),                                             \
-                 PAIR_BIT(6, s),                                             \
-                 PAIR_BIT(7, s),                                             \
-                 PAIR_BIT(8, s),                                             \
-                 PAIR_BIT(9, s),                                             \
-                 PAIR_BIT(10, s),                                            \
-                 PAIR_BIT(11, s) }                                           \
-    }
-static const gfx3d_swizzle_t macro_pairs[5] = { MACRO_PAIRS(0), MACRO_PAIRS(1), MACRO_PAIRS(2), MACRO_PAIRS(3), MACRO_PAIRS(4) };
 
-/* The pairs' swizzle for pixels bytes wide, or NULL where the macro tiles
-   do not pair (an odd number a band) or the pixel is not 1 to 16 bytes, a
-   power of two: those stay plain tiles. */
+/* The colour tilings ATI's driver addresses [8], for pixels of 1 to 16
+   bytes:
+   - macro tiles in pairs: blocks of a pair, 512 bytes by 8 lines; bits
+     [7:0] the column's, [10:8] y[2:0], 11 the pair's tile, column bit 8
+     ^ y3;
+   - micro tiles in macro tiles: the 16-byte by 2-line micro tiles in
+     macro tiles of 128 bytes by 16 lines; bits [3:0] the column's, 4 y0,
+     [7:5] the column's [6:4], [10:8] y[3:1]; paired, blocks of two and
+     bit 11 the pair's tile, column bit 7 ^ y4. */
+// clang-format off
+#define MACRO_PAIRS(s) { .log2_block_width = 9 - (s), .log2_block_height = 3, .low_bits = 12, .bit = { \
+    TBIT(0, -1, s), TBIT(1, -1, s), TBIT(2, -1, s), TBIT(3, -1, s), TBIT(4, -1, s), TBIT(5, -1, s),    \
+    TBIT(6, -1, s), TBIT(7, -1, s), TBIT(-1, 0, s), TBIT(-1, 1, s), TBIT(-1, 2, s), TBIT(8, 3, s) } }
+#define MACRO_MICRO(s, p) { .log2_block_width = 7 + (p) - (s), .log2_block_height = 4, .low_bits = 11 + (p), .bit = { \
+    TBIT(0, -1, s), TBIT(1, -1, s), TBIT(2, -1, s), TBIT(3, -1, s), TBIT(-1, 0, s), TBIT(4, -1, s),                 \
+    TBIT(5, -1, s), TBIT(6, -1, s), TBIT(-1, 1, s), TBIT(-1, 2, s), TBIT(-1, 3, s),                                  \
+    TBIT((p) ? 7 : -1, (p) ? 4 : -1, s) } }
+static const gfx3d_swizzle_t macro_pairs[5] = {
+    MACRO_PAIRS(0), MACRO_PAIRS(1), MACRO_PAIRS(2), MACRO_PAIRS(3), MACRO_PAIRS(4)
+};
+static const gfx3d_swizzle_t macro_micro[2][5] = {
+    { MACRO_MICRO(0, 0), MACRO_MICRO(1, 0), MACRO_MICRO(2, 0), MACRO_MICRO(3, 0), MACRO_MICRO(4, 0) },
+    { MACRO_MICRO(0, 1), MACRO_MICRO(1, 1), MACRO_MICRO(2, 1), MACRO_MICRO(3, 1), MACRO_MICRO(4, 1) }
+};
+// clang-format on
+
+/* A colour tiling's swizzle for pixels bytes wide: micro tiles in macro
+   tiles always, paired where pitch / 128 is even; macro tiles where they
+   pair, pitch / 256 even. NULL for unpaired macro tiles, or a pixel not 1
+   to 16 bytes, a power of two: those stay plain macro tiles. */
 static const gfx3d_swizzle_t *
-macro_pairing(uint32_t pitch, unsigned bytes)
+colour_swizzle(radeon_tiling_t tiling, uint32_t pitch, unsigned bytes)
 {
-    if (!pitch || (pitch & 0x1ff))
+    unsigned s = 0;
+
+    while ((s < 5) && (bytes != (1u << s)))
+        s++;
+    if ((s == 5) || !pitch)
         return NULL;
-    for (unsigned s = 0; s < 5; s++)
-        if (bytes == (1u << s))
-            return &macro_pairs[s];
-    return NULL;
+    if (tiling == RADEON_TILE_MACRO_MICRO)
+        return &macro_micro[!(pitch & 0x80)][s];
+    return (pitch & 0x1ff) ? NULL : &macro_pairs[s];
 }
 
 void
@@ -249,7 +263,8 @@ radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, u
             b->swizzle = (tiling == RADEON_TILE_DEPTH32) ? &depth32_tiles : &depth16_tiles;
             return;
         case RADEON_TILE_MACRO:
-            b->swizzle = macro_pairing(pitch, bytes);
+        case RADEON_TILE_MACRO_MICRO:
+            b->swizzle = colour_swizzle(tiling, pitch, bytes);
             if (b->swizzle) {
                 b->layout = GFX3D_LAYOUT_SWIZZLE;
                 return;
@@ -270,17 +285,17 @@ radeon_tile_buffer(gfx3d_buffer_t *b, radeon_tiling_t tiling, uint32_t offset, u
 }
 
 /* The tiling each TILE_MODE translates and the PITCHSEL bits it takes,
-   those below its step ignored [1]: the colour tilings in steps of 16
-   octwords, macro with micro taken as macro [3]; 32-bit depth in steps
-   of 2, 16-bit depth of 1 [6][7]. */
+   those below its step ignored [1]: the colour tilings, macro and macro
+   with micro, in steps of 16 octwords; 32-bit depth in steps of 2, 16-bit
+   depth of 1 [6][7]. */
 static const struct {
     radeon_tiling_t tiling;
     uint32_t        pitchsel;
 } surface_modes[4] = {
-    { RADEON_TILE_MACRO,   0x3f0 },
-    { RADEON_TILE_MACRO,   0x3f0 },
-    { RADEON_TILE_DEPTH32, 0x3fe },
-    { RADEON_TILE_DEPTH16, 0x3ff },
+    { RADEON_TILE_MACRO,       0x3f0 },
+    { RADEON_TILE_MACRO_MICRO, 0x3f0 },
+    { RADEON_TILE_DEPTH32,     0x3fe },
+    { RADEON_TILE_DEPTH16,     0x3ff },
 };
 
 /* The bytes of the pixels a tiling places: the colour tilings place

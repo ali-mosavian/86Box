@@ -325,7 +325,7 @@ static radeon_tiling_t
 color_tiling(uint32_t pitch)
 {
     if (pitch & COLOR_MACRO)
-        return RADEON_TILE_MACRO;
+        return (pitch & COLOR_MICRO) ? RADEON_TILE_MACRO_MICRO : RADEON_TILE_MACRO;
     return (pitch & COLOR_MICRO) ? RADEON_TILE_MICRO : RADEON_TILE_LINEAR;
 }
 

@@ -240,10 +240,12 @@ surface_tiling(uint32_t pitch)
     switch (pitch >> TILE_SHIFT) {
         case 0:
             return RADEON_TILE_LINEAR;
+        case 1:
+            return RADEON_TILE_MACRO;
         case 2:
             return RADEON_TILE_MICRO;
-        default: /* 3, macro and micro, drawn macro tiled: not modeled */
-            return RADEON_TILE_MACRO;
+        default:
+            return RADEON_TILE_MACRO_MICRO;
     }
 }
 
@@ -251,8 +253,16 @@ surface_tiling(uint32_t pitch)
 static int
 band_lines(radeon_tiling_t tiling)
 {
-    return (tiling == RADEON_TILE_MACRO) ? 8 : (tiling == RADEON_TILE_MICRO) ? 2
-                                                                             : 1;
+    switch (tiling) {
+        case RADEON_TILE_MACRO:
+            return 8;
+        case RADEON_TILE_MACRO_MICRO:
+            return 16;
+        case RADEON_TILE_MICRO:
+            return 2;
+        default:
+            return 1;
+    }
 }
 
 /* Swaps each dword of a staged window by its side's swap, which undoes

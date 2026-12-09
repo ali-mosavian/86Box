@@ -71,7 +71,7 @@ B69	B	7000 7200	HDP_DEBUG, SW_SEMAPHORE	done (459340c35a)	M6 RRG p. 2-336	-	rreg
 B70	B	7000 7200	SURFACE_CNTL SURF_TRANSLATION_DIS; mask F00100h, reset 100h	done	M6 RRG p. 2-357	surface_tests	rreg-bus-surface-cntl	reg
 B71	B	7000 7200	SURFn bounds (mask 0FFFF800h, UPPER [10:0] read 1, reset 7FFh), SURFn_INFO mask F303FFh	done	M6 RRG pp. 2-357 to 2-365	surface_tests	rreg-bus-surface-regs	reg
 B72	B	7000 7200	Colour macro tiling through a surface: PITCHSEL x 16 B rows to 2 KB tiles, both apertures (mod 64 MB), tile-crossing accesses	done	M6 RRG pp. 2-357 to 2-365; DDX legacy_crtc.c; Cat 6.2 trace	surface_tests	rreg-bus-surface-macro	reg
-B73	B	7000 7200	TILE_MODE 1, macro and micro	closed (N): taken as macro; no source gives the R100 micro-in-macro layout (G28 could hold one)	M6 RRG p. 2-360; Mesa radeon_span.c	-	rreg-bus-surface-micro	reg
+B73	B	7000 7200	TILE_MODE 1, macro and micro	done: micro tiles in macro tiles of 128 bytes by 16 lines, paired at pitch / 128 even	M6 RRG p. 2-360; 6.13.3276 atioglxx.dll (decompiled)	macro_micro_tests	rreg-bus-surface-micro; rreg-e-color-macro-micro	reg
 B74	B	7000 7200	Macro tile 16-line checkerboarding: at an even number of tiles a band, the pair's tiles swap on odd bands	done (9a302093e1)	M6 RRG pp. 2-205, 2-356 to 2-372; 6.13.3276 atioglxx.dll (decompiled)	macro_pair_tests	rreg-bus-surface-macro; GLSTATE 1-6	reg
 B75	B	7000 7200	Depth tilings TILE_MODE 2 and 3	done (4b4f4af8ce): modes 2 and 3 translate through the depth tiles	M6 RRG p. 2-360	-	rreg-bus-surface-depth	reg
 B76	B	7000 7200	Byte swaps: SURFn AP0/AP1_SWP, NONSURF_AP0/AP1_SWP	done (59998fe167)	M6 RRG pp. 2-357, 2-360	-	rreg-bus-surface-swap	reg
@@ -394,7 +394,7 @@ D9	D	7000 7200	DEFAULT2_PITCH_OFFSET 16F8h, DEFAULT2_SC_BOTTOM_RIGHT 16DCh	close
 D10	D	7000 7200	GMC [3:0] clear: defaults taken when the op runs; GMC write changes no surface	done	ati-tests clipping.c, pitch_offset_cntl.c; QEMU thread	twod_tests, hostdata32_tests	rreg-2d-defaults-at-use	pm4
 D11	D	7000 7200	Macro-tiled destination, 256 bytes × 8 lines	done	RRG p.2-91	twod_tests	rreg-2d-tile-macro	pm4
 D12	D	7000 7200	Micro-tiled destination, 16 bytes × 2 lines	done	RRG p.2-91	twod_tests	rreg-2d-tile-micro	reg
-D13	D	7000 7200	Tiling 3 (macro and micro); tiled pitch and offset limits	closed (N): drawn as macro; limits open	RRG p.2-91	-	rreg-2d-tile-both; drv:dxdiag	pm4
+D13	D	7000 7200	Tiling 3 (macro and micro); tiled pitch and offset limits	done: micro tiles in macro tiles, as the 3D colour buffer; limits open	RRG p.2-91; 6.13.3276 atioglxx.dll (decompiled); Cat 6.2 Quake III trace	macro_micro_tests; threed_macro_micro_texture_tests	rreg-2d-tile-both; drv:dxdiag	pm4
 D14	D	7000 7200	Linear surface outside video memory (GART, AGP) through the MC	done	Cat 6.2 trace	twod_tests	rreg-2d-gart-surface	pm4
 D15	D	7000 7200	Tiled surface outside video memory	done (0b213ca97c)	model	-	rreg-2d-gart-tiled	pm4
 D16	D	7000 7200	Coordinates 14-bit two's complement (−8192..8191); sizes 14-bit unsigned	done	RRG pp.2-90, 2-92, 2-109	-	rreg-2d-coord-range	reg
@@ -647,7 +647,7 @@ E101	E	7000 7200	CUBIC_MAP_ENABLE on disabled unit 2 breaks unit 0 mips	closed (
 E102	E	7000 7200	Cube face layouts, XP descending, W98 ascending	done	XP 6.13.3276 trace; 7189 trace	threed_cube_map_tests	CUBEENV 1.x	probe
 E103	E	7000 7200	Textures outside VRAM via AGP/PCI GART	done	XP in-box trace	threed_bus_texture_tests, threed_cube_map_tests	drv-agp-textures	drv
 E104	E	7000 7200	Mip level layout, padded and mixed levels	done	Mesa r100	threed_level_tests, threed_padded_level_tests, threed_mixed_level_tests	rreg-e-tex-levels	pm4
-E105	E	7000 7200	MACRO_TILE, MICRO_TILE X2 texture addressing	done	Mesa r100	threed_texture_tests	rreg-e-tex-tiling	pm4
+E105	E	7000 7200	MACRO_TILE, MICRO_TILE X2 texture addressing	done	Mesa r100	threed_texture_tests; threed_macro_micro_texture_tests	rreg-e-tex-tiling	pm4
 E106	E	7000 7200	MICRO_TILE_OPT	closed (N): layout open on hardware	Mesa r100	-	rreg-e-tex-tile-opt	pm4
 E107	E	7000 7200	DXT in tiled textures	done	Mesa r100	threed_dxt_tiled_tests	rreg-e-dxt-tiled	pm4
 E108	E	7000 7200	PLANAR_YUV_ENABLE, units 1-2 give U, V	done	DDX radeon_textured_videofuncs.c	threed_planar_yuv_texture_tests	drv:x-xv	x
@@ -675,7 +675,7 @@ E129	E	7000 7200	Colour ARGB1555, RGB332, Y8, ARGB4444	done (510044cec6): Y8 of 
 E130	E	7000 7200	Colour formats 2, 9, 11, 12, 14	done (b4acc69ba4): 9 the colour's red byte, its alpha read FFh; 2, 11, 12, 14 closed (N): no driver draws them	DDX radeon_exa_render.c R100PrepareComposite, ChangeLog 2008-11-27; Mesa r100 radeon_blit.c; Linux r100.c	threed_color_format_tests, threed_a8_mask_tests	rreg-e-color-other	pm4
 E131	E	7000 7200	COLOROFFSET, COLORPITCH; outside FB draws nothing	closed (N): outside-FB rule a model choice	Mesa r100	threed_setup_tests	rreg-e-color-offset	pm4
 E132	E	7000 7200	Macro-tiled colour buffer	done	XP in-box trace	threed_reads_tests	drv-color-tiled	drv
-E133	E	7000 7200	Micro-tiled colour; both tile bits	closed (N): macro wins, unconfirmed	model	-	rreg-e-color-micro	pm4
+E133	E	7000 7200	Micro-tiled colour; both tile bits	done: both bits are micro tiles in macro tiles of 128 bytes by 16 lines	model; 6.13.3276 atioglxx.dll (decompiled)	macro_micro_tests	rreg-e-color-micro; rreg-e-color-macro-micro	pm4
 E134	E	7000 7200	Macro tile in-tile order	done (9a302093e1)	6.13.3276 atioglxx.dll (decompiled)	macro_pair_tests	rreg-e-color-macro-order; GLSTATE 1-6	pm4
 E135	E	7000 7200	COLOR_ENDIAN	done (10686efb87): 1 word, 2 dword swap of the colour's bytes, blends reading through it (gfx3d G42 byte_xor); 3 unnamed, the half-dword swap inferred; no driver swaps	Mesa r100; M6 RRG p. 2-113	threed_color_endian_tests	rreg-e-color-endian	pm4
 E136	E	7000 7200	16-bit Z, Z_ENABLE, Z_TEST, Z_WRITE	done	Mesa r100; 7189 trace	threed_depth_tests	rreg-e-z16	pm4

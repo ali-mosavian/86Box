@@ -57,7 +57,9 @@ ati-tests reads DEFAULT_PITCH_OFFSET FFFFFFFFh back unchanged).
 
 Tiling values: 0 linear, 1 macro tiled, 2 micro tiled, 3 macro and micro tiled; 2 and 3 are for destinations only (M6
 RRG p. 2-91). The Linux KMS checker rejects a micro-tiled blit source (Linux 6.12 r100.c). A macro tile is 256 bytes by
-8 lines and a micro tile 16 bytes by 2 lines; the [bus and memory chapter](ati-radeon-bus.md) gives the address layout.
+8 lines and a micro tile 16 bytes by 2 lines; tiling 3 puts micro tiles in macro tiles of 128 bytes by 16 lines, as
+Catalyst 6.2 uploads Quake III's textures (trace). The [3D chapter](ati-radeon-3d.md#colour-buffer-tiling) gives the
+address layouts.
 
 Worked example (model test, `twod_tests`): DST_PITCH_OFFSET C1390010h reads back as DST_OFFSET E4004000h (390010h <<
 10), DST_PITCH 256 (04h × 64) and DST_TILE 3. After DST_OFFSET E00003FFh, DST_PITCH FFFFh and DST_TILE 1 it reads
