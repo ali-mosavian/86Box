@@ -14,6 +14,10 @@ T.Menu {
     property string iconName: ""
     property string detail: ""
 
+    // Left or Right pressed in a menu of a menu bar, not on a submenu's
+    // item: the bar opens the menu beside it, by direction -1 or 1
+    signal stepped(int direction)
+
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, contentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding)
     padding: 6
@@ -58,6 +62,20 @@ T.Menu {
         // to the first; Qt's menu only steps up from a highlighted one
         Keys.onUpPressed: event => {
             event.accepted = control.currentIndex < 0 && control.highlightLast()
+        }
+
+        // Right opens a highlighted item's submenu and Left closes a
+        // submenu, as Qt's menu does; otherwise they go along the bar
+        Keys.onLeftPressed: event => {
+            event.accepted = !control.parentMenu
+            if (event.accepted)
+                control.stepped(-1)
+        }
+        Keys.onRightPressed: event => {
+            const item = control.itemAt(control.currentIndex)
+            event.accepted = !(item && item.subMenu)
+            if (event.accepted)
+                control.stepped(1)
         }
 
         T.ScrollIndicator.vertical: ScrollIndicator {

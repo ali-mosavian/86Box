@@ -509,6 +509,59 @@ TEST_F(LibraryWindow, HelpAndThePaletteOpenTheKeyboardShortcuts)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The bar has File, Machine and View, then Tools and Help when the app
+   gives them. Alt pressed and let go alone, or F10, opens the first menu,
+   as on Windows and GNOME; Left and Right go along the bar and Esc closes.
+   Alt held for another key opens nothing. */
+TEST_F(LibraryWindow, AltAndF10OpenTheMenus)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    QQuickItem *bar = typeItem(window, "TopBar");
+    ASSERT_NE(bar, nullptr);
+    for (const char *menu : { "File", "Machine", "View" })
+        EXPECT_TRUE(shownTexts(bar).contains(QString::fromUtf8(menu))) << menu;
+
+    /* Which menu is open, by a line of each, once the one closing has gone */
+    const auto openMenu = [window] {
+        QStringList open;
+        QTest::qWaitFor([&] {
+            open.clear();
+            for (const char *line : { "New machine…", "Rename", "List with details" })
+                if (menuItem(window, QString::fromUtf8(line)))
+                    open << QString::fromUtf8(line);
+            return open.size() == 1;
+        }, 1000);
+        return open.join(", ");
+    };
+
+    QTest::keyClick(window, Qt::Key_F10);
+    EXPECT_EQ(openMenu(), QStringLiteral("New machine…"));
+    QTest::keyClick(window, Qt::Key_Right);
+    EXPECT_EQ(openMenu(), QStringLiteral("Rename"));
+    QTest::keyClick(window, Qt::Key_Right);
+    EXPECT_EQ(openMenu(), QStringLiteral("List with details"));
+    QTest::keyClick(window, Qt::Key_Right);
+    EXPECT_EQ(openMenu(), QStringLiteral("New machine…"));
+    QTest::keyClick(window, Qt::Key_Left);
+    EXPECT_EQ(openMenu(), QStringLiteral("List with details"));
+    escape(window);
+
+    QTest::keyPress(window, Qt::Key_Alt, Qt::AltModifier);
+    QTest::keyRelease(window, Qt::Key_Alt, Qt::NoModifier);
+    EXPECT_EQ(openMenu(), QStringLiteral("New machine…"));
+    escape(window);
+
+    QTest::keyPress(window, Qt::Key_Alt, Qt::AltModifier);
+    QTest::keyClick(window, Qt::Key_X, Qt::AltModifier);
+    QTest::keyRelease(window, Qt::Key_Alt, Qt::NoModifier);
+    EXPECT_EQ(openMenu(), QString());
+    EXPECT_TRUE(library.asked.isEmpty()) << qPrintable(library.asked.join(", "));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The filter counts the machines in each state, and shows those in the one
    picked; paused and waiting have a segment only while a machine is so, or
    while picked; Favourites always has one */

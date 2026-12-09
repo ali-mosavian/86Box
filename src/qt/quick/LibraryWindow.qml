@@ -259,7 +259,7 @@ Window {
     readonly property var machineEntries: window.hasSelection && !window.showingPreferences
                                           ? commands.machineEntries(window.picked)
                                           : commands.machineEntries({ "status": Library.Off }).map(entry => Object.assign({}, entry, { "enabled": false }))
-    // Only the menu bar has these: the window has its own switches
+    // The same switches as the buttons over the list
     readonly property var viewEntries: [
         { "kind": "radio", "text": qsTr("List with details"), "checked": window.view === "list", "run": () => window.view = "list" },
         { "kind": "radio", "text": qsTr("Table"), "checked": window.view === "table", "run": () => window.view = "table" },
@@ -321,12 +321,21 @@ Window {
         onActivated: window.close()
     }
 
+    // Alt alone and F10 open the bar's menus, where the window draws them
+    MenuBarKeys {
+        window: window
+        enabled: !window.systemMenuBar && !window.showingPreferences
+        onActivated: topBar.toggleMenus()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         visible: !window.showingPreferences
         spacing: 0
 
         TopBar {
+            id: topBar
+
             Layout.fillWidth: true
             productName: window.productName
             menusShown: !window.systemMenuBar
@@ -346,6 +355,13 @@ Window {
                 menu: MachineMenu {
                     commands: commands
                     machine: window.picked
+                }
+            }
+
+            MenuBarButton {
+                text: qsTr("View")
+                menu: EntryMenu {
+                    entries: window.viewEntries
                 }
             }
 
