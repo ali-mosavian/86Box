@@ -100,8 +100,9 @@ and the surfaces 58h-5Bh) to PGRAPH under the same class numbers. What they requ
 
 - RMs after 3.68 give a channel one of 58h and 59h and one of 5Ah and 5Bh, and refuse the second. So 1Fh, which
   reads 59h, is refused there, and 48h has no zeta surface.
-- PGRAPH traps 48h's binds (188h-190h) and the RM runs them: word A bit 13 for the clip, PATCH_VALID (bit 24) only
-  at the zeta bind. So only under 3.68 does 48h draw; `48-flat` skips the draw on the others.
+- PGRAPH traps 48h's binds (188h-190h) and the RM runs them: word A bit 13 for the clip, PATCH_VALID (bit 24) once
+  both surfaces are bound. 72.14 also set it at the colour bind alone in two of four runs, so only 3.68 draws 48h
+  for certain; `48-flat` skips the draw on the others.
 - The NV1- and NV3-style classes take operations 0-2. PGRAPH raises ILLEGAL on their operation (2FCh, 304h on 37h)
   and context binds, and the RM writes the object's word A and goes on. On operation 3 the RMs after 3.68 stop the
   channel.

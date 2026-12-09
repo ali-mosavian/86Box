@@ -4015,8 +4015,8 @@ static void nv3_d3d(nvc *n)
     if (hz)
         nvc_m(n, OBJ, 0x190, hz);
     /* On NV4 the RM runs the binds and sets PATCH_VALID once both surfaces are bound (29.57 class048Validate; 3.68
-       at the zeta bind, and 71.84, 6.50 and 72.14 not on the colour bind alone): with one, the draw raises
-       PATCH_EXCEPTION, which 71.84 and 72.14 stop the channel on, and draws nothing. The binds still run. */
+       at the zeta bind; 71.84 and 6.50 not on the colour bind alone, 72.14 in some runs only): without it the draw
+       raises PATCH_EXCEPTION, which 71.84 and 72.14 stop the channel on, and draws nothing. The binds still run. */
     if (n->chip == 4 && !hz) {
         nvc_sync(n, OBJ, "binds");
         nvc_case_skip(n, "no zeta surface: NV4's RM sets PATCH_VALID only with both 5Ah and 5Bh bound");
