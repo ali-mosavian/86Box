@@ -22,7 +22,9 @@
 #include "qt_quick_colorscheme.hpp"
 #include "qt_quick_engine.hpp"
 #include "qt_quick_format.hpp"
+#include "qt_quick_preferences.hpp"
 #include "qt_quick_romset.hpp"
+#include "qt_quick_shortcuts.hpp"
 #include "qt_quick_textsearch.hpp"
 #include "quick_test_items.hpp"
 
@@ -461,6 +463,49 @@ TEST_F(LibraryWindow, ThePaletteShowsAMachineInTheLibrary)
     EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000));
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
     EXPECT_TRUE(library.asked.isEmpty()) << qPrintable(library.asked.join(", "));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Help's first line, Keyboard shortcuts, opens every shortcut over the
+   Library, and closing it leaves the Library as it was. The palette finds
+   it under the app's name, with the other lines of Tools and Help. */
+TEST_F(LibraryWindow, HelpAndThePaletteOpenTheKeyboardShortcuts)
+{
+    QString    keys = QStringLiteral("Ctrl+End");
+    KeyBinding release;
+    release.name            = QStringLiteral("release_mouse");
+    release.label           = "Free the mouse";
+    release.group           = QStringLiteral("machine");
+    release.defaultSequence = keys;
+    release.read            = [&keys] { return keys; };
+    release.write           = [&keys](const QString &sequence) { keys = sequence; };
+    AppPreferences preferences({}, {}, new Shortcuts({ { QStringLiteral("machine"), "In a machine's window" } }, { release }), QString());
+    more.insert("preferences", QVariant::fromValue<QObject *>(&preferences));
+    more.insert("productName", QStringLiteral("Beigebox"));
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    EXPECT_EQ(window->property("helpEntries").toList().value(0).toMap().value("text").toString(), QStringLiteral("Keyboard shortcuts"));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Help")));
+    settle(window);
+    pick(window, QString(), QStringLiteral("Keyboard shortcuts"));
+    ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Free the mouse")); }, 2000));
+    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("All shortcuts")));
+    EXPECT_FALSE(window->property("showingPreferences").toBool());
+    escape(window);
+    EXPECT_FALSE(window->property("showingPreferences").toBool());
+
+    QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+    typeKeys(window, QStringLiteral("keyb"));
+    settle(window);
+    const QStringList texts = popupTexts(window);
+    const int         section = texts.indexOf(QStringLiteral("Beigebox"));
+    ASSERT_GE(section, 0) << qPrintable(texts.join(", "));
+    EXPECT_EQ(texts.value(section + 1), QStringLiteral("Keyboard shortcuts"));
+    QTest::keyClick(window, Qt::Key_Return);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Free the mouse")); }, 2000));
+    escape(window);
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

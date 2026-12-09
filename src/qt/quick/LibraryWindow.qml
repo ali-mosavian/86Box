@@ -67,6 +67,12 @@ Window {
             preferencesPage.item.show(section)
     }
 
+    // Shows every shortcut over the window; closing goes back to it
+    function showShortcuts() {
+        if (window.preferences)
+            shortcutsDialog.item.open()
+    }
+
     function hidePreferences() {
         window.showingPreferences = false
         ;(window.view === "table" ? table : list).forceActiveFocus()
@@ -233,17 +239,21 @@ Window {
         { "text": qsTr("Quit"), "hint": "Ctrl Q", "shortcut": "Ctrl+Q", "run": () => window.close() }
     ])
     readonly property var toolsEntries: !window.preferences ? [] : [
-        { "text": qsTr("Preferences…"), "hint": "Ctrl ,", "shortcut": "Ctrl+,", "run": () => window.showPreferences() }
+        { "text": qsTr("Preferences…"), "iconName": "sliders", "hint": "Ctrl ,", "shortcut": "Ctrl+,", "run": () => window.showPreferences() }
     ]
-    // Documentation only once the build names Beigebox's own
-    readonly property var helpEntries: !window.about ? [] : (window.about.documentationUrl === "" ? [] : [
+    // Every shortcut, with the preferences' keys; documentation only once
+    // the build names Beigebox's own
+    readonly property var helpEntries: [].concat(!window.preferences ? [] : [
+        { "text": qsTr("Keyboard shortcuts"), "iconName": "keyboard", "run": () => window.showShortcuts() },
+        { "kind": "separator" }
+    ]).concat(!window.about ? [] : (window.about.documentationUrl === "" ? [] : [
         { "text": qsTr("Documentation"), "run": () => Qt.openUrlExternally(window.about.documentationUrl) }
     ]).concat(!window.updates ? [] : [
-        { "text": qsTr("Check for updates…"), "run": () => aboutDialogs.item.checkForUpdates() }
+        { "text": qsTr("Check for updates…"), "iconName": "download", "run": () => aboutDialogs.item.checkForUpdates() }
     ]).concat([
         { "kind": "separator" },
-        { "text": qsTr("About %1").arg(window.productName), "run": () => aboutDialogs.item.showAbout() }
-    ])
+        { "text": qsTr("About %1").arg(window.productName), "iconName": "info", "run": () => aboutDialogs.item.showAbout() }
+    ]))
     // The picked machine's; while none is picked or Preferences show, an off
     // machine's, greyed
     readonly property var machineEntries: window.hasSelection && !window.showingPreferences
@@ -349,7 +359,7 @@ Window {
 
             MenuBarButton {
                 text: qsTr("Help")
-                visible: window.about !== null
+                visible: window.helpEntries.length > 0
                 menu: EntryMenu {
                     entries: window.helpEntries
                 }
@@ -564,6 +574,17 @@ Window {
         }
     }
 
+    // Every shortcut, with the preferences that keep them
+    Loader {
+        id: shortcutsDialog
+
+        active: window.preferences !== null
+
+        sourceComponent: ShortcutsDialog {
+            shortcuts: window.preferences.shortcuts
+        }
+    }
+
     // About and updates, when the app gives them
     Loader {
         id: aboutDialogs
@@ -613,6 +634,8 @@ Window {
         library: window.library
         commands: commands
         pickedId: window.selectedId
+        productName: window.productName
+        appEntries: window.helpEntries.concat(window.toolsEntries)
     }
 
     Dialog {

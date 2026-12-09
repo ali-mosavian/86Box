@@ -1,5 +1,6 @@
-// The command palette: one field to find machines, what to do with one, and
-// new machines, by any words of their names, parts and commands. Up and Down
+// The command palette: one field to find machines, what to do with one, new
+// machines and the app's own lines, by any words of their names, parts and
+// commands. Up and Down
 // move, Enter runs, Escape closes. LibraryWindow opens it from CommandField or
 // with Ctrl K.
 pragma ComponentBehavior: Bound
@@ -16,6 +17,10 @@ Popover {
     required property LibraryCommands commands
     // The machine the window has picked, by id
     property string pickedId: ""
+    // The app's name, over its own lines: its menus' entries (MenuEntries.js),
+    // such as Keyboard shortcuts and About
+    property string productName: ""
+    property var appEntries: []
 
     // The roles a machine is found by; every machine found shows, and the
     // rows scroll
@@ -114,6 +119,10 @@ Popover {
             if (TextSearch.matches(commands.newMachineFromSetup.text(setup), search, regex))
                 rows.push({ section: making, kind: "command", command: commands.newMachineFromSetup, subject: setup })
         }
+
+        for (const entry of root.appEntries)
+            if (entry.kind === undefined && entry.enabled !== false && TextSearch.matches(entry.text, search, regex))
+                rows.push({ section: root.productName, kind: "entry", entry: entry })
         return rows
     }
 
@@ -208,6 +217,8 @@ Popover {
                 function run() {
                     if (modelData.kind === "machine")
                         root.commands.start.run(found.values)
+                    else if (modelData.kind === "entry")
+                        modelData.entry.run()
                     else
                         modelData.command.run(modelData.subject)
                 }
@@ -282,9 +293,9 @@ Popover {
                     width: parent.width
                     visible: entry.modelData.kind !== "machine"
                     selected: entry.current
-                    iconName: entry.modelData.kind === "command" ? entry.modelData.command.iconName : ""
-                    text: entry.modelData.kind === "command" ? entry.modelData.command.text(entry.modelData.subject) : ""
-                    hint: entry.modelData.kind === "command" ? entry.modelData.command.hint : ""
+                    iconName: entry.modelData.kind === "command" ? entry.modelData.command.iconName : (entry.modelData.entry?.iconName ?? "")
+                    text: entry.modelData.kind === "command" ? entry.modelData.command.text(entry.modelData.subject) : (entry.modelData.entry?.text ?? "")
+                    hint: entry.modelData.kind === "command" ? entry.modelData.command.hint : (entry.modelData.entry?.hint ?? "")
                     onClicked: {
                         list.currentIndex = entry.index
                         root.runCurrent()

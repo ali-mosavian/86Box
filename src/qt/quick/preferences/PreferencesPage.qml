@@ -359,7 +359,6 @@ FocusScope {
         id: allShortcuts
 
         shortcuts: root.preferences.shortcuts
-        onResetRequested: resetShortcutsDialog.open()
     }
 
     Dialog {
@@ -381,30 +380,6 @@ FocusScope {
                 onClicked: {
                     resetDialog.close()
                     root.preferences.resetAll()
-                }
-            }
-        ]
-    }
-
-    Dialog {
-        id: resetShortcutsDialog
-
-        title: qsTr("Reset every shortcut?")
-        text: qsTr("Each one goes back to the keys it had at first.")
-
-        buttons: [
-            Button {
-                kind: "quiet"
-                text: qsTr("Cancel")
-                onClicked: resetShortcutsDialog.close()
-            },
-            Button {
-                kind: "primary"
-                danger: true
-                text: qsTr("Reset all")
-                onClicked: {
-                    resetShortcutsDialog.close()
-                    root.preferences.shortcuts.resetAll()
                 }
             }
         ]

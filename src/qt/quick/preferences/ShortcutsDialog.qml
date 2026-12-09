@@ -1,5 +1,6 @@
 // Every shortcut, by where it works, to find by name or keys and change with
-// the keys pressed. PreferencesPage opens it from "All shortcuts".
+// the keys pressed, and Reset all… with its ask. PreferencesPage opens it
+// from "All shortcuts"; the Library from Help and the palette, over itself.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -13,8 +14,6 @@ Popover {
     required property Shortcuts shortcuts
     // A row is taking keys: Esc is its own then, not the dialog's
     readonly property bool capturing: list.capturingRows > 0
-
-    signal resetRequested
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent
@@ -56,7 +55,7 @@ Popover {
             Button {
                 kind: "quiet"
                 text: qsTr("Reset all…")
-                onClicked: root.resetRequested()
+                onClicked: resetDialog.open()
             }
         }
 
@@ -136,5 +135,29 @@ Popover {
                 }
             }
         }
+    }
+
+    Dialog {
+        id: resetDialog
+
+        title: qsTr("Reset every shortcut?")
+        text: qsTr("Each one goes back to the keys it had at first.")
+
+        buttons: [
+            Button {
+                kind: "quiet"
+                text: qsTr("Cancel")
+                onClicked: resetDialog.close()
+            },
+            Button {
+                kind: "primary"
+                danger: true
+                text: qsTr("Reset all")
+                onClicked: {
+                    resetDialog.close()
+                    root.shortcuts.resetAll()
+                }
+            }
+        ]
     }
 }
