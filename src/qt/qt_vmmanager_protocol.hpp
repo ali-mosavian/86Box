@@ -36,6 +36,8 @@ public:
         RequestStatus,
         Pause,
         CtrlAltDel,
+        // The Hardware page; params "at", where it opens (HardwarePlace as
+        // text), when given
         ShowSettings,
         ResetVM,
         RequestShutdown,

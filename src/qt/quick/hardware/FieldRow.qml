@@ -16,6 +16,8 @@ Item {
     property bool inForm: false
     // Whether its fold is open, for a fold row
     property bool open: false
+    // Marked for a moment, as a part the page went to
+    property bool marked: false
     property var choicesOf: null
 
     readonly property string kind: field.kind || ""
@@ -26,6 +28,26 @@ Item {
     signal edited(string key, var value)
     signal acted(string key, string action)
     signal toggled()
+
+    // Opens the row's list, where it has one
+    function openList() {
+        const pick = findPick(content.item)
+        if (pick)
+            pick.openList()
+    }
+
+    function findPick(item) {
+        if (!item)
+            return null
+        if (item.objectName === "pick")
+            return item
+        for (let i = 0; i < item.children.length; i++) {
+            const found = findPick(item.children[i])
+            if (found)
+                return found
+        }
+        return null
+    }
 
     // Through the Loader: a Text works out its size only when first asked,
     // which inside a binding reads as a binding loop
@@ -179,6 +201,21 @@ Item {
                 height: 1
                 visible: !root.inForm || root.kind === "item"
                 color: Theme.line
+            }
+
+            // A part the page went to
+            Rectangle {
+                objectName: "partMark"
+                anchors.fill: parent
+                anchors.topMargin: 3
+                anchors.bottomMargin: 2
+                anchors.leftMargin: -10
+                anchors.rightMargin: -10
+                visible: root.marked
+                radius: Theme.radius
+                color: Theme.sel
+                border.width: 1
+                border.color: Theme.accent
             }
 
             // A row that waits for a restart

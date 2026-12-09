@@ -146,6 +146,7 @@ int start_paused        = 0; /* (O) start paused */
 int force_debug = 0; /* (O) force debug output */
 #endif
 int settings_only     = 0; /* (O) show only the settings dialog */
+const char *settings_at = NULL; /* (O) where the settings open */
 int confirm_exit_cmdl = 1; /* (O) do not ask for confirmation on quit if set to 0 */
 #ifdef _WIN32
 uint64_t unique_id   = 0;
@@ -794,6 +795,7 @@ pc_show_usage(void)
             "-R or --rompath path\t\t- set 'path' to be ROM path\n"
 #ifndef USE_SDL_UI
             "-S or --settings\t\t\t- show only the settings dialog\n"
+            "--settings-at PLACE\t\t- show only the settings, at a section, list:PART or file:PATH\n"
 #endif
 #ifdef SHOW_EXTRA_PARAMS
             "-T or --testmode\t\t- test mode: execute the test mode entry\n"
@@ -1052,6 +1054,12 @@ usage:
 #ifndef USE_SDL_UI
         } else if (!strcasecmp(argv[c], "--settings") || !strcasecmp(argv[c], "-S")) {
             settings_only = 1;
+        } else if (!strcasecmp(argv[c], "--settings-at")) {
+            if ((c + 1) == argc)
+                goto usage;
+
+            settings_only = 1;
+            settings_at   = argv[++c];
 #endif
         } else if (!strcasecmp(argv[c], "--testmode") || !strcasecmp(argv[c], "-T")) {
             test_mode = 1;

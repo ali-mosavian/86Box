@@ -80,37 +80,41 @@ namespace {
         return MachineParts::tagged(name, items);
     }
 
-    /* Every kind of part in the order to show, with its key for code */
+    /* Every kind of part in the order to show, with its key for code and
+       the Hardware page's part a row of it opens with its list open */
     const struct {
         Kind        kind;
         const char *key;
+        const char *part;
     } everyKind[] = {
-        { Kind::Board,     "board"     },
-        { Kind::Processor, "processor" },
-        { Kind::Memory,    "memory"    },
-        { Kind::Graphics,  "graphics"  },
-        { Kind::Sound,     "sound"     },
-        { Kind::Network,   "network"   },
-        { Kind::Input,     "input"     },
+        { Kind::Board,     "board",     "machine"    },
+        { Kind::Processor, "processor", "cpu"        },
+        { Kind::Memory,    "memory",    "memory"     },
+        { Kind::Graphics,  "graphics",  "video.0"    },
+        { Kind::Sound,     "sound",     "sound.0"    },
+        { Kind::Network,   "network",   "net.0.card" },
+        { Kind::Input,     "input",     "keyboard"   },
     };
 
-    /* The parts shown only when the machine has one, after every kind, and
-       the description's lists they are read from */
+    /* The parts shown only when the machine has one, after every kind, the
+       description's lists they are read from, and the Hardware page's part
+       or section a row of it opens at */
     const struct {
         const char *name;
         Display     from;
+        const char *part;
     } shownIfAny[] = {
-        { QT_TRANSLATE_NOOP("MachineHardware", "Controllers"),    Display::StorageController },
-        { QT_TRANSLATE_NOOP("MachineHardware", "SCSI"),           Display::SCSIController    },
-        { QT_TRANSLATE_NOOP("MachineHardware", "Tape"),           Display::Tape              },
-        { QT_TRANSLATE_NOOP("MachineHardware", "MIDI out"),       Display::MidiOut           },
-        { QT_TRANSLATE_NOOP("MachineHardware", "Tablet"),         Display::Tablet            },
-        { QT_TRANSLATE_NOOP("MachineHardware", "Joystick"),       Display::Joystick          },
-        { QT_TRANSLATE_NOOP("MachineHardware", "Serial ports"),   Display::Serial            },
-        { QT_TRANSLATE_NOOP("MachineHardware", "Parallel ports"), Display::Parallel          },
-        { QT_TRANSLATE_NOOP("MachineHardware", "ISA RTC"),        Display::IsaRtc            },
-        { QT_TRANSLATE_NOOP("MachineHardware", "RAM cards"),      Display::IsaMem            },
-        { QT_TRANSLATE_NOOP("MachineHardware", "ROM cards"),      Display::IsaRom            },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Controllers"),    Display::StorageController, "hdc.0"     },
+        { QT_TRANSLATE_NOOP("MachineHardware", "SCSI"),           Display::SCSIController,    "scsi.0"    },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Tape"),           Display::Tape,              "storage"   },
+        { QT_TRANSLATE_NOOP("MachineHardware", "MIDI out"),       Display::MidiOut,           "midi.out"  },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Tablet"),         Display::Tablet,            "mouse"     },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Joystick"),       Display::Joystick,          "joystick"  },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Serial ports"),   Display::Serial,            "ports"     },
+        { QT_TRANSLATE_NOOP("MachineHardware", "Parallel ports"), Display::Parallel,          "ports"     },
+        { QT_TRANSLATE_NOOP("MachineHardware", "ISA RTC"),        Display::IsaRtc,            "isartc"    },
+        { QT_TRANSLATE_NOOP("MachineHardware", "RAM cards"),      Display::IsaMem,            "other"     },
+        { QT_TRANSLATE_NOOP("MachineHardware", "ROM cards"),      Display::IsaRom,            "isarom.0"  },
     };
 
     /* The words the description says a part has no device in: its own, and
@@ -233,13 +237,18 @@ missingRoms(const Source &source)
 QVariantList
 hardware(const Source &source)
 {
+    const auto opening = [](const MachineParts::Part &shown, const char *at) {
+        QVariantMap row = shown.toMap();
+        row.insert(QStringLiteral("part"), QString::fromLatin1(at));
+        return row;
+    };
     QVariantList list;
     for (const auto &item : everyKind)
-        list.append(part(source, item.kind).toMap());
+        list.append(opening(part(source, item.kind), item.part));
     for (const auto &item : shownIfAny) {
         const QStringList items = source.display.value(item.from).split(VMManagerSystem::listSeparator, Qt::SkipEmptyParts);
         if (const auto shown = MachineParts::taggedIfAny(tr(item.name), items, noneWords()))
-            list.append(shown->toMap());
+            list.append(opening(*shown, item.part));
     }
     return list;
 }

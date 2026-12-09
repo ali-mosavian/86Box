@@ -859,6 +859,39 @@ TEST_F(HardwareUi, ADividerKeepsTheSystemsButtonsApart)
     EXPECT_LT(line, minimize->mapToScene({}).x());
 }
 
+/* A Library row opens the page at its part with the part's list open; a
+   clash's Go to takes the page to the other part, out of its fold, and
+   marks it for a moment */
+TEST_F(HardwareUi, OpensAtAPartWithItsListOpen)
+{
+    QQuickWindow *quick = open({ { "height", 500 } }, [](QObject *window) {
+        QMetaObject::invokeMethod(window, "openList", Q_ARG(QVariant, QStringLiteral("card")));
+    });
+    ASSERT_NE(quick, nullptr);
+    EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("sound"));
+    QQuickItem *pick = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return (i->objectName() == QLatin1String("pick")) && (i->property("text").toString() == QLatin1String("Sound Blaster 16"));
+    });
+    ASSERT_NE(pick, nullptr);
+    ASSERT_TRUE(QTest::qWaitFor([pick] { return pick->property("popup").value<QObject *>()->property("visible").toBool(); }, 2000));
+}
+
+TEST_F(HardwareUi, GoToBringsAPartOutOfItsFoldAndMarksIt)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+    EXPECT_FALSE(textsOf(quick->contentItem()).contains(QStringLiteral("Fast CPU mode")));
+
+    QMetaObject::invokeMethod(window.get(), "goTo", Q_ARG(QVariant, QStringLiteral("fast")));
+    settle(quick);
+    EXPECT_TRUE(textsOf(quick->contentItem()).contains(QStringLiteral("Fast CPU mode")));
+    EXPECT_EQ(window->property("markedKey").toString(), QStringLiteral("fast"));
+    const QQuickItem *mark = named(quick->contentItem(), QStringLiteral("partMark"));
+    ASSERT_NE(mark, nullptr);
+    /* The mark goes by itself */
+    ASSERT_TRUE(QTest::qWaitFor([this] { return window->property("markedKey").toString().isEmpty(); }, 4000));
+}
+
 int
 main(int argc, char **argv)
 {

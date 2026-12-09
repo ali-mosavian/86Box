@@ -17,6 +17,7 @@
  */
 #include "qt_vmmanager_library.hpp"
 
+#include "qt_hardware_place.hpp"
 #include "qt_quick_format.hpp"
 #include "qt_vmmanager_checks.hpp"
 #include "qt_vmmanager_config.hpp"
@@ -416,10 +417,10 @@ VMManagerLibrary::insertImage(const QString &id, const QString &drive, const QUr
 }
 
 void
-VMManagerLibrary::editHardware(const QString &id)
+VMManagerLibrary::editHardware(const QString &id, const QString &part)
 {
     if (VMManagerSystem *system = machine(id))
-        system->launchSettings();
+        system->launchSettings(part.isEmpty() ? QString() : HardwarePlace::list(part).toString());
 }
 
 /* A running machine's commands go to its process, which runs them as its

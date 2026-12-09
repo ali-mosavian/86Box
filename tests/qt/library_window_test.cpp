@@ -382,7 +382,22 @@ TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
     settle(window);
     ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Alpha board")));
-    EXPECT_EQ(library.asked, (QStringList { "editHardware a", "editHardware a" }));
+    EXPECT_EQ(library.asked, (QStringList { "editHardware a", "editHardware a machine" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* A hardware row opens Hardware with that part's list already open: one
+   click fewer to change the memory or the graphics card */
+TEST_F(LibraryWindow, AHardwareRowOpensHardwareAtItsPart)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(clickText(window, QStringLiteral("Alpha board")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("128 MB")));
+    EXPECT_EQ(library.asked, (QStringList { "editHardware a machine", "editHardware a" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

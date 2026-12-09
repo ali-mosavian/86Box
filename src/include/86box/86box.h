@@ -155,6 +155,7 @@ extern int start_paused;          /* (O) start paused */
 extern int force_debug; /* (O) force debug output */
 #endif
 extern int settings_only;     /* (O) show only the settings dialog */
+extern const char *settings_at; /* (O) where the settings open */
 extern int confirm_exit_cmdl; /* (O) do not ask for confirmation on quit if set to 0 */
 #ifdef _WIN32
 extern uint64_t unique_id;

@@ -453,7 +453,7 @@ VMManagerSystem::has86BoxBinary()
 }
 
 void
-VMManagerSystem::launch86Box(bool settings)
+VMManagerSystem::launch86Box(bool settings, const QString &place)
 {
     if (!has86BoxBinary()) {
         qWarning("No binary found! returning");
@@ -478,7 +478,8 @@ VMManagerSystem::launch86Box(bool settings)
         }
 #endif
         socket_server->serverSendMessage(settings ? VMManagerProtocol::ManagerMessage::ShowSettings
-                                                  : VMManagerProtocol::ManagerMessage::ShowWindow);
+                                                  : VMManagerProtocol::ManagerMessage::ShowWindow,
+                                         place.isEmpty() ? QJsonObject() : QJsonObject { { QStringLiteral("at"), place } });
         return;
     }
 
@@ -492,6 +493,8 @@ VMManagerSystem::launch86Box(bool settings)
     args << "--vmname" << displayName;
     if (settings)
         args << "--settings";
+    if (settings && !place.isEmpty())
+        args << "--settings-at" << place;
     if (rom_path[0] != '\0')
         args << "--rompath" << QString(rom_path);
     if (asset_path[0] != '\0')
@@ -553,9 +556,9 @@ VMManagerSystem::startButtonPressed()
 }
 
 void
-VMManagerSystem::launchSettings()
+VMManagerSystem::launchSettings(const QString &place)
 {
-    launch86Box(true);
+    launch86Box(true, place);
 }
 
 void

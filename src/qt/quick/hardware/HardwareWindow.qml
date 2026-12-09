@@ -70,23 +70,66 @@ Window {
     }
 
     // Scrolls the page to a section's heading, such as "network" when a
-    // device's "Change hardware…" opens it, and keeps it there as the
-    // page lays out until the user scrolls. The section is current even
-    // when the page ends before its heading reaches the top.
+    // device's "Change hardware…" opens it, or to a part's row, and keeps
+    // it there as the page lays out until the user scrolls. The section is
+    // current even when the page ends before its heading reaches the top.
     property string wantedSection: ""
+    // A part's row the page went to, marked for two seconds
+    property string markedKey: ""
 
     function showSection(key) {
         wantedSection = key
         placeWantedSection()
     }
 
+    // Goes to a section, or to a part: out of its fold and any search,
+    // in sight and marked, as a clash's "Go to" asks
+    function goTo(key) {
+        if (hardware.sections.some(s => s.key === key)) {
+            showSection(key)
+            return
+        }
+        const field = hardware.rows.field(key)
+        if (!field.key)
+            return
+        if (field.fold && !foldOpen(hardware.rows.field(field.fold)))
+            toggleFold(hardware.rows.field(field.fold))
+        searchField.clear()
+        showSection(key)
+        markedKey = key
+        unmark.restart()
+    }
+
+    // Goes to a part with its list open, as a row of the Library asks
+    function openList(key) {
+        goTo(key)
+        Qt.callLater(() => {
+            const entry = rowOf(key)
+            if (entry)
+                entry.openList()
+        })
+    }
+
+    function rowOf(key) {
+        for (let i = 0; i < rows.count; i++) {
+            const entry = rows.itemAt(i)
+            if (entry && entry.field.key === key)
+                return entry
+        }
+        return null
+    }
+
     function placeWantedSection() {
         const key = wantedSection
         for (let i = 0; i < rows.count; i++) {
             const entry = rows.itemAt(i)
-            if (entry && entry.heads && entry.field.section === key) {
-                page.contentY = Math.min(entry.y + body.y, Math.max(0, page.contentHeight - page.height))
-                currentSection = key
+            const heading = entry && entry.heads && entry.field.section === key
+            if (heading || (entry && entry.field.key === key)) {
+                // A part's row stands a little below the top, its section's
+                // heading in sight above it where there is room
+                const y = heading ? entry.y : Math.max(0, entry.y + entry.rowY - 96)
+                page.contentY = Math.min(y + body.y, Math.max(0, page.contentHeight - page.height))
+                currentSection = entry.field.section
                 return
             }
         }
@@ -139,6 +182,13 @@ Window {
             failure.title = message
             failure.open()
         }
+    }
+
+    Timer {
+        id: unmark
+
+        interval: 2000
+        onTriggered: window.markedKey = ""
     }
 
     Shortcut {
@@ -404,6 +454,11 @@ Window {
                             readonly property var field: model.field
                             // The first row of its section heads it
                             readonly property bool heads: index === 0 || window.hardware.rows.at(index - 1).section !== field.section
+                            readonly property real rowY: fieldRow.y
+
+                            function openList() {
+                                fieldRow.openList()
+                            }
 
                             width: body.width
 
@@ -418,8 +473,11 @@ Window {
                             }
 
                             FieldRow {
+                                id: fieldRow
+
                                 width: parent.width
                                 field: entry.field
+                                marked: window.markedKey === entry.field.key
                                 open: window.foldOpen(entry.field)
                                 visible: window.shown(entry.field)
                                 choicesOf: (key, all) => window.hardware.choices(key, all)

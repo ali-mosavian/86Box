@@ -43,8 +43,9 @@ int runLibrary();
 /* Shows the Hardware page of the machine this process loaded, while it is
    off: each change is saved at once, and saved is called after it, as to
    tell the VM manager. Runs until it is closed and returns whether Start
-   was pressed, so the caller starts the machine. */
-bool runHardware(const std::function<void()> &saved = {});
+   was pressed, so the caller starts the machine. It opens at place,
+   HardwarePlace as text, when given. */
+bool runHardware(const std::function<void()> &saved = {}, const QString &place = {});
 
 /* Opens the Hardware page of the machine running in this process, or
    brings it to the front: disks change at once, the rest waits for
@@ -52,8 +53,9 @@ bool runHardware(const std::function<void()> &saved = {});
    qt_hardware_page.hpp does what the old Settings dialog did). saved is
    called after a change done at once is saved, as to tell the VM manager.
    The window and its page go when it closes; machine must outlive it.
-   A section, such as "network", is shown first, open or not. */
-void openHardware(RunningMachine *machine, const std::function<void()> &saved = {}, const QString &section = {});
+   A place (HardwarePlace as text), such as the section "network", is
+   shown first, open or not. */
+void openHardware(RunningMachine *machine, const std::function<void()> &saved = {}, const QString &place = {});
 
 /* Loads a window by its type in Beigebox.Ui into the engine, with initial
    values for its properties. Returns it, or null when it can't be loaded. */

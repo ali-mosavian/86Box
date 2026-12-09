@@ -34,6 +34,8 @@ signals:
     void pause();
     void ctrlaltdel();
     void showsettings();
+    // The Hardware page at a place, HardwarePlace as text
+    void showHardwareAt(const QString &place);
     void resetVM();
     void request_shutdown();
     void force_shutdown();

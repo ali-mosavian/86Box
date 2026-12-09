@@ -70,7 +70,8 @@ public:
     }
 
     void start(const QString &id) override { asked << "start " + id; }
-    void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    /* Says "editHardware id", then the part when one is named */
+    void editHardware(const QString &id, const QString &part) override { asked << ("editHardware " + id + (part.isEmpty() ? QString() : QLatin1Char(' ') + part)); }
     /* Says "insertImage id drive file", - for none */
     void insertImage(const QString &id, const QString &drive, const QUrl &image) override
     {
@@ -169,7 +170,8 @@ machine(const QString &id, const QString &name, const QVariantMap &more = {})
     const QVariantMap board {
         { "name",   "Board"         },
         { "value",  name + " board" },
-        { "detail", "i440BX"        }
+        { "detail", "i440BX"        },
+        { "part",   "machine"       }
     };
     const QVariantMap memory {
         { "name",  "Memory" },

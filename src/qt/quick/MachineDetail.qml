@@ -301,7 +301,7 @@ Flickable {
                                 value: modelData.value
                                 detail: modelData.detail || ""
                                 enabled: root.commands.editHardware.can(root.machine)
-                                onClicked: root.commands.editHardware.run(root.machine)
+                                onClicked: root.commands.editPart(root.machine, modelData.part)
                             }
                         }
                     }

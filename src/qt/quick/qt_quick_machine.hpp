@@ -356,7 +356,8 @@ public:
     virtual bool             checksForUpdates() const = 0;
 
     // Pages that open elsewhere; they only say so
-    /* At one of its sections first, such as "network", or at the top */
+    /* At one of its sections first, such as "network", at a place the
+       Library names (HardwarePlace as text), or at the top */
     Q_INVOKABLE void openHardware(const QString &section = {}) { emit hardwareRequested(section); }
     /* At one of its sections first, such as "start", or at the top */
     Q_INVOKABLE void openPreferences(const QString &section = {}) { emit preferencesRequested(section); }

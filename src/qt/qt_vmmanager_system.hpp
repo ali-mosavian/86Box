@@ -133,8 +133,10 @@ public:
     // What its process is doing
     [[nodiscard]] const VMManagerRunState &runState() const { return run; }
 public slots:
-    void launch86Box(bool settings = false);
-    void launchSettings();
+    void launch86Box(bool settings = false, const QString &place = {});
+    /* Its Hardware page, at a place (HardwarePlace as text) when one is
+       given */
+    void launchSettings(const QString &place = {});
     void startButtonPressed();
     void restartButtonPressed();
     void pauseButtonPressed();

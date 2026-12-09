@@ -75,8 +75,14 @@ QtObject {
         hint: "Ctrl E",
         sequences: ["Ctrl+E"],
         can: machine => !root.waits(machine),
-        run: machine => root.library.editHardware(machine.id)
+        run: machine => root.library.editHardware(machine.id, "")
     })
+
+    // Change hardware… at a part, with its list open: a hardware row's
+    function editPart(machine, part) {
+        if (root.editHardware.can(machine))
+            root.library.editHardware(machine.id, part || "")
+    }
 
     // An image in a drive, as a running machine's own drive menu puts one
     // in: a machine that is off gets it from the Library's chooser, a

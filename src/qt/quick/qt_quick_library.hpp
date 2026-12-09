@@ -156,8 +156,9 @@ public:
 
     /* Starts a machine, or shows its window when it runs */
     Q_INVOKABLE virtual void start(const QString &id) = 0;
-    /* Opens a machine's hardware */
-    Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* Opens a machine's hardware; part, the Hardware page's key of one,
+       opens it with that part's list open, as a row of the details asks */
+    Q_INVOKABLE virtual void editHardware(const QString &id, const QString &part = {}) = 0;
     /* Puts an image in a machine's drive, by the id its drives give it, or
        in the first that takes it when none is named. A machine that is off
        gets it in its settings; a running one is asked, and its window puts

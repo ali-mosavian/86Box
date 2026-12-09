@@ -340,6 +340,8 @@ runQuickMachine(QGuiApplication &app, MachineWindowHost &host)
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
         QObject::connect(&manager_socket, &VMManagerClientSocket::showWindow, machine, &Machine::windowShowRequested);
+        /* The Library's Change hardware… at a part */
+        QObject::connect(&manager_socket, &VMManagerClientSocket::showHardwareAt, machine, &EmulatorMachine::openHardware);
         /* The Library's Insert an image…, which the window does over the
            machine, as from its own drive menu */
         QObject::connect(&manager_socket, &VMManagerClientSocket::insertImage, machine, [machine](const QString &drive, const QString &image) {
@@ -569,7 +571,7 @@ main(int argc, char *argv[])
         }
         /* The Hardware page saves each change itself; Start goes on to run
            the machine as if --settings had not been given */
-        if (!quick::runHardware(saved))
+        if (!quick::runHardware(saved, settings_at ? QString::fromLocal8Bit(settings_at) : QString()))
             return 0;
         settings_only = 0;
     }

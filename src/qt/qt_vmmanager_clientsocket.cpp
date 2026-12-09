@@ -175,7 +175,10 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             break;
         case VMManagerProtocol::ManagerMessage::ShowSettings:
             qDebug("Show settings command received from manager");
-            emit showsettings();
+            if (const QString place = VMManagerProtocol::getParams(json).value(QStringLiteral("at")).toString(); !place.isEmpty())
+                emit showHardwareAt(place);
+            else
+                emit showsettings();
             break;
         case VMManagerProtocol::ManagerMessage::CtrlAltDel:
             qDebug("CtrlAltDel command received from manager");

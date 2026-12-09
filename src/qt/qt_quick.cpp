@@ -21,6 +21,7 @@
 
 #include "qt_about_updates.hpp"
 #include "qt_hardware_page.hpp"
+#include "qt_hardware_place.hpp"
 #include "qt_models_common.hpp"
 #include "qt_languages.hpp"
 #include "qt_preferences_table.hpp"
@@ -279,6 +280,28 @@ namespace {
         shown->requestActivate();
     }
 
+    /* Opens the Hardware page's window at a place: a section, a part with
+       its list open, or the dialog that adds a file as a drive */
+    void
+    showPlace(QQuickWindow *window, const HardwarePlace &place)
+    {
+        if (!window)
+            return;
+        switch (place.kind) {
+            case HardwarePlace::Kind::Top:
+                break;
+            case HardwarePlace::Kind::Section:
+                QMetaObject::invokeMethod(window, "showSection", Q_ARG(QVariant, place.value));
+                break;
+            case HardwarePlace::Kind::List:
+                QMetaObject::invokeMethod(window, "openList", Q_ARG(QVariant, place.value));
+                break;
+            case HardwarePlace::Kind::File:
+                QMetaObject::invokeMethod(window, "addFile", Q_ARG(QVariant, place.value));
+                break;
+        }
+    }
+
     /* Shows a section of a window opened by openOwnWindow, by its
        showSection, whether the window was open or not; nothing for none */
     void
@@ -385,7 +408,7 @@ runLibrary()
 }
 
 bool
-runHardware(const std::function<void()> &saved)
+runHardware(const std::function<void()> &saved, const QString &place)
 {
     HardwarePage          page;
     QQmlApplicationEngine engine;
@@ -396,15 +419,17 @@ runHardware(const std::function<void()> &saved)
     properties.insert(QStringLiteral("hardware"), QVariant::fromValue<QObject *>(&page));
     properties.insert(QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME));
 
-    if (!loadWindow(&engine, "HardwareWindow", properties))
+    QQuickWindow *window = loadWindow(&engine, "HardwareWindow", properties);
+    if (!window)
         return false;
+    showPlace(window, HardwarePlace::parse(place));
 
     QGuiApplication::exec();
     return page.startWanted();
 }
 
 void
-openHardware(RunningMachine *machine, const std::function<void()> &saved, const QString &section)
+openHardware(RunningMachine *machine, const std::function<void()> &saved, const QString &place)
 {
     static QPointer<QQuickWindow> shown;
     openOwnWindow(shown, "HardwareWindow", [machine, &saved](QQmlApplicationEngine *engine) {
@@ -416,7 +441,7 @@ openHardware(RunningMachine *machine, const std::function<void()> &saved, const 
             { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)     },
         };
     });
-    showSection(shown, section);
+    showPlace(shown, HardwarePlace::parse(place));
 }
 
 void
