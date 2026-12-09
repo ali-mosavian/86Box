@@ -315,6 +315,7 @@ typedef struct ati_cursor_t {
     uint32_t            vram_mask;
     int                 fields; /* interlaced: a field shows every other row */
     int                 hold;   /* the next line shows this row again */
+    gfx3d_scanout_t    *scanout; /* composes the line on its workers, over an overlay line queued there; NULL: at once */
 } ati_cursor_t;
 
 void ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine);

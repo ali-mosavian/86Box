@@ -1444,6 +1444,7 @@ later_line(int y, int cursor)
     if (cursor) {
         svga->hwcursor_latch = svga->hwcursor;
         svga->hwcursor_draw(svga, y + svga->y_add);
+        radeon_ov0_finish(dev);
     }
     svga->hwcursor_on = 0;
 }
@@ -1729,6 +1730,7 @@ display_tests(void)
     dev->svga.hwcursor_latch = dev->svga.hwcursor;
     draw_line(20);
     dev->svga.hwcursor_draw(&dev->svga, 20 + dev->svga.y_add);
+    radeon_ov0_finish(dev); /* the cursor's line queued, as the vertical blank finishes it */
     CHECK(bm->line[20 + dev->svga.y_add][dev->svga.x_add + 100] == 0xff00ff00);
 
     /* A line under the cursor is drawn again each frame, video memory
@@ -1748,6 +1750,7 @@ display_tests(void)
         dev->svga.hwcursor_latch = dev->svga.hwcursor;
         draw_line(20);
         dev->svga.hwcursor_draw(&dev->svga, 20 + dev->svga.y_add);
+        radeon_ov0_finish(dev);
         once = row[101];
         CHECK(once != bare);
         for (int f = 0; f < 4; f++)
@@ -4539,9 +4542,9 @@ overlay_gart_tests(void)
 
 /* Overlay lines compose off the emulation thread: a queued line is the
    frame's until the vertical blank, which finishes it before the frame
-   is shown and its CRC taken; one a hardware cursor draws over next is
-   composed at once; and a stage taken again mid-frame lets the lines
-   queued read the copy they were queued from first. */
+   is shown and its CRC taken; the hardware cursor's line queues after
+   it and composes over it; and a stage taken again mid-frame lets the
+   lines queued read the copy they were queued from first. */
 static void
 overlay_queue_tests(void)
 {
@@ -4560,11 +4563,20 @@ overlay_queue_tests(void)
     dev->svga.vblank_start(&dev->svga);
     CHECK(line[50] == 0xfffcfcfc && line[250] == 0xfffb0000);
 
-    dev->svga.hwcursor_on = 1;
-    line                  = overlay_queue(12);
+    /* an opaque green premultiplied ARGB cursor pixel at (50, 12) */
+    wr(RADEON_CUR_HORZ_VERT_OFF, 0x80000000);
+    wr(RADEON_CUR_HORZ_VERT_POSN, 0x80000000 | (50u << 16) | 12u);
+    wr(RADEON_CRTC_GEN_CNTL, rd(RADEON_CRTC_GEN_CNTL) | (1u << 16) | (2u << 20)); /* CRTC_CUR_EN, CUR_MODE 2 */
+    wr(RADEON_CUR_OFFSET, 0xf0000);
+    memcpy(&dev->svga.vram[0xf0000], &(uint32_t) { 0xff00ff00 }, 4);
+    dev->svga.hwcursor_latch = dev->svga.hwcursor;
+    dev->svga.hwcursor_on    = 1;
+    line                     = overlay_queue(12);
+    dev->svga.hwcursor_draw(&dev->svga, 12 + dev->svga.y_add);
     dev->svga.hwcursor_on = 0;
-    CHECK(line[50] == 0xfffcfcfc);
+    CHECK(line[50] == draw_line(12)[50] && line[50] != 0xff00ff00);
     radeon_ov0_finish(dev);
+    CHECK(line[50] == 0xff00ff00 && line[51] == 0xfffcfcfc && line[250] == 0xfffb0000);
     target_free(bm);
     ati_radeon7200_agp_device.close(dev);
 

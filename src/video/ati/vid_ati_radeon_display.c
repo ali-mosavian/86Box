@@ -825,6 +825,7 @@ radeon_cursor_draw(svga_t *svga, int displine)
     cur.vram_mask = dev->vram_mask;
     cur.fields    = svga->interlace && !dbl;
     cur.hold      = dbl && !svga->interlace && !(svga->displine & 1);
+    cur.scanout   = dev->ov0_scanout; /* after the overlay line under it */
     ati_cursor_draw(svga, &cur, displine);
 }
 

@@ -56,7 +56,8 @@ ati_cursor_draw(struct svga_t *svga, const ati_cursor_t *cur, int displine)
     c.colors[0]     = cur->colors[0];
     c.colors[1]     = cur->colors[1];
     c.x_shift       = cur->x_shift;
-    gfx3d_compose_cursor(&vram, &c, displine, buffer32->line[displine] + svga->x_add, svga->hwcursor_latch.x, cur->right);
+    gfx3d_scanout_cursor(cur->scanout, &vram, &c, displine, buffer32->line[displine] + svga->x_add, svga->hwcursor_latch.x,
+                         cur->right);
 
     if (!cur->hold)
         svga->hwcursor_latch.addr += cur->row;

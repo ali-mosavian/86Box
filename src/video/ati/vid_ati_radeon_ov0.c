@@ -947,12 +947,9 @@ radeon_ov0_draw(svga_t *svga, int displine)
     merge(dev, &o);
     if (!place_buffers(dev, &o))
         return;
-    /* on a worker, but at once where a cursor draws over the line next */
-    if (svga->hwcursor_on || svga->dac_hwcursor_on)
-        gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
-    else
-        gfx3d_scanout_overlay(dev->ov0_scanout, &vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0,
-                              svga->hdisp);
+    /* on a worker; the cursor over the line queues after it (radeon_cursor_draw) */
+    gfx3d_scanout_overlay(dev->ov0_scanout, &vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0,
+                          svga->hdisp);
 }
 
 void
