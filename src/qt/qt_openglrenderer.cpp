@@ -44,6 +44,7 @@
 #include <cstdarg>
 #define HAVE_STDARG_H
 
+#include "qt_machine_effects.hpp"
 #include "qt_openglrenderer.hpp"
 #include "qt_openglshadermanagerdialog.hpp"
 #include "qt_osd.hpp"
@@ -62,6 +63,10 @@ extern "C" {
 #include <86box/qt_glslp_parser.h>
 
 char        gl3_shader_file[MAX_USER_SHADERS][512];
+/* Those kept in the list but not drawn */
+int         gl3_shader_off[MAX_USER_SHADERS];
+/* Whether the machine has a list of its own, even an empty one */
+int         gl3_shaders_own;
 extern bool cpu_thread_running;
 }
 
@@ -221,10 +226,7 @@ OpenGLRenderer::initialize()
         chain = std::make_unique<ShaderChain>(glw, [](const QString &title, const QString &text) {
             main_window->showMessage(MBX_ERROR, title, text, false);
         });
-        QStringList presets;
-        for (int i = 0; (i < MAX_USER_SHADERS) && gl3_shader_file[i][0]; ++i)
-            presets.append(QString::fromLocal8Bit(gl3_shader_file[i]));
-        chain->load(presets, video_filter_method);
+        chain->load(EmulatorEffectsStore::drawn(), video_filter_method);
         read_shader_config();
 
         isInitialized = true;

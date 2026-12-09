@@ -27,6 +27,7 @@
 
 #include "qt_machine_closing.hpp"
 #include "qt_machine_composite.hpp"
+#include "qt_machine_effects.hpp"
 #include "qt_machine_files.hpp"
 #include "qt_machine_frames.hpp"
 #include "qt_machine_input.hpp"
@@ -103,6 +104,7 @@ public:
     MachineMouse     *mouse() const override { return mouseParts; }
     MachineKeyboard  *keyboard() const override { return keyboardParts; }
     CompositeColours *composite() const override { return compositeParts; }
+    ScreenEffects    *effects() const override { return effectParts; }
     CloseFlow        *closing() const override { return closingParts; }
     MachineFiles     *files() const override { return fileParts; }
     MachineTools     *tools() const override { return toolParts; }
@@ -165,6 +167,8 @@ private:
     EmulatorMouse                              *mouseParts;
     EmulatorKeyboard                           *keyboardParts;
     EmulatorComposite                          *compositeParts;
+    EmulatorEffectsStore                        effectStore;
+    ScreenEffects                              *effectParts;
     EmulatorCloseFlow                          *closingParts;
     EmulatorFiles                              *fileParts;
     EmulatorTools                              *toolParts;

@@ -311,6 +311,8 @@ EmulatorMachine::EmulatorMachine(EmulatorMessages *messages, QObject *parent)
     , mouseParts(new EmulatorMouse(guestInput, this))
     , keyboardParts(new EmulatorKeyboard(this))
     , compositeParts(new EmulatorComposite(this))
+    , effectStore([this] { saveSoon(); })
+    , effectParts(new ScreenEffects(&effectStore, this))
     , closingParts(new EmulatorCloseFlow(guestInput, this))
     , fileParts(new EmulatorFiles(this, lines, [this](int monitor) { return frames(monitor); }, this))
     , toolParts(new EmulatorTools(this, this))
@@ -721,6 +723,8 @@ EmulatorMachine::preferencesUpdated()
     emit mouseParts->abilitiesChanged();
     emit barsChanged();
     screenSettingsUpdated();
+    /* Every machine's screen effects may have changed */
+    effectParts->reload();
 }
 
 void

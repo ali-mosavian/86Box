@@ -110,6 +110,8 @@
 /* Deliberate to not make the 86box.h header kitchen-sink. */
 #include <86box/qt_glsl.h>
 extern char gl3_shader_file[MAX_USER_SHADERS][512];
+extern int  gl3_shader_off[MAX_USER_SHADERS];
+extern int  gl3_shaders_own;
 extern char vk_shader_file[20][512];
 #endif
 
@@ -3427,8 +3429,12 @@ load_gl3_shaders(void)
     int           i = 0, shaders = 0;
     memset(temp, 0, sizeof(temp));
     memset(gl3_shader_file, 0, sizeof(gl3_shader_file));
+    memset(gl3_shader_off, 0, sizeof(gl3_shader_off));
 
-    shaders = ini_section_get_int(cat, "shaders", 0);
+    /* Without a list of its own, even an empty one, the machine draws
+       through every machine's: the global configuration's shader_preset */
+    gl3_shaders_own = ini_has_entry(cat, "shaders");
+    shaders         = ini_section_get_int(cat, "shaders", 0);
     if (shaders > MAX_USER_SHADERS)
         shaders = MAX_USER_SHADERS;
 
@@ -3441,6 +3447,7 @@ load_gl3_shaders(void)
                     fatal("Configuration: Length of video_gl_shadr is more than 511\n");
                 else
                     strncpy(gl3_shader_file[0], p, 511);
+                gl3_shaders_own = 1;
                 ini_delete_var(config, general, "video_gl_shader");
                 return;
             }
@@ -3453,6 +3460,9 @@ load_gl3_shaders(void)
         p = ini_section_get_string(cat, temp, "");
         if (p[0]) {
             strncpy(gl3_shader_file[i], p, 512);
+            /* Kept in the list, not drawn */
+            snprintf(temp, 512, "shader%d_off", i);
+            gl3_shader_off[i] = ini_section_get_int(cat, temp, 0);
         } else {
             gl3_shader_file[i][0] = 0;
             break;
@@ -5289,19 +5299,27 @@ save_gl3_shaders(void)
             temp[0] = 0;
             snprintf(temp, 512, "shader%d", i);
             ini_section_delete_var(cat, temp);
+            snprintf(temp, 512, "shader%d_off", i);
+            ini_section_delete_var(cat, temp);
             break;
         }
         shaders++;
     }
 
+    /* An empty list of the machine's own keeps its count */
     ini_section_set_int(cat, "shaders", shaders);
-    if (shaders == 0) {
+    if (!gl3_shaders_own) {
         ini_section_delete_var(cat, "shaders");
     } else {
         for (i = 0; i < shaders; i++) {
             temp[0] = 0;
             snprintf(temp, 512, "shader%d", i);
             ini_section_set_string(cat, temp, gl3_shader_file[i]);
+            snprintf(temp, 512, "shader%d_off", i);
+            if (gl3_shader_off[i])
+                ini_section_set_int(cat, temp, 1);
+            else
+                ini_section_delete_var(cat, temp);
         }
     }
 

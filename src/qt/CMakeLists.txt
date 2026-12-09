@@ -704,7 +704,7 @@ target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp
     qt_machine_files.cpp qt_machine_files.hpp qt_machine_tools.cpp qt_machine_tools.hpp
     qt_machine_restart.cpp qt_machine_restart.hpp qt_machine_appsettings.cpp qt_machine_appsettings.hpp
     qt_machine_hostinput.hpp qt_machine_graphics.cpp qt_machine_graphics.hpp
-    qt_openglscreenpipeline.cpp qt_openglscreenpipeline.hpp)
+    qt_openglscreenpipeline.cpp qt_openglscreenpipeline.hpp qt_machine_effects.cpp qt_machine_effects.hpp)
 # Each platform's own side of the machine's keys and mouse
 if (WIN32)
     target_sources(ui PRIVATE qt_machine_wininput.cpp)
