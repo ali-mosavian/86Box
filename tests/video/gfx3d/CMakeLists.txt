@@ -62,6 +62,22 @@ if(vulkan IN_LIST gfx3d_backends)
         SKIP_RETURN_CODE 77)
 endif()
 
+# Auto on a host whose Vulkan and OpenGL devices rasterize on the CPU, made from Mesa's lavapipe and llvmpipe where
+# the host has them: the loaders see those alone
+find_file(gfx3d_lavapipe_icd lvp_icd.json PATHS /usr/share/vulkan/icd.d /usr/local/share/vulkan/icd.d NO_DEFAULT_PATH)
+find_file(gfx3d_mesa_egl 50_mesa.json PATHS /usr/share/glvnd/egl_vendor.d /usr/local/share/glvnd/egl_vendor.d
+          NO_DEFAULT_PATH)
+if(gfx3d_lavapipe_icd AND NOT gfx3d_backends STREQUAL "software")
+    gfx3d_test(gfx3d_auto_tests gfx3d_auto_test.c)
+    add_test(NAME Gfx3D.Auto.CPU COMMAND gfx3d_auto_tests)
+    set(gfx3d_cpu_host "VK_DRIVER_FILES=${gfx3d_lavapipe_icd}" "VK_ICD_FILENAMES=${gfx3d_lavapipe_icd}"
+        "LIBGL_ALWAYS_SOFTWARE=1" "__GLX_VENDOR_LIBRARY_NAME=mesa")
+    if(gfx3d_mesa_egl)
+        list(APPEND gfx3d_cpu_host "__EGL_VENDOR_LIBRARY_FILENAMES=${gfx3d_mesa_egl}")
+    endif()
+    set_tests_properties(Gfx3D.Auto.CPU PROPERTIES ENVIRONMENT "${gfx3d_cpu_host}" SKIP_RETURN_CODE 77)
+endif()
+
 # every backend gfx3d is built with has its tests
 add_test(NAME Gfx3D.Backends COMMAND ${CMAKE_COMMAND} "-DTESTED=${gfx3d_tested}"
          "-DBUILT=$<TARGET_PROPERTY:gfx3d,GFX3D_BACKENDS>" -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_backends.cmake)
