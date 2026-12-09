@@ -645,7 +645,8 @@ static void c_array(nvc *n, int form)
 }
 
 /* Vertex weighting: eye = w*E0 + (k - w)*E1 with modelview 1 translating by +12 in X. The case assumes k (transform
-   row 3Ah) = 1.0, as after nouveau's initialization. */
+   row 3Ah) = 1.0, which no method writes: the RM seeds it when the object is made, and nouveau when it makes the
+   channel (the core makes the object with PGRAPH on the other channel, seeds_context). */
 static void c_weight(nvc *n, float w)
 {
     static nvc_target t;
@@ -1336,10 +1337,11 @@ static void c_fog_table(nvc *n, const fog_case *f)
     nvc_case_end(n, &t);
 }
 
-/* The fog plane of a channel nothing has written 068Ch in: _nvHalGrInitCelsius_NV10 puts (0, 0, 1, 0) at PIPE 6780h
-   and the RM loads it through 400F50h/400F54h on the channel switch, which XP 71.89 and 5.32 do before they write
-   CTX_USER. T&L linear fog from the plane (2A0h = 2), 680h = (bias 2, k -0.005, 0) as nvCelsiusSetFogMode writes
-   start 0, end 200; eye z 100 gives 0.5. A zero plane gives no fog. */
+/* The fog plane of a channel nothing has written 068Ch in: _nvHalGrInitCelsius_NV10 puts (0, 0, 1, 0) at PIPE 6780h,
+   and transform row 36h Z, the plane's f0, at 1.0, when the object is made, and the RM loads them through
+   400F50h/400F54h at the channel's next switch, before it writes CTX_USER (the core makes the object with PGRAPH on
+   the other channel, seeds_context). T&L linear fog from the plane (2A0h = 2), 680h = (bias 2, k -0.005, 0) as
+   nvCelsiusSetFogMode writes start 0, end 200; eye z 100 gives 0.5. A zero plane gives no fog. */
 static void c_fog_plane_default(nvc *n)
 {
     static nvc_target t;
@@ -2041,7 +2043,7 @@ static void c_fog_vertex(nvc *n)
 }
 
 /* T&L fog from an eye plane (FOG_COORD 2): plane (0, 0, 0.25, 25) at eye z 100 gives q = 50, and 0680h = (2, -0.01,
-   0) gives v = 1.5, factor 0.5. */
+   0) gives v = 2 f0 - 0.01 q = 1.5, factor 0.5, with f0 transform row 36h Z, which the RM seeds at 1.0. */
 static void c_fog_plane(nvc *n)
 {
     static nvc_target t;

@@ -185,11 +185,28 @@ static const char *status_name(u32 status)
     }
 }
 
+/* The Celsius classes. Making one, the RMs clear their whole saved copy of the channel's PGRAPH context, subchannel
+   bindings and 2D state too, and put the class's defaults in it (nvHalGrInitCelsius_NV10), among them PIPE rows no
+   method writes (transform rows 35h-37h and 3Ah), which the Celsius cases need. 3.68, 5.32 and 6.50 leave the copy
+   to the channel's next load: with the channel on PGRAPH, the next save copies PGRAPH over it first, defaults lost
+   (doc/hardware/nvidia-nv15-pgraph.md, "The resource manager's copy of a channel"). So these objects are made with
+   PGRAPH on the other channel, and the copy reaches the chip: a case makes its Celsius object before it binds or sets
+   what it uses. The NV10 family's 94h and 95h get the same reset (nvHalGrInitDx5_NV10), but no case needs their
+   defaults, and the pgraph suite's cases set 2D state before they make one. */
+static int seeds_context(const nvc *n, u32 cls)
+{
+    return n->chip >= 0x10 && (cls == 0x56 || cls == 0x96);
+}
+
+static void park_pgraph(nvc *n);
+
 u32 nvc_object_try(nvc *n, u32 cls, u32 index)
 {
     nvc_object *o = object_find(n, cls, index);
     if (n->skipping)
         return 0;
+    if (!o && seeds_context(n, cls))
+        park_pgraph(n);
     if (!o) {
         if (n->object_count == NVC_MAX_OBJECTS) {
             unsigned i, keep = 0;
@@ -490,6 +507,29 @@ int nvc_fresh_channel(nvc *n)
         return 0;
     nvc_channel(n, 0);
     return -1;
+}
+
+/* A NOP with notify on the selected channel's clip object (CLIP_INDEX, subchannel 7). */
+static int clip_sync(nvc *n, const char *step)
+{
+    const u32 h = nvc_object_try(n, 0x19, CLIP_INDEX);
+    if (!h)
+        return -1;
+    nvc_use(n, 7, h);
+    return nvc_sync(n, 7, step);
+}
+
+/* Takes PGRAPH off the selected channel: its methods are waited for, then the other channel runs a NOP, so PGRAPH
+   holds the other channel until the selected one sends again (seeds_context). */
+static void park_pgraph(nvc *n)
+{
+    const unsigned home = n->chan;
+    if (n->dead || n->case_lost || !n->rm->select)
+        return;
+    if (clip_sync(n, "this channel idle before a 3D object") || nvc_channel(n, home ^ 1))
+        return;
+    clip_sync(n, "the other channel takes PGRAPH");
+    nvc_channel(n, home);
 }
 
 u32 nvc_release(nvc *n)

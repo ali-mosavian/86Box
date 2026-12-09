@@ -62,6 +62,14 @@ The `chan` suite (`nvclass_chan.c`, NV4 and later) opens a second DMA channel in
 | `56-chan-fresh-after-96-xor` (NV15) | 1 | Channel B turns 96h's logic op on and is freed; channel A takes PGRAPH; a fresh channel draws with 56h. The RM cleared the fresh channel's saved context, so the triangle is plain. |
 | `fifo-chan-free-client-pending` | 1 | Channel B's large kick is still on the bus, with channel A in CACHE1, when the client is freed. The 29.57 and later RMs switch CACHE1 to B by hand and wait for CACHE1_DMA_CTL bit 31; a free that takes 1 s or more is `STUCK`. The guest clock times it; the time stamp counter cycles are logged beside it. Under 29.57 the free never returns and the runner resumes after the case. |
 
+The core uses the second channel outside the suite too. Making a Celsius object (56h, 96h) makes the RM reset its
+saved copy of the channel's PGRAPH context, bindings and 2D state included, to the class's defaults, PIPE rows that
+no method writes among them; the 3.68, 5.32 and 6.50 RMs only load that copy at the channel's next switch, so with
+the channel on PGRAPH the next save overwrites the defaults with what PGRAPH held. Before such an object, the core
+waits for the channel's methods and runs a NOP through the other channel (two `step` lines in the log), so the
+channel's next load carries the defaults whatever ran before; a case makes its Celsius object before it binds or sets
+anything it uses.
+
 ## NV3
 
 The RIVA 128's RM (3.37, 3.43) has the NV1-style classes: objects are joined by patchcords (0Eh image, 33h ROP,
