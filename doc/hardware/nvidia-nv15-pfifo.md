@@ -1074,7 +1074,8 @@ context DMA over a client's system memory only when its flags ask (bit 20,
 NVOS03 MAPPING_KERNEL), as NVIDIA's X driver asks for its notifier DMAs
 (71.86 `nvidia_drv`, flags `100002h`); Win98 71.84 and Linux 71.86 complete
 these notifiers in system memory without it. The class programs keep them
-in system memory, and on XP ask for the mapping.
+in system memory, and on XP ask for the mapping. XP 6.50 refuses the bit
+(status 5, on NV4 to NV15), so there they ask without it.
 
 Nouveau's DMA_PUSHER handler reads DMA_GET, DMA_PUT, DMA_PUSH and DMA_STATE,
 discards the rest of the stream with DMA_GET = DMA_PUT when they differ, then

@@ -99,12 +99,15 @@ The TNT's RMs (3.68, 71.84, 6.50, 72.14) hand the NV1- and NV3-style classes (17
 and the surfaces 58h-5Bh) to PGRAPH under the same class numbers. What they require:
 
 - RMs after 3.68 give a channel one of 58h and 59h and one of 5Ah and 5Bh, and refuse the second. So 1Fh, which
-  reads 59h, is refused there, and 48h draws without a zeta surface.
+  reads 59h, is refused there, and 48h has no zeta surface.
+- PGRAPH traps 48h's binds (188h-190h) and the RM runs them: word A bit 13 for the clip, PATCH_VALID (bit 24) only
+  at the zeta bind. So only under 3.68 does 48h draw; `48-flat` skips the draw on the others.
 - The NV1- and NV3-style classes take operations 0-2. PGRAPH raises ILLEGAL on their operation (2FCh, 304h on 37h)
   and context binds, and the RM writes the object's word A and goes on. On operation 3 the RMs after 3.68 stop the
   channel.
 - Every RM sets PGRAPH's data check (DEBUG_3 bit 20). 3.68 and 6.50 acknowledge a data error and go on; 71.84 stops
-  the channel. So each value must be one the method takes.
+  the channel. So each value must be one the method takes. 71.84 and 72.14 also stop it on 48h's patch slot
+  (200h, MISSING_HW) and on a draw without PATCH_VALID.
 - 71.84 and 72.14 refuse 36h and 76h. On XP, 72.14 restarts the guest when asked for 82h, 85h or 87h.
 
 ## NV5
@@ -120,6 +123,8 @@ nothing after the write. What else differs from NV4:
   on.
 - 71.84 and 72.14 refuse 36h, 66h and 76h; 3.68 alone gives 7Ah. The 58h-5Bh rule, the data check and 72.14's
   restarts on 82h, 85h and 87h are as on NV4.
+- PGRAPH runs 48h's binds, and 48h draws under every RM, without a zeta surface after 3.68. 71.84 and 72.14 stop the
+  channel on its patch slot as on NV4.
 
 ## NV10
 
@@ -133,7 +138,9 @@ method raises ILLEGAL or a data error. What else differs from NV5:
   with 02010106h); 3.68 gives both. The `tnt-matrix` 53h cases free 93h first.
 - 67h is a software object (RAMHT engine 0). PFIFO traps each of its methods to the RM, which steps past them all
   but writes no notifier.
-- The RMs hand 48h to PGRAPH, and the emulator raises ILLEGAL on its methods; 3.68 then freezes the guest.
+- 48h draws as on NV5. 71.84, 71.89 and the Linux RM stop the channel on its patch slot.
+- With a 5Ah object in the channel the RMs but 3.68 refuse 93h, as they refuse 53h with 93h. The `48` suite frees
+  48h, 5Ah and 5Bh at its end.
 - 71.84 and 71.89 refuse 36h, 66h and 76h. The 58h-5Bh rule is as on NV4, and 71.89 restarts the guest on 82h,
   85h and 87h as 72.14 does.
 
@@ -150,7 +157,8 @@ object as on NV10. What else differs from NV10:
   Windows RMs still had it on (the Linux RM's did not), so the 56h case runs before the 96h cases.
 - The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.
   71.89 restarts the guest on 82h, 85h and 87h; the Linux RM refuses them.
-- The emulator raises ILLEGAL on 48h's methods as on NV10; 5.32 then freezes the guest.
+- Every RM grants 48h, but PGRAPH has none: its methods raise ILLEGAL, after which 5.32 froze the guest, so
+  `48-flat` skips. 5Ah keeps 93h out as on NV10, 5.32 with status 5.
 
 ## TNT matrix
 

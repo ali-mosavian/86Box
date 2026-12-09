@@ -113,6 +113,8 @@ the Win98 overlays ([NV4](nvidia-nv4.md#driver-behaviour)).
 - **Context methods**: every Windows driver above and 71.86 set `DEBUG_3` bits 29 and 30 here ([below](#model-choices)).
 - **3D clip methods**: 71.84 and 72.14 also set `DEBUG_3` bit 25, so PGRAPH runs `53h`'s `02F8h`/`02FCh` (nvclass
   `pg-surf3d-clip`, no error in the trace). The TNT has no such bit and reports them as ILLEGAL_MTHD.
+- **Class `48h`**: PGRAPH runs its binds here, and it draws under every RM, without a zeta surface after 3.68; 71.84 and
+  72.14 stop the channel on `200h`'s MISSING_HW as on the TNT (nvclass `48` suite, `NV4_TRACE`).
 - **AGP**: all run the board as AGP ("RIVA TNT2/AGP"; DxDiag's AGP Texture Acceleration is Enabled).
 - **OpenGL**: Quake III names OpenGL 1.1.4 (3.68), 1.2.1 (6.50), 1.3.1 (29.57, 30.82), 1.4.0 (45.23) and 1.5.3 (71.84, 72.14). XP's
   in-box driver has no ICD: Quake III finds 35 pixel formats and none accelerated, and quits.

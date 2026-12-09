@@ -356,6 +356,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   that is why the TNT raises ILLEGAL_MTHD for them whatever `DEBUG_3` holds
   ([NV5](nvidia-nv5.md#model-choices)).
   3.68 on Win98 and 72.14 on XP write `10D4FF31h` on the TNT too.
+- **Class `48h`** (3.68 and 71.84 on Win98, 6.50 and 72.14 on XP; nvclass
+  `48` suite): the RM runs the binds `188h`-`190h` that PGRAPH traps,
+  writing word A bit 13 for the clip and PATCH_VALID (bit 24) only at the
+  zeta bind. The RMs after 3.68 give a channel one of `5Ah` and `5Bh`, so
+  their `48h` objects never draw. On the MISSING_HW of `200h` and the
+  PATCH_EXCEPTION of a draw, 71.84 and 72.14 write `DEAD000Bh` or
+  `DEAD000Dh` into instance memory and stop the channel; 3.68 and 6.50 go
+  on. Found with `NV4_TRACE`.
 - **Overlays on Win98** (3.68 traced; the TNT2's 30.82 and 71.84 the same): the display driver scales a YUY2 overlay
   vertically through class `38h` (DVD subpicture, [2D chapter](nvidia-nv15-2d.md#38h-and-88h-dvd-subpicture)) into the
   buffer the overlay shows. Its DirectDraw asks the resource manager whether the overlay

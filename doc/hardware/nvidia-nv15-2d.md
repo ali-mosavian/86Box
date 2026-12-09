@@ -129,9 +129,12 @@ saw these, with the status each RM returns:
 | `5Bh` | `42h` and `5Ah` | taken | — | 6 | `02010106h` |
 | `88h` | `38h` | — | 5 | 6 | `02010106h` |
 | a second `38h` | `38h` | 5 | — | — | — |
+| `93h` | `5Ah` | — | 5 | 6 | `02010106h` |
+| `53h` | `93h` | — | 5 | 6 | `02010106h` |
 
 The last column holds what any of those RMs returned (`17h` and `18h` were
-tried on 71.84 and 72.14 only). `42h` is refused once `58h` exists, too
+tried on 71.84 and 72.14 only). On the GeForce 256, 3.68 gives `93h` beside
+`5Ah` and `5Bh`, and `53h` beside `93h`. `42h` is refused once `58h` exists, too
 (3.68, status 5). The 71.x and 72.x RMs refuse `66h`
 and `76h` with `0Bh`, as 71.84 refuses classes it does not offer (`10h`, `11h`,
 `13h`, `15h`); 3.68, 5.32 and 6.50 allocate them. A case that needs
