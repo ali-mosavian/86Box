@@ -90,6 +90,8 @@ sound_in_add_source(void (*mix)(int16_t *buffer, int frames, int rate, void *pri
     g_line_in_sources++;
 }
 
+int64_t sound_in_line_lead_us(void) { return 0; }
+
 void
 sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv), void *priv)
 {
@@ -103,8 +105,8 @@ sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *
 #include "../../src/video/vid_bt848.c"
 
 /* ---- A host source whose audio is either constant or a ramp ---- */
-static int     g_ramp;
-static int16_t g_ramp_next;
+/* With g_ramp, programme frame n is (n, -n). */
+static int g_ramp;
 
 /* TV station programmes "station-a" and "station-b" have their own sound. */
 static void *src_open(const video_input_config_t *cfg, char *e, size_t sz)
@@ -120,16 +122,15 @@ static void  src_close(void *c) { (void) c; }
 static bool  src_signal(void *c) { return c != NULL; }
 static bool  src_acquire(void *c, uint64_t t, video_input_frame_t *out, void **ref) { (void) c; (void) t; (void) out; (void) ref; return false; }
 static size_t
-src_audio(void *c, int16_t *buf, size_t frames)
+src_audio(void *c, int16_t *buf, size_t frames, uint64_t first)
 {
     for (size_t i = 0; i < frames; ++i) {
         if (c != (void *) 0x1) {
             buf[2u * i]      = (c == (void *) 0x11) ? 1000 : 3000;
             buf[2u * i + 1u] = (c == (void *) 0x11) ? 2000 : -3000;
         } else if (g_ramp) {
-            buf[2u * i]      = g_ramp_next;
-            buf[2u * i + 1u] = (int16_t) -g_ramp_next;
-            g_ramp_next++;
+            buf[2u * i]      = (int16_t) (first + i);
+            buf[2u * i + 1u] = (int16_t) -(int16_t) (first + i);
         } else {
             buf[2u * i]      = 8000;
             buf[2u * i + 1u] = -4000;
@@ -146,28 +147,37 @@ static const video_input_host_ops_t src_ops = {
     .read_audio    = src_audio,
 };
 
-/* Two readers each get the whole stream, not half of it. */
+/* Two readers each get the whole stream, not half of it: both are held to
+   the source's clock, so at one emulated time they get the same frames. */
 static void
 test_shared_audio(void)
 {
     video_input_audio_reader_t a = { 0 }, b = { 0 };
-    int16_t                    ba[16 * 2], bb[16 * 2];
+    int16_t                    ba[48 * 2], bb[48 * 2];
+    size_t                     got;
 
-    g_ramp      = 1;
-    g_ramp_next = 1;
-    /* at the source's rate a reader gets the source a frame late */
-    assert(video_input_audio_read(&a, ba, 16, VIDEO_INPUT_AUDIO_RATE) == 16);
-    assert(video_input_audio_read(&b, bb, 16, VIDEO_INPUT_AUDIO_RATE) == 16);
-    assert(ba[0] == 0 && ba[2] == 1 && ba[30] == 15 && ba[31] == -15);
-    /* b joined where the stream was, after a's 16 frames */
-    assert(bb[2] == 17 && bb[30] == 31);
-    assert(video_input_audio_read(&a, ba, 16, VIDEO_INPUT_AUDIO_RATE) == 16);
-    assert(ba[0] == 16 && ba[2] == 17 && ba[30] == 31); /* kept for a */
-    assert(video_input_audio_read(&b, bb, 16, VIDEO_INPUT_AUDIO_RATE) == 16);
-    assert(bb[0] == 32 && bb[30] == 47);
+    g_ramp = 1;
+    video_input_set_emu_time_override(true, 1000000);
+    /* a reader starts with the frame due now */
+    got = video_input_audio_read(&a, ba, 48, VIDEO_INPUT_AUDIO_RATE, 0);
+    assert(got == 48);
+    const int16_t now = ba[0];
+    assert(ba[2] == (int16_t) (now + 1) && ba[94] == (int16_t) (now + 47) && ba[95] == -ba[94]);
+    got = video_input_audio_read(&b, bb, 48, VIDEO_INPUT_AUDIO_RATE, 0);
+    assert(got == 48 && !memcmp(ba, bb, sizeof(ba)));
+    /* 1 ms on, each reader gets the next 48 frames */
+    video_input_set_emu_time_override(true, 1001000);
+    got = video_input_audio_read(&a, ba, 48, VIDEO_INPUT_AUDIO_RATE, 0);
+    assert(got == 48 && ba[0] == (int16_t) (now + 48) && ba[94] == (int16_t) (now + 95));
+    got = video_input_audio_read(&b, bb, 48, VIDEO_INPUT_AUDIO_RATE, 0);
+    assert(got == 48 && !memcmp(ba, bb, sizeof(ba)));
     /* half the rate: every other frame */
-    assert(video_input_audio_read(&a, ba, 4, VIDEO_INPUT_AUDIO_RATE / 2) == 4);
-    assert(ba[0] == 33 && ba[2] == 35 && ba[6] == 39);
+    video_input_set_emu_time_override(true, 1002000);
+    got = video_input_audio_read(&a, ba, 24, VIDEO_INPUT_AUDIO_RATE / 2, 0);
+    assert(got == 24 && ba[0] == (int16_t) (now + 97) && ba[2] == (int16_t) (now + 99) &&
+           ba[46] == (int16_t) (now + 143));
+    (void) got;
+    video_input_set_emu_time_override(false, 0);
     g_ramp = 0;
 }
 
