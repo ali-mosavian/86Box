@@ -453,7 +453,8 @@ suite_dither(tdg *t, tdg_emit emit, const tdg_case *base)
                             (float) TDG_B(colors[k]));
                 }
                 c.st.dither = modes[m].v;
-                c.checks |= ramp ? 0 : TDG_CHECK_MEAN;
+                /* the mean holds where the dither spreads the truncation over a block, not with it off */
+                c.checks |= (ramp || modes[m].v == GR_DITHER_DISABLE) ? 0 : TDG_CHECK_MEAN;
                 if (ramp)
                     tdg_case_id(&c, "dither-%s-ramp", modes[m].n);
                 else
