@@ -139,6 +139,39 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
+      # Now and then an Ubuntu runner comes up with only packages.microsoft.com
+      # in its apt sources, which leaves build.sh without any packages. Put the
+      # Ubuntu archive back on those, after showing the sources that were there.
+      - name: Check apt sources
+        if: matrix.target.os == 'Linux'
+        run: |
+          . /etc/os-release
+          has_archive() {
+            grep -q "o=Ubuntu,a=$VERSION_CODENAME,.*c=universe" <<< "$(apt-cache policy)"
+          }
+
+          sudo apt-get update
+          if has_archive; then
+            exit 0
+          fi
+
+          echo "::warning::The Ubuntu archive is missing from the apt sources, adding it."
+          grep -r . /etc/apt/sources.list /etc/apt/sources.list.d 2> /dev/null || true
+
+          case $(dpkg --print-architecture) in
+            amd64|i386) uri=http://archive.ubuntu.com/ubuntu ;;
+            *) uri=http://ports.ubuntu.com/ubuntu-ports ;;
+          esac
+          sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources << EOF
+          Types: deb
+          URIs: $uri
+          Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports $VERSION_CODENAME-security
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          sudo apt-get update
+          has_archive
+
       # Pull requests can't save caches for other pull requests, and the few
       # packages installed here are quick to download, so don't cache them
       - name: Prepare MSYS2 environment
