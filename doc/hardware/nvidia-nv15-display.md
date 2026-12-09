@@ -1294,8 +1294,9 @@ The emulator makes these choices where no NV15 measurement exists:
   is compared with the 24-bit RGB value of the rendered pixel. Colour
   conversion uses BT.601 or BT.709 integer coefficients after applying
   contrast and brightness to Y and the CHROMINANCE rotation to U and V.
-  STOP bit 0 hides the overlay at once; bit 4 drops queued buffers and
-  hides it at the next vblank. BUFFER reads the queued bits plus the bit
+  STOP bit 0 or bit 4 ends the buffers BUFFER shows, in use or queued, at
+  the next vblank with their INTR bits and hides the overlay then; with
+  none it hides at once. BUFFER reads the queued bits plus the bit
   of the buffer on screen. Clearing PMC_ENABLE bit 28 resets PVIDEO with
   LIMIT = VRAM size − 1 and LUMINANCE = CHROMINANCE = `1000h`.
 - Load detection: INP0 bit 4 comes from the shared SVGA core. It reads 1

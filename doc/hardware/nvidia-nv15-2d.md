@@ -1738,9 +1738,9 @@ where no NV15 measurement exists.
   nothing. An overlay of format 1 or 2 (XP 29.57's `vppSubPictureEx`, format 1 as `nvAlphaBlendCombination` sets it)
   is sampled at its own steps from OVERLAY_POINT the same way and blended over the scaled input by its alpha, overlay
   × a + input × (1 − a), each product rounded to the nearest 255th; format 2's 6-bit values and 4-bit alphas widen by
-  their top bits again, the low half's alpha the first pixel's, by the name's order. A negative output point is not
-  drawn yet and waits. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung while an overlay showed, and
-  71.84's window stayed black.
+  their top bits again, the low half's alpha the first pixel's, by the name's order. A negative output point is
+  clipped at the surface's origin, as SIFM's is. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung
+  while an overlay showed, and 71.84's window stayed black.
 - DVD (`38h`, `88h`): `0184h` stores the overlay DMA in word C bits 31:16 and
   `0188h` the input DMA in bits 15:0; `018Ch` binds surface index 4 with
   64-byte base alignment on `88h` and 32-byte on `38h`.
