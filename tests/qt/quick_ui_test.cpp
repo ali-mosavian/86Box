@@ -2049,7 +2049,9 @@ TEST_F(QuickUi, NewMachineFromSettingsText)
     ASSERT_NE(box, nullptr);
     box->setProperty("text", QStringLiteral("Hi all, this is the machine I use"));
     settle(window);
-    EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("This isn't the text of an 86box.cfg. It needs section lines such as [Machine].")));
+    QQuickItem *verdict = textItem(overlayOf(window), QStringLiteral("This isn't the text of an 86box.cfg. It needs section lines such as [Machine]."));
+    ASSERT_NE(verdict, nullptr);
+    EXPECT_FALSE(verdict->property("truncated").toBool());
     EXPECT_FALSE(popupTexts(window).contains(QStringLiteral("From text board")));
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));
     EXPECT_EQ(library.asked, QStringList());
@@ -2057,6 +2059,9 @@ TEST_F(QuickUi, NewMachineFromSettingsText)
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Load a file…"))));
     ASSERT_TRUE(pickPath(window, "settingsPicker", QStringLiteral("/old/86box.cfg")));
     settle(window);
+    /* The text shows: a text edit draws only the lines inside its height */
+    EXPECT_GE(box->height(), box->property("contentHeight").toReal());
+    EXPECT_GT(box->property("contentHeight").toReal(), 0);
     for (const char *text : { "Understood: the settings of one machine", "What you get", "From text board", "Install disc" })
         EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(text))) << text << ": " << qPrintable(popupTexts(window).join(" | "));
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));

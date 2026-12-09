@@ -59,14 +59,17 @@ ColumnLayout {
             anchors.fill: parent
             anchors.margins: 1
             contentWidth: width
-            contentHeight: box.implicitHeight
+            contentHeight: box.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
             T.TextArea {
                 id: box
 
+                // A text edit draws only the lines inside its own height, so
+                // it is as tall as its text, and at least the box
                 width: scroller.width
+                height: Math.max(contentHeight + topPadding + bottomPadding, scroller.height)
                 padding: 10
                 wrapMode: TextEdit.WrapAnywhere
                 font.family: Theme.mono
@@ -96,15 +99,34 @@ ColumnLayout {
         }
     }
 
-    Status {
+    // Whether the text is understood, in as many lines as it takes
+    RowLayout {
+        id: verdict
+
+        readonly property bool good: root.failedFile === "" && root.understood
+        readonly property color tint: good ? Theme.ok : Theme.bad
+
         Layout.fillWidth: true
-        maximumTextWidth: root.width - 24
         visible: box.text.trim() !== "" || root.failedFile !== ""
-        kind: root.failedFile !== "" || !root.understood ? "bad" : "ok"
-        iconName: kind === "ok" ? "check" : "alert"
-        text: root.failedFile !== "" ? qsTr("%1 couldn't be opened.").arg(root.failedFile)
-            : root.understood ? qsTr("Understood: the settings of one machine")
-                              : qsTr("This isn't the text of an 86box.cfg. It needs section lines such as [Machine].")
+        spacing: 6
+
+        Icon {
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: 1
+            name: verdict.good ? "check" : "alert"
+            small: true
+            color: verdict.tint
+        }
+
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            font.pixelSize: Theme.smallSize
+            color: verdict.tint
+            text: root.failedFile !== "" ? qsTr("%1 couldn't be opened.").arg(root.failedFile)
+                : root.understood ? qsTr("Understood: the settings of one machine")
+                                  : qsTr("This isn't the text of an 86box.cfg. It needs section lines such as [Machine].")
+        }
     }
 
     Label {
