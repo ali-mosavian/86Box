@@ -1927,6 +1927,28 @@ typedef struct gfx3d_overlay_kernels_t {
     unsigned int x_spacing_log2[2];
 } gfx3d_overlay_kernels_t;
 
+/* How an overlay merges with the graphics under its window: g the line's pixel, o the overlay's. Each channel takes a
+   cursor's arithmetic, rounding down: "c over d at a" GFX3D_CURSOR_STRAIGHT's (c a + d (255 - a)) / 255, "c over d
+   premultiplied" GFX3D_CURSOR_PREMULTIPLIED's c + d (255 - a) / 255 held to 255, "c x a" c over black at a. The line
+   keeps its top byte, and keeps g where the overlay does not show (by its key or keys, or a texel past its memory)
+   but under KEY_ALPHA. g is the graphics unscaled: a display that scales them by graphics_alpha outside the window
+   composes the frame there with gfx3d_frame_t.scaled, under the window without it. */
+typedef enum gfx3d_merge_mode_t {
+    GFX3D_MERGE_KEY,       /* o where the overlay shows */
+    GFX3D_MERGE_KEY_ALPHA, /* o x overlay_alpha where it shows, g x graphics_alpha elsewhere in the window */
+    GFX3D_MERGE_PER_PIXEL, /* g over o at a, g's alpha in the line's top byte (gfx3d_frame_t.keep_alpha), or at 255 - a
+                              with alpha_inv; premultiplied with premultiplied */
+    GFX3D_MERGE_GLOBAL     /* o over g at overlay_alpha */
+} gfx3d_merge_mode_t;
+
+typedef struct gfx3d_overlay_merge_t {
+    gfx3d_merge_mode_t mode;
+    uint8_t            graphics_alpha;
+    uint8_t            overlay_alpha;
+    int                alpha_inv;
+    int                premultiplied;
+} gfx3d_overlay_merge_t;
+
 /* An overlay window of width x height pixels at screen pixel (x, y). Its pixel (i, j) shows the source's texel
    (src_x + x step at i, src_y + y step at j), steps as a blit source's, or with hold_log2 the x step's at distance
    i >> hold_log2, each sample shown for 2^hold_log2 pixels, through the controls and matrix (Y, U and V of a 4:2:2 source as a blit converts
@@ -1959,6 +1981,7 @@ typedef struct gfx3d_overlay_kernels_t {
      blank_top[k] + active_rows[k], else memory row r - blank_top[k]; a filter weighs a blank texel as any other.
      Channel c of blank[k] (Y, U and V, or red, green and blue) is its byte 2 - c, as the filters take them: after
      an RGB source's widening and palette. 0: every row from memory.
+   - The overlay's pixel merges with the line's as merge says; all zero, it stores its own where it shows.
    - Pixel i covers line columns ((x + i) << x_shift) to ((x + i + 1) << x_shift) - 1, each from its own d; x, width,
      left, right and the keys' positions are in pixels. The source row j is (y - overlay y) >> y_shift, as an
      interlaced field steps its rows; the subpicture's is y - overlay y. */
@@ -1996,6 +2019,7 @@ typedef struct gfx3d_overlay_t {
     int                            blank_top[2]; /* rows of blank above plane k's active rows; signed */
     unsigned int                   active_rows[2];
     uint32_t                       blank[2];
+    gfx3d_overlay_merge_t          merge;
 } gfx3d_overlay_t;
 
 /* A frame window of width x height pixels at screen pixel (x, y): its pixel (i, j) shows the source's pixel (src_x
@@ -2014,10 +2038,14 @@ typedef struct gfx3d_frame_t {
     const uint32_t *palette; /* 256 XRGB8888 entries; NULL: none */
     unsigned int    x_shift;
     unsigned int    y_shift;
-    /* the line's top byte holds the pixel's alpha, for a later layer to blend by: ARGB1555's 1 bit and ARGB4444's 4
-       widened by repeat (00h or FFh, v x 11h), ARGB8888's and AI88's as they are, FFh for a format without one;
-       0: FFh */
+    /* the line's top byte holds the pixel's alpha, for an overlay to merge by (GFX3D_MERGE_PER_PIXEL): ARGB1555's 1
+       bit and ARGB4444's 4 widened by repeat (00h or FFh, v x 11h), ARGB8888's and AI88's as they are, FFh for a
+       format without one; 0: FFh */
     int             keep_alpha;
+    /* each pixel's colour c x scale_alpha, c over black at scale_alpha as gfx3d_overlay_merge_t has it, its top byte
+       as it is: graphics a display dims outside an overlay's window; 0: as it is */
+    int             scaled;
+    uint8_t         scale_alpha;
 } gfx3d_frame_t;
 
 /* Composes a frame, a cursor or an overlay onto screen row y of a display, from mem. */

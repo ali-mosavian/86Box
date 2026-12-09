@@ -29,6 +29,33 @@ columns(int at, unsigned int width, int left, int right, int *x0, int *x1)
     return *x0 < *x1;
 }
 
+/* c over d at alpha a, each of the low three bytes: (c a + d (255 - a)) / 255, rounding down, as alpha not
+   premultiplied blends (Porter and Duff's "over"); the top byte 0. */
+static inline uint32_t
+blend_straight(uint32_t c, uint32_t a, uint32_t d)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 24; sh += 8)
+        out |= ((((c >> sh) & 0xff) * a + ((d >> sh) & 0xff) * (255 - a)) / 255) << sh;
+    return out;
+}
+
+/* c, premultiplied by its alpha a, over d, each of the low three bytes: c + d (255 - a) / 255, rounding down, held to
+   255 (Porter and Duff's "over" on premultiplied colours); the top byte 0. */
+static inline uint32_t
+blend_premultiplied(uint32_t c, uint32_t a, uint32_t d)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 24; sh += 8) {
+        const uint32_t ch = ((c >> sh) & 0xff) + ((d >> sh) & 0xff) * (255 - a) / 255;
+
+        out |= ((ch > 255) ? 255 : ch) << sh;
+    }
+    return out;
+}
+
 /* A 5-bit channel v widened to 8 as v * 255 / 31, rounding down, or with repeat its top bits repeated below it. */
 static uint32_t
 widen5(uint32_t v, int repeat)
@@ -134,20 +161,13 @@ cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, u
     switch (c->kind) {
         case GFX3D_CURSOR_PREMULTIPLIED:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
-            for (unsigned int sh = 0; sh < 24; sh += 8) {
-                const uint32_t ch = ((v >> sh) & 0xff) + ((d >> sh) & 0xff) * (255 - (v >> 24)) / 255;
-
-                out |= ((ch > 255) ? 255 : ch) << sh;
-            }
-            return (d & 0xff000000) | out;
+            return (d & 0xff000000) | blend_premultiplied(v, v >> 24, d);
         case GFX3D_CURSOR_AND_COLOR:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
             return (v & 0x80000000) ? (d ^ (v & 0xffffff)) : ((d & 0xff000000) | (v & 0xffffff));
         case GFX3D_CURSOR_STRAIGHT:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 4), 4);
-            for (unsigned int sh = 0; sh < 24; sh += 8)
-                out |= ((((v >> sh) & 0xff) * (v >> 24) + ((d >> sh) & 0xff) * (255 - (v >> 24))) / 255) << sh;
-            return (d & 0xff000000) | out;
+            return (d & 0xff000000) | blend_straight(v, v >> 24, d);
         case GFX3D_CURSOR_MASKED:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 2), 2);
             for (unsigned int sh = 0; sh < 3; sh++)
@@ -744,6 +764,33 @@ overlay_shows(const gfx3d_memory_t *mem, const gfx3d_overlay_t *o, int x, int y,
     return (k->mix >> (g * 2 + ((k->video.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&k->video, rgb)))) & 1;
 }
 
+/* The line's pixel d, the graphics g, with the overlay's pixel o merged as merge says where the overlay shows, and
+   under KEY_ALPHA where it does not; the top byte d's. */
+static uint32_t
+overlay_merge(const gfx3d_overlay_merge_t *m, uint32_t d, uint32_t o, int shows)
+{
+    uint32_t a = d >> 24;
+
+    if (!shows)
+        return (m->mode == GFX3D_MERGE_KEY_ALPHA) ? ((d & 0xff000000u) | blend_straight(d, m->graphics_alpha, 0)) : d;
+    switch (m->mode) {
+        case GFX3D_MERGE_KEY_ALPHA:
+            o = blend_straight(o, m->overlay_alpha, 0);
+            break;
+        case GFX3D_MERGE_PER_PIXEL:
+            if (m->alpha_inv)
+                a = 255 - a;
+            o = m->premultiplied ? blend_premultiplied(d, a, o) : blend_straight(d, a, o);
+            break;
+        case GFX3D_MERGE_GLOBAL:
+            o = blend_straight(o, m->overlay_alpha, d);
+            break;
+        default:
+            break;
+    }
+    return (d & 0xff000000u) | o;
+}
+
 void
 gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left,
                       int right)
@@ -771,16 +818,18 @@ gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay,
         uint32_t       rgb     = 0;
 
         for (int n = 0; n < covers; n++) {
-            uint32_t *d = &line[x * covers + n];
+            uint32_t *d     = &line[x * covers + n];
+            int       shows = 0;
 
-            if (!overlay->keys.enable && !shows_over(&overlay->key, *d))
-                continue;
-            if (sampled < 0)
-                sampled = overlay->kernels
-                    ? overlay_kernel_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, &kernel_line, &rgb)
-                    : overlay_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, r, &row, &rgb);
-            if (sampled && overlay_shows(mem, overlay, x, y, *d, rgb))
-                *d = (*d & 0xff000000) | rgb;
+            if (overlay->keys.enable || shows_over(&overlay->key, *d)) {
+                if (sampled < 0)
+                    sampled = overlay->kernels
+                        ? overlay_kernel_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, &kernel_line, &rgb)
+                        : overlay_sample(mem, src, overlay, i, i >> overlay->hold_log2, (uint32_t) j, r, &row, &rgb);
+                shows = sampled && overlay_shows(mem, overlay, x, y, *d, rgb);
+            }
+            if (shows || (overlay->merge.mode == GFX3D_MERGE_KEY_ALPHA))
+                *d = overlay_merge(&overlay->merge, *d, rgb, shows);
         }
     }
 }
@@ -794,7 +843,15 @@ frame_source(gfx3d_format_t f)
         || (f == GFX3D_FMT_I4);
 }
 
-/* A frame's colours ahead of a line: those of each value of a packed colour's channels, as layer_color makes them. */
+/* A frame's colour rgb as it shows: each channel c x scale_alpha with scaled. */
+__attribute__((always_inline)) static inline uint32_t
+frame_scaled(const gfx3d_frame_t *f, uint32_t rgb, int scaled)
+{
+    return scaled ? blend_straight(rgb, f->scale_alpha, 0) : rgb;
+}
+
+/* A frame's colours ahead of a line: those of each value of a packed colour's channels, as layer_color makes them,
+   scaled as they show. */
 typedef struct frame_colors_t {
     uint32_t channel[3][64]; /* red, green and blue */
 } frame_colors_t;
@@ -805,13 +862,17 @@ frame_colors(const gfx3d_frame_t *f, const packed_rgb_t *p, frame_colors_t *t)
     for (unsigned int c = 0; c < 3; c++)
         for (uint32_t v = 0; v < (1u << p->bits[c]); v++)
             t->channel[c][v] = ramp_channel(widen_channel(v, p->bits[c], f->widen), 2 - c, f->palette) << (16 - 8 * c);
+    if (f->scaled)
+        for (unsigned int c = 0; c < 3; c++)
+            for (uint32_t v = 0; v < (1u << p->bits[c]); v++)
+                t->channel[c][v] = frame_scaled(f, t->channel[c][v], 1);
 }
 
 /* The pixel a frame stores for its pixel raw of format: its colour, by the channels' colours for a packed colour, else
-   as layer_color, under its alpha with keep (keep_alpha), as gfx3d_unpack_color widens it (FFh for a format without
-   one), or FFh. */
+   as layer_color scaled with scaled (f->scaled), under its alpha with keep (keep_alpha), as gfx3d_unpack_color
+   widens it (FFh for a format without one), or FFh. */
 __attribute__((always_inline)) static inline uint32_t
-frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, uint32_t raw, int keep)
+frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, uint32_t raw, int keep, int scaled)
 {
     packed_rgb_t p;
     uint32_t     rgb;
@@ -820,7 +881,7 @@ frame_color(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t form
         rgb = t->channel[0][packed_channel(&p, raw, 0)] | t->channel[1][packed_channel(&p, raw, 1)]
             | t->channel[2][packed_channel(&p, raw, 2)];
     else
-        rgb = layer_color(format, raw, f->widen, f->palette);
+        rgb = frame_scaled(f, layer_color(format, raw, f->widen, f->palette), scaled);
     return (keep ? (gfx3d_unpack_color(format, raw, NULL) & 0xff000000u) : 0xff000000u) | rgb;
 }
 
@@ -832,14 +893,14 @@ frame_store(uint32_t *line, int x, int covers, uint32_t v)
         line[x * covers + n] = v;
 }
 
-/* n pixels from p in memory, of format, over pixels x on of the line, keeping their alpha with keep; inlined for each
-   format and keep, so that the pixel loop decides nothing. */
+/* n pixels from p in memory, of format, over pixels x on of the line, keeping their alpha with keep and scaled with
+   scaled; inlined for each format, so that the pixel loop decides nothing. */
 __attribute__((always_inline)) static inline void
-frame_pixels_kept(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes,
-                  const uint8_t *p, int n, uint32_t *line, int x, int covers, int keep)
+frame_pixels(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes, const uint8_t *p,
+             int n, uint32_t *line, int x, int covers, int keep, int scaled)
 {
     for (int k = 0; k < n; k++) {
-        const uint32_t v = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes), keep);
+        const uint32_t v = frame_color(f, t, format, gfx3d_load_le(p + (size_t) k * bytes, bytes), keep, scaled);
 
         if (covers == 1)
             line[x + k] = v;
@@ -848,49 +909,64 @@ frame_pixels_kept(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_
     }
 }
 
+/* A run of n pixels of the frame's from p over pixels x on of the line, keep and scaled as frame_color takes them. */
 __attribute__((always_inline)) static inline void
-frame_pixels(const gfx3d_frame_t *f, const frame_colors_t *t, gfx3d_format_t format, unsigned int bytes, const uint8_t *p,
-             int n, uint32_t *line, int x, int covers)
-{
-    if (f->keep_alpha)
-        frame_pixels_kept(f, t, format, bytes, p, n, line, x, covers, 1);
-    else
-        frame_pixels_kept(f, t, format, bytes, p, n, line, x, covers, 0);
-}
-
-/* A run of n pixels of the frame's from p over pixels x on of the line. */
-static void
-frame_run(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x, int covers)
+frame_run_as(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x, int covers,
+             int keep, int scaled)
 {
     switch (f->source.format) {
         case GFX3D_FMT_RGB565:
             if (covers == 1)
-                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, 1);
+                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, 1, keep, scaled);
             else
-                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, covers);
+                frame_pixels(f, t, GFX3D_FMT_RGB565, 2, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_ARGB1555:
-            frame_pixels(f, t, GFX3D_FMT_ARGB1555, 2, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_ARGB1555, 2, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_ARGB4444:
-            frame_pixels(f, t, GFX3D_FMT_ARGB4444, 2, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_ARGB4444, 2, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_AI88:
-            frame_pixels(f, t, GFX3D_FMT_AI88, 2, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_AI88, 2, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_CI8:
-            frame_pixels(f, t, GFX3D_FMT_CI8, 1, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_CI8, 1, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_RGB888:
-            frame_pixels(f, t, GFX3D_FMT_RGB888, 3, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_RGB888, 3, p, n, line, x, covers, keep, scaled);
             break;
         case GFX3D_FMT_XRGB8888:
-            frame_pixels(f, t, GFX3D_FMT_XRGB8888, 4, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_XRGB8888, 4, p, n, line, x, covers, keep, scaled);
             break;
         default: /* ARGB8888 */
-            frame_pixels(f, t, GFX3D_FMT_ARGB8888, 4, p, n, line, x, covers);
+            frame_pixels(f, t, GFX3D_FMT_ARGB8888, 4, p, n, line, x, covers, keep, scaled);
             break;
     }
+}
+
+/* A run as frame_run_as takes it: one copy for a frame that keeps no alpha and scales nothing, the plain one, another
+   for the rest, so that neither weighs on the other's code. */
+__attribute__((noinline)) static void
+frame_run_plain(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x, int covers)
+{
+    frame_run_as(f, t, p, n, line, x, covers, 0, 0);
+}
+
+__attribute__((noinline)) static void
+frame_run_flagged(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x,
+                  int covers)
+{
+    frame_run_as(f, t, p, n, line, x, covers, f->keep_alpha, f->scaled);
+}
+
+static void
+frame_run(const gfx3d_frame_t *f, const frame_colors_t *t, const uint8_t *p, int n, uint32_t *line, int x, int covers)
+{
+    if (f->keep_alpha || f->scaled)
+        frame_run_flagged(f, t, p, n, line, x, covers);
+    else
+        frame_run_plain(f, t, p, n, line, x, covers);
 }
 
 /* Where n bytes from a frame source's address addr lie as they are in memory, with its wrap; NULL in paged memory or
@@ -906,13 +982,14 @@ frame_span(const gfx3d_memory_t *src, const gfx3d_surface_t *sf, uint32_t addr, 
 }
 
 /* The pixel an I4 frame stores for its pixel u from its byte, opaque: the top nibble of an even u and the low one of
-   an odd, or the other way round with lsb_first, through the palette, or without one as its grey, times 11h. */
+   an odd, or the other way round with lsb_first, through the palette, or without one as its grey, times 11h; scaled
+   with scaled. */
 static inline uint32_t
 frame_nibble(const gfx3d_frame_t *f, uint32_t byte, int u)
 {
     const uint32_t n = (byte >> (((u & 1) == !!f->source.lsb_first) ? 4 : 0)) & 15;
 
-    return 0xff000000u | (f->palette ? f->palette[n] : (n * 0x111111u));
+    return 0xff000000u | frame_scaled(f, f->palette ? f->palette[n] : (n * 0x111111u), f->scaled);
 }
 
 /* An I4 frame's pixels x0 to x1 of source row v, two a byte; the bytes that follow one another in memory, inside
@@ -987,7 +1064,7 @@ gfx3d_compose_frame(const gfx3d_memory_t *mem, const gfx3d_frame_t *frame, int y
         }
         raw = overlay_read(src, addr, bytes, sf->wrap, &ok);
         if (ok)
-            frame_store(line, x, covers, frame_color(frame, &colors, sf->format, raw, frame->keep_alpha));
+            frame_store(line, x, covers, frame_color(frame, &colors, sf->format, raw, frame->keep_alpha, frame->scaled));
         x++;
     }
 }

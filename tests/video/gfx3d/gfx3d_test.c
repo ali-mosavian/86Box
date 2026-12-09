@@ -12925,6 +12925,34 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     return (d & 0xff000000) | out;
 }
 
+/* The line's pixel d, the graphics, with the overlay's pixel p merged as gfx3d.h says, where it shows (stores). */
+static uint32_t
+ref_overlay_merge(const gfx3d_overlay_t *o, uint32_t d, uint32_t p, int stores)
+{
+    const gfx3d_overlay_merge_t *m   = &o->merge;
+    const int                    a   = m->alpha_inv ? (255 - (int) (d >> 24)) : (int) (d >> 24);
+    uint32_t                     out = 0;
+
+    if (!stores && (m->mode != GFX3D_MERGE_KEY_ALPHA))
+        return d;
+    for (int sh = 0; sh < 24; sh += 8) {
+        const int g = (int) (d >> sh) & 0xff;
+        const int v = (int) (p >> sh) & 0xff;
+        int       c = v;
+
+        if (!stores) /* keyed with alphas, where the overlay does not show */
+            c = g * m->graphics_alpha / 255;
+        else if (m->mode == GFX3D_MERGE_KEY_ALPHA)
+            c = v * m->overlay_alpha / 255;
+        else if (m->mode == GFX3D_MERGE_PER_PIXEL)
+            c = m->premultiplied ? (g + v * (255 - a) / 255) : ((g * a + v * (255 - a)) / 255);
+        else if (m->mode == GFX3D_MERGE_GLOBAL)
+            c = (v * m->overlay_alpha + g * (255 - m->overlay_alpha)) / 255;
+        out |= (uint32_t) ((c > 255) ? 255 : c) << sh;
+    }
+    return (d & 0xff000000) | out;
+}
+
 /* The ATI Mach64 overlay's scaler, transcribed: 4.12 accumulators held at the last texel, a five-bit blender
    (a (32 - alpha) + b alpha + 16) >> 5 of the top five fraction bits, a half where the next sample is two or more on,
    the lines blended first, U and V at half the accumulator from the pairs, ECP_DIV holding each sample two pixels.
@@ -13236,6 +13264,108 @@ test_compose_overlay_blank_rows(void)
     }
 }
 
+/* An overlay pixel o 204080h merged with the graphics a frame leaves on the line, each channel as a cursor's arithmetic
+   rounds down. Global at 80h over white: (o 128 + 255 127) / 255, 8F9FBFh; at 40h, C7CFDFh. Per pixel at a frame's kept alpha 40h
+   over white: (255 64 + o 191) / 255, 576F9Fh; inverted, at BFh, C7CFDFh; premultiplied over 102030h, g + o 191 /
+   255, 274F8Fh, and at BFh 183050h; white premultiplied holds at FFh; the top byte stays 40h. Keyed with alphas, where
+   the key matches o x C0h, 183060h, and elsewhere white x 80h, 808080h; keyed plainly, o and white. Global where the
+   key fails keeps the line. A frame scaled by 80h shows white as 808080h in each path, its kept alpha unscaled. */
+static void
+test_compose_overlay_merge(void)
+{
+    static const struct {
+        gfx3d_merge_mode_t mode;
+        int                alpha_inv;
+        int                premultiplied;
+        uint8_t            overlay_alpha;
+        int                keyed;
+        uint32_t           frame; /* ARGB8888, its alpha kept */
+        uint32_t           want;
+    } merges[] = {
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x80, 0, 0xffffffff, 0xff8f9fbf },
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x40, 0, 0xffffffff, 0xffc7cfdf },
+        { GFX3D_MERGE_PER_PIXEL, 0, 0, 0x80, 0, 0x40ffffff, 0x40576f9f },
+        { GFX3D_MERGE_PER_PIXEL, 1, 0, 0x80, 0, 0x40ffffff, 0x40c7cfdf },
+        { GFX3D_MERGE_PER_PIXEL, 0, 1, 0x80, 0, 0x40102030, 0x40274f8f },
+        { GFX3D_MERGE_PER_PIXEL, 1, 1, 0x80, 0, 0x40102030, 0x40183050 },
+        { GFX3D_MERGE_PER_PIXEL, 0, 1, 0x80, 0, 0x40ffffff, 0x40ffffff },
+        { GFX3D_MERGE_KEY_ALPHA, 0, 0, 0xc0, 1, 0xff123456, 0xff183060 },
+        { GFX3D_MERGE_KEY_ALPHA, 0, 0, 0xc0, 1, 0xffffffff, 0xff808080 },
+        { GFX3D_MERGE_KEY,       0, 0, 0xc0, 1, 0xff123456, 0xff204080 },
+        { GFX3D_MERGE_KEY,       0, 0, 0xc0, 1, 0xffffffff, 0xffffffff },
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x80, 1, 0xff102030, 0xff102030 }
+    };
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       raw;
+        uint32_t       want;
+    } scaled[] = {
+        { GFX3D_FMT_XRGB8888, 0x00ffffff, 0xff808080 },
+        { GFX3D_FMT_ARGB8888, 0x40ffffff, 0x40808080 },
+        { GFX3D_FMT_RGB565,   0xffff,     0xff808080 },
+        { GFX3D_FMT_I4,       0xff,       0xff808080 }
+    };
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_frame_t   f;
+    gfx3d_overlay_t o;
+    uint32_t        line[2];
+
+    memset(&f, 0, sizeof(f));
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    f.width                       = 1;
+    f.height                      = 1;
+    f.source.format               = GFX3D_FMT_ARGB8888;
+    f.source.buffer.offset        = 0x100;
+    f.keep_alpha                  = 1;
+    o.width                       = 1;
+    o.height                      = 1;
+    o.source.format               = GFX3D_FMT_ARGB8888;
+    o.source.buffer.pitch         = 64;
+    o.step_x                      = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y                      = o.step_x;
+    o.merge.graphics_alpha        = 0x80;
+    scan[0]                       = 0x80; /* o: 204080h */
+    scan[1]                       = 0x40;
+    scan[2]                       = 0x20;
+    for (size_t n = 0; n < (sizeof(merges) / sizeof(merges[0])); n++) {
+        o.merge.mode          = merges[n].mode;
+        o.merge.alpha_inv     = merges[n].alpha_inv;
+        o.merge.premultiplied = merges[n].premultiplied;
+        o.merge.overlay_alpha = merges[n].overlay_alpha;
+        o.key.mode            = merges[n].keyed ? GFX3D_KEY_EQUAL : GFX3D_KEY_OFF;
+        o.key.mask            = 0xffffff;
+        o.key.key             = 0x123456;
+        for (int b = 0; b < 4; b++)
+            scan[0x100 + b] = (uint8_t) (merges[n].frame >> (8 * b));
+        line[0] = 0x5a5a5a5a;
+        gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
+        gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+        if (line[0] != merges[n].want) {
+            fprintf(stderr, "overlay merge case %zu: %08x\n", n, line[0]);
+            failures++;
+        }
+    }
+
+    f.keep_alpha  = 0;
+    f.scaled      = 1;
+    f.scale_alpha = 0x80;
+    for (size_t n = 0; n < (sizeof(scaled) / sizeof(scaled[0])); n++) {
+        f.source.format = scaled[n].format;
+        f.keep_alpha    = scaled[n].format == GFX3D_FMT_ARGB8888;
+        for (int b = 0; b < 4; b++)
+            scan[0x100 + b] = (uint8_t) (scaled[n].raw >> (8 * b));
+        for (f.width = 1; f.width <= 2; f.width++) { /* alone, and in a run of memory */
+            line[0] = line[1] = 0x5a5a5a5a;
+            gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 2);
+            if (line[0] != scaled[n].want) {
+                fprintf(stderr, "frame scaled case %zu width %u: %08x\n", n, f.width, line[0]);
+                failures++;
+            }
+        }
+    }
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -13382,7 +13512,7 @@ ref_frame_alpha(gfx3d_format_t format, uint32_t raw)
    palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
    in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. The cases
    from 6000 are I4, either nibble first; from 7000 formats with an alpha, ARGB4444 and AI88 among them, half with
-   keep_alpha. */
+   keep_alpha; from 9000 every format, scaled by a random alpha. */
 static void
 test_compose_frame(void)
 {
@@ -13396,9 +13526,9 @@ test_compose_frame(void)
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 9000; n++) {
+    for (int n = 0; n < 10000; n++) {
         gfx3d_frame_t      f;
-        const int          kind  = (n < 6000) ? (n % 6) : ((n < 7000) ? 6 : alphas[n % 4]);
+        const int          kind  = (n < 6000) ? (n % 6) : ((n < 7000) ? 6 : ((n < 9000) ? alphas[n % 4] : (n % 9)));
         const int          bytes = bytes_of[kind];
         const unsigned int s     = (unsigned int) (scan_next() % 3);
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
@@ -13434,6 +13564,10 @@ test_compose_frame(void)
         f.y_shift     = scan_next() % 2;
         if (n >= 7000)
             f.keep_alpha = scan_next() % 2;
+        if (n >= 9000) {
+            f.scaled      = 1;
+            f.scale_alpha = (uint8_t) scan_next();
+        }
         y = scan_range(f.y - 4, f.y + (int) f.height + 4);
         for (int x = 0; x < SCAN_LINE; x++)
             line[x] = scan_next();
@@ -13467,10 +13601,17 @@ test_compose_frame(void)
             }
             if (!ok)
                 continue;
+            if (f.scaled) {
+                uint32_t dim = 0;
+
+                for (int sh = 0; sh < 24; sh += 8)
+                    dim |= (((rgb >> sh) & 0xff) * f.scale_alpha / 255) << sh;
+                rgb = dim;
+            }
             for (int c = 0; c < (1 << s); c++) {
                 const int col = x * (1 << s) + c + SCAN_EDGE;
 
-                expected[col] = (alpha << 24) | rgb;
+                expected[col] = (alpha << 24) | (rgb & 0xffffff);
             }
         }
         gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
@@ -13588,13 +13729,14 @@ test_compose_overlay(void)
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 18000; n++) {
+    for (int n = 0; n < 21000; n++) {
         gfx3d_overlay_t    o;
         const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
         const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
         const int          tdfx   = n >= 9000;  /* and those before the 3dfx Banshee's: widen and a palette */
         const int          taps   = n >= 12000; /* and those before four-tap kernels */
         const int          blanks = n >= 15000; /* and those before blank rows */
+        const int          merges = n >= 18000; /* and those before a merge */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -13748,6 +13890,13 @@ test_compose_overlay(void)
                     o.active_rows[k] = (unsigned int) scan_range(1, 40);
                     o.blank[k]       = scan_next() & 0xffffff;
                 }
+        if (merges) {
+            o.merge.mode           = (gfx3d_merge_mode_t) (scan_next() % 4);
+            o.merge.graphics_alpha = (uint8_t) scan_next();
+            o.merge.overlay_alpha  = (uint8_t) scan_next();
+            o.merge.alpha_inv      = scan_next() % 2;
+            o.merge.premultiplied  = scan_next() % 2;
+        }
         memcpy(expected, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
@@ -13759,8 +13908,7 @@ test_compose_overlay(void)
                     const int      col = x * (1 << o.x_shift) + c + SCAN_EDGE;
                     const uint32_t p   = ref_overlay_pixel(&o, i, j, x, y, line[col], &stores);
 
-                    if (stores)
-                        expected[col] = p;
+                    expected[col] = ref_overlay_merge(&o, line[col], p, stores);
                 }
         }
         gfx3d_compose_overlay(&scan_mem, &o, y, line + SCAN_EDGE, left, right);
@@ -13856,6 +14004,7 @@ main(void)
     test_compose_overlay_ramp();
     test_compose_overlay_kernels();
     test_compose_overlay_blank_rows();
+    test_compose_overlay_merge();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();
