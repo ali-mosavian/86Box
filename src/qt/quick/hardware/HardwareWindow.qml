@@ -154,6 +154,7 @@ Window {
         TitleBar {
             Layout.fillWidth: true
             tall: true
+            systemDivider: true
 
             Button {
                 kind: "quiet"

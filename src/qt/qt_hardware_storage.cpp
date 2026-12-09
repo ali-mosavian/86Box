@@ -17,6 +17,7 @@
 #include "qt_hardware_driveforms.hpp"
 #include "qt_hardware_fieldform.hpp"
 #include "qt_media_archives.hpp"
+#include "qt_quick_phrases.hpp"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -334,7 +335,7 @@ namespace {
         config_save();
     }
 
-    /* Insert… or Change disc…: the file, and for a floppy whether it is
+    /* Insert an image…: the file, and for a floppy whether it is
        write-protected */
     Form *
     discForm(Host &host, DriveKind kind, int slot)
@@ -413,11 +414,9 @@ namespace {
             const QString disc = discOf(kind, slot);
             extras.insert(QStringLiteral("tag"), tr("Changes at once"));
             extras.insert(QStringLiteral("tagKind"), QStringLiteral("live"));
-            if (disc.isEmpty())
-                actions << entry(QStringLiteral("disc"), tr("Insert…"));
-            else
-                actions << entry(QStringLiteral("disc"), (kind == DriveKind::Cd) ? tr("Change disc…") : tr("Change disk…"))
-                        << entry(QStringLiteral("eject"), tr("Eject"));
+            actions << entry(QStringLiteral("disc"), Phrases::insertImage());
+            if (!disc.isEmpty())
+                actions << entry(QStringLiteral("eject"), tr("Eject"));
             menu << entry(QStringLiteral("change"), tr("Drive settings…"));
             menu << removeEntry(!fixed, !disc.isEmpty() && !hostDrive(disc));
             if (!disc.isEmpty() && !hostDrive(disc))

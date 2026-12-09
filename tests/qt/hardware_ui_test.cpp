@@ -21,6 +21,7 @@
 #include "qt_quick_fieldlist.hpp"
 #include "qt_quick_form.hpp"
 #include "qt_quick_hardware.hpp"
+#include "qt_quick_windowframe.hpp"
 
 #include <QGuiApplication>
 #include <QJSValue>
@@ -826,6 +827,36 @@ TEST_F(HardwareUi, ABusyFormShowsOnlyItsProgress)
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     for (const char *text : { "Cancel", "Done", "Address" })
         EXPECT_FALSE(texts.contains(QString::fromUtf8(text))) << text;
+}
+
+/* A slip on Start or Restart now can't minimise the window: 16 px and the
+   bar's divider stand before the system's buttons (boards 6 and 10) */
+TEST_F(HardwareUi, ADividerKeepsTheSystemsButtonsApart)
+{
+    const Host::System   other = Host::System::Other;
+    FramePolicy::Desktop desktop;
+    NativeFrame::readSettingWith([] { return int(FramePolicy::Choice::Automatic); });
+    NativeFrame::pretend(&other, &desktop);
+    QQuickWindow *quick = open();
+    NativeFrame::pretend(nullptr, nullptr);
+    NativeFrame::readSettingWith({});
+    ASSERT_NE(quick, nullptr);
+
+    const QQuickItem *start    = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("text").toString() == QLatin1String("Start"));
+    });
+    const QQuickItem *minimize = findItem(quick->contentItem(), [](const QQuickItem *i) {
+        return i->inherits("QQuickAbstractButton") && (i->property("modelData").toString() == QLatin1String("minimize"));
+    });
+    const QQuickItem *divider  = named(quick->contentItem(), QStringLiteral("systemDivider"));
+    ASSERT_NE(start, nullptr);
+    ASSERT_NE(minimize, nullptr);
+    ASSERT_NE(divider, nullptr);
+    const qreal startEnd = start->mapToScene(QPointF(start->width(), 0)).x();
+    const qreal line     = divider->mapToScene(QPointF(divider->width() / 2, 0)).x();
+    EXPECT_GE(minimize->mapToScene({}).x() - 8 - startEnd, 16);
+    EXPECT_GT(line, startEnd);
+    EXPECT_LT(line, minimize->mapToScene({}).x());
 }
 
 int
