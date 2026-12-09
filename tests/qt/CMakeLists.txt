@@ -70,6 +70,7 @@ find_package(Qt6 COMPONENTS OpenGL REQUIRED)
 add_executable(screen_effects_parts_tests shader_chain_test.cpp screen_pipeline_test.cpp machine_effects_test.cpp
     screen_effects_stubs.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_shaderchain.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_openglscreenpipeline.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_effects.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_graphics.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_standalonescale.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_glsl_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/ini.c ${CMAKE_SOURCE_DIR}/src/network/utils/getline.c)
 target_include_directories(screen_effects_parts_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include

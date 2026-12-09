@@ -14,6 +14,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_machine_effects.hpp"
+#include "qt_machine_graphics.hpp"
 
 #include <QDir>
 #include <QDirIterator>
@@ -207,7 +208,7 @@ EmulatorEffectsStore::folder() const
 bool
 EmulatorEffectsStore::draws(const QString &method) const
 {
-    return method.isEmpty() || ((method == openGL) && (QQuickWindow::graphicsApi() == QSGRendererInterface::OpenGL));
+    return method.isEmpty() || ((method == openGL) && (MachineGraphics::current() == QSGRendererInterface::OpenGL));
 }
 
 void

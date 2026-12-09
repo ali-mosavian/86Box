@@ -30,6 +30,7 @@
 #endif
 
 #include <cstring>
+#include <optional>
 #include <vector>
 
 extern "C" {
@@ -39,6 +40,9 @@ extern "C" {
 namespace {
 
 using MachineGraphics::Api;
+
+/* The API apply asked Qt Quick for */
+std::optional<Api> asked;
 
 /* The renderers by their names in the settings; the others are automatic */
 constexpr struct {
@@ -184,10 +188,17 @@ MachineGraphics::drawsWithOpenGL(const QSurfaceFormat &context)
     return context.majorVersion() >= 2;
 }
 
+MachineGraphics::Api
+MachineGraphics::current()
+{
+    return asked.value_or(QQuickWindow::graphicsApi());
+}
+
 void
 MachineGraphics::apply(Api api, bool vsync, int vulkanDevice)
 {
     QQuickWindow::setGraphicsApi(api);
+    asked = api;
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapInterval(swapInterval(api, vsync));
     QSurfaceFormat::setDefaultFormat(format);

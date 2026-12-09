@@ -61,6 +61,9 @@ int swapInterval(Api api, bool vsync, System system = thisSystem);
    Vulkan, the GPU by its index (negative for Qt's own choice). Before the
    first window: Qt Quick keeps the API it starts with. */
 void apply(Api api, bool vsync, int vulkanDevice);
+/* The API Qt Quick draws with, as apply asked: Qt itself reports OpenGL
+   while it draws in software */
+Api current();
 
 }
 

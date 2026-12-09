@@ -17,12 +17,15 @@
  */
 #include <gtest/gtest.h>
 
+#include <QQuickWindow>
+
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 
 #include <cstring>
 
+#include "qt_machine_graphics.hpp"
 #include "qstring_print.hpp"
 #include "qt_machine_effects.hpp"
 #include "screen_effects_stubs.hpp"
@@ -161,6 +164,17 @@ TEST_F(EmulatorEffectsStoreTest, ThePresetsToAddAreInTheDataFoldersShaders)
     ASSERT_EQ(found.size(), 1);
     EXPECT_EQ(found.at(0).name, "crt-geom");
     EXPECT_EQ(store.folder(), QDir(data.path()).filePath("shaders"));
+}
+
+/* Qt reports OpenGL while Qt Quick draws in software, so a list waiting
+   for OpenGL said nothing */
+TEST_F(EmulatorEffectsStoreTest, TheEffectsWaitForQtQuickToDrawWithOpenGL)
+{
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_FALSE(store.draws("OpenGL"));
+    MachineGraphics::apply(QSGRendererInterface::OpenGL, false, -1);
+    EXPECT_TRUE(store.draws("OpenGL"));
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Unknown);
 }
 
 TEST_F(EmulatorEffectsStoreTest, DrawingWithOpenGLIsTheMachinesOwnMethod)
