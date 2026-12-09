@@ -295,8 +295,11 @@ cdrom_is_bd(const int)
 }
 
 int
-cdrom_load(cdrom_t *, const char *, const int)
+cdrom_load(cdrom_t *dev, const char *fn, const int)
 {
+    /* The disc goes in the drive, as the emulator's does */
+    if (dev && fn)
+        std::snprintf(dev->image_path, sizeof(dev->image_path), "%s", fn);
     return 0;
 }
 

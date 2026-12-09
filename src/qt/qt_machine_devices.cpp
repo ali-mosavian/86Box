@@ -331,7 +331,8 @@ MachineDevices::refresh()
 }
 
 /* Nothing to start from: no image in a drive that may start the machine
-   and no hard disk that does. The drive offered is the first of the kind
+   and no hard disk that does. Read again as the strip is, and after each
+   change made from it. The drive offered is the first of the kind
    offered first: a CD drive, else a floppy drive. */
 void
 MachineDevices::checkStart()
@@ -799,6 +800,7 @@ MachineDevices::invoke(int row, const QString &entry, const QVariantMap &args)
             return;
     }
     refreshRow(row);
+    checkStart();
     if (!problem.isEmpty())
         emit this->problem(problem);
 }
@@ -883,6 +885,7 @@ MachineDevices::madeImage(bool ok, const QString &file)
         }
         config_save();
         refreshRow(row);
+        checkStart();
         if (!problem.isEmpty()) {
             emit this->problem(problem);
             ok = false;

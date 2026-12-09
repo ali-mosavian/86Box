@@ -380,6 +380,23 @@ TEST_F(MachineWindowStrip, TheLibrarysInsertAnImageOpensTheDrivesChooser)
     EXPECT_EQ(inserted.first().value(1).toString(), QStringLiteral("/discs/b.iso"));
 }
 
+/* The strip makes room for nothing to start from, folding its devices
+   where it must, even in a narrow window */
+TEST_F(MachineWindowStrip, NothingToStartFromHasRoomInANarrowWindow)
+{
+    QVariantList rows = machineRows();
+    for (int i = 0; i < 6; i++)
+        rows.insert(2, QVariantMap { { QStringLiteral("id"), QStringLiteral("usb:%1").arg(i) },
+                                     { QStringLiteral("kind"), QStringLiteral("usb") },
+                                     { QStringLiteral("place"), Devices::Port },
+                                     { QStringLiteral("label"), QStringLiteral("USB %1: Empty").arg(i + 1) },
+                                     { QStringLiteral("title"), QStringLiteral("USB port %1").arg(i + 1) } });
+    devices.setList(rows);
+    window->resize(640, 520);
+    devices.showStart(1, {});
+    EXPECT_TRUE(texts().contains(QStringLiteral("Nothing to start from."))) << texts().join(", ").toStdString();
+}
+
 TEST_F(MachineWindowStrip, ANoticeFromTheDevicesLeavesTheKeysWithTheGuest)
 {
     devices.tell(QStringLiteral("That image is not one this drive reads."));

@@ -2,7 +2,8 @@
 // refresh rate at its end, and in its middle the screens when there are
 // more than one and what the machine does now: nothing to start from, with
 // the way to an install disc, a restart from one, or what the mouse does.
-// The words in the middle go whole when there is no room for them.
+// The words in the middle go whole when there is no room for them, but for
+// nothing to start from, which the devices fold for.
 // MachineWindow holds it.
 import QtQuick
 import Beigebox.Ui
@@ -37,7 +38,8 @@ Rectangle {
         anchors.fill: parent
         anchors.topMargin: 1
         machine: root.machine
-        middleWidth: screensButton.visible ? screensButton.implicitWidth + 8 : 0
+        // Nothing to start from keeps its room: the devices fold first
+        middleWidth: (screensButton.visible ? screensButton.implicitWidth + 8 : 0) + (root.startRow >= 0 ? nothingText.implicitWidth + 8 : 0)
 
         // What the machine does now, at the end of the free room
         middle: Item {

@@ -591,6 +591,25 @@ TEST_F(MachineStripTest, NothingToStartFromOffersADriveAndRestartsOnceFromIt)
     fdcinited          = 0;
 }
 
+/* An image put in from the strip itself, by its menu, a drop or the
+   Library's ask, restarts the machine as well */
+TEST_F(MachineStripTest, AnImagePutInFromTheStripRestartsTheMachine)
+{
+    hdd[0].bus_type = HDD_BUS_IDE;
+    stubs::bootRecords.insert(0, false);
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    const int cd = devices->find(QStringLiteral("cd:0"));
+    ASSERT_EQ(devices->startRow(), cd);
+
+    ASSERT_TRUE(devices->insert(cd, QUrl::fromLocalFile(QStringLiteral("/discs/win98.iso"))));
+    EXPECT_EQ(devices->startRow(), -1);
+    EXPECT_EQ(machine.calls.count(QStringLiteral("restart")), 1);
+    cdrom[0].image_path[0] = '\0';
+    other_scsi_present     = 0;
+}
+
 /* A disk the machine has not opened yet, as before its first reset, may
    start it: nothing is said until it can be read */
 TEST_F(MachineStripTest, ADiskNotOpenedYetMayStartTheMachine)
