@@ -230,11 +230,5 @@ voodoo_triangle_setup(voodoo_t *voodoo)
 
     voodoo->params.sign = (area < 0.0);
 
-    if (voodoo->ncc_dirty[0])
-        voodoo_update_ncc(voodoo, 0);
-    if (voodoo->ncc_dirty[1])
-        voodoo_update_ncc(voodoo, 1);
-    voodoo->ncc_dirty[0] = voodoo->ncc_dirty[1] = 0;
-
-    voodoo_queue_triangle(voodoo, &voodoo->params);
+    voodoo_walk_triangle(voodoo);
 }

@@ -118,6 +118,12 @@ established.
   a Voodoo Graphics. A pixel the alpha mask (fbzMode bit 13) drops
   counts in fbiAfuncFail (5.34); the renderer and both recompilers
   dropped it uncounted.
+- fbiTrianglesOut (Voodoo2 on, 0x25c) counts the triangles walked, by
+  either triangle command or the setup unit's for a triangle it does not
+  cull, in 24 bits; nopCMD bit 1 clears it (Voodoo2 spec 5.21, 5.34).
+  The register read nothing and bit 1 did nothing. No Glide 2 reads it
+  (grTriStats keeps its own counts); found going through the register
+  list.
 - Each render thread counts into its own set of counters, and a read
   sums the sets. The threads shared one set, unlocked, and lost up to
   two fifths of the counts drawing at once. nopCMD clears them once the

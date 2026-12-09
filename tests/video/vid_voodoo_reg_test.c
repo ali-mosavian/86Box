@@ -223,6 +223,26 @@ check_nop_clears_counters_after_queued_triangles(voodoo_t *voodoo)
     expect("nopCMD 1 after a queued triangle: the counters", counters_sum(voodoo), 0);
 }
 
+/* fbiTrianglesOut counts each triangle the FIFO hands the walker, by either command, in 24 bits; nopCMD bit 1 clears
+   it and bit 0 leaves it (Voodoo2 5.21, 5.34). */
+static void
+check_triangles_out(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_2);
+
+    voodoo_reg_writel(SST_triangleCMD, 0, voodoo);
+    voodoo_reg_writel(SST_ftriangleCMD, 0, voodoo);
+    voodoo_reg_writel(SST_triangleCMD, 1u << 31, voodoo);
+    expect("three triangles: fbiTrianglesOut", voodoo_triangles_out(voodoo), 3);
+    voodoo_reg_writel(SST_nopCMD, 1, voodoo);
+    expect("nopCMD 1: fbiTrianglesOut", voodoo_triangles_out(voodoo), 3);
+    voodoo_reg_writel(SST_nopCMD, 2, voodoo);
+    expect("nopCMD 2: fbiTrianglesOut", voodoo_triangles_out(voodoo), 0);
+    voodoo->triangles_out = 0xffffff;
+    voodoo_reg_writel(SST_triangleCMD, 0, voodoo);
+    expect("past 24 bits: fbiTrianglesOut", voodoo_triangles_out(voodoo), 0);
+}
+
 static void
 fastfill(voodoo_t *voodoo, uint32_t fbz, int left, int right, int low, int high, uint32_t za)
 {
@@ -314,6 +334,7 @@ main(void)
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
     check_status_busy_while_triangles_queued();
+    check_triangles_out();
     printf("%d failures\n", failures);
     return failures != 0;
 }

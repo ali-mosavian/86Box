@@ -178,6 +178,8 @@ enum {
     SST_swapPending    = 0x24c, /*Banshee*/
     SST_leftOverlayBuf = 0x250, /*Banshee*/
 
+    SST_fbiTrianglesOut = 0x25c, /*Voodoo2 on*/
+
     SST_sSetupMode = 0x260,
     SST_sVx        = 0x264,
     SST_sVy        = 0x268,

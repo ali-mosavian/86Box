@@ -551,6 +551,7 @@ typedef struct voodoo_t {
     /* the pixel counters: a set for each render thread and one for what the FIFO thread draws, which only that
        thread adds to; voodoo_pixel_counter() sums them */
     uint32_t pixel_counters[VOODOO_FIFO_COUNTERS + 1][VOODOO_PIXEL_COUNTERS];
+    uint32_t triangles_out; /* the triangles the FIFO thread handed the walker (fbiTrianglesOut) */
 
     uint32_t bltSrcBaseAddr;
     uint32_t bltDstBaseAddr;
@@ -825,6 +826,13 @@ voodoo_pixel_counter(const voodoo_t *voodoo, int counter)
     for (int set = 0; set <= VOODOO_FIFO_COUNTERS; set++)
         sum += voodoo->pixel_counters[set][counter];
     return sum & 0xffffff;
+}
+
+/* fbiTrianglesOut's register, Voodoo2 on (5.34): the triangles walked, held to its 24 bits. */
+static inline uint32_t
+voodoo_triangles_out(const voodoo_t *voodoo)
+{
+    return voodoo->triangles_out & 0xffffff;
 }
 
 static inline int

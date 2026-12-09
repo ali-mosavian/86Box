@@ -381,6 +381,20 @@ void voodoo_render_thread_3(void *param);
 void voodoo_render_thread_4(void *param);
 void voodoo_queue_triangle(voodoo_t *voodoo, voodoo_params_t *params);
 
+/* Hands the triangle the parameters hold to the walker, with the NCC tables it decodes through up to date, and counts
+   it in fbiTrianglesOut: what a triangle command, or the setup unit's for a triangle it does not cull, starts. */
+static inline void
+voodoo_walk_triangle(voodoo_t *voodoo)
+{
+    for (int tmu = 0; tmu < 2; tmu++) {
+        if (voodoo->ncc_dirty[tmu])
+            voodoo_update_ncc(voodoo, tmu);
+        voodoo->ncc_dirty[tmu] = 0;
+    }
+    voodoo->triangles_out++;
+    voodoo_queue_triangle(voodoo, &voodoo->params);
+}
+
 extern int voodoo_recomp;
 extern int tris;
 

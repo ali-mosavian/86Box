@@ -351,13 +351,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
         case SST_remap_triangleCMD:
             voodoo->params.sign = val & (1 << 31);
 
-            if (voodoo->ncc_dirty[0])
-                voodoo_update_ncc(voodoo, 0);
-            if (voodoo->ncc_dirty[1])
-                voodoo_update_ncc(voodoo, 1);
-            voodoo->ncc_dirty[0] = voodoo->ncc_dirty[1] = 0;
-
-            voodoo_queue_triangle(voodoo, &voodoo->params);
+            voodoo_walk_triangle(voodoo);
 
             voodoo->cmd_read++;
             break;
@@ -552,13 +546,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
         case SST_ftriangleCMD:
             voodoo->params.sign = val & (1 << 31);
 
-            if (voodoo->ncc_dirty[0])
-                voodoo_update_ncc(voodoo, 0);
-            if (voodoo->ncc_dirty[1])
-                voodoo_update_ncc(voodoo, 1);
-            voodoo->ncc_dirty[0] = voodoo->ncc_dirty[1] = 0;
-
-            voodoo_queue_triangle(voodoo, &voodoo->params);
+            voodoo_walk_triangle(voodoo);
 
             voodoo->cmd_read++;
             break;
@@ -610,6 +598,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                 voodoo_wait_for_render_thread_idle(voodoo);
                 memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
             }
+            if (val & 2) /* bit 1 clears fbiTrianglesOut (Voodoo2 5.21) */
+                voodoo->triangles_out = 0;
             break;
         case SST_fastfillCMD:
             voodoo_wait_for_render_thread_idle(voodoo);

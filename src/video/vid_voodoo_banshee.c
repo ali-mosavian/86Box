@@ -2080,6 +2080,9 @@ banshee_reg_readl(uint32_t addr, void *priv)
                 case SST_fbiPixelsOut:
                     ret = voodoo_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
                     break;
+                case SST_fbiTrianglesOut:
+                    ret = voodoo_triangles_out(voodoo);
+                    break;
 
                 default:
                     banshee_log("banshee_reg_readl: 3D addr=%08x\n", addr);
