@@ -1989,9 +1989,11 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
   bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1.
-  MIN_LOD makes its level, at most the last, the texture's first: the level of
-  detail drops by MIN_LOD, so below MIN_LOD the magnify filter samples that
-  level where the hardware may take the minify filter (gfx3d has no LOD clamp).
+  MIN_LOD, at most the last level, holds the biased level of detail to at
+  least it before the magnify filter is chosen, as GL_TEXTURE_MIN_LOD does
+  (gfx3d's `min_lod`): a magnified draw under MIN_LOD 1 or more samples that
+  level with the minify filter. Whether the chip chooses the filter before
+  or after the hold is not known; Mesa's nouveau sends GL_TEXTURE_MIN_LOD.
 - Stored and not applied: TEX_ENABLE ANISOTROPY (5:4; gfx3d has no
   anisotropic filter), `0290h` CONFIG bits other than 16 (stencil write, bits
   8–12, 20 and 24), and XF_NOP/XF_SYNC (`0CF8h`/`0CFCh`), whose PIPE staging words `4478h`

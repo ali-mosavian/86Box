@@ -1340,13 +1340,22 @@ test_wrap_modes(void)
     }
 }
 
-/* TEX_ENABLE MIN_LOD (29:26; D3DSAMP_MAXMIPLEVEL, GL_TEXTURE_MIN_LOD): no level below it is sampled. The texture
-   starts at that level, one 1x1 green level 1 here, and a magnified draw samples it rather than the red level 0. */
+/* TEX_ENABLE MIN_LOD (29:26; D3DSAMP_MAXMIPLEVEL, GL_TEXTURE_MIN_LOD), as GL_TEXTURE_MIN_LOD clamps the level of
+   detail before the magnify filter is chosen: a draw magnifying a 4x4 grey, 2x2 red-green-blue-white, 1x1 yellow chain
+   with a nearest minify and a linear magnify filter samples grey at MIN_LOD 0, level 1's red texel unfiltered at
+   MIN_LOD 1, and the last level at MIN_LOD 5. */
 static void
 test_min_lod(void)
 {
-    static const uint16_t texels[] = { 0xf800, 0xf800, 0xf800, 0xf800, 0x07e0 };
-    for (unsigned min_lod = 0; min_lod < 3; min_lod += 2) {
+    static const uint16_t texels[] = { 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410,
+                                       0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0x8410, 0xf800, 0x07e0,
+                                       0x001f, 0xffff, 0xffe0 };
+    static const struct {
+        unsigned min_lod;
+        float    clamp;
+        uint16_t pixel;
+    } cases[] = { { 0, 0.0f, 0x8410 }, { 1, 1.0f, 0xf800 }, { 5, 2.0f, 0xffe0 } };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         static uint8_t vram[8192];
         const gfx3d_memory_t memory = { vram, sizeof(vram) };
         nv10_celsius_raster_t raster;
@@ -1355,17 +1364,17 @@ test_min_lod(void)
         memcpy(&vram[2048], texels, sizeof(texels));
         memset(&raster, 0, sizeof(raster));
         raster.color_mask = 0x00010101;
-        raster.texture[0].format = (5u << 7) | (2u << 12) | (1u << 16) | (1u << 20) | (1u << 24) | (1u << 28);
-        raster.texture[0].control_a = (1u << 30) | (min_lod << 26) | (15u << 14);
-        raster.texture[0].filter = (3u << 24) | (1u << 28);
+        raster.texture[0].format = (5u << 7) | (3u << 12) | (2u << 16) | (2u << 20) | (1u << 24) | (1u << 28);
+        raster.texture[0].control_a = (1u << 30) | (cases[i].min_lod << 26) | (15u << 14);
+        raster.texture[0].filter = (3u << 24) | (2u << 28);
         raster.combiner.enabled = 1;
         raster.combiner.final[0] = 8; /* D = texture 0 */
         const int drawable = nv10_celsius_translate(&raster, 5, 16, 1, &draw);
         const gfx3d_texture_t *texture = &draw.state.texture[0];
-        CHECK(drawable && texture->levels == (min_lod ? 1 : 2) && texture->log2_width == (min_lod ? 0 : 1) &&
-                  draw.texture_offset[0][0] == (min_lod ? 8 : 0),
-              "MIN_LOD %u: %u levels, log2 width %u, first at %u", min_lod, texture->levels, texture->log2_width,
-              draw.texture_offset[0][0]);
+        CHECK(drawable && texture->levels == 3 && texture->log2_width == 2 && draw.texture_offset[0][0] == 0 &&
+                  texture->min_lod == cases[i].clamp,
+              "MIN_LOD %u: %u levels, log2 width %u, first at %u, clamp %g", cases[i].min_lod, texture->levels,
+              texture->log2_width, draw.texture_offset[0][0], (double) texture->min_lod);
         gfx3d_state_t *st = &draw.state;
         st->color_buffer.pitch = 64;
         st->clip_right = st->clip_bottom = 32;
@@ -1377,14 +1386,14 @@ test_min_lod(void)
         for (unsigned k = 0; k < 3; k++) {
             v[k].x = corners[k][0];
             v[k].y = corners[k][1];
-            v[k].attr.tex[0].s = corners[k][0] / 32;
-            v[k].attr.tex[0].t = corners[k][1] / 32;
+            v[k].attr.tex[0].s = corners[k][0] / 64;
+            v[k].attr.tex[0].t = corners[k][1] / 64;
             v[k].attr.z = 0.5f;
             v[k].attr.tex[0].w = 1.0f;
         }
         gfx3d_draw_triangle(&memory, st, &v[0], &v[1], &v[2], 0.5f);
         const uint16_t pixel = vram[2 * 64 + 2 * 2] | (vram[2 * 64 + 2 * 2 + 1] << 8);
-        CHECK(pixel == (min_lod ? 0x07e0 : 0xf800), "MIN_LOD %u sampled %04x", min_lod, pixel);
+        CHECK(pixel == cases[i].pixel, "MIN_LOD %u sampled %04x, want %04x", cases[i].min_lod, pixel, cases[i].pixel);
     }
 }
 
