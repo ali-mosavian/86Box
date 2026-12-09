@@ -9002,6 +9002,54 @@ threed_texture_endian_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* PP_TEX_SIZE's SIGNED_RGB [30] and SIGNED_ALPHA [31] (Mesa radeon_reg.h): the texels' colour channels, their alpha
+   or both two's complement, each read biased by half (gfx3d's signed channels; how the chip's stages read them
+   inferred), on a texture of either size rule (inferred). An ARGB8888 texel of alpha 10h (+16), red F0h (-16), green
+   7Fh and blue 80h, read into an ARGB8888 buffer; then a signed normal (+40h, 0, 0) through DOT3 with the diffuse
+   colour, as its biased (C0h, 80h, 80h) reads unsigned (threed_combine_tests). */
+static void
+threed_signed_texel_tests(void)
+{
+    static const struct {
+        uint32_t bits; /* SIGNED_RGB, SIGNED_ALPHA */
+        uint32_t read;
+    } cases[] = {
+        { 0x00000000, 0x10f07f80 },
+        { 0x40000000, 0x1070ff00 },
+        { 0x80000000, 0x90f07f80 },
+        { 0xc0000000, 0x9070ff00 },
+    };
+    const float off[1] = { 0.0f };
+    int         ok     = 1;
+
+    threed_open();
+    plain_texture(0, R3D_TEX, 0x10f07f80);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a); /* T0's colour */
+    wr(R3D_PP_TXABLEND(0), 0x00811005); /* and alpha */
+    wr(R3D_RB3D_CNTL, 6 << RB3D_FORMAT_SHIFT);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        wr(R3D_PP_TXFORMAT(0), 6 | 0x40 | (4u << 8) | (4u << 12)); /* ARGB8888, ALPHA_IN_MAP, 16x16 */
+        wr(R3D_PP_TEX_SIZE(0), 0x000f000f | cases[k].bits);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        ok &= color_of(5, 5, 4) == cases[k].read;
+        wr(R3D_PP_TXFORMAT(0), 6 | 0x40 | 0x80); /* NON_POWER2: 16x16 in rows of 64 bytes */
+        wr(R3D_PP_TEX_PITCH(0), 64 - 32);
+        d3d_textured_quad(16.0f, 1, off, 1.0f);
+        ok &= color_of(5, 5, 4) == cases[k].read;
+    }
+    CHECK(ok);
+
+    wr(R3D_RB3D_CNTL, 4 << RB3D_FORMAT_SHIFT);
+    plain_texture(0, R3D_TEX, 0xff400000);
+    wr(R3D_PP_TEX_SIZE(0), 0x000f000f | 0x40000000);
+    wr(R3D_PP_TXCBLEND(0), 0x00d0008a); /* DOT3 of T0 and the diffuse colour */
+    d3d_textured_quad(16.0f, 1, off, 1.0f);
+    CHECK(near565(px(8, 8), 0x80, 0x80, 0x80));
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* TXFILTER's BORDER_MODE [31] under the GL clamps: Mesa writes
    GL_CLAMP_TO_BORDER as CLAMP 6 with it and GL_MIRROR_CLAMP_TO_BORDER
    as 7 with it, GL_CLAMP and GL_MIRROR_CLAMP as 6 and 7 without [Mesa
@@ -9414,6 +9462,83 @@ threed_bump_tests(void)
     wr(R3D_PP_TXFORMAT(1), 4 | (4u << 8) | (4u << 12) | (2u << 24));
     d3d_textured_quad(16.0f, 3, zero, 1.0f);
     CHECK(level_moved(0, -8, 0));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Whether each pixel of the 16x16 square has micro_level's texel 8 texels on along S, each 8-bit channel taken
+   times lum, rounded down. */
+static int
+level_lit(float lum)
+{
+    int ok = 1;
+
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            const uint16_t t = texel565((unsigned) (x + 8) & 15, (unsigned) y, 16);
+            const int      r = (t >> 11) << 3 | (t >> 13);
+            const int      g = ((t >> 5) & 63) << 2 | ((t >> 9) & 3);
+            const int      b = (t & 31) << 3 | ((t >> 2) & 7);
+
+            ok &= near565(px(x, y), (int) ((float) r * lum), (int) ((float) g * lum), (int) ((float) b * lum));
+        }
+    return ok;
+}
+
+/* A luminance bump map, TXFORMAT 21. ATI's Windows 98 (4.13.7189) and XP (6.13.3276) Direct3D drivers' surface
+   tables give L6V5U5 21 and V8U8 20, which their traces show; for 21 or 22 both write blend stage 0 as the bumped
+   unit's colour times T2's alpha into that unit (018001EAh for unit 0, decompiled), and every bump map's
+   BUMPENVLSCALE and BUMPENVLOFFSET to PP_LUM_MATRIX: [7:0] in sixteenths, [15:8] in 256ths, two's complement
+   (inferred of the offset). That layout (04003050h): an L6V5U5 du of 8 moves the environment map as a V8U8 du of 64,
+   L 63 at scale 1 leaves its colour, at 0.5 halves it, at -1 blacks it; L 0 at offset 0.25 quarters it; offset
+   -0.25 at scale 1 leaves three quarters. A V8U8 map, stage 0 off (04002050h), keeps its colour whatever the
+   register holds, as every traced draw (format 20, the register 0 to 9904h). */
+static void
+threed_bump_luminance_tests(void)
+{
+    static const struct {
+        uint16_t texel; /* L [15:10], V [9:5], U [4:0] */
+        uint32_t lum;   /* PP_LUM_MATRIX */
+        float    times;
+    } cases[] = {
+        { 0xfc08, 0x0010, 1.0f  },
+        { 0xfc08, 0x0008, 0.5f  },
+        { 0xfc08, 0x00f0, 0.0f  },
+        { 0x0008, 0x4000, 0.25f },
+        { 0xfc08, 0xc010, 0.75f },
+    };
+    const float zero[2] = { 0.0f, 0.0f };
+    int         ok      = 1;
+
+    threed_open();
+    micro_level(R3D_TEX, 16);
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (4u << 8) | (4u << 12) | (1u << 24)); /* RGB565, 16x16, set 1 */
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 0x08);
+    wr(R3D_PP_TXCBLEND(0), 0x018001ea); /* T0 colour times T2 alpha, into T0 too */
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_PP_TXCBLEND(1), 0x0081000a); /* T0 colour times 1 */
+    wr(R3D_PP_TXABLEND(1), 0x00811005);
+    wr(R3D_PP_ROT_MATRIX_0, 0x09000000);
+    wr(R3D_PP_ROT_MATRIX_1, 0x08000100);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    wr(R3D_PP_TXFILTER(2), 0);
+    wr(R3D_PP_TXFORMAT(2), 21 | (4u << 8) | (4u << 12)); /* L6V5U5, 16x16, set 0 */
+    wr(R3D_PP_TXOFFSET(2), FB + R3D_TEX + 0x1000);
+    wr(R3D_PP_CNTL, 0x04003050);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        for (unsigned i = 0; i < 16 * 16; i++)
+            memcpy(&dev->svga.vram[R3D_TEX + 0x1000 + i * 2], &cases[k].texel, 2);
+        wr(R3D_PP_LUM_MATRIX, cases[k].lum);
+        d3d_textured_quad(16.0f, 2, zero, 1.0f);
+        ok &= level_lit(cases[k].times);
+    }
+    CHECK(ok);
+
+    bump_map(&dev->svga.vram[R3D_TEX + 0x1000], FB + R3D_TEX + 0x1000, 0, 64, 0, 16);
+    wr(R3D_PP_LUM_MATRIX, 0x0008);
+    wr(R3D_PP_CNTL, 0x04002050);
+    d3d_textured_quad(16.0f, 2, zero, 1.0f);
+    CHECK(level_moved(8, 0, 0));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -9883,6 +10008,64 @@ threed_cube_map_tests(void)
         ok &= (d3d_cube_quad(dirs[0], one) == cube565(0, 1, 3)) && (d3d_cube_quad(dirs[5], one) == cube565(5, 1, 3));
     }
     CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Cube faces of sizes of their own (Mesa radeon_reg.h): face 0 of TXFORMAT's WIDTH and HEIGHT, faces 1-4 of
+   PP_CUBIC_FACES' four, face 5 of TXFORMAT's F5_WIDTH and F5_HEIGHT, each sampled at its own size. RGB565 faces in
+   rows, 4 KB apart: +X 16x16, -X 32x32, +Y 16x32, -Y 32x16, +Z 16x16, -Z 32x16. Each face's direction reads it at
+   face coordinates (27/64, 55/64): texel (6, 13) of 16, (13, 27) of 32. The same faces micro tiled are not drawn
+   (threed_cube_map_tests: nor faces whose rows are padded to 32 bytes). */
+static void
+threed_cube_face_size_tests(void)
+{
+    static const unsigned lw[6]      = { 4, 5, 4, 5, 4, 5 };
+    static const unsigned lh[6]      = { 4, 5, 5, 4, 4, 4 };
+    static const float    sc         = -0.15625f; /* 2 (27/64) - 1 */
+    static const float    tc         = 0.71875f;  /* 2 (55/64) - 1 */
+    static const float    one[4]     = { 1.0f, 1.0f, 1.0f, 1.0f };
+    const float           dirs[6][3] = {
+        { 1.0f,  -tc,   -sc   },
+        { -1.0f, -tc,   sc    },
+        { sc,    1.0f,  tc    },
+        { sc,    -1.0f, -tc   },
+        { sc,    -tc,   1.0f  },
+        { -sc,   -tc,   -1.0f },
+    };
+    uint32_t faces = 0;
+    int      ok    = 1;
+
+    threed_open();
+    for (unsigned f = 0; f < 6; f++) {
+        const uint32_t at = R3D_TEX + f * 0x1000;
+
+        for (unsigned v = 0; v < (1u << lh[f]); v++)
+            for (unsigned u = 0; u < (1u << lw[f]); u++) {
+                const uint16_t texel = cube565(f, u, v);
+
+                memcpy(&dev->svga.vram[at + v * (2u << lw[f]) + u * 2], &texel, 2);
+            }
+        if (f < 5)
+            wr(R3D_PP_CUBIC_OFFSET(0, f), FB + at);
+        if ((f >= 1) && (f <= 4))
+            faces |= (lw[f] | (lh[f] << 4)) << (8 * (f - 1));
+    }
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 4 | (lw[0] << 8) | (lh[0] << 12) | (lw[5] << 16) | (lh[5] << 20) | TXFORMAT_CUBIC | TXFORMAT_PERSPECTIVE);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000);
+    wr(R3D_PP_CUBIC_FACES(0), faces);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000a); /* T0 colour times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00811005);
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    for (unsigned f = 0; f < 6; f++)
+        ok &= d3d_cube_quad(dirs[f], one) == cube565(f, (27u << lw[f]) >> 6, (55u << lh[f]) >> 6);
+    CHECK(ok);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000 + 0x08); /* micro tiled */
+    CHECK(d3d_cube_quad(dirs[1], one) == 0);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX + 5 * 0x1000);
+    wr(R3D_PP_CUBIC_FACES(0), (faces & ~0xffu) | 0x33); /* -X 8x8: rows of 16 bytes padded to 32 */
+    CHECK(d3d_cube_quad(dirs[1], one) == 0);
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -12380,6 +12563,7 @@ main(void)
     threed_texture_tests();
     threed_rgba8888_tests();
     threed_texture_endian_tests();
+    threed_signed_texel_tests();
     threed_vertex_order_tests();
     threed_strip_winding_tests();
     threed_snap_tests();
@@ -12393,6 +12577,7 @@ main(void)
     threed_combine_tests();
     threed_bus_texture_tests();
     threed_bump_tests();
+    threed_bump_luminance_tests();
     threed_three_units_tests();
     threed_three_stages_tests();
     threed_temp_tests();
@@ -12403,6 +12588,7 @@ main(void)
     threed_yuv_texture_tests();
     threed_npot_texture_tests();
     threed_cube_map_tests();
+    threed_cube_face_size_tests();
     threed_planar_yuv_texture_tests();
     threed_planar_chroma_tests();
     threed_planar_subsampling_tests();

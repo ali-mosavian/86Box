@@ -49,10 +49,13 @@
  *          GART, is copied in through the memory controller at each draw
  *          packet that samples it (vid_ati_stage.c), its whole chain.
  *          Either is read through the swap TXFORMAT's and TXOFFSET's
- *          ENDIAN give its bytes (texel_swap).
+ *          ENDIAN give its bytes (texel_swap), and PP_TEX_SIZE's
+ *          SIGNED_RGB and SIGNED_ALPHA take its channels as two's
+ *          complement (signed_channels).
  *          A cube map (CUBIC_MAP_ENABLE) is gfx3d's, its six faces'
  *          chains read as one span, its unit's S, T and Q the direction
- *          it looks along.
+ *          it looks along, its faces of TXFORMAT's, CUBIC_FACES' and F5's
+ *          sizes (face_spans).
  *
  *          The rasterizer draws inside RE_WIDTH_HEIGHT, its bottom-right
  *          corner inclusive, and from RE_TOP_LEFT while PP_CNTL's
@@ -78,7 +81,9 @@
  *          planar video [2]), one gfx3d planar YUV texture, and under
  *          its BUMP_MAP_ENABLE [26] unit 2 is gfx3d's bump map, its
  *          du/dv texels moving the coordinates of the unit BUMPED_MAP
- *          names by PP_ROT_MATRIX (ATI's XP driver, traces).
+ *          names by PP_ROT_MATRIX (ATI's XP driver, traces), an L6V5U5
+ *          map's luminance under PP_LUM_MATRIX taking the colour that
+ *          unit samples (luminance).
  *
  *          PP_CNTL's STIPPLE_ENABLE [0] keeps the pixels the stipple
  *          RAM's pattern sets (vid_ati_radeon_3d.c), RE_MISC's offsets
@@ -151,6 +156,9 @@
  *              into ANTI_ALIAS) and glBitmap through the stipple.
  *
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
+ *              InitATISurfInfo (the bump surfaces' formats 20 to 22),
+ *              Rad1SetRenderStateToHw (PP_LUM_MATRIX, and blend stage 0
+ *              for a luminance map), SetCubeMapSize0,
  *              UpdateTextureContext, SetChromaKey and
  *              InitHWRegistersToD3DRenderStates (the colour key, the
  *              line pattern's top byte, BORDER_MODE on every
@@ -216,6 +224,11 @@
  *              location resets the count to the value written", and
  *              ZB_ZPASS_ADDR [31:2], whose write stores it there: the
  *              R100's registers' successors.
+ *
+ *          [13] ati3d1ag.dll of ATI's Windows 98 driver 4.13.7189,
+ *              decompiled: its bump surfaces' formats and its state
+ *              emit, PP_LUM_MATRIX and blend stage 0 for a luminance
+ *              map, as XP's [5].
  *
  * Authors: Ali Mosavian
  *
@@ -518,14 +531,20 @@ clipping(const radeon_t *dev, gfx3d_state_t *st)
    U Y0 V Y1, their names the dword's bytes from the top: the X server
    draws YUY2 with the first and UYVY with the second [2]. DUDV88 (18) and 20, under which ATI's
    XP driver keeps V8U8 texels (traces), are du/dv maps: a bump map's,
-   and a stage's as du + 128 red and dv + 128 green (modelled). */
+   and a stage's as du + 128 red and dv + 128 green (modelled). 21 is
+   L6V5U5, a du/dv map with a luminance: ATI's Windows 98 and XP drivers'
+   surface tables give a bump surface of 16 bits 20 with U in [7:0] and
+   21 with U in [4:0] (22 X8L8V8U8, not drawn) [5][13]. Their traces
+   show 20 alone, as neither enumerates L6V5U5, so the chip's reading of
+   21 is inferred; Mesa's LDUDV655 (19), which no driver writes, is not
+   drawn. */
 static int
 texel_format(unsigned f, gfx3d_format_t *out)
 {
     static const struct {
         int8_t  ok;
         uint8_t fmt;
-    } formats[21] = {
+    } formats[] = {
         { 1, GFX3D_FMT_I8       },
         { 1, GFX3D_FMT_AI88     },
         { 1, GFX3D_FMT_RGB332   },
@@ -547,9 +566,10 @@ texel_format(unsigned f, gfx3d_format_t *out)
         { 1, GFX3D_FMT_DUDV88   },
         { 0, 0                  },
         { 1, GFX3D_FMT_DUDV88   },
+        { 1, GFX3D_FMT_L6V5U5   },
     };
 
-    if ((f >= 21) || !formats[f].ok)
+    if ((f >= (sizeof(formats) / sizeof(formats[0]))) || !formats[f].ok)
         return 0;
     *out = (gfx3d_format_t) formats[f].fmt;
     return 1;
@@ -822,6 +842,21 @@ texel_swap(const radeon_t *dev, unsigned u)
         ^ radeon_mc_swap_xor(reg(dev, R3D_PP_TXOFFSET(u)));
 }
 
+/* PP_TEX_SIZE's SIGNED_RGB [30] and SIGNED_ALPHA [31] [1] as gfx3d's
+   signed channels: unit u's colour channels and alpha two's complement,
+   read biased by half. No driver sets them: Mesa writes the register for
+   NON_POWER2 textures, ATI's drivers for every texture, their sizes
+   alone (traces). Read for either size rule, the register being the
+   unit's (inferred); how the chip's stages read such a texel, and its
+   effect on block, YUV and bump formats, no source gives. */
+static unsigned
+signed_channels(const radeon_t *dev, unsigned u)
+{
+    const uint32_t size = reg(dev, R3D_PP_TEX_SIZE(u));
+
+    return ((size & TEX_SIZE_SIGNED_RGB) ? GFX3D_SIGNED_RGB : 0) | ((size & TEX_SIZE_SIGNED_ALPHA) ? GFX3D_SIGNED_ALPHA : 0);
+}
+
 /* PP_CNTL's PLANAR_YUV [20] with units 0 to 2 enabled: units 1 and 2
    give unit 0 its U and V [2], and only unit 0 is sampled. */
 static int
@@ -902,30 +937,78 @@ planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
     return 1;
 }
 
-/* The engine addresses of the faces unit u samples, each holding a whole
-   chain: TXOFFSET's [31:5] alone, or under TXFORMAT's CUBIC_MAP_ENABLE
-   [30] a cube map's six, faces 0-4 (+X, -X, +Y, -Y, +Z) at
-   PP_CUBIC_OFFSET_Tu_0-4 [31:5] and face 5 (-Z) at TXOFFSET (ATI's XP
-   Direct3D driver, trace and video memory). Their number; 0 for a cube
-   map whose faces are not all of TXFORMAT's size, in its F5 fields
-   [23:16] and CUBIC_FACES' four (not drawn, modelled). */
+/* The engine addresses of the faces unit u samples: TXOFFSET's [31:5]
+   alone, or under TXFORMAT's CUBIC_MAP_ENABLE [30] a cube map's six,
+   faces 0-4 (+X, -X, +Y, -Y, +Z) at PP_CUBIC_OFFSET_Tu_0-4 [31:5] and
+   face 5 (-Z) at TXOFFSET (ATI's XP Direct3D driver, trace and video
+   memory). Their number. */
 static unsigned
 faces(const radeon_t *dev, unsigned u, uint32_t addr[GFX3D_CUBE_FACES])
 {
-    const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
-    const uint32_t size   = (format >> 8) & 0xff; /* WIDTH and HEIGHT */
     const uint32_t offset = reg(dev, R3D_PP_TXOFFSET(u)) & ~0x1fu;
 
-    if (!(format & TXFORMAT_CUBIC)) {
+    if (!(reg(dev, R3D_PP_TXFORMAT(u)) & TXFORMAT_CUBIC)) {
         addr[0] = offset;
         return 1;
     }
-    if ((((format >> 16) & 0xff) != size) || (reg(dev, R3D_PP_CUBIC_FACES(u)) != size * 0x01010101u))
-        return 0;
     for (unsigned f = 0; f < GFX3D_CUBE_FACES - 1; f++)
         addr[f] = reg(dev, R3D_PP_CUBIC_OFFSET(u, f)) & ~0x1fu;
     addr[GFX3D_CUBE_FACES - 1] = offset;
     return GFX3D_CUBE_FACES;
+}
+
+/* The size of face f of unit u's faces, its log2 width under its log2
+   height, a nibble each [1]: face 0's TXFORMAT's WIDTH [11:8] and HEIGHT
+   [15:12], faces 1-4's PP_CUBIC_FACES' FACE_WIDTH_f and FACE_HEIGHT_f,
+   a byte a face from [7:0], face 5's TXFORMAT's F5_WIDTH [19:16] and
+   F5_HEIGHT [23:20]. */
+static uint32_t
+face_size(const radeon_t *dev, unsigned u, unsigned f)
+{
+    const uint32_t format = reg(dev, R3D_PP_TXFORMAT(u));
+
+    if (f == 0)
+        return (format >> 8) & 0xff;
+    if (f < GFX3D_CUBE_FACES - 1)
+        return (reg(dev, R3D_PP_CUBIC_FACES(u)) >> (8 * (f - 1))) & 0xff;
+    return (format >> 16) & 0xff;
+}
+
+/* The bytes each of unit u's n faces spans from its address, t holding
+   their sizes: the whole chain of t's levels, faces of TXFORMAT's size
+   as every driver writes them (Mesa radeon_texstate.c; ATI's XP driver,
+   SetCubeMapSize0 [5]); else, a face of a size of its own, gfx3d's
+   face_sizes, each face its first level, the one such a map samples.
+   gfx3d reads such a face in rows its width apart and every face
+   through the one texel order, so it is drawn where the chip lays each
+   face so: in rows of whole 32-byte pitches, untiled; 0 for others (not
+   drawn). Faces of their own sizes no driver writes. */
+static int
+face_spans(const radeon_t *dev, unsigned u, unsigned n, uint32_t tiling, gfx3d_texture_t *t, uint32_t *span)
+{
+    const unsigned f = reg(dev, R3D_PP_TXFORMAT(u)) & 0x1f;
+    int            block;
+    const unsigned bytes = radeon_3d_texel_bytes(f, &block);
+
+    for (unsigned k = 1; k < n; k++)
+        t->face_sizes |= face_size(dev, u, k) != face_size(dev, u, 0);
+    if (t->face_sizes)
+        t->levels = 1;
+    for (unsigned k = 0; k < n; k++) {
+        const uint32_t       size = face_size(dev, u, k);
+        const unsigned       lw   = size & 0xf;
+        const unsigned       lh   = size >> 4;
+        const radeon_level_t lv   = radeon_3d_level(f, lw, lh, tiling, 0);
+
+        span[k] = radeon_3d_level(f, lw, lh, tiling, t->levels).offset;
+        if (!t->face_sizes)
+            continue;
+        if ((lv.tiling != RADEON_TILE_LINEAR) || (lv.pitch != elements(lw, 0, block) * bytes))
+            return 0;
+        t->face_log2_width[k]  = lw;
+        t->face_log2_height[k] = lh;
+    }
+    return 1;
 }
 
 /* TXFORMAT's CHROMA_KEY_ENABLE [29]: a texel is keyed where PP_MISC's
@@ -968,8 +1051,8 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     int            block;
     const unsigned bytes = radeon_3d_texel_bytes(f, &block);
     uint32_t       addr[GFX3D_CUBE_FACES];
+    uint32_t       span[GFX3D_CUBE_FACES];
     unsigned       n;
-    uint32_t       chain;
     uint32_t       lo = UINT32_MAX;
     uint32_t       hi = 0;
     uint32_t       base;
@@ -978,11 +1061,12 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
     gfx3d_texture_reset(t);
     if (!texel_format(f, &t->format))
         return 0;
-    t->log2_width  = lw;
-    t->log2_height = lh;
-    t->levels      = MIN(((filter >> 16) & 0xf), MAX(lw, lh)) + 1;
-    t->opaque      = !(format & 0x40) && (f != 0);
-    t->byte_xor    = texel_swap(dev, u);
+    t->log2_width      = lw;
+    t->log2_height     = lh;
+    t->levels          = MIN(((filter >> 16) & 0xf), MAX(lw, lh)) + 1;
+    t->opaque          = !(format & 0x40) && (f != 0);
+    t->byte_xor        = texel_swap(dev, u);
+    t->signed_channels = signed_channels(dev, u);
     /* a 4:2:2 texel takes its own pair's chroma, as ATI's Rage 128 and
        Mach64 texels do (modelled); it converts by BT.601 whatever
        TXFILTER's YUV_TO_RGB [20] and YUV_TEMPERATURE [21] say, every
@@ -1000,12 +1084,12 @@ texture(radeon_t *dev, unsigned u, unsigned slot, gfx3d_texture_t *t)
         return planar_texture(dev, slot, t);
     if (format & 0x80)
         return !block && npot_texture(dev, u, slot, bytes, t);
-    if (!(n = faces(dev, u, addr)))
+    n = faces(dev, u, addr);
+    if (!face_spans(dev, u, n, tiling << 2, t, span))
         return 0;
-    chain = radeon_3d_level(f, lw, lh, tiling << 2, t->levels).offset;
     for (unsigned k = 0; k < n; k++) {
         lo = MIN(lo, addr[k]);
-        hi = MAX(hi, addr[k] + chain);
+        hi = MAX(hi, addr[k] + span[k]);
     }
     if (!texels(dev, lo, hi - lo, slot, t, &base))
         return 0;
@@ -1043,16 +1127,18 @@ bump_mapping(const radeon_t *dev)
 }
 
 /* The textures the enabled units read, in gfx3d's slots from 0: slot[u]
-   unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV and the
-   bump map's unit; perspective if one of them divides. */
+   unit u's, -1 for none, as for units 1 and 2 under PLANAR_YUV, or
+   R3D_SLOT_ONE for the bump map's unit, whose T2 the blend stages read
+   as one: the luminance its alpha holds on the chip gfx3d takes on the
+   bumped texel (luminance); perspective if one of them divides. */
 static void
 texturing(radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
     const uint32_t pp = reg(dev, R3D_PP_CNTL);
 
     for (unsigned u = 0; u < R3D_UNITS; u++) {
-        slot[u] = -1;
-        if (!(pp & PP_TEX_ENABLE(u)) || (u && planar(dev)) || ((u == R3D_BUMP_UNIT) && bump_mapping(dev))
+        slot[u] = ((u == R3D_BUMP_UNIT) && bump_mapping(dev)) ? R3D_SLOT_ONE : -1;
+        if (!(pp & PP_TEX_ENABLE(u)) || (u && planar(dev)) || (slot[u] == R3D_SLOT_ONE)
             || (st->textures >= GFX3D_MAX_TEXTURES))
             continue;
         if (texture(dev, u, st->textures, &st->texture[st->textures])) {
@@ -1118,14 +1204,38 @@ rot_row(uint32_t r, float row[2])
     row[1] = ldexpf((float) (r & 0x3ff), e - 9) * ((r & (1u << 10)) ? -1.0f : 1.0f);
 }
 
+/* PP_LUM_MATRIX (1D00h) as gfx3d's luminance of an L6V5U5 map: [7:0]
+   the scale in sixteenths, [15:8] the offset in 256ths, two's
+   complement, as ATI's drivers write Direct3D's BUMPENVLSCALE times 16
+   and BUMPENVLOFFSET times 256, each truncated to its byte [5][13]
+   (traces: -1.0 F0h; the offset's sign inferred by the scale's). They
+   write it for every bump map, but bring the luminance into the colour
+   only for a map that has one, 21 or 22: blend stage 0 takes the bumped
+   unit's colour times T2's alpha back into that unit [5][13], T2's
+   alpha the map's luminance after this register (inferred). Under 20,
+   V8U8, the stage stays off whatever it holds, the register 0 to 9904h
+   in their traces, which the luminance of L6V5U5 alone leaves as they
+   draw. gfx3d takes it on the bumped texel as it is sampled, T2 then
+   reading one (texturing): the drivers' stage then draws the same, but
+   for the alpha, which gfx3d takes it on and their stage does not (not
+   modelled). */
+static void
+luminance(const radeon_t *dev, gfx3d_bump_t *b)
+{
+    const uint32_t lum = reg(dev, R3D_PP_LUM_MATRIX);
+
+    b->luminance  = b->map.format == GFX3D_FMT_L6V5U5;
+    b->lum_scale  = (float) (int8_t) lum / 16.0f;
+    b->lum_offset = (float) (int8_t) (lum >> 8) / 256.0f;
+}
+
 /* The bump map, once the blend stages placed the textures: unit 2's du/dv
-   texels move the coordinates of the unit BUMPED_MAP [28:27] names, s by
-   PP_ROT_MATRIX_0's row and t by PP_ROT_MATRIX_1's, as gfx3d_bump_t
-   moves them. The map reads its coordinates at the slot of a unit that
-   reads them alike, else at the slot no texture takes, which its own
-   fill (bump_coord): with the bump map's unit, two units at most are
-   textures. PP_LUM_MATRIX is not modelled: no format the driver writes
-   has a luminance. */
+   texels, DUDV88's or L6V5U5's, move the coordinates of the unit
+   BUMPED_MAP [28:27] names, s by PP_ROT_MATRIX_0's row and t by
+   PP_ROT_MATRIX_1's, as gfx3d_bump_t moves them. The map reads its
+   coordinates at the slot of a unit that reads them alike, else at the
+   slot no texture takes, which its own fill (bump_coord): with the bump
+   map's unit, two units at most are textures. */
 static void
 bumping(radeon_t *dev, gfx3d_state_t *st)
 {
@@ -1136,7 +1246,8 @@ bumping(radeon_t *dev, gfx3d_state_t *st)
 
     dev->r3d.bump_coord = -1;
     if (!bump_mapping(dev) || (bumped >= R3D_UNITS) || (slot[bumped] < 0)
-        || !texture(dev, R3D_BUMP_UNIT, GFX3D_MAX_TEXTURES, &b->map) || (b->map.format != GFX3D_FMT_DUDV88))
+        || !texture(dev, R3D_BUMP_UNIT, GFX3D_MAX_TEXTURES, &b->map)
+        || ((b->map.format != GFX3D_FMT_DUDV88) && (b->map.format != GFX3D_FMT_L6V5U5)))
         return;
     for (unsigned u = 0; (u < R3D_UNITS) && (coord < 0); u++)
         if ((slot[u] >= 0) && coords_alike(dev, u, &st->texture[slot[u]], R3D_BUMP_UNIT, &b->map))
@@ -1153,6 +1264,7 @@ bumping(radeon_t *dev, gfx3d_state_t *st)
     b->coord  = (unsigned) coord;
     rot_row(reg(dev, R3D_PP_ROT_MATRIX_0), b->matrix[0]);
     rot_row(reg(dev, R3D_PP_ROT_MATRIX_1), b->matrix[1]);
+    luminance(dev, b);
 }
 
 /* PP_CNTL's STIPPLE_ENABLE [0]: a pixel is kept where row

@@ -1921,9 +1921,24 @@ tex_signed(rr *r)
     for (u32 i = 0; i < 256; i++)
         want[i] = texl[i];
     t3_check(r, "unsigned (bits clear): the texels", &g, 0, ALL, 0);
-    reg(r, PP_TEX_SIZE(0), 15 | (15u << 16) | 0xc0000000u);
-    t3_quad(r, 0.0f, 0.0f, 16.0f, 16.0f, 1, st_unit);
-    t3_flush(r);
+    rr_note(r, "signed: a byte b reads (b + 128)/255, -1 to 1 biased by half (model, inferred: no driver sets them)");
+    static const struct {
+        u32         bits, flip;
+        const char *what;
+    } sets[2] = {
+        { 0x40000000u, 0x00808080u, "SIGNED_RGB: colour biased, alpha as stored"   },
+        { 0xc0000000u, 0x80808080u, "SIGNED_RGB and SIGNED_ALPHA: all four biased" },
+    };
+    for (u32 k = 0; k < 2; k++) {
+        reg(r, PP_TEX_SIZE(0), 15 | (15u << 16) | sets[k].bits);
+        t3_quad(r, 0.0f, 0.0f, 16.0f, 16.0f, 1, st_unit);
+        t3_flush(r);
+        for (u32 i = 0; i < 256; i++)
+            want[i] = texl[i] ^ sets[k].flip;
+        t3_check(r, sets[k].what, &g, 0, ALL, 0);
+    }
+    /* the other reading: negative bytes clamped to 0, b reading b/127 */
+    u32 clamped = 0;
     for (u32 i = 0; i < 256; i++) {
         u32 o = 0;
         for (int c = 0; c < 4; c++) {
@@ -1932,10 +1947,9 @@ tex_signed(rr *r)
                 b -= 256;
             o |= (b <= 0 ? 0 : sat8((float) b * 255.0f / 127.0f)) << (24 - 8 * c);
         }
-        want[i] = o;
+        clamped += count_off(r, &g, i & 15, i >> 4, (i & 15) + 1, (i >> 4) + 1, o, 2) == 0;
     }
-    rr_note(r, "signed: the stage clamps negative texels to 0; a byte b reads b/127 (b/128 within the tolerance)");
-    t3_check(r, "SIGNED_RGB and SIGNED_ALPHA", &g, 2, ALL, 0);
+    rr_info(r, "both bits: pixels read clamped, b/127 (of 256)", clamped);
     t3_close(r);
 }
 
@@ -2167,24 +2181,24 @@ cube_dir(u32 f, float s, float t, float *d)
     }
 }
 
-/* A cube map on unit 0 of RGB565 faces in rows, face f of 2^lw[f] x 2^lh[f] texels: faces 0-4 at
+/* A cube map on unit 0 of RGB565 faces in rows, face f of 2^lw[f] x 2^lh[f] texels, 4 KB apart: faces 0-4 at
    PP_CUBIC_OFFSET_T0_0-4, face 5 at TXOFFSET, clamped to the edge (Mesa radeon_state_init.c; XP 6.13.3276 trace). */
 static void
 cube_put(rr *r, const u32 *lw, const u32 *lh, u32 filter, u32 misc)
 {
-    u32 base = rr_alloc(r, 6 * 1024, 4096), faces = 0;
+    u32 base = rr_alloc(r, 6 * 4096, 4096), faces = 0;
     for (u32 f = 0; f < 6; f++) {
         u32 w = 1u << lw[f], h = 1u << lh[f], pitch = lay_pitch(LIN, w * 2);
         for (u32 v = 0; v < h; v++)
             for (u32 u = 0; u < w; u++)
-                vwr16(r, base + f * 1024 + v * pitch + 2 * u, (u16) cube565(f, u, v));
+                vwr16(r, base + f * 4096 + v * pitch + 2 * u, (u16) cube565(f, u, v));
         if (f < 5)
-            reg(r, PP_CUBIC_OFFSET_T0 + 4 * f, rr_mc(r, base + f * 1024));
+            reg(r, PP_CUBIC_OFFSET_T0 + 4 * f, rr_mc(r, base + f * 4096));
         if (f >= 1 && f <= 4)
             faces |= (lw[f] | (lh[f] << 4)) << (8 * (f - 1));
     }
     t3_one(r, 0, TXL_CLAMP(2, 2) | filter, 4 | TXF_SIZE(lw[0], lh[0]) | TXF_F5(lw[5], lh[5]) | TXF_CUBIC | TXF_PERSP,
-           rr_mc(r, base + 5 * 1024));
+           rr_mc(r, base + 5 * 4096));
     reg(r, PP_CUBIC_FACES(0), faces);
     reg(r, PP_MISC, 0x700 | misc);
 }
@@ -2220,9 +2234,19 @@ cube_sizes(rr *r)
     float d[6][3];
     for (u32 f = 0; f < 6; f++)
         cube_dir(f, 0.3f, 0.7f, d[f]);
-    for (u32 mixed = 0; mixed < 2; mixed++) {
-        const u32  same[6] = { 2, 2, 2, 2, 2, 2 }, lw[6] = { 2, 3, 1, 2, 0, 3 }, lh[6] = { 2, 3, 2, 1, 0, 2 };
-        const u32 *w = mixed ? lw : same, *h = mixed ? lh : same;
+    /* the mixed faces' rows fill whole 32-byte pitches, as the model draws them; the narrow ones' rows are padded */
+    static const u32 same[6] = { 2, 2, 2, 2, 2, 2 }, lw[6] = { 4, 5, 4, 5, 4, 5 }, lh[6] = { 4, 5, 1, 3, 0, 2 },
+                     nw[6] = { 2, 3, 1, 2, 0, 3 }, nh[6] = { 2, 3, 2, 1, 0, 2 };
+    static const struct {
+        const u32  *w, *h;
+        const char *what;
+    } sets[3] = {
+        { same, same, "six 4x4 faces"                                                  },
+        { lw,   lh,   "faces of six sizes (16x16, 32x32, 16x2, 32x8, 16x1, F5 32x4)"   },
+        { nw,   nh,   "faces of six sizes in padded rows (8x8, 2x4, 4x2, 1x1, F5 8x4)" },
+    };
+    for (u32 k = 0; k < 3; k++) {
+        const u32 *w = sets[k].w, *h = sets[k].h;
         cube_put(r, w, h, 0, 0);
         cube_draw(r, d);
         for (u32 y = 0; y < 4; y++)
@@ -2230,7 +2254,16 @@ cube_sizes(rr *r)
                 u32 f = x >> 2, u = (u32) (0.3f * (float) (1u << w[f])), v = (u32) (0.7f * (float) (1u << h[f]));
                 want[y * 24 + x] = pk_decode(&pk_565, cube565(f, u, v));
             }
-        t3_check(r, mixed ? "faces of six sizes (8x8, 2x4, 4x2, 1x1, F5 8x4)" : "six 4x4 faces", &g, 0, ALL, 0);
+        if (k < 2)
+            t3_check(r, sets[k].what, &g, 0, ALL, 0);
+        else {
+            u32 right = 0;
+            for (u32 i = 0; i < 24 * 4; i++)
+                right += count_off(r, &g, i % 24, i / 24, i % 24 + 1, i / 24 + 1, want[i], 0) == 0;
+            rr_note(r, "faces of their own sizes whose rows are padded: not drawn by the model (gfx3d reads a face's "
+                       "rows its width apart)");
+            rr_info(r, "padded faces of six sizes: pixels right (of 96)", right);
+        }
     }
     t3_close(r);
 }

@@ -205,6 +205,10 @@
 #define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
 #define TXFORMAT_ENDIAN_SHIFT 26         /* [27:26] ENDIAN: the texels' swap, as TXOFFSET's [1:0] */
 
+/* PP_TEX_SIZE */
+#define TEX_SIZE_SIGNED_RGB   0x40000000 /* the texels' colour channels are two's complement */
+#define TEX_SIZE_SIGNED_ALPHA 0x80000000 /* and their alpha */
+
 /* PP_FOG_COLOR */
 #define FOG_TABLE     0x01000000 /* table fog, else vertex fog */
 #define FOG_USE_SHIFT 25         /* [26:25] FOG_USE: 0 depth, 2 diffuse alpha, 3 specular alpha */
@@ -448,9 +452,14 @@ uint32_t radeon_gfx3d_zpass(radeon_t *dev);
 void     radeon_gfx3d_set_zpass(radeon_t *dev, uint32_t val, uint32_t mask);
 void     radeon_gfx3d_store_zpass(radeon_t *dev, uint32_t addr);
 
+/* The slot of a texture unit gfx3d has no texture of whose Tn reads one,
+   not zero: the bump map's (vid_ati_radeon_gfx3d.c). */
+#define R3D_SLOT_ONE (-2)
+
 /* vid_ati_radeon_combine.c: the blend stages PP_CNTL enables as the
    state's colour model, and its specular; slot[u] texture unit u's gfx3d
-   texture (-1: none), which it may reorder with the state's textures. */
+   texture (-1: none, R3D_SLOT_ONE: none, read as one), which it may
+   reorder with the state's textures. */
 void radeon_gfx3d_combine(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot);
 
 #endif /*VIDEO_ATI_RADEON_3D_H*/

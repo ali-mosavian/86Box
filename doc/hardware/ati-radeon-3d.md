@@ -606,10 +606,15 @@ Traced values: 80008803h (256×256 ARGB1555, XP in-box on AGP memory), 86h and C
 | 18 | DUDV88 | 2 | bump map (Mesa name) | drawn as 20 |
 | 19 | LDUDV655 | 2 | bump map with a luminance (Mesa name) | not drawn |
 | 20 | LDUDUV8888 (Mesa) | 2 | du in byte 0, dv in byte 1: ATI's XP driver stores V8U8 under it ([bump](#bump-mapping-registers)) | drawn |
+| 21 | L6V5U5 (ATI) | 2 | du [4:0], dv [9:5], two's complement, luminance [15:10] ([bump](#bump-mapping-registers)) | drawn (`threed_bump_luminance_tests`) |
+| 22 | X8L8V8U8 (ATI) | 4 | | not drawn |
 
 Sources: Mesa radeon_reg.h, radeon_tex.h and radeon_texstate.c (alpha forced to 1 without ALPHA_IN_MAP, which "doesn't
 work for luminance textures realized with I8 and ALPHA_IN_MAP not set"); xf86-video-ati radeon_exa_render.c (I8 with
-ALPHA_IN_MAP), radeon_reg.h (Y8) and radeon_textured_videofuncs.c (YUY2, UYVY); Linux r100.c (sizes).
+ALPHA_IN_MAP), radeon_reg.h (Y8) and radeon_textured_videofuncs.c (YUY2, UYVY); Linux r100.c (sizes). Codes 21 and 22:
+the surface tables of ATI's Direct3D drivers (XP 6.13.3276, Windows 98 4.13.7189, decompiled) map V8U8, L6V5U5 and
+X8L8V8U8 to 20, 21 and 22. Neither driver enumerates L6V5U5, so no trace holds 21 and its layout is Direct3D's
+(inferred).
 
 ### PP_TXOFFSET
 
@@ -633,6 +638,12 @@ in-box driver on the 7200 puts a texture at E884D000h in the AGP window (trace).
 | PP_TEX_PITCH_n | [13:5] | Row pitch in bytes − 32, a multiple of 32; every driver writes pitch − 32 |
 
 XP Catalyst 6.11's menu fade samples an ARGB8888 NON_POWER2 texture with TEX_SIZE 006F017Fh (384×112) (trace).
+
+No driver sets SIGNED_RGB or SIGNED_ALPHA: Mesa writes PP_TEX_SIZE for NON_POWER2 textures only, ATI's drivers for
+every texture, sizes alone (traces). The model reads them for any texture as gfx3d's signed channels: a byte b, two's
+complement, reads as (b + 128) / 255, so −128 is 0, 0 is one half and 127 is 1, the DOT3 bias taking it back to
+−1..1. That the bits apply without NON_POWER2, and how the stages read such a texel, are inferred
+(`threed_signed_texel_tests`).
 
 ### Cube maps and border colour
 
@@ -664,8 +675,14 @@ Direct3D's and GL's face tables agree, so what RIGHT_HAND_CUBE changes on the ch
 draws a cube map as gfx3d's: the unit's S, T and Q, times 1/W as the setup engine leaves them, are the direction,
 interpolated as they are; the face is that of its largest component, x before y before z on a tie, at GL's face
 coordinates, sampled with the unit's filters and wraps, no filter reading across faces. Every face holds a whole chain
-of TXFORMAT's size, laid out as a texture's; a cube map with a face of another size (F5, CUBIC_FACES) is not drawn. The
-faces are read as one span, from the lowest to past the highest face's chain.
+of TXFORMAT's size, laid out as a texture's. The faces are read as one span, from the lowest to past the highest face's
+chain.
+
+No driver writes faces of different sizes: Mesa and ATI's XP driver write every face at TXFORMAT's size. When F5 or a
+CUBIC_FACES field differs from TXFORMAT's size, the model samples each face at its own size, level 0 only
+(`threed_cube_face_size_tests`). It draws such a map only when each face's rows fill whole 32-byte pitches, untiled.
+gfx3d reads a face's rows one width apart, with one texel order for every face. A padded or tiled face of its own size
+is not drawn.
 
 ### Blend stages
 
@@ -798,8 +815,16 @@ its magnitude in 100h-1FFh, truncates both, and keeps e at −8 or above (0.001 
 PP_LUM_MATRIX (1D00h): [7:0] the luminance scale in sixteenths, two's complement (1.0 is 10h, −1.0 F0h, 0.3 is 4);
 [15:8] the offset in 256ths, as the low byte of offset × 256 (0.5 and −0.5 both give 80h, 1.0 gives 0). The driver
 writes 10h for plain BUMPENVMAP. It does not report D3DTEXOPCAPS_BUMPENVMAPLUMINANCE, and it programs that operation
-as BUMPENVMAP with the scale and offset in this register, so nothing in PP_CNTL or the blend stages turns luminance
-on or off.
+as BUMPENVMAP with the scale and offset in this register. Traced draws hold 0, 4h, 8h, 10h, 20h, 40h, F0h, 4000h,
+4018h, 8000h and 9904h with a format-20 map; blend stage 0 stays off and the colour does not change.
+
+The decompiled state emit of both ATI drivers (XP Rad1SetRenderStateToHw, and the Windows 98 driver's) treats a map
+of format 21 or 22 differently. It turns blend stage 0 on as the bumped unit's colour times T2's alpha, written back
+to that unit (TXCBLEND_0 018001EAh for unit 0: T0_EQ_TCUR). The model takes this as the chip carrying the map's
+luminance, after PP_LUM_MATRIX, in T2's alpha (inferred). It applies the register only to an L6V5U5 map (21), as
+gfx3d's luminance: each bumped texel is multiplied by L × scale + offset, L the map's 6 bits over 63. T2 then reads
+one, so the drivers' stage 0 draws the same colour. Under V8U8 the register changes nothing, as the traces show. The
+offset's sign is inferred from the scale's, and the bumped texel's alpha is scaled too (`threed_bump_luminance_tests`).
 
 How the driver lays out a draw (traces):
 
@@ -812,7 +837,7 @@ How the driver lays out a draw (traces):
 - The only bump format the driver enumerates is V8U8. It programs it as format 20 (Mesa's LDUDUV8888, 4 bytes in
   Linux's checker), but video memory holds the V8U8 texels as they are: 2 bytes, du in byte 0 and dv in byte 1,
   two's complement, micro-tiled, 8 KB for a 64×64 map (a dump of the aperture while the probe drew). Format 20
-  then has no luminance, and nothing in the driver's draws exercises PP_LUM_MATRIX.
+  then has no luminance.
 - At each change of layout one state block with BUMPED_MAP 2 or BUMP_MAP_ENABLE off comes before the new
   layout's blocks.
 
@@ -1508,6 +1533,7 @@ The 3D functions:
 | `threed_combine_tests` | Two modulating stages, T0 + T1, BLEND, ADDSIGNED, SUBTRACT, SUBTRACT reading unit 2, DOT3 at ×4, its sum in alpha but with DOT_ALPHA_DONT_REPLICATE |
 | `threed_bus_texture_tests` | Textures outside VRAM re-read at each draw |
 | `threed_bump_tests` | PP_ROT_MATRIX's rows and halves, the bump map's own set, behind the GART, 3DMark 2000's shared set, three sets |
+| `threed_bump_luminance_tests` | An L6V5U5 map under the drivers' stage 0: PP_LUM_MATRIX scale 1, 0.5, −1, offset 0.25 and −0.25; a V8U8 map unchanged |
 | `threed_three_units_tests` | 3DMark 2000's multi-texturing fill rate: one texture on three units over sets 0, 1 and 2, T0 + T1 + T2 |
 | `threed_three_stages_tests` | Three stages as ATI's drivers fold them, T1 read twice; a TFACTOR a stage, two values on combine units, three on register combiners |
 | `threed_temp_tests` | T0-T2_EQ_TCUR: a stage's output read as T0 (textured) and T1 (not), CURRENT too, kept past a later stage, the alpha alone, a DOT3 sum in T0's alpha |
@@ -1533,6 +1559,7 @@ The 3D functions:
 | `threed_zbias_tests` | ZBIAS_FACTOR as gfx3d's slope-scaled depth bias under ZBIAS_ENABLE_TRI only, the constant added on top |
 | `threed_w_buffer_tests` | DEPTH_FORMAT 7, 9, 11, SE_W0_RANGE under W0_NORMALIZE, the drivers' W clears |
 | `threed_cube_map_tests` | Faces at PP_CUBIC_OFFSET and TXOFFSET on each unit, both face orders, faces behind the GART, a bump map on a cube map's set |
+| `threed_cube_face_size_tests` | Faces of six sizes from TXFORMAT, CUBIC_FACES and F5, each at its own size; tiled or padded faces not drawn |
 | `threed_vertex_buffer_tests` | 2Fh with 28h and 2Ah, two arrays, 23h listed and indexed, with [1] 4 and 0, a TCL draw on the RV100 |
 | `threed_vc_swap_tests` | VC_SWAP 1-3 on vertex arrays stored swapped; a packet's own vertices unswapped |
 | `threed_mmio_draw_tests` | SE_VTX_FMT, SE_VF_CNTL WALK 3 and the vertex dwords through SE_PORT_DATA0 draw at the last; a new SE_VF_CNTL restarts; WALK 2 starts nothing |
@@ -1616,15 +1643,15 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Bump: gfx3d's interpreter draws it. du and dv are over 128; the bumped unit's LOD comes from its unmoved
   coordinates. The map reads the coordinates of unit 2's ST_ROUTE set in each traced layout: ATI's two-stage one,
   3DMark 2000's shared set and three sets (`threed_bump_tests`); which gfx3d slot carries them is the model's
-  plumbing, not the chip's; a map of a format other than 18 or 20 is not
-  drawn. PP_LUM_MATRIX is not modelled. A stage sampling a du/dv texture reads du + 128 as
-  red and dv + 128 as green.
-- Textures: codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters by the footprint rule, MAX_ANISO
+  plumbing, not the chip's; a map of a format other than 18, 20 or 21 is not
+  drawn. An L6V5U5 map's luminance under PP_LUM_MATRIX scales the bumped texel; T2 then reads one. A stage sampling a
+  du/dv texture reads du + 128 as red and dv + 128 as green.
+- Textures: codes 9, 13, 16, 17, 19 and 22 not drawn; PP_TEX_SIZE's SIGNED_RGB and SIGNED_ALPHA read biased by half; anisotropic filters by the footprint rule, MAX_ANISO
   5-7 as 16:1; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
   border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
   convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V subsampled 1, 2 or 4 on each axis,
-  filtered in their own planes by unit 0's filter when units 1 and 2 are linear; cube maps with faces of one size, no
-  filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
+  filtered in their own planes by unit 0's filter when units 1 and 2 are linear; cube maps of faces of their own sizes
+  at level 0, in whole 32-byte rows and untiled; no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
   Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
   buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare

@@ -496,7 +496,9 @@ the 2D engine's register for the destination cache, not RB2D_DSTCACHE_CTLSTAT at
   next stage's texture; blend stage 0 stays off. It converts BUMPENVMAT into PP_ROT_MATRIX's shared-exponent pairs
   and LSCALE and LOFFSET into PP_LUM_MATRIX even for plain BUMPENVMAP, and re-sends the whole state with each draw
   (traces; [registers](ati-radeon-3d.md#bump-mapping-registers)). 3DMark 2000's bump test draws with its bump map
-  on unit 2 and BUMPED_MAP 1 (PP_CNTL 0C002070h).
+  on unit 2 and BUMPED_MAP 1 (PP_CNTL 0C002070h). Its surface table maps L6V5U5 and X8L8V8U8 to formats 21 and 22.
+  For those formats its state emit turns blend stage 0 on as the bumped unit's colour times T2's alpha (decompiled,
+  as the Windows 98 driver's). No trace reaches that path, because V8U8 is the only bump format it enumerates.
 - Cube maps (6.13.3276, 7200): the HAL reports CUBEMAP and the TEXGEN vertex-processing cap; a cube map of six faces
   goes on unit 0 with CUBIC_MAP_ENABLE, faces 0-4 at CUBIC_OFFSET_T0_0-4 and face 5 at TXOFFSET_0, clamped to the
   last texel on both axes. Pre-transformed vertices carry the direction in ST0 and Q0. Direct3D's camera-space normal

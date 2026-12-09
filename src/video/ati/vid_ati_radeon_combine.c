@@ -46,6 +46,11 @@
  *          in a register no value read later holds, CURRENT and those
  *          Tn reading it after. T3_EQ_TCUR [27] is not modelled.
  *
+ *          A Tn of no texture reads zero, but the bump map's, which reads
+ *          one: ATI's drivers multiply a luminance map's luminance into
+ *          the bumped unit's colour as T2's alpha, which gfx3d has taken
+ *          on the bumped texel already (vid_ati_radeon_gfx3d.c).
+ *
  *          Relevant literature:
  *
  *          [1] Mesa, src/mesa/drivers/dri/radeon/server/radeon_reg.h
@@ -247,8 +252,8 @@ before(const unit_reads_t *r)
    first stage, then the unit before's output; TFACTOR the constant that
    holds the stage's; texture unit u the unit's own texel or the
    one the unit before passes on, zero for one gfx3d has no texture of
-   (slot[u] -1). 0 for an argument the units cannot read: specular, or
-   a texture neither. */
+   (slot[u] -1), one for R3D_SLOT_ONE. 0 for an argument the units cannot
+   read: specular, or a texture neither. */
 static int
 operand_of(unsigned code, int alpha_half, int comp, const int8_t *slot, const unit_reads_t *r, gfx3d_operand_t *o)
 {
@@ -277,9 +282,10 @@ operand_of(unsigned code, int alpha_half, int comp, const int8_t *slot, const un
             {
                 const int u = (int) (src - ARG_T0);
 
-                if ((u >= R3D_UNITS) || (slot[u] < 0))
+                if ((u >= R3D_UNITS) || (slot[u] < 0)) {
                     o->source = GFX3D_SOURCE_ZERO;
-                else if (u == r->texel)
+                    o->complement ^= (uint8_t) ((u < R3D_UNITS) && (slot[u] == R3D_SLOT_ONE));
+                } else if (u == r->texel)
                     o->source = GFX3D_SOURCE_TEXEL;
                 else if (u == r->passed)
                     o->source = before(r);
@@ -526,7 +532,8 @@ rc_reorder(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 
 /* Where the values the stages read by name are on the register
    combiners, a colour and an alpha each: CURRENT, the diffuse colour at
-   first, then T0 to T2, the gfx3d textures slot[n] or none. A stage's
+   first, then T0 to T2, the gfx3d textures slot[n] or none, zero or for
+   R3D_SLOT_ONE one, which no stage's output replaces. A stage's
    colour and alpha each go to a register no name the stage leaves holds,
    CURRENT and the Tn its T0-T2_EQ_TCUR set naming it after. An alpha the
    alphas read after a stage that put its DOT3 sum in alpha is that
@@ -541,6 +548,7 @@ typedef struct places_t {
     uint8_t rgb[NAMES]; /* gfx3d_rc_register_t */
     uint8_t alpha[NAMES];
     uint8_t sum[NAMES]; /* ZERO, or the register whose blue the alphas read */
+    uint8_t one[NAMES]; /* ZERO there reads one */
 } places_t;
 
 /* The registers a stage's result can go to, the spares first. */
@@ -552,9 +560,11 @@ rc_places(places_t *p, const int8_t *slot)
 {
     p->rgb[NAME_CURRENT]   = GFX3D_RC_PRIMARY;
     p->alpha[NAME_CURRENT] = GFX3D_RC_PRIMARY;
+    memset(p->one, 0, sizeof(p->one));
     for (unsigned n = 0; n < R3D_UNITS; n++) {
         p->rgb[NAME_T0 + n]   = (slot[n] >= 0) ? rc_texture[slot[n]] : GFX3D_RC_ZERO;
         p->alpha[NAME_T0 + n] = p->rgb[NAME_T0 + n];
+        p->one[NAME_T0 + n]   = slot[n] == R3D_SLOT_ONE;
     }
     memset(p->sum, GFX3D_RC_ZERO, sizeof(p->sum));
 }
@@ -636,7 +646,7 @@ rc_input(unsigned code, int alpha_half, int comp, unsigned k, const places_t *p)
         in.alpha = 0;
     } else
         in.reg = alpha ? p->alpha[x] : p->rgb[x];
-    return in;
+    return (p->one[x] && (in.reg == GFX3D_RC_ZERO)) ? complement(in) : in;
 }
 
 /* A stage's half as general stage k's, writing register to; DOT3 a
