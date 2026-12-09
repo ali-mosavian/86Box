@@ -6697,6 +6697,21 @@ mean565(uint16_t v, uint16_t a, uint16_t b)
     return near565(v, ((a >> 11) + (b >> 11)) * 4, (((a >> 5) & 63) + ((b >> 5) & 63)) * 2, ((a & 31) + (b & 31)) * 4);
 }
 
+/* An RGB565 pixel within a step of each channel of Y, U and V by
+   BT.601's studio swing, each channel rounded and held to 0-255. */
+static int
+near_yuv(uint16_t pixel, int y, int u, int v)
+{
+    const float l      = 1.164f * (float) (y - 16);
+    const float rgb[3] = { l + 1.596f * (float) (v - 128), l - 0.391f * (float) (u - 128) - 0.813f * (float) (v - 128),
+                           l + 2.018f * (float) (u - 128) };
+    int         c[3];
+
+    for (unsigned k = 0; k < 3; k++)
+        c[k] = (rgb[k] < 0.0f) ? 0 : ((rgb[k] > 255.0f) ? 255 : (int) (rgb[k] + 0.5f));
+    return near565(pixel, c[0], c[1], c[2]);
+}
+
 static void
 threed_open_card(const device_t *card)
 {
@@ -9124,12 +9139,33 @@ threed_yuv_texture_tests(void)
 }
 
 /* Planar video as the X server draws YV12 and I420 [xf86-video-ati
-   6.13.1 radeon_textured_videofuncs.c]: under PP_CNTL's PLANAR_YUV [20]
-   unit 0 holds Y8 texels, units 1 and 2 U and V of each 2x2 at half its
-   size, rounded up, each Y8 of no power-of-two size, units 1 and 2 on
-   coordinate set 1, YUV_TO_RGB on unit 0, every stage passing T0_COLOR.
-   A 12x6 Y of columns of two texels red and blue in turn, by BT.601,
-   drawn on a 12x12 quad, as one gfx3d texture. */
+   6.13.1 radeon_textured_videofuncs.c]: PP_CNTL 00107070h (PLANAR_YUV
+   [20] and three units and stages), unit 0 a Y8 plane of w x h at
+   R3D_TEX, linear, YUV_TO_RGB (11100003h), units 1 and 2 the U and V Y8
+   planes of cw x ch at R3D_TEX + 400h and + 800h on coordinate set 1,
+   clamped to the last texel with filter's MAG_FILTER and MIN_FILTER,
+   the X server's 3 linear; each NON_POWER2, in rows 64 bytes apart,
+   every stage passing T0 (C = T0_COLOR, A = B = 0). */
+static void
+planar_video(unsigned w, unsigned h, unsigned cw, unsigned ch, uint32_t filter)
+{
+    wr(R3D_PP_CNTL, 0x00107070);
+    for (unsigned n = 0; n < 3; n++) {
+        wr(R3D_PP_TXFILTER(n), n ? (0x11000000 | filter) : 0x11100003);
+        wr(R3D_PP_TXFORMAT(n), 8 | 0x80 | (n ? (1u << 24) : 0)); /* Y8, NON_POWER2, set 1 */
+        wr(R3D_PP_TXOFFSET(n), FB + R3D_TEX + 0x400 * n);
+        wr(R3D_PP_TEX_SIZE(n), n ? ((cw - 1) | ((ch - 1) << 16)) : ((w - 1) | ((h - 1) << 16)));
+        wr(R3D_PP_TEX_PITCH(n), 64 - 32);
+        wr(R3D_PP_TXCBLEND(n), 0x00802800);
+        wr(R3D_PP_TXABLEND(n), 0x00800500);
+    }
+    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+}
+
+/* Planar video's 4:2:0: units 1 and 2 hold U and V of each 2x2 at half
+   unit 0's size, rounded up. A 12x6 Y of columns of two texels red and
+   blue in turn, by BT.601, drawn on a 12x12 quad, as one gfx3d texture,
+   U and V nearest. */
 static void
 threed_planar_yuv_texture_tests(void)
 {
@@ -9149,23 +9185,91 @@ threed_planar_yuv_texture_tests(void)
             dev->svga.vram[R3D_TEX + 0x400 + (v >> 1) * 64 + (u >> 1)] = yuv[c][1];
             dev->svga.vram[R3D_TEX + 0x800 + (v >> 1) * 64 + (u >> 1)] = yuv[c][2];
         }
-    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_TEX_ENABLE(2) | PP_BLEND_ENABLE(0) | PP_BLEND_ENABLE(1) | PP_BLEND_ENABLE(2) | 0x00100000);
-    for (unsigned n = 0; n < 3; n++) {
-        wr(R3D_PP_TXFILTER(n), 0x11000000 | (n ? 0 : 0x00100000)); /* clamp to the last texel, YUV_TO_RGB */
-        wr(R3D_PP_TXFORMAT(n), 8 | 0x80 | (n ? (1u << 24) : 0));   /* Y8, NON_POWER2, set 1 */
-        wr(R3D_PP_TXOFFSET(n), FB + R3D_TEX + 0x400 * n);
-        wr(R3D_PP_TEX_SIZE(n), n ? (5 | (2u << 16)) : (11 | (5u << 16)));
-        wr(R3D_PP_TEX_PITCH(n), 64 - 32);
-        wr(R3D_PP_TXCBLEND(n), 0x0081000a);
-        wr(R3D_PP_TXABLEND(n), 0x00811005);
-    }
-    wr(R3D_SE_CNTL, SE_D3D | SE_PIX_CENTER_OGL);
+    planar_video(12, 6, 6, 3, 0);
     d3d_textured_quad(12.0f, 2, off, 1.0f);
     for (unsigned y = 0; y < 12; y++)
         for (unsigned x = 0; x < 12; x++)
             ok &= px((int) x, (int) y) == ((x & 2) ? 0x001f : 0xf800);
     CHECK(ok);
-    CHECK((dev->r3d.state.textures == 1) && (dev->r3d.state.texture[0].format == GFX3D_FMT_YUV420));
+    CHECK((dev->r3d.state.textures == 1) && (dev->r3d.state.texture[0].format == GFX3D_FMT_YUV_PLANAR)
+          && (dev->r3d.state.texture[0].chroma_log2[0] == 1) && (dev->r3d.state.texture[0].chroma_log2[1] == 1));
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* A chroma edge in planar video: an 8x8 Y of 10h, V 80h, U of columns
+   80h, 80h, E0h and E0h, drawn 1:1. Units 1 and 2 linear, as the X
+   server sets them, filter U and V at their own texels, pixel x's U
+   (x + 0.5) / 2 - 0.5 chroma texels in: pixels 3 and 4 a quarter and
+   three quarters from column 1 to 2. Nearest, each Y texel takes the U
+   it lies in, column x / 2. */
+static void
+threed_planar_chroma_tests(void)
+{
+    static const struct {
+        uint32_t filter; /* units 1 and 2's */
+        uint8_t  u[8];   /* the U pixel column x reads */
+    } cases[] = {
+        { 3, { 0x80, 0x80, 0x80, 0x98, 0xc8, 0xe0, 0xe0, 0xe0 } },
+        { 0, { 0x80, 0x80, 0x80, 0x80, 0xe0, 0xe0, 0xe0, 0xe0 } },
+    };
+    const float off[2] = { 0.0f, 0.0f };
+
+    threed_open();
+    memset(&dev->svga.vram[R3D_TEX], 0x10, 0x400);
+    memset(&dev->svga.vram[R3D_TEX + 0x800], 0x80, 0x400);
+    for (unsigned v = 0; v < 4; v++)
+        for (unsigned c = 0; c < 4; c++)
+            dev->svga.vram[R3D_TEX + 0x400 + v * 64 + c] = (c < 2) ? 0x80 : 0xe0;
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        int ok = 1;
+
+        planar_video(8, 8, 4, 4, cases[k].filter);
+        d3d_textured_quad(8.0f, 2, off, 1.0f);
+        for (unsigned y = 0; y < 8; y++)
+            for (unsigned x = 0; x < 8; x++)
+                ok &= near_yuv(px((int) x, (int) y), 0x10, cases[k].u[x], 0x80);
+        CHECK(ok);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Planar U and V of a size per axis, the units' sizes against Y's: an
+   8x8 Y of 10h, U 80h + 20h a chroma column and V 80h + 10h a chroma
+   row, nearest; 4x8 (half across, full down, as YV16) and 2x4 (a
+   quarter across, half down). Pixel (x, y) reads column x >> sx, row
+   y >> sy. */
+static void
+threed_planar_subsampling_tests(void)
+{
+    static const struct {
+        unsigned cw;
+        unsigned ch;
+        unsigned sx;
+        unsigned sy;
+    } cases[] = {
+        { 4, 8, 1, 0 },
+        { 2, 4, 2, 1 },
+    };
+    const float off[2] = { 0.0f, 0.0f };
+
+    threed_open();
+    memset(&dev->svga.vram[R3D_TEX], 0x10, 0x400);
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        int ok = 1;
+
+        for (unsigned v = 0; v < cases[k].ch; v++)
+            for (unsigned c = 0; c < cases[k].cw; c++) {
+                dev->svga.vram[R3D_TEX + 0x400 + v * 64 + c] = (uint8_t) (0x80 + 0x20 * c);
+                dev->svga.vram[R3D_TEX + 0x800 + v * 64 + c] = (uint8_t) (0x80 + 0x10 * v);
+            }
+        planar_video(8, 8, cases[k].cw, cases[k].ch, 0);
+        d3d_textured_quad(8.0f, 2, off, 1.0f);
+        for (unsigned y = 0; y < 8; y++)
+            for (unsigned x = 0; x < 8; x++)
+                ok &= near_yuv(px((int) x, (int) y), 0x10, (int) (0x80 + 0x20 * (x >> cases[k].sx)),
+                               (int) (0x80 + 0x10 * (y >> cases[k].sy)));
+        CHECK(ok);
+    }
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -11361,6 +11465,8 @@ main(void)
     threed_npot_texture_tests();
     threed_cube_map_tests();
     threed_planar_yuv_texture_tests();
+    threed_planar_chroma_tests();
+    threed_planar_subsampling_tests();
     threed_level_tests();
     threed_anisotropy_tests();
     threed_perspective_tests();

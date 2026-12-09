@@ -747,19 +747,45 @@ planar(const radeon_t *dev)
     return (pp & PP_PLANAR_YUV) && ((pp & units) == units);
 }
 
+/* Of a plane n texels long on an axis of unit 0's n0, the log2 of the
+   texels a byte of it covers: the least of 0 to 2 that gives n0 over
+   it, rounded up; -1 for none. */
+static int
+chroma_shift(uint32_t n0, uint32_t n)
+{
+    for (unsigned s = 0; s <= 2; s++)
+        if (((n0 + (1u << s) - 1) >> s) == n)
+            return (int) s;
+    return -1;
+}
+
+/* Whether TXFILTER's texel filters are linear, magnifying and
+   minifying. */
+static int
+filters_linear(uint32_t filter)
+{
+    return (filter & 1) && (min_filters[(filter >> 1) & 0xf].texel == GFX3D_FILTER_LINEAR);
+}
+
 /* Unit 0 under PLANAR_YUV: its Y8 texels with the U and V of units 1 and
    2, each Y8 of its own size and pitch, as one gfx3d planar texture, its
-   three planes read as one span. U and V at half unit 0's size, rounded
-   up, as the X server draws YV12 and I420 [2], are gfx3d's YUV420, at a
-   quarter its YUV410; others are not drawn. U and V are filtered at Y's
-   texels, not at their own (not modelled). */
+   three planes read as one span. U and V of one size are subsampled on
+   each axis by its ratio to unit 0's, 1, 2 or 4, rounded up: the X
+   server's YV12 and I420 at half size [2], 4:2:0; others are not drawn.
+   Units 1 and 2 linear, as the X server sets them [2], filter U and V in
+   their own planes at Y's coordinates over that ratio, by unit 0's
+   filters (gfx3d's chroma_filtered); else each texel takes the U and V
+   it lies in. The chip scales each unit's set 1 coordinates by its own
+   size, which for an odd size differs from Y's over 2, and filters
+   each plane by its own unit's filter (not modelled). */
 static int
 planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
 {
     unit_rows_t p[3];
-    unsigned    shift = 0;
-    uint32_t    lo    = UINT32_MAX;
-    uint32_t    hi    = 0;
+    int         sx;
+    int         sy;
+    uint32_t    lo = UINT32_MAX;
+    uint32_t    hi = 0;
     uint32_t    base;
 
     for (unsigned u = 0; u < 3; u++) {
@@ -769,13 +795,14 @@ planar_texture(radeon_t *dev, unsigned slot, gfx3d_texture_t *t)
         lo = MIN(lo, p[u].addr);
         hi = MAX(hi, p[u].addr + (p[u].h - 1) * p[u].pitch + p[u].w);
     }
-    for (unsigned s = 2; s > 0; s--)
-        if ((p[1].w == p[2].w) && (p[1].h == p[2].h) && (p[1].w == ((p[0].w + (1u << s) - 1) >> s))
-            && (p[1].h == ((p[0].h + (1u << s) - 1) >> s)))
-            shift = s;
-    if (!shift)
+    sx = chroma_shift(p[0].w, p[1].w);
+    sy = chroma_shift(p[0].h, p[1].h);
+    if ((sx < 0) || (sy < 0) || (p[2].w != p[1].w) || (p[2].h != p[1].h))
         return 0;
-    t->format = (shift == 1) ? GFX3D_FMT_YUV420 : GFX3D_FMT_YUV410;
+    t->format          = GFX3D_FMT_YUV_PLANAR;
+    t->chroma_log2[0]  = (unsigned) sx;
+    t->chroma_log2[1]  = (unsigned) sy;
+    t->chroma_filtered = filters_linear(reg(dev, R3D_PP_TXFILTER(1))) && filters_linear(reg(dev, R3D_PP_TXFILTER(2)));
     one_level(t, p[0].w, p[0].h);
     if (!texels(dev, lo, hi - lo, slot, t, &base))
         return 0;

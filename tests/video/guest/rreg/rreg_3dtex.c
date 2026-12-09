@@ -1410,28 +1410,44 @@ planar_limits(rr *r)
 {
     if (!rr_case(r, "rreg-e-planar-limits",
                  "xf86-video-ati radeon_textured_videofuncs.c planar path: PLANAR_YUV, units 1 and 2 sample U and V "
-                 "with their own size (TEX_SIZE) from set 1"))
+                 "with their own size (TEX_SIZE) from set 1, each LINEAR in its own unit"))
         return;
     t3 g;
     if (!t3_open(r, &g, 16, 16, 6, BG))
         return;
-    rr_note(r, "Y 16x16; U and V 8x16 (4:2:2 planar), then 8x8 (4:2:0, the X server's YV12); nearest; RGB within "
-               "24 of BT.601");
-    for (u32 h420 = 0; h420 < 2; h420++) {
-        u32 ch = h420 ? 8 : 16, base = rr_alloc(r, 3 * 4096, 4096);
+    rr_note(r, "Y 16x16 of 2x2 blocks red and blue in turn; U and V 8x16 (4:2:2 planar), then 8x8 (4:2:0, the X "
+               "server's YV12), nearest; then 8x8 with every unit linear as X sets it, U and V bilinear in their own "
+               "planes; RGB within 24 of BT.601");
+    const struct {
+        u32         ch, filter;
+        const char *what;
+    } pass[3] = {
+        { 16, 0,                           "4:2:2 planar (U, V 8x16)"                                       },
+        { 8,  0,                           "4:2:0 planar (U, V 8x8)"                                        },
+        { 8,  TXL_MAG_LINEAR | TXL_MIN(1), "4:2:0 linear (the X server's YV12): U and V at their own texels" },
+    };
+    for (u32 k = 0; k < 3; k++) {
+        u32  ch = pass[k].ch, sy = ch == 8, base = rr_alloc(r, 3 * 4096, 4096);
+        ctex uv = { texl, 8, (int) ch, 2, 2, 0, 0 }; /* U in red, V in green, clamped to the last texel */
         for (u32 y = 0; y < 16; y++)
             for (u32 x = 0; x < 16; x++) {
-                const u8 *c = yuv_set[((x >> 1) + (h420 ? y >> 1 : y)) & 1];
+                const u8 *c = yuv_set[((x >> 1) + (y >> sy)) & 1];
                 vwr8(r, base + y * 64 + x, c[0]);
-                if (!(x & 1) && (!h420 || !(y & 1))) {
-                    vwr8(r, base + 4096 + (h420 ? y >> 1 : y) * 64 + (x >> 1), c[1]);
-                    vwr8(r, base + 8192 + (h420 ? y >> 1 : y) * 64 + (x >> 1), c[2]);
-                }
-                want[y * 16 + x] = yuv_rgb(c[0], c[1], c[2]);
+                texl[(y >> sy) * 8 + (x >> 1)] = argb_of(255, c[1], c[2], 0);
+            }
+        for (u32 y = 0; y < ch; y++)
+            for (u32 x = 0; x < 8; x++) {
+                vwr8(r, base + 4096 + y * 64 + x, (u8) CH(texl[y * 8 + x], 1));
+                vwr8(r, base + 8192 + y * 64 + x, (u8) CH(texl[y * 8 + x], 2));
+            }
+        for (u32 y = 0; y < 16; y++)
+            for (u32 x = 0; x < 16; x++) {
+                const u32 c = sample(&uv, at_px(0.0f, 1.0f, x, 16), at_px(0.0f, 1.0f, y, 16), pass[k].filter != 0);
+                want[y * 16 + x] = yuv_rgb(yuv_set[((x >> 1) + (y >> sy)) & 1][0], (int) CH(c, 1), (int) CH(c, 2));
             }
         for (u32 n = 0; n < 3; n++) {
-            t3_unit(r, n, TXL_CLAMP(2, 2) | (n ? 0 : TXL_YUV_RGB), 8 | TXF_NPOT | TXF_ROUTE(n ? 1 : 0),
-                    rr_mc(r, base + 4096 * n));
+            t3_unit(r, n, TXL_CLAMP(2, 2) | pass[k].filter | (n ? 0 : TXL_YUV_RGB),
+                    8 | TXF_NPOT | TXF_ROUTE(n ? 1 : 0), rr_mc(r, base + 4096 * n));
             reg(r, PP_TEX_SIZE(n), n ? (7 | ((ch - 1) << 16)) : (15 | (15u << 16)));
             reg(r, PP_TEX_PITCH(n), 64 - 32);
             t3_stage(r, n, 0x00802800, 0x00800500); /* C = T0, as X's every planar stage */
@@ -1440,7 +1456,7 @@ planar_limits(rr *r)
         const float st[8] = { 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f };
         t3_quad(r, 0.0f, 0.0f, 16.0f, 16.0f, 2, st);
         t3_flush(r);
-        t3_check(r, h420 ? "4:2:0 planar (U, V 8x8)" : "4:2:2 planar (U, V 8x16)", &g, 24, ALL, 0);
+        t3_check(r, pass[k].what, &g, 24, ALL, 0);
     }
     t3_close(r);
 }

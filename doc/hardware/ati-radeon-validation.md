@@ -100,6 +100,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_wrap_once_tests` | CLAMP_S and CLAMP_T 3, 5, 6 and 7, with and without BORDER_MODE, bilinear a map before and past the texture: mirror once to the last texel or the border, GL_CLAMP's half border at the edge, Mesa's GL modes and Direct3D's MIRRORONCE as ATI's XP driver writes them |
 | `threed_wrapen_tests` | TXFILTER's WRAPEN_S and WRAPEN_T as ATI's Direct3D driver sets them for D3DRS_WRAPn: S and T take the shorter way round the map, on a quad and a line |
 | `threed_anisotropy_tests` | MIN_FILTER 9-11 under MAX_ANISO as Mesa writes them for EXT_texture_filter_anisotropic, a map minified 4:1: 1:1 reads level 2, 2:1 level 1, 4:1 and 16:1 level 0 and the mean of the texels a pixel spans; a plain filter ignores MAX_ANISO |
+| `threed_planar_chroma_tests` | The X server's YV12 setup (radeon_textured_videofuncs.c): a U edge bilinear in its own plane with units 1 and 2 linear, each Y texel's U with them nearest |
+| `threed_planar_subsampling_tests` | Planar U and V of 4x8 and 2x4 under an 8x8 Y: the subsampling per axis from the units' sizes |
 | `threed_fog_source_tests` | Mesa's vertex fog, PP_FOG_COLOR source 0, fogs by the specular alpha, where Mesa puts the factor |
 | `threed_fog_table_tests` | Table fog as ATI's XP Direct3D driver loads it through 1D50h/1D54h, by depth under a Z buffer; under a W buffer by W over SE_W0_RANGE (W0_NORMALIZE), perspective-correct |
 | `threed_temp_tests` | TXCBLEND and TXABLEND's T0-T2_EQ_TCUR as ATI's XP Direct3D driver sets them for D3DTA_TEMP: the output read as Tn after, CURRENT too, colour and alpha apart |

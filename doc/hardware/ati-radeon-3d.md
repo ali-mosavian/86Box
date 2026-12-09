@@ -1149,8 +1149,17 @@ A 4:2:2 texture (VYUY422, YVYU422) is a NON_POWER2 unit with YUV_TO_RGB (xf86-vi
 TXFILTER 11100003h, PP_CNTL 1010h, stage 0 passing T0). Planar YV12 and I420 use PP_CNTL 00107070h: three Y8
 NON_POWER2 units, unit 0 the full-size Y plane from set 0, units 1 and 2 the U and V planes at half size from set
 1 (TEX_SIZE ((w+1)/2 − 1) | ((h+1)/2 − 1) << 16, TEX_PITCH align(pitch/2, 64) − 32), YUV_TO_RGB on unit 0 only,
-every stage passing T0. X sends two identical coordinate sets because the chip "can't premultiply same coord set by
-different texture size" (xf86-video-ati radeon_textured_videofuncs.c).
+every stage passing T0, all three TXFILTERs linear (MAG_FILTER and MIN_FILTER 1). X sends two identical coordinate
+sets because the chip "can't premultiply same coord set by different texture size" (xf86-video-ati
+radeon_textured_videofuncs.c): each unit scales its set by its own size and filters its own plane.
+
+The model draws the three units as one gfx3d planar texture (GFX3D_FMT_YUV_PLANAR). U and V, of one size, are
+subsampled on each axis by their ratio to Y's, 1, 2 or 4 rounded up, so 4:2:0, 4:2:2 planar, 4:1:0 and the mixes
+draw; other sizes do not. With units 1 and 2 linear, as X sets them, U and V are filtered bilinearly in their own
+planes at Y's coordinates over that ratio, then converted (gfx3d's chroma_filtered); with them nearest, each Y texel
+takes the U and V it lies in, converted before Y's filter (`threed_planar_chroma_tests`,
+`threed_planar_subsampling_tests`). The chroma takes unit 0's filter, and an odd size's chroma coordinate is Y's
+over 2, not set 1's scaled by the chroma's own size.
 
 ## Formats and arithmetic
 
@@ -1454,6 +1463,7 @@ The 3D functions:
 | `threed_dxt_tiled_tests` | DXT levels in tiles |
 | `threed_dxt35_tests` | DXT23 and DXT45 blocks: four colours with c0 < c1, DXT3's 4-bit alpha, DXT5's eight-level alpha |
 | `threed_yuv_texture_tests`, `threed_planar_yuv_texture_tests` | 4:2:2 byte orders, planar 4:2:0 |
+| `threed_planar_chroma_tests`, `threed_planar_subsampling_tests` | The X server's YV12 units: a U edge bilinear in its plane with units 1 and 2 linear, nearest without; U and V of 4x8 and 2x4 under an 8x8 Y |
 | `threed_anisotropy_tests` | MIN_FILTER 9-11 at MAX_ANISO 1:1 to 16:1 on a 4:1 minified map: the level and the samples' mean; a plain filter ignores MAX_ANISO |
 | `threed_npot_texture_tests` | NON_POWER2 size and pitch |
 | `threed_perspective_tests` | PERSPECTIVE_ENABLE on and off |
@@ -1513,7 +1523,7 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it (modelled so).
 - The anisotropic filter's taps, spacing and weights (modelled by the footprint rule), LOD selection,
-  YUV_TEMPERATURE and the YUV matrix.
+  YUV_TEMPERATURE and the YUV matrix; planar chroma at odd sizes and of filters other than unit 0's.
 - Colour formats 2, 11, 12 and 14 (no driver draws them); which colour byte RGB8 keeps and the alpha a blend reads
   of it; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian swaps.
 
@@ -1555,10 +1565,10 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Textures: RGBA8888, codes 9, 13, 16, 17 and 19 not drawn; anisotropic filters by the footprint rule, MAX_ANISO
   5-7 as 16:1; one NON_POWER2 level, no NON_POWER2 DXT, a NON_POWER2 map repeating, mirroring and meeting the
   border (codes 0, 1, 4, 6 under BORDER_MODE) at the next power of two; 4:2:2 texels take their own pair's chroma and
-  convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V filtered at Y's texels, 4:2:0 or
-  4:1:0 only; cube maps with faces of one size, no filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from
-  a primitive's first vertex, and not on cube maps. Textures outside
-  VRAM are copied through the memory controller at each draw that samples them.
+  convert by BT.601 whatever YUV_TO_RGB and YUV_TEMPERATURE say; planar U and V subsampled 1, 2 or 4 on each axis,
+  filtered in their own planes by unit 0's filter when units 1 and 2 are linear; cube maps with faces of one size, no
+  filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
+  Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
   buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare,
   anti-aliasing and occlusion counts are stored, not drawn.
