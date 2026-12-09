@@ -2445,8 +2445,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
    alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
-   operation, one held to a map short of its level, one fogged from a table at W, and one filtering a planar texture's
-   chroma in its planes. The device runs the other two
+   operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
+   chroma in its planes, and one filtered anisotropically. The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2757,6 +2757,17 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                            = st;
     refused.texture[0].chroma_filtered = 1;
     refused_draw_lands_in_memory(backend, "refused filtered chroma", &st, &refused, 0);
+
+    /* a texture filtered anisotropically */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
+    st.texture[0].mag_filter     = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter     = GFX3D_FILTER_LINEAR;
+    st.texture[0].mip_filter     = GFX3D_MIP_LINEAR;
+    refused                      = st;
+    refused.texture[0].max_aniso = 4;
+    refused_draw_lands_in_memory(backend, "refused anisotropy", &st, &refused, 0);
 
     /* fog from the depth table's rule at W */
     reset_memory();

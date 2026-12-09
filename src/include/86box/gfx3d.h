@@ -826,6 +826,16 @@ typedef struct gfx3d_texture_t {
        minimum level of detail holds it (OpenGL 1.2, "Mipmapping"): above 0 the texture minifies at that level or past
        it; 0 or below changes nothing. Read where lod_bias is, not by fixed spans. */
     float              min_lod;
+    /* anisotropic filtering under GFX3D_LOD_FOOTPRINT and _FOOTPRINT_LINEAR, by EXT_texture_filter_anisotropic's
+       footprint rule: 0 or 1 off, else the most samples a pixel takes, 16 at most. With Pmax and Pmin the longer and
+       shorter of a pixel's derivatives across, (du/dx, dv/dx), and down, in texels of the base level, the one down
+       the longer when they are as long, a pixel that minifies samples N = min(ceil(Pmax / Pmin), max_aniso) times
+       by the min and mip filters at the level of detail log2(Pmax / N), biased and bounded as any, at its
+       coordinates plus ((i + 0.5) / N - 0.5) times the longer derivative for i 0 to N - 1, and takes each channel's
+       mean, rounded down. A pixel that magnifies samples once, as do a keyed texture, a cube map, a bumped stage, a
+       fixed level of detail and gfx3d_draw_spans. No source gives a chip's taps: an approximation
+       (doc/gfx3d/rules.md). Sampled by the interpreter alone. */
+    unsigned int max_aniso;
     /* bilinear weights: 0 lerps twice with 8-bit weights; n weighs the four texels in one sum, with n fraction bits
        an axis */
     unsigned int       weight_bits;

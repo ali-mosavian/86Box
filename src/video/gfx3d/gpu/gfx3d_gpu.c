@@ -1777,14 +1777,16 @@ held_drawable(gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size)
 /* Whether the shaders sample a texture as gfx3d does: not one keyed on the nearest texel alone or by a key rule of its
    own, nor one whose chain is split between memories, nor one of a filter, level of detail or mipmap rule of its own
    (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map, nor one whose GL wrap holds its coordinate short of the level,
-   nor a planar one whose chroma is filtered in its planes: the decode converts each texel before the shader filters. */
+   nor a planar one whose chroma is filtered in its planes: the decode converts each texel before the shader filters,
+   nor one that samples anisotropically: a host GPU's anisotropy is its own rule. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
     return !((tex->key_nearest || (tex->key_rule != GFX3D_KEY_RULE_ZERO)) && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex)
         && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
         && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube && held_drawable(tex->wrap_s, tex->log2_width, tex->clamp_width)
-        && held_drawable(tex->wrap_t, tex->log2_height, tex->clamp_height) && !(tex->chroma_filtered && gfx3d_format_planar(tex->format));
+        && held_drawable(tex->wrap_t, tex->log2_height, tex->clamp_height) && !(tex->chroma_filtered && gfx3d_format_planar(tex->format))
+        && !gfx3d_texture_anisotropic(tex);
 }
 
 static int

@@ -788,6 +788,15 @@ gfx3d_texture_keyed(const gfx3d_texture_t *tex)
     return 0;
 }
 
+/* Whether a texture samples anisotropically (max_aniso): above 1 under GFX3D_LOD_FOOTPRINT or _FOOTPRINT_LINEAR, its
+   level of detail not fixed, unkeyed, not a cube map. */
+static inline int
+gfx3d_texture_anisotropic(const gfx3d_texture_t *tex)
+{
+    return (tex->max_aniso > 1) && ((tex->lod_rule == GFX3D_LOD_FOOTPRINT) || (tex->lod_rule == GFX3D_LOD_FOOTPRINT_LINEAR))
+        && !tex->fixed_lod && !gfx3d_texture_keyed(tex) && !tex->cube;
+}
+
 /* Whether a texture's keys compare its texels' palette index: CI4 and CI8 texels', but under key_color. */
 static inline int
 gfx3d_texture_keys_index(const gfx3d_texture_t *tex)
@@ -912,13 +921,33 @@ gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level,
 static inline int
 gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
 {
-    return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter) || gfx3d_texture_anisotropic(tex));
 }
 
 /* The level of detail of a pixel whose footprint covers rho texels squared: half rho's log2, rounded down to 1/256,
    from its exponent and the thresholds its mantissa reaches, so it is the same on every host; a footprint below the
    smallest normal float counts as that, infinity as 2^128, 0, below it or NaN as a level of detail of -16. */
 extern float gfx3d_footprint_lod(float rho);
+
+/* A pixel's footprint as a texture that samples anisotropically takes it (gfx3d_texture_anisotropic): n samples
+   along (ds, dt), the longer of the derivatives of its normalized coordinates across and down, at the level of detail
+   lod; n 1 samples once. */
+typedef struct gfx3d_aniso_t {
+    unsigned int n;
+    float        ds;
+    float        dt;
+    float        lod;
+} gfx3d_aniso_t;
+
+/* The footprint of such a texture's pixel, its derivatives across, d[0], and down, d[1], each (ds, dt) of its
+   normalized coordinates, rho[0] and rho[1] texels of the base level long, squared. */
+extern void gfx3d_aniso_of(const gfx3d_texture_t *tex, const float d[2][2], const float rho[2], gfx3d_aniso_t *a);
+
+/* gfx3d_sample_texture's texel at a level of detail lod of a pixel whose footprint is a: of a->n above 1 and lod
+   minifying, the mean of a->n samples at a->lod by the min and mip filters along (a->ds, a->dt), each channel's sum
+   over a->n rounded down; else the one at lod. *sampled: the level of detail it sampled at. */
+extern uint32_t gfx3d_sample_aniso(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod,
+                                   const gfx3d_aniso_t *a, float *sampled, int *keyed);
 
 /* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling, and the same by the top 10 bits
    of a mantissa (GFX3D_LOD_BUCKETS), which it looks them up in. */

@@ -318,25 +318,31 @@ w_lod(float w)
 }
 
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of a texture's coordinates s and t,
-   normalized. */
+   normalized; and into a, when it is not NULL and the texture samples anisotropically (gfx3d_texture_anisotropic),
+   its anisotropic footprint. */
 static float
-footprint_lod(const gfx3d_texture_t *tex, float dsdx, float dtdx, float dsdy, float dtdy)
+footprint_lod(const gfx3d_texture_t *tex, float dsdx, float dtdx, float dsdy, float dtdy, gfx3d_aniso_t *a)
 {
-    const float tw    = (float) (1u << tex->log2_width);
-    const float th    = (float) (1u << tex->log2_height);
-    float       rho_x = (dsdx * tw) * (dsdx * tw) + (dtdx * th) * (dtdx * th);
-    const float rho_y = (dsdy * tw) * (dsdy * tw) + (dtdy * th) * (dtdy * th);
+    const float tw     = (float) (1u << tex->log2_width);
+    const float th     = (float) (1u << tex->log2_height);
+    const float rho[2] = { (dsdx * tw) * (dsdx * tw) + (dtdx * th) * (dtdx * th), (dsdy * tw) * (dsdy * tw) + (dtdy * th) * (dtdy * th) };
 
-    if (rho_y > rho_x)
-        rho_x = rho_y;
-    return gfx3d_footprint_lod(rho_x);
+    if (a && gfx3d_texture_anisotropic(tex)) {
+        const float d[2][2] = {
+            { dsdx, dtdx },
+            { dsdy, dtdy }
+        };
+
+        gfx3d_aniso_of(tex, d, rho, a);
+    }
+    return gfx3d_footprint_lod((rho[1] > rho[0]) ? rho[1] : rho[0]);
 }
 
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates, or as the
-   texture's rule says. */
+   texture's rule says; its anisotropic footprint into a as footprint_lod gives it. */
 static float
 texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
-            const gfx3d_coord_t *dy, float s, float t)
+            const gfx3d_coord_t *dy, float s, float t, gfx3d_aniso_t *a)
 {
     if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
         return tex->lod + w_lod(p->w);
@@ -344,9 +350,9 @@ texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coo
         const float iw = 1.0f / p->w;
 
         return footprint_lod(tex, (dx->s - s * dx->w) * iw, (dx->t - t * dx->w) * iw, (dy->s - s * dy->w) * iw,
-                             (dy->t - t * dy->w) * iw);
+                             (dy->t - t * dy->w) * iw, a);
     }
-    return footprint_lod(tex, dx->s, dx->t, dy->s, dy->t);
+    return footprint_lod(tex, dx->s, dx->t, dy->s, dy->t, a);
 }
 
 static inline uint32_t
@@ -399,7 +405,7 @@ bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr
         ms /= c->w;
         mt /= c->w;
     }
-    lod   = gfx3d_stage_needs_lod(map) ? texture_lod(st, map, c, &dx->tex[b->coord], &dy->tex[b->coord], ms, mt) : 0.0f;
+    lod   = gfx3d_stage_needs_lod(map) ? texture_lod(st, map, c, &dx->tex[b->coord], &dy->tex[b->coord], ms, mt, NULL) : 0.0f;
     texel = gfx3d_sample_texture(map->memory ? map->memory : mem, map, ms, mt, lod, &keyed);
     du    = ((float) ((texel >> 16) & 0xff) - 128.0f) / 128.0f;
     dv    = ((float) ((texel >> 8) & 0xff) - 128.0f) / 128.0f;
@@ -407,21 +413,23 @@ bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr
     *t += b->matrix[1][0] * du + b->matrix[1][1] * dv;
 }
 
-/* Stage i's texel of the texture tex at (s, t) and a level of detail, into a pixel's inputs. 0 when no pixel is drawn. */
+/* Stage i's texel of the texture tex at (s, t), a level of detail and the pixel's anisotropic footprint a (NULL: none),
+   into a pixel's inputs, of the level of detail it sampled at. 0 when no pixel is drawn. */
 static int
 sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_texture_t *tex, float s, float t,
-          float lod, gfx3d_inputs_t *in)
+          float lod, const gfx3d_aniso_t *a, gfx3d_inputs_t *in)
 {
     const gfx3d_memory_t *tmem  = tex->memory ? tex->memory : mem;
     int                   keyed = 0;
-    const uint32_t        texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
+    float                 at    = lod;
+    const uint32_t        texel = a ? gfx3d_sample_aniso(tmem, tex, s, t, lod, a, &at, &keyed) : gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     unsigned int          level;
     unsigned int          fraction;
 
     if (keyed)
         return 0;
-    gfx3d_texture_detail(tex, lod, &level, &fraction);
-    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, lod) : 0, level, fraction, in);
+    gfx3d_texture_detail(tex, at, &level, &fraction);
+    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, at) : 0, level, fraction, in);
 }
 
 /* A cube map's faces as a direction (x, y, z) picks them: sc, tc and ma, a component each with its sign, and the
@@ -490,23 +498,25 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
             ds[k] = 0.5f * (dsc * ma - sc * dma) / (ma * ma);
             dt[k] = 0.5f * (dtc * ma - tc * dma) / (ma * ma);
         }
-        lod = footprint_lod(tex, ds[0], dt[0], ds[1], dt[1]);
+        lod = footprint_lod(tex, ds[0], dt[0], ds[1], dt[1], NULL);
     }
     face      = *tex;
     face.cube = 0;
     for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
         face.level_offset[l] += tex->face_offset[f];
-    return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, in);
+    return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, NULL, in);
 }
 
 int
 gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
                    const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
 {
-    const gfx3d_texture_t *tex = &st->texture[i];
-    const gfx3d_coord_t   *c   = &p->tex[i];
-    float                  s   = c->s;
-    float                  t   = c->t;
+    const gfx3d_texture_t *tex    = &st->texture[i];
+    const gfx3d_coord_t   *c      = &p->tex[i];
+    const int              bumped = gfx3d_bumps(st) && (st->bump.target == i); /* samples once */
+    gfx3d_aniso_t          a      = { 1, 0.0f, 0.0f, 0.0f };
+    float                  s      = c->s;
+    float                  t      = c->t;
     float                  lod;
 
     if (tex->cube)
@@ -515,10 +525,10 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
         s /= c->w;
         t /= c->w;
     }
-    lod = gfx3d_stage_needs_lod(tex) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
-    if (gfx3d_bumps(st) && (st->bump.target == i))
+    lod = gfx3d_stage_needs_lod(tex) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t, bumped ? NULL : &a) : 0.0f;
+    if (bumped)
         bump_coords(mem, st, p, dx, dy, &s, &t);
-    return sample_at(mem, st, i, tex, s, t, lod, in);
+    return sample_at(mem, st, i, tex, s, t, lod, &a, in);
 }
 
 /* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as

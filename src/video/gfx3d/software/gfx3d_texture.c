@@ -995,14 +995,28 @@ keyed_level(const gfx3d_texture_t *tex, const gfx3d_texture_plan_t *plan)
     return plan->level[plan->fraction >= 128];
 }
 
+/* The texel at (s, t) by a plan, keyed as the filter's taps are. */
+static uint32_t
+sample_planned(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, const gfx3d_texture_plan_t *plan, float s, float t,
+               int *keyed)
+{
+    uint32_t c0;
+    uint32_t c1;
+    int      k0 = 0;
+    int      k1 = 0;
+
+    if (plan->levels == 1)
+        return sample_level(mem, tex, plan->level[0], s, t, plan->filter, keyed);
+    c0     = sample_level(mem, tex, plan->level[0], s, t, plan->filter, &k0);
+    c1     = sample_level(mem, tex, plan->level[1], s, t, plan->filter, &k1);
+    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
+    return (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) ? lerp_rounded(c0, c1, plan->fraction) : gfx3d_lerp_argb(c0, c1, plan->fraction);
+}
+
 uint32_t
 gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod, int *keyed)
 {
     gfx3d_texture_plan_t plan;
-    uint32_t             c0;
-    uint32_t             c1;
-    int                  k0 = 0;
-    int                  k1 = 0;
     int                  unused;
 
     if (!keyed)
@@ -1013,12 +1027,59 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
         *keyed = 1;
         return 0;
     }
-    if (plan.levels == 1)
-        return sample_level(mem, tex, plan.level[0], s, t, plan.filter, keyed);
-    c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
-    c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
-    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
-    return (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) ? lerp_rounded(c0, c1, plan.fraction) : gfx3d_lerp_argb(c0, c1, plan.fraction);
+    return sample_planned(mem, tex, &plan, s, t, keyed);
+}
+
+/* EXT_texture_filter_anisotropic's footprint rule: N = min(ceil(Pmax / Pmin), max_aniso) along the longer, the one
+   down when they are as long, at the level of detail log2(Pmax / N); a footprint of no length, or of one not a
+   number or infinite, samples once. */
+void
+gfx3d_aniso_of(const gfx3d_texture_t *tex, const float d[2][2], const float rho[2], gfx3d_aniso_t *a)
+{
+    const unsigned int major = !(rho[0] > rho[1]);
+    const float        hi    = rho[major];
+    const float        lo    = rho[!major];
+    const unsigned int most  = (tex->max_aniso > 16) ? 16 : tex->max_aniso;
+    float              ratio;
+
+    a->n = 1;
+    if (!(hi > 0.0f) || !isfinite(hi) || !(lo >= 0.0f))
+        return;
+    ratio  = (lo > 0.0f) ? ceilf(sqrtf(hi / lo)) : (float) most;
+    a->n   = (ratio < (float) most) ? (unsigned int) ratio : most;
+    a->ds  = d[major][0];
+    a->dt  = d[major][1];
+    a->lod = gfx3d_footprint_lod(hi / (float) (a->n * a->n));
+}
+
+uint32_t
+gfx3d_sample_aniso(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod,
+                   const gfx3d_aniso_t *a, float *sampled, int *keyed)
+{
+    gfx3d_texture_plan_t plan;
+    uint32_t             sum[4] = { 0, 0, 0, 0 };
+    uint32_t             out    = 0;
+    int                  all    = 1;
+
+    *sampled = lod;
+    if ((a->n < 2) || !(biased_lod(tex, lod) > 0.0f)) /* one sample, or a pixel that magnifies */
+        return gfx3d_sample_texture(mem, tex, s, t, lod, keyed);
+    *sampled = a->lod;
+    gfx3d_texture_plan(tex, a->lod, &plan);
+    plan.filter = tex->min_filter;
+    for (unsigned int i = 0; i < a->n; i++) {
+        const float    k = ((float) i + 0.5f) / (float) a->n - 0.5f;
+        int            one;
+        const uint32_t c = sample_planned(mem, tex, &plan, s + k * a->ds, t + k * a->dt, &one);
+
+        all &= one;
+        for (unsigned int j = 0; j < 4; j++)
+            sum[j] += (c >> (8 * j)) & 0xff;
+    }
+    for (unsigned int j = 0; j < 4; j++)
+        out |= (sum[j] / a->n) << (8 * j);
+    *keyed = all;
+    return all ? 0 : out;
 }
 
 /* A lerp of each channel by fraction 255ths, rounded, as GFX3D_LOD_MAX_DERIVATIVE blends two levels. */

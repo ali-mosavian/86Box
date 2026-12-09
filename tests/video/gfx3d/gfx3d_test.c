@@ -8778,6 +8778,122 @@ test_planar_yuv_texture(void)
     }
 }
 
+/* Anisotropic filtering by EXT_texture_filter_anisotropic's footprint rule, of a 16x16 map whose level 0 is red, of
+   03h, 40h, 80h and C0h a column in turn, level 1 green and level 2 blue. A triangle minifying 4:1, s 4 texels a pixel
+   across and t 1 down, reads blue at max_aniso 0 (log2 4), green at 2 (log2 4 / 2) and red at 4 and 16 (log2 4 / 4):
+   four samples a texel apart across, their mean rounded down, 60h. One minifying 5:2 at max_aniso 16 takes
+   ceil(5 / 2) samples 5/3 texels apart, the mean of texels 5x, 5x + 2 and 5x + 4 in column x rounded down. One
+   magnifying 4:1 draws as at max_aniso 0, its bilinear magnify short of a texel's centre. The compiler draws a
+   minifying one as the interpreter does. */
+static void
+test_anisotropy(void)
+{
+    static const unsigned int most[4] = { 0, 2, 4, 16 };
+    static const uint32_t     want[4] = { 0xff0000ff, 0xff00ff00, 0xff600000, 0xff600000 };
+    static const uint8_t      red[4]  = { 0x03, 0x40, 0x80, 0xc0 };
+    static uint8_t            once[16 * 16 * 4];
+    gfx3d_state_t             st;
+    gfx3d_vertex_t            v[3];
+    int                       wrong;
+
+    for (uint32_t i = 0; i < 16 * 16; i++)
+        gfx3d_store_le(vram + 2048 + i * 4, 4, 0xff000000u | ((uint32_t) red[i & 3] << 16));
+    for (uint32_t i = 0; i < 8 * 8; i++)
+        gfx3d_store_le(vram + 3072 + i * 4, 4, 0xff00ff00u);
+    for (uint32_t i = 0; i < 4 * 4; i++)
+        gfx3d_store_le(vram + 3328 + i * 4, 4, 0xff0000ffu);
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 16 * 4;
+    st.clip_right         = 16;
+    st.clip_bottom        = 16;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], 2048);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 4;
+    st.texture[0].log2_height     = 4;
+    st.texture[0].levels          = 3;
+    st.texture[0].level_offset[1] = 3072;
+    st.texture[0].level_offset[2] = 3328;
+    st.texture[0].mag_filter      = GFX3D_FILTER_NEAREST;
+    st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+    st.texture[0].mip_filter      = GFX3D_MIP_NEAREST;
+    v[0]                          = vertex(0, 0, 0, 0xffffffff);
+    v[1]                          = vertex(16, 0, 0, 0xffffffff);
+    v[2]                          = vertex(0, 16, 0, 0xffffffff);
+    v[1].attr.tex[0].s            = 4.0f;
+    v[2].attr.tex[0].t            = 1.0f;
+    for (unsigned int k = 0; k < 4; k++) {
+        wrong = 0;
+        memset(vram, 0, 2048);
+        st.texture[0].max_aniso = most[k];
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; (x + y) < 14; x++)
+                wrong += gfx3d_load_le(vram + y * 64 + x * 4, 4) != want[k];
+        if (wrong) {
+            fprintf(stderr, "anisotropy %u: %d pixels differ, (0, 0) %08x\n", most[k], wrong, gfx3d_load_le(vram, 4));
+            failures++;
+        }
+    }
+
+    /* minifying 5:2 at level 0, unmipmapped: column x samples texels 5x, 5x + 2 and 5x + 4, centred on 5x + 2.5 */
+    st.texture[0].mip_filter = GFX3D_MIP_NONE;
+    st.texture[0].max_aniso  = 16;
+    v[1].attr.tex[0].s       = 5.0f;
+    v[2].attr.tex[0].t       = 2.0f;
+    memset(vram, 0, 2048);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    wrong = 0;
+    for (int y = 0; y < 14; y++)
+        for (int x = 0; (x + y) < 14; x++) {
+            const uint32_t mean = (2u * red[x & 3] + red[(x + 2) & 3]) / 3;
+
+            wrong += gfx3d_load_le(vram + y * 64 + x * 4, 4) != (0xff000000u | (mean << 16));
+        }
+    if (wrong) {
+        fprintf(stderr, "anisotropy 5:2: %d pixels differ, (1, 0) %08x\n", wrong, gfx3d_load_le(vram + 4, 4));
+        failures++;
+    }
+
+    /* magnifying 4:1: s a texel a pixel across from 0.625 texels in, t a quarter down */
+    st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+    v[0].attr.tex[0].s       = 0.625f / 16.0f;
+    v[1].attr.tex[0].s       = 16.625f / 16.0f;
+    v[2].attr.tex[0].s       = 0.625f / 16.0f;
+    v[2].attr.tex[0].t       = 0.25f;
+    for (unsigned int k = 0; k < 2; k++) {
+        memset(vram, 0, 2048);
+        st.texture[0].max_aniso = k ? 4 : 0;
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        if (!k)
+            memcpy(once, vram, sizeof(once));
+    }
+    CHECK(!memcmp(once, vram, sizeof(once)));
+
+    if (gfx3d_jit_host_compile) {
+        gfx3d_jit_t *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+
+        compiled_init();
+        compiled_texture_state(&st); /* 8x8, then levels of 4x4, 2x2 and 1x1 */
+        st.texture[0].levels = 4;
+        for (unsigned int l = 1; l < 4; l++)
+            st.texture[0].level_offset[l] = st.texture[0].level_offset[l - 1] + (256u >> (2 * (l - 1)));
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+        st.texture[0].max_aniso  = 4;
+        v[0]                     = vertex(0, 0, 0, 0xffffffff);
+        v[1]                     = vertex(48, 0, 0, 0xffffffff);
+        v[2]                     = vertex(0, 48, 0, 0xffffffff);
+        v[1].attr.tex[0].s       = 24.0f; /* 4 texels a pixel across, 1 down */
+        v[2].attr.tex[0].t       = 6.0f;
+        CHECK(compiled_draw_matches(jit, &st, v) != 0);
+        gfx3d_jit_close(jit);
+    }
+}
+
 /* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
    4-bit alphas and DXT5's alphas with six between and with four and 0 and 255. Texel i of a block is (i & 3, i >> 2),
    its selector bits 2i. */
@@ -12620,6 +12736,7 @@ main(void)
     test_zero_extend_color();
     test_yuv_matrix();
     test_planar_yuv_texture();
+    test_anisotropy();
     test_filter_cells();
     test_lod_rules();
     test_triangle_lod();
