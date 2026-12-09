@@ -6822,6 +6822,22 @@ held_px(uint32_t off, int x, int y)
     return v;
 }
 
+/* Whether the lane holds draws: with render threads, but not under
+   RADEON_JIT=verify, which draws each on one thread as it comes to compare
+   the span compiler with the interpreter (gfx3d_software.c). */
+static int
+lane_batches(void)
+{
+    return (harness_cfg_render_threads > 1) && (ati_lane_jit_mode("RADEON_JIT", ATI_HAVE_RECOMPILER) != GFX3D_JIT_VERIFY);
+}
+
+/* The lane holds the pixel's draw: nothing at it in video memory yet. */
+static int
+held(uint32_t off, int x, int y)
+{
+    return !lane_batches() || (gfx3d_guard_holds(dev->lane.guard) && (held_px(off, x, y) == 0));
+}
+
 /* With render threads the lane batches draws (gfx3d_batch.c): a draw
    waits in it, and lands when the display starts a frame that scans its
    bytes, or when the CPU reads them; a draw outside the frame waits on
@@ -6847,14 +6863,14 @@ threed_threads_tests(void)
     retrace();
 
     d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xff00ff00);
-    CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0);
+    CHECK(held(R3D_COLOR, 20, 20));
     retrace();
     CHECK(!gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 20, 20) == 0x07e0);
 
     wr(R3D_RB3D_COLOROFFSET, FB + other);
     d3d_triangle(10.0f, 10.0f, 40.0f, 0.5f, 0xffff0000);
     retrace();
-    CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(other, 20, 20) == 0);
+    CHECK(held(other, 20, 20));
     CHECK(dev->lfb_mapping.read_w(LFB + other + (20 * 256 + 20) * 2, dev) == 0xf800);
     CHECK(!gfx3d_guard_holds(dev->lane.guard));
     ati_radeon7000_pci_device.close(dev);
@@ -8246,11 +8262,11 @@ threed_reads_tests(void)
     for (int store = 0; store < 2; store++) {
         plain_texture(0, R3D_TEX, 0xff00ff00);
         d3d_textured_quad(16.0f, 1, off, 1.0f);
-        CHECK(gfx3d_guard_holds(dev->lane.guard));
+        CHECK(!lane_batches() || gfx3d_guard_holds(dev->lane.guard));
         radeon_mc_read(dev, FB + R3D_TEX, b, 4);
         (void) dev->lfb_mapping.read_l(LFB + R3D_TEX, dev);
         radeon_mc_read(dev, FB + between, b, 4);
-        CHECK(gfx3d_guard_holds(dev->lane.guard) && held_px(R3D_COLOR, 8, 8) == 0);
+        CHECK(held(R3D_COLOR, 8, 8));
         if (store)
             dev->lfb_mapping.write_l(LFB + R3D_TEX, 0xffff0000, dev);
         else

@@ -126,8 +126,9 @@ documents; each fixed gap added a check that failed before its fix.
 | `trace_tests` | `BOX_VIDEO_TRACE` output and loop folding |
 
 `RADEON_JIT=verify` draws through both gfx3d's span compiler and its interpreter, on one thread, compares the bytes
-and keeps the interpreter's; `RADEON_JIT=0` turns the compiler off. `RADEON_GFX3D` picks the gfx3d backend. Under
-`verify` the two threads checks in `threed_threads_tests` fail, as they need two threads.
+and keeps the interpreter's; `RADEON_JIT=0` turns the compiler off. `RADEON_GFX3D` picks the gfx3d backend. The
+ctest `ATI.Radeon.JitVerify` runs the suite under `verify`; there the lane draws at once, so the checks that a draw
+waits in the lane (`threed_threads_tests`, `threed_reads_tests`) check it only when the lane batches.
 
 ## Driver traces
 
