@@ -245,7 +245,7 @@ The CP chapter's [opcode table](ati-radeon-cp.md#type-3-opcodes) also lists the 
 | TCL vector and scalar memory | Chip state behind ports | [TCL: vector and scalar memory](ati-radeon-tcl.md#vector-and-scalar-memory) |
 | Scanout tiling | Video memory | [Display: macro tiling](ati-radeon-display.md#macro-tiling) |
 | Cursor image | Video memory | [Display: hardware cursor](ati-radeon-display.md#hardware-cursor) |
-| Overlay buffers | Video memory | [Display: buffers and formats](ati-radeon-display.md#buffers-and-formats) |
+| Overlay buffers | Video, AGP or GART memory | [Display: buffers and formats](ati-radeon-display.md#buffers-and-formats) |
 | ROM image, COMBIOS tables, init scripts | Option ROM | [Bus: firmware](ati-radeon-bus.md#firmware) |
 
 ## Programming sequences

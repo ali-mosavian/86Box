@@ -16,7 +16,12 @@
  *          - OV0_BASE_ADDR, added to every buffer address [1], in the
  *            memory controller's space: Catalyst writes the frame
  *            buffer's start there and offsets into it (trace: E0000000h
- *            with MC_FB_LOCATION at E000h).
+ *            with MC_FB_LOCATION at E000h). Buffers outside video memory
+ *            (the AGP aperture, the PCI GART) are read through the memory
+ *            controller as the textures are (vid_ati_radeon_gfx3d.c),
+ *            copied in once a frame: a change to them shows from the
+ *            next frame. ATI's drivers and the DDX keep the overlay in
+ *            video memory.
  *          - OV0_PIPELINE_CNTL's OV0_DISP_PIPE_DELAY, the window's
  *            position: the window starts DELAY - 8 pixels right of
  *            OV0_X_START. Catalyst leaves the reset value 8 and writes the
@@ -87,8 +92,10 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <86box/86box.h>
 #include <86box/device.h>
@@ -575,6 +582,117 @@ subpic_only(gfx3d_overlay_t *o)
 }
 
 /* ------------------------------------------------------------------ */
+/* Buffers.                                                            */
+/* ------------------------------------------------------------------ */
+/* The most bytes of buffers copied in: no driver's overlay is near it. */
+#define STAGE_MAX (64u << 20)
+
+/* A buffer the scaler reads, at an engine address, and its bytes from
+   the first. */
+typedef struct ov0_buffer_t {
+    gfx3d_buffer_t *buffer;
+    uint64_t        bytes;
+} ov0_buffer_t;
+
+/* Buffer b as the scaler reads it: last_row + 1 rows its pitch apart,
+   the last row_bytes long. */
+static ov0_buffer_t
+buffer(gfx3d_buffer_t *b, int32_t last_row, uint64_t row_bytes)
+{
+    return (ov0_buffer_t) { b, (last_row < 0) ? 0 : (uint64_t) last_row * b->pitch + row_bytes };
+}
+
+/* The buffers o reads, as far as its steps' limits reach: the source
+   (a 4:2:2 one's chroma pairs on their own steps), a planar source's U
+   and V planes, the subpicture. How many. */
+static unsigned
+buffers(gfx3d_overlay_t *o, ov0_buffer_t *b)
+{
+    const gfx3d_subpicture_t *sp  = &o->subpicture;
+    uint64_t                  row = ((uint64_t) o->step_x.limit + 1) * gfx3d_bytes_per_pixel(o->source.format);
+    unsigned                  n   = 0;
+
+    if (o->chroma_x.denominator)
+        row = MAX(row, ((uint64_t) o->chroma_x.limit + 1) * 4);
+    b[n++] = buffer(&o->source.buffer, o->step_y.limit, row);
+    for (int k = 0; o->planar_steps && (k < 2); k++)
+        b[n++] = buffer(&o->chroma[k], o->planar_y.limit, (uint64_t) o->planar_x[k].limit + 1);
+    if (sp->enable)
+        b[n++] = buffer(&o->subpicture.pixels, sp->bottom - sp->top, (uint64_t) (sp->right >> 2) + 1);
+    return n;
+}
+
+/* The buffers copied in one after another through the memory controller,
+   once a frame: again when a vertical blank passed or they moved. 0 when
+   they cannot be. */
+static int
+stage(radeon_t *dev, const ov0_buffer_t *b, unsigned n)
+{
+    const uint32_t seq   = atomic_load_explicit(&dev->ov0.vblank_seq, memory_order_relaxed);
+    uint64_t       total = 0;
+    int            same  = (dev->ov0_stage.n == n) && (dev->ov0_stage.seq == seq);
+
+    for (unsigned i = 0; i < n; i++) {
+        total += b[i].bytes;
+        same &= (dev->ov0_stage.addr[i] == b[i].buffer->offset) && (dev->ov0_stage.bytes[i] == b[i].bytes);
+    }
+    if (same)
+        return 1;
+    if (total > STAGE_MAX) {
+        unmodelled(dev, 1, "buffers outside video memory over 64 MB, bytes", (uint32_t) MIN(total, UINT32_MAX));
+        return 0;
+    }
+    if (total > dev->ov0_stage.room) {
+        uint8_t *buf = (uint8_t *) realloc(dev->ov0_stage.memory.base, (size_t) total);
+
+        if (!buf)
+            return 0;
+        dev->ov0_stage.memory.base = buf;
+        dev->ov0_stage.room        = (uint32_t) total;
+    }
+    dev->ov0_stage.memory.size = (uint32_t) total;
+    for (unsigned i = 0, at = 0; i < n; at += (uint32_t) b[i++].bytes) {
+        dev->ov0_stage.addr[i]  = b[i].buffer->offset;
+        dev->ov0_stage.bytes[i] = (uint32_t) b[i].bytes;
+        radeon_mc_read(dev, b[i].buffer->offset, dev->ov0_stage.memory.base + at, (uint32_t) b[i].bytes);
+    }
+    dev->ov0_stage.n   = n;
+    dev->ov0_stage.seq = seq;
+    return 1;
+}
+
+/* The buffers o names by engine address, OV0_BASE_ADDR added [1], as
+   gfx3d's: in video memory when MC_FB_LOCATION's window holds each one's
+   start, wrapping there as video memory repeats through the window;
+   else every one copied in through the memory controller (the AGP
+   aperture, the PCI GART: vid_ati_radeon_mc.c), read as far as it lies.
+   0 when they cannot be. */
+static int
+place_buffers(radeon_t *dev, gfx3d_overlay_t *o)
+{
+    ov0_buffer_t   b[RADEON_OV0_BUFFERS];
+    uint32_t       vram[RADEON_OV0_BUFFERS];
+    const unsigned n       = buffers(o, b);
+    int            in_vram = 1;
+
+    for (unsigned i = 0; i < n; i++)
+        in_vram &= radeon_mc_vram(dev, b[i].buffer->offset, &vram[i]);
+    if (in_vram) {
+        for (unsigned i = 0; i < n; i++)
+            b[i].buffer->offset = vram[i];
+        return 1;
+    }
+    if (!stage(dev, b, n))
+        return 0;
+    for (unsigned i = 0, at = 0; i < n; at += (uint32_t) b[i++].bytes) {
+        b[i].buffer->offset = at;
+        b[i].buffer->memory = &dev->ov0_stage.memory;
+    }
+    o->source.wrap = o->subpicture.wrap = 0;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* The overlay on a line.                                              */
 /* ------------------------------------------------------------------ */
 void
@@ -589,22 +707,15 @@ radeon_ov0_draw(svga_t *svga, int displine)
     gfx3d_overlay_t         o;
     gfx3d_overlay_kernels_t kernels;
     ati_ov0_scan_t          scan;
-    uint32_t                base;
 
     if ((svga->displine < svga->overlay_latch.y) || (scale & CRTC_SEL))
         return;
-    /* The buffers lie in video memory from OV0_BASE_ADDR on, in the
-       memory controller's space. */
-    if (!radeon_mc_vram(dev, active(dev, OV0_BASE_ADDR), &base)) {
-        unmodelled(dev, 1, "OV0_BASE_ADDR outside video memory", active(dev, OV0_BASE_ADDR));
-        return;
-    }
     memset(&scan, 0, sizeof(scan));
     scan.y         = svga->overlay_latch.y;
     scan.x_delay   = x_delay(dev);
     scan.ecp_div   = (ati_regs_stored(&dev->pll, RADEON_PLL_VCLK_ECP_CNTL << 2) >> ECP_DIV_SHIFT) & 3;
     scan.interlace = svga->interlace;
-    scan.base      = base;
+    scan.base      = active(dev, OV0_BASE_ADDR);
     switch (ati_ov0_describe(&dev->ov0, &scan, &o, &kernels)) {
         case ATI_OV0_UNKNOWN_FORMAT:
             unmodelled(dev, 2, "OV0_SCALE_CNTL surface format", scale);
@@ -622,7 +733,7 @@ radeon_ov0_draw(svga_t *svga, int displine)
     o.palette = gamma_ramp(dev, scale);
     if ((scale & SIGNED_UV) || (!yuv != !!(scale & LIN_TRANS_BYPASS)))
         unmodelled(dev, 3, "OV0_SCALE_CNTL colour", scale);
-    ati_subpic_describe(&dev->subpic, base, &o.subpicture);
+    ati_subpic_describe(&dev->subpic, scan.base, &o.subpicture);
     if (yuv && (test & SUBPIC_ONLY))
         subpic_only(&o);
     if (!yuv && (test & (SUBPIC_ONLY | SWAP_UV)))
@@ -631,6 +742,8 @@ radeon_ov0_draw(svga_t *svga, int displine)
         unmodelled(dev, 6, "SUBPIC_CNTL on an RGB source", dev->subpic.active[ATI_SUBPIC_REG(ATI_SUBPIC_CNTL)]);
     if (stored(dev, DISP_MERGE_CNTL) & DISP_ALPHA_MODE)
         unmodelled(dev, 5, "DISP_MERGE_CNTL alpha mode", stored(dev, DISP_MERGE_CNTL));
+    if (!place_buffers(dev, &o))
+        return;
     gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
 }
 
@@ -652,6 +765,14 @@ radeon_ov0_reset(radeon_t *dev)
     ati_ov0_init(&dev->ov0, &radeon_ov0_chip, dev);
     ati_subpic_init(&dev->subpic, &radeon_subpic_chip);
     dev->ov0_gamma.built = 0;
+    dev->ov0_stage.n     = 0;
+}
+
+void
+radeon_ov0_close(radeon_t *dev)
+{
+    free(dev->ov0_stage.memory.base);
+    memset(&dev->ov0_stage, 0, sizeof(dev->ov0_stage));
 }
 
 static int

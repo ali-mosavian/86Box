@@ -64,6 +64,8 @@
 #define AIC_PT_BASE                0x01d8
 #define AIC_LO_ADDR                0x01dc
 #define AIC_HI_ADDR                0x01e0
+#define AIC_TLB_ADDR               0x01e4 /* the last page translated (p. 2-26) */
+#define AIC_TLB_DATA               0x01e8
 #define SUBPIC_CNTL                0x0540 /* pp. 2-265 to 2-273: the DVD subpicture */
 #define SUBPIC_DEFCOLCON           0x0544
 #define SUBPIC_Y_X_START           0x054c
@@ -155,6 +157,8 @@ enum {
     S_TILED, /* 160x120 VYUY422 probe 0 in macro tiles, pitch 512 (two slots) */
     /* rreg-ov0-subpic's 160x120 2 bpp subpicture, pitch SUBPIC_PITCH_B */
     S_SUBPIC = 20,
+    /* rreg-ov0-base-outside's 32x32 aRGB8888 picture, pitch 128 */
+    S_GART = 21,
 };
 #define UV12_V         0x2000u
 #define SUBPIC_PITCH_B 64u
@@ -503,8 +507,7 @@ fb_window(const rr *r)
 }
 
 /* The console saved, the FB window narrowed to video memory as Linux sets it, the sources drawn, the 32 bpp screen on:
-   once, by the first case that shows the overlay. With POST's 4 GB window the emulator counts MC address 0 (the
-   overlay's OV0_BASE_ADDR 0, a scan-out from 0) as outside it; rreg-ov0-base-outside checks that window apart. */
+   once, by the first case that shows the overlay. rreg-ov0-base-outside checks POST's 4 GB window apart. */
 static void
 begin(rr *r)
 {
@@ -567,6 +570,13 @@ ov_shot(rr *r, const char *what, const ovl *c)
     rr_note(r, "ovscr %s bg %u gen %08x expand %u ecp %u fb %08x tcl %u", what, scr_kind, scr_gen, scr_exp, ecp,
             r->fb_mc, (u32) r->tcl);
     shot(r, what);
+}
+
+/* The CRCs of two frames match. */
+static int
+crc_same(const u32 *a, const u32 *b)
+{
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
 }
 
 static void
@@ -992,7 +1002,8 @@ base_outside(rr *r)
     if (!rr_case(r, "rreg-ov0-base-outside",
                  "M6 RRG p. 2-234: OV0_BASE_ADDR adds to every overlay request to the MC, so surfaces can sit outside "
                  "video memory; bus doc: MC addresses outside the FB and AGP windows reach memory through the PCI GART; "
-                 "POST's MC_FB_LOCATION FFFF0000h makes MC 0 to FFFFFFFFh video memory from 0"))
+                 "p. 2-26: AIC_TLB_ADDR/DATA show the last translation; POST's MC_FB_LOCATION FFFF0000h makes MC 0 to "
+                 "FFFFFFFFh video memory from 0"))
         return;
     begin(r);
     volatile u32 *pt = (volatile u32 *) rr_sys_alloc(r, 4096);
@@ -1002,8 +1013,10 @@ base_outside(rr *r)
         return;
     }
     for (u32 y = 0; y < 32; y++)
-        for (u32 x = 0; x < 32; x++)
+        for (u32 x = 0; x < 32; x++) {
             pg[y * 32 + x] = rgb_at(x, y);
+            vwr32(r, SLOT(S_GART) + y * 128 + 4 * x, rgb_at(x, y));
+        }
     pt[0] = rr_sys_bus(r, pg);
     if (r->cp_on)
         rr_cp_wait(r, 2000);
@@ -1031,20 +1044,42 @@ base_outside(rr *r)
     rr_note(r, "page at bus %08x through the PCI GART at %08x; the AGP window is left out: on the 7200 it reaches "
                "memory through the chipset's GART, which no driver set up (as rreg-bus-agp-window)",
             rr_sys_bus(r, pg), GART_LO);
+    /* The CP fetches from video memory here, so the overlay's fetch is the last the GART translates. */
+    u32 tlb_addr = rd(r, AIC_TLB_ADDR), tlb_data = rd(r, AIC_TLB_DATA), gart[3], vram[3], none[3];
+    crc_frame(r, gart);
     c.v[O_SCALE] &= ~SC_OVERLAY_EN;
     ov_show(r, &c);
+    crc_frame(r, none);
     wr(r, AIC_CNTL, cntl);
     wr(r, AIC_PT_BASE, ptb);
     wr(r, AIC_LO_ADDR, lo);
     wr(r, AIC_HI_ADDR, hi);
-    wr(r, MC_FB_LOCATION, fb);
+    /* the same picture from video memory */
+    c.v[O_BASE] = dba;
+    c.v[O_BUF0] = mc_off(r, SLOT(S_GART));
+    c.v[O_SCALE] |= SC_OVERLAY_EN;
+    ov_show(r, &c);
+    crc_frame(r, vram);
+    c.v[O_SCALE] &= ~SC_OVERLAY_EN;
+    ov_show(r, &c);
+    rr_check_mask(r, "AIC_TLB_ADDR after the overlay's fetch: its GART page", 0xfffff000u, GART_LO, tlb_addr);
+    rr_check(r, "AIC_TLB_DATA: the page's bus address", rr_sys_bus(r, pg), tlb_data);
+    rr_note(r, "CRC 2CCh/D18h/D1Ch: GART %x/%x/%x, video memory %x/%x/%x, no overlay %x/%x/%x", gart[0], gart[1],
+            gart[2], vram[0], vram[1], vram[2], none[0], none[1], none[2]);
+    rr_check(r, "the overlay from the GART: the screen changes", 0, crc_same(gart, none));
+    rr_check(r, "the same picture from video memory: the same screen", 1, crc_same(gart, vram));
 
     /* POST's window, FFFF0000h: MC 0 to FFFFFFFFh is video memory from 0 (bus doc), so OV0_BASE_ADDR 0 is VRAM 0 */
-    wr(r, MC_FB_LOCATION, post_fb);
+    u32 narrow[3], post[3];
     cfg_std(r, &c);
     ov_show(r, &c);
-    rr_note(r, "MC_FB_LOCATION %08x (POST's), OV0_BASE_ADDR 0", rd(r, MC_FB_LOCATION));
+    crc_frame(r, narrow);
+    wr(r, MC_FB_LOCATION, post_fb);
+    ov_show(r, &c);
+    rr_note(r, "MC_FB_LOCATION %08x (POST's), OV0_BASE_ADDR %08x", rd(r, MC_FB_LOCATION), c.v[O_BASE]);
     ov_shot(r, "base-post-window", &c);
+    crc_frame(r, post);
+    rr_check(r, "POST's window: the standard overlay as under the narrowed one", 1, crc_same(narrow, post));
     c.v[O_SCALE] &= ~SC_OVERLAY_EN;
     ov_show(r, &c);
     wr(r, MC_FB_LOCATION, fb);
@@ -1649,13 +1684,6 @@ static const struct {
     { SUBPIC_V_ACCUM_INIT,      0x07fffff0u, "SUBPIC_V_ACCUM_INIT"      },
 };
 #define N_SUBPIC_FIELDS (sizeof subpic_fields / sizeof subpic_fields[0])
-
-/* The CRCs of two frames match. */
-static int
-crc_same(const u32 *a, const u32 *b)
-{
-    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
-}
 
 static void
 subpic(rr *r)

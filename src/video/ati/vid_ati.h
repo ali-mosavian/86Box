@@ -1002,7 +1002,7 @@ typedef struct ati_ov0_scan_t {
     unsigned int ecp_div;   /* VCLK_ECP_CNTL ECP_DIV: an output pixel shows 2^ecp_div screen pixels */
     unsigned int x_shift;   /* a screen pixel covers 2^x_shift line columns */
     int          interlace; /* the scan steps two lines, a field at a time */
-    uint32_t     base;      /* video memory offset of buffer address 0 */
+    uint32_t     base;      /* added to every buffer address: 0, or the Radeon's OV0_BASE_ADDR, which it places */
 } ati_ov0_scan_t;
 
 /* The window in force: screen pixels x to x + width - 1 on lines y to
@@ -1100,8 +1100,8 @@ int ati_subpic_read(const ati_subpic_t *sp, uint32_t off, uint32_t *val);
 int ati_subpic_write(ati_subpic_t *sp, uint32_t off, uint32_t val, uint32_t mask);
 /* The registers and the palette into force. */
 void ati_subpic_latch(ati_subpic_t *sp);
-/* The set in force as gfx3d's subpicture, its pixel data at video memory
-   offset base plus the buffer's offset. */
+/* The set in force as gfx3d's subpicture, its pixel data at base plus
+   the buffer's offset, an address the chip places as the scaler's. */
 void ati_subpic_describe(const ati_subpic_t *sp, uint32_t base, gfx3d_subpicture_t *out);
 
 #endif /*VIDEO_ATI_H*/

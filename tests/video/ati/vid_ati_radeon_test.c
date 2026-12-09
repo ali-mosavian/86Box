@@ -3852,6 +3852,141 @@ master_abort_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Overlay buffers outside video memory: OV0_BASE_ADDR is added to every
+   overlay request to the memory controller (M6 RRG p. 2-234), so with
+   it at the PCI GART's window the scaler reads its buffers through the
+   GART (AIC_*, pp. 2-24 to 2-27). The window's pages lie in system
+   memory in reverse order. */
+#define OVL_RAM   0x100000 /* the overlay's GART pages in system memory */
+#define OVL_PAGES 0xc0
+
+static uint8_t *
+ovl_gart(uint32_t off)
+{
+    return &ram[OVL_RAM + (OVL_PAGES - 1 - (off >> 12)) * 0x1000 + (off & 0xfff)];
+}
+
+/* The PCI GART on, OV0_BASE_ADDR at its window: buffer offsets name
+   GART offsets. */
+static void
+ovl_gart_on(void)
+{
+    harness_ram_alloc();
+    bus_master_on();
+    for (uint32_t p = 0; p < OVL_PAGES; p++)
+        put32(PT + p * 4, OVL_RAM + (OVL_PAGES - 1 - p) * 0x1000);
+    wr(RADEON_AIC_PT_BASE, PT);
+    wr(RADEON_AIC_LO_ADDR, GART_LO);
+    wr(RADEON_AIC_HI_ADDR, GART_LO + OVL_PAGES * 0x1000 - 1);
+    wr(RADEON_AIC_CNTL, 1);
+    wr(OV0_BASE_ADDR, GART_LO);
+}
+
+/* Video memory from off, n bytes, moved to the same GART offsets. */
+static void
+ovl_to_gart(uint32_t off, uint32_t n)
+{
+    for (uint32_t a = off; a < off + n; a++) {
+        *ovl_gart(a) = dev->svga.vram[a];
+        dev->svga.vram[a] = 0;
+    }
+}
+
+/* Display lines 10 and 239, the window's last, as the overlay shows them. */
+typedef struct ovl_lines_t {
+    uint32_t px[2][640];
+} ovl_lines_t;
+
+static void
+ovl_lines(ovl_lines_t *l)
+{
+    memcpy(l->px[0], overlay_line(10), sizeof(l->px[0]));
+    memcpy(l->px[1], overlay_line(239), sizeof(l->px[1]));
+}
+
+static int
+ovl_lines_same(const ovl_lines_t *want)
+{
+    ovl_lines_t got;
+
+    ovl_lines(&got);
+    return !memcmp(&got, want, sizeof(got));
+}
+
+/* The 7189 driver's 320x240 YUY2 surface, white on the left and red on
+   the right, shows from the GART as from video memory, to its last row
+   and column; a change in system memory shows from the next frame; and
+   the same picture as planar YUV12, Y at 70000h and U and V at 83000h
+   and 88000h, 160 bytes a line through PITCH1. */
+static void
+overlay_gart_tests(void)
+{
+    ovl_lines_t     want;
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7000_pci_device, 2);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    ovl_lines(&want);
+    CHECK(want.px[0][50] != want.px[0][250]);
+    ovl_gart_on();
+    ovl_to_gart(0x70000, 240 * 640);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(ovl_lines_same(&want));
+
+    for (uint32_t a = 0x70000; a < 0x70000 + 240 * 640; a++)
+        if (((a - 0x70000) % 640) < 320)
+            *ovl_gart(a) = *ovl_gart(a + 320);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(overlay_line(10)[50] == want.px[0][250]);
+
+    for (uint32_t y = 0; y < 240; y++)
+        for (uint32_t x = 0; x < 320; x++) {
+            *ovl_gart(0x70000 + y * 320 + x) = (x < 160) ? 235 : 81;
+            if ((y < 120) && (x < 160)) {
+                *ovl_gart(0x83000 + y * 160 + x) = (x < 80) ? 128 : 90;
+                *ovl_gart(0x88000 + y * 160 + x) = (x < 80) ? 128 : 240;
+            }
+        }
+    wr(OV0_SCALE_CNTL, (rd(OV0_SCALE_CNTL) & ~0xf00u) | 0xa00);
+    wr(0x0444, 0x83001);
+    wr(0x0448, 0x88001);
+    wr(0x0460, 320);
+    wr(0x0464, 160);
+    dev->svga.vblank_start(&dev->svga);
+    line = overlay_line(10);
+    CHECK(line[50] == want.px[0][50] && line[250] == want.px[0][250]);
+    line = overlay_line(239);
+    CHECK(line[50] == want.px[1][50] && line[250] == want.px[1][250]);
+    target_free(bm);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* The DVD subpicture's buffers lie from OV0_BASE_ADDR on as well (M6
+   RRG pp. 2-234, 2-265): overlay_subpic_open's from the GART show as
+   from video memory. */
+static void
+overlay_gart_subpic_tests(void)
+{
+    ovl_lines_t want;
+    bitmap_t   *bm;
+
+    overlay_subpic_open();
+    bm = target_alloc();
+    wr(SUBPIC_CNTL, SUBPIC_ON);
+    dev->svga.vblank_start(&dev->svga);
+    ovl_lines(&want);
+    CHECK(want.px[0][10] != want.px[0][100] && want.px[1][10] == want.px[0][10]);
+    ovl_gart_on();
+    ovl_to_gart(0x70000, 240 * 640);
+    ovl_to_gart(0xa0000, 240 * 64);
+    dev->svga.vblank_start(&dev->svga);
+    CHECK(ovl_lines_same(&want));
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The DMA channels: idle, each reports its queue's depth, as Catalyst
    6.2's VXD waits for; a table runs to its EOL and raises the channel's
    interrupt. */
@@ -10570,6 +10705,8 @@ main(void)
     irq_tests();
     address_space_tests();
     master_abort_tests();
+    overlay_gart_tests();
+    overlay_gart_subpic_tests();
     dma_tests();
     dma_regs_tests();
     cp_tests();

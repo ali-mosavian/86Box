@@ -746,7 +746,7 @@ ati_ov0_describe(const ati_ov0_t *ov0, const ati_ov0_scan_t *scan, gfx3d_overlay
        supplement: OV0_VID_BUF0_BASE_ADRS; M6 RRG: OV0_VID_BUF0_BASE_ADRS,
        p. 2-234). The DDX sets it on the planar chroma buffers. The
        Radeon adds OV0_BASE_ADDR to every address (M6 RRG: OV0_BASE_ADDR,
-       p. 2-234), which scan->base gives as a video memory offset.
+       p. 2-234), which scan->base gives; the chip places the sums.
 
        OV0_SOFT_BUF_NUM, bits [2:0] of OV0_AUTO_FLIP_CNTL, picks the
        buffer: 0 to 5 for a packed surface, 0 or 3 for a planar one, whose

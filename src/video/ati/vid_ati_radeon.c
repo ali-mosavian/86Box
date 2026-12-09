@@ -1079,6 +1079,7 @@ radeon_close(void *priv)
     radeon_i2c_close(dev);
     radeon_2d_close(dev);
     radeon_3d_close(dev);
+    radeon_ov0_close(dev);
     svga_close(&dev->svga);
     ati_regs_close(&dev->regs);
     ati_regs_close(&dev->pll);

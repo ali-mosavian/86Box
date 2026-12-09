@@ -280,6 +280,7 @@ typedef struct radeon_chip_t {
 #define RADEON_TCL_SCALARS 512 /* its scalar memory, floats */
 #define RADEON_TCL_UCPS    6   /* user clip planes */
 #define RADEON_TCL_BLENDS  4   /* matrices the TCL blends a vertex by, a weight each */
+#define RADEON_OV0_BUFFERS 4   /* the overlay's: the source, its U and V planes, the subpicture */
 
 typedef struct radeon_t {
     const radeon_chip_t *chip;
@@ -484,6 +485,18 @@ typedef struct radeon_t {
         int      linear;    /* it gives every channel back: none applies */
         uint32_t ramp[256]; /* each channel's 8-bit value through the gamma unit, in each byte */
     } ov0_gamma;            /* vid_ati_radeon_ov0.c */
+    /* The overlay's buffers outside video memory, copied in through the
+       memory controller once a frame, one after another: the engine
+       addresses and sizes they came from and the vertical blank count
+       they were copied at (vid_ati_radeon_ov0.c). */
+    struct {
+        gfx3d_memory_t memory;
+        uint32_t       room;
+        unsigned       n; /* 0: nothing copied */
+        uint32_t       addr[RADEON_OV0_BUFFERS];
+        uint32_t       bytes[RADEON_OV0_BUFFERS];
+        uint32_t       seq;
+    } ov0_stage;
 
     uint8_t  pci_slot;
     uint32_t io_mapped; /* the I/O BAR's base while it decodes; 0: none */
@@ -693,6 +706,7 @@ int radeon_display_key_frame(const radeon_t *dev, gfx3d_overlay_keys_t *k, gfx3d
    radeon_ov0_draw is the svga core's overlay hook. */
 extern const ati_regs_table_t radeon_ov0_regs;
 void                          radeon_ov0_reset(radeon_t *dev);
+void                          radeon_ov0_close(radeon_t *dev);
 void                          radeon_ov0_vblank(radeon_t *dev);
 void                          radeon_ov0_draw(svga_t *svga, int displine);
 

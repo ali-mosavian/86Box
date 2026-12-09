@@ -935,7 +935,16 @@ address names the 16-byte word holding the first pixel. The R100 has no overlay 
 BUFn bit 1 and [31:28] are reserved for tiling info, PITCHn [27:26] SKIP_LINES applies to tiled sources only and
 PITCHn [31:28] is unused, so the model ignores them all (overlay_untiled_tests).
 OV0_AUTO_FLIP_CNTRL.SOFT_BUF_NUM picks the buffer: 0 to 5 for packed surfaces; planar surfaces use BUF0 or BUF3,
-with the next two registers holding U and V (M6 RRG p. 2-234). The model shows buffers inside video memory only.
+with the next two registers holding U and V (M6 RRG p. 2-234).
+
+OV0_BASE_ADDR is added to every overlay request to the memory controller (M6 RRG p. 2-234), so a buffer can sit
+wherever the MC reaches: the AGP aperture or the PCI GART as well as video memory (MC address space on the
+[bus page](ati-radeon-bus.md)). The subpicture's buffers lie from the same base. ATI's drivers and the DDX keep
+the overlay in video memory (the DDX allocates it in the VRAM domain). The model reads a buffer outside video
+memory through the MC and the GART, as it reads textures there: it copies every buffer the scaler reads, as far
+as the steps' limits reach, once a vertical blank, so a change to one in system memory shows from the next frame.
+A held bus master reads 0; more than 64 MB of buffers is not shown and is logged under BOX_VIDEO_TRACE
+(`overlay_gart_tests`, `overlay_gart_subpic_tests`).
 
 | SURFACE_FORMAT | Format | Bytes in memory | Model |
 | --- | --- | --- | --- |
@@ -1275,7 +1284,7 @@ set, and ATI's XP multimedia player writes only 0 to it.
 
 Not modelled, each logged once under BOX_VIDEO_TRACE: the video key, the alpha merge modes, SIGNED_UV, a
 LIN_TRANS_BYPASS that does not match the source, SWAP_UV, SUBPIC_ONLY or the subpicture with an RGB source,
-CRTC_SEL 1 and OV1, OV0_BASE_ADDR outside video memory, and unknown formats.
+CRTC_SEL 1 and OV1, more than 64 MB of buffers outside video memory, and unknown formats.
 
 ### Worked example: DDX register values
 
@@ -1423,6 +1432,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `overlay_window_fields_tests` | The window and pipeline registers' fields |
 | `ov1_tests` | OV1's window and delay: resets and fields |
 | `overlay_base_addr_tests` | OV0_BASE_ADDR's [21:0]: read 0, no offset |
+| `overlay_gart_tests`, `overlay_gart_subpic_tests` | Packed and planar buffers and the subpicture through the PCI GART as from video memory, to the last row; a change in system memory shown at the next frame |
 | `overlay_coef_fields_tests` | OV0_FOUR_TAP_COEF_0 to _4's tap fields |
 | `overlay_bandwidth_tests` | OV0_SCALE_CNTL's read-only BANDWIDTH |
 | `overlay_packed_chroma_tests` | Packed YUV chroma on P23_H_STEP_BY, P23_H_INC, P23_H_ACCUM_INIT and P2_X_END |
@@ -1509,8 +1519,8 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   PREDWNSC as a 2:1 drop;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
-  switch; the 8 bpp graphics key on the index; buffers outside video memory not shown; no blank lines round the
-  active lines; filter sums in 32nds rounded to nearest and clamped to a byte.
+  switch; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; no
+  blank lines round the active lines; filter sums in 32nds rounded to nearest and clamped to a byte.
 
 ## Sources
 
