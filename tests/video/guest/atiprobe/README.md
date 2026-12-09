@@ -20,7 +20,9 @@ The `cases` column of `../ati-matrix.tsv` names the probe and case numbers (`MST
 | `GLSTATE.EXE` | OpenGL 1.1 | Smooth lines and polygons, bitmaps, polygon and line stipples, XOR, each checked in the guest | E52-E54, E62, E159, B74, E134 |
 
 Every probe runs on Windows 98 and XP. None uses a C library: kernel32, user32 and gdi32 are linked, ddraw.dll is
-loaded at run time and GLSTATE.EXE links opengl32. Build with `sh build.sh OUTDIR`, which needs `i686-w64-mingw32-gcc`.
+loaded at run time and GLSTATE.EXE links opengl32. On Windows 98 GLSTATE.EXE chooses its pixel format itself, as
+ChoosePixelFormat gives none after the depth change (its header). Build with `sh build.sh OUTDIR`, which needs
+`i686-w64-mingw32-gcc`.
 
 ## Running
 

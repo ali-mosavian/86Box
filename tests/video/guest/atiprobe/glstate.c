@@ -3,8 +3,12 @@
    bitmaps, stipples and logic ops, checked in the guest. It writes the context's strings and pixel format to OUTFILE,
    then draws each case below in a 256x256 double-buffered window, reads the back buffer with glReadPixels and checks
    it, writing each case, its tick, glGetError's answer and PASS or FAIL with the first wrong pixel; each case's frame
-   goes to GLn.PPM beside OUTFILE. The desktop is set to 640x480 in 32 or 16 bits a pixel while it runs. Each case
-   stays HOLD seconds (default 1). The clear colour's red carries the case number, so a register trace can be cut per
+   goes to GLn.PPM beside OUTFILE. The desktop is set to 640x480 in 32 bits a pixel while it runs, or 16 when 32
+   gives no context; OUTFILE names the pixel formats offered at each. Where ChoosePixelFormat picks none, it lists
+   them and takes ATI's first that fits, as Quake III chooses: Windows 98's opengl32 keeps the screen format it found
+   when it loaded, before the depth changed, and its own window formats then fail (error 50). A black window covers
+   the screen behind the case window while it runs, so a harness sees it start and end. Each case stays HOLD
+   seconds (default 1). The clear colour's red carries the case number, so a register trace can be cut per
    case.
    Orthographic projection, one unit a pixel, window (0, 0) at the bottom left; no depth, no dither.
      1  GL_LINE_SMOOTH: three white lines of slope 1/4 on black, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA. A smoothed
@@ -309,35 +313,93 @@ static void logic_op(void)
     verdict(bad, 120 * 120, fx, fy, "not the XOR");
 }
 
-/* The desktop at 640x480 in 32 bits a pixel, else 16, until the probe exits: an ICD gives no context on an 8-bit
-   desktop (Windows 98's default), and the generic one would stand in for it. */
-static int desktop_depth(void)
+/* Sets the desktop to 640x480 in bits a pixel until the probe exits; nonzero when the driver takes it. An ICD gives
+   no context on an 8-bit desktop (Windows 98's default), and the generic one would stand in for it. */
+static int set_desktop(DWORD bits)
 {
-    static const DWORD depths[] = { 32, 16 };
-    DEVMODEA           mode;
-    int                i;
+    DEVMODEA mode;
 
-    for (i = 0; i < 2; i++) {
-        ZeroMemory(&mode, sizeof(mode));
-        mode.dmSize       = sizeof(mode);
-        mode.dmPelsWidth  = 640;
-        mode.dmPelsHeight = 480;
-        mode.dmBitsPerPel = depths[i];
-        mode.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-        if (ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL)
-            return (int) depths[i];
+    ZeroMemory(&mode, sizeof(mode));
+    mode.dmSize       = sizeof(mode);
+    mode.dmPelsWidth  = 640;
+    mode.dmPelsHeight = 480;
+    mode.dmBitsPerPel = bits;
+    mode.dmFields     = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    return ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL;
+}
+
+/* The first of the formats offered that is ATI's (not generic), RGBA, double-buffered, draws to a window with
+   OpenGL and has the desktop's colour bits, as Quake III's chooser takes it; each offered format is logged. 0 when
+   none is. */
+static int own_choice(int formats, int bits)
+{
+    PIXELFORMATDESCRIPTOR pfd;
+    const DWORD           need   = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    int                   chosen = 0;
+    int                   i;
+
+    for (i = 1; i <= formats; i++) {
+        ZeroMemory(&pfd, sizeof(pfd));
+        DescribePixelFormat(dc, i, sizeof(pfd), &pfd);
+        say("  format %d: flags %08lx, type %d, colour %d, depth %d, stencil %d\r\n", i, pfd.dwFlags, pfd.iPixelType,
+            pfd.cColorBits, pfd.cDepthBits, pfd.cStencilBits);
+        if (!chosen && ((pfd.dwFlags & need) == need) && !(pfd.dwFlags & PFD_GENERIC_FORMAT)
+            && (pfd.iPixelType == PFD_TYPE_RGBA) && (pfd.cColorBits == bits))
+            chosen = i;
     }
-    return GetDeviceCaps(GetDC(NULL), BITSPIXEL);
+    return chosen;
+}
+
+/* A window at the desktop's depth with a current context, logging the pixel formats offered and the one chosen
+   (ChoosePixelFormat's, else own_choice's); NULL when none takes a context. */
+static HGLRC open_context(HWND window)
+{
+    PIXELFORMATDESCRIPTOR pfd;
+    HGLRC                 rc;
+    int                   format;
+    int                   formats;
+
+    dc = GetDC(window);
+    ZeroMemory(&pfd, sizeof(pfd));
+    pfd.nSize      = sizeof(pfd);
+    pfd.nVersion   = 1;
+    pfd.dwFlags    = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    pfd.iPixelType = PFD_TYPE_RGBA;
+    pfd.cColorBits = (BYTE) GetDeviceCaps(dc, BITSPIXEL);
+    pfd.iLayerType = PFD_MAIN_PLANE;
+    formats        = DescribePixelFormat(dc, 1, sizeof(pfd), NULL);
+    format         = ChoosePixelFormat(dc, &pfd);
+    say("window %d bits a pixel, %d pixel formats; ChoosePixelFormat %d, error %lu\r\n", pfd.cColorBits, formats,
+        format, GetLastError());
+    if (!format)
+        format = own_choice(formats, pfd.cColorBits);
+    SetPixelFormat(dc, format, &pfd);
+    DescribePixelFormat(dc, format, sizeof(pfd), &pfd);
+    rc = wglCreateContext(dc);
+    if (!rc || !wglMakeCurrent(dc, rc)) {
+        say("pixel format %d, no context\r\n", format);
+        if (rc)
+            wglDeleteContext(rc);
+        ReleaseDC(window, dc);
+        return NULL;
+    }
+    say("pixel format %d: flags %08lx, colour %d bits (%d %d %d %d); %s; %s; %s\r\n", format, pfd.dwFlags,
+        pfd.cColorBits, pfd.cRedBits, pfd.cGreenBits, pfd.cBlueBits, pfd.cAlphaBits, glGetString(GL_VENDOR),
+        glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    if (pfd.dwFlags & PFD_GENERIC_FORMAT)
+        say("generic (software) format: not ATI's driver\r\n");
+    return rc;
 }
 
 void __stdcall start(void)
 {
-    PIXELFORMATDESCRIPTOR pfd;
-    WNDCLASSA             cls;
-    HWND                  window;
-    HGLRC                 rc;
-    char                 *cmd = GetCommandLineA(), path[128], *p = path;
-    int                   format;
+    static const DWORD depths[] = { 32, 16 };
+    WNDCLASSA          cls;
+    HWND               window;
+    HWND               backdrop = NULL;
+    HGLRC              rc = NULL;
+    char              *cmd = GetCommandLineA(), path[128], *p = path;
+    int                i;
 
     while (*cmd && *cmd != ' ')
         cmd++;
@@ -357,38 +419,34 @@ void __stdcall start(void)
         ;
     *p  = 0;
     out = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, NULL);
-    say("desktop %d bits a pixel\r\n", desktop_depth());
-
     ZeroMemory(&cls, sizeof(cls));
     cls.style         = CS_OWNDC;
     cls.lpfnWndProc   = DefWindowProcA;
     cls.hInstance     = GetModuleHandleA(NULL);
     cls.lpszClassName = "glstate";
     RegisterClassA(&cls);
-    window = CreateWindowExA(WS_EX_TOPMOST, "glstate", "glstate", WS_POPUP | WS_VISIBLE, 0, 0, SIDE, SIDE, NULL, NULL,
-                             GetModuleHandleA(NULL), NULL);
-    dc = GetDC(window);
-    ZeroMemory(&pfd, sizeof(pfd));
-    pfd.nSize      = sizeof(pfd);
-    pfd.nVersion   = 1;
-    pfd.dwFlags    = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-    pfd.iPixelType = PFD_TYPE_RGBA;
-    pfd.cColorBits = 32;
-    pfd.iLayerType = PFD_MAIN_PLANE;
-    format         = ChoosePixelFormat(dc, &pfd);
-    SetPixelFormat(dc, format, &pfd);
-    DescribePixelFormat(dc, format, sizeof(pfd), &pfd);
-    rc = wglCreateContext(dc);
-    if (!rc || !wglMakeCurrent(dc, rc)) {
-        say("pixel format %d, no context\r\n", format);
+    cls.style         = 0;
+    cls.hbrBackground = (HBRUSH) GetStockObject(BLACK_BRUSH);
+    cls.lpszClassName = "glstate backdrop";
+    RegisterClassA(&cls);
+    for (i = 0; !rc && i < 2; i++) {
+        say("desktop %lu bits a pixel: %s\r\n", depths[i], set_desktop(depths[i]) ? "set" : "refused");
+        if (!backdrop) {
+            backdrop = CreateWindowExA(WS_EX_TOPMOST, "glstate backdrop", "", WS_POPUP | WS_VISIBLE, 0, 0,
+                                       GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), NULL, NULL,
+                                       GetModuleHandleA(NULL), NULL);
+            UpdateWindow(backdrop);
+        }
+        window = CreateWindowExA(WS_EX_TOPMOST, "glstate", "glstate", WS_POPUP | WS_VISIBLE, 0, 0, SIDE, SIDE, NULL,
+                                 NULL, GetModuleHandleA(NULL), NULL);
+        if (!(rc = open_context(window)))
+            DestroyWindow(window);
+    }
+    if (!rc) {
         CloseHandle(out);
+        ChangeDisplaySettingsA(NULL, 0);
         ExitProcess(1);
     }
-    say("pixel format %d: flags %08lx, colour %d bits (%d %d %d %d); %s; %s; %s\r\n", format, pfd.dwFlags,
-        pfd.cColorBits, pfd.cRedBits, pfd.cGreenBits, pfd.cBlueBits, pfd.cAlphaBits, glGetString(GL_VENDOR),
-        glGetString(GL_RENDERER), glGetString(GL_VERSION));
-    if (pfd.dwFlags & PFD_GENERIC_FORMAT)
-        say("generic (software) format: not ATI's driver\r\n");
 
     glViewport(0, 0, SIDE, SIDE);
     glMatrixMode(GL_PROJECTION);

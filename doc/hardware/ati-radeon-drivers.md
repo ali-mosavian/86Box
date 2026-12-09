@@ -304,6 +304,13 @@ Depth (trace):
 - The world then draws with LEQUAL (C0000020h) and later passes with EQUAL (80000030h), each with
   Z_DECOMPRESSION_ENABLE.
 
+Pixel formats: the ICD (`ATIO9XXX.DLL`) offers four at 16 and at 32 bpp, from fixed tables chosen by the Z format,
+none at 8 bpp; it takes the depth from a 1x1 compatible bitmap's DIB header. Windows 98's opengl32 reads the screen's
+format through DCI once, when it loads, and later accepts a new primary only of the same depth. A program that loads
+it and then changes the depth gets its generic window formats back empty (error 50), and ChoosePixelFormat returns 0,
+under Catalyst 6.2 too; ATI's formats still describe and work, as Quake III chooses them itself (ICD and opengl32
+decompiled; GLSTATE).
+
 ### 3D use: Direct3D (3DMark 2000 Game 1, hardware T&L)
 
 | Item | Value (trace) |

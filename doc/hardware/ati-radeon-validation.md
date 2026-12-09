@@ -177,6 +177,7 @@ emulated CPU's speed.
 | Win98 SE, Catalyst 6.2 | 7000 | 3DMark 2000, 1024x768x16 | 964 3DMarks; Adventure High Detail whole from 40621c0a11 |
 | Win98 SE, Catalyst 6.2 | 7000 | Quake III demo four | Textured, lightmapped, sky and effects right |
 | Win98 SE, Catalyst 6.2 | 7000 | Need for Speed III (Direct3D through DirectX 5) | Intro, menus and race right |
+| Win98 SE, Catalyst 6.2 | 7000 | OpenGL state probe (GLSTATE), 6 cases at 32 bpp | Each passes; ChoosePixelFormat gives no format, as Windows 98's opengl32 keeps the screen format it loaded with ([Drivers](ati-radeon-drivers.md#3d-use-opengl-quake-iii-demo-four)), so the probe chooses as Quake III does |
 | Win98 SE, ATI 4.13.7189 | 7200 | Boot, monitor wizard, desktop | Right; text with two SMALLTEXT headers a glyph under its microcode build (127eebf9c2) |
 | Win98 SE, ATI 4.13.7189 | 7200 | Quake III demo four through the TCL | Right: 1260 frames, 40.7 fps with its sound started, 67.5 without; GL_RENDERER "Radeon DDR x86" |
 | Win98 SE, ATI 4.13.7189 | 7200 | 3DMark 2000, 1024x768x16, hardware T&L | 3295 3DMarks; Game 1 lit, fogged, shadows; Game 2 corner clipping fixed in 5e35710198 |
@@ -206,6 +207,7 @@ emulated CPU's speed.
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 three-stage probe, 34 cases | Each frame as a reference renders it from Direct3D's stage rules, but case 1.10, which matches the units as the driver programs them (stage 2 BLENDCURRENTALPHA blends by stage 0's alpha, [Drivers](ati-radeon-drivers.md#3d-use-2)). Before 96659d0e67 the third stage was not drawn and T2 read zero, 6 cases right; before cd7582f818 DOT3 was 4 times too large |
 | Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 7 three-stage probe, 34 cases | The same registers as XP for every case; each frame the reference's through one rising ramp a channel, case 1.10 as on XP |
 | WinXP SP3, Catalyst 6.13.3276 | 7200 | Direct3D 7 light probe, 42 cells | Each cell's 81 inner vertices as Direct3D 7's lighting equations light them, within 1.5 565 levels, but 3 on a range edge left undecided; ValidateDevice passes each. Before 6eb192c48e 25 cells right: every spot black, the range cells lit past their range |
+| Win98 SE, ATI 4.13.7189 | 7200 | OpenGL state probe (GLSTATE), 6 cases at 32 bpp | Each passes, the format chosen as under Catalyst 6.2 |
 | Win98 SE, ATI 4.13.7189 | 7200 | Direct3D 7 light probe, 42 cells | XP's light registers for every draw; every cell right through one rising ramp a channel, read from the frame's bars; 25 before 6eb192c48e, as on XP |
 | Debian 6.0, KMS, EXA | 7000 | x11perf 500x500 copy and fill | 2370 and 4730/s at 16 bpp, 1180 and 2360/s at 24 bpp |
 | Debian 6.0, KMS, Mesa r100 | 7000 | glxgears | 397 fps at 16 bpp, 393 at 24; with Composite at 16 bpp the depth-32 window composites right, 378 fps |
