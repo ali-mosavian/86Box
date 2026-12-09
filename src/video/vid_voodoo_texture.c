@@ -105,6 +105,65 @@ voodoo_tlod_uses_multibase(const voodoo_t *voodoo, int tmu)
     return 1;
 }
 
+/* An order-sensitive checksum (FNV-1a over the entries) of a table texels decode through, which the texture cache
+   keys on: an XOR of the entries took a rotated palette for the same. */
+static uint32_t
+lookup_checksum(const rgba_u table[256])
+{
+    uint32_t sum = 2166136261u;
+
+    for (int c = 0; c < 256; c++)
+        sum = (sum ^ table[c].u) * 16777619u;
+    return sum;
+}
+
+/* The texels each NCC table decodes the 8 bits of a YIQ texel to: Y plus I plus Q, each colour held to 0-255. */
+void
+voodoo_update_ncc(voodoo_t *voodoo, int tmu)
+{
+    for (uint8_t tbl = 0; tbl < 2; tbl++) {
+        for (uint16_t col = 0; col < 256; col++) {
+            int y = (col >> 4);
+            int i = (col >> 2) & 3;
+            int q = col & 3;
+            int i_r;
+            int i_g;
+            int i_b;
+            int q_r;
+            int q_g;
+            int q_b;
+
+            y = (voodoo->nccTable[tmu][tbl].y[y >> 2] >> ((y & 3) * 8)) & 0xff;
+
+            i_r = (voodoo->nccTable[tmu][tbl].i[i] >> 18) & 0x1ff;
+            if (i_r & 0x100)
+                i_r |= 0xfffffe00;
+            i_g = (voodoo->nccTable[tmu][tbl].i[i] >> 9) & 0x1ff;
+            if (i_g & 0x100)
+                i_g |= 0xfffffe00;
+            i_b = voodoo->nccTable[tmu][tbl].i[i] & 0x1ff;
+            if (i_b & 0x100)
+                i_b |= 0xfffffe00;
+
+            q_r = (voodoo->nccTable[tmu][tbl].q[q] >> 18) & 0x1ff;
+            if (q_r & 0x100)
+                q_r |= 0xfffffe00;
+            q_g = (voodoo->nccTable[tmu][tbl].q[q] >> 9) & 0x1ff;
+            if (q_g & 0x100)
+                q_g |= 0xfffffe00;
+            q_b = voodoo->nccTable[tmu][tbl].q[q] & 0x1ff;
+            if (q_b & 0x100)
+                q_b |= 0xfffffe00;
+
+            voodoo->ncc_lookup[tmu][tbl][col].rgba.r = CLAMP(y + i_r + q_r);
+            voodoo->ncc_lookup[tmu][tbl][col].rgba.g = CLAMP(y + i_g + q_g);
+            voodoo->ncc_lookup[tmu][tbl][col].rgba.b = CLAMP(y + i_b + q_b);
+            voodoo->ncc_lookup[tmu][tbl][col].rgba.a = 0xff;
+        }
+        voodoo->ncc_checksum[tmu][tbl] = lookup_checksum(voodoo->ncc_lookup[tmu][tbl]);
+    }
+}
+
 void
 voodoo_recalc_tex12(voodoo_t *voodoo, int tmu)
 {
@@ -286,6 +345,37 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
 
 #define makergba(r, g, b, a) ((b) | ((g) << 8) | ((r) << 16) | ((a) << 24))
 
+/* What of tLOD and textureMode a texture's decode reads: the tLOD bits that shape the per-level layout (lod range,
+   split/odd, aspect), the texel format, in the place of tLOD's lod bias, which the decode does not read, and the
+   trilinear bit, which switches voodoo_recalc_tex3 to the even/odd level mapping. */
+static uint32_t
+texture_layout(const voodoo_params_t *params, int tmu)
+{
+    return (params->tLOD[tmu] & 0xfc0fff) | ((uint32_t) params->tformat[tmu] << 12) | (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR);
+}
+
+/* The checksum of the table a texture's format decodes its texels through: the palette, the NCC table textureMode
+   selects, or none (0). */
+static uint32_t
+texture_lookup(voodoo_t *voodoo, const voodoo_params_t *params, int tmu)
+{
+    switch (params->tformat[tmu]) {
+        case TEX_PAL8:
+        case TEX_APAL8:
+        case TEX_APAL88:
+            if (voodoo->palette_dirty[tmu]) {
+                voodoo->palette_checksum[tmu] = lookup_checksum(voodoo->palette[tmu]);
+                voodoo->palette_dirty[tmu]    = 0;
+            }
+            return voodoo->palette_checksum[tmu];
+        case TEX_Y4I2Q2:
+        case TEX_A8Y4I2Q2:
+            return voodoo->ncc_checksum[tmu][(params->textureMode[tmu] & TEXTUREMODE_NCC_SEL) ? 1 : 0];
+        default:
+            return 0;
+    }
+}
+
 void
 voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
 {
@@ -294,40 +384,23 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
     int      lod_max;
     uint32_t addr = 0;
     uint32_t addr_end;
-    uint32_t palette_checksum;
-    uint32_t tex_key;
+    uint32_t lookup;
+    uint32_t layout;
 
     lod_min = (params->tLOD[tmu] >> 2) & 15;
     lod_max = (params->tLOD[tmu] >> 8) & 15;
-
-    if (params->tformat[tmu] == TEX_PAL8 || params->tformat[tmu] == TEX_APAL8 || params->tformat[tmu] == TEX_APAL88) {
-        if (voodoo->palette_dirty[tmu]) {
-            palette_checksum = 0;
-
-            for (c = 0; c < 256; c++)
-                palette_checksum ^= voodoo->palette[tmu][c].u;
-
-            voodoo->palette_checksum[tmu] = palette_checksum;
-            voodoo->palette_dirty[tmu]    = 0;
-        } else
-            palette_checksum = voodoo->palette_checksum[tmu];
-    } else
-        palette_checksum = 0;
+    lookup  = texture_lookup(voodoo, params, tmu);
 
     if ((voodoo->params.tLOD[tmu] & LOD_SPLIT) && (voodoo->params.tLOD[tmu] & LOD_ODD) && voodoo_tlod_uses_multibase(voodoo, tmu))
         addr = params->texBaseAddr1[tmu];
     else
         addr = params->texBaseAddr[tmu];
 
-    /*The cache key carries the tLOD bits that shape the per-level layout (lod range,
-      split/odd, aspect) plus the trilinear bit of textureMode, which switches
-      voodoo_recalc_tex3 to the even/odd level mapping. The same texture drawn first
-      without and then with trilinear must not reuse the old decoded layout.*/
-    tex_key = (params->tLOD[tmu] & 0xfc0fff) | (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR);
+    layout = texture_layout(params, tmu);
 
     /*Try to find texture in cache*/
     for (c = 0; c < TEX_CACHE_MAX; c++) {
-        if (voodoo->texture_cache[tmu][c].base == addr && voodoo->texture_cache[tmu][c].tLOD == tex_key && voodoo->texture_cache[tmu][c].palette_checksum == palette_checksum) {
+        if (voodoo->texture_cache[tmu][c].base == addr && voodoo->texture_cache[tmu][c].layout == layout && voodoo->texture_cache[tmu][c].lookup == lookup) {
             params->tex_entry[tmu] = c;
             voodoo->texture_cache[tmu][c].refcount++;
             return;
@@ -354,7 +427,8 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
         voodoo->texture_cache[tmu][c].base = params->texBaseAddr1[tmu];
     else
         voodoo->texture_cache[tmu][c].base = params->texBaseAddr[tmu];
-    voodoo->texture_cache[tmu][c].tLOD = tex_key;
+    voodoo->texture_cache[tmu][c].layout = layout;
+    voodoo->texture_cache[tmu][c].lookup = lookup;
 
     lod_min = (params->tLOD[tmu] >> 2) & 15;
     lod_max = (params->tLOD[tmu] >> 8) & 15;
@@ -561,11 +635,6 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
     }
 
     voodoo->texture_cache[tmu][c].is16 = voodoo->params.tformat[tmu] & 8;
-
-    if (params->tformat[tmu] == TEX_PAL8 || params->tformat[tmu] == TEX_APAL8 || params->tformat[tmu] == TEX_APAL88)
-        voodoo->texture_cache[tmu][c].palette_checksum = palette_checksum;
-    else
-        voodoo->texture_cache[tmu][c].palette_checksum = 0;
 
     if (lod_min == 0) {
         voodoo->texture_cache[tmu][c].addr_start[0] = voodoo->params.tex_base[tmu][0];

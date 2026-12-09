@@ -272,11 +272,11 @@ voodoo_detail_bias(const voodoo_params_t *params, int tmu)
 
 typedef struct texture_t {
     uint32_t   base;
-    uint32_t   tLOD;
+    uint32_t   layout; /* what of tLOD and textureMode its decode read */
     ATOMIC_INT refcount;
     ATOMIC_INT refcount_r[4];
     int        is16;
-    uint32_t   palette_checksum;
+    uint32_t   lookup; /* the checksum of the palette or NCC table its texels decoded through */
     uint32_t   addr_start[4];
     uint32_t   addr_end[4];
     uint32_t  *data;
@@ -406,8 +406,9 @@ typedef struct voodoo_t {
 
     rgba_u palette[2][256];
 
-    rgba_u ncc_lookup[2][2][256];
-    int    ncc_dirty[2];
+    rgba_u   ncc_lookup[2][2][256];
+    uint32_t ncc_checksum[2][2]; /* of each ncc_lookup table */
+    int      ncc_dirty[2];
 
     thread_t *fifo_thread;
     thread_t *render_thread[4];

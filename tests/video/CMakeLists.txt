@@ -172,6 +172,18 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
+    # The Voodoo texture cache, which the test includes.
+    add_executable(voodoo_texture_tests vid_voodoo_texture_test.c)
+    target_include_directories(voodoo_texture_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(voodoo_texture_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Texture COMMAND voodoo_texture_tests)
+
     # The Voodoo register file, which the test includes with the blitter it starts fills by.
     add_executable(voodoo_reg_tests vid_voodoo_reg_test.c)
     target_include_directories(voodoo_reg_tests PRIVATE
