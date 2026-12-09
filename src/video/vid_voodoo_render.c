@@ -1370,6 +1370,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     }
 
                     if ((params->fbzMode & FBZ_ALPHA_MASK) && !(aother & 1)) {
+                        state->a_fail++; /* the alpha mask's drops count as the alpha test's (5.34) */
                         goto skip_pixel;
                     }
 

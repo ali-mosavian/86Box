@@ -1261,12 +1261,13 @@ static uint32_t          i_00_ff_w[2] = { 0, 0xff };
 /* How a test's forward branch to the pixel's end is patched. */
 enum {
     ARM64_DROP_BCOND,
-    ARM64_DROP_CBXZ
+    ARM64_DROP_CBXZ,
+    ARM64_DROP_TBXZ
 };
 
 /* Ends a pixel's writes: counts the pixel written, then, for each test that can drop it, takes the test's forward
    branch to an increment of the counter it feeds, on the way to the pixel's end, as the interpreter counts them
-   (SST-1 spec 5.32 to 5.35). drops[] holds each test's branch, 0 where the test is off, how it is patched and its
+   (SST-1 spec 5.32 to 5.35; the alpha mask's drops feed the alpha test's). drops[] holds each test's branch, 0 where the test is off, how it is patched and its
    counter's offset in the state, which x0 points to; w5 is clobbered. Returns where the pixel's end is. */
 static inline int
 codegen_count_pixel(uint8_t *code_block, int block_pos, const int drops[][3], int n_drops)
@@ -1284,6 +1285,8 @@ codegen_count_pixel(uint8_t *code_block, int block_pos, const int drops[][3], in
         addlong(ARM64_B_PLACEHOLDER);
         if (drops[i][1] == ARM64_DROP_CBXZ)
             PATCH_FORWARD_CBxZ(drops[i][0]);
+        else if (drops[i][1] == ARM64_DROP_TBXZ)
+            PATCH_FORWARD_TBxZ(drops[i][0]);
         else
             PATCH_FORWARD_BCOND(drops[i][0]);
         addlong(ARM64_LDR_W(5, 0, drops[i][2]));
@@ -4089,7 +4092,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * Patch skip positions (z_skip, a_skip, chroma_skip, stipple_skip,
      * amask_skip): all skip to here (after framebuffer write, before
      * per-pixel increments). A pixel written counts, and the chroma
-     * key's, depth test's and alpha test's drops count on the way.
+     * key's, depth test's, alpha test's and alpha mask's drops count on the way.
      *
      * Skipped pixels (depth fail, alpha fail, chroma key, stipple) branch
      * here -- after all framebuffer and depth writes, so no pixel data is
@@ -4101,13 +4104,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         const int drops[][3] = {
             { chroma_skip_pos, ARM64_DROP_CBXZ,  STATE_chroma_fail },
             { z_skip_pos,      ARM64_DROP_BCOND, STATE_z_fail      },
-            { a_skip_pos,      ARM64_DROP_BCOND, STATE_a_fail      }
+            { a_skip_pos,      ARM64_DROP_BCOND, STATE_a_fail      },
+            { amask_skip_pos,  ARM64_DROP_TBXZ,  STATE_a_fail      }
         };
 
         block_pos = codegen_count_pixel(code_block, block_pos, drops, sizeof(drops) / sizeof(drops[0]));
     }
-    if (amask_skip_pos)
-        PATCH_FORWARD_TBxZ(amask_skip_pos);
     if (stipple_skip_pos) {
         if (params->fbzMode & FBZ_STIPPLE_PATT) {
             PATCH_FORWARD_BCOND(stipple_skip_pos);

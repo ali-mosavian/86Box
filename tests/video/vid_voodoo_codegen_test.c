@@ -691,6 +691,31 @@ test_recompiled_pixel_counters(voodoo_t *voodoo)
     }
 }
 
+/* A pixel the alpha mask drops counts in fbiAFuncFail (SST-1 spec 5.34), interpreted and recompiled: every pixel in
+   is either written or dropped there. The renderers dropped it uncounted. */
+static void
+test_alpha_mask_counts_as_alpha_fail(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_ITER_RGB;
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_ALPHA_MASK;
+    params.startA       = 0x80 << 12; /* a_other odd and even by turns along each row */
+    params.dAdX         = 1 << 12;
+    for (int recompiled = 0; recompiled < 2; recompiled++) {
+        uint32_t counts[5];
+
+        counted(voodoo, &params, recompiled, counts);
+        if (!counts[VOODOO_A_FAIL] || !counts[VOODOO_PIXELS_OUT]
+            || counts[VOODOO_PIXELS_IN] != counts[VOODOO_A_FAIL] + counts[VOODOO_PIXELS_OUT]) {
+            fprintf(stderr, "%s alpha mask: in %u, a fail %u, out %u\n", recompiled ? "recompiled" : "interpreted",
+                    counts[VOODOO_PIXELS_IN], counts[VOODOO_A_FAIL], counts[VOODOO_PIXELS_OUT]);
+            failures++;
+        }
+    }
+}
+
 #ifndef _WIN32
 /* One render thread's lines of a triangle, drawn over and over. */
 typedef struct render_lines_t {
@@ -797,6 +822,7 @@ main(void)
     test_tmu_config_takes_the_texel(voodoo);
     test_spans_cover_pixel_centres(voodoo);
     test_recompiled_pixel_counters(voodoo);
+    test_alpha_mask_counts_as_alpha_fail(voodoo);
 #    ifndef _WIN32
     test_render_threads_count_every_pixel(voodoo);
 #    endif

@@ -115,7 +115,9 @@ established.
   `grSstPerfStats`, and that write cleared them. A fast fill counts its
   pixels in fbiPixelsOut whatever the RGB mask (5.35), an SLI board the
   rows it keeps; it counted none. Found by the DOS Glide guest cases on
-  a Voodoo Graphics.
+  a Voodoo Graphics. A pixel the alpha mask (fbzMode bit 13) drops
+  counts in fbiAfuncFail (5.34); the renderer and both recompilers
+  dropped it uncounted.
 - Each render thread counts into its own set of counters, and a read
   sums the sets. The threads shared one set, unlocked, and lost up to
   two fifths of the counts drawing at once. nopCMD clears them once the

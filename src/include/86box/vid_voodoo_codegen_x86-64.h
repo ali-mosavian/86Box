@@ -820,7 +820,7 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
 
 /* Ends a pixel's writes: counts the pixel written, then, for each test that can drop it, takes the test's forward
    jump to an increment of the counter it feeds, on the way to the pixel's end, as the interpreter counts them (SST-1
-   spec 5.32 to 5.35). drops[] holds each test's jump, 0 where the test is off, and its counter's offset in the
+   spec 5.32 to 5.35; the alpha mask's drops feed the alpha test's). drops[] holds each test's jump, 0 where the test is off, and its counter's offset in the
    state, which EDI points to. Returns where the pixel's end is. */
 static inline int
 codegen_count_pixel(uint8_t *code_block, int block_pos, const int drops[][2], int n_drops)
@@ -3560,13 +3560,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         const int drops[][2] = {
             { chroma_skip_pos, offsetof(voodoo_state_t, chroma_fail) },
             { z_skip_pos,      offsetof(voodoo_state_t, z_fail)      },
-            { a_skip_pos,      offsetof(voodoo_state_t, a_fail)      }
+            { a_skip_pos,      offsetof(voodoo_state_t, a_fail)      },
+            { amask_skip_pos,  offsetof(voodoo_state_t, a_fail)      }
         };
 
         block_pos = codegen_count_pixel(code_block, block_pos, drops, sizeof(drops) / sizeof(drops[0]));
     }
-    if (amask_skip_pos)
-        *(uint32_t *) &code_block[amask_skip_pos] = (block_pos - amask_skip_pos) - 4;
     if (stipple_skip_pos)
         *(uint32_t *) &code_block[stipple_skip_pos] = (block_pos - stipple_skip_pos) - 4;
 
