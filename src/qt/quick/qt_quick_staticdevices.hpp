@@ -50,6 +50,8 @@ public:
     Q_INVOKABLE void showStatus(const QString &text);
     Q_INVOKABLE void showMaking(bool making, qreal progress, const QString &text);
     Q_INVOKABLE void tell(const QString &problem);
+    /* Sets what there is to start from, as setStart */
+    Q_INVOKABLE void showStart(int row, const QString &filled);
 
 signals:
     void listChanged();

@@ -40,6 +40,7 @@ struct Floppy {
     bool hd       = false;
     bool ed       = false;
     bool sides    = false;
+    int  type     = 0; /* none, as fdd_get_type() answers */
 };
 extern Floppy floppy;
 

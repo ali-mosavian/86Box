@@ -92,3 +92,9 @@ StaticDevices::tell(const QString &text)
 {
     emit problem(text);
 }
+
+void
+StaticDevices::showStart(int row, const QString &filled)
+{
+    setStart(row, filled);
+}

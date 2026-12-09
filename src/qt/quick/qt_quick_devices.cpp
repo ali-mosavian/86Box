@@ -301,6 +301,22 @@ Devices::updateRow(int row, const QVariantMap &values)
 }
 
 void
+Devices::setStart(int row, const QString &filled)
+{
+    /* Nothing to start from, then something in a drive: once, by itself */
+    const bool    restart = (start >= 0) && (row < 0) && !filled.isEmpty();
+    const QString from    = restart ? filled : ((filled == restarted) ? restarted : QString());
+    if ((row == start) && (from == restarted))
+        return;
+
+    start     = row;
+    restarted = from;
+    emit startChanged();
+    if (restart)
+        emit restartWanted();
+}
+
+void
 Devices::setStatusText(const QString &text)
 {
     if (text == status)

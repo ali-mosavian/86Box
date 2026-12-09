@@ -15,6 +15,7 @@
  */
 #include "qt_machine_devices.hpp"
 
+#include "qt_machine_bootdisk.hpp"
 #include "qt_machine_devicemenus.hpp"
 #include "qt_machine_drives.hpp"
 #include "qt_machine_sound.hpp"
@@ -326,6 +327,31 @@ MachineDevices::refresh()
     }
     setRows(rows);
     machineSound->refresh();
+    checkStart();
+}
+
+/* Nothing to start from: no image in a drive that may start the machine
+   and no hard disk that does. The drive offered is the first of the kind
+   offered first: a CD drive, else a floppy drive. */
+void
+MachineDevices::checkStart()
+{
+    const QList<DriveKind> &kinds   = driveKinds();
+    int                     offered = -1;
+    QString                 filled;
+    for (int row = 0; row < sources.size(); row++) {
+        const Source &source = sources[row];
+        if ((source.type != Source::DriveRow) || (kinds[source.kind].starts == 0))
+            continue;
+        const DriveKind &kind = kinds[source.kind];
+        if (!kind.image(source.index).isEmpty()) {
+            if (filled.isEmpty())
+                filled = kind.label(source.index, source.count);
+        } else if ((offered < 0) || (kind.starts < kinds[sources[offered].kind].starts)) {
+            offered = row;
+        }
+    }
+    setStart((filled.isEmpty() && !hardDiskStarts()) ? offered : -1, filled);
 }
 
 QString

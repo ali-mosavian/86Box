@@ -691,7 +691,7 @@ target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_
 target_sources(ui PRIVATE qt_machine_devicemenus.cpp qt_machine_devicemenus.hpp qt_machine_history.cpp qt_machine_history.hpp
     qt_machine_images.cpp qt_machine_images.hpp qt_machine_lights.cpp qt_machine_lights.hpp qt_machine_rate.hpp
     qt_machine_disksets.cpp qt_machine_disksets.hpp qt_machine_drives.cpp qt_machine_drives.hpp qt_media_archives.hpp qt_machine_ports.cpp
-    qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
+    qt_machine_devices.cpp qt_machine_devices.hpp qt_machine_bootdisk.cpp qt_machine_bootdisk.hpp qt_machine_sound.cpp qt_machine_sound.hpp qt_machine_strip.cpp
     qt_machine_strip.hpp)
 # The running machine's window
 target_sources(ui PRIVATE qt_machine_window.cpp qt_machine_window.hpp

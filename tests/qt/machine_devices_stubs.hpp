@@ -17,6 +17,8 @@
 #define MACHINE_DEVICES_STUBS_HPP
 
 #include <cstdint>
+#include <QMap>
+
 #include <map>
 #include <utility>
 
@@ -26,6 +28,9 @@ namespace stubs {
 extern std::map<std::pair<int, int>, uint32_t> indicators;
 /* How many network cards the machine has, each an NE2000 */
 extern int networkCards;
+/* Whether each hard disk the machine opened has a boot record, by id;
+   one not listed is not open */
+extern QMap<int, bool> bootRecords;
 
 void resetDevices();
 

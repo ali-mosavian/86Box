@@ -1385,6 +1385,12 @@ hdd_image_is_read_only(uint8_t id)
     return hdd_images[id].read_only ? 1 : 0;
 }
 
+int
+hdd_image_is_loaded(uint8_t id)
+{
+    return hdd_images[id].loaded ? 1 : 0;
+}
+
 uint32_t
 hdd_image_sasi_blocks(uint8_t id, uint32_t bios_spt)
 {

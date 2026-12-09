@@ -122,6 +122,7 @@ add_test(NAME MachineMedia.Base COMMAND machine_media_tests)
 # machine
 add_executable(machine_strip_tests machine_strip_test.cpp machine_drives_stubs.cpp machine_devices_stubs.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_strip.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_devices.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_bootdisk.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_sound.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_lights.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_disksets.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_media.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_host.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_drives.cpp

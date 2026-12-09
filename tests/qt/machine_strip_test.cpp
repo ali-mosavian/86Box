@@ -56,6 +56,8 @@ extern "C" {
 #include <86box/scsi_device.h>
 #include <86box/rdisk.h>
 #include <86box/sound.h>
+
+extern volatile int fdcinited;
 }
 
 namespace {
@@ -540,6 +542,65 @@ TEST_F(MachineStripTest, SoundGreysDuringFastForward)
 
     machine.setFastForward(false);
     EXPECT_EQ(mark(), int(Devices::NoMark));
+}
+
+
+/* A machine with nothing to start from, a hard disk without a boot record
+   and no image in any drive, offers its first CD drive for an install
+   disc, a floppy drive when it has no CD drive. Once an image is in, it
+   restarts once, by itself, to start from it; it says so until that drive
+   changes. */
+TEST_F(MachineStripTest, NothingToStartFromOffersADriveAndRestartsOnceFromIt)
+{
+    QSignalSpy changed(devices, &Devices::startChanged);
+    hdd[0].bus_type = HDD_BUS_IDE;
+    stubs::bootRecords.insert(0, false);
+    fdcinited          = 1;
+    stubs::floppy.type = 1;
+    devices->refresh();
+    EXPECT_EQ(devices->startRow(), devices->find(QStringLiteral("floppy:0")));
+
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    const int cd = devices->find(QStringLiteral("cd:0"));
+    ASSERT_GE(cd, 0);
+    EXPECT_EQ(devices->startRow(), cd);
+    EXPECT_GT(changed.count(), 0);
+    EXPECT_FALSE(machine.calls.contains(QStringLiteral("restart")));
+
+    // The disc goes in, from the menu, a drop or the manager: the hook
+    // reads the strip again
+    std::snprintf(cdrom[0].image_path, sizeof(cdrom[0].image_path), "%s", "/discs/win98.iso");
+    devices->refresh();
+    EXPECT_EQ(devices->startRow(), -1);
+    EXPECT_EQ(machine.calls.count(QStringLiteral("restart")), 1);
+    EXPECT_EQ(devices->restartedFrom(), devices->row(cd).value(QStringLiteral("label")).toString());
+    devices->refresh();
+    EXPECT_EQ(machine.calls.count(QStringLiteral("restart")), 1);
+
+    // Out again, after the install: the disk starts now
+    stubs::bootRecords.insert(0, true);
+    cdrom[0].image_path[0] = '\0';
+    devices->refresh();
+    EXPECT_EQ(devices->startRow(), -1);
+    EXPECT_EQ(devices->restartedFrom(), QString());
+    EXPECT_EQ(machine.calls.count(QStringLiteral("restart")), 1);
+
+    other_scsi_present = 0;
+    fdcinited          = 0;
+}
+
+/* A disk the machine has not opened yet, as before its first reset, may
+   start it: nothing is said until it can be read */
+TEST_F(MachineStripTest, ADiskNotOpenedYetMayStartTheMachine)
+{
+    hdd[0].bus_type    = HDD_BUS_IDE;
+    cdrom[0].bus_type  = CDROM_BUS_SCSI;
+    other_scsi_present = 1;
+    devices->refresh();
+    EXPECT_EQ(devices->startRow(), -1);
+    other_scsi_present = 0;
 }
 
 int

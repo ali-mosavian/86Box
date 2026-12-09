@@ -79,6 +79,7 @@ private:
     void        refreshRow(int row);
     void        refreshSound();
     void        refreshPorts();
+    void        checkStart();
     void        madeImage(bool ok, const QString &file);
 
     QList<Source> sources;

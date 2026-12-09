@@ -97,6 +97,12 @@ class Devices : public QObject {
     Q_PROPERTY(bool making READ making NOTIFY makingChanged)
     Q_PROPERTY(qreal makingProgress READ makingProgress NOTIFY makingChanged)
     Q_PROPERTY(QString makingText READ makingText NOTIFY makingChanged)
+    /* With nothing to start from, the row of the drive offered for an
+       install disc; -1 when there is something, or nowhere to put one */
+    Q_PROPERTY(int startRow READ startRow NOTIFY startChanged)
+    /* The drive the machine restarted by itself to start from, such as
+       "CD:", until that drive is emptied; empty for none */
+    Q_PROPERTY(QString restartedFrom READ restartedFrom NOTIFY startChanged)
 
 public:
     enum Role {
@@ -188,6 +194,8 @@ public:
     bool                making() const { return busy; }
     qreal               makingProgress() const { return fraction; }
     QString             makingText() const { return progressText; }
+    int                 startRow() const { return start; }
+    QString             restartedFrom() const { return restarted; }
 
     /* A row as a map of its roles' names, with every role set */
     Q_INVOKABLE QVariantMap row(int index) const;
@@ -222,6 +230,10 @@ signals:
     void statusTextChanged();
     void soundChanged();
     void makingChanged();
+    void startChanged();
+    /* An image went in where there was nothing to start from: the machine
+       restarts once, by itself, to start from it */
+    void restartWanted();
     /* An image was made and inserted, or making it failed or was cancelled */
     void made(bool ok);
     /* The image to make is already there, named name: makeImage again with
@@ -241,6 +253,9 @@ protected:
     void updateRow(int row, const QVariantMap &values);
     void setStatusText(const QString &text);
     void setMaking(bool making, qreal progress = -1, const QString &text = {});
+    /* Sets the row offered for an install disc, -1 for none, and the label
+       of the first drive that holds something to start from, or empty */
+    void setStart(int row, const QString &filled);
     /* Called when watching changes, to start or stop following lights */
     virtual void watchingSet(bool watching);
 
@@ -252,6 +267,8 @@ private:
     qreal       fraction = -1;
     QString     status;
     QString     progressText;
+    int         start = -1;
+    QString     restarted;
 };
 
 #endif

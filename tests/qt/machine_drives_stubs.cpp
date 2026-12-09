@@ -386,7 +386,7 @@ fdd_is_double_sided(void *)
 int
 fdd_get_type(void *)
 {
-    return 0;
+    return stubs::floppy.type;
 }
 
 char *

@@ -30,6 +30,8 @@ MachineStrip::MachineStrip(Machine *machine)
     /* Fast forward plays no sound */
     MachineDevices *devices = model;
     QObject::connect(machine, &Machine::runStateChanged, devices, [devices, machine] { devices->setSilenced(machine->fastForward()); });
+    /* An install disc in, with nothing else to start from */
+    QObject::connect(devices, &Devices::restartWanted, machine, &Machine::restart);
     devices->setSilenced(machine->fastForward());
 }
 

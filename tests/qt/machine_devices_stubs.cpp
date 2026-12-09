@@ -18,6 +18,8 @@
  */
 #include "machine_devices_stubs.hpp"
 
+#include <cstring>
+
 /* video.h takes C++ atomics when it is read from C++ */
 #include <atomic>
 
@@ -47,6 +49,7 @@ namespace stubs {
 
 std::map<std::pair<int, int>, uint32_t> indicators;
 int                                     networkCards = 0;
+QMap<int, bool>                         bootRecords;
 
 void
 resetDevices()
@@ -57,6 +60,7 @@ resetDevices()
         card = {};
     for (hard_disk_t &disk : hdd)
         disk = {};
+    bootRecords.clear();
 }
 
 }
@@ -283,5 +287,36 @@ ini_section_set_string(ini_section_t, const char *, const char *)
 void
 ini_section_delete_var(ini_section_t, const char *)
 {
+}
+
+/* The hard disks the tests open, with or without a boot record */
+int
+hdd_image_is_loaded(uint8_t id)
+{
+    return stubs::bootRecords.contains(id);
+}
+
+uint32_t
+hdd_image_get_sector_size(uint8_t)
+{
+    return 512;
+}
+
+int
+hdd_image_read(uint8_t id, uint32_t sector, uint32_t count, uint8_t *buffer)
+{
+    std::memset(buffer, 0, count * 512);
+    if ((sector == 0) && stubs::bootRecords.value(id)) {
+        buffer[510] = 0x55;
+        buffer[511] = 0xaa;
+    }
+    return 0;
+}
+
+/* No machine thread: the call runs at once */
+void
+runctl_call_wait(void (*fn)(void *arg), void *arg)
+{
+    fn(arg);
 }
 }

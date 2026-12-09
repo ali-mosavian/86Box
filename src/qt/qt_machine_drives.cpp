@@ -426,6 +426,7 @@ cartridgeKind()
 {
     DriveKind kind;
     kind.id              = QStringLiteral("cart");
+    kind.starts          = 4;
     kind.indicator       = IND_CARTRIDGE;
     kind.iconName        = QStringLiteral("cart");
     kind.accepts         = patterns({ "a", "b", "jrc" });
@@ -508,6 +509,7 @@ floppyKind()
 {
     DriveKind kind;
     kind.id              = QStringLiteral("floppy");
+    kind.starts          = 2;
     kind.indicator       = IND_FLOPPY;
     kind.iconName        = QStringLiteral("floppy");
     /* As the old chooser took them, and CQ, which the core reads too */
@@ -604,6 +606,7 @@ cdromKind()
 {
     DriveKind kind;
     kind.id              = QStringLiteral("cd");
+    kind.starts          = 1;
     kind.indicator       = IND_CDROM;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("cd");
@@ -704,6 +707,7 @@ rdiskKind()
 {
     DriveKind kind;
     kind.id              = QStringLiteral("rdisk");
+    kind.starts          = 3;
     kind.indicator       = IND_RDISK;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("zip");
@@ -777,6 +781,7 @@ moKind()
 {
     DriveKind kind;
     kind.id              = QStringLiteral("mo");
+    kind.starts          = 3;
     kind.indicator       = IND_MO;
     kind.latched         = true;
     kind.iconName        = QStringLiteral("mo");

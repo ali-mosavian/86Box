@@ -336,6 +336,29 @@ TEST_F(MachineWindowStrip, TheKeysGoBackToTheGuestAfterTheChooser)
     EXPECT_TRUE(machine.recorded.keys.contains(Qt::Key_Y));
 }
 
+/* With nothing to start from the foot's middle says so, and its link
+   opens the chooser of the drive offered, as that drive's Insert an
+   image… does; once the machine restarted from a drive, it says that */
+TEST_F(MachineWindowStrip, NothingToStartFromOffersAnInstallDisc)
+{
+    QQuickItem *picker = findItem(window->contentItem(), [](const QQuickItem *item) { return item->property("systemChoosers").isValid(); });
+    ASSERT_NE(picker, nullptr);
+    picker->setProperty("systemChoosers", false);
+    EXPECT_FALSE(texts().contains(QStringLiteral("Nothing to start from.")));
+
+    devices.showStart(1, {});
+    ASSERT_TRUE(texts().contains(QStringLiteral("Nothing to start from."))) << texts().join(", ").toStdString();
+    ASSERT_TRUE(clickText(window, QStringLiteral("Insert an install disc")));
+    EXPECT_TRUE(texts().contains(QStringLiteral("Type the file's path."))) << texts().join(", ").toStdString();
+    EXPECT_TRUE(texts().contains(QStringLiteral("Insert an image")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Cancel")));
+    EXPECT_TRUE(gone(QStringLiteral("Type the file's path.")));
+
+    devices.showStart(-1, QStringLiteral("D:"));
+    EXPECT_FALSE(texts().contains(QStringLiteral("Nothing to start from.")));
+    EXPECT_TRUE(texts().contains(QStringLiteral("Restarted to start from D:"))) << texts().join(", ").toStdString();
+}
+
 TEST_F(MachineWindowStrip, ANoticeFromTheDevicesLeavesTheKeysWithTheGuest)
 {
     devices.tell(QStringLiteral("That image is not one this drive reads."));

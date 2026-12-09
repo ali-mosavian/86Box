@@ -49,6 +49,10 @@ struct DriveKind {
     QStringList        accepts;
     QStringList        dumps;
     DeviceMenus::Drive menu;
+    /* Whether an image in it may start the machine, and the order a drive
+       of the kind is offered an install disc in when nothing can: 0 for
+       never, 1 first */
+    int starts = 0;
 
     std::function<QList<int>()>            present;
     std::function<QString(int, int)>       label; /* the drive, and how many of the kind */

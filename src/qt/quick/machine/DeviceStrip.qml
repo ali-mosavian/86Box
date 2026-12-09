@@ -160,6 +160,13 @@ Rectangle {
         pop(diskSet, item, 0)
     }
 
+    // Opens a drive's chooser, as its Insert an image… does
+    function insertImage(row) {
+        const entry = devices.row(row).menu.find(item => item.id === "insert")
+        if (entry)
+            trigger(row, entry, entry.args || {})
+    }
+
     // Asks for more images for a drive's set, in the folder of its last disk
     function addImages(row) {
         const device = devices.row(row)
