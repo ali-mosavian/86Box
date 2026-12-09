@@ -23,8 +23,9 @@ It ties the chip references (`doc/hardware/nvidia-*.md`) to the guest programs b
 
 - From traces: the class trace of each case (`NV4_TRACE`, `NV_TRACE_RECORD`: RM class, PGRAPH class, methods) on
   a chip of the row hits the row's key, and the case ran there with a verdict other than SKIP or REFUSED.
-- By hand, after reading the source: register and path cases (`greg-*`, `gsys-*`) and the NV3 PIO, notify and
-  channel cases.
+- By hand, after reading the source: register and path cases (`greg-*`, `gsys-*`), the PGRAPH and PFIFO probes
+  (`pg-*`, `pf-*`) and the NV3 PIO, notify and channel cases.
+- A row that NVIDIA's drivers cannot reach on a chip or OS says so in `source`; see the section below.
 - Rows that share a method but differ by value (formats, operations, combiner maps, light and fog modes) list only
   the cases whose source sends that value. A row about an error path is not covered by a case that sends valid data.
 - When more than 40 cases qualify, the row lists about 12 that together ran on every chip the full set ran on.
@@ -32,36 +33,73 @@ It ties the chip references (`doc/hardware/nvidia-*.md`) to the guest programs b
 
 ## Counts
 
-Covered: a listed case ran (any verdict but SKIP) on a chip of the row. Uncovered: no case, or its cases never ran on
-the row's chips.
+From the compat library's `matrix.py` over this file and the recorded guest runs. A row is covered on a cell when a
+listed case ran there with a verdict other than SKIP or REFUSED; `on Win98`, `on XP`, `on Linux` count rows covered
+on a cell of that OS. `refused`: the cases ran but the RM refused their object on every cell; `no run`: they never
+ran on the chip; `no case`: none is listed. Per chip, over the rows that name the chip:
 
-| area | rows | implemented | gap | not modelled | covered | uncovered |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| common | 48 | 42 | 1 | 5 | 19 | 29 |
-| nv3-class | 191 | 178 | 0 | 13 | 111 | 80 |
-| 2d | 335 | 307 | 15 | 13 | 265 | 70 |
-| video | 56 | 39 | 14 | 3 | 30 | 26 |
-| m2mf | 16 | 14 | 1 | 1 | 10 | 6 |
-| sw | 19 | 17 | 2 | 0 | 2 | 17 |
-| d3d | 289 | 248 | 18 | 23 | 179 | 110 |
-| celsius | 332 | 195 | 98 | 39 | 251 | 81 |
-| pmc | 26 | 21 | 0 | 5 | 10 | 16 |
-| pbus | 18 | 3 | 0 | 15 | 3 | 15 |
-| pfifo | 98 | 76 | 8 | 14 | 47 | 51 |
-| ptimer | 10 | 9 | 0 | 1 | 1 | 9 |
-| pci | 25 | 14 | 1 | 10 | 3 | 22 |
-| pramin | 10 | 9 | 0 | 1 | 7 | 3 |
-| pextdev | 5 | 1 | 0 | 4 | 0 | 5 |
-| nv3-misc | 12 | 9 | 0 | 3 | 0 | 12 |
-| pgraph | 154 | 116 | 3 | 35 | 72 | 82 |
-| pfb | 26 | 9 | 1 | 16 | 6 | 20 |
-| pcrtc | 13 | 9 | 0 | 4 | 0 | 13 |
-| pramdac | 24 | 9 | 1 | 14 | 3 | 21 |
-| pvideo | 46 | 37 | 4 | 5 | 17 | 29 |
-| cursor | 17 | 12 | 1 | 4 | 5 | 12 |
-| vga | 50 | 35 | 2 | 13 | 16 | 34 |
-| display | 30 | 22 | 5 | 3 | 13 | 17 |
-| all | 1850 | 1431 | 175 | 244 | 1070 | 780 |
+| chip | cells | rows | covered on a cell | on Win98 | on XP | on Linux | refused | no run | no case |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| NV3 | 8 | 436 | 395 | 328 | 325 | 73 | 0 | 16 | 25 |
+| NV4 | 16 | 752 | 726 | 607 | 584 | 392 | 2 | 8 | 16 |
+| NV5 | 14 | 793 | 775 | 663 | 656 | 407 | 2 | 0 | 16 |
+| NV10 | 23 | 1267 | 1110 | 961 | 958 | 803 | 62 | 64 | 31 |
+| NV15 | 25 | 1444 | 1274 | 1122 | 1121 | 1197 | 71 | 68 | 31 |
+
+Per area, over all the row's chips:
+
+| area | rows | implemented | not modelled | covered | on Win98 | on XP | on Linux | refused | no run | no case |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| common | 48 | 46 | 2 | 46 | 42 | 42 | 41 | 0 | 0 | 2 |
+| 2d | 335 | 326 | 9 | 335 | 312 | 303 | 288 | 0 | 0 | 0 |
+| nv3-class | 191 | 184 | 7 | 184 | 184 | 183 | 0 | 0 | 0 | 7 |
+| video | 56 | 55 | 1 | 56 | 55 | 55 | 54 | 0 | 0 | 0 |
+| m2mf | 16 | 16 | 0 | 16 | 16 | 16 | 15 | 0 | 0 | 0 |
+| sw | 19 | 19 | 0 | 19 | 16 | 17 | 18 | 0 | 0 | 0 |
+| d3d | 289 | 272 | 17 | 287 | 287 | 286 | 158 | 0 | 1 | 1 |
+| celsius | 332 | 311 | 21 | 332 | 332 | 332 | 330 | 0 | 0 | 0 |
+| pmc | 26 | 22 | 4 | 24 | 6 | 6 | 23 | 0 | 0 | 2 |
+| pbus | 18 | 5 | 13 | 12 | 5 | 5 | 12 | 0 | 0 | 6 |
+| pfifo | 98 | 84 | 14 | 89 | 52 | 52 | 73 | 0 | 0 | 9 |
+| ptimer | 10 | 9 | 1 | 9 | 1 | 1 | 9 | 0 | 0 | 1 |
+| pci | 25 | 17 | 8 | 25 | 14 | 14 | 25 | 0 | 0 | 0 |
+| pramin | 10 | 9 | 1 | 10 | 1 | 1 | 10 | 0 | 0 | 0 |
+| pextdev | 5 | 2 | 3 | 5 | 4 | 4 | 4 | 0 | 0 | 0 |
+| nv3-misc | 12 | 9 | 3 | 6 | 0 | 0 | 6 | 0 | 0 | 6 |
+| pgraph | 154 | 131 | 23 | 146 | 119 | 118 | 98 | 0 | 0 | 8 |
+| pfb | 26 | 9 | 17 | 24 | 17 | 17 | 20 | 0 | 0 | 2 |
+| pcrtc | 13 | 10 | 3 | 12 | 4 | 4 | 10 | 0 | 0 | 1 |
+| pramdac | 24 | 12 | 12 | 20 | 18 | 18 | 13 | 0 | 0 | 4 |
+| pvideo | 46 | 40 | 6 | 45 | 39 | 39 | 45 | 0 | 0 | 1 |
+| cursor | 17 | 15 | 2 | 17 | 13 | 13 | 6 | 0 | 0 | 0 |
+| vga | 50 | 38 | 12 | 48 | 26 | 26 | 39 | 0 | 0 | 2 |
+| display | 30 | 28 | 2 | 29 | 25 | 24 | 20 | 0 | 0 | 1 |
+| all | 1850 | 1669 | 181 | 1796 | 1588 | 1576 | 1317 | 0 | 1 | 53 |
+
+## Not reachable through NVIDIA's drivers
+
+These features stay in the chips column: the hardware has them, and the RM would translate the methods. NVIDIA's
+drivers in the compat library never let a guest program reach them on these chips and OSes. Drivers: NV3 3.37
+(Win98), 3.43 (XP); NV4/NV5 3.68, 71.84, 6.50, 29.57, 72.14; NV10 3.68, 71.84, 6.50, 71.89; NV15 5.32, 71.84, 6.50,
+71.89; Linux 71.86. Statuses are the RM's answers to the object allocation. Register evidence comes from the
+recorded driver runs (boot, mode sets, standby, overlay).
+
+| feature | chips, OS | drivers checked | evidence | rows |
+| --- | --- | --- | --- | --- |
+| 54h/55h triangles | NV10, NV15: all | all NV10/NV15 drivers | refused: 4 (5.32), 5 (3.68, 6.50), 0Bh (71.84, 71.89, 71.86) | D3D041-D3D096, D3D152-D3D221 |
+| 1Fh blit (58h and 59h in one channel) | NV4-NV15 XP; NV15 Win98 | 6.50, 29.57, 71.89, 72.14; 5.32, 71.84 | second of 58h/59h refused: 6 (6.50, 29.57), 5 (5.32), 02010106h (71.x, 72.14); only 3.68 grants both | C2D107-C2D110 |
+| 60h | NV10 XP; NV15 | 6.50, 71.89; 5.32, 71.84 | refused: 5 (6.50), 4 (5.32), 0Bh (71.84, 71.89) | C2D200 |
+| 48h draw | NV4 XP | 6.50, 72.14 | one of 5Ah/5Bh per channel, so NV4's RM never sets PATCH_VALID; the draw raises PATCH_EXCEPTION | D3D011 |
+| OPERATION 6-7 | NV4 | 3.68 | 02FCh is ILLEGAL on the TNT; the RM's software method takes it (3.68 draws) | C2D331 |
+| PATCH_EXCEPTION | NV5 | 71.84, 29.57; 71.86 (`nvidia-nv5.md`) | DEBUG_3 bit 31 always set (FAD4xx31h, FBD4xx31h) | CMN046, PGR022 |
+| software-engine object | NV4, NV5 XP | 6.50, 72.14 | 67h and 7Ah refused: 5 (6.50), 0Bh (72.14) | PFI049 |
+| class the chip lacks | NV4, NV5, NV10 | 3.68, 71.84, 6.50, 72.14, 71.89 | NV4/NV5: 56h, 62h, 7Bh, 88h-8Ah, 93h-96h, 99h, 9Fh refused; NV10: 96h, 99h (4, 5 or 0Bh) | CMN023 |
+| interlaced modes | all, Win98 and XP | 3.37, 71.84; 3.43, 29.57, 6.50, 71.89 | no interlaced mode listed; XP answers DM_INTERLACED with -2; CR39 stays FFh | VGA041, DSP006 |
+| CR41 | all, Win98 and XP | as above | read, never written | VGA042 |
+| registers no driver touches | the row's chips, Win98 and XP | 71.84; 29.57, 6.50, 71.89 | no access in the recordings | PBUS006, PBUS007, PBUS013, PBUS015, PCR011, PDA018, PDA023, PFB018, PFI047, PTM010 |
+| DAC load detection | NV4-NV15 Win98 and XP | as above | TEST_CONTROL written 0 or 10000h only; 680610h never read | PDA016 |
+| NVPLL, AGP registers | NV3 | 3.37, 3.43 | 680500h and PCI 40h-4Fh never accessed | PDA002, PCI018, PCI020, PCI021 |
+| DMA pusher | NV3 | 3.37, 3.43 | 3.37 sets DMA_TARGET 2 and the page table once and never starts it; 3.43 never sets it up; client channels are PIO | PFI070, PFI071, PFI084-PFI086, PFI098 |
 
 ## Reading it
 
