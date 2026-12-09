@@ -754,11 +754,18 @@ area, and the client's buffers are the ones the DDX laid out in video memory.
 
 | Workload, 640x480x16 | Radeon 7000 | Radeon 7200 |
 | --- | --- | --- |
-| Quake III demo four | 31.5 fps | 38.0 fps, 1260 frames, traced or not |
-| Enemy Territory timedemo | 17.3 fps | 23.3 fps |
+| Quake III demo four | 31.2 fps (31.5 at earlier builds) | 37.6 fps (38.0), 1260 frames, traced or not |
+| Enemy Territory timedemo | 17.2 fps (17.3) | 23.1 fps (23.3) |
 
 - glxgears on the 7000: 397 fps at 16 bpp with Composite off (393 under LXDE); with Composite on it gets the depth-32
-  ARGB visual, 380 fps bare and 104 under LXDE; 393 fps at 24 bpp with Composite (traces).
+  ARGB visual, 380 fps bare and 104 under LXDE; 300 fps at 24 bpp with Composite (traces). The 24 bpp figure was 393
+  before the model held WAIT_UNTIL's WAIT_CRTC_VLINE (d5c834dd87): the DDX sends a vline wait with every DRI2 swap
+  copy, CRTC_GUI_TRIG_VLINE with the window's rows, INV and STALL, then WAIT_UNTIL 8 (`radeon_dri2.c`,
+  `RADEONWaitForVLine` in `radeon_commonfuncs.c`; Linux 2.6.33 `r100_cs_packet_parse_vline` passes it), and the CP
+  waits while the raster is inside those rows (M6 RRG pp. 2-82, 2-201). About 0.8 ms a frame for gears' window; a
+  full-screen game waits for the blank on each swap.
+- The KMS kernel sets RB_NO_UPDATE and reads CP_RB_RPTR by MMIO (`radeon_ring_free_size`), so the RPTR copy rule
+  (written per RB_BLKSZ block and when the ring empties; M6 RRG p. 2-125, R5xx guide pp. 20-21) never shows under it.
 - x11perf on the 7000: 500x500 copywinwin 2370/s at 16 bpp, 1180/s at 24; fills 4730/s and 2360/s, about 2.4 GB/s of
   pixel traffic at both depths (traces).
 - Textured Xv: 320x240 frames shown at 640x480 run at 46-55 fps at 16 and 24 bpp (trace).
