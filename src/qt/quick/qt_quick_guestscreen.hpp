@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          GuestScreen, the item that shows a guest monitor's frames,
- *          placed by ScreenFit and drawn by a ScreenPipeline, and hands
- *          the keys and the pointer aimed at it to GuestInput. The
- *          machine's windows show their screens with it.
+ *          placed by ScreenFit and drawn by a ScreenPipeline through the
+ *          machine's ScreenEffects, and hands the keys and the pointer
+ *          aimed at it to GuestInput. The machine's windows show their
+ *          screens with it.
  *
  * Authors: Ali Mosavian
  *
@@ -28,6 +29,7 @@
 #include "qt_quick_framepace.hpp"
 #include "qt_quick_framesource.hpp"
 #include "qt_quick_guestinput.hpp"
+#include "qt_quick_screeneffects.hpp"
 #include "qt_quick_screenfit.hpp"
 
 /* Shows the frames of a FrameSource. The picture fills the item as fill
@@ -39,6 +41,8 @@ class GuestScreen : public QQuickItem {
 
     Q_PROPERTY(FrameSource *source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(GuestInput *input READ input WRITE setInput NOTIFY inputChanged)
+    /* The effects the picture is drawn through, where the pipeline can */
+    Q_PROPERTY(ScreenEffects *effects READ effects WRITE setEffects NOTIFY effectsChanged)
     Q_PROPERTY(ScreenFit::Fill fill READ fill WRITE setFill NOTIFY fillChanged)
     /* The width over the height to keep, or 0 for the picture's own */
     Q_PROPERTY(qreal shape READ shape WRITE setShape NOTIFY shapeChanged)
@@ -57,6 +61,8 @@ public:
     void            setSource(FrameSource *source);
     GuestInput     *input() const { return guestInput; }
     void            setInput(GuestInput *input);
+    ScreenEffects  *effects() const { return screenEffects; }
+    void            setEffects(ScreenEffects *effects);
     ScreenFit::Fill fill() const { return fillMode; }
     void            setFill(ScreenFit::Fill fill);
     qreal           shape() const { return shapeRatio; }
@@ -73,6 +79,7 @@ public:
 signals:
     void sourceChanged();
     void inputChanged();
+    void effectsChanged();
     void fillChanged();
     void shapeChanged();
     void snapChanged();
@@ -109,6 +116,7 @@ private:
 
     QPointer<FrameSource> frames;
     QPointer<GuestInput>  guestInput;
+    QPointer<ScreenEffects> screenEffects;
     ScreenFit::Fill       fillMode   = ScreenFit::Stretch;
     qreal                 shapeRatio = 0;
     int                   snapPixels = 0;

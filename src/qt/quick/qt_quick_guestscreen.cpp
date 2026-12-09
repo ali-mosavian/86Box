@@ -113,6 +113,20 @@ GuestScreen::setInput(GuestInput *input)
 }
 
 void
+GuestScreen::setEffects(ScreenEffects *effects)
+{
+    if (screenEffects == effects)
+        return;
+    if (screenEffects)
+        disconnect(screenEffects, nullptr, this, nullptr);
+    screenEffects = effects;
+    if (screenEffects)
+        connect(screenEffects, &ScreenEffects::chainChanged, this, &QQuickItem::update);
+    update();
+    emit effectsChanged();
+}
+
+void
 GuestScreen::setFill(ScreenFit::Fill fill)
 {
     if (fillMode == fill)
@@ -208,9 +222,21 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     const qreal  ratio  = pixelRatio();
     const QSize  target(int(std::round(placed.width() * ratio)), int(std::round(placed.height() * ratio)));
 
+    /* The GUI thread waits while the scene graph syncs, so the effects can
+       be read here; what kept them from showing goes back to it */
+    node->pipeline->setEffects(screenEffects ? screenEffects->chain() : EffectChain());
     node->pipeline->prepare(window(), fresh ? frame : QImage(), target, smooth());
     if (fresh)
         node->shown = frame.cacheKey();
+    const QHash<QString, QString> problems = node->pipeline->takeProblems();
+    if (!problems.isEmpty()) {
+        QMetaObject::invokeMethod(
+            this, [this, problems] {
+                if (screenEffects)
+                    screenEffects->setProblems(problems);
+            },
+            Qt::QueuedConnection);
+    }
 
     QSGTexture *texture = node->pipeline->texture();
     if (!texture) {
@@ -229,6 +255,7 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     node->image->setTexture(texture);
     node->image->setRect(placed);
     node->image->setFiltering(smooth() && node->pipeline->scaledByScene() ? QSGTexture::Linear : QSGTexture::Nearest);
+    node->image->setTextureCoordinatesTransform(node->pipeline->upsideDown() ? QSGImageNode::MirrorVertically : QSGImageNode::NoTransform);
     /* Only with its texture: a renderer may draw a node the moment it joins */
     if (added)
         node->appendChildNode(node->image);

@@ -41,6 +41,7 @@ FocusScope {
         focus: true
         source: root.screen ? root.screen.frames : null
         input: root.machine ? root.machine.input : null
+        effects: root.machine ? root.machine.effects : null
         fill: root.screen ? root.screen.fill : ScreenFit.Stretch
         shape: root.screen ? root.screen.ratio : 0
         snap: root.screen ? root.screen.snap : 0

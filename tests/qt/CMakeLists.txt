@@ -61,18 +61,21 @@ set_target_properties(machine_sound_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(machine_sound_tests PRIVATE bbquick Qt6::Core Qt6::Gui GTest::gtest)
 add_test(NAME MachineSound.Base COMMAND machine_sound_tests)
 
-# The GLSL presets run over a guest's picture, with OpenGL where there is
-# one: a display, or Xvfb; they skip without
+# The screen effects, GLSL presets run over a guest's picture, with OpenGL
+# where there is one: a display, or Xvfb; they skip without. Qt Quick draws
+# in software offscreen, so the screen's own tests need xcb:
+#   xvfb-run -a env QT_QPA_PLATFORM=xcb screen_effects_gl_tests
 find_package(Qt6 COMPONENTS OpenGL REQUIRED)
-add_executable(shader_chain_tests shader_chain_test.cpp shader_chain_stubs.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_shaderchain.cpp
+add_executable(screen_effects_gl_tests shader_chain_test.cpp screen_pipeline_test.cpp shader_chain_stubs.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_shaderchain.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_openglscreenpipeline.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_standalonescale.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_glsl_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/ini.c ${CMAKE_SOURCE_DIR}/src/network/utils/getline.c
     ${CMAKE_SOURCE_DIR}/tests/utils/plat_file_stubs.cpp)
-target_include_directories(shader_chain_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+target_include_directories(screen_effects_gl_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
-target_link_libraries(shader_chain_tests PRIVATE Qt6::Gui Qt6::OpenGL GTest::gtest)
-add_test(NAME ShaderChain.Base COMMAND shader_chain_tests)
-set_tests_properties(ShaderChain.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_link_libraries(screen_effects_gl_tests PRIVATE bbquick Qt6::Gui Qt6::OpenGL Qt6::Quick GTest::gtest)
+add_test(NAME ScreenEffects.OpenGL COMMAND screen_effects_gl_tests)
+set_tests_properties(ScreenEffects.OpenGL PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The running machine's window, on fake frames, input and machines
 add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp machine_messages_test.cpp machine_window_test.cpp
@@ -83,6 +86,7 @@ add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp mach
     machine_verite_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_veritedebug.cpp machine_scene_test.cpp
     machine_appsettings_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_appsettings.cpp
     machine_graphics_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_graphics.cpp machine_updates_menu_test.cpp
+    screen_effects_test.cpp
     ${CMAKE_SOURCE_DIR}/src/accel_defaults.c)
 # The emulator's messages read its headers
 target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include

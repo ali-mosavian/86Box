@@ -169,6 +169,9 @@ qt_add_qml_module(bbquick
         qt_quick_screenpicture.hpp
         qt_quick_screenpipeline.cpp
         qt_quick_screenpipeline.hpp
+        qt_quick_effectchain.hpp
+        qt_quick_screeneffects.cpp
+        qt_quick_screeneffects.hpp
         qt_quick_snapshot.cpp
         qt_quick_snapshot.hpp
         qt_quick_sound.cpp

@@ -1457,6 +1457,16 @@ ShaderChain::setParameter(int preset, const QByteArray &id, float value)
 }
 
 void
+ShaderChain::resetParameters()
+{
+    for (int preset = 0; active_shader && (preset < active_shader->num_shaders); ++preset) {
+        struct glsl_shader *shader = &active_shader->shaders[preset];
+        for (int i = 0; i < shader->num_parameters; ++i)
+            shader->parameters[i].value = shader->parameters[i].default_value;
+    }
+}
+
+void
 ShaderChain::upload(const void *pixels, const QSize &size, int rowLength)
 {
     if (!picture.id) {

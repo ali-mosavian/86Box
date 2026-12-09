@@ -7,8 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          Machine and MachineScreen, the running machine as its window
- *          shows it: its state, its screens, how they are shown, and what
- *          the user can do to it. The app implements them over the
+ *          shows it: its state, its screens, how they are shown and the
+ *          effects they are drawn through, and what the user can do to
+ *          it. The app implements them over the
  *          emulator; the tests on fakes.
  *
  * Authors: Ali Mosavian
@@ -35,6 +36,7 @@
 #include "qt_quick_machinemouse.hpp"
 #include "qt_quick_machinetools.hpp"
 #include "qt_quick_messages.hpp"
+#include "qt_quick_screeneffects.hpp"
 #include "qt_quick_screenfit.hpp"
 
 /* One of the machine's monitors: its frames, and how its window shows them.
@@ -250,6 +252,8 @@ class Machine : public QObject {
     Q_PROPERTY(MachineTools *tools READ tools CONSTANT)
     Q_PROPERTY(Messages *messages READ messages CONSTANT)
     Q_PROPERTY(MachineLog *log READ log CONSTANT)
+    /* The effects its screens are drawn through, or null for none */
+    Q_PROPERTY(ScreenEffects *effects READ effects CONSTANT)
     /* The device strip's model, or null while there is none */
     Q_PROPERTY(QObject *devices READ devices NOTIFY devicesChanged)
 
@@ -311,6 +315,7 @@ public:
     virtual Messages         *messages() const           = 0;
     virtual MachineLog       *log() const                = 0;
     virtual QObject          *devices() const { return nullptr; }
+    virtual ScreenEffects    *effects() const { return nullptr; }
 
     Q_INVOKABLE virtual void setPaused(bool paused)  = 0;
     Q_INVOKABLE virtual void setFastForward(bool on) = 0;

@@ -9,7 +9,8 @@
  *          ScreenPipeline, how a guest's frame becomes the texture that
  *          GuestScreen draws, chosen by the graphics API Qt Quick draws
  *          with. ImagePipeline uploads the frame as it is and works on
- *          every API; pipelines with shaders register for their API.
+ *          every API; pipelines with shaders register for their API, and
+ *          draw the frame through the screen effects they can.
  *
  * Authors: Ali Mosavian
  *
@@ -18,9 +19,13 @@
 #ifndef QT_QUICK_SCREENPIPELINE_HPP
 #define QT_QUICK_SCREENPIPELINE_HPP
 
+#include <QHash>
 #include <QImage>
 #include <QSGRendererInterface>
 #include <QSize>
+#include <QString>
+
+#include "qt_quick_effectchain.hpp"
 
 #include <functional>
 #include <memory>
@@ -50,6 +55,15 @@ public:
     /* Whether the scene graph should filter the texture as it scales it, or
        draw it at the target size as it is because the pipeline scaled it */
     virtual bool scaledByScene() const { return true; }
+    /* Whether the texture has the picture's top row last, as OpenGL draws
+       into one */
+    virtual bool upsideDown() const { return false; }
+    /* On the render thread, before prepare(): the effects to draw the frame
+       through. A pipeline that has none draws it plain. */
+    virtual void setEffects(const EffectChain &) { }
+    /* For each effect asked for since the last call, by its preset, what
+       kept it from showing, or an empty text where it shows */
+    virtual QHash<QString, QString> takeProblems() { return {}; }
 
     using Maker = std::function<std::unique_ptr<ScreenPipeline>()>;
 

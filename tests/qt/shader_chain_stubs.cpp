@@ -6,9 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Stands in for the emulator's parts the GLSL preset parser
- *          reaches, in the tests of ShaderChain: empty machine settings,
- *          no blitting to hold, and its few file and string helpers.
+ *          Stands in for the emulator's parts the screen effects' OpenGL
+ *          tests reach: empty machine settings, no blitting to hold, the
+ *          GLSL preset parser's few file and string helpers, and the
+ *          colour scheme Qt Quick's theme reads.
  *
  * Authors: Ali Mosavian
  *
@@ -64,14 +65,19 @@ path_get_filename(char *s)
     return slash ? slash + 1 : s;
 }
 
+/* As the emulator's: in place, from the front too */
 char *
 trim(char *str)
 {
-    while (isspace((unsigned char) *str))
-        str++;
-    char *end = str + strlen(str);
-    while ((end > str) && isspace((unsigned char) end[-1]))
+    char *start = str;
+    while (isspace((unsigned char) *start))
+        start++;
+    char *end = start + strlen(start);
+    while ((end > start) && isspace((unsigned char) end[-1]))
         *--end = '\0';
+    memmove(str, start, size_t(end - start) + 1);
     return str;
 }
+
+int color_scheme = 0;
 }

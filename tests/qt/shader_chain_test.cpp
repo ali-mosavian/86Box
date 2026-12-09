@@ -17,17 +17,16 @@
  */
 #include <gtest/gtest.h>
 
-#include <QFile>
 #include <QGuiApplication>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
-#include <QTemporaryDir>
 
 #include <clocale>
 #include <memory>
 
 #include "qt_shaderchain.hpp"
+#include "test_presets.hpp"
 
 extern "C" {
 #include <86box/video.h>
@@ -35,34 +34,6 @@ extern "C" {
 
 namespace {
 
-/* Turns the colours over as far as AMOUNT says */
-const char *invert = R"(#pragma parameter AMOUNT "Amount" 1.0 0.0 1.0 0.1
-#if defined(VERTEX)
-in vec4 VertexCoord;
-in vec4 TexCoord;
-out vec2 uv;
-uniform mat4 MVPMatrix;
-void main()
-{
-    gl_Position = MVPMatrix * VertexCoord;
-    uv          = TexCoord.xy;
-}
-#elif defined(FRAGMENT)
-in vec2 uv;
-out vec4 color;
-uniform sampler2D Texture;
-#ifdef PARAMETER_UNIFORM
-uniform float AMOUNT;
-#else
-#define AMOUNT 1.0
-#endif
-void main()
-{
-    vec4 c = texture(Texture, uv);
-    color  = vec4(mix(c.rgb, vec3(1.0) - c.rgb, AMOUNT), 1.0);
-}
-#endif
-)";
 
 /* An OpenGL 3 context on an offscreen surface, current while it lives */
 class Context {
@@ -129,11 +100,7 @@ protected:
     {
         if (!context.made)
             GTEST_SKIP() << "No OpenGL 3 here";
-        ASSERT_TRUE(folder.isValid());
-        write("invert.glsl", invert);
-        write("invert.glslp", "shaders = 1\nshader0 = invert.glsl\nfilter_linear0 = false\nscale_type0 = source\n");
-        write("broken.glsl", "#if defined(VERTEX)\nvoid main() { not glsl }\n#elif defined(FRAGMENT)\nvoid main() { }\n#endif\n");
-        write("broken.glslp", "shaders = 1\nshader0 = broken.glsl\n");
+        ASSERT_TRUE(presets.made());
         chain = std::make_unique<ShaderChain>(*context.gl(), [this](const QString &, const QString &text) {
             reported.append(text);
         });
@@ -144,14 +111,7 @@ protected:
         chain.reset();
     }
 
-    void write(const QString &name, const QByteArray &text)
-    {
-        QFile file(folder.filePath(name));
-        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
-        file.write(text);
-    }
-
-    QString path(const QString &name) const { return folder.filePath(name); }
+    QString path(const QString &name) const { return presets.path(name); }
 
     /* A 4 × 2 picture: red on its top row, blue on its bottom one */
     void drawPicture(Target &target)
@@ -167,7 +127,7 @@ protected:
     }
 
     Context                      context;
-    QTemporaryDir                folder;
+    TestPresets                  presets;
     std::unique_ptr<ShaderChain> chain;
     QStringList                  reported;
 };
@@ -225,6 +185,11 @@ int
 main(int argc, char **argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
+    /* As the app asks for it, Qt Quick's windows too */
+    QSurfaceFormat format;
+    format.setVersion(3, 2);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    QSurfaceFormat::setDefaultFormat(format);
     QGuiApplication app(argc, argv);
     /* As the app has it: presets write their numbers with points */
     setlocale(LC_NUMERIC, "C");

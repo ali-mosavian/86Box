@@ -22,6 +22,7 @@
 
 #include "qt_machine_appsettings.hpp"
 #include "qt_machine_graphics.hpp"
+#include "qt_openglscreenpipeline.hpp"
 #include "qt_machine_restart.hpp"
 #include "qt_quick.hpp"
 
@@ -116,6 +117,8 @@ MachineWindowHost::prepareGraphics()
         return;
     prepared = true;
     MachineGraphics::apply(MachineGraphics::choose(config_renderer_name(), MachineGraphics::available), video_vsync, video_vk_device);
+    /* The screen effects are drawn where Qt Quick draws with OpenGL */
+    ScreenPipeline::add(QSGRendererInterface::OpenGL, [] { return std::make_unique<OpenGLScreenPipeline>(); });
 }
 
 void

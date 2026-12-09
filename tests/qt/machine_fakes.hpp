@@ -7,8 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          Fakes for the machine window's tests: frames painted in one
- *          color, input that keeps what it got, and a machine whose
- *          state the tests set and whose actions it records.
+ *          color, input that keeps what it got, screen effects kept in
+ *          memory, and a machine whose state the tests set and whose
+ *          actions it records.
  *
  * Authors: Ali Mosavian
  *
@@ -22,7 +23,9 @@
 #include "qt_quick_machine.hpp"
 #include "qt_quick_machinelog.hpp"
 #include "qt_quick_messages.hpp"
+#include "qt_quick_screeneffects.hpp"
 
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QStringList>
 
@@ -266,6 +269,69 @@ public:
 
 /* A machine the tests set up, which records what was asked of it and of
    its parts as "action" or "action:argument" */
+/* Screen effects kept in memory, with four presets in /effects */
+class FakeEffectsStore : public ScreenEffectsStore {
+public:
+    /* The machine's own list, while it has one */
+    Saved       stored;
+    bool        ownList = true;
+    QStringList every;
+    bool        openGL      = true;
+    bool        openGLAsked = false;
+    int         saves       = 0;
+    int         full        = 20;
+
+    QList<EffectPreset> presets = {
+        { QStringLiteral("/effects/crt/crt-geom.glslp"), QStringLiteral("crt-geom"), QStringLiteral("OpenGL"),
+         { { QStringLiteral("CURVATURE"), QStringLiteral("Curvature"), 0, 1, 0.01, 0.1 },
+            { QStringLiteral("SCANLINE"), QStringLiteral("Scanline strength"), 0, 1, 0.05, 0.3 } } },
+        { QStringLiteral("/effects/crt/crt-royale.glslp"), QStringLiteral("crt-royale"), QStringLiteral("OpenGL"), {} },
+        { QStringLiteral("/effects/scanlines/scanlines-sharp.glslp"), QStringLiteral("scanlines-sharp"), QStringLiteral("OpenGL"),
+         { { QStringLiteral("STRENGTH"), QStringLiteral("Strength"), 0, 1, 0.1, 0.5 } } },
+        { QStringLiteral("/effects/ntsc-composite.glslp"), QStringLiteral("ntsc-composite"), QStringLiteral("OpenGL"), {} },
+    };
+
+    static QString path(int index) { return FakeEffectsStore().presets.at(index).path; }
+
+    Saved load(bool *own) override
+    {
+        *own = ownList;
+        if (ownList)
+            return stored;
+        Saved shared;
+        for (const QString &each : every)
+            shared.effects.append({ each, true, {} });
+        return shared;
+    }
+    void save(const Saved &saved) override
+    {
+        stored  = saved;
+        ownList = true;
+        saves++;
+    }
+    QStringList everyMachine() override { return every; }
+    void        setEveryMachine(const QStringList &presets_) override { every = presets_; }
+    int         most() const override { return full; }
+
+    EffectPreset describe(const QString &file) override
+    {
+        for (const EffectPreset &each : presets)
+            if (each.path == file)
+                return each;
+        return { file, QFileInfo(file).completeBaseName(), QStringLiteral("OpenGL"), {} };
+    }
+    QList<EffectPreset> found() override
+    {
+        QList<EffectPreset> bare = presets;
+        for (EffectPreset &each : bare)
+            each.settings.clear();
+        return bare;
+    }
+    QString folder() const override { return QStringLiteral("/effects"); }
+    bool    draws(const QString &method) const override { return (method != QLatin1String("OpenGL")) || openGL; }
+    void    drawWithOpenGL() override { openGLAsked = true; }
+};
+
 class FakeMachine : public Machine, Recorder {
 public:
     explicit FakeMachine(int screenCount = 1)
@@ -312,6 +378,8 @@ public:
     FakeTools        toolbox { calls };
     Messages         shown;
     MachineLog       lines;
+    FakeEffectsStore effectStore;
+    ScreenEffects    screenEffects { &effectStore };
     QList<QObject *> screens;
     /* The device strip's model, if the test gives one */
     QObject *deviceList = nullptr;
@@ -333,6 +401,7 @@ public:
     }
     QList<QObject *>  screenList() const override { return screens; }
     QObject          *devices() const override { return deviceList; }
+    ScreenEffects    *effects() const override { return const_cast<ScreenEffects *>(&screenEffects); }
     QVariantMap       keys() const override { return shortcuts; }
     QVariantMap       keySequences() const override { return sequences; }
     PowerButton       powerButton() const override { return PowerOff; }

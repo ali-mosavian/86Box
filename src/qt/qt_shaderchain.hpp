@@ -78,6 +78,8 @@ public:
     glsl_t *shaders() const { return active_shader; }
     /* Gives the parameter id of the preset at index a value */
     void setParameter(int preset, const QByteArray &id, float value);
+    /* Every preset's settings back to the values they come with */
+    void resetParameters();
 
     /* Takes the guest's picture, 32-bit BGRA pixels in rows of rowLength
        pixels */
