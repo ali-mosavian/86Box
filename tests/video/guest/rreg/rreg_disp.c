@@ -229,6 +229,37 @@ crtc_port(void)
     return (plat_inb(0x3cc) & 1) ? 0x3d4 : 0x3b4;
 }
 
+/* CRTC_H_TOTAL_DISP, _H_SYNC_STRT_WID, _V_TOTAL_DISP and _V_SYNC_STRT_WID share their fields with the VGA's CR00-CR12
+   (display chapter, "VGA and extended timing"), so after an extended mode set the VGA core shows its text mode only
+   once POST's timings are back, as INT 10h mode 3 writes them. post_timings puts POST's in and keeps the mode's in
+   keep; mode_timings puts keep back. */
+static const u32 timing_regs[4] = { CRTC_H_TOTAL_DISP, CRTC_H_SYNC_STRT_WID, CRTC_V_TOTAL_DISP, CRTC_V_SYNC_STRT_WID };
+
+static u32
+saved_of(u32 reg)
+{
+    for (u32 i = 0; i < N_SAVED; i++)
+        if (saved_mmio[i] == reg)
+            return saved.mmio[i];
+    return 0;
+}
+
+static void
+post_timings(rr *r, u32 keep[4])
+{
+    for (u32 i = 0; i < 4; i++) {
+        keep[i] = rd(r, timing_regs[i]);
+        wr(r, timing_regs[i], saved_of(timing_regs[i]));
+    }
+}
+
+static void
+mode_timings(rr *r, const u32 keep[4])
+{
+    for (u32 i = 0; i < 4; i++)
+        wr(r, timing_regs[i], keep[i]);
+}
+
 /* ==== cases in VGA mode ==== */
 
 static void
@@ -773,11 +804,15 @@ ext_disp_en(rr *r)
     std_screen(r, 2);
     rr_check(r, "CRTC_GEN_CNTL after the mode set", EXT_DISP_EN | CRTC_EN | 2u << 8, rd(r, CRTC_GEN_CNTL));
     shot(r, "ext-on");
+    u32 keep[4];
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) & ~EXT_DISP_EN);
+    post_timings(r, keep);
     shot(r, "ext-off");
+    mode_timings(r, keep);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) | EXT_DISP_EN);
     shot(r, "ext-back");
-    rr_note(r, "ext-on, ext-back: 640x480 8 bpp frame; ext-off: the VGA core's text mode (rregshots/disp.py)");
+    rr_note(r, "ext-on, ext-back: 640x480 8 bpp frame; ext-off: the VGA core's text mode, POST's timings put back "
+               "(rregshots/disp.py)");
 }
 
 static void
@@ -1267,6 +1302,7 @@ vga_pan(rr *r)
     if (!rr_case(r, "rreg-disp-vga-pan", "M6 RRG p. 2-209: VGA start address and panning act in VGA modes only"))
         return;
     std_screen(r, 2);
+    u32 keep[4];
     u16 cb  = crtc_port();
     u8  c0c = vga_rd(cb, 0x0c), c0d = vga_rd(cb, 0x0d);
     (void) plat_inb(0x3da);
@@ -1287,6 +1323,7 @@ vga_pan(rr *r)
     u32 ext = rd(r, CRTC_EXT_CNTL);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) & ~EXT_DISP_EN);
     wr(r, CRTC_EXT_CNTL, ext & ~XCRT_CNT_EN);
+    post_timings(r, keep);
     u32 d = rd(r, DAC_CNTL);
     wr(r, DAC_CNTL, saved.mmio[2]);
     shot(r, "vgapan-vga-a");
@@ -1297,6 +1334,7 @@ vga_pan(rr *r)
     vga_wr(cb, 0x0c, c0c);
     vga_wr(cb, 0x0d, c0d);
     wr(r, DAC_CNTL, d);
+    mode_timings(r, keep);
     wr(r, CRTC_EXT_CNTL, ext);
     wr(r, CRTC_GEN_CNTL, rd(r, CRTC_GEN_CNTL) | EXT_DISP_EN);
     rr_note(r, "vgapan-ext: CR0C/CR0D 0140h and AR13 4 must not move the frame; vgapan-vga-b is vgapan-vga-a a text "
