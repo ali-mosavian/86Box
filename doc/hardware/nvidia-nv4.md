@@ -589,8 +589,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`nv_device_reset`, all NV boards): PMC, PFIFO, PGRAPH, PCRTC, PRAMDAC,
   the extended CRTC registers and PCI configuration. The rig tests check the
   reset itself; sampled frames of 72.14 on XP showed no difference between
-  builds with and without it. XP's VGA boot logo drawn as a 1280×480 frame
-  in two grey levels, seen after a restart, is still open.
+  builds with and without it. XP's Restart goes through the BIOS screen
+  back to the desktop on every chip (nvdrv restart cells: NV3 3.43, NV4 and
+  NV5 29.57, NV10 and NV15 71.89). XP's VGA boot logo drawn as a 1280×480
+  frame in two grey levels, seen after a restart, is still open.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV3. With PCRTC `CONFIG` set
   (`START_ADDRESS_NON_VGA`), extended scanout starts at PCRTC `START` and the
@@ -743,7 +745,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   NVIDIA's mode set waits for bit 31 to read set twice running, up to 100
   reads (29.57's `nvHalDacProgramPClk_NV04`; its MPLL and NVPLL routines do
   not wait). Read as 0, each wait ran out: three runs of 100 reads in a
-  Linux 71.86 mode set on the TNT and the TNT2 (traced).
+  Linux 71.86 mode set on the TNT and the TNT2 (traced). 71.84 (Windows
+  98) and 29.57 (XP) poll it too, on both: four to six polls of two reads
+  in nvdisp's mode sets (nvdrv `drv-pll-lock`).
 - `PRAMDAC_GENERAL_CONTROL` takes its bits (`pramdac_general`): the DAC
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour

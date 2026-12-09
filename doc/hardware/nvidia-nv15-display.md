@@ -289,6 +289,14 @@ low two bits there (`riva_hw.c`, `SetStartAddress`: `(start & 3) << 1`). The NV4
 its 8 bpp modes and 4 × (x mod 2) in its 16 bpp modes. NVIDIA's Linux 71.86
 leaves 8, from text mode, which moves nothing.
 
+The TNT and GeForce BIOSes do the same for a VBE display start (`4F07h`)
+in a full-screen DOS box, with `CR0C`–`0D` for the dwords (gsys-desk: mode
+`101h`, a 1024-pixel line, (3, 2)). Windows 98 71.84 writes CONFIG 0 before
+it hands the chip to the BIOS, so the whole start reaches scanout. 3.68,
+5.32 and the XP drivers (29.57, 6.50, 71.89) leave CONFIG 1 and the BIOS
+never writes it, so its extended mode scans out from START and only the
+byte pan moves the picture (traced, all four chips).
+
 `CR1A` bits 7:6 turn the horizontal and vertical syncs off: DPMS standby
 (`80h`), suspend (`40h`) and off (`C0h`), as nouveau's `nv_crtc_dpms` and
 rivafb write them. With either sync off the model shows a black frame of the
@@ -493,7 +501,7 @@ PCRTC sits behind PMC_ENABLE bit 24 and raises PMC_INTR bit 24.
 | `680508h` | VPLL_COEFF | RW | ? | Pixel clock. Same layout. |
 | `68050Ch` | PLL_COEFF_SELECT | RW | ? | See [PLL_COEFF_SELECT](#pll_coeff_select). |
 | `680510h` | PLL_SETUP_CONTROL | RW | ? | Not documented. |
-| `680514h` | PLL lock | R | ? | Lock bits: 31 VPLL, 30 MPLL, 29 NVPLL, 27 VPLL2 (two heads). After a PLL change NVIDIA's drivers wait for the PLL's bit to read set twice running, up to 100 reads (29.57's `nvHalDacProgramPClk_NV10`, `MClk_NV10`, `NVClk_NV10`). Not in nouveau or envytools. The model's PLLs lock at once: it reads `E0000000h` (`pll_locked`). |
+| `680514h` | PLL lock | R | ? | Lock bits: 31 VPLL, 30 MPLL, 29 NVPLL, 27 VPLL2 (two heads). After a PLL change NVIDIA's drivers wait for the PLL's bit to read set twice running, up to 100 reads (29.57's `nvHalDacProgramPClk_NV10`, `MClk_NV10`, `NVClk_NV10`). Not in nouveau or envytools. The model's PLLs lock at once: it reads `E0000000h` (`pll_locked`). On NV10 and NV15 5.32 (Windows 98) and 6.50 (XP) read it in their mode sets; 71.84, 71.89 and 3.68 never do (traced, nvdrv `drv-pll-lock`). |
 | `680520h` | VPLL2_COEFF | RW | ? | Second head; NV11 and later. |
 | `680524h` | SEL_CLK | RW | ? | Two-head chips. |
 | `680528h` | DITHER_NV11 | RW | ? | NV11 flat-panel dither. |
@@ -814,7 +822,8 @@ SIZE_OUT and FORMAT.
 The pitch field is the source pitch in bytes with bits 1:0 zero (mask
 `0000FFFCh`). Drivers use multiples of 64 bytes. Linux 71.86 sets bit 24
 for the Xv attribute `XV_ITURBT_709` = 1 (`01110100h`); the Windows
-drivers traced never set it (traced, gsys-lx-xv and gsys-ovl).
+drivers traced never set it, not even for a 1280×720 YUY2 overlay
+(`00010A00h`; traced, gsys-lx-xv, gsys-ovl and gsys-desk).
 
 ```text
  YUY2 (FORMAT bit 16 = 1), one DWORD = two pixels
@@ -843,6 +852,9 @@ drivers traced never set it (traced, gsys-lx-xv and gsys-ovl).
   lists NV15 (chipset `15h`) among the packed-only chips. Linux 71.86 takes
   YV12 and I420 on NV10 and NV15 but hands PVIDEO packed YUY2 (FORMAT bit 0
   clear, no UVPLANE write); no driver traced sets bit 0 (gsys-lx-xv).
+  Windows 98 (3.68, 5.32, 71.84) and XP (6.50, 71.89) do the same with a
+  DirectDraw YV12 overlay: FORMAT `00010100h`, a 256-byte packed pitch for
+  128 pixels (gsys-desk).
 - Double-scan modes: drivers double the destination Y coordinates and
   height before computing POINT_OUT, SIZE_OUT and DT_DY.
 - Two-head chips route the overlay with PCRTC ENGINE_CTRL bit 12; NV15
@@ -1318,7 +1330,7 @@ The emulator makes these choices where no NV15 measurement exists:
 | Area | Evidence needed |
 | --- | --- |
 | Reset values | Physical reset values of the extended CRTC, PCRTC, PRAMDAC and PVIDEO registers. |
-| Start address | Meaning of CONFIG bits 0 and 1, whether `CR0C`/`CR0D`/`CR19` add to START, and the START latch point in each mode. |
+| Start address | Meaning of CONFIG bits 0 and 1, whether `CR0C`/`CR0D`/`CR19` add to START, and the START latch point in each mode; whether a VBE mode the BIOS sets while a driver left CONFIG 1 (XP's full-screen DOS box) scans out from START. |
 | Raster and vblank | Whether RASTER bit 11 exists (NVIDIA's drivers mask 10:0), whether `600868h` exists on NV15, and the line on which INTR_0 bit 0 sets. |
 | Pixel clock | That `MISC` bits 3:2 have no effect while PLL_COEFF_SELECT bit 9 is set (Linux drivers imply it; NVIDIA's always select 2), and the clocks for selects 2 and 3 while it is clear; the meaning of VCLK_DB2; the VPLL VCO limits (NVIDIA's drivers use 252–418.5 MHz and M = 1); the board's crystal strap. |
 | DAC and palette | GENERAL_CONTROL bits 5:4 at 1 and 2, and bits 8, 16–19, 24, 28 and 29; `CR1A` bit 1 against GENERAL bit 20; whether the overlay and the cursor pass through the palette. |

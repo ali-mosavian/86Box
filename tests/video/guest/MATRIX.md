@@ -109,6 +109,8 @@ recorded driver runs (boot, mode sets, standby, overlay).
 | PGRAPH class 1Dh | NV3 | 3.37, 3.43 | the RMs' create functions give classes 01h-03h, 05h-0Eh, 10h-12h, 14h, 15h, 17h, 18h and 1Ch (`grCreateRender` and the other `grInitCommon` callers in nv3_mini, NT4 and XP 3.43); the traces show RM 1Dh as HW 0Bh and no HW 1Dh | N3C029 |
 | clip rectangles | NV3 | 3.37, 3.43 | 400690h-4006A0h written only as context loads, CTRL 0 and full-screen rectangles (nvclass and driver recordings); 3.43 has no clip-list code; 3.37's (PM API 3F5h) is reached only through NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which no 3.37 component calls | N3C062, N3C066, N3C173, PGR120 |
 | PME interrupts | NV3 | 3.37, 3.43 | 4Dh and 4Fh granted, 4Eh refused (5); 4Dh capture and 4Fh's media port interrupt need a device on the media port, which the boards lack; 4Fh `318h` sets INTR_EN bit 16 and no record follows (`4F-media-interrupt-notify`) | PMC002, N3M002 |
+| planar overlay (UVPLANE) | NV10, NV15: Win98, XP, Linux | 3.68, 5.32, 71.84; 6.50, 71.89; 71.86 | a YV12 overlay is granted and shown, but PVIDEO gets packed YUY2: FORMAT bit 0 clear, no 8800h-880Ch write (gsys-desk, gsys-lx-xv) | PVI023 |
+| BT.709 overlay matrix | NV10, NV15: Win98, XP | 3.68, 5.32, 71.84; 6.50, 71.89 | PVIDEO FORMAT bit 24 never set, also for a 1280x720 YUY2 overlay (00010A00h, gsys-desk); Linux 71.86 sets it for XV_ITURBT_709 (gsys-lx-xv) | PVI021 |
 
 ## Reading it
 

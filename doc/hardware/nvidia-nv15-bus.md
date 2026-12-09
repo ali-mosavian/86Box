@@ -490,7 +490,7 @@ driver later pulse bit 12 alone (`FFFFEFFFh`) and bits 8 and 16 together
 | `0010E0h` | ? | RW | ? | POST writes `80800080h`. Function unknown. |
 | `0010BCh`, `0010D4h` | ? | RW | ? | 29.57's `dacAdjustCRTC_PH` (the Philips TV encoder) reads both and writes them back changed; it tests `10D4h` bit 26. Function unknown. |
 | `0010F0h` | PWM | RW | ? | Panel backlight PWM (29.57 `dacSetFlatPanelBrightness`, `dacSetPWMController`): bit 31 on, bits 30:16 the period in ticks, bits 14:0 the duty. |
-| `001310h` | ? | RW | ? | envytools: HWSQ FLAG_0 from NV17. 29.57 sets and clears bits 19:16 of it on resume from L3 and L7, on mobile chips only (`mcPowerResumeFromL3`, `mcPowerResumeFromL7`). |
+| `001310h` | ? | RW | ? | envytools: HWSQ FLAG_0 from NV17. 29.57 sets and clears bits 19:16 of it on resume from L3 and L7, on mobile chips only (`mcPowerResumeFromL3`, `mcPowerResumeFromL7`). On NV10 and NV15 71.84 and 71.89 read it (0) around standby and never write it; 3.68, 5.32 and 6.50 do not touch it (traced, nvdrv `drv-pbus-1310`). |
 | `001588h` | ? | RW | ? | envytools: CLOCK_GATING_2 from NV17 (PGRAPH bits 1:0, PCRTC 9:8, PCRTC2 11:10, PVIDEO 13:12). 29.57 reaches it (`mcPowerChipTarget_NV10`, `nvHalVideoFree_NV10`) only on NV17 and later. |
 | `001100h` | INTR | W1C | ? | Bit 0 BUS_ERROR (cause unknown), bit 4 GPIO 0 rising edge, bit 8 GPIO 0 falling edge. Any pending, enabled bit raises PMC bit 28. |
 | `001104h` | INTR_GPIO | W1C | ? | nouveau's NV10 GPIO code reads per-line edge bits here: bits 15:0 one group of lines, bits 31:16 the other. |
@@ -1490,7 +1490,11 @@ these choices where no NV15 measurement exists:
   whether the window passes the regions; the model keeps the window and
   scanout on one map. Before, window writes landed at their linear
   address while scanout read through the region: the VBE screen showed
-  each line as four 256-byte pieces (nvdisp `gsys-desk` step 3).
+  each line as four 256-byte pieces (nvdisp `gsys-desk` step 3). Not
+  fixed: the svga core's renderer reads four bytes through one remapped
+  address, so with a byte pan (`AR13`) the last one to three pixels before
+  each 256-byte block of a region come from the wrong place (the same
+  step under 71.84, 3.68 and 5.32).
 - PEXTDEV reads 0 at reset (13.5 MHz crystal, RAMCFG 0, PCI bus type). A
   write with bit 31 set overrides the straps with its bits 30:0 and reads
   back with bit 31; one with bit 31 clear returns to the reset value
