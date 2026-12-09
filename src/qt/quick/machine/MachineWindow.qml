@@ -287,6 +287,18 @@ Window {
             back.bringBack()
         }
 
+        // The Library's Insert an image…: the image given goes in, or the
+        // drive's own chooser asks for one
+        function onImageAsked(drive, image) {
+            const row = root.machine.devices ? root.machine.devices.find(drive) : -1
+            if (row < 0)
+                return
+            if (image !== "")
+                root.machine.devices.insert(row, image)
+            else
+                foot.strip.insertImage(row)
+        }
+
         function onScreenEffectsRequested() {
             effectsPanel.visible = true
             effectsPanel.forceActiveFocus()

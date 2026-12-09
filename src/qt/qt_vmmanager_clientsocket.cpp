@@ -199,6 +199,12 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
         case VMManagerProtocol::ManagerMessage::ShowWindow:
             emit showWindow();
             break;
+        case VMManagerProtocol::ManagerMessage::InsertImage:
+            {
+                const QJsonObject params = VMManagerProtocol::getParams(json);
+                emit insertImage(params.value(QStringLiteral("drive")).toString(), params.value(QStringLiteral("image")).toString());
+                break;
+            }
         case VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged:
             {
                 config_load_global();

@@ -305,6 +305,65 @@ TEST_F(LibraryWindow, AWaitingMachineOffersOnlyWhatItCanTake)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* Insert an image… puts one in a machine's drive: one that is off gets it
+   in its settings, from the Library's chooser; a running one is asked, and
+   its window asks with its own chooser. The menu, the palette and an empty
+   drive's button in the detail say it alike; a waiting machine takes none,
+   and one with no drive for it has none. */
+TEST_F(LibraryWindow, InsertAnImagePutsOneInAMachinesDrive)
+{
+    const QVariantList drives {
+        QVariantMap { { "kind", "hdd" }, { "name", "Hard disk" }, { "image", "c.img" }, { "id", "" } },
+        QVariantMap { { "kind", "cd" }, { "name", "CD-ROM" }, { "image", "" }, { "id", "cd:0" } },
+        QVariantMap { { "kind", "floppy" }, { "name", "Floppy" }, { "image", "" }, { "id", "floppy:0" } },
+    };
+    library.add(machine("a", "Alpha", { { "drives", drives } }));
+    library.add(machine("b", "Beta", { { "drives", drives }, { "status", Library::Running } }));
+    library.add(machine("c", "Gamma", { { "drives", drives }, { "status", Library::Waiting } }));
+    library.add(machine("d", "Delta"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Gamma")));
+    ASSERT_NE(menuItem(window, QStringLiteral("Insert an image…")), nullptr);
+    EXPECT_FALSE(menuItem(window, QStringLiteral("Insert an image…"))->isEnabled());
+    escape(window);
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Delta")));
+    EXPECT_EQ(menuItem(window, QStringLiteral("Insert an image…")), nullptr);
+    pick(window, QString(), QStringLiteral("Open its folder"));
+    library.asked.clear();
+    const QStringList found = palette(window, "alpha");
+    EXPECT_TRUE(found.contains(QStringLiteral("Insert an image…"))) << qPrintable(found.join(", "));
+
+    ASSERT_TRUE(openMenu(window, QStringLiteral("Alpha")));
+    const QQuickItem *hardware = menuItem(window, QStringLiteral("Change hardware…"));
+    const QQuickItem *insert   = menuItem(window, QStringLiteral("Insert an image…"));
+    ASSERT_NE(insert, nullptr);
+    ASSERT_NE(hardware, nullptr);
+    EXPECT_LT(hardware->mapToScene({}).y(), insert->mapToScene({}).y());
+    pick(window, QString(), QStringLiteral("Insert an image…"));
+    ASSERT_TRUE(pickPath(window, "imagePicker", QStringLiteral("/discs/win98.iso")));
+    EXPECT_EQ(library.asked, QStringList({ "insertImage a - /discs/win98.iso" }));
+
+    // An empty drive's own button, in the detail
+    library.asked.clear();
+    QQuickItem *floppy = findItem(window->contentItem(), [](const QQuickItem *item) {
+        return QByteArray(item->metaObject()->className()).startsWith("DriveRow") && (item->property("name") == QStringLiteral("Floppy"));
+    });
+    ASSERT_NE(floppy, nullptr);
+    ASSERT_TRUE(clickText(window, QStringLiteral("Insert an image…"), floppy));
+    ASSERT_TRUE(pickPath(window, "imagePicker", QStringLiteral("/disks/boot.img")));
+    EXPECT_EQ(library.asked, QStringList({ "insertImage a floppy:0 /disks/boot.img" }));
+
+    // A running machine's window asks, in its first CD drive
+    library.asked.clear();
+    pick(window, QStringLiteral("Beta"), QStringLiteral("Insert an image…"));
+    EXPECT_EQ(library.asked, QStringList({ "insertImage b cd:0 -" }));
+
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The detail's Change hardware… and hardware rows take no edit while the machine
    waits, as its menu does not; once it runs again they do */
 TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
@@ -1265,3 +1324,4 @@ TEST_F(LibraryWindow, TheSystemsMenuBarHoldsTheMenus)
     ASSERT_TRUE(menubar::pick(bar, { "Machine" }, "Start"));
     EXPECT_TRUE(library.asked.contains("start a")) << qPrintable(library.asked.join(", "));
 }
+

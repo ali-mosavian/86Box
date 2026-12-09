@@ -78,6 +78,7 @@ public:
 
     void start(const QString &id) override;
     void editHardware(const QString &id) override;
+    void insertImage(const QString &id, const QString &drive, const QUrl &image) override;
     void pauseOrResume(const QString &id) override;
     void restart(const QString &id) override;
     void sendCtrlAltDel(const QString &id) override;

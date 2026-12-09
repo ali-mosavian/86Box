@@ -399,6 +399,9 @@ signals:
     void memoryViewerRequested();
     void slotListRequested(const QString &bus);
     void aboutRequested();
+    /* The Library asks for an image in a drive, by its id in the strip:
+       the image given, or one the drive's own chooser asks for */
+    void imageAsked(const QString &drive, const QString &image);
     void updatesRequested();
 
 protected:

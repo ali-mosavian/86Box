@@ -64,6 +64,16 @@ TEST(VMManagerProtocol, AMessageNeitherSideKnowsIsUnknown)
     EXPECT_EQ(VMManagerProtocol::getManagerMessageType(message), VMManagerProtocol::ManagerMessage::UnknownMessage);
 }
 
+/* The Library's Insert an image… for a running machine */
+TEST(VMManagerProtocol, InsertAnImageHasItsName)
+{
+    const QJsonObject message {
+        { QStringLiteral("type"),    QStringLiteral("Manager")     },
+        { QStringLiteral("message"), QStringLiteral("InsertImage") }
+    };
+    EXPECT_EQ(VMManagerProtocol::getManagerMessageType(message), VMManagerProtocol::ManagerMessage::InsertImage);
+}
+
 TEST(VMManagerProtocol, TheMessagesThatBringAWindowBackHaveTheirNames)
 {
     EXPECT_EQ(VMManagerProtocol::managerMessageTypeToString(VMManagerProtocol::ManagerMessage::ShowWindow), QStringLiteral("ShowWindow"));

@@ -77,7 +77,9 @@ public:
          hardware: { name, value, detail }, one per part, in the order to
                    show; detail optional and shown dim
          drives:   { kind ("hdd", "cd", "floppy", "removable"), name, image,
-                     detail }, image empty for an empty drive
+                     detail, id }, image empty for an empty drive, id the
+                     drive's in a running machine's strip, such as
+                     "floppy:0", empty for a hard disk
          checks:   { ok, text, problem, notice }, set only when not ok:
                    problem a short word for a list row, notice a sentence
                    naming the machine, for a status line
@@ -156,6 +158,11 @@ public:
     Q_INVOKABLE virtual void start(const QString &id) = 0;
     /* Opens a machine's hardware */
     Q_INVOKABLE virtual void editHardware(const QString &id) = 0;
+    /* Puts an image in a machine's drive, by the id its drives give it, or
+       in the first that takes it when none is named. A machine that is off
+       gets it in its settings; a running one is asked, and its window puts
+       it in, or with no image asks for one with the drive's own chooser. */
+    Q_INVOKABLE virtual void insertImage(const QString &id, const QString &drive, const QUrl &image) = 0;
     /* On a running machine: pauses it, or resumes it when paused; presses
        its reset button; sends it Ctrl+Alt+Del; turns it off now, which
        its window asks about first as for its own Turn off now */

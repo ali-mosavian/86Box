@@ -359,6 +359,27 @@ TEST_F(MachineWindowStrip, NothingToStartFromOffersAnInstallDisc)
     EXPECT_TRUE(texts().contains(QStringLiteral("Restarted to start from D:"))) << texts().join(", ").toStdString();
 }
 
+/* The Library's Insert an image… for a running machine: its window opens
+   the drive's own chooser, or puts in the image given */
+TEST_F(MachineWindowStrip, TheLibrarysInsertAnImageOpensTheDrivesChooser)
+{
+    QQuickItem *picker = findItem(window->contentItem(), [](const QQuickItem *item) { return item->property("systemChoosers").isValid(); });
+    ASSERT_NE(picker, nullptr);
+    picker->setProperty("systemChoosers", false);
+
+    emit machine.imageAsked(QStringLiteral("cd:0"), QString());
+    EXPECT_TRUE(texts().contains(QStringLiteral("Type the file's path."))) << texts().join(", ").toStdString();
+    EXPECT_TRUE(texts().contains(QStringLiteral("Insert an image")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Cancel")));
+    EXPECT_TRUE(gone(QStringLiteral("Type the file's path.")));
+
+    QSignalSpy inserted(&devices, &StaticDevices::inserted);
+    emit machine.imageAsked(QStringLiteral("cd:0"), QStringLiteral("/discs/b.iso"));
+    ASSERT_EQ(inserted.count(), 1);
+    EXPECT_EQ(inserted.first().value(0).toInt(), 1);
+    EXPECT_EQ(inserted.first().value(1).toString(), QStringLiteral("/discs/b.iso"));
+}
+
 TEST_F(MachineWindowStrip, ANoticeFromTheDevicesLeavesTheKeysWithTheGuest)
 {
     devices.tell(QStringLiteral("That image is not one this drive reads."));

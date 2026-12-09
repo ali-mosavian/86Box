@@ -85,6 +85,7 @@ drives(const VMManagerSystem *system)
             { QStringLiteral("name"),   drive.name                                                            },
             { QStringLiteral("image"),  drive.image.isEmpty() ? QString() : QFileInfo(drive.image).fileName() },
             { QStringLiteral("detail"), fill(drive)                                                           },
+            { QStringLiteral("id"),     drive.id                                                              },
         });
     return list;
 }
@@ -401,6 +402,17 @@ VMManagerLibrary::start(const QString &id)
 {
     if (VMManagerSystem *system = machine(id))
         system->startButtonPressed();
+}
+
+void
+VMManagerLibrary::insertImage(const QString &id, const QString &drive, const QUrl &image)
+{
+    VMManagerSystem *system = machine(id);
+    if (!system)
+        return;
+    const QString file = QDir::toNativeSeparators(image.toLocalFile());
+    if (!system->insertImage(drive, file))
+        emit failed(tr("%1 has no drive for %2.").arg(system->displayName, QFileInfo(file).fileName()));
 }
 
 void

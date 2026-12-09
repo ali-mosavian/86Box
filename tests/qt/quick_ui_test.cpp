@@ -25,6 +25,7 @@
 #include "qt_quick_format.hpp"
 #include "qt_quick_icon.hpp"
 #include "qt_quick_library.hpp"
+#include "quick_test_items.hpp"
 #include "qt_quick_modelrow.hpp"
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_romset.hpp"
@@ -350,25 +351,6 @@ tickedMenuItems(QQuickItem *item)
     for (QQuickItem *child : item->childItems())
         ticked << tickedMenuItems(child);
     return ticked;
-}
-
-/* Picks a path in the system's dialog that the picker named, a
-   PathPickerLoader, has opened: the dialog must be there */
-bool
-pickPath(QQuickWindow *window, const char *picker, const QString &path)
-{
-    QObject *dialog = nullptr;
-    QTest::qWaitFor([&] {
-        /* The one asked, where several have the name */
-        const auto loaders = window->findChildren<QObject *>(QLatin1String(picker));
-        for (const bool waiting : { true, false })
-            for (QObject *loader : loaders)
-                if ((!waiting || loader->property("waiting").toBool()) && (dialog = loader->property("item").value<QObject *>()))
-                    return true;
-        return false;
-    },
-                    2000);
-    return dialog && QMetaObject::invokeMethod(dialog, "picked", Q_ARG(QUrl, QUrl::fromLocalFile(path)));
 }
 
 /* Clicks the middle of an item, if there is one */
@@ -1935,7 +1917,7 @@ TEST_F(QuickUi, NewMachineMakesWhatItShows)
     /* It gives way to the system's dialog for the folder */
     EXPECT_TRUE(QTest::qWaitFor([window] { return !popupTexts(window).contains(QStringLiteral("Bring in a folder")); }, 2000));
     EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine" }));
-    ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));
+    ASSERT_TRUE(quicktest::pickPath(window, "importPicker", QStringLiteral("/old/machines")));
 
     EXPECT_EQ(library.asked, QStringList({ "customise machine=a name=First copy", "customise name=New machine", "importMachines /old/machines" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
@@ -1979,7 +1961,7 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
-    ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));
+    ASSERT_TRUE(quicktest::pickPath(window, "importPicker", QStringLiteral("/old/machines")));
     EXPECT_EQ(library.asked, QStringList({ "customise setup=pc", "customise", "importMachines /old/machines" }));
     EXPECT_EQ(roms.asked, QStringList());
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
@@ -2000,7 +1982,7 @@ TEST_F(QuickUi, AnInstallDiscGoesInTheNewMachine)
     for (const char *text : { "Install disc", "Drop a CD or floppy image here", "Optional. You can insert one later.", "Insert an image…" })
         EXPECT_TRUE(shownTexts(window).contains(QString::fromUtf8(text))) << text;
     ASSERT_TRUE(clickText(window, QStringLiteral("Insert an image…")));
-    ASSERT_TRUE(pickPath(window, "discPicker", QStringLiteral("/discs/win98.iso")));
+    ASSERT_TRUE(quicktest::pickPath(window, "discPicker", QStringLiteral("/discs/win98.iso")));
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("win98.iso")));
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own win98. The machine starts from win98.iso.")));
@@ -2014,7 +1996,7 @@ TEST_F(QuickUi, AnInstallDiscGoesInTheNewMachine)
     QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
     ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).contains(QStringLiteral("Install disc")); }, 2000));
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Insert an image…"))));
-    ASSERT_TRUE(pickPath(window, "discPicker", QStringLiteral("/disks/boot.img")));
+    ASSERT_TRUE(quicktest::pickPath(window, "discPicker", QStringLiteral("/disks/boot.img")));
     settle(window);
     EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("boot.img")));
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Create and start"))));
@@ -2057,7 +2039,7 @@ TEST_F(QuickUi, NewMachineFromSettingsText)
     EXPECT_EQ(library.asked, QStringList());
 
     ASSERT_TRUE(clickItem(window, textItem(overlayOf(window), QStringLiteral("Load a file…"))));
-    ASSERT_TRUE(pickPath(window, "settingsPicker", QStringLiteral("/old/86box.cfg")));
+    ASSERT_TRUE(quicktest::pickPath(window, "settingsPicker", QStringLiteral("/old/86box.cfg")));
     settle(window);
     /* The text shows: a text edit draws only the lines inside its height */
     EXPECT_GE(box->height(), box->property("contentHeight").toReal());
@@ -2124,7 +2106,7 @@ TEST_F(QuickUi, MissingRomSetIsFetchedAndAFailureOffersAnotherTry)
     ASSERT_TRUE(clickText(window, QStringLiteral("Try again")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Use a folder I already have…")));
     EXPECT_EQ(roms.asked, QStringList({ "get", "get" }));
-    ASSERT_TRUE(pickPath(window, "romFolderPicker", QStringLiteral("/my/roms")));
+    ASSERT_TRUE(quicktest::pickPath(window, "romFolderPicker", QStringLiteral("/my/roms")));
     EXPECT_EQ(roms.asked, QStringList({ "get", "get", "useFolder /my/roms" }));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }

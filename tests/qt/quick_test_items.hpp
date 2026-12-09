@@ -123,6 +123,25 @@ clickItem(QQuickWindow *window, const QQuickItem *item, Qt::MouseButton button =
 }
 
 /* Clicks the middle of the text, as on the button or link that shows it */
+/* Picks a path in the picker of that object name, as the system's dialog
+   would, once it was asked */
+inline bool
+pickPath(QQuickWindow *window, const char *picker, const QString &path)
+{
+    QObject *dialog = nullptr;
+    QTest::qWaitFor([&] {
+        /* The one asked, where several have the name */
+        const auto loaders = window->findChildren<QObject *>(QLatin1String(picker));
+        for (const bool waiting : { true, false })
+            for (QObject *loader : loaders)
+                if ((!waiting || loader->property("waiting").toBool()) && (dialog = loader->property("item").value<QObject *>()))
+                    return true;
+        return false;
+    },
+                    2000);
+    return dialog && QMetaObject::invokeMethod(dialog, "picked", Q_ARG(QUrl, QUrl::fromLocalFile(path)));
+}
+
 inline bool
 clickText(QQuickWindow *window, const QString &text, QQuickItem *in = nullptr)
 {

@@ -71,6 +71,12 @@ public:
 
     void start(const QString &id) override { asked << "start " + id; }
     void editHardware(const QString &id) override { asked << "editHardware " + id; }
+    /* Says "insertImage id drive file", - for none */
+    void insertImage(const QString &id, const QString &drive, const QUrl &image) override
+    {
+        asked << QStringLiteral("insertImage %1 %2 %3").arg(id, drive.isEmpty() ? QStringLiteral("-") : drive,
+                                                              image.isEmpty() ? QStringLiteral("-") : image.toLocalFile());
+    }
     void pauseOrResume(const QString &id) override { asked << "pauseOrResume " + id; }
     void restart(const QString &id) override { asked << "restart " + id; }
     void sendCtrlAltDel(const QString &id) override { asked << "sendCtrlAltDel " + id; }

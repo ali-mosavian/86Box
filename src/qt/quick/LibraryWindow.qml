@@ -279,7 +279,28 @@ Window {
         onWipeNvramRequested: id => window.ask(id, qsTr("Wipe the NVRAM of %1?"), qsTr("Its firmware forgets its settings, such as the BIOS's and the clock's, and starts from its defaults. Set them again in it."), qsTr("Wipe"), id => window.library.wipeNvram(id))
         onNewMachineRequested: plan => newMachine.openOn(plan)
         onImportRequested: importPicker.ask()
+        onImageRequested: (id, drive) => imagePicker.askFor(id, drive)
         onShowRequested: id => list.select(id)
+    }
+
+    // The image for a machine that is off, for its settings
+    PathPickerLoader {
+        id: imagePicker
+
+        property string machineId
+        property string drive
+
+        function askFor(id, drive) {
+            machineId = id
+            imagePicker.drive = drive
+            ask()
+        }
+
+        objectName: "imagePicker"
+        folder: false
+        title: Phrases.asHint(Phrases.insertImage())
+        nameFilters: Phrases.imageFilters()
+        onPicked: path => window.library.insertImage(machineId, drive, path)
     }
 
     // Where the machines to bring in are

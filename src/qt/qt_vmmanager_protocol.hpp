@@ -44,6 +44,9 @@ public:
         ManagerIdentity,
         // Bring the machine's window back, from hidden or minimised
         ShowWindow,
+        // Put an image in a drive: params "drive", its id in the strip, and
+        // "image", empty to ask for one with the drive's own chooser
+        InsertImage,
         UnknownMessage,
     };
 

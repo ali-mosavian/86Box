@@ -127,8 +127,7 @@ Item {
         objectName: "discPicker"
         folder: false
         title: qsTr("Pick an install disc")
-        nameFilters: [qsTr("Disc and floppy images (*.iso *.cue *.bin *.ccd *.mds *.nrg *.chd *.img *.ima *.86f *.fdi *.imd *.td0 *.dsk *.vfd *.flp)"),
-                      qsTr("All files (*)")]
+        nameFilters: Phrases.imageFilters()
         onPicked: path => root.image = path
     }
 }

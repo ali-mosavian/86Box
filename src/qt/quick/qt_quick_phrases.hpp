@@ -19,6 +19,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 /* One phrase per act, in the UI's language */
@@ -32,6 +33,9 @@ public:
 
     /* Putting a disk or disc image in a drive, from a file */
     Q_INVOKABLE static QString insertImage();
+    /* What a chooser for such an image lists: disc and floppy images, then
+       every file */
+    Q_INVOKABLE static QStringList imageFilters();
     /* Opening a machine's Hardware */
     Q_INVOKABLE static QString changeHardware();
     /* A command's phrase as a key's hint names it: without the dots that

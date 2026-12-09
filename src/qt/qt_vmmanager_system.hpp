@@ -142,6 +142,11 @@ public slots:
     void shutdownForceButtonPressed();
     void cadButtonPressed();
     void reloadConfig();
+    /* Puts an image in a drive, by its id, or the first that takes it when
+       none is named: in the settings of a machine that is off, or by asking
+       a running one, which with no image asks with the drive's own
+       chooser. False when no drive takes it. */
+    bool insertImage(const QString &drive, const QString &image);
     void sendGlobalConfigurationChanged();
     // Ends a stuck process at once, which can lose the machine's data; its
     // end is then not taken for a crash

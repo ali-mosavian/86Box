@@ -25,6 +25,13 @@ Phrases::insertImage()
     return tr("Insert an image…");
 }
 
+QStringList
+Phrases::imageFilters()
+{
+    return { tr("Disc and floppy images (*.iso *.cue *.bin *.ccd *.mds *.nrg *.chd *.img *.ima *.86f *.fdi *.imd *.td0 *.dsk *.vfd *.flp)"),
+             tr("All files (*)") };
+}
+
 QString
 Phrases::changeHardware()
 {

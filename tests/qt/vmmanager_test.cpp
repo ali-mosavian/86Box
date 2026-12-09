@@ -110,6 +110,23 @@ TEST(MachineDrives, PutsAnInstallImageInTheDriveThatTakesIt)
     EXPECT_TRUE(MachineDrives::withImage(noCd, QStringLiteral("/discs/setup.iso")).isEmpty());
 }
 
+/* Each drive has the id a running machine's strip gives it, and an image
+   goes in the drive with that id */
+TEST(MachineDrives, AnImageGoesInTheDriveNamedByItsId)
+{
+    const QString config = QStringLiteral("[Floppy and CD-ROM drives]\nfdd_01_type = 35_2hd\nfdd_02_type = 35_2hd\n"
+                                          "cdrom_01_parameters = 1, atapi\n");
+    QStringList   ids;
+    for (const auto &drive : MachineDrives::read(MachineDrives::parse(config), QDir()))
+        ids << drive.id;
+    EXPECT_EQ(ids, QStringList({ "cd:0", "floppy:0", "floppy:1" }));
+
+    const auto second = MachineDrives::read(MachineDrives::parse(MachineDrives::withImage(config, QStringLiteral("/disks/b.img"), QStringLiteral("floppy:1"))), QDir());
+    EXPECT_TRUE(second[1].image.isEmpty());
+    EXPECT_EQ(second[2].image, QStringLiteral("/disks/b.img"));
+    EXPECT_TRUE(MachineDrives::withImage(config, QStringLiteral("/disks/b.img"), QStringLiteral("floppy:5")).isEmpty());
+}
+
 /* The second drive of a kind and later ones are numbered */
 TEST(MachineDrives, NumbersMoreDrivesOfAKind)
 {

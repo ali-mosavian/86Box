@@ -44,6 +44,9 @@ signals:
     void globalConfigurationReloaded();
     // The manager asks for the machine's window back, from hidden or minimised
     void showWindow();
+    // The manager asks for an image in a drive, by its id in the strip; with
+    // no image, the drive's own chooser asks for one
+    void insertImage(const QString &drive, const QString &image);
 
 public slots:
     void clientRunningStateChanged(VMManagerProtocol::RunningState state) const;

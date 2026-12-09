@@ -333,6 +333,9 @@ Flickable {
                                 name: modelData.name
                                 image: modelData.image
                                 detail: modelData.detail || ""
+                                insertText: root.commands.insertImage.text(root.machine)
+                                canInsert: root.commands.insertImage.can(root.machine)
+                                onInsertRequested: root.commands.insertImageIn(root.machine, modelData.id)
                             }
                         }
                     }

@@ -44,6 +44,9 @@ struct Drive {
     } geometry;
     /* How much the drive holds, when the configuration says; else 0 */
     qint64 capacity = 0;
+    /* Its id in a running machine's strip, such as "floppy:0"; empty for
+       a hard disk, which has none */
+    QString id;
     /* Where the configuration keeps its image: the section and the key */
     QString section;
     QString imageKey;
@@ -63,10 +66,11 @@ qint64 hardDiskBytes(const QList<Drive> &drives);
 /* A configuration's text by section and key, as the emulator writes it */
 Config parse(const QString &text);
 
-/* The configuration's text with an image in the first drive that takes
-   it: a disc image in the first CD-ROM drive, any other in the first
-   floppy drive. Empty when the machine has no such drive. */
-QString withImage(const QString &text, const QString &image);
+/* The configuration's text with an image in the drive with that id, or
+   with none named in the first drive that takes it: a disc image in the
+   first CD-ROM drive, any other in the first floppy drive. Empty when the
+   machine has no such drive. */
+QString withImage(const QString &text, const QString &image, const QString &drive = {});
 }
 
 #endif

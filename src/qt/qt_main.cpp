@@ -340,6 +340,12 @@ runQuickMachine(QGuiApplication &app, MachineWindowHost &host)
         QObject::connect(&manager_socket, &VMManagerClientSocket::vmmSupervisedChanged, machine, &EmulatorMachine::setSupervised);
         QObject::connect(&manager_socket, &VMManagerClientSocket::globalConfigurationReloaded, &host, &MachineWindowHost::applyGlobalSettings);
         QObject::connect(&manager_socket, &VMManagerClientSocket::showWindow, machine, &Machine::windowShowRequested);
+        /* The Library's Insert an image…, which the window does over the
+           machine, as from its own drive menu */
+        QObject::connect(&manager_socket, &VMManagerClientSocket::insertImage, machine, [machine](const QString &drive, const QString &image) {
+            emit machine->windowShowRequested();
+            emit machine->imageAsked(drive, image);
+        });
         QObject::connect(machine, &EmulatorMachine::libraryRequested, &manager_socket, &VMManagerClientSocket::showManager);
         QObject::connect(&host, &MachineWindowHost::configurationChanged, &manager_socket, &VMManagerClientSocket::configurationChanged);
         QObject::connect(&host, &MachineWindowHost::globalConfigurationChanged, &manager_socket, &VMManagerClientSocket::globalConfigurationChanged);

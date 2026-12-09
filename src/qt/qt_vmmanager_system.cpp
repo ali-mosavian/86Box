@@ -22,9 +22,11 @@
 #include <QCryptographicHash>
 #include <QtNetwork>
 #include <QElapsedTimer>
+#include <QSaveFile>
 #include "qt_models_common.hpp"
 #include "qt_util.hpp"
 #include "qt_quick_appfront.hpp"
+#include "qt_vmmanager_drives.hpp"
 #include "qt_vmmanager_folders.hpp"
 #include "qt_vmmanager_system.hpp"
 
@@ -1368,6 +1370,29 @@ VMManagerSystem::configurationChangeReceived()
     emit configurationChanged(this);
     /* The machine's row shows the change, as the Hardware page saves it */
     emit itemDataChanged();
+}
+
+bool
+VMManagerSystem::insertImage(const QString &drive, const QString &image)
+{
+    if (isProcessRunning()) {
+        /* Its window comes to the front with the chooser */
+        AppFront::letOthersIn();
+        socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::InsertImage,
+                                         { { QStringLiteral("drive"), drive }, { QStringLiteral("image"), image } });
+        return true;
+    }
+
+    QFile file(config_file.filePath());
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    const QString given = MachineDrives::withImage(QString::fromUtf8(file.readAll()), image, drive);
+    file.close();
+    QSaveFile saved(config_file.filePath());
+    if (given.isEmpty() || !saved.open(QIODevice::WriteOnly | QIODevice::Text) || (saved.write(given.toUtf8()) < 0) || !saved.commit())
+        return false;
+    configurationChangeReceived();
+    return true;
 }
 
 void

@@ -47,14 +47,16 @@ namespace {
         const char *imageKey;
         /* Drives there are when the configuration names none */
         int defaults;
+        /* The kind's id in a running machine's strip; none for a disk */
+        const char *stripId;
     };
 
     const Family families[] = {
-        { "Hard disks",               "hdd",   "hdd",       QT_TRANSLATE_NOOP("MachineDrives", "Hard disk"),       Presence::Bus,  "fn",         0 },
-        { "Floppy and CD-ROM drives", "cdrom", "cd",        QT_TRANSLATE_NOOP("MachineDrives", "CD-ROM"),          Presence::Bus,  "image_path", 0 },
-        { "Floppy and CD-ROM drives", "fdd",   "floppy",    QT_TRANSLATE_NOOP("MachineDrives", "Floppy"),          Presence::Type, "fn",         2 },
-        { "Other removable devices",  "rdisk", "removable", QT_TRANSLATE_NOOP("MachineDrives", "Removable disk"),  Presence::Bus,  "image_path", 0 },
-        { "Other removable devices",  "mo",    "removable", QT_TRANSLATE_NOOP("MachineDrives", "Magneto-optical"), Presence::Bus,  "image_path", 0 },
+        { "Hard disks",               "hdd",   "hdd",       QT_TRANSLATE_NOOP("MachineDrives", "Hard disk"),       Presence::Bus,  "fn",         0, ""       },
+        { "Floppy and CD-ROM drives", "cdrom", "cd",        QT_TRANSLATE_NOOP("MachineDrives", "CD-ROM"),          Presence::Bus,  "image_path", 0, "cd"     },
+        { "Floppy and CD-ROM drives", "fdd",   "floppy",    QT_TRANSLATE_NOOP("MachineDrives", "Floppy"),          Presence::Type, "fn",         2, "floppy" },
+        { "Other removable devices",  "rdisk", "removable", QT_TRANSLATE_NOOP("MachineDrives", "Removable disk"),  Presence::Bus,  "image_path", 0, "rdisk"  },
+        { "Other removable devices",  "mo",    "removable", QT_TRANSLATE_NOOP("MachineDrives", "Magneto-optical"), Presence::Bus,  "image_path", 0, "mo"     },
     };
 
     QStringList
@@ -132,6 +134,9 @@ read(const Config &config, const QDir &machineDir)
             drive.geometry = geometry(section, family, stem);
             drive.section  = QLatin1String(family.section);
             drive.imageKey = stem + QLatin1String(family.imageKey);
+            /* The emulator numbers its drives from 0, the configuration from 1 */
+            if (*family.stripId)
+                drive.id = QStringLiteral("%1:%2").arg(QLatin1String(family.stripId)).arg(number - 1);
             drive.capacity = qint64(drive.geometry.sectors) * drive.geometry.heads * drive.geometry.cylinders * 512;
             if (!drive.image.isEmpty())
                 drive.path = QFileInfo(machineDir, drive.image).absoluteFilePath();
@@ -185,14 +190,16 @@ parse(const QString &text)
 }
 
 QString
-withImage(const QString &text, const QString &image)
+withImage(const QString &text, const QString &image, const QString &named)
 {
     /* The images a CD-ROM drive reads; the others are floppy images */
     static const QStringList discs { "iso", "cue", "bin", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "chd", "aaruf", "aaruformat" };
     const QString kind = discs.contains(QFileInfo(image).suffix().toLower()) ? QStringLiteral("cd") : QStringLiteral("floppy");
 
     const QList<Drive> drives = read(parse(text), QDir());
-    const auto         drive  = std::find_if(drives.cbegin(), drives.cend(), [&kind](const Drive &drive) { return drive.kind == kind; });
+    const auto         drive  = std::find_if(drives.cbegin(), drives.cend(), [&kind, &named](const Drive &drive) {
+        return named.isEmpty() ? (drive.kind == kind) : (drive.id == named);
+    });
     if (drive == drives.cend())
         return {};
 

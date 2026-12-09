@@ -29,6 +29,9 @@ QtObject {
     signal importRequested()
     // The user asked to see a machine in the list, as from the palette
     signal showRequested(string id)
+    // The user asked for an image in a machine that is off, in a drive by
+    // its id or the first that takes it; the window asks for the file
+    signal imageRequested(string id, string drive)
 
     // A command with what it leaves out filled in
     function command(fields) {
@@ -74,6 +77,32 @@ QtObject {
         can: machine => !root.waits(machine),
         run: machine => root.library.editHardware(machine.id)
     })
+
+    // An image in a drive, as a running machine's own drive menu puts one
+    // in: a machine that is off gets it from the Library's chooser, a
+    // running one asks with the drive's own, in its first CD drive, else
+    // its first floppy drive, when none is named
+    readonly property var insertImage: command({
+        text: () => Phrases.insertImage(),
+        iconName: "cd",
+        shown: machine => root.imageDrives(machine).length > 0,
+        can: machine => !root.waits(machine) && root.imageDrives(machine).length > 0,
+        run: machine => root.insertImageIn(machine, "")
+    })
+
+    // The drives an image goes in: CD drives, then floppy drives
+    function imageDrives(machine) {
+        const drives = machine.drives || []
+        return drives.filter(drive => drive.kind === "cd").concat(drives.filter(drive => drive.kind === "floppy"))
+    }
+
+    // Insert an image… in a drive, by its id; empty for the first
+    function insertImageIn(machine, drive) {
+        if (isOn(machine))
+            root.library.insertImage(machine.id, drive || imageDrives(machine)[0].id, "")
+        else
+            root.imageRequested(machine.id, drive)
+    }
 
     readonly property var rename: command({
         text: () => qsTr("Rename"),
@@ -192,7 +221,7 @@ QtObject {
         run: machine => root.killRequested(machine.id)
     })
 
-    readonly property var machineCommands: [start, editHardware, pause, resume, ctrlAltDel, restart, turnOff, kill, rename, duplicate,
+    readonly property var machineCommands: [start, editHardware, insertImage, pause, resume, ctrlAltDel, restart, turnOff, kill, rename, duplicate,
         favourite, openFolder, openScreenshots, printedPages, wipeNvram, remove]
 
     // On the library
@@ -234,6 +263,7 @@ QtObject {
         return [].concat(
             entry(start, machine, { "strong": true }),
             entry(editHardware, machine),
+            entry(insertImage, machine),
             // A running machine's, as its window has them
             isOn(machine) ? separator : [],
             entry(pause, machine),
