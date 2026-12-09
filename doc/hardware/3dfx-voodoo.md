@@ -119,18 +119,34 @@ the pipeline dither and stipple by the board's row, y >> 1, on both.
 
 ## Linear frame buffer writes
 
+lfbMode bit 12 swizzles the bytes of a write, then bit 11 swaps its 16-bit
+halves, except in the 32-bit colour formats (SST-1 spec 5.20). A 16-bit
+write is its half of the word, so a swap moves it to the other pixel. The
+renderer did neither.
+
+Around the pixel pipeline, a format's alpha goes into the alpha planes
+while they are on, its depth into the aux buffer otherwise. The renderer
+wrote the depth or nothing. Each pixel written into the colour buffer
+counts in fbiPixelsOut, by either path, and each the chroma key drops in
+fbiChromaFail (5.32 to 5.35). The renderer counted neither.
+
 With lfbMode's pixel pipeline bit set, a pixel written goes through the
 pixel pipeline as if the triangle iterators had made it (Glide 2
 reference, `grLfbLock`). The colour and alpha written are the colour
-path's other inputs, whatever is selected, and the iterated ones too. The
-depth is the one written, or zaColor's where the format carries none.
-This is the renderer's model, whose colour combine upstream verified on
-hardware.
+path's other inputs, whatever is selected, and the iterated ones too.
+Where the format has none, the colour is color1's, the alpha and depth
+zaColor's (5.20). This is the renderer's model, whose colour combine
+upstream verified on hardware.
 
-- No clip rectangle, alpha mask, alpha planes, depth bias or dither
-  subtraction applies. The depth is tested as it is and stored wherever
-  `FBZ_DEPTH_WMASK` lets it. The fog table is read at the depth, taken as
-  W's 16-bit float, and fog by W is none.
+- The clip rectangle applies at the position addressed. The depth is a
+  triangle's: Z is the depth written, and W's fraction has it in its top
+  16 bits (zaColor's depth with lfbMode bit 14), so the W buffer stores
+  W's float; biased, and tested against zaColor's as fbzMode bit 20 says.
+  The alpha planes take the alpha and give the blend theirs. The fog
+  table is read at W's float. The renderer clipped nothing, tested and
+  stored the depth as written, read the fog table at it, and kept no
+  alpha.
+- No alpha mask or dither subtraction applies.
 - The stipple's pattern mode reads the register at the pixel's column, as
   a triangle's pixel does. The renderer read it at the write's byte
   offset in the row, twice the column.
@@ -138,8 +154,8 @@ hardware.
   took the alpha combine's output.
 - The sum with a constant fog colour is held to 255. The renderer added
   it in the pixel's bytes, where it wrapped first.
-- A 32-bit write of two depths draws black with them, as two 16-bit
-  writes do. The renderer drew an uninitialised colour.
+- A write of depths alone draws color1's colour. The renderer drew an
+  uninitialised colour, then black.
 
 With gfx3d drawing, such a pixel is shaded by gfx3d's software pipeline
 into video memory, once everything drawn is there. It takes 200 to 300 ns
@@ -426,6 +442,9 @@ the layout and both orders.
   pipeline over random register states, byte for byte.
 - `Voodoo.Reg` holds register writes to the specifications: the pixel
   counters' clear and a fast fill's count and values.
+- `Voodoo.Gfx3D` also holds linear frame buffer writes to the
+  specification on both paths: the swaps, the alpha planes, the clip,
+  the depth, table fog and the counters.
 
 ## Driver behaviour
 

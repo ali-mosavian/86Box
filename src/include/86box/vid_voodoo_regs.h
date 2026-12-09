@@ -367,10 +367,20 @@ enum {
     LFB_READ_BYTE_SWIZZLE = (1 << 16)
 };
 
+/* lfbMode bits for writes: through the pixel pipeline, the swaps applied to the 32 bits written (bytes first,
+   then 16-bit words), and the W such writes carry, zaColor's depth instead of theirs. */
+enum {
+    LFB_PIPELINE           = (1 << 8),
+    LFB_WRITE_WORD_SWAP    = (1 << 11),
+    LFB_WRITE_BYTE_SWIZZLE = (1 << 12),
+    LFB_WRITE_W_ZACOLOR    = (1 << 14)
+};
+
+/* What a write carries for a pixel. */
 enum {
     LFB_WRITE_COLOUR = 1,
     LFB_WRITE_DEPTH  = 2,
-    LFB_WRITE_BOTH   = 4
+    LFB_WRITE_ALPHA  = 4
 };
 
 enum {

@@ -54,7 +54,7 @@
 
 /* What the state of a linear frame buffer pixel put through the pixel pipeline is made from. */
 typedef struct lfb_key_t {
-    uint32_t fbzMode, path, alphaMode, fogMode, fog_color, chromaKey, color0;
+    uint32_t fbzMode, path, alphaMode, fogMode, fog_color, chromaKey, color0, zaColor;
     uint32_t color_offset, aux_offset;
     int32_t  row_width, aux_row_width, col_tiled, aux_tiled;
 } lfb_key_t;
@@ -691,6 +691,32 @@ alpha_mode_of(uint32_t mode, gfx3d_state_t *st)
     st->blend_product = GFX3D_PRODUCT_TRUNCATE;
 }
 
+/* The depth as voodoo_half_triangle() forms, tests and writes it: from W in the W buffer, biased by zaColor, tested
+   against zaColor itself as the depth source says, written only with the test on; the alpha planes write the alpha in
+   its place, with or without it. Wants alpha_mode_of's blend, for the alpha planes' alpha. */
+static void
+depth_of(uint32_t fbz, uint32_t za_color, gfx3d_state_t *st)
+{
+    st->depth_test          = (fbz & FBZ_DEPTH_ENABLE) != 0;
+    st->depth_write         = (fbz & FBZ_DEPTH_WMASK) && (fbz & (FBZ_DEPTH_ENABLE | FBZ_ALPHA_ENABLE));
+    st->alpha_in_depth      = (fbz & FBZ_ALPHA_ENABLE) != 0;
+    st->depth_func          = (gfx3d_compare_t) ((fbz >> 5) & 7);
+    st->depth_bits          = 16;
+    st->depth_source        = (fbz & FBZ_W_BUFFER) ? GFX3D_DEPTH_W_FLOAT16 : GFX3D_DEPTH_Z;
+    st->depth_bias          = (fbz & FBZ_DEPTH_BIAS) ? (int16_t) za_color : 0;
+    st->depth_test_constant = (fbz & FBZ_DEPTH_SOURCE) != 0;
+    st->depth_constant      = za_color & 0xffff;
+}
+
+/* alphaMode's alpha test and blend, and the alpha the blend leaves in the alpha planes: the only alpha kept. */
+static void
+blend_of(uint32_t mode, gfx3d_state_t *st)
+{
+    alpha_mode_of(mode, st);
+    if (st->blend && st->alpha_in_depth)
+        st->dest_alpha = alpha_factors((mode >> 16) & 0xf, (mode >> 20) & 0xf);
+}
+
 static uint32_t
 fog_color_of(const voodoo_params_t *params)
 {
@@ -741,19 +767,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
         st->clip_bottom = y_origin + 1 - top;
     }
 
-    /* as voodoo_half_triangle() forms, tests and writes the depth: from W in the W buffer, biased by zaColor, tested
-       against zaColor itself as the depth source says, written only with the test on; the alpha planes write the
-       alpha in its place, with or without it */
-    st->depth_test          = (fbz & FBZ_DEPTH_ENABLE) != 0;
-    st->depth_write         = (fbz & FBZ_DEPTH_WMASK) && (fbz & (FBZ_DEPTH_ENABLE | FBZ_ALPHA_ENABLE));
-    st->alpha_in_depth      = (fbz & FBZ_ALPHA_ENABLE) != 0;
-    st->depth_func          = (gfx3d_compare_t) ((fbz >> 5) & 7);
-    st->depth_bits          = 16;
-    st->depth_source        = (fbz & FBZ_W_BUFFER) ? GFX3D_DEPTH_W_FLOAT16 : GFX3D_DEPTH_Z;
-    st->depth_bias          = (fbz & FBZ_DEPTH_BIAS) ? (int16_t) params->zaColor : 0;
-    st->depth_test_constant = (fbz & FBZ_DEPTH_SOURCE) != 0;
-    st->depth_constant      = params->zaColor & 0xffff;
-
+    depth_of(fbz, params->zaColor, st);
     dither_of(fbz, st);
     st->dither_subtract = (fbz & FBZ_DITHER_SUB) && voodoo->dithersub_enabled;
 
@@ -768,9 +782,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->gouraud = 1;
     combiner_of(g, voodoo, params, st);
 
-    alpha_mode_of(params->alphaMode, st);
-    if (st->blend && st->alpha_in_depth) /* the only alpha kept */
-        st->dest_alpha = alpha_factors((params->alphaMode >> 16) & 0xf, (params->alphaMode >> 20) & 0xf);
+    blend_of(params->alphaMode, st);
     {
         double scale;
 
@@ -902,6 +914,7 @@ lfb_key_of(const voodoo_t *voodoo, uint32_t path, lfb_key_t *k)
     k->fog_color     = fog_color_of(params);
     k->chromaKey     = params->chromaKey;
     k->color0        = params->color0;
+    k->zaColor       = params->zaColor;
     k->color_offset  = voodoo->fb_write_offset;
     k->aux_offset    = params->aux_offset;
     k->row_width     = voodoo->row_width;
@@ -911,9 +924,10 @@ lfb_key_of(const voodoo_t *voodoo, uint32_t path, lfb_key_t *k)
 }
 
 /* The state of a linear frame buffer pixel put through the pixel pipeline, as voodoo_fb_writew() and
-   voodoo_fb_writel() put one: into the buffer lfbMode writes and the aux buffer, addressed as a triangle's, unclipped;
-   its depth tested as it is and stored wherever the mask lets it; the colour path on the colour written; without the
-   alpha mask, alpha planes or dither subtraction. The stipple is the writer's, and the fog the pixel's own. */
+   voodoo_fb_writel() put one: into the buffer lfbMode writes and the aux buffer, addressed as a triangle's; its depth
+   tested and written, or its alpha into the alpha planes, as a triangle's, from the depth the writer formed; the
+   colour path on the colour written; without the alpha mask or dither subtraction. The clip window and the stipple
+   are the writer's, and the fog the pixel's own. */
 static void
 lfb_state_of(const lfb_key_t *k, gfx3d_state_t *st)
 {
@@ -927,10 +941,9 @@ lfb_state_of(const lfb_key_t *k, gfx3d_state_t *st)
     st->color_write_mask = (k->fbzMode & FBZ_RGB_WMASK) ? 0xffff : 0;
     st->clip_right       = INT32_MAX;
     st->clip_bottom      = INT32_MAX;
-    st->depth_test       = (k->fbzMode & FBZ_DEPTH_ENABLE) != 0;
-    st->depth_write      = (k->fbzMode & FBZ_DEPTH_WMASK) != 0;
-    st->depth_func       = (gfx3d_compare_t) ((k->fbzMode >> 5) & 7);
-    st->depth_bits       = 16;
+    depth_of(k->fbzMode, k->zaColor, st);
+    st->depth_source = GFX3D_DEPTH_Z; /* W's float or Z, biased: the writer's */
+    st->depth_bias   = 0;
     dither_of(k->fbzMode, st);
 
     st->combine = 1;
@@ -939,33 +952,9 @@ lfb_state_of(const lfb_key_t *k, gfx3d_state_t *st)
     color_unit(k->path, &in, &c->color);
     fog_unit(k->fogMode, &c->fog);
     chroma_key_of(k->fbzMode, k->chromaKey, in.other, c);
-    alpha_mode_of(k->alphaMode, st);
+    blend_of(k->alphaMode, st);
     st->fog       = (k->fogMode & FOG_ENABLE) != 0;
     st->fog_color = k->fog_color;
-}
-
-/* The fog of a linear frame buffer pixel, 0 to 255, as APPLY_FOG finds it for one: the table's at the depth, read as
-   W's 16-bit float is, held to 255 as a triangle's; bits 15 to 8 of the depth; the alpha written; or none of W,
-   which no write carries. */
-static uint32_t
-lfb_fog(const voodoo_params_t *params, const voodoo_gfx3d_lfb_t *lfb)
-{
-    switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {
-        case FOG_Z:
-            return lfb->depth >> 8;
-        case FOG_ALPHA:
-            return lfb->color >> 24;
-        case FOG_W:
-            return 0;
-        default:
-            {
-                const unsigned int i    = lfb->depth >> 10;
-                const uint32_t     step = (params->fogTable[i].dfog * ((lfb->depth >> 2) & 0xffu)) >> 10;
-                const uint32_t     fog  = params->fogTable[i].fog + step;
-
-                return (fog > 255) ? 255 : fog;
-            }
-    }
 }
 
 void
@@ -988,7 +977,7 @@ voodoo_gfx3d_lfb_pixel(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_g
     at.b = (float) (lfb->color & 0xff);
     /* half a step up, so that truncating finds the depth and the fog again */
     at.z   = ((float) lfb->depth + 0.5f) / 65535.0f;
-    at.fog = ((float) lfb_fog(&voodoo->params, lfb) + 0.5f) / 255.0f;
+    at.fog = ((float) lfb->fog + 0.5f) / 255.0f;
     gfx3d_shade_span(&g->fb, &g->lfb_state, lfb->y, lfb->x, lfb->x + 1, &at, &level, &level);
 }
 

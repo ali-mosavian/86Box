@@ -291,6 +291,13 @@ load16(const uint8_t *fb, uint32_t at)
     return (uint16_t) (fb[at & (FB_SIZE - 1)] | (fb[(at + 1) & (FB_SIZE - 1)] << 8));
 }
 
+static void
+store16(uint8_t *fb, uint32_t at, uint16_t v)
+{
+    fb[at & (FB_SIZE - 1)]       = (uint8_t) v;
+    fb[(at + 1) & (FB_SIZE - 1)] = (uint8_t) (v >> 8);
+}
+
 static uint32_t
 address(int tiled, uint32_t offset, int pitch, int x, int y)
 {
@@ -719,15 +726,7 @@ fill_color_tables(void)
     }
 }
 
-/* Whether a linear frame buffer format takes four bytes of the address space a pixel, not two. */
-static int
-lfb_wide(int format)
-{
-    return (format != LFB_FORMAT_RGB565) && (format != LFB_FORMAT_RGB555) && (format != LFB_FORMAT_ARGB1555)
-        && (format != LFB_FORMAT_DEPTH);
-}
-
-/* The address of the pixel at x, y in the linear frame buffer of a Banshee or Voodoo3. */
+/* The address of the pixel at x, y in the linear frame buffer of a Banshee or Voodoo3; lfb_wide() is the writer's. */
 static uint32_t
 lfb_address(int format, int x, int y)
 {
@@ -863,13 +862,15 @@ dirty_the_stack(void)
         bytes[i] = 0xa5;
 }
 
-/* A 32-bit write of two depths through the pixel pipeline draws black with them, as two 16-bit writes do: the
-   format carries no colour. The renderer drew what its stack held. */
+/* A 32-bit write of two depths through the pixel pipeline draws color1 with them, as two 16-bit writes do: the
+   format carries no colour, and the pipeline takes color1's (SST-1 spec 5.30). The renderer drew what its stack
+   held, then black. */
 static void
 check_lfb_depth_pair_colour(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
     for (int path = 0; path < LFB_PATHS; path++) {
         lfb_setup(voodoo, LFB_FORMAT_DEPTH, 0);
+        voodoo->params.color1 = 0x00f8fc00; /* 565 ffe0 */
         memset(voodoo->fb_mem, 0xff, FB_SIZE);
         lfb_path_begin(voodoo, g, path);
         dirty_the_stack();
@@ -877,11 +878,244 @@ check_lfb_depth_pair_colour(voodoo_t *voodoo, voodoo_gfx3d_t *g)
         for (int x = 6; x < 8; x++) {
             const uint16_t got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, 3));
 
-            if (got != 0) {
-                fprintf(stderr, "lfb depth pair, %s, pixel %d: colour %04x, expected black\n", lfb_paths[path], x, got);
+            if (got != 0xffe0) {
+                fprintf(stderr, "lfb depth pair, %s, pixel %d: colour %04x, expected color1's ffe0\n", lfb_paths[path], x,
+                        got);
                 failures++;
             }
         }
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* A pixel's colour and aux after writes, against what is expected; names the check, the path and the pixel. */
+static void
+lfb_expect(const voodoo_t *voodoo, const char *what, int path, int x, int y, int color, int aux)
+{
+    const uint16_t got     = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, y));
+    const uint16_t got_aux = load16(voodoo->fb_mem, address(0, voodoo->params.aux_offset, ROW_BYTES, x, y));
+
+    if ((color >= 0 && got != color) || (aux >= 0 && got_aux != aux)) {
+        char want[2][12];
+
+        snprintf(want[0], sizeof(want[0]), color >= 0 ? "%04x" : "any", color);
+        snprintf(want[1], sizeof(want[1]), aux >= 0 ? "%04x" : "any", aux);
+        fprintf(stderr, "lfb %s, %s, pixel %d,%d: colour %04x aux %04x, expected %s %s\n", what, lfb_paths[path], x, y,
+                got, got_aux, want[0], want[1]);
+        failures++;
+    }
+}
+
+/* A write's bytes swizzled, then its 16-bit halves swapped, as lfbMode bits 12 and 11 say, before the format takes
+   it apart (SST-1 spec 5.20); a 16-bit write is the half of a 32-bit word its address names, and the swaps can move
+   it to the other pixel. Formats 4 and 5 are never swapped. The renderer did neither. */
+static void
+check_lfb_write_swaps(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static const struct {
+        int      format, swaps, wide, x;
+        uint32_t val;
+        int      color[2], aux[2]; /* pixels x and x + 1, -1 where unchanged */
+    } cases[] = {
+        { LFB_FORMAT_RGB565,       1 << 12, 1, 4, 0x11223344, { 0x2211, 0x4433 }, { -1, -1 }         },
+        { LFB_FORMAT_RGB565,       1 << 11, 1, 4, 0x11223344, { 0x1122, 0x3344 }, { -1, -1 }         },
+        { LFB_FORMAT_RGB565,       3 << 11, 1, 4, 0x11223344, { 0x4433, 0x2211 }, { -1, -1 }         },
+        { LFB_FORMAT_RGB565,       1 << 11, 0, 5, 0x0000beef, { 0xbeef, 0x0000 }, { -1, -1 }         },
+        { LFB_FORMAT_DEPTH,        1 << 11, 1, 4, 0x11223344, { -1, -1 },         { 0x1122, 0x3344 } },
+        { LFB_FORMAT_ARGB8888,     1 << 11, 1, 4, 0x00f80000, { 0xf800, -1 },     { -1, -1 }         },
+        { LFB_FORMAT_ARGB8888,     1 << 12, 1, 4, 0x0000f800, { 0xf800, -1 },     { -1, -1 }         },
+        { LFB_FORMAT_DEPTH_RGB565, 1 << 11, 1, 4, 0x1234abcd, { 0x1234, -1 },     { 0xabcd, -1 }     },
+    };
+
+    for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const uint32_t addr = lfb_address(cases[i].format, cases[i].x, 3);
+
+        lfb_setup(voodoo, cases[i].format, 0);
+        voodoo->lfbMode = (uint32_t) cases[i].format | (uint32_t) cases[i].swaps;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        lfb_path_begin(voodoo, g, 0);
+        if (cases[i].wide)
+            voodoo_fb_writel(addr, cases[i].val, voodoo);
+        else
+            voodoo_fb_writew(addr, (uint16_t) cases[i].val, voodoo);
+        for (int p = 0; p < 2; p++) {
+            const int x = (cases[i].x & ~1) + p;
+
+            lfb_expect(voodoo, "write swaps", 0, x, 3, cases[i].color[p] < 0 ? 0 : cases[i].color[p],
+                       cases[i].aux[p] < 0 ? 0 : cases[i].aux[p]);
+        }
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* Writes that bypass the pixel pipeline put a format's alpha into the alpha planes when they are on, its depth into
+   the aux buffer otherwise; format 14 carries both and writes one (SST-1 spec 5.20). The renderer wrote the depth or
+   nothing. */
+static void
+check_lfb_bypass_alpha_planes(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static const struct {
+        int      format, planes;
+        uint32_t val;
+        int      aux;
+    } cases[] = {
+        { LFB_FORMAT_ARGB8888,       1, 0x5a102030, 0x005a },
+        { LFB_FORMAT_ARGB1555,       1, 0x00008000, 0x00ff },
+        { LFB_FORMAT_DEPTH_ARGB1555, 1, 0x12348000, 0x00ff },
+        { LFB_FORMAT_DEPTH_ARGB1555, 0, 0x12348000, 0x1234 },
+        { LFB_FORMAT_DEPTH_RGB565,   1, 0x12348000, 0x1234 },
+        { LFB_FORMAT_RGB565,         1, 0x00008000, 0x0777 },
+    };
+
+    for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        lfb_setup(voodoo, cases[i].format, 0);
+        voodoo->lfbMode = (uint32_t) cases[i].format;
+        voodoo->params.fbzMode |= cases[i].planes ? FBZ_ALPHA_ENABLE : 0;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        for (int x = 0; x < 16; x++)
+            store16(voodoo->fb_mem, address(0, voodoo->params.aux_offset, ROW_BYTES, x, 3), 0x0777);
+        lfb_path_begin(voodoo, g, 0);
+        voodoo_fb_writel(lfb_address(cases[i].format, 4, 3), cases[i].val, voodoo);
+        lfb_expect(voodoo, "bypass alpha planes", 0, 4, 3, -1, cases[i].aux);
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* A pixel written through the pixel pipeline is clipped as a triangle's (fbzMode bit 0), on its position as
+   addressed. Both paths drew every pixel. */
+static void
+check_lfb_pipeline_clip(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static const int at[][3] = {
+        { 3, 3, 0 },
+        { 4, 3, 1 },
+        { 7, 4, 1 },
+        { 8, 4, 0 },
+        { 5, 1, 0 },
+        { 5, 2, 1 },
+        { 5, 5, 0 }
+    };
+
+    for (int path = 0; path < LFB_PATHS; path++) {
+        lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
+        voodoo->params.fbzMode |= FBZ_CLIP;
+        voodoo->params.clipLeft  = 4;
+        voodoo->params.clipRight = 8;
+        voodoo->params.clipLowY  = 2;
+        voodoo->params.clipHighY = 5;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        lfb_path_begin(voodoo, g, path);
+        for (unsigned int i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+            voodoo_fb_writew(lfb_address(LFB_FORMAT_RGB565, at[i][0], at[i][1]), 0xabcd, voodoo);
+        for (unsigned int i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+            lfb_expect(voodoo, "pipeline clip", path, at[i][0], at[i][1], at[i][2] ? 0xabcd : 0, -1);
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* The depth of a pixel written through the pixel pipeline: with W buffering, the depth buffer's float of a W whose
+   fraction's top 16 bits are the depth written, or zaColor's with lfbMode bit 14 (SST-1 spec 5.20): 6789h makes
+   161eh, 0100h makes 8000h. Compared with zaColor's depth when fbzMode bit 20 says so, the pixel's own written.
+   The paths wrote the depth as it came and compared it. */
+static void
+check_lfb_pipeline_depth(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static const struct {
+        uint32_t fbz, lfb, za;
+        uint16_t before;
+        int      color, aux;
+    } cases[] = {
+        { FBZ_W_BUFFER,     0,       0,      0x2000, 0x1234, 0x161e },
+        { FBZ_W_BUFFER,     1 << 14, 0x0100, 0x9000, 0x1234, 0x8000 },
+        { FBZ_DEPTH_SOURCE, 0,       0x1000, 0x2000, 0x1234, 0x6789 },
+        { 0,                0,       0x1000, 0x2000, 0,      0x2000 },
+    };
+
+    for (int path = 0; path < LFB_PATHS; path++)
+        for (unsigned int i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            lfb_setup(voodoo, LFB_FORMAT_DEPTH_RGB565, 0);
+            voodoo->lfbMode |= cases[i].lfb;
+            voodoo->params.zaColor = cases[i].za;
+            /* less than: 6789h fails against 2000h, the W floats and zaColor's 1000h pass */
+            voodoo->params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | (DEPTHOP_LESSTHAN << 5) | cases[i].fbz;
+            memset(voodoo->fb_mem, 0, FB_SIZE);
+            store16(voodoo->fb_mem, address(0, voodoo->params.aux_offset, ROW_BYTES, 4, 3), cases[i].before);
+            lfb_path_begin(voodoo, g, path);
+            voodoo_fb_writel(lfb_address(LFB_FORMAT_DEPTH_RGB565, 4, 3), 0x67891234, voodoo);
+            lfb_expect(voodoo, "pipeline depth", path, 4, 3, cases[i].color, cases[i].aux);
+        }
+    voodoo->gfx3d = NULL;
+}
+
+/* With the alpha planes on, a pixel written through the pixel pipeline blends with their alpha and leaves its own in
+   them, as a triangle's does: 200 at destination alpha 80h is 100, and the alpha written stays. The paths blended
+   with 255 and wrote the depth. */
+static void
+check_lfb_pipeline_alpha_planes(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    const uint16_t expected = (uint16_t) (((100 >> 3) << 11) | ((100 >> 2) << 5) | (100 >> 3));
+
+    for (int path = 0; path < LFB_PATHS; path++) {
+        lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
+        voodoo->params.fbzMode |= FBZ_ALPHA_ENABLE | FBZ_DEPTH_WMASK;
+        /* source times the destination alpha, destination times zero; the alpha as it is */
+        voodoo->params.alphaMode = (1u << 4) | ((uint32_t) AFUNC_ADST_ALPHA << 8) | ((uint32_t) AFUNC_AZERO << 12)
+            | ((uint32_t) AFUNC_AONE << 16);
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        store16(voodoo->fb_mem, address(0, voodoo->params.aux_offset, ROW_BYTES, 5, 3), 0x0080);
+        lfb_path_begin(voodoo, g, path);
+        voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0x5ac8c8c8, voodoo);
+        lfb_expect(voodoo, "pipeline alpha planes", path, 5, 3, expected, 0x005a);
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* The fog table fogs a pixel written through the pixel pipeline at its W's float, as a triangle's: a depth of 6789h
+   is a W float of 161eh, entry 5, whose 45 takes black 46 256ths of the way to 200, 35. The paths read the table at
+   the depth. */
+static void
+check_lfb_table_fog(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    const uint16_t expected = (uint16_t) (((35 >> 3) << 11) | ((35 >> 2) << 5) | (35 >> 3));
+
+    for (int path = 0; path < LFB_PATHS; path++) {
+        lfb_setup(voodoo, LFB_FORMAT_DEPTH_RGB565, 0);
+        voodoo->params.fogMode    = FOG_ENABLE;
+        voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 200;
+        for (int i = 0; i < 64; i++) {
+            voodoo->params.fogTable[i].fog  = (uint8_t) (40 + i);
+            voodoo->params.fogTable[i].dfog = 0;
+        }
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        lfb_path_begin(voodoo, g, path);
+        voodoo_fb_writel(lfb_address(LFB_FORMAT_DEPTH_RGB565, 4, 3), 0x67890000, voodoo);
+        lfb_expect(voodoo, "table fog", path, 4, 3, expected, -1);
+    }
+    voodoo->gfx3d = NULL;
+}
+
+/* LFB writes count as the SST-1 spec 5.32 to 5.35 says: fbiPixelsOut each pixel written into the colour buffer, by
+   the pipeline or around it, fbiChromaFail each one the chroma key drops; fbiPixelsIn none, the triangle engine's.
+   The renderer counted nothing but depth and alpha test fails. gfx3d counts nothing yet. */
+static void
+check_lfb_counters(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
+    voodoo->lfbMode     = LFB_FORMAT_RGB565;
+    voodoo->fbiPixelsIn = voodoo->fbiPixelsOut = voodoo->fbiChromaFail = 0;
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    lfb_path_begin(voodoo, g, 0);
+    voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, 4, 3), 0x12345678, voodoo);
+    voodoo->lfbMode |= 0x100;
+    voodoo->params.fbzMode |= FBZ_CHROMAKEY;
+    voodoo->params.chromaKey_r = rgb565[0x5678].r;
+    voodoo->params.chromaKey_g = rgb565[0x5678].g;
+    voodoo->params.chromaKey_b = rgb565[0x5678].b;
+    voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, 6, 3), 0x12345678, voodoo);
+    if (voodoo->fbiPixelsOut != 3 || voodoo->fbiChromaFail != 1 || voodoo->fbiPixelsIn != 0) {
+        fprintf(stderr, "lfb counters: pixels out %u, chroma fails %u, pixels in %u; expected 3, 1, 0\n",
+                voodoo->fbiPixelsOut, voodoo->fbiChromaFail, voodoo->fbiPixelsIn);
+        failures++;
     }
     voodoo->gfx3d = NULL;
 }
@@ -1029,13 +1263,6 @@ check_lfb_pipeline(voodoo_t *voodoo, voodoo_gfx3d_t *g)
     }
     voodoo->gfx3d = NULL;
     free(before);
-}
-
-static void
-store16(uint8_t *fb, uint32_t at, uint16_t v)
-{
-    fb[at & (FB_SIZE - 1)]       = (uint8_t) v;
-    fb[(at + 1) & (FB_SIZE - 1)] = (uint8_t) (v >> 8);
 }
 
 /* The Voodoo2's 2D engine by its rules, into a memory of its own: the model voodoo_v2_blit_start() and
@@ -2997,6 +3224,13 @@ main(int argc, char **argv)
     check_lfb_fog_by_alpha(voodoo, g);
     check_lfb_constant_fog(voodoo, g);
     check_lfb_depth_pair_colour(voodoo, g);
+    check_lfb_write_swaps(voodoo, g);
+    check_lfb_bypass_alpha_planes(voodoo, g);
+    check_lfb_pipeline_clip(voodoo, g);
+    check_lfb_pipeline_depth(voodoo, g);
+    check_lfb_pipeline_alpha_planes(voodoo, g);
+    check_lfb_table_fog(voodoo, g);
+    check_lfb_counters(voodoo, g);
     check_lfb_pipeline(voodoo, g);
     check_v2_blits(voodoo, g);
     check_v2_blit_flush(voodoo);

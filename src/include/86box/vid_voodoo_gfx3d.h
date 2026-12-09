@@ -37,17 +37,18 @@ extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
 /* Fills as voodoo_fastfill() does. */
 extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 
-/* A pixel a linear frame buffer write puts through the pixel pipeline: its column and its row from the top of the
-   buffer lfbMode writes, the colour and alpha written, as ARGB8888, and the depth, each zaColor's where the format
-   written carries none. */
+/* A pixel a linear frame buffer write puts through the pixel pipeline, with what the iterators hand a triangle's: its
+   column and its row from the top of the buffer lfbMode writes, the colour and alpha written (zaColor's alpha where
+   the format has none), as ARGB8888, the depth the pipeline forms from it (W's float or Z, biased) and its fog. */
 typedef struct voodoo_gfx3d_lfb_t {
     int      x, y;
     uint32_t color;
     uint16_t depth;
+    uint8_t  fog;
 } voodoo_gfx3d_lfb_t;
 
 /* Puts it through gfx3d's pixel pipeline into video memory, which holds every pixel drawn before it
-   (voodoo_wait_for_video_memory). The stipple is the caller's. */
+   (voodoo_wait_for_video_memory). The clip window and the stipple are the caller's. */
 extern void voodoo_gfx3d_lfb_pixel(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_gfx3d_lfb_t *lfb);
 
 /* Scan-out shows the colour buffer at offset from the next retrace: starts putting what was drawn into it into video
