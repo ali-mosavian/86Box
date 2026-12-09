@@ -1694,6 +1694,194 @@ test_z_float(void)
 #endif
 }
 
+/* Draws a triangle with the renderer and waits for it, or with none by the interpreter. */
+static void
+draw_now(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
+{
+    if (!renderer) {
+        gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+        return;
+    }
+    gfx3d_draw(renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_synchronize(renderer);
+}
+
+/* A buffer's or a texture's byte a lies at a xor byte_xor, as a big-endian store holds it. An ARGB8888 draw of
+   11223344h stores the bytes 11 22 33 44 under 3 and 33 44 11 22 under 1; under 3 an RGB565 pixel 0 lies in bytes 3
+   and 2, and a DST_COLOR blend reads it back from there; a 16-bit depth under 1 is tested and written where it lies;
+   a big-endian RGB565 texel under 1 reads right. A fill stores as a draw does, and a blit copies a row of pixels from
+   a buffer under 3 into one under 1. The same by the interpreter and by a renderer, compiled or not, on one thread
+   and on four: the span compilers refuse a swapped buffer or texture, and gfx3d_run takes a swapped buffer a pixel
+   at a time. */
+static void
+test_byte_xor(void)
+{
+    static const struct {
+        uint32_t byte_xor;
+        uint8_t  want[4];
+    } argb[3] = {
+        { 0, { 0x44, 0x33, 0x22, 0x11 } },
+        { 1, { 0x33, 0x44, 0x11, 0x22 } },
+        { 3, { 0x11, 0x22, 0x33, 0x44 } }
+    };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_buffer_t    b;
+
+    if (!renderer) {
+        CHECK(!"a software renderer");
+        return;
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_t    *r          = pass ? renderer : NULL;
+        const gfx3d_vertex_t pixel_0[3] = { vertex(0, 0, 0, 0xff102030), vertex(1.25f, 0, 0, 0xff102030),
+                                            vertex(0, 1.25f, 0, 0xff102030) };
+        gfx3d_vertex_t       v[3];
+        gfx3d_fill_t         fill;
+        gfx3d_blit_t         op;
+        gfx3d_blit_rect_t    rect = { 0, 0, 8, 1, 0, 0, 0, 0 };
+
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+
+        /* ARGB8888 */
+        for (int k = 0; k < 3; k++) {
+            v[0] = vertex(0, 0, 0, 0x11223344);
+            v[1] = vertex(8, 0, 0, 0x11223344);
+            v[2] = vertex(0, 8, 0, 0x11223344);
+            state_rgb565(&st);
+            st.color_format          = GFX3D_FMT_ARGB8888;
+            st.clip_right            = PITCH / 4;
+            st.gouraud               = 0;
+            st.color_buffer.byte_xor = argb[k].byte_xor;
+            memset(vram, 0, sizeof(vram));
+            draw_now(r, &st, v);
+            CHECK(!memcmp(vram + PITCH + 4, argb[k].want, 4));
+        }
+
+        /* RGB565 pixel 0 under 3, blended by DST_COLOR */
+        state_rgb565(&st);
+        st.gouraud               = 0;
+        st.color_buffer.byte_xor = 3;
+        memset(vram, 0, sizeof(vram));
+        draw_now(r, &st, pixel_0);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+        st.blend     = 1;
+        st.blend_src = GFX3D_BLEND_DST_COLOR;
+        st.blend_dst = GFX3D_BLEND_ZERO;
+        v[0]         = vertex(0, 0, 0, 0xffffffff);
+        v[1]         = vertex(1.25f, 0, 0, 0xffffffff);
+        v[2]         = vertex(0, 1.25f, 0, 0xffffffff);
+        draw_now(r, &st, v);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+
+        /* a 16-bit depth under 1 of 4000h: z 0.5 fails LESS, z 0.125 passes and stores 1FFFh */
+        state_rgb565(&st);
+        st.gouraud               = 0;
+        st.depth_test            = 1;
+        st.depth_write           = 1;
+        st.depth_func            = GFX3D_CMP_LESS;
+        st.depth_buffer.byte_xor = 1;
+        memset(vram, 0, sizeof(vram));
+        for (uint32_t a = PITCH * HEIGHT; a < sizeof(vram); a += 2)
+            vram[a] = 0x40;
+        v[0] = vertex(0, 0, 0.5f, 0xffffffff);
+        v[1] = vertex(8, 0, 0.5f, 0xffffffff);
+        v[2] = vertex(0, 8, 0.5f, 0xffffffff);
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0);
+        for (int n = 0; n < 3; n++)
+            v[n].attr.z = 0.125f;
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0xffff);
+        CHECK((vram[PITCH * HEIGHT + PITCH + 2] == 0x1f) && (vram[PITCH * HEIGHT + PITCH + 3] == 0xff));
+
+        /* a big-endian RGB565 texel under 1 */
+        state_rgb565(&st);
+        st.textures         = 1;
+        st.texture_function = GFX3D_TEX_REPLACE;
+        small_texture(&st.texture[0], PITCH * HEIGHT);
+        st.texture[0].format   = GFX3D_FMT_RGB565;
+        st.texture[0].byte_xor = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 16; i++) {
+            vram[PITCH * HEIGHT + i * 2]     = 0x11;
+            vram[PITCH * HEIGHT + i * 2 + 1] = 0x06;
+        }
+        v[0]               = vertex(0, 0, 0, 0xffffffff);
+        v[1]               = vertex(8, 0, 0, 0xffffffff);
+        v[2]               = vertex(0, 8, 0, 0xffffffff);
+        v[1].attr.tex[0].s = 1.0f;
+        v[2].attr.tex[0].t = 1.0f;
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0x1106);
+
+        /* a fill of pixel 0 under 3, and a blit of a row of 8 from a buffer under 3 into one under 1 */
+        memset(&fill, 0, sizeof(fill));
+        fill.buffer.pitch    = PITCH;
+        fill.buffer.byte_xor = 3;
+        fill.bytes           = 2;
+        fill.right           = 1;
+        fill.bottom          = 1;
+        fill.value           = 0x1106;
+        memset(vram, 0, sizeof(vram));
+        if (r) {
+            gfx3d_fill(r, &fill);
+            gfx3d_synchronize(r);
+        } else
+            gfx3d_fill_memory(&mem, &fill);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+        for (uint32_t x = 0; x < 8; x++)
+            for (uint32_t i = 0; i < 2; i++)
+                vram[(x * 2 + i) ^ 3] = (uint8_t) ((0x1100 | x) >> (8 * i));
+        gfx3d_blit_reset(&op);
+        op.dst.buffer.offset              = 1024;
+        op.dst.buffer.pitch               = PITCH;
+        op.dst.buffer.byte_xor            = 1;
+        op.source.kind                    = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer.pitch    = PITCH;
+        op.source.surface.buffer.byte_xor = 3;
+        op.source.surface.format          = GFX3D_FMT_RGB565;
+        op.rects                          = &rect;
+        op.rect_count                     = 1;
+        if (r) {
+            gfx3d_blit(r, &op);
+            gfx3d_synchronize(r);
+        } else
+            gfx3d_blit_memory(&mem, &op);
+        for (uint32_t x = 0; x < 8; x++)
+            CHECK((vram[1024 + x * 2] == 0x11) && (vram[1024 + x * 2 + 1] == x));
+    }
+    gfx3d_renderer_close(renderer);
+
+    memset(&b, 0, sizeof(b));
+    b.pitch = PITCH;
+    CHECK(gfx3d_run(&b, 0, 8, 2) == 8);
+    b.byte_xor = 1;
+    CHECK(gfx3d_run(&b, 0, 8, 2) == 1);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        state_rgb565(&st);
+        st.depth_test = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.color_buffer.byte_xor = 2;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.color_buffer.byte_xor = 0;
+        st.depth_buffer.byte_xor = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.depth_buffer.byte_xor = 0;
+        st.textures              = 1;
+        small_texture(&st.texture[0], PITCH * HEIGHT);
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].byte_xor = 3;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* A triangle's depth takes depth_slope_bias times its greater depth step, in the depth's stored units, before
    depth_bias, the sum held to the range: the plane z = 0.25 + x / 1024 - y / 2048 of a 16-bit depth is at pixel
    (2, 1) 16496 less a quarter, as stored, 16495 rounded down, and its greater step a 1024th, 63.999 as stored; a
@@ -13017,6 +13205,7 @@ main(void)
     test_w_float();
     test_depth_sources();
     test_z_float();
+    test_byte_xor();
     test_depth_slope_bias();
     test_depth_slope_outline();
     test_depth_w_fixed();

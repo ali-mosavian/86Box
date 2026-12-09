@@ -614,21 +614,23 @@ alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha
 }
 
 /* A span's pixels decided once for all of them: flat, its memories are not paged, its buffers are stored in rows or
-   tiles and the combiner or a texture function makes its colour, as most draws are; else the pixels take the paths
-   that look at each of those. A constant at every call, so each takes its own copy of the code. */
+   tiles, unswapped, and the combiner or a texture function makes its colour, as most draws are; else the pixels take
+   the paths that look at each of those, a pixel of buffer b at addr. A constant at every call, so each takes its own
+   copy of the code. */
 static inline uint32_t
-read_pixel(int flat, const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
+read_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, uint32_t addr, unsigned int bytes)
 {
-    return flat ? gfx3d_read_flat(mem, addr, bytes) : gfx3d_read_mem(mem, addr, bytes);
+    return flat ? gfx3d_read_flat(mem, addr, bytes) : gfx3d_read_swapped(mem, addr, bytes, b->byte_xor);
 }
 
 static inline void
-write_pixel(int flat, const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask)
+write_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, uint32_t addr, unsigned int bytes,
+            uint32_t value, uint32_t mask)
 {
     if (flat)
         gfx3d_write_flat(mem, addr, bytes, value, mask);
     else
-        gfx3d_write_mem(mem, addr, bytes, value, mask);
+        gfx3d_write_swapped(mem, addr, bytes, value, mask, b->byte_xor);
 }
 
 static inline uint32_t
@@ -643,7 +645,8 @@ dest_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, 
 {
     const unsigned int cbpp = gfx3d_bytes_per_pixel(st->color_format);
 
-    return read_pixel(flat, gfx3d_buffer_memory(mem, &st->color_buffer), pixel_address(flat, &st->color_buffer, x, y, cbpp), cbpp);
+    return read_pixel(flat, gfx3d_buffer_memory(mem, &st->color_buffer), &st->color_buffer,
+                      pixel_address(flat, &st->color_buffer, x, y, cbpp), cbpp);
 }
 
 /* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
@@ -670,11 +673,11 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
     if (cbpp == 0)
         return src_a;
     if (st->color_constant && !fixed) {
-        write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
+        write_pixel(flat, cmem, &st->color_buffer, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
     if (st->blend || dest || keeps || rop_d) {
-        old = read_pixel(flat, cmem, caddr, cbpp);
+        old = read_pixel(flat, cmem, &st->color_buffer, caddr, cbpp);
         dst = gfx3d_unpack_color(st->color_format, old, NULL);
         if (st->dest_zero_extend)
             dst &= gfx3d_zero_extend_mask(st->color_format);
@@ -704,13 +707,13 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
             color = gfx3d_add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
     }
     if (st->color_constant) { /* a span's */
-        write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
+        write_pixel(flat, cmem, &st->color_buffer, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
     out = gfx3d_pack_color(st->color_format, color);
     if (st->rop != GFX3D_ROP_SRCCOPY)
         out = gfx3d_rop3(st->rop, 0, out, old);
-    write_pixel(flat, cmem, caddr, cbpp, (out & ~kept) | (old & kept), st->color_write_mask);
+    write_pixel(flat, cmem, &st->color_buffer, caddr, cbpp, (out & ~kept) | (old & kept), st->color_write_mask);
     return left;
 }
 
@@ -925,7 +928,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
         if (st->depth_test || st->stencil_test || st->alpha_in_depth)
-            cell = read_pixel(flat, zmem, zaddr, zbytes);
+            cell = read_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes);
         if (st->depth_test)
             z_pass = gfx3d_compare(st->depth_func, st->depth_test_constant ? st->depth_constant : z, (cell >> zshift) & zmax);
         if (st->stencil_test) {
@@ -971,7 +974,7 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
 
             s = (stencil & ~(uint32_t) st->stencil_write_mask) | (s & st->stencil_write_mask);
             if (s != stencil)
-                write_pixel(flat, zmem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
+                write_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
             if (!s_pass || !z_pass)
                 continue;
         }
@@ -982,11 +985,11 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
             const uint32_t alpha = write_color(flat, fixed, mem, st, x, y, color, prefog, cell & 0xff, carry);
 
             if (st->depth_write)
-                write_pixel(flat, zmem, zaddr, zbytes, alpha << zshift, zmax << zshift);
+                write_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes, alpha << zshift, zmax << zshift);
             continue;
         }
         if (st->depth_write)
-            write_pixel(flat, zmem, zaddr, zbytes, z << zshift, zmax << zshift);
+            write_pixel(flat, zmem, &st->depth_buffer, zaddr, zbytes, z << zshift, zmax << zshift);
         write_color(flat, fixed, mem, st, x, y, color, prefog, 0, carry);
     }
     return passed;
@@ -1035,7 +1038,8 @@ static int
 shades_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st)
 {
     return !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages
-        && gfx3d_layout_rows(st->color_buffer.layout) && gfx3d_layout_rows(st->depth_buffer.layout) && !st->register_combine;
+        && gfx3d_layout_rows(st->color_buffer.layout) && gfx3d_layout_rows(st->depth_buffer.layout) && !st->register_combine
+        && !st->color_buffer.byte_xor && !st->depth_buffer.byte_xor;
 }
 
 /* gfx3d_shade_span, returning the pixels the tests let through. */
@@ -2308,12 +2312,17 @@ stamp_pixels(uint8_t *p, unsigned int bytes, size_t n, uint32_t value)
 }
 
 /* Stores count pixels from at on, those inside the memory, run by run within its pages, a pixel across a page's
-   edge alone. */
+   edge alone; a pixel at a time, its bytes at their addresses xor byte_xor, of a buffer that swaps them. */
 static void
-fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
+fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value, uint32_t byte_xor)
 {
     uint64_t n = (at < mem->size) ? ((mem->size - at) / bytes) : 0;
 
+    if (byte_xor) {
+        for (; n && (count > 0); n--, count--, at += bytes)
+            gfx3d_write_swapped(mem, (uint32_t) at, bytes, value, 0xffffffff, byte_xor);
+        return;
+    }
     n = (n < (uint64_t) count) ? n : (uint64_t) count;
     while (n) {
         uint64_t k = gfx3d_memory_run(mem, (uint32_t) at, (uint32_t) (n * bytes)) / bytes;
@@ -2339,7 +2348,7 @@ gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
             continue;
         for (int x = fill->left, n; x < fill->right; x += n) {
             n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
-            fill_run(fmem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);
+            fill_run(fmem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value, fill->buffer.byte_xor);
         }
         gfx3d_row_written(fmem, &fill->buffer, y, fill->left, fill->right, fill->bytes);
     }

@@ -211,7 +211,7 @@ extern void gfx3d_line_place_advance(unsigned int *position, unsigned int *repea
 
 /* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
    whole bands of tiles of a tiled buffer, all of one in a Morton order, and in a block swizzle the whole groups of
-   2^low_bits bytes from the first pixel's block to the last's. */
+   2^low_bits bytes from the first pixel's block to the last's; whole 32-bit words where its bytes swap (byte_xor). */
 extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
                               uint64_t *end);
 
@@ -763,6 +763,33 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
         gfx3d_write_paged(mem, addr, bytes, value, mask);
 }
 
+/* gfx3d_read_mem and gfx3d_write_mem of bytes that lie at their addresses xor byte_xor (gfx3d_buffer_t's), each
+   byte then where the memory's pages put it. */
+static inline uint32_t
+gfx3d_read_swapped(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t byte_xor)
+{
+    uint32_t v = 0;
+
+    if (!byte_xor)
+        return gfx3d_read_mem(mem, addr, bytes);
+    for (unsigned int i = 0; i < bytes; i++)
+        v |= gfx3d_read_mem(mem, (addr + i) ^ byte_xor, 1) << (8 * i);
+    return v;
+}
+
+static inline void
+gfx3d_write_swapped(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask,
+                    uint32_t byte_xor)
+{
+    if (!byte_xor) {
+        gfx3d_write_mem(mem, addr, bytes, value, mask);
+        return;
+    }
+    for (unsigned int i = 0; i < bytes; i++)
+        if ((mask >> (8 * i)) & 0xff)
+            gfx3d_write_mem(mem, (addr + i) ^ byte_xor, 1, value >> (8 * i), mask >> (8 * i));
+}
+
 /* Tells the memory's written of bytes [addr, addr + size) inside it, page by page. */
 extern void gfx3d_memory_written(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size);
 
@@ -809,7 +836,7 @@ static inline int
 gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 {
     return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->layout == b->layout) && (a->memory == b->memory)
-        && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase)
+        && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase) && (a->byte_xor == b->byte_xor)
         && ((a->layout != GFX3D_LAYOUT_TILES) || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
         && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)))
         && ((a->layout != GFX3D_LAYOUT_SWIZZLE) || (a->swizzle == b->swizzle)
@@ -921,7 +948,8 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 }
 
 /* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
-   whole bands of rows, a cube map's level its six faces' from the first's to past the last's. */
+   whole bands of rows, a cube map's level its six faces' from the first's to past the last's, a texture whose bytes
+   swap (byte_xor) whole 32-bit words. */
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
 
 /* Whether a wrap keeps to clamp_width and clamp_height: GFX3D_WRAP_CLAMP and the four after

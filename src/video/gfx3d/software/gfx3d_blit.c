@@ -110,11 +110,12 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->blend.texel_alpha        = 1;
 }
 
-/* Stores the pixel of bytes at addr; dropped outside the memory. */
+/* Stores the pixel of bytes at addr, each byte at its address xor byte_xor (gfx3d_buffer_t's); dropped outside the
+   memory, a byte at a time where they swap. */
 static void
-write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int bytes, uint32_t v)
+write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t byte_xor, uint32_t addr, unsigned int bytes, uint32_t v)
 {
-    if (!wrap) {
+    if (!wrap && !byte_xor) {
         if (!inside(mem, 0, addr, bytes))
             return;
         if (mem->pages)
@@ -126,9 +127,13 @@ write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int byt
         return;
     }
     for (unsigned int i = 0; (i < bytes) && mem->size; i++) {
-        *gfx3d_memory_ptr(mem, (addr + i) % mem->size) = (uint8_t) (v >> (8 * i));
+        const uint32_t at = wrap ? (((addr + i) ^ byte_xor) % mem->size) : ((addr + i) ^ byte_xor);
+
+        if (at >= mem->size)
+            continue;
+        *gfx3d_memory_ptr(mem, at) = (uint8_t) (v >> (8 * i));
         if (mem->written)
-            gfx3d_memory_written(mem, (addr + i) % mem->size, 1);
+            gfx3d_memory_written(mem, at, 1);
     }
 }
 
@@ -430,7 +435,7 @@ surface_bit(const gfx3d_memory_t *mem, const gfx3d_surface_t *sf, uint64_t bit_p
     unsigned int   bit;
     const uint32_t addr = mono_byte_of(&sf->buffer, bit_pitch, u, v, &bit);
 
-    return mono_bit(read_pixel(mem, sf->wrap, addr, 1), bit, lsb_first);
+    return mono_bit(read_pixel(mem, sf->wrap, sf->buffer.byte_xor, addr, 1), bit, lsb_first);
 }
 
 /* The byte of a mono source that holds bit (u, v), and the bit's place in it. */
@@ -605,7 +610,7 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
             return; /* its K is the raw texel */
         case GFX3D_BLIT_SRC_MONO:
             addr        = mono_byte(b, texel_at(&src->x, r->src_x, i), texel_at(&src->y, r->src_y, j), &bit);
-            out->stores = mono_pixel(mono_bit(read_pixel(b->src_mem, wrap, addr, 1), bit, src->lsb_first),
+            out->stores = mono_pixel(mono_bit(read_pixel(b->src_mem, wrap, src->surface.buffer.byte_xor, addr, 1), bit, src->lsb_first),
                                      src->foreground, src->background, src->transparent, &out->s);
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
@@ -962,16 +967,17 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
         return;
     if (op->depth.enable) { /* the word written before D is read, which it may be */
         const uint32_t zaddr  = gfx3d_address(&op->depth.buffer, x, y, 2);
-        const int      passed = gfx3d_compare(op->depth.func, op->depth.value, read_pixel(b->dst_mem, wrap, zaddr, 2));
+        const int      passed = gfx3d_compare(op->depth.func, op->depth.value,
+                                              read_pixel(b->dst_mem, wrap, op->depth.buffer.byte_xor, zaddr, 2));
         const int      k      = passed * 2 + lit(b, sample, x, y);
 
         if (op->depth.writes[k])
-            write_pixel(b->dst_mem, wrap, zaddr, 2, op->depth.value);
+            write_pixel(b->dst_mem, wrap, op->depth.buffer.byte_xor, zaddr, 2, op->depth.value);
         if (!op->depth.stores[k])
             return;
     }
     addr = place(&op->dst, b->bytes, b->sub, x, y);
-    d    = read_pixel(b->dst_mem, wrap, addr, b->bytes);
+    d    = read_pixel(b->dst_mem, wrap, op->dst.buffer.byte_xor, addr, b->bytes);
     if (b->sub)
         d = (d >> sub_shift(&op->dst, b->sub, x)) & b->ones;
     dw           = b->wide ? widened(op->dst.format, d) : d;
@@ -1001,9 +1007,9 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
     mask = b->triples ? triple_byte(b, op->write_mask, x) : op->write_mask;
     r    = (r & mask) | (d & ~mask);
     if (b->sub) /* into its byte, read again, the rest of which stays */
-        r = (read_pixel(b->dst_mem, wrap, addr, 1) & ~(b->ones << sub_shift(&op->dst, b->sub, x)))
+        r = (read_pixel(b->dst_mem, wrap, op->dst.buffer.byte_xor, addr, 1) & ~(b->ones << sub_shift(&op->dst, b->sub, x)))
             | ((r & b->ones) << sub_shift(&op->dst, b->sub, x));
-    write_pixel(b->dst_mem, wrap, addr, b->bytes, r);
+    write_pixel(b->dst_mem, wrap, op->dst.buffer.byte_xor, addr, b->bytes, r);
 }
 
 /* A colour at pixel (x, y) reduced to the destination as the blit's reduce says: diffused by its carry, dithered, or
@@ -1052,7 +1058,7 @@ blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sam
     }
     packed.color = 0;
     if (b->blends) { /* D as it is held, before the depth test and the keys */
-        const uint32_t d = read_pixel(b->dst_mem, op->dst.wrap, place(&op->dst, b->bytes, 0, x, y), b->bytes);
+        const uint32_t d = read_pixel(b->dst_mem, op->dst.wrap, op->dst.buffer.byte_xor, place(&op->dst, b->bytes, 0, x, y), b->bytes);
 
         color        = blit_blend(&op->blend, sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
         packed.color = SAMPLE_BLENDED;
@@ -1196,11 +1202,12 @@ reads_destination(const blit_t *b)
 
 /* The bytes a blit touches. */
 
-/* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer; for a tiled one, of their tiles; for
-   one in a Morton order, of all of it; for one in a swizzle, of the groups of bytes their blocks lie in. */
+/* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer where its layout puts them; for a tiled
+   one, of their tiles; for one in a Morton order, of all of it; for one in a swizzle, of the groups of bytes their
+   blocks lie in. */
 static void
-box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1, int y1, uint32_t *first,
-          uint32_t *last)
+layout_box(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1, int y1, uint32_t *first,
+           uint32_t *last)
 {
     const unsigned int tile = buf->log2_tile_width + buf->log2_tile_height;
 
@@ -1228,6 +1235,18 @@ box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1,
         + ((((uint32_t) x0 * bytes) >> buf->log2_tile_width) << tile);
     *last = buf->offset + ((uint32_t) y1 >> buf->log2_tile_height) * buf->pitch
         + ((((uint32_t) x1 * bytes) >> buf->log2_tile_width) << tile) + (1u << tile) - 1;
+}
+
+/* layout_box, of whole 32-bit words where the buffer's bytes swap (byte_xor). */
+static void
+box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1, int y1, uint32_t *first,
+          uint32_t *last)
+{
+    layout_box(buf, bytes, x0, y0, x1, y1, first, last);
+    if (buf->byte_xor) { /* whole 32-bit words, its bytes swapping within them */
+        *first &= ~3u;
+        *last |= 3u;
+    }
 }
 
 /* box_bytes of pixels bytes wide, or of sub bits under a byte. */
@@ -2128,7 +2147,7 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
             stamp_row(d, from, (size_t) b->period * bytes, (size_t) n * bytes);
         else
             for (int i = 0; i < n; i++)
-                write_pixel(b->dst_mem, op->dst.wrap, gfx3d_address(&op->dst.buffer, x0 + i, y, bytes), bytes,
+                write_pixel(b->dst_mem, op->dst.wrap, op->dst.buffer.byte_xor, gfx3d_address(&op->dst.buffer, x0 + i, y, bytes), bytes,
                             gfx3d_load_le(from + ((uint32_t) i & (b->period - 1)) * bytes, bytes));
         x0 += n;
     }
@@ -2616,7 +2635,8 @@ blend_pixels(const blit_t *b, const gfx3d_blit_rect_t *r, uint8_t *d, int v, uin
         const int      k    = reverse ? (n - 1 - m) : m;
         const uint32_t i    = i0 + (uint32_t) k;
         const uint32_t addr = row + (uint32_t) ((step ? u : (u = plain_texel(sx, r->src_x, i))) * (int) sbytes);
-        const uint32_t raw  = flat ? gfx3d_read_flat(b->src_mem, addr, sbytes) : read_pixel(b->src_mem, sf->wrap, addr, sbytes);
+        const uint32_t raw  = flat ? gfx3d_read_flat(b->src_mem, addr, sbytes)
+                                   : read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, addr, sbytes);
         uint8_t       *p    = d + (size_t) k * bytes;
         uint32_t       c;
         uint32_t       key;
@@ -2966,7 +2986,7 @@ blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_patte
 
             if (b->path == PATH_LINE) {
                 if (b->stores[i])
-                    write_pixel(b->dst_mem, op->dst.wrap, gfx3d_address(&op->dst.buffer, w.x, w.y, b->bytes), b->bytes,
+                    write_pixel(b->dst_mem, op->dst.wrap, op->dst.buffer.byte_xor, gfx3d_address(&op->dst.buffer, w.x, w.y, b->bytes), b->bytes,
                                 b->value[i]);
             } else if (pattern ? line_pattern_value(&pat, i, &p) : pattern_at(&op->pattern, w.x, w.y, &p)) {
                 if (op->order == GFX3D_BLIT_WALKED)
@@ -3129,17 +3149,27 @@ grow_shape(span_t *d, span_t *s, const blit_t *b, const shape_t *shape, uint32_t
             grow_rect(d, s, b, &b->op->rects[i], size);
 }
 
-/* What a blit's shape draws with: the generic path alone, or with fast the paths its descriptor allows; 0 when it
-   draws nothing. A triangle's pixels take one sample, which the fill path stores or else the generic path. */
+/* Whether a buffer the blit reads or writes swaps its bytes (gfx3d_buffer_t's byte_xor). */
+static int
+swaps_bytes(const gfx3d_blit_t *op)
+{
+    return op->dst.buffer.byte_xor || op->source.surface.buffer.byte_xor || op->source.chroma[0].byte_xor
+        || op->source.chroma[1].byte_xor || op->source.residual.surface.buffer.byte_xor || op->depth.buffer.byte_xor
+        || op->select.surface.buffer.byte_xor || op->boundary.surface.buffer.byte_xor;
+}
+
+/* What a blit's shape draws with: the generic path alone, or with fast the paths its descriptor allows, unless a
+   buffer swaps its bytes; 0 when it draws nothing. A triangle's pixels take one sample, which the fill path stores or
+   else the generic path. */
 static int
 draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *shape, int fast, blit_t *b)
 {
     if ((shape->walk ? !shape->walk->pixels : (!shape->v[0] && !op->rects)) || !blit_setup(mem, op, b))
         return 0;
-    b->fast = fast;
+    b->fast = fast && !swaps_bytes(op);
     if (shape->v[0] || shape->walk) /* lines and triangles read no packed 24 bpp's bytes, nor a residual */
         b->triples = b->residual = 0;
-    if (fast)
+    if (b->fast)
         b->path = select_path(b, shape->walk != NULL, shape->pattern);
     if ((shape->v[0] || shape->walk) && (b->path == PATH_SELECTED)) /* nor a selector */
         b->path = PATH_GENERIC;

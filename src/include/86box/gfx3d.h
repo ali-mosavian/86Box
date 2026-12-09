@@ -666,6 +666,12 @@ typedef struct gfx3d_buffer_t {
     unsigned int          phase;
     /* GFX3D_LAYOUT_SWIZZLE's; it stays as it is while the buffer is drawn to or read */
     const gfx3d_swizzle_t *swizzle;
+    /* byte a of the buffer, where its layout puts it, lies at a xor byte_xor, 0 to 3, before the memory's pages place
+       it: 1 swaps the bytes of each 16-bit word, 3 reverses those of each 32-bit word, 2 swaps its 16-bit halves, as
+       a big-endian buffer is read by a little-endian host. Draws, fills and blits read and write through it, a pixel
+       at a time; a compose layer reads its buffer as stored. The interpreter draws it; the span compilers and the GPU
+       backends refuse it. */
+    uint32_t byte_xor;
 } gfx3d_buffer_t;
 
 /* Whether a buffer holds row y. */
@@ -707,13 +713,16 @@ gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
     return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
 }
 
-/* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap. */
+/* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap: one of a buffer whose bytes swap
+   (byte_xor). */
 static inline int
 gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
 {
     const uint32_t in_row = (uint32_t) x * bytes;
     int            n;
 
+    if (b->byte_xor)
+        return 1;
     if (!gfx3d_layout_rows(b->layout)) {
         if (b->layout == GFX3D_LAYOUT_SWIZZLE)
             return gfx3d_swizzle_run(b, x, x_end, bytes);
@@ -866,6 +875,7 @@ typedef struct gfx3d_texture_t {
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
                                           GFX3D_ZERO_EXTEND_COLOR the colours alone, the alpha with its high bits */
     int                opaque;        /* a texel read from memory has an alpha of FFh; the border keeps its own */
+    uint32_t            byte_xor;      /* of the bytes of every level, its chroma planes too, as gfx3d_buffer_t's */
     /* a texel matches the keys when any of them holds for its value: the palette index of CI4 and CI8 texels, or
        under key_color their colour from the palette, else their ARGB8888 as stored, before opaque. A texel the filter
        reads that matches reads as 0, and the pixel is discarded when every one does, or as key_rule says. Under

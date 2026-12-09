@@ -2102,8 +2102,9 @@ test_synchronize_try(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 /* A plain copy from a buffer that holds drawing video memory lacks goes from one image to another on the device:
    it is held, nothing lands for it, and the destination ends as a copy in memory leaves it. So does one from a
    buffer with a read-back in flight, into one with a read-back in flight, and of more than was drawn, the rest
-   from memory. Overlapping rectangles and another raster operation are drawn in memory, the latter reading what a
-   held copy wrote. A draw samples a held copy's pixels, and a CPU store to the source after it leaves the copy. */
+   from memory. Overlapping rectangles, another raster operation and a destination whose bytes swap are drawn in
+   memory, the second reading what a held copy wrote. A draw samples a held copy's pixels, and a CPU store to the
+   source after it leaves the copy. */
 static void
 test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
@@ -2116,6 +2117,7 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     gfx3d_transfers_t before;
     gfx3d_renderer_t *fresh;
     gfx3d_guard_t    *guard;
+    gfx3d_buffer_t    swapped;
     uint32_t          size;
     int               taken;
 
@@ -2148,6 +2150,23 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     if (taken != GFX3D_BLIT_LANDED) {
         fprintf(stderr, "copy on the device: from a buffer with nothing held taken as %d\n", taken);
         failures++;
+    }
+
+    /* into a buffer whose bytes swap, which no device copies, by a renderer holding no copy of it */
+    fresh = gfx3d_renderer_create(&gpu_mem, backend);
+    if (fresh) {
+        draw_both(fresh, &first);
+        swapped          = second.color_buffer;
+        swapped.byte_xor = 1;
+        taken            = copy_both(fresh, &cpu_mem, NULL, &first.color_buffer, &swapped, part, 4, 6, 0xcc);
+        gfx3d_synchronize(fresh);
+        gfx3d_renderer_close(fresh);
+        if (taken != GFX3D_BLIT_LANDED) {
+            fprintf(stderr, "copy on the device: into swapped bytes taken as %d\n", taken);
+            failures++;
+        }
+        drawn_as_software("copy into swapped bytes, its source", &first);
+        drawn_as_software("copy into swapped bytes, its destination", &second);
     }
 
     /* inside one buffer, the rectangles overlapping */
@@ -2447,7 +2466,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
    operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
    chroma in its planes, one filtered anisotropically, one counting the fragments it passes, whose count is
-   software's, and one with a float depth of z or of a W in widths given. The device runs the other two
+   software's, one with a float depth of z or of a W in widths given, and one whose colour, depth or texture bytes
+   swap (byte_xor). The device runs the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2804,6 +2824,27 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused              = st;
     refused.count_passed = 1;
     refused_draw_lands_in_memory(backend, "refused passed count", &st, &refused, 0);
+
+    /* bytes that swap: of the colour, of the depth and of a texture */
+    for (int k = 0; k < 3; k++) {
+        static const char *names[3] = { "refused swapped colour", "refused swapped depth", "refused swapped texture" };
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = k == 1;
+        st.depth_write = k == 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (k == 2)
+            texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        refused = st;
+        if (k == 0)
+            refused.color_buffer.byte_xor = 3;
+        else if (k == 1)
+            refused.depth_buffer.byte_xor = 1;
+        else
+            refused.texture[0].byte_xor = 1;
+        refused_draw_lands_in_memory(backend, names[k], &st, &refused, 0);
+    }
 
     /* a texture filtered anisotropically */
     reset_memory();

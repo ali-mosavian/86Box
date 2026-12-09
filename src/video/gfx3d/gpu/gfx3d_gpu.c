@@ -1799,7 +1799,7 @@ held_drawable(gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size)
    own, nor one whose chain is split between memories, nor one of a filter, level of detail or mipmap rule of its own
    (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map, nor one whose GL wrap holds its coordinate short of the level,
    nor a planar one whose chroma is filtered in its planes: the decode converts each texel before the shader filters,
-   nor one that samples anisotropically: a host GPU's anisotropy is its own rule. */
+   nor one that samples anisotropically: a host GPU's anisotropy is its own rule, nor one whose bytes swap. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
@@ -1807,7 +1807,7 @@ samplable(const gfx3d_texture_t *tex)
         && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
         && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube && held_drawable(tex->wrap_s, tex->log2_width, tex->clamp_width)
         && held_drawable(tex->wrap_t, tex->log2_height, tex->clamp_height) && !(tex->chroma_filtered && gfx3d_format_planar(tex->format))
-        && !gfx3d_texture_anisotropic(tex);
+        && !gfx3d_texture_anisotropic(tex) && !tex->byte_xor;
 }
 
 static int
@@ -2129,7 +2129,8 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || !dither_drawable(st) || !combiner_drawable(st) || gfx3d_bumps(st)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
-        || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave))
+        || gfx3d_format_ten_bits(st->color_format) || st->color_buffer.log2_interleave || (uses_depth && st->depth_buffer.log2_interleave)
+        || st->color_buffer.byte_xor || (uses_depth && st->depth_buffer.byte_xor))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
            table, alpha planes read or tested, a slope term in the depth bias, which the depth the shader writes
            leaves the device's own no part in, a float depth of widths given, polygon smoothing (the renderer draws smoothed lines and points in
@@ -2137,7 +2138,8 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
            rounding its sum once, fixed function
            weighing by a constant's colour and by its alpha apart, dither or combiner the shader has not, a bump map,
            nearest keys, split chains, buffers outside video memory, pixels across pages,
-           a target of 10 bits a channel, whose low bits software clears, or buffers of every other row */
+           a target of 10 bits a channel, whose low bits software clears, buffers of every other row, or buffers
+           whose bytes swap */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
@@ -2573,7 +2575,8 @@ holds_exactly(const surface_t *s, uint32_t value)
     return gfx3d_pack_color(s->format, gfx3d_unpack_color(s->format, value, NULL)) == value;
 }
 
-/* A fill no copy overlaps goes to video memory; one inside the copy of its own buffer goes to that copy. */
+/* A fill no copy overlaps goes to video memory; one inside the copy of its own buffer goes to that copy, but for one
+   whose bytes swap, which no copy holds. */
 static int
 gpu_fill(void *priv, const gfx3d_fill_t *fill)
 {
@@ -2590,7 +2593,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
         if (!s->in_use || rect_empty(&s->valid) || !span_overlaps(&ss, &span))
             continue;
-        if (copy || fill->buffer.log2_interleave || !gfx3d_same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes)
+        if (copy || fill->buffer.log2_interleave || fill->buffer.byte_xor || !gfx3d_same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes)
             || !holds_exactly(s, fill->value))
             return 0;
         copy = s;
@@ -2621,8 +2624,9 @@ step_of_one(const gfx3d_step_t *s)
 }
 
 /* Whether a blit only copies a rectangle of pixels between buffers of one format of whole bytes in the memory drawn
-   to, every bit of which the format packs: unselected, unbounded, not packed 24 bpp, and through no transparent
-   pattern, whose clear bits leave their pixels as they are whatever the raster operation reads. */
+   to, every bit of which the format packs, neither swapping its bytes: unselected, unbounded, not packed 24 bpp, and
+   through no transparent pattern, whose clear bits leave their pixels as they are whatever the raster operation
+   reads. */
 static int
 plain_copy(const gfx3d_blit_t *op)
 {
@@ -2638,6 +2642,7 @@ plain_copy(const gfx3d_blit_t *op)
     all = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
     return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
         && !op->source.surface.buffer.memory && !op->dst.buffer.memory && !op->source.surface.wrap && !op->dst.wrap
+        && !op->source.surface.buffer.byte_xor && !op->dst.buffer.byte_xor
         && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)
         && !gfx3d_format_ten_bits(format) && (op->source.convert == GFX3D_CONVERT_BYTES)
         && (op->source.filter != GFX3D_FILTER_LINEAR) && step_of_one(&op->source.x) && step_of_one(&op->source.y)

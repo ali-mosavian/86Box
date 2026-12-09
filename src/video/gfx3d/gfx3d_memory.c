@@ -118,20 +118,36 @@ gfx3d_memory_written(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size)
     }
 }
 
+/* Bytes [*begin, *end) of a buffer widened to the 32-bit words that hold them, where its bytes swap within them
+   (byte_xor). */
+static void
+swapped_words(const gfx3d_buffer_t *b, uint64_t *begin, uint64_t *end)
+{
+    if (!b->byte_xor)
+        return;
+    *begin &= ~(uint64_t) 3;
+    *end = (*end + 3) & ~(uint64_t) 3;
+}
+
 void
 gfx3d_row_written(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int y, int x0, int x1, unsigned int bytes)
 {
     if (!mem->written || !bytes)
         return;
     for (int x = x0, n; x < x1; x += n) {
-        n = gfx3d_run(b, x, x1, bytes);
-        gfx3d_memory_written(mem, gfx3d_address(b, x, y, bytes), (uint32_t) n * bytes);
+        uint64_t begin = gfx3d_address(b, x, y, bytes);
+        uint64_t end;
+
+        n   = gfx3d_run(b, x, x1, bytes);
+        end = begin + (uint64_t) n * bytes;
+        swapped_words(b, &begin, &end);
+        gfx3d_memory_written(mem, (uint32_t) begin, (uint32_t) (end - begin));
     }
 }
 
-void
-gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
-                  uint64_t *end)
+/* gfx3d_buffer_span, the buffer's bytes where its layout puts them. */
+static void
+layout_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin, uint64_t *end)
 {
     if (gfx3d_layout_morton(b->layout)) {
         *begin = b->offset;
@@ -153,6 +169,14 @@ gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, i
     }
     *begin = b->offset + (uint64_t) (uint32_t) y0 * b->pitch + (uint64_t) (uint32_t) x0 * bytes;
     *end   = b->offset + (uint64_t) (uint32_t) y1 * b->pitch + ((uint64_t) (uint32_t) x1 + 1) * bytes;
+}
+
+void
+gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
+                  uint64_t *end)
+{
+    layout_span(b, bytes, x0, y0, x1, y1, begin, end);
+    swapped_words(b, begin, end);
 }
 
 /* Bytes [begin, end) as an extent of a memory of size bytes, cut to it; 0 when it lies beyond. */

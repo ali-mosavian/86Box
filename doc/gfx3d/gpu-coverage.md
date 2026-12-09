@@ -22,8 +22,8 @@ A phase lands only with its exact path: a draw the GPU takes today is never refu
 | `gfx3d_draw`, `gfx3d_line`, `gfx3d_stippled_line`, `gfx3d_point` | yes, but for the refusals below; a stippled line as the runs its stipple leaves | |
 | `gfx3d_draw_spans` | never | by design: spans step wide fixed point sums, and X error diffusion reads the pixel before |
 | `gfx3d_wide_line`, `gfx3d_stippled_wide_line` | never | debt, G1: every NV10 and NV15 Celsius line; as the runs of pixels the walk covers, as a thin line is drawn |
-| `gfx3d_fill` | into memory when no copy overlaps; into the one overlapping copy of the same buffer and pixel size when it holds the value exactly | refused: G2; into an interleaved buffer that a copy overlaps: debt, until SLI draws on the GPU |
-| `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; any other blit: G2 |
+| `gfx3d_fill` | into memory when no copy overlaps; into the one overlapping copy of the same buffer and pixel size when it holds the value exactly | refused: G2; into an interleaved buffer that a copy overlaps: debt, until SLI draws on the GPU; into a buffer whose bytes swap (`byte_xor`) that a copy overlaps: debt, as for draws |
+| `gfx3d_blit` | a plain copy (`plain_copy`) from a copy holding drawing memory lacks | nothing held, overlap, or a split page: in memory, by design, as the CPU is cheaper there; from or into a buffer whose bytes swap (`byte_xor`): debt, as for draws; any other blit: G2 |
 | `gfx3d_blit_line`, `gfx3d_blit_triangle` | never: the backend has no such operation | G2 |
 | `gfx3d_compose_*` | never: compose runs on the CPU | G3 |
 
@@ -57,6 +57,7 @@ The conditions `begin` tests before a draw, and the predicates it calls.
 | a planar texture with `chroma_filtered` (`samplable`) | the decode converts each texel before the shader filters | debt: the planes in the shader |
 | a texture that samples anisotropically (`gfx3d_texture_anisotropic`; `samplable`) | a host GPU's anisotropy is its own rule | debt: the samples in the shader |
 | `count_passed` | the renderer counts the fragments a draw in memory passes | debt: an occlusion query on the device |
+| a colour buffer, a depth buffer the draw uses or a texture (`samplable`) whose bytes swap (`byte_xor`) | copies and the texture cache hold bytes as memory stores them | debt: the swap in the copies' and textures' uploads and read-backs |
 | a colour or depth buffer in a `gfx3d_memory_t` of its own | copies come from video memory | by design |
 | a colour buffer that interleaves, or a depth buffer that does and that the draw uses (`log2_interleave`) | copies hold every row of a buffer | debt, until SLI draws on the GPU |
 | a target whose pixels a page splits (`pages_hold`) | copies go a page at a time | by design |

@@ -108,6 +108,13 @@ texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
     return (uint32_t) v * gfx3d_level_pitch(tex, level) + (uint32_t) u;
 }
 
+/* gfx3d_read_mem of a texture's bytes, which lie at their addresses xor its byte_xor. */
+static inline uint32_t
+texture_bytes(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, uint32_t addr, unsigned int bytes)
+{
+    return gfx3d_read_swapped(mem, addr, bytes, tex->byte_xor);
+}
+
 /* A level stored in tiles, as the buffer of rows of row_bytes it is. */
 static gfx3d_buffer_t
 tiled_level(const gfx3d_texture_t *tex, unsigned int level, uint32_t row_bytes)
@@ -159,9 +166,9 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     const uint32_t     block  = tex->level_offset[level] + index * size;
     const uint32_t     colors = block + size - 8;
     const unsigned int i      = ((unsigned int) (v & 3) << 2) | (unsigned int) (u & 3);
-    const uint32_t     c0     = gfx3d_read_mem(mem, colors, 2);
-    const uint32_t     c1     = gfx3d_read_mem(mem, colors + 2, 2);
-    const uint32_t     sel    = (gfx3d_read_mem(mem, colors + 4, 4) >> (2 * i)) & 3;
+    const uint32_t     c0     = texture_bytes(mem, tex, colors, 2);
+    const uint32_t     c1     = texture_bytes(mem, tex, colors + 2, 2);
+    const uint32_t     sel    = (texture_bytes(mem, tex, colors + 4, 4) >> (2 * i)) & 3;
     const int          four   = (c0 > c1) || (tex->format != GFX3D_FMT_DXT1);
     const uint32_t     e0[3]  = { widen_block(c0 >> 11, 31), widen_block((c0 >> 5) & 63, 63), widen_block(c0 & 31, 31) };
     const uint32_t     e1[3]  = { widen_block(c1 >> 11, 31), widen_block((c1 >> 5) & 63, 63), widen_block(c1 & 31, 31) };
@@ -169,11 +176,11 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     uint32_t           rgb    = 0;
 
     if (tex->format == GFX3D_FMT_DXT3)
-        a = ((gfx3d_read_mem(mem, block + (i >> 1), 1) >> (4 * (i & 1))) & 15) * 0x11;
+        a = ((texture_bytes(mem, tex, block + (i >> 1), 1) >> (4 * (i & 1))) & 15) * 0x11;
     else if (tex->format == GFX3D_FMT_DXT5) {
-        const uint32_t a0   = gfx3d_read_mem(mem, block, 1);
-        const uint32_t a1   = gfx3d_read_mem(mem, block + 1, 1);
-        const uint32_t code = (gfx3d_read_mem(mem, block + 2 + (3 * i) / 8, 2) >> ((3 * i) & 7)) & 7;
+        const uint32_t a0   = texture_bytes(mem, tex, block, 1);
+        const uint32_t a1   = texture_bytes(mem, tex, block + 1, 1);
+        const uint32_t code = (texture_bytes(mem, tex, block + 2 + (3 * i) / 8, 2) >> ((3 * i) & 7)) & 7;
 
         if (code < 2)
             a = code ? a1 : a0;
@@ -216,7 +223,7 @@ vq_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int lev
     if (!tex->codebook)
         return 0;
     index = tex->order ? ordered_index(tex, level, u >> 1, v >> 1) : ((uint32_t) (v >> 1) * vq_row(tex, level) + (uint32_t) (u >> 1));
-    index = gfx3d_read_mem(mem, tex->level_offset[level] + index, 1);
+    index = texture_bytes(mem, tex, tex->level_offset[level] + index, 1);
     return tex->codebook[index * 4 + (uint32_t) (v & 1) * 2 + (uint32_t) (u & 1)];
 }
 
@@ -236,16 +243,16 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     if ((tex->format == GFX3D_FMT_CI4) && gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, ci4_row_bytes(tex, level));
 
-        raw = gfx3d_read_mem(mem, gfx3d_address(&b, u >> 1, v, 1), 1);
+        raw = texture_bytes(mem, tex, gfx3d_address(&b, u >> 1, v, 1), 1);
         return (u & 1) ? (raw >> 4) : (raw & 0xf);
     }
     if (tex->format == GFX3D_FMT_CI4) {
         index = texel_index(tex, level, u, v);
-        raw   = gfx3d_read_mem(mem, tex->level_offset[level] + (index >> 1), 1);
+        raw   = texture_bytes(mem, tex, tex->level_offset[level] + (index >> 1), 1);
         return (index & 1) ? (raw >> 4) : (raw & 0xf);
     }
     bpp = gfx3d_bytes_per_pixel(tex->format);
-    raw = gfx3d_read_mem(mem, texel_address(tex, level, u, v, bpp), bpp);
+    raw = texture_bytes(mem, tex, texel_address(tex, level, u, v, bpp), bpp);
     if (tex->format == GFX3D_FMT_CI8)
         return tex->index_base | ((raw >> tex->index_shift) & tex->index_mask);
     return raw;
@@ -255,8 +262,8 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
 static uint32_t
 pair_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
-    return gfx3d_read_mem(mem, texel_address(tex, level, u & ~1, v, 2), 2)
-        | (gfx3d_read_mem(mem, texel_address(tex, level, u | 1, v, 2), 2) << 16);
+    return texture_bytes(mem, tex, texel_address(tex, level, u & ~1, v, 2), 2)
+        | (texture_bytes(mem, tex, texel_address(tex, level, u | 1, v, 2), 2) << 16);
 }
 
 /* U in 7:0 and V in 15:8, unsigned. */
@@ -301,7 +308,7 @@ texel_planar(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int u, int v
     uint32_t       uv[2];
 
     for (unsigned int k = 0; k < 2; k++) /* U and V, unsigned */
-        uv[k] = gfx3d_read_mem(mem, tex->chroma_offset[k] + row * chroma_pitch(tex, k) + col, 1)
+        uv[k] = texture_bytes(mem, tex, tex->chroma_offset[k] + row * chroma_pitch(tex, k) + col, 1)
             ^ (tex->signed_chroma ? 0x80 : 0);
     return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma & 0xff, uv[0], uv[1]);
 }
@@ -374,9 +381,7 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     stored_bytes(tex, level, begin, end);
     if (tex->cube)
         cube_bytes(tex, begin, end);
-    if (!gfx3d_format_planar(tex->format))
-        return;
-    for (unsigned int k = 0; k < 2; k++) { /* and from the first plane's first byte to the last's last */
+    for (unsigned int k = 0; gfx3d_format_planar(tex->format) && (k < 2); k++) { /* and from the first plane's first byte to the last's last */
         const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> gfx3d_texture_chroma_log2(tex, 0)) + 1;
         const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> gfx3d_texture_chroma_log2(tex, 1)) + 1;
         const uint64_t at   = tex->chroma_offset[k];
@@ -384,6 +389,10 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
 
         *begin = (at < *begin) ? at : *begin;
         *end   = (past > *end) ? past : *end;
+    }
+    if (tex->byte_xor) { /* whole 32-bit words, its bytes swapping within them */
+        *begin &= ~(uint64_t) 3;
+        *end = (*end + 3) & ~(uint64_t) 3;
     }
 }
 
@@ -547,7 +556,7 @@ read_alone(const reader_t *r, int x, int y)
 {
     const gfx3d_texture_t *tex   = r->tex;
     const uint32_t         index = tex->order ? ordered_index(tex, r->level, x, y) : ((uint32_t) y * r->pitch + (uint32_t) x);
-    uint32_t               raw   = gfx3d_read_mem(r->mem, r->offset + index * r->bpp, r->bpp);
+    uint32_t               raw   = texture_bytes(r->mem, tex, r->offset + index * r->bpp, r->bpp);
     tap_t                  tap;
 
     if (tex->format == GFX3D_FMT_CI8)
@@ -814,7 +823,7 @@ plane_byte(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int l
         return ((tex->border_color >> (16 - 8 * k)) & 0xff) ^ flip;
     if (!k)
         return fetch_raw(mem, tex, level, x, y) & 0xff;
-    return gfx3d_read_mem(mem, tex->chroma_offset[k - 1] + (uint32_t) y * chroma_pitch(tex, k - 1) + (uint32_t) x, 1) ^ flip;
+    return texture_bytes(mem, tex, tex->chroma_offset[k - 1] + (uint32_t) y * chroma_pitch(tex, k - 1) + (uint32_t) x, 1) ^ flip;
 }
 
 /* A planar YUV texel under chroma_filtered, at (fu, fv) in texels of a level whose wraps keep to w x h: Y, U and V
