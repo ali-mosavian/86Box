@@ -1010,8 +1010,9 @@ nv3_d3d_translate(nv3_d3d_t *d3d)
     texture->wrap_s = nv3_d3d_wrap((config >> 4) & 3);
     texture->wrap_t = nv3_d3d_wrap((config >> 6) & 3);
     texture->mag_filter = texture->min_filter = (config & 3) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    // Point sampling with ZOH_MS reads the texel the coordinate lies in, the others the nearest centre.
-    texture->texel_offset = (config & 3) == 1 ? 0.0f : 0.5f;
+    // ZOH_MS (0) samples Direct3D's grid, the one the TNT's 48h gives ORIGIN CORNER; ZOH (1) and FOH (2) centre
+    // texel i at i, half a texel on.
+    texture->texel_offset = (config & 3) == 0 ? 0.0f : 0.5f;
     texture->mip_filter = texture->levels > 1 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
     if ((format >> 16) & 1) {
         texture->key[0].func = GFX3D_CMP_EQUAL;

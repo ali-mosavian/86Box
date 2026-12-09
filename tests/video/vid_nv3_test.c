@@ -2267,7 +2267,7 @@ test_d3d0_morton_texels(void)
     nv3_rig_t *r = d3d_setup(0, 0, 0);
 
     method(r, 0, 0x308, 0x22000000); /* one 4x4 ARGB1555 level */
-    method(r, 0, 0x314, 0x04081001); /* ZOH_MS */
+    method(r, 0, 0x314, 0x04081000); /* ZOH_MS */
     /* (1,1) is texel 3 in Morton order and texel 5 in row-major order. */
     vram(r)[0x100006] = vram(r)[0x100007] = 0xff;
     vram(r)[0x10000b]                     = 0x80; /* opaque black at the linear address */
@@ -2348,24 +2348,35 @@ test_d3d0_texture_bus_time(void)
     nv3_rig_destroy(r);
 }
 
+/* CONFIG bits 1:0 against a 4x4 texture, opaque blue at Morton (1,1), opaque green at (2,2), the rest transparent.
+   ZOH_MS (0) is Direct3D's grid, the one 48h's translation gives CORNER: 1.5 texels reads texel 1. ZOH (1) and FOH
+   (2) centre texel i at i, half a texel on: nearest at 1.5 reads texel 2, bilinear at 1 reads texel 1 alone. */
 static void
 test_d3d0_texel_origin(void)
 {
-    nv3_rig_t *r = d3d_setup(0, 0, 0);
+    static const struct {
+        uint32_t    config;
+        float       uv;
+        uint16_t    pixel;
+        const char *name;
+    } cases[] = {
+        { 0x04081000, 0.375f, 0x001f, "ZOH_MS" },
+        { 0x04081001, 0.375f, 0x03e0, "ZOH"    },
+        { 0x04081002, 0.25f,  0x001f, "FOH"    },
+    };
 
-    method(r, 0, 0x308, 0x22000000);
-    vram(r)[0x100018] = vram(r)[0x100019] = 0xff; /* Morton (2,2) */
-    d3d_vertices(r, 0, 0.375f, 0xffff0000, 0.5f, 1.0f);
-    CHECK(px16(r, 6, 6) == 0x7c00, "nearest: %04x", px16(r, 6, 6));
-    nv3_rig_destroy(r);
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv3_rig_t *r = d3d_setup(0, 0, 0);
 
-    r = d3d_setup(0, 0, 0);
-    method(r, 0, 0x308, 0x22000000);
-    method(r, 0, 0x314, 0x04081002);              /* FOH */
-    vram(r)[0x100006] = vram(r)[0x100007] = 0xff; /* Morton (1,1) */
-    d3d_vertices(r, 0, 0.25f, 0xffff0000, 0.5f, 1.0f);
-    CHECK(px16(r, 6, 6) == 0x7c00, "linear: %04x", px16(r, 6, 6));
-    nv3_rig_destroy(r);
+        method(r, 0, 0x308, 0x22000000);
+        method(r, 0, 0x314, cases[i].config);
+        vram16_write(r, 0x100006, 0x801f); /* Morton (1,1) */
+        vram16_write(r, 0x100018, 0x83e0); /* Morton (2,2) */
+        d3d_vertices(r, 0, cases[i].uv, 0xffffffff, 0.5f, 1.0f);
+        CHECK(px16(r, 6, 6) == cases[i].pixel, "%s at %g texels: %04x, not %04x", cases[i].name, cases[i].uv * 4.0f,
+              px16(r, 6, 6), cases[i].pixel);
+        nv3_rig_destroy(r);
+    }
 }
 
 static void
@@ -2374,7 +2385,7 @@ test_d3d0_coordinates_weighted_once(void)
     nv3_rig_t *r = d3d_setup(0, 0, 0);
 
     method(r, 0, 0x308, 0x22000000);
-    method(r, 0, 0x314, 0x04081001); /* ZOH_MS */
+    method(r, 0, 0x314, 0x04081000); /* ZOH_MS */
     vram(r)[0x100000] = 0;
     vram(r)[0x100001] = 0x80;                     /* opaque black at the origin */
     vram(r)[0x100006] = vram(r)[0x100007] = 0xff; /* Morton (1,1) */

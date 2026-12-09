@@ -45,6 +45,10 @@
  *          image stream moved into PGRAPH's registers. Four line, LIN
  *          and triangle vectors hold no notify record where the draw
  *          check refused a draw (left pending for grService).
+ *          16 Direct3D targets, point sampled with CONFIG's interpolator
+ *          0 or 1, hold what this core draws since ZOH_MS (0) moved to
+ *          Direct3D's texel grid and ZOH (1) to the centred one; the
+ *          oracle had them the other way round.
  *          The vectors (nv3_vectors.h) were recorded from the C++ NV3
  *          core that drew every pixel itself, from seeded random method
  *          streams of every 2D class: rectangles, points, lines,

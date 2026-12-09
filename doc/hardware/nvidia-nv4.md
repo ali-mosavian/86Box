@@ -314,11 +314,12 @@ on and log the rest:
   (`sub_B00D3500`, a nearest copy on whole pixels) samples in place under
   that reading, not under one half a texel the other way. No source draws
   it; `*-origin-center` compares it. gfx3d takes one offset a texture, so
-  with mixed filters and origins the magnify filter's decides. 0, which
-  `48h`'s CONFIG gives ZOH_MS and FOH, keeps the corner grid. Open: NV3's
-  model (ZOH_MS offset 0, ZOH and FOH 0.5) disagrees with `48h` mapping ZOH
-  to corner (`pgraph_class_d3d56.cc`); NV3's 3.37 sends ZOH_MS for point
-  sampling and moves bilinear coordinates by 0.4375 texel (`sub_B00CD820`).
+  with mixed filters and origins the magnify filter's decides. `48h`'s
+  CONFIG gives CORNER for ZOH_MS (0) and origin 0 for ZOH (1) and FOH (2)
+  (`pgraph_class_d3d56.cc`), which NV3 draws centred
+  ([NV3 model choices](nvidia-nv3.md#model-choices)). Open: the model keeps
+  0 on the corner grid, but NVIDIA's NV4 reference keeps one bit an origin,
+  CENTER 0 and CORNER 1, which reads 0 as center.
 - Address mode 4 (border): what the TNT takes outside the map; the classes
   have no border color. NV10 translates it to clamp, and so does the model.
   No driver sends it.

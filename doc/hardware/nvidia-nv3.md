@@ -236,6 +236,14 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   Traced on `nv3_pci` (60 of 60 full buffers, 0 of 920 others; every word
   kicked reached PGRAPH). The driver's own code; a real board running it
   would do the same (inferred).
+  Its texture filter is CONFIG's interpolator, from the larger of the
+  minify and magnify filters (`sub_B00C2120`, and at each draw
+  `sub_B00C3210`). Bilinear sends FOH and moves u and v back by
+  `TEXADDRADJ` over the texture's size (default 0.4375 texel,
+  `sub_B00D1B50`, `sub_B00CD820`) unless `FOHMODE` is set. Point sampling
+  sends ZOH_MS unmoved. `ZOHMODE` (default 1, ZOH) replaces it when no
+  texture is bound, when the registry sets it, and for a colour-keyed
+  texture of 128 texels or more; a keyed texture is always point sampled.
 - **Resource manager on errors** (3.37's `nv3rm.vxd`, 3.43's `nv3.sys`;
   read in NT4's `nv3_mini`, the same code with names; nvclass `trap` and
   `err` cases on both):
@@ -444,10 +452,25 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   registers. Their gfx3d state is translated again when `D3D0_CONFIG`,
   `D3D0_ALPHA`, the texture format, the fog colour, `DEBUG_3` or `CTX_SWITCH`
   change. The zeta and colour write conditions are approximated by a depth
-  and an alpha test, NV3's source colour stage is gfx3d's `color_op`, and
-  point sampling with ZOH_MS samples at a texel offset of 0, the other filters
-  at 0.5. Texels stay in VRAM where the texture DMA object maps them in one
+  and an alpha test, and NV3's source colour stage is gfx3d's `color_op`.
+  Texels stay in VRAM where the texture DMA object maps them in one
   run, else they are fetched through it.
+- `D3D0_CONFIG`'s interpolator (bits 1:0) sets the filter and the texel
+  grid. ZOH_MS (0) samples the nearest texel on Direct3D's grid, texel i
+  centred at u × size = i + 0.5 (gfx3d texel offset 0). ZOH (1, nearest) and
+  FOH (2, bilinear) centre texel i at i, half a texel on (offset 0.5).
+  - Names: NVIDIA's NV4 reference, for its copy of this register
+    (`CONTROL_OUT_INTERPOLATOR`: ZOH_MS 0, ZOH 1, FOH 2); rnndb lists
+    ZOH_CORNER, ZOH_CENTER, FOH_CENTER in that order, values unwritten.
+  - Grids: the TNT's `48h`, which runs NV3's class, turns 0 into ORIGIN
+    CORNER and 1 and 2 into origin 0 (envytools `pgraph_class_d3d56.cc`);
+    NV10's sets its ZOH corner bit for 0 alone
+    (`pgraph_class_emu_d3d56.cc`). NVIDIA's NV4 reference keeps one bit an
+    origin, CENTER 0 and CORNER 1.
+  - 3.37 agrees: it sends ZOH_MS for point sampling unmoved, and FOH with
+    the coordinates 7/16 texel back ([Driver behaviour](#driver-behaviour)).
+  - Before, ZOH_MS and ZOH were the other way round, by rnndb's list order
+    read with CORNER as half a texel on. `48-origin-*` compare the three.
 - The RMA ports follow the SR06 lock (FFh while locked). Answering while
   locked, `3D0h` showed the signature after xf86-video-nv locked the chip
   on exit, the ELSA BIOS took its "unlocked" branch, CR3E stayed locked
@@ -506,6 +529,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 ## Open hardware checks
 
 - The DMA pusher's video memory targets.
+- The texel grids of CONFIG's interpolators come from names, the TNT's
+  translation and 3.37, not from a board. Why 3.37 moves bilinear
+  coordinates 7/16 texel rather than 1/2, and why it takes ZOH for keyed
+  textures of 128 texels or more, is not known.
 - PGRAPH class 1Dh: `grService` hands its 300h–308h to software beside
   M2MF's 0Dh, but no RM class creates one (nv3_mini's class tables),
   envytools' hwtest runs no NV3 class 1Dh and rnndb names none. Not modelled.
@@ -565,7 +592,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   NV3 model. The 816 2D vectors must match exactly: video and system memory,
   wakeups, interrupts and PGRAPH registers. The 48 Direct3D 5 vectors' 32×32
   targets must be within a mean of 0.5 per channel and 0.5% of pixels more
-  than 8 off; they match exactly.
+  than 8 off; they match exactly. The independent model read ZOH_MS and ZOH
+  the other way round, so the 16 targets point sampled with them hold this
+  model's pixels.
 - `tests/video/nv3_win98_{desktop,direct3d,nfs3,splash}_smoke.py` boot
   Windows 98 with NVIDIA's drivers.
 
@@ -576,6 +605,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   AGP 2x.
 - envytools: `nvhw/pgraph.c` (draw-time checks), `hwtest/pgraph_class_d3d0.cc`
   and `nvhw/pgraph_d3d_nv3.c` (Direct3D 5 methods and float conversions).
+- envytools: `hwtest/pgraph_class_d3d56.cc` and `pgraph_class_emu_d3d56.cc`
+  (the TNT's and NV10's translation of `48h` CONFIG), `rnndb/graph/nv3_3d.xml`.
+- NVIDIA's NV4 register reference (`nv4ref.h`), as converted into 86Box's
+  `vid_nv4_defines.h` by starfrost013 (commit `5f6efd5742`, since removed):
+  the interpolator and origin names.
 - envytools: `hwtest/pgraph_class_sifm.cc`, `pgraph_class_ifm.cc` and
   `pgraph_mthd_xy.cc` (the registers SIFM and ITM keep their parameters in).
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.
