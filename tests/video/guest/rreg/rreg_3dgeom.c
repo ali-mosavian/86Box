@@ -2921,8 +2921,9 @@ e_color_other(rr *r)
 {
     g3 g;
     if (!rr_case(r, "rreg-e-color-other",
-                 "3D chapter Colour buffer: format 9 RGB8 one byte, the red channel (X and Mesa draw A8 targets "
-                 "through it, alpha routed to red); 2, 11, 12, 14 open"))
+                 "3D chapter Colour buffer: format 9 RGB8 one byte, the red channel (xf86-video-ati "
+                 "radeon_exa_render.c draws A8 pictures in it, alpha routed to red, glyphs added ONE ONE; Mesa "
+                 "radeon_blit.c blits A8, L8, I8 in it); 2, 11, 12, 14 no driver draws"))
         return;
     static const u32 fmt[5] = { 9, 2, 11, 12, 14 };
     for (u32 k = 0; k < 5; k++) {
@@ -2935,6 +2936,14 @@ e_color_other(rr *r)
             ref_begin(&g.c, 0);
             ref_box(0, 0, 31, 31, 0x33);
             ref_check(r, &g, "rgb8-red-byte");
+            /* the DDX's glyph add (RB3D_BLENDCNTL 21210000h): the byte read back as red */
+            rb3d(r, &g, RB_BLEND);
+            reg(r, RB3D_BLENDCNTL, (33u << 16) | (33u << 24));
+            g3_rect(r, -0.5f, -0.5f, 15.5f, 15.5f, 0.5f, 0xff226644u);
+            g3_sync(r);
+            ref_box(0, 0, 15, 15, 0x55);
+            ref_check(r, &g, "rgb8-add-reads-red");
+            rb3d(r, &g, 0);
             rr_note(r, "formats 2, 11, 12 and 14 are not described: the pixel and the pixels changed are logged");
             continue;
         }

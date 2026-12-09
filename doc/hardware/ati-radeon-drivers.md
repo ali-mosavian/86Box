@@ -670,6 +670,11 @@ still enabled. A CRTC that kept raising vertical blanks there would hold the CPU
   stage passing T0's colour; the U plane follows Y, then V (trace; DDX `radeon_textured_videofuncs.c`).
 - R100 Composite and textured video write RE_TOP_LEFT 0 and RE_WIDTH_HEIGHT from the drawable, with PP_CNTL lacking
   SCISSOR_ENABLE (DDX `radeon_exa_render.c`, `radeon_textured_videofuncs.c`).
+- Xft text on 64 MB boards: each glyph's A8 coverage (TXFORMAT C0h) is added (RB3D_BLENDCNTL 21210000h) into an A8
+  mask pixmap in COLOR_FORMAT 9 (RB3D_CNTL 2401h), TXCBLEND 0081000Bh routing its alpha into the colour; a solid
+  source then goes over the target times the mask on unit 1 (TXFORMAT_1 010000C0h, TXCBLEND 008001AAh, 27210000h).
+  A blend by an A8 target's alpha falls back to software. At 32 MB no mask is drawn so: KMS keeps EXA pixmaps out of
+  video memory and UMS picks XAA (trace; DDX `radeon_exa_render.c`, `radeon_driver.c` RADEONPreInitAccel).
 
 Overlay Xv under UMS (DDX `radeon_video.c`; traced on the 7000, every reset value as below):
 

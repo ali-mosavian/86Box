@@ -834,16 +834,24 @@ dither, Z, RGB565, ZBLOCK16), 1801h (XP Catalyst 6.11: blend, ARGB8888), 8002h (
 
 | COLOR_FORMAT | Format | Bytes | Model |
 | --- | --- | --- | --- |
-| 2 | CI8 | 1 | not drawn |
+| 2 | CI8 | 1 | not drawn; no driver draws it |
 | 3 | ARGB1555 | 2 | drawn (`threed_color_format_tests`) |
 | 4 | RGB565 | 2 | drawn |
 | 6 | ARGB8888 | 4 | drawn |
 | 7 | RGB332 | 1 | drawn (`threed_color_format_tests`) |
 | 8 | Y8 | 1 | drawn; a grey's level checked (`threed_color_format_tests`), other colours open |
-| 9 | RGB8 | 1 | not drawn; X and Mesa use it for A8 targets (alpha written to red) |
-| 11, 12 | YUV422_VYUY, YUV422_YVYU | | not drawn |
-| 14 | aYUV444 | | not drawn; the KMS checker rejects it |
+| 9 | RGB8 | 1 | drawn: the colour's red byte (`threed_color_format_tests`, `threed_a8_mask_tests`) |
+| 11, 12 | YUV422_VYUY, YUV422_YVYU | | not drawn; no driver draws them |
+| 14 | aYUV444 | | not drawn; no driver draws it, the KMS checker rejects it |
 | 15 | ARGB4444 | 2 | drawn (`threed_color_format_tests`) |
+
+RGB8 keeps a byte of the colour, not of the alpha. The X server draws its A8 pictures in it (glyph masks for
+anti-aliased text) with the alpha routed into the colour: "If the destination is a8, we have to route the alpha to
+red" (xf86-video-ati `radeon_exa_render.c` R100PrepareComposite, TXCBLEND 0081000Bh traced). It falls back for a
+blend by an A8 target's alpha, which misrendered on the chip ("Can't dst alpha blend A8"; ChangeLog 2008-11-27,
+"r100/r200: EXA misrenders dst == a8 + dst alpha use"). Mesa blits A8, L8 and I8 in it by the texel's colour
+(`radeon_blit.c`). Every driver writes one value to red, green and blue, so the model keeps the red, as the DDX's
+comment names it; a blend reads the byte back as red and FFh as the alpha.
 
 COLORPITCH 10380h is a macro-tiled 896-pixel buffer (Catalyst 6.2 and XP in-box Direct3D at 800×600). The model
 draws nothing when the format is not drawn or the colour offset lies outside MC_FB_LOCATION's window.
@@ -1430,7 +1438,8 @@ The 3D functions:
 | `threed_stipple_tests` | The polygon stipple RAM through RE_STIPPLE_ADDR/DATA, RE_MISC offsets, little and big bit order, the 1CC4h alias |
 | `threed_line_pattern_tests` | RE_LINE_PATTERN's bits, repeat counts, AUTO_RESET, big order, RE_LINE_STATE carried to the next line |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
-| `threed_color_format_tests` | COLOR_FORMAT 3, 7, 8 and 15: a flat colour packed per format, alpha included |
+| `threed_color_format_tests` | COLOR_FORMAT 3, 7, 8, 9 and 15: a flat colour packed per format, alpha included |
+| `threed_a8_mask_tests` | EXA's anti-aliased glyph: coverage added into an A8 mask in COLOR_FORMAT 9, then read on unit 1 under PictOpOver |
 | `threed_cache_ctlstat_tests` | The DRM's pixel cache flush: RB3D_DSTCACHE_CTLSTAT and ZCACHE_CTLSTAT read 0, busy clear |
 | `threed_color_key_tests` | Texture colour keys: CHROMA_FUNC equal and not equal, the nearest texel's test, the zero rule under a linear filter |
 | `threed_i8_alpha_tests` | I8's alpha is I with and without ALPHA_IN_MAP, through an alpha test |
@@ -1481,8 +1490,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it (modelled so).
 - Anisotropic filtering, LOD selection, YUV_TEMPERATURE and the YUV matrix.
-- Colour formats 2, 9, 11, 12 and 14; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian
-  swaps.
+- Colour formats 2, 11, 12 and 14 (no driver draws them); which colour byte RGB8 keeps and the alpha a blend reads
+  of it; float Z depth formats 3 and 5; the 16-bit W below 2^-6; COLOR and DEPTH endian swaps.
 
 ## Model choices
 
@@ -1499,8 +1508,9 @@ These are 86Box's choices where no source decides, not hardware behaviour.
 - Setup: snapping, winding by area, face modes, provoking vertex clamp, solid specular and fog 0, Z bias slope as in
   [Formats and arithmetic](#culling-shading-and-z-bias), none for a face's edges or corners; points one pixel; wide
   lines only with WIDELINE_ENABLE and widths above 1.
-- Colour: formats 3, 4, 6, 7, 8, 15; a buffer outside MC_FB_LOCATION draws nothing; macro wins when both tile bits
-  are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither for every mode; ROUND_ENABLE rounds.
+- Colour: formats 3, 4, 6, 7, 8, 9, 15, 9 the red byte, its alpha read FFh; a buffer outside MC_FB_LOCATION draws
+  nothing; macro wins when both tile bits are set; macro tiles as eight 256-byte rows. Dither is an ordered 4×4 dither
+  for every mode; ROUND_ENABLE rounds.
 - Depth: the R100's tiles count from RB3D_DEPTHOFFSET, aligned or not; the RV100's depth is in rows whatever
   DEPTH_HYPERZ says; formats 0 and 7 are 16-bit, 2, 3 and 9 24-bit with the stencil byte above, 4,
   5 and 11 32-bit (7, 9 and 11 W as a float, 3 and 5 as integer Z); stencil on the 24-bit formats. Z compression and HiZ are not modelled; 3D_CLEAR_ZMASK fills the depth at the

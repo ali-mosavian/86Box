@@ -116,7 +116,8 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_snap_tests` | ROUND_MODE and ROUND_PREC snapping |
 | `threed_fill_rule_tests` | The top-left fill rule |
 | `threed_dxt35_tests` | DXT23 and DXT45 colours and alpha |
-| `threed_color_format_tests` | Colour formats 3, 7, 8 and 15 |
+| `threed_color_format_tests` | Colour formats 3, 7, 8, 9 and 15 |
+| `threed_a8_mask_tests` | EXA's Xft glyph: an A8 mask drawn in colour format 9, then read on unit 1 by the composite |
 | `threed_setup_tests` … `threed_vertex_buffer_tests` (23 functions) | Setup, threads, depth and Z-mask, rectangles, pixel pipe, textures, routes, combine units, AGP textures, bump maps, three units and three blend stages, cube maps, mip levels, DXT and tiling, YUV and NPOT textures, planar YUV, perspective, vertex buffers; STn_PRE_MULT_1_OVER_W0 under the divide |
 | `tcl_port_tests`, `tcl_vector_restart_tests`, `tcl_state_flush_tests`, `tcl_draw_tests`, `tcl_clip_tests`, `tcl_ucp_model_tests`, `tcl_guard_tests`, `tcl_cull_tests`, `tcl_fog_tests`, `tcl_blend_tests`, `tcl_tween_tests`, `tcl_texgen_tests`, `tcl_texgen_obj_eye_tests`, `tcl_light_tests`, `tcl_twoside_tests`, `tcl_light_space_tests`, `tcl_rescale_tests`, `tcl_attenuation_tests` | TCL memories, port restarts, STATE_FLUSH, transform, clipping, model-space user planes, guard band, culling, fog, vertex blending, tweening, texture coordinate generation, lighting, two-sided lighting, model-space lighting, normal rescale, attenuation |
 | `engine_time_tests` | The time the 2D and 3D engines take, the CP hold |
@@ -196,6 +197,8 @@ Results on the current model unless a build is named. Scores are the guest's own
 ### Open compatibility checks
 
 - The Composite black screen at 16 bpp seen on early builds is gone; which change fixed it is not bisected.
+- Xft text on 64 MB boards (KMS and UMS EXA): blank while colour format 9 was not drawn, as the glyph masks are A8
+  pictures in it ([3D](ati-radeon-3d.md#colour-buffer)); not rerun in a guest since the fix.
 
 ## Reproducing a run
 

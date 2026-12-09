@@ -7609,11 +7609,12 @@ threed_rop_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
-/* RB3D_CNTL COLOR_FORMAT [13:10] 3 ARGB1555, 7 RGB332, 8 Y8 and 15
-   ARGB4444 (Mesa radeon_reg.h, RADEON_COLOR_FORMAT_*; the DDX renders
+/* RB3D_CNTL COLOR_FORMAT [13:10] 3 ARGB1555, 7 RGB332, 8 Y8, 9 RGB8 and
+   15 ARGB4444 (Mesa radeon_reg.h, RADEON_COLOR_FORMAT_*; the DDX renders
    to 1555, radeon_exa_render.c RADEONGetDestFormat): a flat triangle's
    colour packed as each names its fields, alpha included, a grey's
-   level in Y8. Values every format holds exactly. */
+   level in Y8, the red byte in RGB8. Values every format holds
+   exactly. */
 static void
 threed_color_format_tests(void)
 {
@@ -7624,6 +7625,7 @@ threed_color_format_tests(void)
         { 3,  2, { 0xffff0000, 0x0000ffff }, { 0xfc00, 0x03ff } },
         { 7,  1, { 0xffff0000, 0x0000ffff }, { 0xe0, 0x1f }     },
         { 8,  1, { 0xff808080, 0xff404040 }, { 0x80, 0x40 }     },
+        { 9,  1, { 0xff336699, 0x00ccaa55 }, { 0x33, 0xcc }     },
         { 15, 2, { 0xffff0000, 0x0000ffff }, { 0xff00, 0x00ff } },
     };
 
@@ -7639,6 +7641,124 @@ threed_color_format_tests(void)
             CHECK(got == cases[k].want[c]);
         }
     }
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* EXA's composite rectangle as the DDX sends it (radeon_exa_render.c,
+   RadeonCompositeTile; trace VF_CNTL 004E01B8h): a 3D_DRAW_IMMD
+   RECT_LIST of the corners (x0, y1), (x1, y1) and (x1, y0), each X, Y
+   and the sets' S and T, every set spanning 0 to 1 over the
+   rectangle. */
+static void
+exa_rect(float x0, float y0, float x1, float y1, unsigned sets)
+{
+    static const int c[3][2] = {
+        { 0, 1 },
+        { 1, 1 },
+        { 1, 0 }
+    };
+    const unsigned size = 2 + 2 * sets;
+    uint32_t       p[2 + 3 * 6];
+
+    p[0] = VF_ST0 | ((sets > 1) ? VF_ST1 : 0);
+    p[1] = (VF_TRIS & ~VF_PRIM_MASK) | 8 | (3u << VF_NUM_SHIFT);
+    for (unsigned v = 0; v < 3; v++) {
+        uint32_t *d = &p[2 + size * v];
+
+        d[0] = fl(c[v][0] ? x1 : x0);
+        d[1] = fl(c[v][1] ? y1 : y0);
+        for (unsigned k = 0; k < sets; k++) {
+            d[2 + 2 * k] = fl((float) c[v][0]);
+            d[3 + 2 * k] = fl((float) c[v][1]);
+        }
+    }
+    packet3(0x29, 2 + 3 * size, p);
+}
+
+/* Byte (x, y) of threed_a8_mask_tests' 16x8 mask after its glyph: the
+   glyph's 8x4 coverage, 32 u + 8 v, added at (4, 2) to the 20h it
+   held, held at FFh. */
+static unsigned
+a8_mask_byte(unsigned x, unsigned y)
+{
+    if ((x < 4) || (x >= 12) || (y < 2) || (y >= 6))
+        return 0x20;
+    return MIN(0xff, (x - 4) * 32 + (y - 2) * 8 + 0x20);
+}
+
+/* An anti-aliased glyph as the X server's EXA draws it on the R100
+   (xf86-video-ati 6.13.1 radeon_exa_render.c, R100PrepareComposite;
+   trace of an Xft xterm). The glyph's coverage, an A8 picture read as
+   I8 with ALPHA_IN_MAP, is added (RB3D_BLENDCNTL 21210000h) into an A8
+   mask in COLOR_FORMAT 9 (RB3D_CNTL 2401h), the DDX routing its alpha
+   into the colour (TXCBLEND 0081000Bh); then a solid source times the
+   mask on unit 1 (TXFORMAT_1 010000C0h, TXCBLEND 008001AAh) goes over
+   an RGB565 target (27210000h). The mask holds the coverage plus what
+   it held, and each pixel the source weighed by the mask. */
+static void
+threed_a8_mask_tests(void)
+{
+    const uint32_t mask  = R3D_TEX + 0x10000; /* 64 bytes a line */
+    const uint32_t solid = R3D_TEX + 0x20000;
+    const uint32_t red   = 0xffff0000;
+    int            ok    = 1;
+
+    threed_open();
+    for (unsigned v = 0; v < 4; v++)
+        for (unsigned u = 0; u < 8; u++)
+            dev->svga.vram[R3D_TEX + v * 32 + u] = (uint8_t) (u * 32 + v * 8);
+    memset(&dev->svga.vram[mask], 0x20, 64 * 8);
+    memcpy(&dev->svga.vram[solid], &red, 4);
+    fill565(0x001f);
+
+    wr(R3D_SE_CNTL, 0x9800021e); /* the DDX's */
+    wr(R3D_SE_COORD_FMT, SE_XY_PRE_MULT);
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0x11000000); /* clamp to the last texel */
+    wr(R3D_PP_TXFORMAT(0), 0xc0);       /* I8, ALPHA_IN_MAP, NON_POWER2 */
+    wr(R3D_PP_TEX_SIZE(0), 7 | (3u << 16));
+    wr(R3D_PP_TEX_PITCH(0), 32 - 32);
+    wr(R3D_PP_TXOFFSET(0), FB + R3D_TEX);
+    wr(R3D_PP_TXCBLEND(0), 0x0081000b); /* T0 alpha times 1 */
+    wr(R3D_PP_TXABLEND(0), 0x00810005);
+    wr(R3D_RB3D_CNTL, (9 << RB3D_FORMAT_SHIFT) | RB3D_ALPHA_BLEND);
+    wr(R3D_RB3D_COLOROFFSET, FB + mask);
+    wr(R3D_RB3D_COLORPITCH, 64);
+    wr(R3D_RB3D_BLENDCNTL, 0x21210000); /* ONE, ONE: PictOpAdd */
+    wr(R3D_RE_WIDTH_HEIGHT, (8u << 16) | 64);
+    exa_rect(4.0f, 2.0f, 12.0f, 6.0f, 1);
+    gfx3d_guard_synchronize(dev->lane.guard);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 64; x++)
+            ok &= dev->svga.vram[mask + y * 64 + x] == ((x < 16) ? a8_mask_byte(x, y) : 0x20);
+    CHECK(ok);
+
+    /* Unit 0 the 1x1 source, repeated; unit 1 the mask, from set 1. */
+    wr(R3D_PP_CNTL, PP_TEX_ENABLE(0) | PP_TEX_ENABLE(1) | PP_BLEND_ENABLE(0));
+    wr(R3D_PP_TXFILTER(0), 0);
+    wr(R3D_PP_TXFORMAT(0), 0x46); /* ARGB8888, ALPHA_IN_MAP, 1x1 */
+    wr(R3D_PP_TXOFFSET(0), FB + solid);
+    wr(R3D_PP_TXFILTER(1), 0x11000000);
+    wr(R3D_PP_TXFORMAT(1), 0x010000c0); /* I8, ALPHA_IN_MAP, NON_POWER2, set 1 */
+    wr(R3D_PP_TEX_SIZE(1), 15 | (7u << 16));
+    wr(R3D_PP_TEX_PITCH(1), 64 - 32);
+    wr(R3D_PP_TXOFFSET(1), FB + mask);
+    wr(R3D_PP_TXCBLEND(0), 0x008001aa); /* T0 colour times T1 alpha */
+    wr(R3D_PP_TXABLEND(0), 0x00800065);
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_ALPHA_BLEND);
+    wr(R3D_RB3D_COLOROFFSET, FB + R3D_COLOR);
+    wr(R3D_RB3D_COLORPITCH, 256);
+    wr(R3D_RB3D_BLENDCNTL, 0x27210000); /* ONE, INV_SRC_ALPHA: PictOpOver */
+    wr(R3D_RE_WIDTH_HEIGHT, (255u << 16) | 255);
+    exa_rect(20.0f, 10.0f, 36.0f, 18.0f, 2);
+    ok = 1;
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++) {
+            const int m = (int) a8_mask_byte(x, y);
+
+            ok &= near565(px((int) x + 20, (int) y + 10), m, 0, 255 - m);
+        }
+    CHECK(ok && (px(19, 10) == 0x001f) && (px(36, 17) == 0x001f));
     ati_radeon7000_pci_device.close(dev);
 }
 
@@ -11033,6 +11153,7 @@ main(void)
     threed_stipple_tests();
     threed_rop_tests();
     threed_color_format_tests();
+    threed_a8_mask_tests();
     threed_line_pattern_tests();
     threed_texture_tests();
     threed_vertex_order_tests();

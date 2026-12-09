@@ -16,9 +16,10 @@
  *          macro tiled [16], micro tiled [17]) in video memory, laid out
  *          as every block lays a colour surface (radeon_tile_buffer);
  *          COLOR_FORMAT 3 ARGB1555, 4 RGB565, 6 ARGB8888, 7 RGB332,
- *          8 Y8, 15 ARGB4444. RB3D_PLANEMASK masks the colour writes with
- *          RB3D_CNTL's PLANE_MASK. A buffer outside video memory or of
- *          another format draws nothing.
+ *          8 Y8, 9 RGB8 (the colour's red byte, the X server's A8
+ *          pictures), 15 ARGB4444. RB3D_PLANEMASK masks the colour
+ *          writes with RB3D_CNTL's PLANE_MASK. A buffer outside video
+ *          memory or of another format draws nothing.
  *
  *          Depth: RB3D_DEPTHOFFSET and RB3D_DEPTHPITCH (pixels [12:3]),
  *          in the depth tiles on the R100, which always tiles its depth,
@@ -197,7 +198,19 @@ reg(const radeon_t *dev, uint32_t off)
 }
 
 /* The gfx3d format of a colour buffer's COLOR_FORMAT; 0 for one it does
-   not have. */
+   not have. RGB8 (9) keeps one byte of the colour, not of the alpha:
+   the X server's A8 pictures are drawn in it with their alpha routed
+   into the colour ("If the destination is a8, we have to route the
+   alpha to red", xf86-video-ati radeon_exa_render.c,
+   R100PrepareComposite: COLOR_ARG_A_T0_ALPHA), and a blend by the
+   destination's alpha into it misrenders on the chip, so the DDX falls
+   back ("Can't dst alpha blend A8"; ChangeLog 2008-11-27, "r100/r200:
+   EXA misrenders dst == a8 + dst alpha use"). Mesa blits its A8, L8 and
+   I8 in it by the texel's colour (radeon_blit.c, emit_cb_setup and
+   emit_tx_setup). Every driver writes one value to red, green and blue;
+   the byte is the red, as the DDX's comment names it, and the alpha a
+   blend reads of it is the FFh of the formats without one (modelled).
+   No driver draws 2 (CI8), 11 and 12 (4:2:2) or 14 (aYUV444). */
 static int
 color_format(unsigned f, gfx3d_format_t *out)
 {
@@ -217,18 +230,15 @@ color_format(unsigned f, gfx3d_format_t *out)
         case 8:
             *out = GFX3D_FMT_Y8;
             return 1;
+        case 9:
+            *out = GFX3D_FMT_R8;
+            return 1;
         case 15:
             *out = GFX3D_FMT_ARGB4444;
             return 1;
         default:
             return 0;
     }
-}
-
-static unsigned
-color_bytes(gfx3d_format_t f)
-{
-    return (f == GFX3D_FMT_ARGB8888) ? 4 : (((f == GFX3D_FMT_RGB332) || (f == GFX3D_FMT_Y8)) ? 1 : 2);
 }
 
 static radeon_tiling_t
@@ -340,7 +350,7 @@ buffers(const radeon_t *dev, gfx3d_state_t *st)
         || !radeon_mc_vram(dev, reg(dev, R3D_RB3D_COLOROFFSET) & ~0xfu, &off))
         return 0;
     radeon_tile_buffer(&st->color_buffer, color_tiling(cpitch), off,
-                       (cpitch & PITCH_PIXELS) * color_bytes(st->color_format));
+                       (cpitch & PITCH_PIXELS) * gfx3d_bytes_per_pixel(st->color_format));
     if (cntl & RB3D_PLANE_MASK)
         st->color_write_mask = reg(dev, R3D_RB3D_PLANEMASK);
 
