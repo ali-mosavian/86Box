@@ -1652,15 +1652,22 @@ merge_alpha(rr *r)
     begin(r);
     static const u32         m[4]    = { 0x80ff0002u, 0xffff0001u, 0xffff0005u, 0xffff0009u };
     static const char *const what[4] = { "malpha-global", "malpha-pixel", "malpha-inv", "malpha-premult" };
+    ovl c;
     for (u32 i = 0; i < 4; i++) {
-        ovl c;
         cfg_std(r, &c);
         c.v[O_MERGE] = m[i];
         ov_show(r, &c);
         ov_shot(r, what[i], &c);
     }
+    cfg_std(r, &c);
+    c.v[O_MERGE] = m[0];
+    c.v[O_SCALE] &= ~SC_OVERLAY_EN;
+    ov_show(r, &c);
+    ov_shot(r, "malpha-global-off", &c);
+    wr(r, DISP_MERGE_CNTL, 0xffff0000u);
     rr_note(r, "the frame's alpha is 0 or FFh in 40-pixel stripes; per-pixel modes decided inside the window, "
-               "outside INFO; the global alpha's rounding open (one step)");
+               "outside INFO; the global alpha's rounding open (one step); malpha-global-off: global mode with the "
+               "overlay off, which the model shows as GRPH_ALPHA on every pixel (inferred)");
 }
 
 /* The subpicture registers and the fields they keep (pp. 2-265 to 2-273): the buffer offsets and pitches have bits

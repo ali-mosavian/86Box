@@ -3963,6 +3963,77 @@ alpha_depth_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Colour c over d at alpha a, straight or premultiplied, each channel
+   rounding down (Porter and Duff's "over"). */
+static uint32_t
+merged(uint32_t c, uint32_t a, uint32_t d, int premultiplied)
+{
+    uint32_t v = 0;
+
+    for (int s = 0; s < 24; s += 8) {
+        const uint32_t cc = (c >> s) & 0xff;
+        const uint32_t dc = (d >> s) & 0xff;
+
+        v |= (premultiplied ? MIN(cc + dc * (255 - a) / 255, 255) : (cc * a + dc * (255 - a)) / 255) << s;
+    }
+    return v;
+}
+
+/* DISP_MERGE_CNTL's alpha modes (M6 RRG pp. 2-143, 2-144) at 32 bpp
+   aRGB8888: global, the overlay at OV0_ALPHA over the graphics inside
+   its window, the graphics at GRPH_ALPHA over black outside it and on
+   lines without it; per pixel, the graphics at its alpha (1 less it with
+   ALPHA_INV) over the overlay, premultiplied with ALPHA_PREMULT, and
+   unweighed outside the window. Neither mode keys: the DDX sets both key
+   functions false for its global mode (radeon_video.c
+   RADEONSetOverlayAlpha). Pixel 50 of line 10 is under the overlay's
+   white, 400 outside its window; a write redraws every line. */
+static void
+merge_alpha_tests(void)
+{
+    static const struct {
+        uint32_t merge;
+        uint32_t a;
+        int      premultiplied;
+    } pixel[3] = {
+        { 0xffff0001, 0x80, 0 },
+        { 0xffff0005, 0x7f, 0 },
+        { 0xffff0009, 0x80, 1 },
+    };
+    const uint32_t  g = 0x80406080;
+    const uint32_t  o = 0xfcfcfc;
+    bitmap_t       *bm;
+    const uint32_t *line;
+
+    overlay_open(&ati_radeon7200_agp_device, 6);
+    bm = target_alloc();
+    dev->svga.vblank_start(&dev->svga);
+    wr(RADEON_PALETTE_INDEX, 0);
+    for (uint32_t i = 0; i < 256; i++)
+        wr(RADEON_PALETTE_DATA, i * 0x010101);
+    for (int i = 0; i < 4; i++) {
+        dev->svga.vram[10 * 2560 + 50 * 4 + i]  = (uint8_t) (g >> (8 * i));
+        dev->svga.vram[10 * 2560 + 400 * 4 + i] = (uint8_t) (g >> (8 * i));
+        dev->svga.vram[300 * 2560 + 50 * 4 + i] = (uint8_t) (g >> (8 * i));
+    }
+    wr(0x04f4, 0x00000100);
+    dev->svga.monitor->mon_changeframecount = 2;
+    frame_end();
+    wr(DISP_MERGE_CNTL, 0x80400002);
+    CHECK(dev->svga.fullchange);
+    line = overlay_line(10);
+    CHECK(line[50] == (0xff000000 | merged(o, 0x80, g, 0)) && line[400] == (0xff000000 | merged(g, 0x40, 0, 0)));
+    CHECK(draw_line(300)[50] == (0xff000000 | merged(g, 0x40, 0, 0)));
+    for (int m = 0; m < 3; m++) {
+        wr(DISP_MERGE_CNTL, pixel[m].merge);
+        line = overlay_line(10);
+        CHECK((line[50] & 0xffffff) == merged(g, pixel[m].a, o, pixel[m].premultiplied));
+        CHECK(line[400] == (0xff000000 | g));
+    }
+    target_free(bm);
+    ati_radeon7200_agp_device.close(dev);
+}
+
 /* The memory controller as the video BIOS's memory init waits for it,
    powered up and idle, and CONFIG_MEMSIZE as POST leaves it: 0 until the
    BIOS writes the size's high word. */
@@ -11849,6 +11920,7 @@ main(void)
     overlay_index_key_tests();
     overlay_key_mix_tests();
     alpha_depth_tests();
+    merge_alpha_tests();
     irq_tests();
     address_space_tests();
     master_abort_tests();

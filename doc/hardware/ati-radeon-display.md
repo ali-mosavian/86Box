@@ -1274,17 +1274,17 @@ The model turns the unit into an 8-bit ramp for gfx3d: `ramp[c] = min((out(4c) �
 | | [5:4] GRAPHICS_KEY_FN | Same codes | p. 2-248 |
 | | 8 CMP_MIX | 0 OR, 1 AND of the two results | p. 2-248 |
 | DISP_MERGE_CNTL | [1:0] DISP_ALPHA_MODE | 0 key, 1 per-pixel alpha, 2 global alpha | p. 2-143 |
-| | 2 DISP_ALPHA_INV | Invert alpha | p. 2-143 |
-| | 3 DISP_ALPHA_PREMULT | Premultiplied | p. 2-143 |
-| | 8 DISP_RGB_OFFSET_EN | | p. 2-143 |
+| | 2 DISP_ALPHA_INV | Per-pixel: the graphics' alpha is its transparency, 1 − alpha | p. 2-143 |
+| | 3 DISP_ALPHA_PREMULT | Per-pixel: graphics + (1 − alpha) overlay | p. 2-144 |
+| | 8 DISP_RGB_OFFSET_EN | Mixing pipe in −1.5 to 1.5, unclamped for YCbCr or YPbPr outputs; RGB outputs are clamped | p. 2-144 |
 | | 9 LIN_TRANS_BYPASS (DDX) | | DDX radeon_reg.h |
 | | [23:16] DISP_GRPH_ALPHA | Graphics alpha; reset FFh | p. 2-143 |
 | | [31:24] DISP_OV0_ALPHA | Overlay alpha; reset FFh | p. 2-143 |
 
 The overlay shows inside its window where CMP_MIX's OR or AND of the two key functions is true (M6 RRG p. 2-248;
 overlay_key_mix_tests). A graphics key is in range when every channel
-lies in [LOW, HIGH]. A graphics format without alpha needs ALPHA_LOW 00h and ALPHA_HIGH FFh (M6 RRG). A 1- or 4-bit
-alpha widens by repeat whatever DAC_EXPAND_MODE says (p. 2-209; aRGB4444 in `alpha_depth_tests`). At 8 bpp the
+lies in [LOW, HIGH]: the alpha of aRGB1555, aRGB4444, aRGB8888 and aIndex88 too, and a graphics format without alpha
+needs ALPHA_HIGH FFh (M6 RRG); the DDX and 7189 key alpha 00h to FFh. A 1- or 4-bit alpha widens by repeat whatever DAC_EXPAND_MODE says (p. 2-209; aRGB4444 in `alpha_depth_tests`). At 8 bpp the
 index stands in every channel, as the DDX programs it: `r = g = b = index` (radeon_video.c RADEONSetColorKey;
 overlay_index_key_tests); aIndex88's index too, its high byte the alpha (model). The DDX keys with
 `component << (8 − weight)` per channel, LOW = rgb and HIGH = FF000000h | rgb, KEY_CNTL = GRAPHICS in range | VIDEO
@@ -1293,6 +1293,23 @@ false | OR (20h). With 16 bpp and DAC_EXPAND_MODE 1, white 565 keys as FFh in ea
 In key mode the guide weights graphics by GRPH_ALPHA where the key is false and the overlay by OV0_ALPHA where it is
 true. Catalyst 7189 writes DISP_MERGE_CNTL FF000000h (graphics alpha 0), which by the guide would black out the
 graphics outside the keyed area; the model treats key mode as a plain key switch.
+
+The alpha modes, as the guide gives them (M6 RRG pp. 2-143, 2-144), with g the graphics, o the overlay and a the
+graphics pixel's alpha, each channel rounding down (model, `merge_alpha_tests`):
+
+| Mode | Inside the window | Outside |
+| --- | --- | --- |
+| 1, per pixel | a g + (1 − a) o; a := 1 − a with ALPHA_INV; g + (1 − a) o with ALPHA_PREMULT | g |
+| 2, global | (1 − OV0_ALPHA) g + OV0_ALPHA o | GRPH_ALPHA g |
+
+The guide names aRGB8888, aRGB1555, aRGB4444 and aIndex88 for per-pixel alpha; the 1- and 4-bit alphas widen by
+repeat (p. 2-209), and a format without alpha is opaque (model). The alpha modes do not key: the guide uses the key
+mix in key mode only (p. 2-248), and the DDX's global mode sets both key functions false (radeon_video.c
+RADEONSetOverlayAlpha), so a keyed global overlay would never show. While the overlay is off, or on CRTC2, global mode
+weighs every graphics pixel by GRPH_ALPHA (inferred: the guide names only the window). Mode 3 is reserved and shows
+as key mode. DISP_RGB_OFFSET_EN changes the range only for a YCbCr TV-out: the CRT's RGB output is clamped either
+way, so the model keeps the bit and shows nothing for it; the DDX clears it at its mode set (legacy_crtc.c). A
+write of DISP_MERGE_CNTL redraws every line.
 
 ### Subpicture
 
@@ -1577,7 +1594,7 @@ value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend 
   accumulators read as acc − 3.0 (four-tap) or acc − 2.0 (two-tap); fetch-group origin; packed chroma on P23;
   PREDWNSC as a 2:1 drop;
   window x = X_START + DISP_PIPE_DELAY − 8; RGB15/16 widened by repeat; gamma curve 1023 (x / 1023)^(1/γ) with GAMMA_3C0_3FF based at 380h; key mode as a plain key
-  switch; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
+  switch; the alpha modes unkeyed, rounding down, global mode's GRPH_ALPHA on every pixel while the overlay is off; the 8 bpp graphics key on the index; buffers outside video memory copied once a frame, up to 64 MB; blank
   lines YCbCr black (Y 10h, Cb Cr 80h), weighed by the filter, the taps held above the first line; filter sums in
   32nds rounded to nearest and clamped to a byte.
 

@@ -328,6 +328,12 @@ redraw(radeon_t *dev)
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
+void
+radeon_display_redraw(radeon_t *dev)
+{
+    redraw(dev);
+}
+
 /* The mirror bits are one register under two addresses [1]: what the VGA
    CRTC register crt holds, its port's write protection applied, lands in
    the extended registers. 1 if one changed. */
@@ -490,12 +496,13 @@ dac_lookup(radeon_t *dev)
 /* Scan-out.                                                           */
 /* ------------------------------------------------------------------ */
 /* CRTC_PIX_WIDTH's formats [1]; 0 for none gfx3d shows. aRGB 8888's,
-   1555's and 4444's alpha and aIndex 88's are not shown. */
+   1555's and 4444's alpha and aIndex 88's are not shown: the overlay
+   merges by it (radeon_ov0_compose_frame). */
 static gfx3d_format_t
 pixel_format(uint32_t pix_width, int *shown)
 {
     static const gfx3d_format_t formats[] = { 0, GFX3D_FMT_I4, GFX3D_FMT_CI8, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB565,
-                                              GFX3D_FMT_RGB888, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB4444,
+                                              GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888, GFX3D_FMT_ARGB4444,
                                               GFX3D_FMT_AI88 };
 
     *shown = (pix_width >= 1) && (pix_width < (sizeof(formats) / sizeof(formats[0])));
@@ -715,7 +722,7 @@ radeon_render(svga_t *svga)
     if (!line)
         return;
     f.palette = ati_palette_lut(&dev->disp.palette, svga, f.source.format);
-    gfx3d_compose_frame(&vram, &f, 0, line, 0, (int) f.width);
+    radeon_ov0_compose_frame(dev, &vram, &f, line);
 }
 
 int

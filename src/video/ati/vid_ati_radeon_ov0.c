@@ -45,8 +45,16 @@
  *          - OV0_P1_BLANK_LINES_AT_TOP and _P23_: blank source lines
  *            above and below the surface's, scaled with them [1], each
  *            YCbCr black (inferred).
- *          - DISP_MERGE_CNTL's key mode, which shows the overlay where
- *            the key mix is true.
+ *          - DISP_MERGE_CNTL's merge [1]: key mode shows the overlay
+ *            where the key mix is true; per-pixel alpha mode weighs the
+ *            graphics over it by the frame's alpha (aRGB 1555, 4444,
+ *            8888, aIndex 88; FFh in the others), inverted or
+ *            premultiplied; global alpha mode weighs it over the graphics
+ *            by OV0_ALPHA, and the graphics outside its window, all of
+ *            them while it is off (inferred), by GRPH_ALPHA. The alpha
+ *            modes do not key. DISP_RGB_OFFSET_EN lets the mixing pipe
+ *            leave 0 to 1 for a YCbCr TV-out; an RGB output is clamped
+ *            either way [1], so it shows nothing here.
  *          - The DVD subpicture unit at 540h to 588h (vid_ati_subpic.c),
  *            with its fields [1]: BTN_HLI_ON shows the button highlight,
  *            SP_BUF_SELECT fetches from SUBPIC_BUF1_OFFSET, palette
@@ -66,8 +74,7 @@
  *
  *          Not modelled: the video key (it compares YCbCr before the
  *          transform, which gfx3d's overlay does not have; neither driver
- *          uses it), the global and per-pixel alpha modes,
- *          OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
+ *          uses it), OV0_SIGNED_UV, OV0_LIN_TRANS_BYPASS of a YCbCr source and an
  *          RGB source through the transform, OV0_TEST's OV0_SWAP_UV and
  *          OV0_SUBPIC_ONLY on an RGB source (on YCbCr SWAP_UV swaps Cb
  *          and Cr ahead of the transform [1]), the subpicture on an RGB
@@ -81,7 +88,8 @@
  *              OV0_TEST (pp. 2-227 to 2-248), OV0_LIN_TRANS_A to
  *              OV0_GAMMA_3C0_3FF (pp. 2-249 to 2-252), SUBPIC_CNTL to
  *              SUBPIC_V_ACCUM_INIT (pp. 2-265 to 2-273), DISP_MERGE_CNTL
- *              (p. 2-143), VCLK_ECP_CNTL.
+ *              (pp. 2-143, 2-144), CRTC_GEN_CNTL (p. 2-209),
+ *              VCLK_ECP_CNTL.
  *
  *          [2] xf86-video-ati 6.9.0, src/radeon_video.c (X.Org
  *              Foundation): RADEONResetVideo, RADEONSetTransform,
@@ -136,6 +144,13 @@
 #define SUBPIC_ONLY        0x00000008 /* OV0_TEST */
 #define SWAP_UV            0x00000020
 #define DISP_ALPHA_MODE    0x00000003 /* DISP_MERGE_CNTL */
+#define DISP_ALPHA_INV     0x00000004
+#define DISP_ALPHA_PREMULT 0x00000008
+#define GRPH_ALPHA_SHIFT   16
+#define OV0_ALPHA_SHIFT    24
+#define ALPHA_KEY          0 /* DISP_ALPHA_MODE's modes */
+#define ALPHA_PER_PIXEL    1
+#define ALPHA_GLOBAL       2
 #define ECP_DIV_SHIFT      8          /* VCLK_ECP_CNTL [9:8] */
 #define BTN_HLI_ON         0x00000002 /* SUBPIC_CNTL */
 #define SP_BUF_SELECT      0x00000200
@@ -470,7 +485,7 @@ static const key_channels_t key_channels[] = {
     { GFX3D_FMT_ARGB4444, { { 12, 4 }, { 8, 4 }, { 4, 4 }, { 0, 4 } }  },
     { GFX3D_FMT_RGB565,   { { 0, 0 }, { 11, 5 }, { 5, 6 }, { 0, 5 } }  },
     { GFX3D_FMT_RGB888,   { { 0, 0 }, { 16, 8 }, { 8, 8 }, { 0, 8 } }  },
-    { GFX3D_FMT_XRGB8888, { { 0, 0 }, { 16, 8 }, { 8, 8 }, { 0, 8 } }  },
+    { GFX3D_FMT_ARGB8888, { { 24, 8 }, { 16, 8 }, { 8, 8 }, { 0, 8 } } },
 };
 
 /* OV0_GRPH_KEY_CLR_LOW and _HIGH, 8-bit ARGB limits on the widened pixel
@@ -579,6 +594,85 @@ subpic_only(gfx3d_overlay_t *o)
     o->subpicture.color_contrast |= 0xffff;
     o->subpicture.highlight |= 0xffff;
     o->gains = (gfx3d_video_gains_t) { 1, -255, 0, 0, 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/* Merge.                                                              */
+/* ------------------------------------------------------------------ */
+/* How the overlay merges with the graphics under its window,
+   DISP_MERGE_CNTL [1]. Key mode shows it where the key mix is true, the
+   global alphas left out (see above). Per-pixel alpha mode weighs the
+   graphics by its pixel's alpha, or 1 less it with DISP_ALPHA_INV, over
+   the overlay, as premultiplied with DISP_ALPHA_PREMULT; global alpha
+   mode weighs the overlay by OV0_ALPHA over the graphics. The key mix
+   serves key mode only [1]; the DDX sets both key functions false for
+   its global mode [2]. Mode 3 is reserved: shown as key mode. */
+static void
+merge(const radeon_t *dev, gfx3d_overlay_t *o)
+{
+    const uint32_t m = stored(dev, DISP_MERGE_CNTL);
+
+    switch (m & DISP_ALPHA_MODE) {
+        case ALPHA_KEY:
+            return;
+        case ALPHA_PER_PIXEL:
+            o->merge.mode = GFX3D_MERGE_PER_PIXEL;
+            break;
+        case ALPHA_GLOBAL:
+            o->merge.mode = GFX3D_MERGE_GLOBAL;
+            break;
+        default:
+            unmodelled(dev, 5, "DISP_MERGE_CNTL alpha mode 3", m);
+            return;
+    }
+    o->merge.overlay_alpha = (uint8_t) (m >> OV0_ALPHA_SHIFT);
+    o->merge.alpha_inv     = !!(m & DISP_ALPHA_INV);
+    o->merge.premultiplied = !!(m & DISP_ALPHA_PREMULT);
+    memset(&o->keys, 0, sizeof(o->keys));
+}
+
+/* The overlay's window on the line being drawn: columns *x0 to *x1. 0
+   when it is not on the line or on CRTC2. */
+static int
+window_columns(const radeon_t *dev, int *x0, int *x1)
+{
+    ati_ov0_window_t w;
+
+    if (!dev->svga.overlay_on || (active(dev, ATI_OV0_SCALE_CNTL) & CRTC_SEL)
+        || !ati_ov0_window(&dev->ov0, x_delay(dev), &w))
+        return 0;
+    *x0 = w.x;
+    *x1 = w.x + w.width;
+    return 1;
+}
+
+void
+radeon_ov0_compose_frame(const radeon_t *dev, const gfx3d_memory_t *vram, const gfx3d_frame_t *f, uint32_t *line)
+{
+    const uint32_t m       = stored(dev, DISP_MERGE_CNTL);
+    const int      right   = (int) f->width;
+    gfx3d_frame_t  outside = *f;
+    gfx3d_frame_t  under   = *f;
+    int            x0      = 0;
+    int            x1      = 0;
+
+    /* Global alpha mode weighs the graphics outside the window by
+       GRPH_ALPHA [1], all of them while the overlay is off (inferred);
+       per-pixel alpha mode merges by the alpha of those under it. */
+    outside.scale_alpha = (uint8_t) (m >> GRPH_ALPHA_SHIFT);
+    outside.scaled      = ((m & DISP_ALPHA_MODE) == ALPHA_GLOBAL) && (outside.scale_alpha != 0xff);
+    under.keep_alpha    = (m & DISP_ALPHA_MODE) == ALPHA_PER_PIXEL;
+    if (!outside.scaled && !under.keep_alpha) {
+        gfx3d_compose_frame(vram, f, 0, line, 0, right);
+        return;
+    }
+    if (window_columns(dev, &x0, &x1)) {
+        x0 = MIN(MAX(x0, 0), right);
+        x1 = MIN(MAX(x1, x0), right);
+    }
+    gfx3d_compose_frame(vram, &outside, 0, line, 0, x0);
+    gfx3d_compose_frame(vram, &under, 0, line, x0, x1);
+    gfx3d_compose_frame(vram, &outside, 0, line, x1, right);
 }
 
 /* ------------------------------------------------------------------ */
@@ -785,8 +879,7 @@ radeon_ov0_draw(svga_t *svga, int displine)
         unmodelled(dev, 4, "OV0_TEST on an RGB source", test);
     if (!yuv && o.subpicture.enable)
         unmodelled(dev, 6, "SUBPIC_CNTL on an RGB source", dev->subpic.active[ATI_SUBPIC_REG(ATI_SUBPIC_CNTL)]);
-    if (stored(dev, DISP_MERGE_CNTL) & DISP_ALPHA_MODE)
-        unmodelled(dev, 5, "DISP_MERGE_CNTL alpha mode", stored(dev, DISP_MERGE_CNTL));
+    merge(dev, &o);
     if (!place_buffers(dev, &o))
         return;
     gfx3d_compose_overlay(&vram, &o, svga->displine, buffer32->line[displine] + svga->x_add, 0, svga->hdisp);
@@ -838,6 +931,16 @@ ov0_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return ret;
 }
 
+/* DISP_MERGE_CNTL sets how the display shows its frame
+   (radeon_ov0_compose_frame). */
+static int
+merge_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
+{
+    ati_regs_store(regs, off, val, mask);
+    radeon_display_redraw((radeon_t *) regs->priv);
+    return 1;
+}
+
 static int
 subpic_read(ati_regs_t *regs, uint32_t off, UNUSED(uint32_t mask), uint32_t *val)
 {
@@ -850,12 +953,13 @@ subpic_write(ati_regs_t *regs, uint32_t off, uint32_t val, uint32_t mask)
     return ati_subpic_write(&((radeon_t *) regs->priv)->subpic, off, val, mask);
 }
 
-/* The scaler, and the subpicture around 548h, which is none of its
-   registers [1]. */
+/* The scaler, the subpicture around 548h, which is none of its
+   registers, and the merge [1]. */
 static const ati_regs_block_t ov0_blocks[] = {
     { ATI_OV0_BASE,         ATI_OV0_BASE + 4 * ATI_OV0_REGS - 4, ov0_read,    ov0_write    },
     { ATI_SUBPIC_BASE,      ATI_SUBPIC_DEFCOLCON,                subpic_read, subpic_write },
     { ATI_SUBPIC_Y_X_START, ATI_SUBPIC_LAST,                     subpic_read, subpic_write },
+    { DISP_MERGE_CNTL,      DISP_MERGE_CNTL,                     NULL,        merge_write  },
 };
 
 /* The transform, gamma and merge, kept by the register file, their reset

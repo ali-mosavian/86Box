@@ -711,6 +711,9 @@ int radeon_display_vline(const radeon_t *dev);
    frame_dy, and how the DAC widens its channels. 0 while the display
    shows nothing, which hides the overlay with it. */
 int radeon_display_key_frame(const radeon_t *dev, gfx3d_overlay_keys_t *k, gfx3d_widen_t *widen);
+/* What the display shows changed outside its registers: every line is
+   drawn again. */
+void radeon_display_redraw(radeon_t *dev);
 
 /* vid_ati_radeon_ov0.c: the OV0 video overlay, on the block the Rage 128
    shares (vid_ati_ov0.c), with its colour transform, keys and merge.
@@ -720,6 +723,9 @@ void                          radeon_ov0_reset(radeon_t *dev);
 void                          radeon_ov0_close(radeon_t *dev);
 void                          radeon_ov0_vblank(radeon_t *dev);
 void                          radeon_ov0_draw(svga_t *svga, int displine);
+/* The display's frame f onto line, the line being drawn, as
+   DISP_MERGE_CNTL merges it with the overlay. */
+void radeon_ov0_compose_frame(const radeon_t *dev, const gfx3d_memory_t *vram, const gfx3d_frame_t *f, uint32_t *line);
 
 /* vid_ati_radeon_gpio.c: the GPIO pads, an I2C bus on each pin pair,
    the monitor's EDID on the pair at monitor_pad. */
