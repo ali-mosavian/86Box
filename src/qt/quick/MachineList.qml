@@ -189,11 +189,14 @@ Rectangle {
                 }
                 onDoubleClicked: root.opened(id)
 
-                TapHandler {
+                // Takes the right button from the row, which would click it
+                // too and take the keys back from the menu
+                MouseArea {
+                    anchors.fill: parent
                     acceptedButtons: Qt.RightButton
-                    onTapped: eventPoint => {
+                    onClicked: mouse => {
                         root.selectedId = parent.id
-                        root.menuRequested(parent.id, eventPoint.scenePosition)
+                        root.menuRequested(parent.id, mapToItem(null, mouse.x, mouse.y))
                     }
                 }
             }

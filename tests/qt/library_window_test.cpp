@@ -1298,6 +1298,28 @@ TEST_F(LibraryWindow, ARightClickOnEmptySpaceOffersANewMachine)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* Escape closes a machine's right-click menu every time, not only the
+   first: a right click on a row of the list doesn't also click it, which
+   gave the list the keys back from the menu */
+TEST_F(LibraryWindow, EscapeClosesEveryRightClickMenu)
+{
+    library.add(machine("a", "Alpha"));
+    library.add(machine("b", "Boss"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    for (const QString &view : { QStringLiteral("list"), QStringLiteral("table") }) {
+        window->setProperty("view", view);
+        settle(window);
+        for (const QString &name : { QStringLiteral("Alpha"), QStringLiteral("Boss"), QStringLiteral("Boss") }) {
+            ASSERT_TRUE(openMenu(window, name)) << qPrintable(view + QLatin1Char(' ') + name);
+            QTest::keyClick(window, Qt::Key_Escape);
+            ASSERT_TRUE(QTest::qWaitFor([window] { return popupTexts(window).isEmpty(); }, 2000)) << qPrintable(view + QLatin1Char(' ') + name);
+        }
+    }
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 int
 main(int argc, char **argv)
 {
