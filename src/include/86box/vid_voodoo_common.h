@@ -277,6 +277,7 @@ typedef struct texture_t {
     ATOMIC_INT refcount_r[4];
     int        is16;
     uint32_t   lookup; /* the checksum of the palette or NCC table its texels decoded through */
+    uint32_t   level_base[LOD_MAX + 1]; /* where each level it decoded lay */
     uint32_t   addr_start[4];
     uint32_t   addr_end[4];
     uint32_t  *data;

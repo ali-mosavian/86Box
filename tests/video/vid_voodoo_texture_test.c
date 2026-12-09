@@ -95,26 +95,35 @@ set_format(voodoo_t *voodoo, int format)
     voodoo_recalc_tex12(voodoo, 0);
 }
 
-/* Byte n of the texture's one texel, where the format's layout puts level 8. */
+/* The one level the texture has: its lowest. */
+static int
+level(const voodoo_t *voodoo)
+{
+    return (voodoo->params.tLOD[0] >> 2) & 15;
+}
+
+/* Byte n of the level's first texel, where the layout puts it. */
 static uint8_t *
 texel_byte(voodoo_t *voodoo, int n)
 {
-    return &voodoo->tex_mem[0][voodoo->params.tex_base[0][8] + n];
+    voodoo_recalc_tex12(voodoo, 0);
+    return &voodoo->tex_mem[0][voodoo->params.tex_base[0][level(voodoo)] + n];
 }
 
-/* The texel at 0 as the cache gives it, the render threads done with it after. */
+/* The level's first texel as the cache gives it, the render threads done with it after. */
 static uint32_t
 cached_texel(voodoo_t *voodoo)
 {
     texture_t *tex;
 
+    voodoo_recalc_tex12(voodoo, 0);
     voodoo_use_texture(voodoo, &voodoo->params, 0);
     tex                = &voodoo->texture_cache[0][voodoo->params.tex_entry[0]];
     tex->refcount_r[0] = tex->refcount;
-    return tex->data[texture_offset[8]];
+    return tex->data[texture_offset[level(voodoo)]];
 }
 
-/* The texel at 0 decoded with the cache emptied first. */
+/* The level's first texel decoded with the cache emptied first. */
 static uint32_t
 fresh_texel(voodoo_t *voodoo)
 {
@@ -210,6 +219,24 @@ test_format_changed(voodoo_t *voodoo)
     check_follows(voodoo, "I8 read as A8", before);
 }
 
+/* With multiple base addresses (tLOD bit 24) level 1 lies at texBaseAddr1: another address there is another texture,
+   texBaseAddr the same. */
+static void
+test_level_base_moved(voodoo_t *voodoo)
+{
+    uint32_t before;
+
+    voodoo->params.tLOD[0] = LOD_TMULTIBASEADDR | (1 << 2) | (1 << 8);
+    set_format(voodoo, TEX_I8);
+    voodoo->params.texBaseAddr1[0] = 0x10000;
+    *texel_byte(voodoo, 0)         = 0x10;
+    before                         = fresh_texel(voodoo);
+    voodoo->params.texBaseAddr1[0] = 0x20000;
+    *texel_byte(voodoo, 0)         = 0x20;
+    check_follows(voodoo, "texBaseAddr1 moved", before);
+    voodoo->params.tLOD[0] = (8 << 2) | (8 << 8);
+}
+
 int
 main(void)
 {
@@ -219,6 +246,7 @@ main(void)
     test_ncc_table_selected(voodoo);
     test_palette_rotated(voodoo);
     test_format_changed(voodoo);
+    test_level_base_moved(voodoo);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

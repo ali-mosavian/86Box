@@ -376,6 +376,17 @@ texture_lookup(voodoo_t *voodoo, const voodoo_params_t *params, int tmu)
     }
 }
 
+/* Whether a cache entry decoded its levels from where the texture's levels lie now: with multiple base addresses
+   (tLOD bit 24) levels 1, 2 and 3 on lie at addresses of their own. */
+static int
+texture_levels_match(const texture_t *tex, const voodoo_params_t *params, int tmu, int lod_min, int lod_max)
+{
+    for (int lod = lod_min; lod <= lod_max; lod++)
+        if (tex->level_base[lod] != params->tex_base[tmu][lod])
+            return 0;
+    return 1;
+}
+
 void
 voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
 {
@@ -387,8 +398,8 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
     uint32_t lookup;
     uint32_t layout;
 
-    lod_min = (params->tLOD[tmu] >> 2) & 15;
-    lod_max = (params->tLOD[tmu] >> 8) & 15;
+    lod_min = MIN((params->tLOD[tmu] >> 2) & 15, 8);
+    lod_max = MIN((params->tLOD[tmu] >> 8) & 15, 8);
     lookup  = texture_lookup(voodoo, params, tmu);
 
     if ((voodoo->params.tLOD[tmu] & LOD_SPLIT) && (voodoo->params.tLOD[tmu] & LOD_ODD) && voodoo_tlod_uses_multibase(voodoo, tmu))
@@ -400,7 +411,8 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
 
     /*Try to find texture in cache*/
     for (c = 0; c < TEX_CACHE_MAX; c++) {
-        if (voodoo->texture_cache[tmu][c].base == addr && voodoo->texture_cache[tmu][c].layout == layout && voodoo->texture_cache[tmu][c].lookup == lookup) {
+        if (voodoo->texture_cache[tmu][c].base == addr && voodoo->texture_cache[tmu][c].layout == layout && voodoo->texture_cache[tmu][c].lookup == lookup
+            && texture_levels_match(&voodoo->texture_cache[tmu][c], params, tmu, lod_min, lod_max)) {
             params->tex_entry[tmu] = c;
             voodoo->texture_cache[tmu][c].refcount++;
             return;
@@ -429,14 +441,12 @@ voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu)
         voodoo->texture_cache[tmu][c].base = params->texBaseAddr[tmu];
     voodoo->texture_cache[tmu][c].layout = layout;
     voodoo->texture_cache[tmu][c].lookup = lookup;
+    for (int lod = lod_min; lod <= lod_max; lod++)
+        voodoo->texture_cache[tmu][c].level_base[lod] = params->tex_base[tmu][lod];
 
-    lod_min = (params->tLOD[tmu] >> 2) & 15;
-    lod_max = (params->tLOD[tmu] >> 8) & 15;
 #if 0
     voodoo_texture_log("  add new texture to %i tformat=%i %08x LOD=%i-%i tmu=%i\n", c, voodoo->params.tformat[tmu], params->texBaseAddr[tmu], lod_min, lod_max, tmu);
 #endif
-    lod_min = MIN(lod_min, 8);
-    lod_max = MIN(lod_max, 8);
     uint32_t texture_mask = voodoo_tmu_texture_mask(voodoo, tmu);
     for (int lod = lod_min; lod <= lod_max; lod++) {
         uint32_t     *base     = &voodoo->texture_cache[tmu][c].data[texture_offset[lod]];

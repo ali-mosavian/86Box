@@ -91,13 +91,14 @@ established.
 - TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
   uncombined. Only the two-TMU path runs each TMU's combine.
 - Texture cache. A texture is decoded to ARGB once and taken again while
-  its base, its layout and format bits of tLOD and textureMode, and the
-  table it decoded through (the palette or the selected NCC table, by
-  an order-sensitive checksum) are the same; the hardware decodes each
-  texel as it samples it. The key had no format and no NCC table, and
-  an XOR of the palette, so a new NCC table, the other one selected, a
-  rotated palette or another format left old texels. Found by the
-  tdglide guest program's NCC cases.
+  each level's address, its layout and format bits of tLOD and
+  textureMode, and the table it decoded through (the palette or the
+  selected NCC table, by an order-sensitive checksum) are the same; the
+  hardware decodes each texel as it samples it. The key had no format,
+  no NCC table and only texBaseAddr, and an XOR of the palette, so a new
+  NCC table, the other one selected, a rotated palette, another format
+  or a level moved under tLOD's multiple base addresses left old texels.
+  Found by the tdglide guest program's NCC cases.
 - TMU configuration (`trexInit1` bit 18). The TMU sends its configuration
   word in place of its texel, a byte to a channel with blue lowest. Glide
   sets the bit while it probes a board; a Voodoo2's word is 8D1h.
