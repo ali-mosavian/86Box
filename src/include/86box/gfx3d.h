@@ -2094,8 +2094,13 @@ extern void gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay
    copies of its description, palette, kernels and memory struct, each on the worker of its row y. Its pixels are
    the caller's again once gfx3d_scanout_finish returns, which the caller calls before anything else draws over
    them, before the frame is shown, and before memory other than mem that a description points at changes. A
-   queued line reads memory as it holds when its worker reaches it. threads < 0: as GFX3D_SCANOUT says, 2 without
-   it; 0 composes each line at once. */
+   queued line reads memory as it holds when its worker reaches it. threads: the workers, 0 composing each line at
+   once; GFX3D_SCANOUT_SETTING as GFX3D_SCANOUT says (a count, or "defer"), 2 without it; GFX3D_SCANOUT_DEFERRED no
+   worker, the lines queued composing at the finish on the caller's thread, so that a finish missing shows every
+   time. */
+#define GFX3D_SCANOUT_SETTING  (-1)
+#define GFX3D_SCANOUT_DEFERRED (-2)
+
 typedef struct gfx3d_scanout_t gfx3d_scanout_t;
 
 extern gfx3d_scanout_t *gfx3d_scanout_create(int threads);

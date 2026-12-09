@@ -14,7 +14,10 @@
  *          description, the palette and kernels it points at and the
  *          memory, so the emulation thread only describes. A line goes
  *          to the worker of its row, so two lines over one row compose
- *          in order. Its pixels are the chip's again once
+ *          in order. Deferred, there is no worker: the lines wait for
+ *          the finish, which composes them, so a finish missing shows
+ *          on every run rather than on a slow one. Its pixels are the
+ *          chip's again once
  *          gfx3d_scanout_finish returns: the chip finishes before
  *          anything else draws over them, before the frame is shown and
  *          before memory other than the one composed from that a
@@ -51,7 +54,8 @@ typedef struct scanout_line_t {
     int                     right;
 } scanout_line_t;
 
-/* A worker and its queue: line n at n mod SCANOUT_LINES, those from done to queued waiting. */
+/* A worker and its queue: line n at n mod SCANOUT_LINES, those from done to queued waiting. Without a thread the
+   finish composes them. */
 typedef struct scanout_worker_t {
     thread_t       *thread;
     event_t        *wake;    /* a line queued, or closing */
@@ -65,8 +69,19 @@ typedef struct scanout_worker_t {
 
 struct gfx3d_scanout_t {
     unsigned int     workers; /* 0: each line at once */
+    int              deferred;
     scanout_worker_t worker[SCANOUT_WORKERS];
 };
+
+/* Composes a worker's next line. */
+static void
+compose_next(scanout_worker_t *w, unsigned int done)
+{
+    const scanout_line_t *l = &w->lines[done % SCANOUT_LINES];
+
+    gfx3d_compose_overlay(&l->mem, &l->overlay, l->y, l->line, l->left, l->right);
+    atomic_store(&w->done, done + 1);
+}
 
 static void
 scanout_thread(void *param)
@@ -77,10 +92,7 @@ scanout_thread(void *param)
         const unsigned int done = atomic_load(&w->done);
 
         if (done != atomic_load(&w->queued)) {
-            const scanout_line_t *l = &w->lines[done % SCANOUT_LINES];
-
-            gfx3d_compose_overlay(&l->mem, &l->overlay, l->y, l->line, l->left, l->right);
-            atomic_store(&w->done, done + 1);
+            compose_next(w, done);
             if ((done + 1) == atomic_load(&w->queued))
                 thread_set_event(w->drained);
             continue;
@@ -96,12 +108,17 @@ scanout_thread(void *param)
     }
 }
 
-/* Waits for the lines queued on a worker. */
+/* Waits for the lines queued on a worker, or composes them when it has no thread. */
 static void
 worker_finish(scanout_worker_t *w)
 {
     const unsigned int queued = atomic_load(&w->queued);
 
+    if (!w->thread) {
+        for (unsigned int done = atomic_load(&w->done); done != queued; done++)
+            compose_next(w, done);
+        return;
+    }
     while (atomic_load(&w->done) != queued) {
         thread_reset_event(w->drained);
         if (atomic_load(&w->done) == queued)
@@ -126,9 +143,11 @@ worker_close(scanout_worker_t *w)
 }
 
 static int
-worker_open(scanout_worker_t *w)
+worker_open(scanout_worker_t *w, int threaded)
 {
-    w->lines   = (scanout_line_t *) calloc(SCANOUT_LINES, sizeof(scanout_line_t));
+    w->lines = (scanout_line_t *) calloc(SCANOUT_LINES, sizeof(scanout_line_t));
+    if (!threaded)
+        return w->lines != NULL;
     w->wake    = thread_create_event();
     w->drained = thread_create_event();
     if (!w->lines || !w->wake || !w->drained)
@@ -137,12 +156,14 @@ worker_open(scanout_worker_t *w)
     return w->thread != NULL;
 }
 
-/* The workers GFX3D_SCANOUT asks for: 0 composes each line at once, on the caller's thread. */
+/* What GFX3D_SCANOUT asks for: a count of workers, 0 composing each line at once, or "defer". */
 static int
-scanout_threads(void)
+scanout_setting(void)
 {
     const char *env = getenv("GFX3D_SCANOUT");
 
+    if (env && !strcmp(env, "defer"))
+        return GFX3D_SCANOUT_DEFERRED;
     return (env && (*env >= '0') && (*env <= '9')) ? atoi(env) : SCANOUT_DEFAULT;
 }
 
@@ -153,11 +174,15 @@ gfx3d_scanout_create(int threads)
 
     if (!s)
         return NULL;
-    if (threads < 0)
-        threads = scanout_threads();
-    threads = (threads > SCANOUT_WORKERS) ? SCANOUT_WORKERS : threads;
+    if (threads == GFX3D_SCANOUT_SETTING)
+        threads = scanout_setting();
+    if (threads == GFX3D_SCANOUT_DEFERRED) {
+        s->deferred = 1;
+        threads     = 1;
+    }
+    threads = (threads < 0) ? 0 : (threads > SCANOUT_WORKERS) ? SCANOUT_WORKERS : threads;
     for (int i = 0; i < threads; i++) {
-        if (!worker_open(&s->worker[i])) {
+        if (!worker_open(&s->worker[i], !s->deferred)) {
             worker_close(&s->worker[i]);
             memset(&s->worker[i], 0, sizeof(s->worker[i]));
             break;

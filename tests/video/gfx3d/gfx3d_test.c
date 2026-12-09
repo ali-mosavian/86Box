@@ -14500,19 +14500,21 @@ test_compose_overlay(void)
 }
 
 /* A frame's overlay lines queued on three workers at once, keyed and through kernels or two taps, each as
-   gfx3d_compose_overlay composes it, the caller's memory struct its source names gone once queued; and composed at
-   once without workers. */
+   gfx3d_compose_overlay composes it, the caller's memory struct its source names gone once queued; composed at once
+   without workers; and deferred, untouched until the finish composes them. */
 static void
 test_scanout_lines(void)
 {
     enum { SO_ROWS = 120, SO_WIDTH = 160 };
     static uint32_t                lines[SO_ROWS][SO_WIDTH];
     static uint32_t                expected[SO_ROWS][SO_WIDTH];
+    static uint32_t                before[SO_ROWS][SO_WIDTH];
     static gfx3d_overlay_kernels_t kernels;
     const gfx3d_memory_t           mem = { scan, SCAN };
 
-    for (int round = 0; round < 8; round++) {
-        gfx3d_scanout_t *s      = gfx3d_scanout_create((round < 6) ? 3 : 0);
+    for (int round = 0; round < 10; round++) {
+        const int        defer  = round >= 8;
+        gfx3d_scanout_t *s      = gfx3d_scanout_create(defer ? GFX3D_SCANOUT_DEFERRED : (round < 6) ? 3 : 0);
         gfx3d_memory_t   caller = mem;
         gfx3d_overlay_t  o;
 
@@ -14549,12 +14551,14 @@ test_scanout_lines(void)
         }
         for (int y = 0; y < SO_ROWS; y++)
             for (int x = 0; x < SO_WIDTH; x++)
-                lines[y][x] = expected[y][x] = scan_next();
+                lines[y][x] = expected[y][x] = before[y][x] = scan_next();
         for (int y = 0; y < SO_ROWS; y++) {
             gfx3d_compose_overlay(&caller, &o, y, expected[y], 0, SO_WIDTH);
             gfx3d_scanout_overlay(s, &caller, &o, y, lines[y], 0, SO_WIDTH);
         }
         memset(&caller, 0, sizeof(caller));
+        if (defer)
+            CHECK(!memcmp(lines, before, sizeof(lines)) && memcmp(lines, expected, sizeof(lines)));
         gfx3d_scanout_finish(s);
         CHECK(!memcmp(lines, expected, sizeof(lines)));
         gfx3d_scanout_close(s);
