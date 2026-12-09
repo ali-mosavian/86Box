@@ -2075,19 +2075,11 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     break;
 
                 case SST_fbiPixelsIn:
-                    ret = voodoo->fbiPixelsIn & 0xffffff;
-                    break;
                 case SST_fbiChromaFail:
-                    ret = voodoo->fbiChromaFail & 0xffffff;
-                    break;
                 case SST_fbiZFuncFail:
-                    ret = voodoo->fbiZFuncFail & 0xffffff;
-                    break;
                 case SST_fbiAFuncFail:
-                    ret = voodoo->fbiAFuncFail & 0xffffff;
-                    break;
                 case SST_fbiPixelsOut:
-                    ret = voodoo->fbiPixelsOut & 0xffffff;
+                    ret = voodoo_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
                     break;
 
                 default:

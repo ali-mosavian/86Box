@@ -98,8 +98,12 @@ established.
   `grSstPerfStats`, and that write cleared them. A fast fill counts its
   pixels in fbiPixelsOut whatever the RGB mask (5.35), an SLI board the
   rows it keeps; it counted none. Found by the DOS Glide guest cases on
-  a Voodoo Graphics. The recompilers still count only fbiPixelsIn, and
-  gfx3d counts nothing.
+  a Voodoo Graphics.
+- Each render thread counts into its own set of counters, and a read
+  sums the sets. The threads shared one set, unlocked, and lost up to
+  two fifths of the counts drawing at once. nopCMD clears them once the
+  triangles before it are drawn; it cleared them while the render
+  threads still drew. gfx3d counts nothing yet.
 
 ## SLI
 

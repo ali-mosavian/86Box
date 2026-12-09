@@ -631,7 +631,7 @@ lfb_pixel_direct(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb, u
 {
     if (px->carries & LFB_WRITE_COLOUR) {
         *fb = do_dither(&voodoo->params, px->colour, px->x, y);
-        voodoo->fbiPixelsOut++;
+        voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][VOODOO_PIXELS_OUT]++;
     }
     if ((px->carries & LFB_WRITE_ALPHA) && (voodoo->params.fbzMode & FBZ_ALPHA_ENABLE))
         *aux = px->alpha;
@@ -660,6 +660,7 @@ lfb_pixel_pipeline(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb,
     const int32_t          w_depth    = voodoo_w_depth(w);
     const int32_t          new_depth  = voodoo_pixel_depth(params, z, w_depth);
     rgba8_t                write_data = px->colour;
+    uint32_t              *counts     = voodoo->pixel_counters[VOODOO_FIFO_COUNTERS];
     int                    colbfog_r;
     int                    colbfog_g;
     int                    colbfog_b;
@@ -669,11 +670,11 @@ lfb_pixel_pipeline(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb,
     if (params->fbzMode & FBZ_DEPTH_ENABLE) {
         uint16_t old_depth = *aux;
 
-        DEPTH_TEST(voodoo_depth_compared(params, new_depth));
+        DEPTH_TEST(voodoo_depth_compared(params, new_depth), counts[VOODOO_Z_FAIL]);
     }
 
     if ((params->fbzMode & FBZ_CHROMAKEY) && write_data.r == params->chromaKey_r && write_data.g == params->chromaKey_g && write_data.b == params->chromaKey_b) {
-        voodoo->fbiChromaFail++;
+        counts[VOODOO_CHROMA_FAIL]++;
         goto skip_pixel;
     }
 
@@ -687,7 +688,7 @@ lfb_pixel_pipeline(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb,
         lfb_fog(params, &write_data, z, w, w_depth, px->alpha);
 
     if (params->alphaMode & 1)
-        ALPHA_TEST(write_data.a);
+        ALPHA_TEST(write_data.a, counts[VOODOO_A_FAIL]);
 
     if (params->alphaMode & (1 << 4)) {
         const uint16_t dat    = *fb;
@@ -721,7 +722,7 @@ lfb_pixel_pipeline(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb,
         default:
             break;
     }
-    voodoo->fbiPixelsOut++;
+    counts[VOODOO_PIXELS_OUT]++;
 
 skip_pixel:
     return;

@@ -95,8 +95,8 @@ typedef struct voodoo_state_t {
 
     uint32_t stipple;
 
-    /* the pixel counters the recompiled code keeps for a span, as pixel_count: the pixels written, and those the
-       chroma key, the depth test and the alpha test drop */
+    /* the pixel counters kept for a span, as pixel_count: the pixels written, and those the chroma key, the depth
+       test and the alpha test drop */
     int pixels_out, chroma_fail, z_fail, a_fail;
 } voodoo_state_t;
 
@@ -1173,9 +1173,8 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 int x_tiled = (x & 63) | ((x >> 6) * 128 * 32 / 2);
                 start_x     = x;
                 state->x    = x;
-                voodoo->pixel_count[odd_even]++;
-                voodoo->texel_count[odd_even] += texels;
-                voodoo->fbiPixelsIn++;
+                state->pixel_count++;
+                state->texel_count += texels;
 
                 voodoo_render_log("  X=%03i T=%08x\n", x, state->tmu0_t);
 #if 0
@@ -1232,7 +1231,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     if (params->fbzMode & FBZ_DEPTH_ENABLE) {
                         uint16_t old_depth = params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x];
 
-                        DEPTH_TEST(voodoo_depth_compared(params, new_depth));
+                        DEPTH_TEST(voodoo_depth_compared(params, new_depth), state->z_fail);
                     }
 
                     dat    = params->col_tiled ? fb_mem[x_tiled] : fb_mem[x];
@@ -1312,7 +1311,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     }
 
                     if ((params->fbzMode & FBZ_CHROMAKEY) && cother_r == params->chromaKey_r && cother_g == params->chromaKey_g && cother_b == params->chromaKey_b) {
-                        voodoo->fbiChromaFail++;
+                        state->chroma_fail++;
                         goto skip_pixel;
                     }
 
@@ -1501,7 +1500,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         APPLY_FOG(src_r, src_g, src_b, state->z, state->ia, state->w);
 
                     if (params->alphaMode & 1)
-                        ALPHA_TEST(src_a);
+                        ALPHA_TEST(src_a, state->a_fail);
 
                     if (params->alphaMode & (1 << 4)) {
                         if (dithersub && !dither2x2 && voodoo->dithersub_enabled) {
@@ -1555,7 +1554,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         }
                     }
                 }
-                voodoo->fbiPixelsOut++;
+                state->pixels_out++;
 skip_pixel:
                 if (state->xdir > 0) {
                     state->ir += params->dRdX;
@@ -1591,11 +1590,11 @@ skip_pixel:
 
         voodoo->pixel_count[odd_even] += state->pixel_count;
         voodoo->texel_count[odd_even] += state->texel_count;
-        voodoo->fbiPixelsIn += state->pixel_count;
-        voodoo->fbiPixelsOut += state->pixels_out;
-        voodoo->fbiChromaFail += state->chroma_fail;
-        voodoo->fbiZFuncFail += state->z_fail;
-        voodoo->fbiAFuncFail += state->a_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_PIXELS_IN] += state->pixel_count;
+        voodoo->pixel_counters[odd_even][VOODOO_CHROMA_FAIL] += state->chroma_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_Z_FAIL] += state->z_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_A_FAIL] += state->a_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_PIXELS_OUT] += state->pixels_out;
 
         if (voodoo->params.draw_offset == voodoo->params.front_offset && !SLI_ENABLED) {
             if ((real_y >= 0) && (real_y < 2048))

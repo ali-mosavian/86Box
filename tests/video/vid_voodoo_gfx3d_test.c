@@ -1102,7 +1102,7 @@ check_lfb_counters(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
     lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
     voodoo->lfbMode     = LFB_FORMAT_RGB565;
-    voodoo->fbiPixelsIn = voodoo->fbiPixelsOut = voodoo->fbiChromaFail = 0;
+    memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
     memset(voodoo->fb_mem, 0, FB_SIZE);
     lfb_path_begin(voodoo, g, 0);
     voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, 4, 3), 0x12345678, voodoo);
@@ -1112,9 +1112,11 @@ check_lfb_counters(voodoo_t *voodoo, voodoo_gfx3d_t *g)
     voodoo->params.chromaKey_g = rgb565[0x5678].g;
     voodoo->params.chromaKey_b = rgb565[0x5678].b;
     voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, 6, 3), 0x12345678, voodoo);
-    if (voodoo->fbiPixelsOut != 3 || voodoo->fbiChromaFail != 1 || voodoo->fbiPixelsIn != 0) {
+    if (voodoo_pixel_counter(voodoo, VOODOO_PIXELS_OUT) != 3 || voodoo_pixel_counter(voodoo, VOODOO_CHROMA_FAIL) != 1
+        || voodoo_pixel_counter(voodoo, VOODOO_PIXELS_IN) != 0) {
         fprintf(stderr, "lfb counters: pixels out %u, chroma fails %u, pixels in %u; expected 3, 1, 0\n",
-                voodoo->fbiPixelsOut, voodoo->fbiChromaFail, voodoo->fbiPixelsIn);
+                voodoo_pixel_counter(voodoo, VOODOO_PIXELS_OUT), voodoo_pixel_counter(voodoo, VOODOO_CHROMA_FAIL),
+                voodoo_pixel_counter(voodoo, VOODOO_PIXELS_IN));
         failures++;
     }
     voodoo->gfx3d = NULL;

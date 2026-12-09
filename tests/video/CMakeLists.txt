@@ -224,6 +224,10 @@ if(BUILD_TESTING)
     if(NOT MSVC)
         target_link_libraries(voodoo_codegen_tests PRIVATE m)
     endif()
+    if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(voodoo_codegen_tests PRIVATE Threads::Threads)
+    endif()
     add_test(NAME Voodoo.Codegen COMMAND voodoo_codegen_tests)
 
     # TMS34010 core: known-answer rows, coverage gate, and a boot test that

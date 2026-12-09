@@ -14,45 +14,46 @@ void voodoo_codegen_close(voodoo_t *voodoo);
 
 void voodoo_lod_table_init(void);
 
-#define DEPTH_TEST(comp_depth)                      \
+/* The depth test: on a fail counts in fails and skips the pixel. */
+#define DEPTH_TEST(comp_depth, fails)               \
     do {                                            \
         switch (depth_op) {                         \
             case DEPTHOP_NEVER:                     \
-                voodoo->fbiZFuncFail++;             \
+                fails++;                            \
                 goto skip_pixel;                    \
             case DEPTHOP_LESSTHAN:                  \
                 if (!((comp_depth) < old_depth)) {  \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
             case DEPTHOP_EQUAL:                     \
                 if (!((comp_depth) == old_depth)) { \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
             case DEPTHOP_LESSTHANEQUAL:             \
                 if (!((comp_depth) <= old_depth)) { \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
             case DEPTHOP_GREATERTHAN:               \
                 if (!((comp_depth) > old_depth)) {  \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
             case DEPTHOP_NOTEQUAL:                  \
                 if (!((comp_depth) != old_depth)) { \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
             case DEPTHOP_GREATERTHANEQUAL:          \
                 if (!((comp_depth) >= old_depth)) { \
-                    voodoo->fbiZFuncFail++;         \
+                    fails++;                        \
                     goto skip_pixel;                \
                 }                                   \
                 break;                              \
@@ -126,51 +127,52 @@ voodoo_fog_alpha(const voodoo_params_t *params, int32_t z, int32_t ia, int64_t w
         src_b = CLAMP(src_b);                                        \
     } while (0)
 
-#define ALPHA_TEST(src_a)                   \
-    do {                                    \
-        switch (alpha_func) {               \
-            case AFUNC_NEVER:               \
-                voodoo->fbiAFuncFail++;     \
-                goto skip_pixel;            \
-            case AFUNC_LESSTHAN:            \
-                if (!(src_a < a_ref)) {     \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_EQUAL:               \
-                if (!(src_a == a_ref)) {    \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_LESSTHANEQUAL:       \
-                if (!(src_a <= a_ref)) {    \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_GREATERTHAN:         \
-                if (!(src_a > a_ref)) {     \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_NOTEQUAL:            \
-                if (!(src_a != a_ref)) {    \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_GREATERTHANEQUAL:    \
-                if (!(src_a >= a_ref)) {    \
-                    voodoo->fbiAFuncFail++; \
-                    goto skip_pixel;        \
-                }                           \
-                break;                      \
-            case AFUNC_ALWAYS:              \
-                break;                      \
-        }                                   \
+/* The alpha test: on a fail counts in fails and skips the pixel. */
+#define ALPHA_TEST(src_a, fails)         \
+    do {                                 \
+        switch (alpha_func) {            \
+            case AFUNC_NEVER:            \
+                fails++;                 \
+                goto skip_pixel;         \
+            case AFUNC_LESSTHAN:         \
+                if (!(src_a < a_ref)) {  \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_EQUAL:            \
+                if (!(src_a == a_ref)) { \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_LESSTHANEQUAL:    \
+                if (!(src_a <= a_ref)) { \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_GREATERTHAN:      \
+                if (!(src_a > a_ref)) {  \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_NOTEQUAL:         \
+                if (!(src_a != a_ref)) { \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_GREATERTHANEQUAL: \
+                if (!(src_a >= a_ref)) { \
+                    fails++;             \
+                    goto skip_pixel;     \
+                }                        \
+                break;                   \
+            case AFUNC_ALWAYS:           \
+                break;                   \
+        }                                \
     } while (0)
 
 #define ALPHA_BLEND(src_r, src_g, src_b, src_a)              \

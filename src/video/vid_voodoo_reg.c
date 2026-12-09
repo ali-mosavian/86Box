@@ -604,12 +604,11 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 
         case SST_nopCMD:
             voodoo->cmd_read++;
-            if (val & 1) { /* bit 0 alone clears the pixel counters (5.22): Glide writes 0 to wait for idle */
-                voodoo->fbiPixelsIn   = 0;
-                voodoo->fbiChromaFail = 0;
-                voodoo->fbiZFuncFail  = 0;
-                voodoo->fbiAFuncFail  = 0;
-                voodoo->fbiPixelsOut  = 0;
+            if (val & 1) {
+                /* bit 0 alone clears the pixel counters (5.22), after the triangles before it: Glide writes 0 to wait
+                   for idle */
+                voodoo_wait_for_render_thread_idle(voodoo);
+                memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
             }
             break;
         case SST_fastfillCMD:
@@ -618,7 +617,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                 voodoo_gfx3d_fastfill(voodoo->gfx3d, voodoo, &voodoo->params);
             else
                 voodoo_fastfill(voodoo, &voodoo->params);
-            voodoo->fbiPixelsOut += voodoo_fastfill_pixels(voodoo, &voodoo->params);
+            voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][VOODOO_PIXELS_OUT] += voodoo_fastfill_pixels(voodoo, &voodoo->params);
             voodoo->cmd_read++;
             break;
 

@@ -115,9 +115,24 @@ thread_reset_event(UNUSED(event_t *arg))
 {
 }
 
+/* The board whose queued triangle a render thread draws while the FIFO waits for it, adding 7 to each counter. */
+static voodoo_t *rendering;
+
+static void
+render_queued(voodoo_t *voodoo)
+{
+    if (PARAMS_READ_IDX(voodoo, 0) == PARAMS_WRITE_IDX(voodoo))
+        return;
+    PARAMS_READ_IDX(voodoo, 0) = PARAMS_WRITE_IDX(voodoo);
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        voodoo->pixel_counters[0][c] += 7;
+}
+
 int
 thread_wait_event(UNUSED(event_t *arg), UNUSED(int timeout))
 {
+    if (rendering)
+        render_queued(rendering);
     return 0;
 }
 
@@ -165,18 +180,19 @@ expect(const char *what, uint32_t got, uint32_t want)
 static void
 set_counters(voodoo_t *voodoo, uint32_t v)
 {
-    voodoo->fbiPixelsIn   = v;
-    voodoo->fbiChromaFail = v;
-    voodoo->fbiZFuncFail  = v;
-    voodoo->fbiAFuncFail  = v;
-    voodoo->fbiPixelsOut  = v;
+    memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][c] = v;
 }
 
 static uint32_t
 counters_sum(const voodoo_t *voodoo)
 {
-    return voodoo->fbiPixelsIn + voodoo->fbiChromaFail + voodoo->fbiZFuncFail + voodoo->fbiAFuncFail
-        + voodoo->fbiPixelsOut;
+    uint32_t sum = 0;
+
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        sum += voodoo_pixel_counter(voodoo, c);
+    return sum;
 }
 
 /* Bit 0 of nopCMD alone clears the pixel counters: Glide writes 0 to it to wait for idle, between a triangle and
@@ -191,6 +207,20 @@ check_nop_clears_counters_on_bit_0(voodoo_t *voodoo)
     expect("nopCMD 2: the pixel counters", counters_sum(voodoo), 5 * 7);
     voodoo_reg_writel(SST_nopCMD, 1, voodoo);
     expect("nopCMD 1: the counters", counters_sum(voodoo), 0);
+}
+
+/* nopCMD clears the counters once the triangles before it are drawn, as the command FIFO runs it after them. It
+   cleared them while the render threads were still drawing, whose pixels then counted into the next reading. */
+static void
+check_nop_clears_counters_after_queued_triangles(voodoo_t *voodoo)
+{
+    set_counters(voodoo, 0);
+    PARAMS_WRITE_IDX(voodoo) = PARAMS_READ_IDX(voodoo, 0) + 1;
+    rendering                = voodoo;
+    voodoo_reg_writel(SST_nopCMD, 1, voodoo);
+    render_queued(voodoo); /* the render thread goes on with what is left */
+    rendering = NULL;
+    expect("nopCMD 1 after a queued triangle: the counters", counters_sum(voodoo), 0);
 }
 
 static void
@@ -231,7 +261,7 @@ check_fastfill_counts_pixels_out(voodoo_t *voodoo)
         voodoo_reg_writel(SST_nopCMD, 1, voodoo);
         fastfill(voodoo, fills[n].fbz, 10, 50, 20, 30, 0x1234);
         snprintf(what, sizeof(what), "fill %d: fbiPixelsOut", n);
-        expect(what, voodoo->fbiPixelsOut, fills[n].want);
+        expect(what, voodoo_pixel_counter(voodoo, VOODOO_PIXELS_OUT), fills[n].want);
     }
     voodoo->set        = NULL;
     voodoo->fbiInit1   = 0;
@@ -261,6 +291,7 @@ main(void)
     voodoo_t *voodoo = voodoo_create(VOODOO_1);
 
     check_nop_clears_counters_on_bit_0(voodoo);
+    check_nop_clears_counters_after_queued_triangles(voodoo);
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
     printf("%d failures\n", failures);

@@ -24,6 +24,7 @@
 #ifdef _WIN32
 #    include <windows.h>
 #else
+#    include <pthread.h>
 #    include <sys/mman.h>
 #endif
 
@@ -550,13 +551,10 @@ test_tmu_config_takes_the_texel(voodoo_t *voodoo)
 static void
 counted(voodoo_t *voodoo, const voodoo_params_t *params, int recompiled, uint32_t counts[5])
 {
-    voodoo->fbiPixelsIn = voodoo->fbiChromaFail = voodoo->fbiZFuncFail = voodoo->fbiAFuncFail = voodoo->fbiPixelsOut = 0;
+    memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
     draw(voodoo, params, recompiled);
-    counts[0] = voodoo->fbiPixelsIn;
-    counts[1] = voodoo->fbiChromaFail;
-    counts[2] = voodoo->fbiZFuncFail;
-    counts[3] = voodoo->fbiAFuncFail;
-    counts[4] = voodoo->fbiPixelsOut;
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        counts[c] = voodoo_pixel_counter(voodoo, c);
 }
 
 /* A recompiled triangle counts its pixels as the interpreter does: those written, and those the chroma key, the
@@ -602,6 +600,79 @@ test_recompiled_pixel_counters(voodoo_t *voodoo)
     }
 }
 
+#ifndef _WIN32
+/* One render thread's lines of a triangle, drawn over and over. */
+typedef struct render_lines_t {
+    voodoo_t              *voodoo;
+    const voodoo_params_t *params;
+    int                    odd_even;
+} render_lines_t;
+
+#    define RENDER_LINES_TIMES 2000
+
+static void *
+render_lines(void *arg)
+{
+    const render_lines_t *job = arg;
+
+    for (int i = 0; i < RENDER_LINES_TIMES; i++) {
+        voodoo_params_t copy = *job->params;
+
+        voodoo_triangle(job->voodoo, &copy, job->odd_even);
+    }
+    return NULL;
+}
+
+/* Two render threads draw the even and the odd lines at once, and the pixel counters take every pixel of both, as
+   they do one thread after the other. The threads added to the counters unlocked, and lost counts. */
+static void
+test_render_threads_count_every_pixel(voodoo_t *voodoo)
+{
+    static const char *const names[5] = { "in", "chroma fail", "z fail", "a fail", "out" };
+    voodoo_params_t          params;
+
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | (DEPTHOP_LESSTHAN << 5);
+    params.startZ          = 0xffff << 12;
+    params.dZdX            = -(0x800 << 12);
+    voodoo->render_threads = 2;
+    voodoo->odd_even_mask  = 1;
+    for (int recompiled = 0; recompiled < 2; recompiled++) {
+        render_lines_t jobs[2] = {
+            { voodoo, &params, 0 },
+            { voodoo, &params, 1 }
+        };
+        pthread_t threads[2];
+        uint32_t  want[5];
+        uint32_t  got[5];
+
+        voodoo->use_recompiler = recompiled;
+        memset(voodoo->fb_mem, 0xaa, FB_SIZE);
+        memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
+        render_lines(&jobs[0]);
+        render_lines(&jobs[1]);
+        for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+            want[c] = voodoo_pixel_counter(voodoo, c);
+        memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
+        for (int t = 0; t < 2; t++)
+            pthread_create(&threads[t], NULL, render_lines, &jobs[t]);
+        for (int t = 0; t < 2; t++)
+            pthread_join(threads[t], NULL);
+        for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+            got[c] = voodoo_pixel_counter(voodoo, c);
+        CHECK(want[VOODOO_Z_FAIL] > 0 && want[VOODOO_PIXELS_OUT] > 0);
+        for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+            if (got[c] != want[c]) {
+                fprintf(stderr, "%s, two render threads: %s %u, one after the other %u\n",
+                        recompiled ? "recompiled" : "interpreted", names[c], got[c], want[c]);
+                failures++;
+            }
+    }
+    voodoo->render_threads = 1;
+    voodoo->odd_even_mask  = 0;
+}
+#endif
+
 int
 main(void)
 {
@@ -633,6 +704,9 @@ main(void)
     test_detail_factor(voodoo);
     test_tmu_config_takes_the_texel(voodoo);
     test_recompiled_pixel_counters(voodoo);
+#    ifndef _WIN32
+    test_render_threads_count_every_pixel(voodoo);
+#    endif
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

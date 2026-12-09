@@ -521,19 +521,11 @@ voodoo_readl(uint32_t addr, void *priv)
                 break;
 
             case SST_fbiPixelsIn:
-                temp = voodoo->fbiPixelsIn & 0xffffff;
-                break;
             case SST_fbiChromaFail:
-                temp = voodoo->fbiChromaFail & 0xffffff;
-                break;
             case SST_fbiZFuncFail:
-                temp = voodoo->fbiZFuncFail & 0xffffff;
-                break;
             case SST_fbiAFuncFail:
-                temp = voodoo->fbiAFuncFail & 0xffffff;
-                break;
             case SST_fbiPixelsOut:
-                temp = voodoo->fbiPixelsOut & 0xffffff;
+                temp = voodoo_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
                 break;
 
             case SST_fbiInit4:

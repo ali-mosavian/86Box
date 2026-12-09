@@ -102,6 +102,19 @@ enum {
     FIFO_WRITEL_2DREG = (0x05 << 24)
 };
 
+/* The pixel counters, in the order of their registers, fbiPixelsIn to fbiPixelsOut (SST-1 spec 5.31 to 5.35). */
+enum {
+    VOODOO_PIXELS_IN,
+    VOODOO_CHROMA_FAIL,
+    VOODOO_Z_FAIL,
+    VOODOO_A_FAIL,
+    VOODOO_PIXELS_OUT,
+    VOODOO_PIXEL_COUNTERS
+};
+
+/* The set of pixel counters the FIFO thread adds to, after the render threads' four. */
+#define VOODOO_FIFO_COUNTERS 4
+
 #define PARAM_SIZE       1024
 #define PARAM_MASK       (PARAM_SIZE - 1)
 #define PARAM_ENTRY_SIZE (1 << 31)
@@ -533,11 +546,9 @@ typedef struct voodoo_t {
 
     uint32_t last_write_addr;
 
-    uint32_t fbiPixelsIn;
-    uint32_t fbiChromaFail;
-    uint32_t fbiZFuncFail;
-    uint32_t fbiAFuncFail;
-    uint32_t fbiPixelsOut;
+    /* the pixel counters: a set for each render thread and one for what the FIFO thread draws, which only that
+       thread adds to; voodoo_pixel_counter() sums them */
+    uint32_t pixel_counters[VOODOO_FIFO_COUNTERS + 1][VOODOO_PIXEL_COUNTERS];
 
     uint32_t bltSrcBaseAddr;
     uint32_t bltDstBaseAddr;
@@ -802,6 +813,17 @@ typedef struct voodoo_t {
     void   *priv;
     uint8_t monitor_index;
 } voodoo_t;
+
+/* A pixel counter's register: what every thread has counted, held to its 24 bits. */
+static inline uint32_t
+voodoo_pixel_counter(const voodoo_t *voodoo, int counter)
+{
+    uint32_t sum = 0;
+
+    for (int set = 0; set <= VOODOO_FIFO_COUNTERS; set++)
+        sum += voodoo->pixel_counters[set][counter];
+    return sum & 0xffffff;
+}
 
 static inline int
 voodoo_fifo_empty(const voodoo_t *voodoo)
