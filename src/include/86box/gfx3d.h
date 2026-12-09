@@ -156,6 +156,13 @@ typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_ADD /* the alpha going into the blend plus the destination's, held to 255 */
 } gfx3d_dest_alpha_t;
 
+/* The primitives a state smooths (gfx3d_state_t's smooth), a bit each. */
+typedef enum gfx3d_smooth_t {
+    GFX3D_SMOOTH_POINTS   = 1,
+    GFX3D_SMOOTH_LINES    = 2,
+    GFX3D_SMOOTH_POLYGONS = 4
+} gfx3d_smooth_t;
+
 /* How a draw dithers each colour channel c to the b bits the destination keeps of it, by the threshold t, 0 to 15, of
    its dither matrix at the pixel. */
 typedef enum gfx3d_dither_kind_t {
@@ -967,6 +974,15 @@ typedef struct gfx3d_state_t {
     int                blend_wrap;    /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
+    /* gfx3d_smooth_t bits: a primitive of a kind set draws each pixel where it holds any of 16 points, a 4 x 4 grid at
+       the centres of the pixel's sixteenths, its alpha after the texture, colour sum and fog weighed by the n it holds,
+       (alpha * n + 8) / 16, before the alpha test and the blend, as OpenGL applies a smoothed point's, line's or
+       polygon's coverage (OpenGL 1.5, "Antialiasing Application"): a point of gfx3d_point the disc of its size, a line
+       the rectangle of its width, at least 1, along it, unstippled, and a triangle itself, its attributes as its planes
+       have them at each pixel's centre; gfx3d_point's square of an unsmoothed point is no polygon. Of two triangles
+       sharing an edge, one holds a sample right on it. No multisample, no coverage mask; the interpreter draws the
+       smoothed primitives, and a state's others as it has none. */
+    uint8_t smooth;
     /* the depth buffer holds the destination alpha in its words' low byte, as the 3dfx Voodoo's alpha planes: a blend
        and dest_alpha read the destination alpha there, and a depth write stores the alpha the pixel leaves, its other
        bits 0, in place of its depth, after the colour */

@@ -1006,6 +1006,11 @@ gfx3d_blend_constant(gfx3d_blend_t f)
     return (f >= GFX3D_BLEND_CONST_COLOR) && (f <= GFX3D_BLEND_INV_CONST_ALPHA);
 }
 
+/* A point gfx3d_point draws smoothed (gfx3d_state_t's smooth): the disc of its size about v, every pixel v's
+   attributes; returns the pixels drawn inside the clip rectangle, before depth and alpha tests. */
+extern unsigned int gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v,
+                                            float size, float pixel_center);
+
 /* Whether a blend operation reads the source as a two's complement byte, its factors unread. */
 static inline int
 gfx3d_blend_op_signed(gfx3d_blend_op_t op)

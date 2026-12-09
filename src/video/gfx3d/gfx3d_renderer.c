@@ -271,6 +271,39 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     return covered;
 }
 
+/* A point smoothed (gfx3d_state_t's smooth), drawn in memory: the box about it, half its size out. */
+__attribute__((noinline)) static gfx3d_coverage_t
+smooth_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
+             float pixel_center)
+{
+    const float      half = (size > 0.0f) ? (size * 0.5f) : 0.0f;
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
+    gfx3d_coverage_t covered = { 0, 0 };
+    unsigned int     pixels;
+
+    if (span_state(state))
+        return covered;
+    nwrites = draw_in_memory(renderer, state, bound(v->x - half, -1, state->clip_left), bound(v->y - half, -1, state->clip_top),
+                             bound(v->x + half, 1, state->clip_right), bound(v->y + half, 1, state->clip_bottom), writes);
+    pixels  = gfx3d_draw_smooth_point(&renderer->mem, state, v, size, pixel_center);
+    after_memory(renderer, writes, nwrites);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+/* A point under polygon smoothing alone: its square, no polygon, unsmoothed. */
+__attribute__((noinline)) static gfx3d_coverage_t
+square_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
+             float pixel_center)
+{
+    gfx3d_state_t square = *state;
+
+    square.smooth = 0;
+    return gfx3d_point(renderer, &square, v, size, pixel_center);
+}
+
 gfx3d_coverage_t
 gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
             float pixel_center)
@@ -280,6 +313,10 @@ gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_
     gfx3d_coverage_t first;
     gfx3d_coverage_t second;
 
+    if (state->smooth & GFX3D_SMOOTH_POINTS)
+        return smooth_point(renderer, state, v, size, pixel_center);
+    if (state->smooth & GFX3D_SMOOTH_POLYGONS)
+        return square_point(renderer, state, v, size, pixel_center);
     for (int i = 0; i < 4; i++) {
         c[i]   = *v;
         c[i].x = (i & 1) ? (v->x + half) : (v->x - half);
@@ -319,40 +356,6 @@ stipple_advance(gfx3d_line_stipple_t *stipple, uint32_t pixels)
         gfx3d_line_place_advance(&stipple->position, &stipple->repeated, stipple->length, stipple->repeat, pixels);
 }
 
-/* gfx3d_stippled_line but for moving the stipple on. */
-static gfx3d_coverage_t
-line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
-{
-    gfx3d_coverage_t covered = { 0, 0 };
-
-    if (span_state(state))
-        return covered;
-    if (renderer->coverage)
-        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center, stipple));
-    if (!renderer->ops->draw_line
-        || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center, stipple))
-        line_refused(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
-    return covered;
-}
-
-gfx3d_coverage_t
-gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-           int last_pixel, float pixel_center)
-{
-    return line(renderer, state, v0, v1, last_pixel, pixel_center, NULL);
-}
-
-gfx3d_coverage_t
-gfx3d_stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
-                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, gfx3d_line_stipple_t *stipple)
-{
-    const gfx3d_coverage_t covered = line(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
-
-    stipple_advance(stipple, gfx3d_line_walked(v0, v1, last_pixel, pixel_center));
-    return covered;
-}
-
 /* gfx3d_stippled_wide_line but for moving the stipple on. */
 static gfx3d_coverage_t
 wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
@@ -375,6 +378,42 @@ wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_ve
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+/* gfx3d_stippled_line but for moving the stipple on. */
+static gfx3d_coverage_t
+line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
+{
+    gfx3d_coverage_t covered = { 0, 0 };
+
+    if (span_state(state))
+        return covered;
+    if (state->smooth & GFX3D_SMOOTH_LINES) /* drawn in memory, half a pixel about it */
+        return wide_line(renderer, state, v0, v1, 1.0f, pixel_center, NULL);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center, stipple));
+    if (!renderer->ops->draw_line
+        || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center, stipple))
+        line_refused(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
+    return covered;
+}
+
+gfx3d_coverage_t
+gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           int last_pixel, float pixel_center)
+{
+    return line(renderer, state, v0, v1, last_pixel, pixel_center, NULL);
+}
+
+gfx3d_coverage_t
+gfx3d_stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, gfx3d_line_stipple_t *stipple)
+{
+    const gfx3d_coverage_t covered = line(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
+
+    stipple_advance(stipple, gfx3d_line_walked(v0, v1, last_pixel, pixel_center));
     return covered;
 }
 

@@ -2986,6 +2986,37 @@ test_rc_mux_lsb(gfx3d_backend_t backend)
     gfx3d_renderer_close(gpu);
 }
 
+/* Smoothing, which the device has not: a smoothed triangle refused and drawn in memory, and a smoothed line, which the
+   renderer draws in memory. A triangle under a state smoothing only lines and points stays the device's. */
+static void
+test_smooth(gfx3d_backend_t backend)
+{
+    static const uint8_t kinds[2] = { GFX3D_SMOOTH_POLYGONS, GFX3D_SMOOTH_LINES };
+    static const char   *names[2] = { "refused smooth", "refused smooth line" };
+    gfx3d_renderer_t    *gpu      = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t        st;
+    gfx3d_state_t        refused;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    st.smooth = GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POINTS;
+    check_on_device(gpu, "smooth lines and points, a triangle", &st, NULL, 1);
+    gfx3d_renderer_close(gpu);
+
+    for (int line = 0; line < 2; line++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        st.blend       = 1;
+        st.blend_src   = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst   = GFX3D_BLEND_INV_SRC_ALPHA;
+        refused        = st;
+        refused.smooth = kinds[line];
+        refused_draw_lands_in_memory(backend, names[line], &st, &refused, line);
+    }
+}
+
 /* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
    drawn in memory, triangle, line, and a line outlining a polygon of its own slope. Run last, as test_blend_constant. */
 static void
@@ -3935,6 +3966,7 @@ main(int argc, char **argv)
     test_target_channels(backend);
     test_min_lod(backend);
     test_rc_mux_lsb(backend);
+    test_smooth(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

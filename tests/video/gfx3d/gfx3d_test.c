@@ -6252,6 +6252,232 @@ test_renderer_target_channels(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A pixel of a smoothed draw into an ARGB8888 target of colour ff102030: n of its sixteenths held, alpha
+   (255 * n + 8) / 16, none drawn 0. */
+static uint32_t
+smooth_pixel(unsigned int n)
+{
+    return n ? ((((255 * n + 8) >> 4) << 24) | 0x102030) : 0;
+}
+
+/* Fails where the pixels of a smoothed draw differ from the sixteenths each holds. */
+static void
+check_smoothed(const char *name, const int (*at)[3], size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t got = gfx3d_load_le(vram + (at[i][1] * WIDTH + at[i][0]) * 4, 4);
+
+        if (got != smooth_pixel((unsigned int) at[i][2])) {
+            fprintf(stderr, "smooth %s at %d,%d: %08x, want %08x\n", name, at[i][0], at[i][1], got, smooth_pixel((unsigned int) at[i][2]));
+            failures++;
+        }
+    }
+}
+
+/* A flat ARGB8888 state smoothing the primitives of the bits. */
+static void
+state_smooth(gfx3d_state_t *st, uint8_t smooth)
+{
+    state_rgb565(st);
+    st->color_format       = GFX3D_FMT_ARGB8888;
+    st->color_buffer.pitch = WIDTH * 4;
+    st->gouraud            = 0;
+    st->dest_alpha         = GFX3D_DEST_ALPHA_RESULT;
+    st->smooth             = smooth;
+}
+
+/* Smoothing, each pixel's alpha weighed by the sixteenths of it a primitive holds: the hypotenuse of (0, 0), (8, 0),
+   (0, 8) holds 6 of the pixels it crosses; a line along y = 4.25 4 of row 3's and 12 of row 4's, none past its ends;
+   one 2 wide along y = 4.5 8, 16 and 8, one under 1 wide as one 1 wide; a point of size 2 at (4, 4) 13 of each pixel about it. Two triangles sharing
+   an edge, wound either way, hold each sample on it once, so that their sixteenths add to 16. The alpha test sees the
+   weighed alpha; smoothing of other primitives leaves a triangle as it was; the span compiler takes a smoothing state,
+   whose smoothed primitives the interpreter draws. */
+static void
+test_smooth(void)
+{
+    static const int triangle[][3] = {
+        { 1, 1, 16 },
+        { 3, 4, 6  },
+        { 4, 3, 6  },
+        { 0, 7, 6  },
+        { 7, 0, 6  },
+        { 4, 4, 0  },
+        { 7, 7, 0  }
+    };
+    static const int line[][3] = {
+        { 3,  3, 4  },
+        { 3,  4, 12 },
+        { 9,  4, 12 },
+        { 1,  4, 0  },
+        { 10, 4, 0  },
+        { 3,  5, 0  }
+    };
+    static const int wide[][3] = {
+        { 3, 2, 0  },
+        { 3, 3, 8  },
+        { 3, 4, 16 },
+        { 3, 5, 8  },
+        { 3, 6, 0  }
+    };
+    static const int point[][3] = {
+        { 3, 3, 13 },
+        { 4, 3, 13 },
+        { 3, 4, 13 },
+        { 4, 4, 13 },
+        { 2, 3, 0  },
+        { 5, 4, 0  },
+        { 4, 5, 0  }
+    };
+    static const int tested[][3] = {
+        { 1, 1, 16 },
+        { 3, 4, 0  }
+    };
+    static uint8_t       unsmoothed[sizeof(vram)];
+    const uint32_t       color = 0xff102030;
+    const gfx3d_vertex_t t[3]  = { vertex(0, 0, 0, color), vertex(8, 0, 0, color), vertex(0, 8, 0, color) };
+    gfx3d_state_t        st;
+
+    state_smooth(&st, GFX3D_SMOOTH_POLYGONS);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    check_smoothed("triangle", triangle, sizeof(triangle) / sizeof(triangle[0]));
+
+    st.alpha_test = 1;
+    st.alpha_func = GFX3D_CMP_GREATER;
+    st.alpha_ref  = 100;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    check_smoothed("alpha tested", tested, sizeof(tested) / sizeof(tested[0]));
+
+    {
+        /* a square of two triangles, the second wound the other way, its alpha 16 a sixteenth each */
+        const gfx3d_vertex_t s[4] = { vertex(0, 0, 0, 0x10000000), vertex(8, 0, 0, 0x10000000), vertex(0, 8, 0, 0x10000000),
+                                      vertex(8, 8, 0, 0x10000000) };
+        uint8_t              first[8][8];
+
+        state_smooth(&st, GFX3D_SMOOTH_POLYGONS);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &s[0], &s[1], &s[2], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                first[y][x] = vram[(y * WIDTH + x) * 4 + 3];
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &s[1], &s[2], &s[3], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                if (first[y][x] + vram[(y * WIDTH + x) * 4 + 3] != 16) {
+                    fprintf(stderr, "smooth shared edge at %d,%d: %d + %d sixteenths\n", x, y, first[y][x], vram[(y * WIDTH + x) * 4 + 3]);
+                    failures++;
+                }
+    }
+
+    {
+        const gfx3d_vertex_t a = vertex(2, 4.25f, 0, color);
+        const gfx3d_vertex_t b = vertex(10, 4.25f, 0, color);
+        const gfx3d_vertex_t c = vertex(2, 4.5f, 0, color);
+        const gfx3d_vertex_t d = vertex(10, 4.5f, 0, color);
+        const gfx3d_vertex_t p = vertex(4, 4, 0, color);
+
+        state_smooth(&st, GFX3D_SMOOTH_LINES);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_line(&mem, &st, &a, &b, 0, 0.5f);
+        check_smoothed("line", line, sizeof(line) / sizeof(line[0]));
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_wide_line(&mem, &st, &c, &d, 2.0f, 0.5f);
+        check_smoothed("wide line", wide, sizeof(wide) / sizeof(wide[0]));
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_wide_line(&mem, &st, &a, &b, 0.5f, 0.5f);
+        check_smoothed("line under 1 wide", line, sizeof(line) / sizeof(line[0]));
+        state_smooth(&st, GFX3D_SMOOTH_POINTS);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_smooth_point(&mem, &st, &p, 2.0f, 0.5f);
+        check_smoothed("point", point, sizeof(point) / sizeof(point[0]));
+    }
+
+    state_smooth(&st, 0);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    memcpy(unsmoothed, vram, sizeof(vram));
+    st.smooth = GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    CHECK(!memcmp(vram, unsmoothed, sizeof(vram)));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.smooth = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.smooth = GFX3D_SMOOTH_POLYGONS | GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POINTS;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Smoothed triangles, lines, wide lines and points blended over one another by a renderer, compiled or not and on four
+   threads, as the interpreter draws them; and under a state smoothing only the others, triangles and the square of a
+   point under polygon smoothing alone, as without smoothing. */
+static void
+test_renderer_smooth(void)
+{
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_state_t     apart;
+    gfx3d_state_t     squares;
+    gfx3d_state_t     plain;
+
+    if (!renderer)
+        return;
+    state_smooth(&st, GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POLYGONS);
+    st.gouraud     = 1;
+    st.blend       = 1;
+    st.blend_src   = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst   = GFX3D_BLEND_INV_SRC_ALPHA;
+    apart          = st;
+    apart.smooth   = GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES;
+    squares        = st;
+    squares.smooth = GFX3D_SMOOTH_POLYGONS;
+    plain          = st;
+    plain.smooth   = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        memset(vram, 0x5a, sizeof(vram));
+        for (int k = 0; k < 4; k++) {
+            const gfx3d_vertex_t v[3] = { vertex(0.3f + (float) (3 * k), 0.6f, 0, 0x80ff4020 + 0x10203 * k),
+                                          vertex(30.7f, 0.2f + (float) (5 * k), 0, 0x40206080),
+                                          vertex(0.1f, 30.9f, 0, 0xc01080f0 - 0x30000 * k) };
+            const gfx3d_vertex_t p    = vertex(5.5f + (float) (6 * k), 20.25f, 0, 0xe0c08040);
+            const gfx3d_vertex_t q    = vertex(4.5f + (float) (7 * k), 27.25f, 0, 0xc0408020);
+
+            if (pass) {
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_line(renderer, &st, &v[0], &v[1], 0, 0.5f);
+                gfx3d_wide_line(renderer, &st, &v[1], &v[2], 2.5f, 0.5f);
+                gfx3d_point(renderer, &st, &p, 3.0f, 0.5f);
+                gfx3d_draw(renderer, &apart, &v[2], &v[1], &q, 0.5f);
+                gfx3d_point(renderer, &squares, &q, 3.0f, 0.5f);
+            } else {
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_draw_line(&mem, &st, &v[0], &v[1], 0, 0.5f);
+                gfx3d_draw_wide_line(&mem, &st, &v[1], &v[2], 2.5f, 0.5f);
+                gfx3d_draw_smooth_point(&mem, &st, &p, 3.0f, 0.5f);
+                gfx3d_draw_triangle(&mem, &plain, &v[2], &v[1], &q, 0.5f);
+                gfx3d_point(renderer, &plain, &q, 3.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* Every constant factor against every factor the compiler compiles, either way round, each operation, wrapped or
    clamped, under both arithmetics and products and through the four-pixel loop and the one of single pixels (a
    destination key that keys nothing), into every target format, draws as the interpreter draws it on x86-64. A state
@@ -12303,6 +12529,8 @@ main(void)
     test_renderer_blend_signed();
     test_target_channels();
     test_renderer_target_channels();
+    test_smooth();
+    test_renderer_smooth();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();

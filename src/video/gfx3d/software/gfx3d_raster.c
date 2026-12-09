@@ -845,12 +845,19 @@ span_skip(gfx3d_fixed_span_t *q, int64_t k)
     fixed_skip(&q->ty, k);
 }
 
+/* A colour's alpha weighed by n sixteenths of a pixel a smoothed primitive holds, rounded. */
+static inline uint32_t
+covered_alpha(uint32_t color, unsigned int n)
+{
+    return (color & 0xffffff) | ((((color >> 24) * n + 8) >> 4) << 24);
+}
+
 /* gfx3d_shade_span's pixels, flat as read_pixel has it, or with fixed those of a span of gfx3d_draw_fixed_spans, its
    sums at span->x: one pipeline from the pixel's inputs on, inlined at each call, a copy for each flat and fixed. */
 __attribute__((always_inline)) static inline void
 shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
              const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const gfx3d_fixed_span_t *span,
-             gfx3d_dither_carry_t *carry)
+             gfx3d_dither_carry_t *carry, const uint8_t *coverage)
 {
     const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
@@ -934,6 +941,10 @@ shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t
             color = gfx3d_fog_pixel(&combiner, &in, color);
         if (st->color_op == GFX3D_COLOR_AS_IS)
             tested = color;
+        if (coverage) {
+            color  = covered_alpha(color, coverage[x - x0]);
+            tested = covered_alpha(tested, coverage[x - x0]);
+        }
         if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, tested, texel_alpha, diffuse_a), st->alpha_ref))
             continue;
         if (st->stencil_test) {
@@ -966,28 +977,37 @@ __attribute__((noinline)) static void
 shade_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
            const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    shade_pixels(1, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL);
+    shade_pixels(1, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL);
 }
 
 __attribute__((noinline)) static void
 shade_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL);
+    shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, NULL);
 }
 
 __attribute__((noinline)) static void
 shade_fixed_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
                  gfx3d_dither_carry_t *carry)
 {
-    shade_pixels(1, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry);
+    shade_pixels(1, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL);
 }
 
 __attribute__((noinline)) static void
 shade_fixed_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
                 gfx3d_dither_carry_t *carry)
 {
-    shade_pixels(0, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry);
+    shade_pixels(0, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry, NULL);
+}
+
+/* shade_pixels' copy of a smoothed primitive's pixels, the sixteenths of each that its shape holds in coverage from x0
+   on. */
+__attribute__((noinline)) static void
+shade_covered(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const uint8_t *coverage)
+{
+    shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL, coverage);
 }
 
 /* Whether the state's pixels take shade_pixels' flat copy. */
@@ -1384,6 +1404,256 @@ draw_span(void *priv, int y, int x0, int x1)
     }
 }
 
+/* The state a line draws with: st, or own, st without a slope term in its depth bias, which a line takes only from the
+   depth_slope of a polygon it outlines (glPolygonOffset offsets polygons). */
+static const gfx3d_state_t *
+line_state(const gfx3d_state_t *st, gfx3d_state_t *own)
+{
+    if ((st->depth_slope_bias == 0.0f) || (st->depth_slope != 0.0f))
+        return st;
+    *own                  = *st;
+    own->depth_slope_bias = 0.0f;
+    return own;
+}
+
+/* The state a triangle of a first vertex v draws with: st, or own, st with the vertex's lod in its textures of
+   GFX3D_LOD_TRIANGLE_W. */
+static const gfx3d_state_t *
+triangle_state(const gfx3d_state_t *st, const gfx3d_vertex_t *v, gfx3d_state_t *own)
+{
+    const gfx3d_state_t *drawn = st;
+
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
+        if (st->texture[i].lod_rule == GFX3D_LOD_TRIANGLE_W) {
+            if (drawn == st) {
+                *own  = *st;
+                drawn = own;
+            }
+            own->texture[i].lod = v->lod[i];
+        }
+    return drawn;
+}
+
+/* A pixel coordinate held to lo to hi; NaN is lo. */
+static int
+held_pixel(double p, int lo, int hi)
+{
+    return (p >= (double) hi) ? hi : ((p > (double) lo) ? (int) p : lo);
+}
+
+/* The runs of x0 <= x < x1 of row y the clip rectangles let through: the whole row without them. */
+static unsigned int
+clipped_runs(const gfx3d_state_t *st, int y, int x0, int x1, gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
+{
+    if (st->clip_rects)
+        return gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs);
+    runs[0].x0 = x0;
+    runs[0].x1 = x1;
+    return 1;
+}
+
+/* ---- Smoothing (gfx3d_state_t's smooth) ---- */
+
+/* A smoothed primitive's shape: a triangle's corners and its edges from them, turned to a positive area, and whether
+   each holds a sample point right on it; a line's first end at corner 0, its direction, length and half width; a
+   point's centre at corner 0 and its radius squared. */
+typedef struct smooth_shape_t {
+    gfx3d_smooth_t kind;
+    double         ax[3], ay[3], ex[3], ey[3];
+    int            tie[3];
+    double         ux, uy, length, half;
+    double         r2;
+} smooth_shape_t;
+
+/* Whether the shape holds the point (x, y). A sample on an edge goes to the triangle that walks the edge up, or
+   rightwards along a row, as the two that share it walk it opposite ways. */
+static int
+smooth_holds(const smooth_shape_t *s, double x, double y)
+{
+    const double px = x - s->ax[0];
+    const double py = y - s->ay[0];
+
+    if (s->kind == GFX3D_SMOOTH_POINTS)
+        return (px * px + py * py) < s->r2;
+    if (s->kind == GFX3D_SMOOTH_LINES) {
+        const double along  = px * s->ux + py * s->uy;
+        const double across = py * s->ux - px * s->uy;
+
+        return (along >= 0.0) && (along < s->length) && (across >= -s->half) && (across < s->half);
+    }
+    for (int k = 0; k < 3; k++) {
+        const double e = s->ex[k] * (y - s->ay[k]) - s->ey[k] * (x - s->ax[k]);
+
+        if (!((e > 0.0) || ((e == 0.0) && s->tie[k])))
+            return 0;
+    }
+    return 1;
+}
+
+/* The sample points of pixel (x, y) the shape holds, 0 to 16: a 4 x 4 grid at the centres of the pixel's sixteenths,
+   the pixel from half a pixel before its centre. */
+static unsigned int
+smooth_coverage(const smooth_shape_t *s, int x, int y, double pixel_center)
+{
+    const double left = (double) x + pixel_center - 0.5;
+    const double top  = (double) y + pixel_center - 0.5;
+    unsigned int n    = 0;
+
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++)
+            n += (unsigned int) smooth_holds(s, left + 0.125 + 0.25 * i, top + 0.125 + 0.25 * j);
+    return n;
+}
+
+/* Pixels x0 to x1 of row y, each holding coverage[x - x0] sixteenths, through the clip rectangles. */
+static void
+smooth_run(draw_t *d, int y, int x0, int x1, const uint8_t *coverage)
+{
+    const gfx3d_state_t *st = d->state;
+    gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
+    const unsigned int   n     = clipped_runs(st, y, x0, x1, runs);
+    gfx3d_attr_t         start = d->planes.base;
+
+    attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center, d->floats);
+    attr_step(&start, &d->planes.dy, (float) y + d->pixel_center, d->floats);
+    for (unsigned int i = 0; i < n; i++) {
+        gfx3d_attr_t at = start;
+
+        if (runs[i].x0 != x0)
+            attr_step(&at, &d->planes.dx, (float) (runs[i].x0 - x0), d->floats);
+        d->covered += (unsigned int) (runs[i].x1 - runs[i].x0);
+        shade_covered(d->mem, st, y, runs[i].x0, runs[i].x1, &at, &d->planes.dx, &d->planes.dy, coverage + (runs[i].x0 - x0));
+        if (d->reports)
+            report_row(d, y, runs[i].x0, runs[i].x1);
+    }
+}
+
+/* Draws the pixels within x_lo to x_hi and y_lo to y_hi, the shape's bounds as coordinates, that hold any of its
+   sample points, of the rows the draw takes. */
+static void
+draw_smoothed(draw_t *d, const smooth_shape_t *s, double x_lo, double y_lo, double x_hi, double y_hi)
+{
+    const gfx3d_state_t *st = d->state;
+    const double         c  = d->pixel_center;
+    const int            x0 = held_pixel(floor(x_lo - c + 0.5), st->clip_left, st->clip_right);
+    const int            x1 = held_pixel(floor(x_hi - c + 0.5) + 1.0, st->clip_left, st->clip_right);
+    const int            y0 = held_pixel(floor(y_lo - c + 0.5), st->clip_top, st->clip_bottom);
+    const int            y1 = held_pixel(floor(y_hi - c + 0.5) + 1.0, st->clip_top, st->clip_bottom);
+    uint8_t              coverage[64];
+
+    for (int y = y0; y < y1; y++) {
+        int cx0;
+        int cx1;
+        int from = 0;
+        int run  = 0;
+
+        if (!takes_row(d, y, x0, x1, &cx0, &cx1))
+            continue;
+        for (int x = cx0; x <= cx1; x++) {
+            const unsigned int n = (x < cx1) ? smooth_coverage(s, x, y, c) : 0;
+
+            if (n) {
+                from            = run ? from : x;
+                coverage[run++] = (uint8_t) n;
+            }
+            if (run && (!n || (run == (int) sizeof(coverage)))) {
+                smooth_run(d, y, from, from + run, coverage);
+                run = 0;
+            }
+        }
+    }
+}
+
+/* A line smoothed: the rectangle of width, at least 1, along it from v0 to v1, its attributes from v0's to v1's along
+   it, a flat colour v0's, of row of rows. */
+static unsigned int
+smooth_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+            float width, float pixel_center, unsigned int row, unsigned int rows)
+{
+    const double       dx     = (double) v1->x - v0->x;
+    const double       dy     = (double) v1->y - v0->y;
+    const double       length = sqrt(dx * dx + dy * dy);
+    const double       half   = ((width > 1.0f) ? (double) width : 1.0) * 0.5;
+    const gfx3d_attr_t a0     = prepare(st, &v0->attr, gfx3d_slots_read(st));
+    const gfx3d_attr_t a1     = prepare(st, &v1->attr, gfx3d_slots_read(st));
+    gfx3d_state_t      own;
+    smooth_shape_t     s;
+    draw_t             d;
+
+    if (!(length > 0.0) || !isfinite(length) || !isfinite(half))
+        return 0;
+    memset(&s, 0, sizeof(s));
+    s.kind   = GFX3D_SMOOTH_LINES;
+    s.ax[0]  = v0->x;
+    s.ay[0]  = v0->y;
+    s.ux     = dx / length;
+    s.uy     = dy / length;
+    s.length = length;
+    s.half   = half;
+    DRAW_CLEAR(&d);
+#define SMOOTH_PLANE(f)                                                          \
+    d.planes.dx.f   = (float) (((double) a1.f - a0.f) * dx / (length * length)); \
+    d.planes.dy.f   = (float) (((double) a1.f - a0.f) * dy / (length * length)); \
+    d.planes.base.f = (float) ((double) a0.f - ((double) a1.f - a0.f) * (dx * v0->x + dy * v0->y) / (length * length));
+    GFX3D_ATTR_FIELDS(SMOOTH_PLANE)
+#undef SMOOTH_PLANE
+    if (!st->gouraud) {
+#define FLAT(f)             \
+    d.planes.base.f = a0.f; \
+    d.planes.dx.f   = 0.0f; \
+    d.planes.dy.f   = 0.0f;
+        GFX3D_COLOR_FIELDS(FLAT)
+#undef FLAT
+    }
+    draw_init(&d, mem, line_state(st, &own), pixel_center, row, rows, NULL);
+    draw_smoothed(&d, &s, fmin(v0->x, v1->x) - half, fmin(v0->y, v1->y) - half, fmax(v0->x, v1->x) + half,
+                  fmax(v0->y, v1->y) + half);
+    return d.covered;
+}
+
+unsigned int
+gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v, float size,
+                        float pixel_center)
+{
+    const double   r = (size > 0.0f) ? (double) size * 0.5 : 0.0;
+    gfx3d_state_t  own;
+    smooth_shape_t s;
+    draw_t         d;
+
+    if (!(r > 0.0) || !isfinite(r))
+        return 0;
+    memset(&s, 0, sizeof(s));
+    s.kind  = GFX3D_SMOOTH_POINTS;
+    s.ax[0] = v->x;
+    s.ay[0] = v->y;
+    s.r2    = r * r;
+    DRAW_CLEAR(&d);
+    d.planes.base = prepare(st, &v->attr, gfx3d_slots_read(st));
+    draw_init(&d, mem, triangle_state(st, v, &own), pixel_center, 0, 1, NULL);
+    draw_smoothed(&d, &s, v->x - r, v->y - r, v->x + r, v->y + r);
+    return d.covered;
+}
+
+/* A triangle smoothed: its planes in d. */
+static void
+smooth_triangle(draw_t *d, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, double area)
+{
+    const gfx3d_vertex_t *v[3] = { v0, (area > 0.0) ? v1 : v2, (area > 0.0) ? v2 : v1 };
+    smooth_shape_t        s;
+
+    memset(&s, 0, sizeof(s));
+    s.kind = GFX3D_SMOOTH_POLYGONS;
+    for (int k = 0; k < 3; k++) {
+        s.ax[k]  = v[k]->x;
+        s.ay[k]  = v[k]->y;
+        s.ex[k]  = (double) v[(k + 1) % 3]->x - v[k]->x;
+        s.ey[k]  = (double) v[(k + 1) % 3]->y - v[k]->y;
+        s.tie[k] = (s.ey[k] < 0.0) || ((s.ey[k] == 0.0) && (s.ex[k] > 0.0));
+    }
+    draw_smoothed(d, &s, fmin(v0->x, fmin(v1->x, v2->x)), fmin(v0->y, fmin(v1->y, v2->y)), fmax(v0->x, fmax(v1->x, v2->x)),
+                  fmax(v0->y, fmax(v1->y, v2->y)));
+}
+
 unsigned int
 gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                     const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
@@ -1426,24 +1696,6 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     d.rows  = 1;
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, count_span, &d);
     return d.covered;
-}
-
-/* The state a triangle of a first vertex v draws with: st, or own, st with the vertex's lod in its textures of
-   GFX3D_LOD_TRIANGLE_W. */
-static const gfx3d_state_t *
-triangle_state(const gfx3d_state_t *st, const gfx3d_vertex_t *v, gfx3d_state_t *own)
-{
-    const gfx3d_state_t *drawn = st;
-
-    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
-        if (st->texture[i].lod_rule == GFX3D_LOD_TRIANGLE_W) {
-            if (drawn == st) {
-                *own  = *st;
-                drawn = own;
-            }
-            own->texture[i].lod = v->lod[i];
-        }
-    return drawn;
 }
 
 unsigned int
@@ -1502,7 +1754,10 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     }
 
     draw_init(&d, mem, triangle_state(st, v0, &own), pixel_center, row, rows, compiled);
-    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
+    if (st->smooth & GFX3D_SMOOTH_POLYGONS)
+        smooth_triangle(&d, v0, v1, v2, area);
+    else
+        gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }
 
@@ -1729,36 +1984,6 @@ line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_verte
     }
 }
 
-/* The state a line draws with: st, or own, st without a slope term in its depth bias, which a line takes only from the
-   depth_slope of a polygon it outlines (glPolygonOffset offsets polygons). */
-static const gfx3d_state_t *
-line_state(const gfx3d_state_t *st, gfx3d_state_t *own)
-{
-    if ((st->depth_slope_bias == 0.0f) || (st->depth_slope != 0.0f))
-        return st;
-    *own                  = *st;
-    own->depth_slope_bias = 0.0f;
-    return own;
-}
-
-/* A pixel coordinate held to lo to hi; NaN is lo. */
-static int
-held_pixel(double p, int lo, int hi)
-{
-    return (p >= (double) hi) ? hi : ((p > (double) lo) ? (int) p : lo);
-}
-
-/* The runs of x0 <= x < x1 of row y the clip rectangles let through: the whole row without them. */
-static unsigned int
-clipped_runs(const gfx3d_state_t *st, int y, int x0, int x1, gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
-{
-    if (st->clip_rects)
-        return gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs);
-    runs[0].x0 = x0;
-    runs[0].x1 = x1;
-    return 1;
-}
-
 /* Shades pixels x0 <= x < x1 of row y through the clip rectangles. */
 static void
 shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *at,
@@ -1931,6 +2156,8 @@ gfx3d_draw_stippled_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st
 {
     gfx3d_state_t own;
 
+    if (st->smooth & GFX3D_SMOOTH_LINES)
+        return smooth_line(mem, st, v0, v1, width, pixel_center, 0, 1);
     return draw_wide_line(mem, line_state(st, &own), v0, v1, width, pixel_center, stipple);
 }
 
@@ -1958,6 +2185,8 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     draw_t        d;
     gfx3d_state_t own;
 
+    if (st->smooth & GFX3D_SMOOTH_LINES)
+        return smooth_line(mem, st, v0, v1, 1.0f, pixel_center, row, rows);
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
     DRAW_CLEAR(&d);
