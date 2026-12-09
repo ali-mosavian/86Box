@@ -47,7 +47,7 @@ Menu {
 
     MenuItem {
         iconName: "sliders"
-        text: qsTr("Change hardware…")
+        text: Phrases.changeHardware()
         hint: root.keys("change_hardware")
         onTriggered: root.machine.openHardware()
     }

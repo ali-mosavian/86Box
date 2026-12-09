@@ -184,6 +184,8 @@ qt_add_qml_module(bbquick
         qt_quick_sortfiltermodel.hpp
         qt_quick_systemwords.cpp
         qt_quick_systemwords.hpp
+        qt_quick_phrases.cpp
+        qt_quick_phrases.hpp
         qt_quick_textsearch.cpp
         qt_quick_textsearch.hpp
     RESOURCES

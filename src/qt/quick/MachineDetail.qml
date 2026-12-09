@@ -268,7 +268,7 @@ Flickable {
                         title: qsTr("Hardware")
 
                         LinkButton {
-                            text: qsTr("Edit all")
+                            text: root.commands.editHardware.text(root.machine)
                             font.pixelSize: Theme.smallSize
                             // Not while its window has a dialog open
                             enabled: root.commands.editHardware.can(root.machine)

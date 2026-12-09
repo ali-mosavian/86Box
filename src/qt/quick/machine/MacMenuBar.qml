@@ -113,7 +113,7 @@ T.MenuBar {
                                            "enabled": root.machine.canFastForward }),
             { "kind": "submenu", "text": qsTr("Power"), "entries": root.power.entries },
             { "kind": "separator" },
-            { "text": qsTr("Change hardware…"), "run": () => root.machine.openHardware() },
+            { "text": Phrases.changeHardware(), "run": () => root.machine.openHardware() },
             { "text": qsTr("Open its folder"), "run": () => root.machine.files.openMachineFolder() },
             { "kind": "separator" },
             { "text": qsTr("Back to the library"), "run": () => root.machine.showLibrary() },

@@ -1385,7 +1385,7 @@ TEST_F(QuickUi, LibraryShowsAMachinesMenuOnARightClick)
     };
 
     const QStringList texts = pick("Second", "Rename");
-    for (const char *text : { "Start", "Change its hardware", "Rename", "Duplicate", "Open its folder", "Screenshots", "Remove…" })
+    for (const char *text : { "Start", "Change hardware…", "Rename", "Duplicate", "Open its folder", "Screenshots", "Remove…" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_EQ(window->property("selectedId").toString(), QStringLiteral("b"));
     EXPECT_TRUE(popupTexts(window).contains(QStringLiteral("Rename Second")));
@@ -1818,7 +1818,7 @@ TEST_F(QuickUi, CommandPaletteRunsWhatTheSearchFinds)
     };
 
     const QStringList texts = search("98");
-    for (const char *text : { "Machines", "Windows 98 SE gaming", "Start", "Do something with Windows 98 SE gaming", "Change its hardware",
+    for (const char *text : { "Machines", "Windows 98 SE gaming", "Start", "Do something with Windows 98 SE gaming", "Change hardware…",
                               "Duplicate", "Open its folder", "Remove…", "New machine", "New machine from the setup \"Windows 98 with 3D\"" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_FALSE(texts.contains(QStringLiteral("Windows XP")));
@@ -1880,7 +1880,7 @@ TEST_F(QuickUi, NewMachineMakesWhatItShows)
 
     ASSERT_TRUE(openWith(QStringLiteral("New machine")));
     EXPECT_EQ(name(), QStringList({ "Windows 98 with 3D" }));
-    for (const char *text : { "1981", "1999", "What you get", "Board", "Windows 98 with 3D board", "64 MB", "ROMs present", "Customise first…",
+    for (const char *text : { "1981", "1999", "What you get", "Board", "Windows 98 with 3D board", "64 MB", "ROMs present", "Change hardware…",
                               "Create and start" })
         EXPECT_TRUE(popupTexts(window).contains(QString::fromUtf8(text))) << text;
     EXPECT_EQ(overflowing(window->contentItem()), QStringList());
@@ -1910,7 +1910,7 @@ TEST_F(QuickUi, NewMachineMakesWhatItShows)
     EXPECT_EQ(name(), QStringList({ "Office PC copy" }));
     ASSERT_TRUE(click(QStringLiteral("First")));
     EXPECT_EQ(name(), QStringList({ "First copy" }));
-    ASSERT_TRUE(click(QStringLiteral("Customise first…")));
+    ASSERT_TRUE(click(QStringLiteral("Change hardware…")));
     EXPECT_TRUE(closed());
 
     /* An empty machine is made in its hardware */
@@ -1919,7 +1919,7 @@ TEST_F(QuickUi, NewMachineMakesWhatItShows)
     ASSERT_TRUE(click(QStringLiteral("Empty")));
     settle(window);
     EXPECT_EQ(name(), QStringList({ "New machine" }));
-    ASSERT_TRUE(click(QStringLiteral("Choose its hardware…")));
+    ASSERT_TRUE(click(QStringLiteral("Change hardware…")));
     EXPECT_TRUE(closed());
 
     ASSERT_TRUE(openWith(QStringLiteral("New machine")));
@@ -1955,7 +1955,7 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     for (const char *text : { "Getting the ROM set", "The firmware every emulated machine needs. 62% done.", "Pick a computer to start with",
                               "The first PC", "1981", "The first PC spec", "Windows 98 with 3D", "1999",
                               "You need your own win98. The machine starts as soon as the ROM set is ready.", "Create and start",
-                              "Customise first…", "Bring in machines from 86Box or a folder…", "Start with an empty machine" })
+                              "Change hardware…", "Bring in machines from 86Box or a folder…", "Start with an empty machine" })
         EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
     EXPECT_FALSE(texts.contains(QStringLiteral("Duplicate")));
     EXPECT_EQ(overflowing(window->contentItem()), QStringList());
@@ -1971,7 +1971,7 @@ TEST_F(QuickUi, FirstRunOffersSetupsWhileTheRomSetComes)
     ASSERT_TRUE(clickText(window, QStringLiteral("The first PC")));
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("You need your own pc. The machine starts as soon as the ROM set is ready.")));
-    ASSERT_TRUE(clickText(window, QStringLiteral("Customise first…")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Start with an empty machine")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Bring in machines from 86Box or a folder…")));
     ASSERT_TRUE(pickPath(window, "importPicker", QStringLiteral("/old/machines")));

@@ -56,7 +56,7 @@ QtObject {
     })
 
     readonly property var editHardware: command({
-        text: () => qsTr("Change its hardware"),
+        text: () => Phrases.changeHardware(),
         iconName: "sliders",
         hint: "Ctrl E",
         sequences: ["Ctrl+E"],

@@ -114,7 +114,7 @@ Flickable {
             Button {
                 size: "large"
                 enabled: root.setupId !== ""
-                text: qsTr("Customise first…")
+                text: Phrases.changeHardware()
                 onClicked: root.library.create({ setup: root.setupId }, true)
             }
 

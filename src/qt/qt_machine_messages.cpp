@@ -15,6 +15,7 @@
  */
 #include "qt_machine_messages.hpp"
 #include "qt_quick_format.hpp"
+#include "qt_quick_phrases.hpp"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -157,7 +158,7 @@ EmulatorMessages::confirmUnsupported(const ui_unsupported_hardware_t *items, int
     /* In the order shown, by what each answer means */
     static constexpr StartAnswer answers[] = { StartAnswer::ChangeHardware, StartAnswer::Start, StartAnswer::DontStart };
     message.choices                        = {
-        { tr("Change hardware…"), true },
+        { Phrases::changeHardware(), true },
         { machineMissing ? tr("Change it and start") : tr("Remove them and start"), false, true },
         { tr("Don't start") }
     };

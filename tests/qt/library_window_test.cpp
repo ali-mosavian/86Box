@@ -277,7 +277,7 @@ TEST_F(LibraryWindow, AWaitingMachineOffersOnlyWhatItCanTake)
     ASSERT_TRUE(openMenu(window, QStringLiteral("Alpha")));
     ASSERT_NE(menuItem(window, QStringLiteral("Show window")), nullptr);
     EXPECT_TRUE(menuItem(window, QStringLiteral("Show window"))->isEnabled());
-    for (const char *text : { "Change its hardware", "Pause", "Ctrl+Alt+Del", "Restart", "Turn off now" }) {
+    for (const char *text : { "Change hardware…", "Pause", "Ctrl+Alt+Del", "Restart", "Turn off now" }) {
         QQuickItem *item = menuItem(window, QString::fromUtf8(text));
         ASSERT_NE(item, nullptr) << text;
         EXPECT_FALSE(item->isEnabled()) << text;
@@ -289,13 +289,13 @@ TEST_F(LibraryWindow, AWaitingMachineOffersOnlyWhatItCanTake)
     settle(window);
     EXPECT_EQ(library.asked, QStringList());
     const QStringList found = palette(window, "alpha");
-    for (const char *text : { "Change its hardware", "Pause", "Restart", "Turn off now" })
+    for (const char *text : { "Change hardware…", "Pause", "Restart", "Turn off now" })
         EXPECT_FALSE(found.contains(QString::fromUtf8(text))) << text;
     EXPECT_TRUE(found.contains(QStringLiteral("Rename")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
-/* The detail's Edit all and hardware rows take no edit while the machine
+/* The detail's Change hardware… and hardware rows take no edit while the machine
    waits, as its menu does not; once it runs again they do */
 TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
 {
@@ -304,16 +304,35 @@ TEST_F(LibraryWindow, AWaitingMachinesDetailTakesNoHardwareEdit)
     QQuickWindow *window = open();
     ASSERT_NE(window, nullptr);
 
-    clickText(window, QStringLiteral("Edit all"));
+    clickText(window, QStringLiteral("Change hardware…"));
     clickText(window, QStringLiteral("Alpha board"));
     settle(window);
     EXPECT_EQ(library.asked, QStringList());
 
     library.setStatus(QStringLiteral("a"), Library::Running);
     settle(window);
-    ASSERT_TRUE(clickText(window, QStringLiteral("Edit all")));
+    ASSERT_TRUE(clickText(window, QStringLiteral("Change hardware…")));
     ASSERT_TRUE(clickText(window, QStringLiteral("Alpha board")));
     EXPECT_EQ(library.asked, (QStringList { "editHardware a", "editHardware a" }));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* The foot names each key by its command's own words, without the dots
+   that say a command asks more: one phrase for opening Hardware
+   everywhere */
+TEST_F(LibraryWindow, TheFootNamesEachKeyAsItsCommand)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QQuickItem *foot = typeItem(window, "FootBar");
+    ASSERT_NE(foot, nullptr);
+    const QStringList texts = shownTexts(foot);
+    for (const char *text : { "Start", "Change hardware", "Duplicate", "Remove" })
+        EXPECT_TRUE(texts.contains(QString::fromUtf8(text))) << text;
+    EXPECT_FALSE(texts.contains(QStringLiteral("Hardware")));
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
@@ -924,7 +943,7 @@ TEST_F(LibraryWindow, MenuBarKeysAlwaysHoldAModifier)
             << qPrintable(keys);
     }
     /* The keys that do hold one are there, as the menus show them */
-    for (const char *text : { "New machine…", "Quit", "Change its hardware", "Duplicate" })
+    for (const char *text : { "New machine…", "Quit", "Change hardware…", "Duplicate" })
         EXPECT_TRUE(keyed.contains(QString::fromUtf8(text))) << text;
     for (const char *text : { "Start", "Remove…", "Rename" })
         EXPECT_FALSE(keyed.contains(QString::fromUtf8(text))) << text;

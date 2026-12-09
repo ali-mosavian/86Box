@@ -456,17 +456,14 @@ Window {
         FootBar {
             Layout.fillWidth: true
             visible: !window.firstRun
-            hints: window.view === "table" ? [
+            // A command's key is named by the command's own words, as an
+            // off machine has them
+            hints: (window.view === "table" ? [
                 { key: "Space", text: qsTr("Select") },
                 { key: "Shift ↑↓", text: qsTr("Select a range") },
                 { key: "Ctrl A", text: qsTr("Select all") },
-                { key: "Enter", text: qsTr("Start") },
-            ] : [
-                { key: "Enter", text: qsTr("Start") },
-                { key: "Ctrl E", text: qsTr("Hardware") },
-                { key: "Ctrl D", text: qsTr("Duplicate") },
-                { key: "Del", text: qsTr("Remove") },
-            ]
+            ] : []).concat((window.view === "table" ? [commands.start] : [commands.start, commands.editHardware, commands.duplicate, commands.remove])
+                           .map(command => ({ key: command.hint, text: Phrases.asHint(command.text({ "status": Library.Off })) })))
 
             // How many machines there are, and how many run
             SortFilterModel {

@@ -70,7 +70,7 @@ Popover {
         named: true,
         explanation: qsTr("It has no parts yet: you pick each one next, and it is made when you save them."),
         customise: false,
-        primary: { text: qsTr("Choose its hardware…"), iconName: "sliders", run: () => root.library.create(root.plan, true) }
+        primary: { text: Phrases.changeHardware(), iconName: "sliders", run: () => root.library.create(root.plan, true) }
     })
     // In the order the switch shows them
     readonly property var ways: [readyMade, copying, bringingIn, empty]
@@ -400,7 +400,7 @@ Popover {
             Button {
                 visible: root.way.customise
                 enabled: root.ready
-                text: qsTr("Customise first…")
+                text: Phrases.changeHardware()
                 onClicked: root.run(() => root.library.create(root.plan, true))
             }
 
