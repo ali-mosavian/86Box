@@ -1870,6 +1870,25 @@ vga_start_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The svga core picks its renderer for a VGA 256-colour mode by
+   svga->bpp, which an extended mode must not leave behind: after X-VESA's
+   last VBE mode (0124h, 1280x1024x32) the 7000 BIOS's mode 3 and Quake's
+   mode 13h write CRTC_GEN_CNTL 02000200h (c000:6ccb, trace), and a depth
+   of 32 had the core draw mode 13h with its 32 bpp renderer, four
+   squeezed copies. */
+static void
+vga_depth_tests(void)
+{
+    open_decoded(NULL);
+    wr(RADEON_CRTC_H_TOTAL_DISP, 0x009f00d3);
+    wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x03ff0429);
+    wr(RADEON_CRTC_GEN_CNTL, 0x03000600);
+    CHECK(dev->disp.bits == 32);
+    wr(RADEON_CRTC_GEN_CNTL, 0x02000200);
+    CHECK(dev->svga.bpp == 8);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The VGA CRTC's timing registers are mirror bits of the extended CRTC's
    [M6 RRG pp. 2-172 to 2-179]: CRT00 and CRT01 the low bytes of
    CRTC_H_TOTAL and CRTC_H_DISP, CRT04 of CRTC_H_SYNC_STRT_CHAR, CRT05
@@ -11656,6 +11675,7 @@ main(void)
     vga_port_tests();
     vga_crtc_tests();
     vga_start_tests();
+    vga_depth_tests();
     vga_crtc_mirror_tests();
     vga_page_tests();
     dac_pdwn_vga_tests();

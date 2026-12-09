@@ -11,9 +11,11 @@
  *
  *          With CRTC_GEN_CNTL's CRTC_EXT_DISP_EN clear the VGA core
  *          drives the display, clocked by the PPLL once VCLK_ECP_CNTL
- *          selects it. Set, the CRTC scans CRTC_PITCH * 8 pixels a line
- *          of CRTC_PIX_WIDTH's format from DISPLAY_BASE_ADDR +
- *          CRTC_OFFSET in the memory controller's space, in rows or, with
+ *          selects it, at the depth its own registers give (an extended
+ *          mode's depth stays with the extended display). Set, the CRTC
+ *          scans CRTC_PITCH * 8 pixels a line of CRTC_PIX_WIDTH's format
+ *          from DISPLAY_BASE_ADDR + CRTC_OFFSET in the memory
+ *          controller's space, in rows or, with
  *          CRTC_OFFSET_CNTL's CRTC_TILE_EN, in macro tiles
  *          (vid_ati_radeon_surface.c), and gfx3d composes each line
  *          through the palette [1]. A tiled start is decoded the way
@@ -862,9 +864,12 @@ radeon_recalctimings(svga_t *svga)
         hz = dev->ref_freq_hz;
     svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
 
+    /* The depth is the extended display's own: svga->bpp stays the VGA's
+       8, by which the core picks its renderer for a VGA 256-colour mode
+       (a 32 had it draw Quake's mode 13h after a 32 bpp VBE mode as four
+       squeezed copies). */
     dev->disp.format = pixel_format((gen >> CRTC_PIX_WIDTH_SHIFT) & 0xf, &shown);
     dev->disp.bits   = ati_frame_bits(dev->disp.format);
-    svga->bpp        = (int) dev->disp.bits;
     /* The scan address counts lines (radeon_render). */
     svga->rowoffset         = 1;
     svga->memaddr_latch     = 0;

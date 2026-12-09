@@ -143,6 +143,7 @@ D3hot and D1/D2 reset bits are stored only.
 | Item | EXT_DISP_EN = 0 (VGA) | EXT_DISP_EN = 1 | Source |
 | --- | --- | --- | --- |
 | Timing and fetch | VGA CRTC, sequencer, GC, AC | CRTC_* registers below | M6 RRG p. 2-209 |
+| Pixel depth | The VGA's own: GC mode, sequencer memory mode, AC mode | CRTC_GEN_CNTL.CRTC_PIX_WIDTH | M6 RRG p. 2-209 |
 | PPLL set used | MISC [3:2] (GENMO_WT.VGA_CKSEL) | CLOCK_CNTL_INDEX.PPLL_DIV_SEL [9:8] | M6 RRG p. 2-42 |
 | PPLL atomic update | PPLL_CNTL.PPLL_VGA_ATOMIC_UPDATE_EN | PPLL_CNTL.PPLL_ATOMIC_UPDATE_EN | M6 RRG p. 2-34 |
 | DAC_CNTL.DAC_MASK [31:24] | Mirrors the VGA pel mask (3C6h) | No effect | M6 RRG p. 2-151, model |
@@ -150,7 +151,9 @@ D3hot and D1/D2 reset bits are stored only.
 | VGA start address CR0C/CR0D, panning | Active | Off: the frame starts at DISPLAY_BASE_ADDR + CRTC_OFFSET | M6 RRG p. 2-204, model |
 
 The model clocks the VGA core from the PPLL when VCLK_ECP_CNTL.VCLK_SRC_SEL = 3 and keeps the core's own clock
-otherwise.
+otherwise. The 7000 BIOS's VGA modes write CRTC_GEN_CNTL 02000200h, EXT_DISP_EN clear (c000:6ccb, trace). The
+model keeps an extended mode's depth to the extended display: handed to the VGA core, a 32 bpp VBE mode's depth drew
+Quake's mode 13h as four squeezed copies (`vga_depth_tests`).
 
 ## CRTC1
 
