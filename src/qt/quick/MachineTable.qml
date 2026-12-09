@@ -16,8 +16,10 @@ FocusScope {
     required property Library library
     // The machine of the row the keys are on: the window's picked machine
     property string currentId: ""
-    // The machines shown, as MachineFilter has it
+    // The machines shown, as MachineFilter has it, and what its segments
+    // after All show
     property int shownState: MachineStates.all
+    readonly property alias shownStates: filter.states
     property string view: "table"
     // The columns shown besides the name, by key
     property var shownKeys: ["status", "processor", "memory", "graphics", "sound", "disk", "lastUsed"]
@@ -222,6 +224,8 @@ FocusScope {
             spacing: 8
 
             MachineFilter {
+                id: filter
+
                 library: root.library
                 shownState: root.shownState
                 onPicked: shownState => root.shownStatePicked(shownState)

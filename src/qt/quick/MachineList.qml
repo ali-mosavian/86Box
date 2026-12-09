@@ -13,8 +13,10 @@ Rectangle {
 
     required property Library library
     property string selectedId: ""
-    // The machines shown, as MachineFilter has it
+    // The machines shown, as MachineFilter has it, and what its segments
+    // after All show
     property int shownState: MachineStates.all
+    readonly property alias shownStates: filter.states
     property string view: "list"
 
     // The user opened a machine with a double click, asked for its menu with
@@ -90,6 +92,8 @@ Rectangle {
             Layout.bottomMargin: 4
 
             MachineFilter {
+                id: filter
+
                 library: root.library
                 shownState: root.shownState
                 onPicked: shownState => root.shownStatePicked(shownState)

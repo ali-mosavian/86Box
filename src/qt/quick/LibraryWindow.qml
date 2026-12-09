@@ -264,7 +264,7 @@ Window {
         { "kind": "radio", "text": qsTr("List with details"), "checked": window.view === "list", "run": () => window.view = "list" },
         { "kind": "radio", "text": qsTr("Table"), "checked": window.view === "table", "run": () => window.view = "table" },
         { "kind": "separator" }
-    ].concat([MachineStates.all, Library.Running, Library.Paused, MachineStates.favourites].map(shown => ({
+    ].concat([MachineStates.all].concat((window.view === "table" ? table : list).shownStates).map(shown => ({
         "kind": "radio", "text": MachineStates.shownWords(shown),
         "checked": window.shownState === shown, "run": () => window.shownState = shown
     })))

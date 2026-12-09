@@ -346,6 +346,33 @@ TEST_F(LibraryWindow, TheFootNamesEachKeyAsItsCommand)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The View menu has the same switches as the buttons over the list:
+   Paused only while a machine is paused, in the list and the table */
+TEST_F(LibraryWindow, TheViewMenuHasTheSameSwitchesAsTheList)
+{
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    const auto shown = [window] {
+        QStringList texts;
+        for (const QVariant &entry : window->property("viewEntries").toList())
+            if (entry.toMap().value("kind") == "radio")
+                texts << entry.toMap().value("text").toString();
+        return texts.mid(2);
+    };
+    for (const char *view : { "list", "table" }) {
+        window->setProperty("view", QString::fromLatin1(view));
+        settle(window);
+        library.setStatus(QStringLiteral("a"), Library::Off);
+        settle(window);
+        EXPECT_EQ(shown(), QStringList({ "All machines", "Running", "Favourites" })) << view;
+        library.setStatus(QStringLiteral("a"), Library::Paused);
+        settle(window);
+        EXPECT_EQ(shown(), QStringList({ "All machines", "Running", "Paused", "Favourites" })) << view;
+    }
+}
+
 /* A name with room beside it is shown whole, in the list and the table,
    whatever fraction of a pixel its text measures */
 TEST_F(LibraryWindow, NamesWithRoomAreShownWhole)
