@@ -98,7 +98,8 @@ Both BIOSes report VBE 2.0 and the same 56 modes, 53 of them graphics: 4 and 8 b
 32 MB, the 7200 "ATI RAGE128" and 64 MB. Traced under X-VESA, Quake and PC Player.
 
 - 4F02h (7000 c000:4dd9) first sets internal VGA mode 62h, runs the CR12 probe below, clears video memory through
-  the banked window (pages 2N and 2N+1 per 64 KB), then programs the extended CRTC, sets CRTC_EXT_DISP_EN and loads
+  the banked window (pages 2N and 2N+1 per 64 KB; the 7000 about two pages of the mode, the 7200 the first 8 MB,
+  [Bus](ati-radeon-bus.md#vga-window-pages)), then programs the extended CRTC, sets CRTC_EXT_DISP_EN and loads
   the palette (RE, trace). Each set's registers match the mode on both boards; the 7200 sets 1280x1024 interlaced
   at 43 Hz, the 7000 at 60 Hz, as their tables give.
 - 4F05h pages through MEM_VGA_WP_SEL and _RP_SEL: window N is pages 2N and 2N+1 with VGA_ATI_LINEAR set, 8N and

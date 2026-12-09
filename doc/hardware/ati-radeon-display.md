@@ -1451,6 +1451,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 | `vga_port_tests` | The VGA ports against the extended registers: VCRTC_IDX_MASTER and the CRTC index port |
 | `vga_crtc_tests` | MISC bit 0 moving the CRTC ports between 3Dxh and 3Bxh, the six-bit index, CR11's protection of CR00-CR07 but CR07 bit 4 |
 | `vga_start_tests` | CR0C/CR0D leaving an extended frame's start, moving a VGA mode's |
+| `vga_depth_tests` | A VGA mode after a 32 bpp extended mode keeping the VGA core's 8 bpp |
 | `vga_page_tests` | VGA_MEM_PS_EN paging the window, VGA_ATI_LINEAR packing chain 4 and setting the page unit ([Bus](ati-radeon-bus.md#vga-window-pages)) |
 | `vstat_mode_tests` | The offset taken at the start of the retrace's last line, or at VSYNC with VSTAT_MODE's upper bit |
 | `offset_lock_tests` | CRTC_OFFSET_LOCK set and cleared through each of CRTC_OFFSET, _RIGHT and _CNTL, read in all three |

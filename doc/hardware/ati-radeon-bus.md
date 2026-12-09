@@ -327,6 +327,13 @@ and writes pages 2N and 2N+1 for 64 KB window N with it, 8N and 8N+4 without (RE
 a page is 32 KB of memory, which the linear window reaches byte for byte and the planar window spreads over four
 planes, 8 KB of the window. The 7000's VBE memory clear pages its 64 KB windows as 2N and 2N+1 (C000:4E1B).
 
+The two clears differ in extent. The 7000 clears (rows × character height × columns × 16) / 64 KB windows from
+its mode table, scaled by depth, plus one (C000:4DE6-4E3C): 10 windows (640 KB) for 101h, 8 for 100h. The 7200
+counts CONFIG_MEMSIZE in 64 KB windows (C000:13F2, 1024 for 64 MB) with a byte page counter, so it clears the
+first 8 MB eight times. PC Player triple-buffers (in 101h, 4F07h starts at lines 0, 480 and 960: 900 KB) and draws
+only its status line's glyph pixels, so on the 7000 the line on its third page shows what the last program left
+there and on the 7200 it is clean (trace). This is the BIOSes' behaviour, not the model's.
+
 The page select setup sits behind the CR12 mirror probe ([Display](ati-radeon-display.md#vga-crtc-mirror-bits)):
 with the probe failed, BIOS_0_SCRATCH bit 7 skips it and the VBE modes run with CRTC_EXT_CNTL 00008000h, every
 banked access in the first 64 KB. With the mirror, VGA_MEM_PS_EN is set after all 53 VBE 4F02h sets on both boards:
