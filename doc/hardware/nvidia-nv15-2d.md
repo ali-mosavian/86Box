@@ -1601,11 +1601,9 @@ where no NV15 measurement exists.
   boot, with the Welcome window half drawn, it hung: after the free call the
   RM made no access but its vblank handler's. XP 6.50 on NV5 restarted
   there. NV10 under 3.68, NV15 under 5.32, the NV10 family under 6.50 and
-  71.86 free it each time (2D matrix runs). Not implemented: a blit whose
-  source and destination overlap with different pitches (`5Fh`, `9Fh`).
-  Every other method leaves CACHE1 or raises an interrupt: the test
-  `2d:methods never wait` sends every method `0100h`–`1FFCh` of every class,
-  with no surface bound, on each board.
+  71.86 free it each time (2D matrix runs). Every method leaves CACHE1 or
+  raises an interrupt: the test `2d:methods never wait` sends every method
+  `0100h`–`1FFCh` of every class, with no surface bound, on each board.
 - Context and operation methods of the NV4-style 2D classes (`4Ah`, `5Ch`–`5Fh`,
   `60h`, `61h`, `76h`, `77h`): PGRAPH runs them itself on NV10 and NV15 while
   `DEBUG_3` bits 29 and 30 are set, as for the native classes. nouveau (Linux 3.2)
@@ -1681,10 +1679,11 @@ where no NV15 measurement exists.
   that would exceed the limit is refused and stays queued.
 - Lines: the minor coordinate is `minor0 + (rise*i + length/2)/length` and
   the final endpoint is excluded. Triangles use the shared gfx3d edge walker.
-- Blits: negative points are clipped to 0. Overlapping copies with equal
-  pitches copy rows and pixels backwards when the destination starts at a
-  higher address than the source; overlapping copies with different pitches
-  are refused.
+- Blits: negative points are clipped to 0. Overlapping copies, of equal
+  pitches or different ones, are walked pixel by pixel, each pixel reading
+  what those before it wrote, rows and pixels backwards when the destination
+  starts at a higher address than the source. No source gives the hardware's
+  draw for different pitches (see Open hardware checks).
 - GDI bitmaps: group C rows follow each other bit by bit; group E rows are
   padded to a multiple of 8 bits of SIZE_IN width. GDI object clip maxima are
   exclusive.
@@ -1772,7 +1771,7 @@ where no NV15 measurement exists.
 | Chroma key | Compare value (source or ROP result), the enable rule and format conversion on NV15. |
 | Clipping | Surface bounds (`400534h`, `400538h`) on NV5-style classes; inclusive or exclusive GDI object clip maxima. |
 | Lines and triangles | Edge, tie and diamond-exit rules, polyline and mesh chaining, 32-bit coordinates beyond the signed 16-bit range. |
-| Blits | Overlapping copies, negative points, copies across tile regions. An overlapped copy whose source and destination pitches differ: no source gives the draw (envytools' blit tests stop at the methods); the model holds it, and `5F`/`9F-blit-overlap-pitch-held` compare only the pixels outside the destination. |
+| Blits | Overlapping copies, negative points, copies across tile regions. An overlapped copy whose source and destination pitches differ: no source gives the draw (envytools' blit tests stop at the methods); the model walks it by address as it does equal pitches, and `5F`/`9F-blit-overlap-pitch` compare the destination with that walk. |
 | GDI | Row padding of groups C and E, glyph addressing for groups F and G (`FONT` pitch 3–9). |
 | IIFC | INDEX_FORMAT value names and nibble order. |
 | SIFC and SIFM | Stretch and scale rounding, CENTER and CORNER origin, bilinear weights and edges, YUV source formats. |

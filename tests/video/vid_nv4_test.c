@@ -6106,6 +6106,51 @@ blit_stored(unsigned source, unsigned destination, uint32_t pixel)
     return image_stored(source == 4 ? PIXEL_R5G6B5 : rgb555[0] ? PIXEL_X1R5G5B5 : PIXEL_X8R8G8B8, destination, pixel);
 }
 
+/* A blit (5Fh) whose source and destination overlap with different pitches, one base, is walked by address as one of
+   equal pitches: top to bottom when the destination starts below the source, from the end when above it, each pixel
+   reading what the pixels before it wrote. No source gives the hardware's draw. Each 4 x 4 blit's last row (first,
+   from the end) reads a row a row before it wrote. Before, the blit stayed in CACHE1. */
+static void
+test_2d_blit_overlap_pitches(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t    pitches; /* 304h: destination << 16 | source */
+        uint32_t    in;      /* 300h */
+        uint32_t    out;     /* 304h */
+        uint32_t    row[4];  /* where each destination row starts */
+        uint32_t    from[4]; /* the address of the words each takes, as seeded */
+    } cases[] = {
+        { "forward", 128u << 16 | 64, 0x00010000, 0, { 0, 128, 256, 384 }, { 64, 128, 192, 192 } },
+        { "reverse", 64u << 16 | 128, 0, 0x00010000, { 64, 128, 192, 256 }, { 0, 128, 384, 384 } },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r = nv4_2d_setup(6, 0x0101805f, 0);
+        uint32_t   want[256];
+
+        for (uint32_t a = 0; a < sizeof(want); a += 4) {
+            put32(r, a, 0xa0000000u | a);
+            want[a / 4] = 0xa0000000u | a;
+        }
+        for (unsigned j = 0; j < 4; j++)
+            for (unsigned i = 0; i < 4; i++)
+                want[cases[c].row[j] / 4 + i] = 0xa0000000u | (cases[c].from[j] + 4 * i);
+        nv4_method(r, 0, 0x304, cases[c].pitches);
+        nv4_method(r, 1, 0x300, cases[c].in);
+        nv4_method(r, 1, 0x304, cases[c].out);
+        nv4_method(r, 1, 0x308, 0x00040004);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%s: CACHE1 PUT %03x GET %03x", cases[c].name, rd(r, 0x3210),
+              rd(r, 0x3270));
+        for (uint32_t a = 0; a < sizeof(want); a += 4)
+            if (vram32(r, a) != want[a / 4]) {
+                CHECK(0, "%s: word %03x is %08x, expected %08x", cases[c].name, a, vram32(r, a), want[a / 4]);
+                break;
+            }
+        nv3_rig_destroy(r);
+    }
+}
+
 /* A blit (5Fh) copies between surfaces of every pair of 2D formats, its source surface in one format and its
    destination in another as PGRAPH's SURFACE_FORMAT register (400724h) holds them after an NV1 surface pair (58h,
    59h) or a context switch; and a Y16 pair takes ROPs. Before, only Y8, R5G6B5, X8R8G8B8_Z8R8G8B8, A8R8G8B8 and Y32
@@ -8484,6 +8529,7 @@ static const test_t twod_tests[] = {
     { "solid color formats",   test_2d_solid_color_formats },
     { "image surface formats", test_2d_image_surface_formats },
     { "blit surface formats", test_2d_blit_surface_formats },
+    { "blit overlap of two pitches", test_2d_blit_overlap_pitches },
     { "swizzled destinations", test_2d_swizzled_destinations },
     { "SIFM values", test_2d_sifm_values },
     { "blend operations", test_2d_blend_operations },

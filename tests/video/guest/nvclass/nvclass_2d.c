@@ -2336,17 +2336,6 @@ static int rm_answers_otherwise(nvc *n, unsigned old)
     return 1;
 }
 
-/* A hold (the model's choice for a draw or fault no source gives) on the TNT under XP 6.50: the display driver's own
-   channel starves behind the held method and the guest restarts before the RM frees the test channel; NV5's RM frees
-   it and the method is trapped (2D matrix runs). Those cases skip there. */
-static int hold_restarts_guest(nvc *n)
-{
-    if (n->chip != 4 || !nvc_streq(n->driver, "6.50"))
-        return 0;
-    nvc_case_skip(n, "a held method restarts the guest on the TNT under XP 6.50");
-    return 1;
-}
-
 /* A sync after a method PGRAPH answers with a data or state error: the RM's notifier status is logged, not judged
    (the case judges the pixels); a channel that stopped still fails the case. */
 static void sync_data_error(nvc *n, unsigned subc, const char *step)
@@ -2355,21 +2344,6 @@ static void sync_data_error(nvc *n, unsigned subc, const char *step)
     if (r > 0 && n->case_methods == r) {
         nvc_log(n, "  INFO the RM's notifier status after the error: %04X", (u32) r);
         n->case_methods = 0;
-    }
-}
-
-/* A sync after a draw the model holds where no source gives the draw (the not-modelled rows): held or drawn is logged
-   as INFO and the case compares only the pixels the draw cannot reach. */
-static void sync_held(nvc *n, unsigned subc, const char *step)
-{
-    int r = nvc_sync(n, subc, step);
-    if (n->skipping)
-        return;
-    if (r == -1) {
-        nvc_log(n, "  INFO held: the draw waits in CACHE1 (the model's choice; no source gives the draw)");
-        n->case_methods = 0;
-    } else {
-        nvc_log(n, "  INFO not held: status %04X", (u32) r);
     }
 }
 
@@ -2697,18 +2671,19 @@ static void case_9f_010c(nvc *n)
 }
 
 /* C2D197, C2D323: a blit whose source and destination overlap with different pitches (source 64 bytes, destination
-   128, one base; the 8 x 8 source at (0, 0) spans bytes 0-479, the destination at (2, 1) from byte 136) is the model's
-   hold; no source gives the draw. Only the pixels outside the destination rectangle are compared, which no reading
-   lets the blit touch. */
+   128, one base; the 8 x 8 source at (0, 0) spans bytes 0-479, the destination at (2, 1) from byte 136) is walked by
+   address as one of equal pitches (nvidia-nv15-2d.md, blits): from the end, the destination starting above the
+   source. No pixel reads one the blit wrote, so the destination takes the source as it was: source row j, bytes 64j
+   on, is the target's row j / 2 from pixel 16 (j odd) or 0. No source gives the hardware's draw. */
 static void case_blit_overlap_pitch(nvc *n, u32 cls)
 {
     static nvc_target t;
     u32               x, y;
-    nvc_case_begin(n, "%02X-blit-overlap-pitch-held", cls);
-    if (hold_restarts_guest(n))
-        return;
+    nvc_case_begin(n, "%02X-blit-overlap-pitch", cls);
     nvc_target_init(n, &t, NVC_S_X8R8G8B8, 32, 32, 0);
-    nvc_target_pattern(n, &t);
+    for (y = 0; y < t.h; y++)
+        for (x = 0; x < t.w; x++)
+            nvc_target_set(n, &t, x, y, y << 16 | x << 8 | 0x5A);
     if (nvc_surf2d(n, SURF, NVC_S_X8R8G8B8, t.pitch, t.offset, t.offset) || !draw_object(n, cls, 0)) {
         nvc_case_skip(n, "class or context refused");
         return;
@@ -2720,11 +2695,11 @@ static void case_blit_overlap_pitch(nvc *n, u32 cls)
     nvc_m(n, OBJ, 0x300, 0);
     nvc_m(n, OBJ, 0x304, 1u << 16 | 2);
     nvc_m(n, OBJ, 0x308, 8u << 16 | 8);
-    sync_held(n, OBJ, "blit");
-    for (y = 1; y < 9; y++)
-        for (x = 2; x < 10; x++)
-            t.care[y * t.w + x] = 0;
-    t.note = "the destination rectangle is not compared: no source gives an overlapped blit of two pitches";
+    nvc_sync(n, OBJ, "blit");
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++)
+            t.ref[(1 + y) * t.w + 2 + x] = (y / 2) << 16 | ((y & 1) * 16 + x) << 8 | 0x5A;
+    t.note = "the model's walk by address; no source gives an overlapped blit of two pitches";
     nvc_case_end(n, &t);
 }
 

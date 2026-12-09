@@ -582,11 +582,10 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
         last[surface] = current->base + limit;
     }
     // A source under a swizzled destination is read in gfx3d's order: no traced driver blits so, and the hardware's
-    // order for it is not known.
+    // order for it is not known. Nor is it for an overlap of two pitches, which is walked by address as one of equal
+    // pitches is: no source gives the hardware's draw.
     const int overlap = !blit->source_memory && !blit->destination.swizzled && address[0] <= last[1] &&
                         address[1] <= last[0] && !blit->as_copied;
-    if (overlap && blit->destination.pitch != blit->source.pitch)
-        return 0;
 
     gfx3d_blit_t op;
     const gfx3d_blit_rect_t pixels = { blit->x, blit->y, blit->x + blit->width, blit->y + blit->height,

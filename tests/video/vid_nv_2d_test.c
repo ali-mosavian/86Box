@@ -36,7 +36,11 @@
  *          the image's edges); none elsewhere, no system memory. None
  *          of the vectors is mirrored; run mirrored on both axes at the
  *          drivers' steps (point one past the far edge), all 300 come
- *          out the same under both rules.
+ *          out the same under both rules. The 53 blits whose source
+ *          and destination overlap with different pitches, which the CPU
+ *          executor refused (result 0, memory as before), hold the gfx3d
+ *          executor's walk by address, as equal pitches are walked; no
+ *          other vector changed with it.
  */
 #include <stdint.h>
 #include <stdio.h>
