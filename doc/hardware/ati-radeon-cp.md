@@ -839,6 +839,8 @@ The tests are in `tests/video/ati/vid_ati_radeon_test.c` and run as the `ATI.Rad
 | `address_space_tests` | MC routing of the addresses the CP and DMA use |
 | `bus_master_gate_tests` | Bus mastering off: the ring in the GART held until BUS_MASTER_EN is set; from a ring in video memory, an IB in the GART and the ring behind it held until BUS_MASTER_DIS clears |
 | `buf_swap_vram_tests` | BUF_SWAP 2: a ring in video memory runs unswapped, the IB it starts in the GART swapped |
+| `ring_page_tests` | A packet to a page's end reads nothing past it (the next page above RAM, no master abort); a packet across a page boundary takes each page's own system page |
+| `ring_fetch_tests` | Each packet fetched as it starts, from the ring and from an IB: a packet runs the dword an earlier packet's scratch copy wrote |
 | `wptr_delay_tests` | CP_RB_WPTR_DELAY: a WPTR write held its SCLKs, the timer started again by a second write, PRE_WRITE_LIMIT 1 and 0 forcing, timer 0 and SCLK stopped at once |
 | `twod_tests`, `clut_tests`, `hostdata32_tests`, `smalltext_tests` | 2D packets (9Ah, 9Bh, 94h, 93h, 1Eh, 2Ch) from the ring; SMALLTEXT under the 7189 build and an unknown one |
 | `threed_setup_tests`, `threed_rect_tests`, `threed_pixel_tests`, `threed_depth_tests`, `threed_vertex_buffer_tests` | 3D packets 25h, 29h, 32h, 23h, 28h, 2Ah and 2Fh from the ring |
@@ -912,10 +914,10 @@ Environment switches:
   the indirect queue, as one held at a wait. The RPTR and scratch copies to the bus are lost.
 - **One indirect level.** An IB started from inside an IB is not run, nor one started by a CPU write while the stream
   is held.
-- **CSQ.** The CP fetches as it runs, so dwords wait in a queue only while the stream waits, at a WAIT_UNTIL or for
-  the engines: the primary queue then holds the ring's dwords left, the indirect queue an IB's, 7Fh at most each.
-  The rest of a packet whose last dword has not come counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read
-  each queue's free dwords.
+- **CSQ.** The CP fetches each packet as it starts, its header and then the rest in one read, so dwords wait in a
+  queue only while the stream waits, at a WAIT_UNTIL or for the engines: the primary queue then holds the ring's
+  dwords left, the indirect queue an IB's, 7Fh at most each. The rest of a packet whose last dword has not come
+  counts as the ME's, not the queue's. CP_CSQ_CNTL's counts read each queue's free dwords.
 - **Status.** CP_CSQ_STAT's read pointers count the dwords the ME took from each queue, the write pointers are ahead
   by the dwords waiting, both modulo 128. CMDFIFO_AVAIL reads 40h less the writes the command FIFO holds, and
   HIRQ_ON_RBB 1.

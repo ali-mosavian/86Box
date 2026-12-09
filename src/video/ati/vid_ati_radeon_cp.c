@@ -256,31 +256,53 @@ put_dword(radeon_t *dev, uint32_t addr, uint32_t v, unsigned swap)
     radeon_mc_write(dev, addr, (const uint8_t *) &v, 4);
 }
 
+#define STREAM_AHEAD 256 /* the most dwords a memory stream fetches at once */
+
 /* A run of dwords the CP fetches: the ring, wrapping at its size, or an
    indirect buffer; or a queue's PIO dwords. */
 typedef struct stream_t {
     radeon_t       *dev;
-    uint32_t        base; /* dword 0's address */
-    uint32_t        mask; /* where the dword index wraps */
-    uint32_t        pos;  /* the next dword */
-    uint32_t        end;  /* the write pointer, or the buffer's length */
-    unsigned        swap; /* BUF_SWAP, for dwords in system memory */
-    const uint32_t *pio;  /* a queue's PIO dwords, by pos modulo 128; NULL: memory */
+    uint32_t        base;       /* dword 0's address */
+    uint32_t        mask;       /* where the dword index wraps */
+    uint32_t        pos;        /* the next dword */
+    uint32_t        end;        /* the write pointer, or the buffer's length */
+    unsigned        swap;       /* BUF_SWAP, for dwords in system memory */
+    const uint32_t *pio;        /* a queue's PIO dwords, by pos modulo 128; NULL: memory */
+    uint32_t        packet_end; /* where the packet fetched ends; at its start until its header is read */
+    uint32_t        ahead_pos;  /* the first dword fetched */
+    uint32_t        ahead_n;    /* how many */
+    uint32_t        ahead[STREAM_AHEAD];
 } stream_t;
 
-/* BUF_SWAP swaps only a buffer in system memory [1]: a dword from video
-   memory comes as it is. */
-static uint32_t
-stream_dword(const stream_t *s, uint32_t pos)
+/* A memory stream's dwords from pos in one read, each packet's as it
+   starts (packet_dwords): the header alone, then the rest of the packet,
+   to the ring's wrap or STREAM_AHEAD at most. BUF_SWAP swaps only a
+   buffer in system memory [1]: a dword from video memory comes as it
+   is. */
+static void
+stream_fetch(stream_t *s, uint32_t pos)
 {
-    const uint32_t addr = s->base + ((pos & s->mask) << 2);
-    uint32_t       v;
+    const uint32_t i    = pos & s->mask;
+    const uint32_t addr = s->base + (i << 2);
+    const uint32_t n    = MIN(MIN(STREAM_AHEAD - 1, s->mask - i) + 1, MAX((s->packet_end - pos) & s->mask, 1));
     uint32_t       vram;
 
+    radeon_mc_read(s->dev, addr, (uint8_t *) s->ahead, n << 2);
+    for (uint32_t k = 0; s->swap && (k < n); k++)
+        if (!radeon_mc_vram(s->dev, addr + (k << 2), &vram))
+            s->ahead[k] = radeon_mc_swap(s->ahead[k], s->swap);
+    s->ahead_pos = pos;
+    s->ahead_n   = n;
+}
+
+static uint32_t
+stream_dword(stream_t *s, uint32_t pos)
+{
     if (s->pio)
         return s->pio[pos & CSQ_PTR];
-    radeon_mc_read(s->dev, addr, (uint8_t *) &v, 4);
-    return radeon_mc_vram(s->dev, addr, &vram) ? v : radeon_mc_swap(v, s->swap);
+    if (((pos - s->ahead_pos) & s->mask) >= s->ahead_n)
+        stream_fetch(s, pos);
+    return s->ahead[(pos - s->ahead_pos) & s->mask];
 }
 
 /* Whether n dwords of a memory stream from pos wait on the bus while the
@@ -306,13 +328,15 @@ stream_held(const stream_t *s, uint32_t pos, uint32_t n)
    on the bus: the CP fetches no packet it cannot fetch whole, and goes
    on when bus mastering opens (radeon_cp_wait_check). */
 static uint32_t
-packet_dwords(const stream_t *s)
+packet_dwords(stream_t *s)
 {
     uint32_t size;
 
+    s->packet_end = s->pos;
     if (stream_held(s, s->pos, 1))
         return 0;
-    size = ati_pm4_size(stream_dword(s, s->pos));
+    size          = ati_pm4_size(stream_dword(s, s->pos));
+    s->packet_end = (s->pos + size) & s->mask;
     return stream_held(s, s->pos, size) ? 0 : size;
 }
 
@@ -611,7 +635,7 @@ pio_go(radeon_t *dev, unsigned packets)
         return;
     dev->cp.ring_busy = 1;
     for (unsigned n = 0; (n < packets) && !dev->cp.ib.held && !stalled(dev); n++) {
-        uint32_t hdr;
+        uint32_t hdr = 0;
         uint32_t size;
 
         s.pos = dev->cp.csq_taken[0];

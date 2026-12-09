@@ -4946,6 +4946,82 @@ buf_swap_vram_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* The GART maps each of the ring's pages on its own (M6 RRG: AIC_PT_BASE,
+   p. 2-36): a packet across a page boundary takes its dwords from each
+   page's own system page, here not the one after. The CP reads nothing
+   past the write pointer: with it at a page's end, the next page, mapped
+   above RAM, ends no read in a master abort. */
+static void
+ring_page_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    put32(PT + 0x404, 0x40000000); /* the ring's second page, above RAM */
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_CP_RB_CNTL, 0x80080f0b); /* RB_RPTR_WR_ENA */
+    wr(RADEON_CP_RB_RPTR_WR, 1020);
+    wr(RADEON_CP_RB_WPTR, 1020);
+    ring_put(1020, 0x00020578); /* SCRATCH_REG0 to 2, to the page's end */
+    wr(RADEON_CP_RB_WPTR, 1024);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 1024 && !(cfg32(0x04) & 0x20000000));
+
+    put32(PT + 0x404, 0x70000);
+    wr(RADEON_CP_RB_RPTR_WR, 1022);
+    wr(RADEON_CP_RB_WPTR, 1022);
+    ring_put(1022, 0x00030578); /* SCRATCH_REG0 to 3 */
+    ring_put(1023, 0xcafe0000);
+    for (uint32_t i = 0; i < 3; i++) {
+        put32(0x70000 + i * 4, 0xcafe0001 + i);
+        ring_put(1024 + i, 0xdead0001 + i);
+    }
+    wr(RADEON_CP_RB_WPTR, 1027);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 1027 && rd(RADEON_SCRATCH_REG0) == 0xcafe0000);
+    CHECK(rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0001 && rd(RADEON_SCRATCH_REG0 + 12) == 0xcafe0003);
+    ati_radeon7000_pci_device.close(dev);
+}
+
+/* Twelve dwords at phys: SCRATCH_REG3, type 2 fillers, then
+   SCRATCH_REG1 from dword 11, where REG3's copy lands with SCRATCH_ADDR
+   at dword 8. */
+static void
+fetch_program(uint32_t phys)
+{
+    put32(phys, 0x0000057b);
+    put32(phys + 4, 0xcafe0003);
+    for (uint32_t i = 2; i < 10; i++)
+        put32(phys + i * 4, 0x80000000);
+    put32(phys + 40, 0x00000579);
+    put32(phys + 44, 0xdead0001);
+}
+
+/* The CP fetches each packet as it starts (modeled: no queue reads
+   ahead of the micro engine), from the ring and from an indirect
+   buffer: a packet runs the dword an earlier packet's scratch copy
+   wrote there. */
+static void
+ring_fetch_tests(void)
+{
+    open_decoded(NULL);
+    harness_ram_alloc();
+    cp_setup();
+    wr(RADEON_CP_CSQ_CNTL, CP_ON);
+    wr(RADEON_SCRATCH_ADDR, GART_LO + 0x100020);
+    fetch_program(RING);
+    wr(RADEON_CP_RB_WPTR, 12);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 12 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0003);
+
+    wr(RADEON_SCRATCH_REG0 + 4, 0);
+    wr(RADEON_SCRATCH_ADDR, GART_LO + 0x2020);
+    fetch_program(IB);
+    ring_put(12, 0x000101ce); /* CP_IB_BASE, CP_IB_BUFSZ */
+    ring_put(13, GART_LO + 0x2000);
+    ring_put(14, 12);
+    wr(RADEON_CP_RB_WPTR, 15);
+    CHECK(rd(RADEON_CP_RB_RPTR) == 15 && rd(RADEON_SCRATCH_REG0 + 4) == 0xcafe0003);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RBBM_CNTL: one register at ECh and E44h, its fields only, RB_SETTLE
    Fh at reset (M6 RRG p. 2-77). */
 static void
@@ -12873,6 +12949,8 @@ main(void)
     cp_tests();
     bus_master_gate_tests();
     buf_swap_vram_tests();
+    ring_page_tests();
+    ring_fetch_tests();
     rbbm_cntl_tests();
     cp_debug_tests();
     csq_count_tests();
