@@ -273,6 +273,30 @@ TEST_F(PreferencesUi, ShowsEveryPreferenceInItsSection)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* At any size one column of at most 880 px, centred in its pane, beside a
+   sections list that grows from 200 to 240 (sheet AB) */
+TEST_F(PreferencesUi, OneColumnCentredAtAnySize)
+{
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    const auto named = [window](const char *name) {
+        return findItem(window->contentItem(), [name](const QQuickItem *item) { return item->objectName() == QLatin1String(name); });
+    };
+    const QQuickItem *page     = named("page");
+    const QQuickItem *column   = named("pageColumn");
+    const QQuickItem *sections = named("sections");
+    ASSERT_NE(page, nullptr);
+    ASSERT_NE(column, nullptr);
+    ASSERT_NE(sections, nullptr);
+    EXPECT_EQ(sections->width(), 200);
+    window->resize(2560, 1400);
+    settle(window);
+    EXPECT_EQ(sections->width(), 240);
+    EXPECT_EQ(column->width(), 880);
+    EXPECT_NEAR(column->x() + column->width() / 2, page->width() / 2, 1);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* A machine asks for a section, such as Folders from its ROM notice: the
    window goes there, open already or not */
 TEST_F(PreferencesUi, GoesToTheSectionAskedFor)

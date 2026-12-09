@@ -2,8 +2,9 @@
 // window follows at any size: it takes the room less its margins, grows no
 // wider than its widest and is then centred, so a line never runs much past
 // 90 letters on a large screen. Below its narrowest, the margins give way
-// first. MachineDetail, Hardware and Preferences place their pages by one
-// each.
+// first. A list beside the page takes a little of the room the page leaves
+// over. MachineDetail, Hardware and Preferences place their pages by one
+// each, and the Library's list and the sections lists by theirs.
 import QtQml
 
 QtObject {
@@ -21,4 +22,10 @@ QtObject {
     readonly property real leastRoom: narrowest + 2 * leastMargin
     // The most room it uses
     readonly property real mostRoom: widest + 2 * margin
+
+    // The width of a list beside the page in a window total wide: its own,
+    // and up to extra more of the room the page leaves over
+    function besideWidth(own, extra, total) {
+        return own + Math.max(0, Math.min(extra, total - own - mostRoom))
+    }
 }

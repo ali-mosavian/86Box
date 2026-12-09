@@ -429,6 +429,26 @@ TEST_F(HardwareUi, TheLastSectionIsCurrentAtThePagesEnd)
     EXPECT_EQ(window->property("currentSection").toString(), QStringLiteral("system"));
 }
 
+/* At any size one column of at most 880 px, centred in its pane, beside a
+   sections list that grows from 200 to 240 (sheet AB) */
+TEST_F(HardwareUi, OneColumnCentredAtAnySize)
+{
+    QQuickWindow *quick = open();
+    ASSERT_NE(quick, nullptr);
+    const QQuickItem *page     = named(quick->contentItem(), QStringLiteral("page"));
+    const QQuickItem *column   = named(quick->contentItem(), QStringLiteral("pageColumn"));
+    const QQuickItem *sections = named(quick->contentItem(), QStringLiteral("sections"));
+    ASSERT_NE(page, nullptr);
+    ASSERT_NE(column, nullptr);
+    ASSERT_NE(sections, nullptr);
+    EXPECT_EQ(sections->width(), 200);
+    quick->resize(1920, 1050);
+    settle(quick);
+    EXPECT_EQ(sections->width(), 240);
+    EXPECT_EQ(column->width(), 880);
+    EXPECT_NEAR(column->x() + column->width() / 2, page->width() / 2, 1);
+}
+
 /* Opened from a machine's device, the page starts at that device's
    section, and goes to the section asked for while it is open */
 TEST_F(HardwareUi, OpensAtTheSectionAskedFor)

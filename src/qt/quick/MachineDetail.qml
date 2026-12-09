@@ -20,13 +20,14 @@ Flickable {
     readonly property var machine: row.values
     // The least room it needs with the picture beside the parts, with the
     // picture above them, and the most it uses, for the list beside it
-    readonly property real leastRoom: measure.leastRoom
+    readonly property real leastRoom: blockMeasure.leastRoom
     readonly property real leastStackedRoom: 480
-    readonly property real mostRoom: measure.mostRoom
+    readonly property real mostRoom: blockMeasure.mostRoom
+    readonly property Measure measure: blockMeasure
     // The picture takes the share of the two columns' room the drawn board
     // gives it, 420 of 784 px, from 200 to 560, and leaves the parts theirs
-    readonly property real pictureWidth: Math.round(Math.max(leastPicture, Math.min(560, (measure.width - columnGap) * 420 / 784,
-                                                                                    measure.width - columnGap - leastParts)))
+    readonly property real pictureWidth: Math.round(Math.max(leastPicture, Math.min(560, (blockMeasure.width - columnGap) * 420 / 784,
+                                                                                    blockMeasure.width - columnGap - leastParts)))
     readonly property real leastPicture: 200
     readonly property real leastParts: 300
     readonly property real columnGap: 32
@@ -70,7 +71,7 @@ Flickable {
     }
 
     Measure {
-        id: measure
+        id: blockMeasure
 
         room: root.width
         margin: 28
@@ -83,9 +84,9 @@ Flickable {
         id: page
 
         objectName: "detailBlock"
-        x: measure.x
+        x: blockMeasure.x
         y: 24
-        width: measure.width
+        width: blockMeasure.width
         visible: row.row >= 0
         spacing: 20
 
@@ -182,7 +183,7 @@ Flickable {
         GridLayout {
             Layout.fillWidth: true
             // Side by side while both columns get their least width
-            columns: width >= measure.narrowest ? 2 : 1
+            columns: width >= blockMeasure.narrowest ? 2 : 1
             columnSpacing: root.columnGap
             rowSpacing: 24
 

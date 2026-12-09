@@ -37,7 +37,7 @@ Window {
     // 336, to keep the details' picture beside their parts; a dragged one
     // may put the picture above them.
     property int listWidth: 0
-    readonly property int ownListWidth: 408 + Math.max(0, Math.min(72, width - 408 - detail.mostRoom))
+    readonly property int ownListWidth: detail.measure.besideWidth(408, 72, width)
     readonly property int shownListWidth: listWidth > 0 ? draggedListWidth(listWidth)
                                                         : Math.max(336, Math.min(ownListWidth, width - detail.leastRoom))
 

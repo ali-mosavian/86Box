@@ -123,8 +123,9 @@ FocusScope {
 
             // The sections, to go to one
             Rectangle {
+                objectName: "sections"
                 Layout.fillHeight: true
-                Layout.preferredWidth: 200
+                Layout.preferredWidth: pageMeasure.besideWidth(200, 40, root.width)
                 color: Theme.panel
 
                 Rectangle {
@@ -161,9 +162,19 @@ FocusScope {
                 }
             }
 
+            // One column at any size, centred in a large window
+            Measure {
+                id: pageMeasure
+
+                room: list.width
+                margin: 40
+                widest: 880
+            }
+
             Flickable {
                 id: list
 
+                objectName: "page"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentHeight: page.implicitHeight + 64
@@ -213,9 +224,10 @@ FocusScope {
                         return null
                     }
 
-                    x: 40
+                    objectName: "pageColumn"
+                    x: pageMeasure.x
                     y: 24
-                    width: Math.min(760, list.width - 80)
+                    width: pageMeasure.width
                     spacing: 28
 
                     Label {

@@ -70,9 +70,18 @@ Window {
     }
 
     // Scrolls the page to a section's heading, such as "network" when a
-    // device's "Change in Hardware…" opens it. The section is current even
+    // device's "Change in Hardware…" opens it, and keeps it there as the
+    // page lays out until the user scrolls. The section is current even
     // when the page ends before its heading reaches the top.
+    property string wantedSection: ""
+
     function showSection(key) {
+        wantedSection = key
+        placeWantedSection()
+    }
+
+    function placeWantedSection() {
+        const key = wantedSection
         for (let i = 0; i < rows.count; i++) {
             const entry = rows.itemAt(i)
             if (entry && entry.heads && entry.field.section === key) {
@@ -203,8 +212,10 @@ Window {
             Layout.fillHeight: true
             spacing: 0
 
+            // The sections, to go to one
             Rectangle {
-                Layout.preferredWidth: 200
+                objectName: "sections"
+                Layout.preferredWidth: pageMeasure.besideWidth(200, 40, window.width)
                 Layout.fillHeight: true
                 color: Theme.panel
 
@@ -256,6 +267,15 @@ Window {
                 }
             }
 
+            // One column at any size, centred in a large window
+            Measure {
+                id: pageMeasure
+
+                room: page.width
+                margin: 40
+                widest: 880
+            }
+
             Flickable {
                 id: page
 
@@ -266,13 +286,17 @@ Window {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 onContentYChanged: window.followScroll()
+                onMovementStarted: window.wantedSection = ""
+                onContentHeightChanged: if (window.wantedSection !== "") window.placeWantedSection()
+                onHeightChanged: if (window.wantedSection !== "") window.placeWantedSection()
 
                 Column {
                     id: body
 
-                    x: 40
+                    objectName: "pageColumn"
+                    x: pageMeasure.x
                     y: 24
-                    width: Math.min(760, page.width - 80)
+                    width: pageMeasure.width
                     spacing: 0
 
                     // How changes are kept
