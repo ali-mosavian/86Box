@@ -256,9 +256,9 @@ run_case(tdg *t, const tdg_case *c)
     }
     ms = plat_ms();
     tdg_glide_scene(c);
-    tdg_glide_read(&before);
+    tdg_glide_read(&t->board, c, &before);
     tdg_glide_draw(&t->board, c);
-    tdg_glide_read(&after);
+    tdg_glide_read(&t->board, c, &after);
     tdg_glide_counts(&counts);
 
     for (k = 0; k < TDG_CONVS; k++) {
@@ -381,6 +381,7 @@ tdg_base_case(tdg_case *c)
     c->st.fog_color     = TDG_ARGB(0, 240, 16, 120);
     c->st.dither        = GR_DITHER_DISABLE;
     c->st.origin        = GR_ORIGIN_UPPER_LEFT;
+    c->st.buffer        = GR_BUFFER_BACKBUFFER;
     c->st.cull          = GR_CULL_DISABLE;
     for (i = 0; i < 2; i++) {
         tdg_tmu *u = &c->st.tmu[i];
@@ -394,6 +395,9 @@ tdg_base_case(tdg_case *c)
         u->min_filter = u->mag_filter = GR_TEXTUREFILTER_POINT_SAMPLED;
         u->clamp_s = u->clamp_t = GR_TEXTURECLAMP_WRAP;
         u->mipmap     = GR_MIPMAP_DISABLE;
+        u->levels     = GR_MIPMAPLEVELMASK_BOTH;
+        u->pal_from   = 1; /* no entry patched */
+        u->pal_to     = 0;
         u->table      = GR_TEXTABLE_NCC0;
         u->detail_max = 1.0f;
         u->rgb.func   = GR_COMBINE_FUNCTION_LOCAL;

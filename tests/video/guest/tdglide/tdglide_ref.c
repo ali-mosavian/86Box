@@ -158,11 +158,85 @@ tdg_fog_table(int which, u8 table[64])
 
 /* ---- geometry ---- */
 
+/* A triangle's corners in the cell, top down, and its signed area. */
+typedef struct outline {
+    float x[3], y[3];
+    float area;
+} outline;
+
+/* The vertex registers hold a corner to 1/16 pixel (12.4); whether a float becomes one by truncating or by rounding
+   the specifications leave open, so a triangle has an outline on that grid each way. */
+#define SNAPS 2
+
 typedef struct tri {
     const tdg_vertex *v[3];
-    float             x[3], y[3]; /* cell, top down */
-    float             area;
+    outline           at;             /* where the vertices are */
+    outline           snapped[SNAPS]; /* on the 1/16 pixel grid: truncated, rounded */
+    tdg_stw           stw[3][2];      /* what each unit iterates from each vertex */
 } tri;
+
+static void
+outline_area(outline *o)
+{
+    o->area = (o->x[1] - o->x[0]) * (o->y[2] - o->y[0]) - (o->x[2] - o->x[0]) * (o->y[1] - o->y[0]);
+}
+
+/* A coordinate on the 1/16 pixel grid, truncated (snap 0) or rounded (snap 1); the cell's coordinates are the
+   screen's less a whole number of pixels, so either way they land as the screen's do. */
+static float
+grid(float v, int snap)
+{
+    return (float) floor(v * 16.0f + (snap ? 0.5f : 0.0f)) / 16.0f;
+}
+
+tdg_stw
+tdg_tmuvtx(const tdg_vertex *v, int unit)
+{
+    tdg_stw c;
+
+    c.oow = v->oow * (1.0f + v->unit[unit].w);
+    c.sow = (v->s + v->unit[unit].s) * c.oow;
+    c.tow = (v->t + v->unit[unit].t) * c.oow;
+    return c;
+}
+
+/* Whether a combine takes the unit's texel: by its function, or by its factor (each Glide 2's grTexCombine). */
+static int
+takes_local(const tdg_combine *c)
+{
+    const int factor = c->factor & 7;
+
+    return (c->func != GR_COMBINE_FUNCTION_ZERO && c->func != GR_COMBINE_FUNCTION_SCALE_OTHER)
+        || factor == GR_COMBINE_FACTOR_LOCAL || factor == GR_COMBINE_FACTOR_LOCAL_ALPHA;
+}
+
+/* Whether Glide 2 counts a unit active, and reads its coordinates: its texel is taken. */
+static int
+unit_active(const tdg_tmu *u)
+{
+    return u->on && (takes_local(&u->rgb) || takes_local(&u->alpha));
+}
+
+/* What a unit iterates from a vertex, as each Glide 2 sends GrVertex to the units (its parameter list, from the active
+   units and grHints(GR_HINT_STWHINT); the Glide guide, grHints). W: the vertex's to every unit, then an active TMU0's
+   own with W_DIFF_TMU0 to every texture unit, then TMU1's own to it with W_DIFF_TMU1. S/W and T/W: the first active
+   unit's to it and every unit after, then TMU1's own to it with ST_DIFF_TMU1. An idle unit's do not show. */
+static tdg_stw
+unit_stw(const tdg_state *s, const tdg_vertex *v, int unit)
+{
+    const int     active0 = unit_active(&s->tmu[0]);
+    const tdg_stw own0 = tdg_tmuvtx(v, 0), own1 = tdg_tmuvtx(v, 1);
+    tdg_stw       c    = own0;
+
+    c.oow = active0 && (s->stw_hint & GR_STWHINT_W_DIFF_TMU0) ? own0.oow : v->oow;
+    if (unit == 0)
+        return c;
+    if (s->stw_hint & GR_STWHINT_W_DIFF_TMU1)
+        c.oow = own1.oow;
+    if (!active0 || (s->stw_hint & GR_STWHINT_ST_DIFF_TMU1))
+        c.sow = own1.sow, c.tow = own1.tow;
+    return c;
+}
 
 static void
 tri_make(tri *t, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, const tdg_vertex *d)
@@ -173,38 +247,71 @@ tri_make(tri *t, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, co
     t->v[1] = b;
     t->v[2] = d;
     for (i = 0; i < 3; i++) {
-        t->x[i] = t->v[i]->x;
-        t->y[i] = c->st.origin == GR_ORIGIN_LOWER_LEFT ? (float) TDG_H - t->v[i]->y : t->v[i]->y;
+        const int lower = c->st.origin == GR_ORIGIN_LOWER_LEFT;
+        int       s;
+
+        t->at.x[i] = t->v[i]->x;
+        t->at.y[i] = lower ? (float) TDG_H - t->v[i]->y : t->v[i]->y;
+        for (s = 0; s < SNAPS; s++) {
+            t->snapped[s].x[i] = grid(t->v[i]->x, s);
+            t->snapped[s].y[i] = lower ? (float) TDG_H - grid(t->v[i]->y, s) : grid(t->v[i]->y, s);
+        }
     }
-    t->area = (t->x[1] - t->x[0]) * (t->y[2] - t->y[0]) - (t->x[2] - t->x[0]) * (t->y[1] - t->y[0]);
+    outline_area(&t->at);
+    for (i = 0; i < SNAPS; i++)
+        outline_area(&t->snapped[i]);
+    for (i = 0; i < 3; i++) {
+        t->stw[i][0] = unit_stw(&c->st, t->v[i], 0);
+        t->stw[i][1] = unit_stw(&c->st, t->v[i], 1);
+    }
 }
 
 /* Barycentric weights of (x, y); returns whether the point is inside (edges excluded). */
 static int
-tri_weights(const tri *t, float x, float y, float w[3])
+outline_weights(const outline *o, float x, float y, float w[3])
 {
     int i;
 
-    if (t->area == 0.0f)
+    if (o->area == 0.0f)
         return 0;
     for (i = 0; i < 3; i++) {
         int j = (i + 1) % 3, k = (i + 2) % 3;
 
-        w[i] = ((t->x[j] - x) * (t->y[k] - y) - (t->x[k] - x) * (t->y[j] - y)) / t->area;
+        w[i] = ((o->x[j] - x) * (o->y[k] - y) - (o->x[k] - x) * (o->y[j] - y)) / o->area;
     }
     return w[0] > 0.0f && w[1] > 0.0f && w[2] > 0.0f;
 }
 
-/* Whether the sample is covered: 1 yes, 0 no, -1 it sits on an edge, where the fill rule decides. The sample is
-   nudged both ways along a direction no test edge runs along. */
+static int
+tri_weights(const tri *t, float x, float y, float w[3])
+{
+    return outline_weights(&t->at, x, y, w);
+}
+
+/* Whether the sample is inside the outline: 1 yes, 0 no, -1 it sits on an edge, where the fill rule decides. The
+   sample is nudged both ways along a direction no test edge runs along. */
+static int
+outline_covers(const outline *o, float x, float y)
+{
+    float w[3];
+    int   a = outline_weights(o, x + 0.001f, y + 0.00037f, w);
+    int   b = outline_weights(o, x - 0.001f, y - 0.00037f, w);
+
+    return a == b ? a : -1;
+}
+
+/* Whether the triangle covers the sample: 1 yes, 0 no, -1 open: on an edge, or where the snap to the vertex
+   registers' grid moves an edge across it. */
 static int
 tri_covers(const tri *t, float x, float y)
 {
-    float w[3];
-    int   a = tri_weights(t, x + 0.001f, y + 0.00037f, w);
-    int   b = tri_weights(t, x - 0.001f, y - 0.00037f, w);
+    const int a = outline_covers(&t->at, x, y);
+    int       s;
 
-    return a == b ? a : -1;
+    for (s = 0; s < SNAPS; s++)
+        if (outline_covers(&t->snapped[s], x, y) != a)
+            return -1;
+    return a;
 }
 
 /* How far, in pixels, the sample is from the triangle's edges (negative outside). */
@@ -216,14 +323,14 @@ tri_edge_distance(const tri *t, float x, float y)
 
     for (i = 0; i < 3; i++) {
         int   j  = (i + 1) % 3;
-        float ex = t->x[j] - t->x[i], ey = t->y[j] - t->y[i];
+        float ex = t->at.x[j] - t->at.x[i], ey = t->at.y[j] - t->at.y[i];
         float len = (float) sqrt(ex * ex + ey * ey);
         float d;
 
         if (len == 0.0f)
             continue;
-        d = ((x - t->x[i]) * ey - (y - t->y[i]) * ex) / len;
-        if (t->area < 0.0f)
+        d = ((x - t->at.x[i]) * ey - (y - t->at.y[i]) * ex) / len;
+        if (t->at.area < 0.0f)
             d = -d;
         d = -d;
         if (d < best)
@@ -234,9 +341,15 @@ tri_edge_distance(const tri *t, float x, float y)
 
 /* ---- the fragment ---- */
 
+/* A unit's texture coordinates at the sample, and in texture space per pixel, for the LOD. */
+typedef struct frag_tex {
+    float s, t;
+    float dsdx, dtdx, dsdy, dtdy;
+} frag_tex;
+
 typedef struct frag {
-    float r, g, b, a, z, oow, s, t; /* iterated, at the sample */
-    float dsdx, dtdx, dsdy, dtdy;   /* texture space per pixel, for the LOD */
+    float    r, g, b, a, z, oow; /* iterated, at the sample */
+    frag_tex tex[2];             /* each unit's */
     int   varies;                   /* the iterated colour or alpha differ across the primitive */
     int   zvaries;                  /* the depth (Z or W) does */
     int   cpu;                      /* written through the LFB: no reference says which other input the combine
@@ -256,7 +369,7 @@ static void
 interpolate(const tri *t, const float w[3], frag *f)
 {
     const tdg_vertex *a = t->v[0], *b = t->v[1], *c = t->v[2];
-    float             sow, tow;
+    int               u;
 
     f->r   = lerp3(w, a->r, b->r, c->r);
     f->g   = lerp3(w, a->g, b->g, c->g);
@@ -264,10 +377,13 @@ interpolate(const tri *t, const float w[3], frag *f)
     f->a   = lerp3(w, a->a, b->a, c->a);
     f->z   = lerp3(w, a->z, b->z, c->z);
     f->oow = lerp3(w, a->oow, b->oow, c->oow);
-    sow    = lerp3(w, a->s * a->oow, b->s * b->oow, c->s * c->oow);
-    tow    = lerp3(w, a->t * a->oow, b->t * b->oow, c->t * c->oow);
-    f->s   = f->oow != 0.0f ? sow / f->oow : 0.0f;
-    f->t   = f->oow != 0.0f ? tow / f->oow : 0.0f;
+    for (u = 0; u < 2; u++) {
+        const tdg_stw *p   = t->stw[0] + u, *q = t->stw[1] + u, *r = t->stw[2] + u;
+        const float    oow = lerp3(w, p->oow, q->oow, r->oow);
+
+        f->tex[u].s = oow != 0.0f ? lerp3(w, p->sow, q->sow, r->sow) / oow : 0.0f;
+        f->tex[u].t = oow != 0.0f ? lerp3(w, p->tow, q->tow, r->tow) / oow : 0.0f;
+    }
 }
 
 static void
@@ -282,12 +398,17 @@ fragment_at(const tri *t, float x, float y, frag *f)
     interpolate(t, w, &fx);
     tri_weights(t, x, y + 1.0f, w);
     interpolate(t, w, &fy);
-    f->dsdx = fx.s - f->s;
-    f->dtdx = fx.t - f->t;
-    f->dsdy = fy.s - f->s;
-    f->dtdy = fy.t - f->t;
     {
         int i;
+
+        for (i = 0; i < 2; i++) {
+            frag_tex *e = &f->tex[i];
+
+            e->dsdx = fx.tex[i].s - e->s;
+            e->dtdx = fx.tex[i].t - e->t;
+            e->dsdy = fy.tex[i].s - e->s;
+            e->dtdy = fy.tex[i].t - e->t;
+        }
 
         f->varies = f->zvaries = 0;
         for (i = 1; i < 3; i++) {
@@ -347,7 +468,7 @@ log2f_(float x)
 /* The LOD (absolute: 0 is 256 texels) of the fragment by both readings of the hardware's formula, the largest
    component of the gradients and the larger gradient's length; open when they part. */
 static float
-fragment_lod(const frag *f, know *k)
+fragment_lod(const frag_tex *f, know *k)
 {
     float ax = (float) fabs(f->dsdx) > (float) fabs(f->dtdx) ? (float) fabs(f->dsdx) : (float) fabs(f->dtdx);
     float ay = (float) fabs(f->dsdy) > (float) fabs(f->dtdy) ? (float) fabs(f->dsdy) : (float) fabs(f->dtdy);
@@ -580,22 +701,35 @@ detail_factor(const tdg_tmu *u, float lod, know *k)
 
 /* One texture unit: its texel combined with the unit upstream. */
 static rgba
-tmu_run(const tdg_tmu *u, const frag *f, rgba upstream, const tdg_conv *conv, know *k)
+tmu_run(const tdg_state *s, const tdg_tmu *u, const frag_tex *f, rgba upstream, const tdg_conv *conv, know *k)
 {
-    float    lod = fragment_lod(f, k) + u->lod_bias;
-    int      level, frac, filter, bilinear;
-    float    pick;
-    rgba     texel;
-    operands o;
+    float       lod = fragment_lod(f, k) + u->lod_bias;
+    int         level, frac, filter, bilinear;
+    float       pick;
+    rgba        texel;
+    operands    o;
+    tdg_combine rgb = u->rgb, alpha = u->alpha;
 
     pick = conv->lod_round ? (float) floor(lod + 0.5) : (float) floor(lod);
-    if (u->mipmap == GR_MIPMAP_NEAREST_DITHER && fabs(lod - floor(lod + 0.5)) > 0.01)
+    if (u->mipmap == GR_MIPMAP_NEAREST_DITHER && s->mip_dither_hint && fabs(lod - floor(lod + 0.5)) > 0.01)
         pick += (float) either(k); /* the LOD dither moves the level by up to one */
     level = u->mipmap == GR_MIPMAP_DISABLE ? u->large_lod : (int) pick;
     if (level < u->large_lod)
         level = u->large_lod;
     if (level > u->small_lod)
         level = u->small_lod;
+    if (u->lod_blend && (level & 1)) {
+        /* trilinear: an odd LOD reverses the blend (spec 5.50, reverse_blend against LODB[0]); a factor's bit 3 is
+           its 1 - (GR_COMBINE_FACTOR_ONE_MINUS_*) */
+        rgb.factor ^= 8;
+        alpha.factor ^= 8;
+    }
+    if (u->levels != GR_MIPMAPLEVELMASK_BOTH && !((u->levels >> (level & 1)) & 1)) {
+        /* a split mip map (lod_tsplit): the unit samples the next level it holds */
+        level++;
+        if (level > u->small_lod)
+            k->unsure = 1;
+    }
     frac = (int) ((lod - floor(lod)) * 256.0f);
     if (frac > 255)
         frac = 255;
@@ -609,11 +743,11 @@ tmu_run(const tdg_tmu *u, const frag *f, rgba upstream, const tdg_conv *conv, kn
     o.other  = upstream;
     o.alocal = texel.a;
     o.lod_frac = frac;
-    o.tex_alpha = ((u->rgb.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR
-                   || (u->alpha.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR)
+    o.tex_alpha = ((rgb.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR
+                   || (alpha.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR)
                       ? detail_factor(u, lod, k)
                       : 0;
-    return combine(&u->rgb, &u->alpha, &o, &k->inexact);
+    return combine(&rgb, &alpha, &o, &k->inexact);
 }
 
 /* ---- the pixel ---- */
@@ -816,9 +950,9 @@ pixel(const tdg_case *c, const tdg_board *board, const frag *f, u16 dst_color, u
     /* Texture units, upstream (TMU1) first. */
     tex.r = tex.g = tex.b = tex.a = 0;
     if (board->tmus > 1 && s->tmu[1].on)
-        tex = tmu_run(&s->tmu[1], f, tex, conv, k);
+        tex = tmu_run(s, &s->tmu[1], &f->tex[1], tex, conv, k);
     if (s->tmu[0].on)
-        tex = tmu_run(&s->tmu[0], f, tex, conv, k);
+        tex = tmu_run(s, &s->tmu[0], &f->tex[0], tex, conv, k);
 
     /* Colour and alpha combine (5.15). */
     local = s->cc.local == GR_COMBINE_LOCAL_ITERATED ? iter : cst;
@@ -941,13 +1075,40 @@ static int
 culled(const tdg_state *s, const tri *t)
 {
     /* Glide's cull modes name the sign of the area in its own y-down screen terms. */
-    float area = t->area;
+    float area = t->at.area;
 
     if (s->cull == GR_CULL_NEGATIVE)
         return area < 0.0f;
     if (s->cull == GR_CULL_POSITIVE)
         return area > 0.0f;
     return 0;
+}
+
+/* Which of a primitive's triangles reach the chip; returns how many, kept at the front of the list in order. Each
+   is culled on its own, except a planar polygon under Voodoo Graphics' Glide: its grDrawPlanarPolygonVertexList walks
+   the fan through grDrawTriangle up to the first triangle drawn, past a degenerate one, and a culled one ends the
+   polygon; the triangles after the first drawn go out with its gradients and no cull test. Voodoo2's and Voodoo3's
+   send a planar polygon as grDrawPolygonVertexList (each decompile). */
+static int
+sent_tris(const tdg_board *board, const tdg_case *c, tri *list, int n)
+{
+    const int walk  = c->pr.kind == TDG_PRIM_PLANAR && board->glide == TDG_GLIDE_SST1;
+    int       drawn = 0, kept = 0, i;
+
+    for (i = 0; i < n; i++) {
+        if (!(walk && drawn)) {
+            if (walk && list[i].at.area == 0.0f)
+                continue;
+            if (culled(&c->st, &list[i])) {
+                if (walk)
+                    break;
+                continue;
+            }
+        }
+        list[kept++] = list[i];
+        drawn        = 1;
+    }
+    return kept;
 }
 
 #define MAX_TRIS (TDG_MAX_VERTICES * 2)
@@ -1421,12 +1582,10 @@ tdg_ref_run(const tdg_board *board, const tdg_case *c, const tdg_cell *before, c
         lfb_run(board, c, conv, e);
         return;
     }
-    n = primitive_tris(c, list, pool);
+    n = sent_tris(board, c, list, primitive_tris(c, list, pool));
     if (c->pr.kind == TDG_PRIM_AA_TRIS)
         e->counts_slack = 0xffffffffUL; /* Glide's edge lines add pixels the model does not count */
     for (i = 0; i < n; i++) {
-        if (culled(&c->st, &list[i]))
-            continue;
         for (y = 0; y < TDG_H; y++)
             for (x = 0; x < TDG_W; x++) {
                 int       p  = y * TDG_W + x;

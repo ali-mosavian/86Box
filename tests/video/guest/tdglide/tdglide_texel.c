@@ -94,12 +94,12 @@ tdg_ncc(int set, GuNccTable *t)
 }
 
 void
-tdg_palette(GuTexPalette *p)
+tdg_palette(int set, GuTexPalette *p)
 {
     int i;
 
     for (i = 0; i < 256; i++)
-        p->data[i] = tdg_mix(0x400UL + (u32) i) & 0xffffffUL;
+        p->data[i] = tdg_mix(0x400UL + 0x100UL * (u32) set + (u32) i) & 0xffffffUL;
 }
 
 static int
@@ -136,13 +136,15 @@ yiq(const tdg_tmu *tmu, u32 t)
                     clamp255(y + n.iRGB[i][2] + n.qRGB[q][2]));
 }
 
+/* The unit's palette entry: palette 0, its entries pal_from to pal_to from palette 1. */
 static u32
-pal(u32 index)
+pal(const tdg_tmu *tmu, u32 index)
 {
     GuTexPalette p;
+    const int    i = (int) (index & 0xff);
 
-    tdg_palette(&p);
-    return p.data[index & 0xff] & 0xffffffUL;
+    tdg_palette(i >= tmu->pal_from && i <= tmu->pal_to, &p);
+    return p.data[i] & 0xffffffUL;
 }
 
 u32
@@ -160,7 +162,7 @@ tdg_expand(const tdg_tmu *tmu, u32 t)
         case GR_TEXFMT_ALPHA_INTENSITY_44:
             return TDG_ARGB(widen(t >> 4, 4), widen(t, 4), widen(t, 4), widen(t, 4));
         case GR_TEXFMT_P_8:
-            return 0xff000000UL | pal(t);
+            return 0xff000000UL | pal(tmu, t);
         case GR_TEXFMT_ARGB_8332:
             return TDG_ARGB(t >> 8, widen(t >> 5, 3), widen(t >> 2, 3), widen(t, 2));
         case GR_TEXFMT_AYIQ_8422:
@@ -174,22 +176,29 @@ tdg_expand(const tdg_tmu *tmu, u32 t)
         case GR_TEXFMT_ALPHA_INTENSITY_88:
             return TDG_ARGB(t >> 8, t & 0xff, t & 0xff, t & 0xff);
         case GR_TEXFMT_AP_88:
-            return ((t & 0xff00UL) << 16) | pal(t);
+            return ((t & 0xff00UL) << 16) | pal(tmu, t);
         default:
             return 0;
     }
 }
 
 u32
+tdg_level_bytes(const tdg_tmu *tmu, int lod)
+{
+    int w, h;
+
+    tdg_level_dims(lod, tmu->aspect, &w, &h);
+    return (u32) w * (u32) h * (u32) (tdg_texel_bits(tmu->format) / 8);
+}
+
+u32
 tdg_tex_bytes(const tdg_tmu *tmu)
 {
     u32 bytes = 0;
-    int lod, w, h;
+    int lod;
 
-    for (lod = tmu->large_lod; lod <= tmu->small_lod; lod++) {
-        tdg_level_dims(lod, tmu->aspect, &w, &h);
-        bytes += (u32) w * (u32) h * (u32) (tdg_texel_bits(tmu->format) / 8);
-    }
+    for (lod = tmu->large_lod; lod <= tmu->small_lod; lod++)
+        bytes += tdg_level_bytes(tmu, lod);
     return bytes;
 }
 

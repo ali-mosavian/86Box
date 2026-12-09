@@ -11,10 +11,16 @@ from a base case with every stage off; nothing below the suites knows a particul
 
 | Suite | Reaches |
 | --- | --- |
-| `clear`, `clip`, `prim`, `origin` | FASTFILL under every mask, the clip window, triangles, fans, lines, points, culling, antialiasing, the Y origin |
+| `clear`, `clip`, `prim`, `origin` | FASTFILL under every mask, the clip window, triangles, fans (culled one triangle at a time, and longer than a packet), lines, points, culling, antialiasing, the Y origin |
 | `cc`, `ac`, `itrgb` | colour and alpha combine: every function, factor, local and other |
 | `atest`, `chroma`, `depth`, `fog`, `blend`, `mask`, `dither` | the per-pixel tests and effects, the depth modes and bias, the alpha planes |
 | `texfmt`, `texaddr`, `mip`, `texcomb`, `detail` | every texture format, NCC tables, the palette, clamping, mip mapping, LOD bias and dither, both TMUs |
+| `texmem` | texture memory: each level downloaded in bands of rows, multibase addressing (`tLOD` bit 24, `texBaseAddr1`, `2`, `3_8`), and a mip map at the top of the unit's memory |
+| `trilinear` | a mip map split across two TMUs (`lod_tsplit`, `lod_odd`) and the trilinear blend's reversal at odd LODs |
+| `texpal` | partial palette downloads over a whole palette, on either unit: each keeps its own |
+| `stw` | each unit's own W and S, T (`grHints(GR_HINT_STWHINT)`): chip-addressed W and S, T writes, the setup unit's `W0`, `W1`, `S1T1`, and an idle unit 0 |
+| `lfbread` | the cell read through `grLfbLock`, 16 or 32 bits at a time and with the lower left origin, from each buffer |
+| `buffers` | the front and back colour buffers drawn, LFB-written and read, the scene put there by none, one or two swaps |
 | `lfb` | linear frame buffer writes: every format, lane order, packing and swap, bypassing the pipeline and through every stage of it |
 
 Build with `sh build.sh OUTDIR` (Open Watcom 1.9 and the Glide 2.4 SDK's DOS import library; see the script).

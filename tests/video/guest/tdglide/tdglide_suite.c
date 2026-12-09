@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* tdglide's suites: each sweeps part of the Glide 2.4 state space from the base case (tdg_base_case: every stage
    off, a flat quad) and hands every point to the core. A case's id names the values it sweeps, its calls the Glide
-   calls they reach, which tests/video/guest/voodoo-matrix.tsv joins to the registers they program. */
+   calls they reach. */
+#include <math.h>
 #include <string.h>
 #include "tdglide.h"
 
@@ -107,6 +108,25 @@ quad(tdg_case *c, float x0, float y0, float x1, float y1, float s0, float t0, fl
     c->pr.v[4] = c->pr.v[2];
     v.x = x0, v.y = y1, v.s = s0, v.t = t1;
     c->pr.v[5] = v;
+}
+
+/* A fan from the cell's centre to points at radius r and the angles turns (degrees, clockwise on screen): vertex 0
+   the centre, the base's first vertex otherwise. */
+static void
+fan_around(tdg_case *c, float r, const float *turns, int n)
+{
+    const tdg_vertex v = c->pr.v[0];
+    int              k;
+
+    c->pr.v[0]   = v;
+    c->pr.v[0].x = c->pr.v[0].y = 32.0f;
+    for (k = 0; k < n; k++) {
+        const double a = turns[k] * 3.14159265358979 / 180.0;
+
+        c->pr.v[k + 1]   = v;
+        c->pr.v[k + 1].x = 32.0f + r * (float) cos(a);
+        c->pr.v[k + 1].y = 32.0f + r * (float) sin(a);
+    }
 }
 
 /* Corners 0 1 2 5 of the quad (top left, top right, bottom right, bottom left) get their own value of a field. */
@@ -568,6 +588,43 @@ suite_prim(tdg *t, tdg_emit emit, const tdg_case *base)
         tdg_case_calls(&c, i ? "grDrawPlanarPolygonVertexList" : "grDrawPolygonVertexList");
         emit(t, &c);
     }
+    /* Polygons whose triangles turn both ways, under each cull mode: Voodoo2's and Voodoo3's Glide send a fan, whose
+       triangles the setup unit culls one by one. */
+    for (i = 0; i < 2; i++)
+        for (cull = 0; cull < 3; cull++) {
+            static const float turns[] = { 0, 70, 40, 110, 180, 150, 220, 290, 260, 330 };
+            int                k;
+
+            c         = *base;
+            c.pr.kind = i ? TDG_PRIM_PLANAR : TDG_PRIM_FAN;
+            c.pr.n    = 1 + N(turns);
+            fan_around(&c, 28.0f, turns, N(turns));
+            c.st.cull = cull;
+            if (!i)
+                for (k = 0; k < c.pr.n; k++)
+                    c.pr.v[k].g = (float) (k * 23);
+            tdg_case_id(&c, "prim-%s-turns-cull%d", i ? "planar" : "fan", cull);
+            tdg_case_calls(&c, "%s grCullMode(%d)", i ? "grDrawPlanarPolygonVertexList" : "grDrawPolygonVertexList",
+                           cull);
+            emit(t, &c);
+        }
+    /* A fan of more vertices than one of Voodoo2's or Voodoo3's packets takes (15): a closed circle. */
+    {
+        float turns[TDG_MAX_VERTICES - 1];
+        int   k;
+
+        for (k = 0; k < N(turns); k++)
+            turns[k] = 360.0f * (float) k / (float) (N(turns) - 1);
+        c = *base;
+        c.pr.kind = TDG_PRIM_FAN;
+        c.pr.n    = TDG_MAX_VERTICES;
+        fan_around(&c, 29.0f, turns, N(turns));
+        for (k = 0; k < c.pr.n; k++)
+            c.pr.v[k].r = (float) (k * 13);
+        tdg_case_id(&c, "prim-fan-long");
+        tdg_case_calls(&c, "grDrawPolygonVertexList(%d)", c.pr.n);
+        emit(t, &c);
+    }
     /* Lines: across, down, shallow, steep, both directions; ends at pixel centres. */
     {
         static const float lines[][4] = { { 4.5f, 10.5f, 59.5f, 10.5f }, { 20.5f, 2.5f, 20.5f, 61.5f },
@@ -595,8 +652,8 @@ suite_prim(tdg *t, tdg_emit emit, const tdg_case *base)
     /* Points on a grid, at pixel centres. */
     c = *base;
     c.pr.kind = TDG_PRIM_POINTS;
-    c.pr.n    = TDG_MAX_VERTICES;
-    for (i = 0; i < TDG_MAX_VERTICES; i++) {
+    c.pr.n    = 12; /* four by three */
+    for (i = 0; i < c.pr.n; i++) {
         c.pr.v[i]   = base->pr.v[0];
         c.pr.v[i].x = 6.5f + (float) (i % 4) * 15.0f;
         c.pr.v[i].y = 8.5f + (float) (i / 4) * 19.0f;
@@ -741,8 +798,12 @@ suite_texaddr(tdg *t, tdg_emit emit, const tdg_case *base)
 static void
 suite_mip(tdg *t, tdg_emit emit, const tdg_case *base)
 {
-    static const named  modes[] = { { GR_MIPMAP_DISABLE, "off" }, { GR_MIPMAP_NEAREST, "nearest" },
-                                    { GR_MIPMAP_NEAREST_DITHER, "dither" } };
+    /* the LOD dither with Glide's hint that allows it, and without, which drops it */
+    static const struct {
+        int         mode, hint;
+        const char *n;
+    } modes[] = { { GR_MIPMAP_DISABLE, 0, "off" }, { GR_MIPMAP_NEAREST, 0, "nearest" },
+                  { GR_MIPMAP_NEAREST_DITHER, 1, "dither" }, { GR_MIPMAP_NEAREST_DITHER, 0, "dither-nohint" } };
     static const float  biases[] = { -1.0f, 0.0f, 0.5f, 1.0f, 2.75f };
     int                 m, scale, b, filt;
 
@@ -757,16 +818,142 @@ suite_mip(tdg *t, tdg_emit emit, const tdg_case *base)
                     texture_case(&c, 0, GR_TEXFMT_RGB_565, TDG_TEX_LEVELS);
                     c.st.tmu[0].large_lod  = GR_LOD_64;
                     c.st.tmu[0].small_lod  = GR_LOD_1;
-                    c.st.tmu[0].mipmap     = modes[m].v;
+                    c.st.tmu[0].mipmap     = modes[m].mode;
+                    c.st.mip_dither_hint   = modes[m].hint;
                     c.st.tmu[0].lod_bias   = biases[b];
                     c.st.tmu[0].min_filter = c.st.tmu[0].mag_filter = filt;
                     quad(&c, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, span, span);
                     tdg_case_id(&c, "mip-%s-x%d-bias%d-%s", modes[m].n, 1 << scale, (int) (biases[b] * 4.0f),
                                 filt ? "bilinear" : "point");
-                    tdg_case_calls(&c, "grTexMipMapMode(%d) grTexLodBiasValue(%d/4)", modes[m].v,
-                                   (int) (biases[b] * 4.0f));
+                    tdg_case_calls(&c, "grHints(mipdither,%d) grTexMipMapMode(%d) grTexLodBiasValue(%d/4)",
+                                   modes[m].hint, modes[m].mode, (int) (biases[b] * 4.0f));
                     emit(t, &c);
                 }
+}
+
+/* Each level of a mip map placed in texture memory each way (TDG_PLACE_*) but one download: 8- and 16-bit texels,
+   wide, square and tall levels, mip maps that start in each base range. */
+static void
+suite_texmem(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const struct {
+        int         v;
+        const char *n, *calls;
+    } places[] = {
+        { TDG_PLACE_BANDS, "bands", "grTexDownloadMipMapLevelPartial" },
+        { TDG_PLACE_MULTIBASE, "multibase", "grTexMultibase grTexMultibaseAddress grTexDownloadMipMapLevel" },
+        { TDG_PLACE_TOP, "top", "grTexMaxAddress grTexTextureMemRequired grTexDownloadMipMap" },
+    };
+    static const named fmts[]    = { { GR_TEXFMT_INTENSITY_8, "i8" }, { GR_TEXFMT_RGB_565, "rgb565" } };
+    static const named aspects[] = { { GR_ASPECT_8x1, "8x1" }, { GR_ASPECT_1x1, "1x1" }, { GR_ASPECT_1x4, "1x4" } };
+    static const int   larges[]  = { GR_LOD_256, GR_LOD_128, GR_LOD_64, GR_LOD_32, GR_LOD_8 };
+    int                p, f, a, l, level;
+
+    for (p = 0; p < N(places); p++)
+        for (f = 0; f < N(fmts); f++)
+            for (a = 0; a < N(aspects); a++)
+                for (l = 0; l < N(larges); l++)
+                    for (level = larges[l]; level <= GR_LOD_1; level++) {
+                        tdg_case c = *base;
+                        tdg_tmu *u = &c.st.tmu[0];
+                        /* one level per pixel: the cell's quad, smaller for the smallest levels so s stays in range */
+                        const int   shrink = level > GR_LOD_4 ? level - GR_LOD_4 : 0;
+                        const float px     = 64.0f / (float) (1 << shrink);
+
+                        texture_case(&c, 0, fmts[f].v, TDG_TEX_NOISE);
+                        u->placement = places[p].v;
+                        u->aspect    = aspects[a].v;
+                        u->large_lod = larges[l];
+                        u->small_lod = GR_LOD_1;
+                        u->mipmap    = GR_MIPMAP_NEAREST;
+                        quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, px * (float) (1 << level), px * (float) (1 << level));
+                        tdg_case_id(&c, "texmem-%s-%s-%s-lod%d-level%d", places[p].n, fmts[f].n, aspects[a].n,
+                                    larges[l], level);
+                        tdg_case_calls(&c, "%s", places[p].calls);
+                        emit(t, &c);
+                    }
+}
+
+/* Partial palette downloads over a whole one: single entries, odd and even ends, runs, the last entry, all. On unit
+   1 too, seen through unit 0, which holds the whole first palette: each unit keeps its own. */
+static void
+suite_texpal(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const named fmts[]      = { { GR_TEXFMT_P_8, "p8" }, { GR_TEXFMT_AP_88, "ap88" } };
+    static const int   ranges[][2] = { { 0, 0 }, { 1, 1 }, { 0, 1 }, { 1, 6 }, { 7, 8 }, { 100, 199 }, { 254, 255 },
+                                       { 255, 255 }, { 0, 255 } };
+    int                unit, f, r, filt;
+
+    for (unit = 0; unit < 2; unit++)
+        for (f = 0; f < N(fmts); f++)
+            for (r = 0; r < N(ranges); r++)
+                for (filt = 0; filt < 2; filt++) {
+                    tdg_case c = *base;
+                    tdg_tmu *u = &c.st.tmu[unit];
+
+                    texture_case(&c, 0, fmts[f].v, TDG_TEX_NOISE);
+                    if (unit) {
+                        c.tmus = 2;
+                        texture_case(&c, 1, fmts[f].v, TDG_TEX_NOISE);
+                        c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_SCALE_OTHER;
+                        c.st.tmu[0].rgb.factor = GR_COMBINE_FACTOR_ONE;
+                        c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
+                    }
+                    u->pal_from   = ranges[r][0];
+                    u->pal_to     = ranges[r][1];
+                    u->min_filter = u->mag_filter = filt;
+                    tdg_case_id(&c, "texpal%d-%s-%d-%d-%s", unit, fmts[f].n, ranges[r][0], ranges[r][1],
+                                filt ? "bilinear" : "point");
+                    tdg_case_calls(&c, "grTexDownloadTablePartial(%d,palette,%d,%d)", unit, ranges[r][0],
+                                   ranges[r][1]);
+                    emit(t, &c);
+                }
+}
+
+/* Trilinear across two units (Glide 2.2 guide, examples 9.3 and 10.5): the even levels on one unit, the odd on the
+   other, unit 0 blending towards unit 1 by the LOD fraction, at whole and fractional LODs over every level. */
+static void
+suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const named orders[]   = { { GR_MIPMAPLEVELMASK_EVEN, "even0" }, { GR_MIPMAPLEVELMASK_ODD, "odd0" } };
+    static const named patterns[] = { { TDG_TEX_LEVELS, "levels" }, { TDG_TEX_NOISE, "noise" } };
+    int                o, pat, filt, lod, quarter, i;
+
+    for (o = 0; o < N(orders); o++)
+        for (pat = 0; pat < N(patterns); pat++)
+            for (filt = 0; filt < 2; filt++)
+                for (lod = GR_LOD_256; lod < GR_LOD_1; lod++)
+                    for (quarter = 0; quarter < 4; quarter++) {
+                        tdg_case    c = *base;
+                        const float at = (float) lod + 0.25f * (float) quarter;
+                        /* the LOD at per pixel: the cell's quad, smaller from LOD 6 on so s stays in range */
+                        const float px = at > (float) GR_LOD_4 ? 64.0f / (float) pow(2.0, at - (float) GR_LOD_4) : 64.0f;
+                        const float st = px * (float) pow(2.0, at);
+
+                        c.tmus = 2;
+                        for (i = 0; i < 2; i++) {
+                            tdg_tmu *u = &c.st.tmu[i];
+
+                            texture_case(&c, i, GR_TEXFMT_RGB_565, patterns[pat].v);
+                            u->large_lod  = GR_LOD_256;
+                            u->small_lod  = GR_LOD_1;
+                            u->mipmap     = GR_MIPMAP_NEAREST;
+                            u->lod_blend  = 1;
+                            u->min_filter = u->mag_filter = filt;
+                            u->levels     = i ? GR_MIPMAPLEVELMASK_BOTH ^ orders[o].v : orders[o].v;
+                        }
+                        c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_BLEND;
+                        c.st.tmu[0].rgb.factor = orders[o].v == GR_MIPMAPLEVELMASK_EVEN
+                                                     ? GR_COMBINE_FACTOR_LOD_FRACTION
+                                                     : GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION;
+                        c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
+                        quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, st, st);
+                        tdg_case_id(&c, "trilinear-%s-%s-%s-lod%d.%d", orders[o].n, patterns[pat].n,
+                                    filt ? "bilinear" : "point", lod, 25 * quarter);
+                        tdg_case_calls(&c, "grTexSource(%s) grTexMipMapMode(lodBlend) grTexCombine(blend, %s)",
+                                       orders[o].n, orders[o].v == GR_MIPMAPLEVELMASK_EVEN ? "lodfrac" : "1-lodfrac");
+                        emit(t, &c);
+                    }
 }
 
 /* grTexCombine on unit 0, its other input zero or, with two units, unit 1's texture. */
@@ -799,6 +986,59 @@ suite_texcomb(tdg *t, tdg_emit emit, const tdg_case *base)
                                    factors[x].v, inv, inv);
                     emit(t, &c);
                 }
+}
+
+/* Each unit's own W and S, T (grHints(GR_HINT_STWHINT)) across the quad, each unit's differing from the vertex's: unit
+   0 alone; unit 1's colour through unit 0, which its alpha keeps active; and unit 1's through an idle unit 0, whose
+   S and T Glide then does not send. With W buffering the depth keeps the vertex's W. */
+static void
+suite_stw(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const named hints[] = {
+        { 0, "none" },
+        { GR_STWHINT_W_DIFF_TMU0, "w0" },
+        { GR_STWHINT_ST_DIFF_TMU1, "st1" },
+        { GR_STWHINT_W_DIFF_TMU1, "w1" },
+        { GR_STWHINT_ST_DIFF_TMU1 | GR_STWHINT_W_DIFF_TMU1, "st1w1" },
+        { GR_STWHINT_W_DIFF_TMU0 | GR_STWHINT_ST_DIFF_TMU1 | GR_STWHINT_W_DIFF_TMU1, "all" },
+    };
+    static const char *const views[] = { "unit0", "unit1", "idle0" };
+    int                      h, view, wbuf;
+
+    for (view = 0; view < N(views); view++)
+        for (h = 0; h < N(hints); h++)
+            for (wbuf = 0; wbuf < 2; wbuf++) {
+                tdg_case c = *base;
+                tdg_tmu *u0 = &c.st.tmu[0];
+
+                texture_case(&c, 0, GR_TEXFMT_ARGB_4444, TDG_TEX_NOISE);
+                if (view) {
+                    c.tmus              = 2;
+                    c.st.tmu[1].on      = 1;
+                    c.st.tmu[1].format  = GR_TEXFMT_ARGB_1555;
+                    c.st.tmu[1].pattern = TDG_TEX_NOISE;
+                    u0->rgb.func        = GR_COMBINE_FUNCTION_SCALE_OTHER;
+                    u0->rgb.factor      = GR_COMBINE_FACTOR_ONE;
+                    u0->alpha           = u0->rgb;
+                    if (view == 1)
+                        u0->alpha.func = GR_COMBINE_FUNCTION_LOCAL;
+                }
+                CORNERS(&c, unit[0].w, 0.0f, 0.5f, -0.25f, 1.0f);
+                CORNERS(&c, unit[1].w, -0.5f, 0.25f, 0.75f, 0.0f);
+                CORNERS(&c, unit[1].s, 32.0f, -16.0f, 8.0f, 0.0f);
+                CORNERS(&c, unit[1].t, -8.0f, 24.0f, 0.0f, 16.0f);
+                CORNERS(&c, oow, 1.0f, 0.75f, 0.5f, 0.875f);
+                if (wbuf) {
+                    c.st.depth_mode = GR_DEPTHBUFFER_WBUFFER;
+                    c.st.depth_func = GR_CMP_ALWAYS;
+                    c.st.depth_mask = 1;
+                    c.st.alpha_mask = 0;
+                }
+                c.st.stw_hint = hints[h].v;
+                tdg_case_id(&c, "stw-%s-%s%s", views[view], hints[h].n, wbuf ? "-wbuf" : "");
+                tdg_case_calls(&c, "grHints(STWHINT,0x%x)%s", hints[h].v, wbuf ? " grDepthBufferMode(WBUFFER)" : "");
+                emit(t, &c);
+            }
 }
 
 /* Detail textures: unit 0 blends towards unit 1 by the detail factor. */
@@ -1068,11 +1308,80 @@ suite_lfb(tdg *t, tdg_emit emit, const tdg_case *base)
         }
 }
 
+/* The cell read back through grLfbLock, 16 or 32 bits at a time and with the lower left origin, from either colour
+   buffer and the depth or the alpha planes. */
+static void
+suite_lfbread(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const named reads[]   = { { TDG_READ_LOCK16, "lock16" }, { TDG_READ_LOCK32, "lock32" },
+                                     { TDG_READ_LOCK_LOWER, "locklower" } };
+    static const named buffers[] = { { GR_BUFFER_BACKBUFFER, "back" }, { GR_BUFFER_FRONTBUFFER, "front" } };
+    int                rd, buf, aux;
+
+    for (rd = 0; rd < N(reads); rd++)
+        for (buf = 0; buf < N(buffers); buf++)
+            for (aux = AUX_PLANES; aux <= AUX_Z; aux++) {
+                tdg_case c = *base;
+
+                c.sc.kind = TDG_SCENE_STRIPES;
+                aux_kind(&c, aux_kinds[aux].v);
+                quad(&c, 2.0f, 3.0f, 61.0f, 59.0f, 0, 0, 0, 0);
+                CORNERS(&c, r, 255.0f, 0.0f, 0.0f, 255.0f);
+                CORNERS(&c, b, 0.0f, 0.0f, 255.0f, 255.0f);
+                CORNERS(&c, a, 40.0f, 90.0f, 140.0f, 240.0f);
+                CORNERS(&c, z, 1000.0f, 9000.0f, 30000.0f, 60000.0f);
+                c.st.depth_func = GR_CMP_ALWAYS;
+                c.st.depth_mask = 1;
+                c.st.buffer     = buffers[buf].v;
+                c.read          = reads[rd].v;
+                tdg_case_id(&c, "lfbread-%s-%s-%s", reads[rd].n, buffers[buf].n, aux_kinds[aux].n);
+                tdg_case_calls(&c, "grLfbLock(READ_ONLY,%d,origin=%d)", buffers[buf].v,
+                               reads[rd].v == TDG_READ_LOCK_LOWER);
+                emit(t, &c);
+            }
+}
+
+/* The colour buffer drawn, written and read, front or back, the scene put there by none, one or two swaps. */
+static void
+suite_buffers(tdg *t, tdg_emit emit, const tdg_case *base)
+{
+    static const named buffers[] = { { GR_BUFFER_BACKBUFFER, "back" }, { GR_BUFFER_FRONTBUFFER, "front" } };
+    static const char *const prims[] = { "gouraud", "clear", "lfb", "lfbpipe" };
+    int                      b, swaps, k;
+
+    for (b = 0; b < N(buffers); b++)
+        for (swaps = 0; swaps < 3; swaps++)
+            for (k = 0; k < N(prims); k++) {
+                tdg_case c = *base;
+
+                c.sc.kind = TDG_SCENE_STRIPES;
+                if (k == 0) {
+                    quad(&c, 2.0f, 3.0f, 61.0f, 59.0f, 0, 0, 0, 0);
+                    CORNERS(&c, r, 255.0f, 0.0f, 0.0f, 255.0f);
+                    CORNERS(&c, g, 0.0f, 0.0f, 255.0f, 255.0f);
+                } else if (k == 1) {
+                    c.pr.kind        = TDG_PRIM_CLEAR;
+                    c.pr.clear_color = TDG_ARGB(0, 199, 9, 99);
+                    c.st.clip[0] = 4, c.st.clip[1] = 6, c.st.clip[2] = 30, c.st.clip[3] = 20;
+                } else {
+                    lfb(&c, GR_LFBWRITEMODE_565, 0x3100UL + (u32) (b * 3 + swaps));
+                    c.pr.lfb.pipeline = k == 3;
+                }
+                c.st.buffer = buffers[b].v;
+                c.sc.swaps  = swaps;
+                tdg_case_id(&c, "buffers-%s-swap%d-%s", buffers[b].n, swaps, prims[k]);
+                tdg_case_calls(&c, "grRenderBuffer(%d) grBufferSwap(0)x%d", buffers[b].v, swaps);
+                emit(t, &c);
+            }
+}
+
 const tdg_suite tdg_suites[] = {
     { "clear", "grBufferClear under every mask", suite_clear },
     { "clip", "grClipWindow on triangles and clears", suite_clip },
     { "prim", "triangles, culling, Gouraud, fans, planar polygons, lines, points, antialiasing", suite_prim },
     { "origin", "grSstOrigin lower left", suite_origin },
+    { "buffers", "front and back buffers: drawn, written through the LFB and read, across swaps", suite_buffers },
+    { "lfbread", "grLfbLock reads: 16 and 32 bits, the lower left origin, each buffer", suite_lfbread },
     { "cc", "grColorCombine: every function, factor, local and other", suite_cc },
     { "ac", "grAlphaCombine: every function, factor, local and other, through the alpha planes", suite_ac },
     { "itrgb", "grAlphaControlsITRGBLighting", suite_itrgb },
@@ -1086,6 +1395,10 @@ const tdg_suite tdg_suites[] = {
     { "texfmt", "every texture format, point and bilinear, NCC tables and the palette", suite_texfmt },
     { "texaddr", "clamping, wrapping and every aspect ratio", suite_texaddr },
     { "mip", "mip mapping, LOD bias and LOD dither", suite_mip },
+    { "texmem", "texture memory: partial downloads and multibase addressing", suite_texmem },
+    { "trilinear", "trilinear across two units: split mip maps and the LOD fraction blend", suite_trilinear },
+    { "stw", "each unit's own W and S, T: grHints(GR_HINT_STWHINT) and the units Glide counts active", suite_stw },
+    { "texpal", "partial palette downloads", suite_texpal },
     { "texcomb", "grTexCombine on one and two units", suite_texcomb },
     { "detail", "grTexDetailControl", suite_detail },
     { "lfb", "grLfbLock writes: every format, lane order and packing, through the pipeline and around it", suite_lfb },

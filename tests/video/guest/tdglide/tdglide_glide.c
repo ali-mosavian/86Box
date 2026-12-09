@@ -12,7 +12,7 @@ static u8      tex_data[2][256 * 256 * 2 * 2];
 /* The tables a texture decodes through, one object each, whose contents never change: Voodoo Graphics' and Voodoo2's
    Glide skip an NCC table's download when it is the table they last loaded, by its address. */
 static GuNccTable   ncc_tables[2];
-static GuTexPalette palette;
+static GuTexPalette palettes[2];
 
 /* The Glide 2 of a version string such as "2.56.00.0459", by its minor series. */
 static int
@@ -73,6 +73,16 @@ tdg_glide_close(void)
 
 /* ---- the scene ---- */
 
+/* The colour buffer the scene goes to: the one of the two grSstWinOpen opened that its swaps bring round to the
+   drawn buffer. */
+static GrBuffer_t
+scene_buffer(const tdg_case *c)
+{
+    if (!(c->sc.swaps & 1))
+        return (GrBuffer_t) c->st.buffer;
+    return c->st.buffer == GR_BUFFER_FRONTBUFFER ? GR_BUFFER_BACKBUFFER : GR_BUFFER_FRONTBUFFER;
+}
+
 static void
 scene(const tdg_case *c)
 {
@@ -82,7 +92,9 @@ scene(const tdg_case *c)
     u16        plain_color = (u16) (((TDG_R(c->sc.color) >> 3) << 11) | ((TDG_G(c->sc.color) >> 2) << 5)
                              | (TDG_B(c->sc.color) >> 3));
     u16        plain_aux = (u16) (planes ? (c->sc.alpha & 0xff) : c->sc.depth);
+    const GrBuffer_t buffer = scene_buffer(c);
 
+    grRenderBuffer(buffer); /* Voodoo Banshee's and Voodoo3's Glide aim colBufferAddr only here */
     grBufferClear(0, 0, GR_WDEPTHVALUE_FARTHEST);
     for (y = 0; y < TDG_H; y++)
         for (x = 0; x < TDG_W; x++) {
@@ -97,9 +109,123 @@ scene(const tdg_case *c)
                 aux[p]   = plain_aux;
             }
         }
-    grLfbWriteRegion(GR_BUFFER_BACKBUFFER, TDG_X, TDG_Y, GR_LFB_SRC_FMT_565, TDG_W, TDG_H, TDG_W * 2, color);
+    grLfbWriteRegion(buffer, TDG_X, TDG_Y, GR_LFB_SRC_FMT_565, TDG_W, TDG_H, TDG_W * 2, color);
     grLfbWriteRegion(GR_BUFFER_AUXBUFFER, TDG_X, TDG_Y, GR_LFB_SRC_FMT_ZA16, TDG_W, TDG_H, TDG_W * 2, aux);
+    for (x = 0; x < c->sc.swaps; x++)
+        grBufferSwap(0);
 }
+
+/* ---- texture memory ---- */
+
+#define BAND_ROWS  3      /* the rows of a band of TDG_PLACE_BANDS */
+#define RANGE_STEP 0x1000 /* TDG_PLACE_MULTIBASE's ranges start on these, a step apart at least */
+
+/* grTexMultibaseAddress's ranges, each with the largest level it holds; the last holds GR_LOD_32 down to GR_LOD_1. */
+static const struct {
+    GrTexBaseRange_t range;
+    GrLOD_t          top;
+} base_ranges[] = {
+    { GR_TEXBASE_256, GR_LOD_256 }, { GR_TEXBASE_128, GR_LOD_128 }, { GR_TEXBASE_64, GR_LOD_64 },
+    { GR_TEXBASE_32_TO_1, GR_LOD_32 }
+};
+#define RANGES ((int) (sizeof(base_ranges) / sizeof(base_ranges[0])))
+
+/* The base range that holds level lod, and the smallest level a range holds. */
+static int
+range_of(int lod)
+{
+    int r = RANGES - 1;
+
+    while (base_ranges[r].top > lod)
+        r--;
+    return r;
+}
+
+static int
+range_end(int r)
+{
+    return (r == RANGES - 1) ? GR_LOD_1 : base_ranges[r + 1].top - 1;
+}
+
+/* The level lod of u, its data at level, downloaded in bands of rows from the last band up: each band's data starts
+   at its first row, as grTexDownloadMipMapLevelPartial reads it. */
+static void
+download_bands(GrChipID_t tmu, FxU32 start, const tdg_tmu *u, int lod, const u8 *level)
+{
+    int w, h, t;
+
+    tdg_level_dims(lod, u->aspect, &w, &h);
+    for (t = ((h - 1) / BAND_ROWS) * BAND_ROWS; t >= 0; t -= BAND_ROWS)
+        grTexDownloadMipMapLevelPartial(tmu, start, lod, u->large_lod, u->aspect, u->format, u->levels,
+                                        (void *) (level + (tdg_level_bytes(u, lod) / (u32) h) * (u32) t), t,
+                                        (t + BAND_ROWS - 1 < h - 1) ? t + BAND_ROWS - 1 : h - 1);
+}
+
+/* Each placement downloads u's levels from info's data and returns the address grTexSource takes for them. */
+static FxU32
+place_mipmap(GrChipID_t tmu, const tdg_tmu *u, GrTexInfo *info)
+{
+    (void) u;
+    grTexDownloadMipMap(tmu, grTexMinAddress(tmu), u->levels, info);
+    return grTexMinAddress(tmu);
+}
+
+static FxU32
+place_bands(GrChipID_t tmu, const tdg_tmu *u, GrTexInfo *info)
+{
+    const u8 *level = info->data;
+    int       lod;
+
+    for (lod = u->large_lod; lod <= u->small_lod; level += tdg_level_bytes(u, lod), lod++)
+        download_bands(tmu, grTexMinAddress(tmu), u, lod, level);
+    return grTexMinAddress(tmu);
+}
+
+/* The ranges u has levels in, from the smallest levels' up, each RANGE_STEP past the one before at least: read as one
+   mip map from one base, a level lands on another level's texels. A range is placed from its largest level, as the
+   hardware addresses it (grTexMultibaseAddress), so the 32-to-1 range keeps the room of the levels it lacks, and each
+   level is downloaded on its own (grTexDownloadMipMapLevel). grTexSource sets the base of GR_TEXBASE_256 again, so
+   it takes the address of the range of the largest level. */
+static FxU32
+place_multibase(GrChipID_t tmu, const tdg_tmu *u, GrTexInfo *info)
+{
+    FxU32     start[RANGES];
+    FxU32     at    = grTexMinAddress(tmu);
+    const u8 *level = info->data;
+    int       r, lod;
+
+    for (r = RANGES - 1; r >= 0; r--) {
+        const int first = (u->large_lod > base_ranges[r].top) ? u->large_lod : base_ranges[r].top;
+        const int last  = (u->small_lod < range_end(r)) ? u->small_lod : range_end(r);
+
+        if (first > last)
+            continue;
+        start[r] = at;
+        grTexMultibaseAddress(tmu, base_ranges[r].range, start[r], u->levels, info);
+        at += (grTexCalcMemRequired(last, base_ranges[r].top, u->aspect, u->format) + 2 * RANGE_STEP - 1)
+            & ~(FxU32) (RANGE_STEP - 1);
+    }
+    for (lod = u->large_lod; lod <= u->small_lod; level += tdg_level_bytes(u, lod), lod++) {
+        r = range_of(lod);
+        grTexDownloadMipMapLevel(tmu, start[r], lod, base_ranges[r].top, u->aspect, u->format, u->levels,
+                                 (void *) level);
+    }
+    return start[range_of(u->large_lod)];
+}
+
+typedef FxU32 (*place_fn)(GrChipID_t tmu, const tdg_tmu *u, GrTexInfo *info);
+/* The mip map at the top of the unit's memory, aligned down to 16 bytes, which the Glide of each chip takes: the
+   highest bits of texBaseAddr. */
+static FxU32
+place_top(GrChipID_t tmu, const tdg_tmu *u, GrTexInfo *info)
+{
+    const FxU32 start = (grTexMaxAddress(tmu) - grTexTextureMemRequired(u->levels, info)) & ~(FxU32) 15;
+
+    grTexDownloadMipMap(tmu, start, u->levels, info);
+    return start;
+}
+
+static const place_fn places[TDG_PLACES] = { place_mipmap, place_bands, place_multibase, place_top };
 
 /* ---- the state ---- */
 
@@ -108,9 +234,11 @@ texture(const tdg_board *b, int unit, const tdg_tmu *u)
 {
     GrChipID_t tmu = (GrChipID_t) unit;
     GrTexInfo  info;
+    FxU32      start;
 
     if (unit >= b->tmus)
         return;
+    grTexMultibase(tmu, u->placement == TDG_PLACE_MULTIBASE ? FXTRUE : FXFALSE);
     if (!u->on) {
         /* a unit without a texture passes zero downstream, as the model takes it */
         grTexCombine(tmu, GR_COMBINE_FUNCTION_ZERO, GR_COMBINE_FACTOR_NONE, GR_COMBINE_FUNCTION_ZERO,
@@ -123,17 +251,21 @@ texture(const tdg_board *b, int unit, const tdg_tmu *u)
     info.format      = u->format;
     info.data        = tex_data[unit];
     tdg_tex_build(u, tex_data[unit]);
-    grTexDownloadMipMap(tmu, grTexMinAddress(tmu), GR_MIPMAPLEVELMASK_BOTH, &info);
+    start = places[u->placement](tmu, u, &info);
     if (u->format == GR_TEXFMT_YIQ_422 || u->format == GR_TEXFMT_AYIQ_8422) {
         tdg_ncc(u->ncc_set, &ncc_tables[u->ncc_set]);
         grTexDownloadTable(tmu, (GrTexTable_t) u->table, &ncc_tables[u->ncc_set]);
         grTexNCCTable(tmu, (GrNCCTable_t) u->table);
     }
     if (u->format == GR_TEXFMT_P_8 || u->format == GR_TEXFMT_AP_88) {
-        tdg_palette(&palette);
-        grTexDownloadTable(tmu, GR_TEXTABLE_PALETTE, &palette);
+        tdg_palette(0, &palettes[0]);
+        grTexDownloadTable(tmu, GR_TEXTABLE_PALETTE, &palettes[0]);
+        if (u->pal_from <= u->pal_to) {
+            tdg_palette(1, &palettes[1]);
+            grTexDownloadTablePartial(tmu, GR_TEXTABLE_PALETTE, &palettes[1], u->pal_from, u->pal_to);
+        }
     }
-    grTexSource(tmu, grTexMinAddress(tmu), GR_MIPMAPLEVELMASK_BOTH, &info);
+    grTexSource(tmu, start, u->levels, &info);
     grTexFilterMode(tmu, u->min_filter, u->mag_filter);
     grTexClampMode(tmu, u->clamp_s, u->clamp_t);
     grTexMipMapMode(tmu, u->mipmap, u->lod_blend ? FXTRUE : FXFALSE);
@@ -150,6 +282,9 @@ state(const tdg_board *b, const tdg_state *s)
     u8      table[64];
     int     i;
 
+    grHints(GR_HINT_ALLOW_MIPMAP_DITHER, s->mip_dither_hint ? 1 : 0); /* before grTexMipMapMode, which reads it */
+    grRenderBuffer((GrBuffer_t) s->buffer);
+    grHints(GR_HINT_STWHINT, (FxU32) s->stw_hint);
     texture(b, 1, &s->tmu[1]);
     texture(b, 0, &s->tmu[0]);
     grConstantColorValue(s->constant);
@@ -203,10 +338,12 @@ vertex(const tdg_case *c, const tdg_vertex *v, GrVertex *g)
     g->b   = v->b;
     g->a   = v->a;
     g->oow = v->oow;
-    for (i = 0; i < GLIDE_NUM_TMU; i++) {
-        g->tmuvtx[i].sow = v->s * v->oow;
-        g->tmuvtx[i].tow = v->t * v->oow;
-        g->tmuvtx[i].oow = v->oow;
+    for (i = 0; i < GLIDE_NUM_TMU && i < 2; i++) {
+        const tdg_stw c = tdg_tmuvtx(v, i);
+
+        g->tmuvtx[i].sow = c.sow;
+        g->tmuvtx[i].tow = c.tow;
+        g->tmuvtx[i].oow = c.oow;
     }
 }
 
@@ -227,10 +364,10 @@ lfb_word(const tdg_lfb *l, u32 decoded, int halves)
    high unless swapped. An origin at the bottom counts rows up from the screen's last. Glide takes depth-only writes
    through the auxiliary buffer. */
 static void
-lfb_write(const tdg_lfb *l)
+lfb_write(const tdg_lfb *l, GrBuffer_t color_buffer)
 {
     const int        bits   = tdg_lfb_color_bits(l->format);
-    const GrBuffer_t buffer = bits ? GR_BUFFER_BACKBUFFER : GR_BUFFER_AUXBUFFER;
+    const GrBuffer_t buffer = bits ? color_buffer : GR_BUFFER_AUXBUFFER;
     GrLfbInfo_t      info;
     int              x, y;
 
@@ -309,7 +446,7 @@ primitive(const tdg_case *c)
             grBufferClear(c->pr.clear_color, (GrAlpha_t) c->pr.clear_alpha, (FxU16) c->pr.clear_depth);
             break;
         case TDG_PRIM_LFB:
-            lfb_write(&c->pr.lfb);
+            lfb_write(&c->pr.lfb, (GrBuffer_t) c->st.buffer);
             break;
         default:
             break;
@@ -334,11 +471,63 @@ tdg_glide_draw(const tdg_board *b, const tdg_case *c)
     grSstOrigin(GR_ORIGIN_UPPER_LEFT); /* the reads below are top down */
 }
 
-void
-tdg_glide_read(tdg_cell *cell)
+/* Whether a read lock under the lower left origin counts rows up from the screen's last: Voodoo Graphics' and
+   Voodoo2's Glide read through the LFB, whose lfbMode Y origin flips them; Voodoo Banshee's and Voodoo3's hand out
+   the buffer's own memory, top down whatever the origin (each grLfbLock). */
+static int
+read_flips(const tdg_board *b, int origin)
 {
-    grLfbReadRegion(GR_BUFFER_BACKBUFFER, TDG_X, TDG_Y, TDG_W, TDG_H, TDG_W * 2, cell->color);
-    grLfbReadRegion(GR_BUFFER_AUXBUFFER, TDG_X, TDG_Y, TDG_W, TDG_H, TDG_W * 2, cell->aux);
+    return origin == GR_ORIGIN_LOWER_LEFT && b->glide != TDG_GLIDE_H3;
+}
+
+/* The cell of a buffer through grLfbLock: a pixel to a 16-bit read or two to a 32-bit one, the left one low; where
+   the origin flips the read, row y of the cell is the screen's row SCREEN_H - 1 - y. */
+static void
+read_locked(const tdg_board *b, GrBuffer_t buffer, int how, u16 *out)
+{
+    const int   origin = how == TDG_READ_LOCK_LOWER ? GR_ORIGIN_LOWER_LEFT : GR_ORIGIN_UPPER_LEFT;
+    const int   flip   = read_flips(b, origin);
+    GrLfbInfo_t info;
+    int         x, y;
+
+    info.size = sizeof(info);
+    if (!grLfbLock(GR_LFB_READ_ONLY, buffer, GR_LFBWRITEMODE_ANY, (GrOriginLocation_t) origin, FXFALSE, &info)) {
+        plat_debug("  grLfbLock(READ_ONLY) failed\r\n");
+        return;
+    }
+    for (y = 0; y < TDG_H; y++) {
+        const int row  = flip ? SCREEN_H - 1 - (TDG_Y + y) : TDG_Y + y;
+        const u8 *line = (const u8 *) info.lfbPtr + (u32) row * info.strideInBytes + 2 * TDG_X;
+        u16      *dst  = out + y * TDG_W;
+
+        for (x = 0; x < TDG_W; x += 2)
+            if (how == TDG_READ_LOCK16) {
+                dst[x]     = *(const volatile u16 *) (line + 2 * x);
+                dst[x + 1] = *(const volatile u16 *) (line + 2 * x + 2);
+            } else {
+                const u32 two = *(const volatile u32 *) (line + 2 * x);
+
+                dst[x]     = (u16) two;
+                dst[x + 1] = (u16) (two >> 16);
+            }
+    }
+    grLfbUnlock(GR_LFB_READ_ONLY, buffer);
+}
+
+static void
+read_buffer(const tdg_board *b, GrBuffer_t buffer, int how, u16 *out)
+{
+    if (how == TDG_READ_REGION)
+        grLfbReadRegion(buffer, TDG_X, TDG_Y, TDG_W, TDG_H, TDG_W * 2, out);
+    else
+        read_locked(b, buffer, how, out);
+}
+
+void
+tdg_glide_read(const tdg_board *b, const tdg_case *c, tdg_cell *cell)
+{
+    read_buffer(b, (GrBuffer_t) c->st.buffer, c->read, cell->color);
+    read_buffer(b, GR_BUFFER_AUXBUFFER, c->read, cell->aux);
 }
 
 void

@@ -78,6 +78,15 @@ enum {
     TDG_TEX_PATTERNS
 };
 
+/* How a texture's levels reach texture memory (tdglide_glide.c); the texels the model samples stay the same. */
+enum {
+    TDG_PLACE_MIPMAP,    /* grTexDownloadMipMap: the levels one after the other from grTexMinAddress */
+    TDG_PLACE_BANDS,     /* grTexDownloadMipMapLevelPartial: each level in bands of rows, the last band first */
+    TDG_PLACE_MULTIBASE, /* grTexMultibase: each base range at an address of its own, the ranges in reverse order */
+    TDG_PLACE_TOP,       /* grTexDownloadMipMap: the levels one after the other up to grTexMaxAddress */
+    TDG_PLACES
+};
+
 /* One texture unit's state. */
 typedef struct tdg_tmu {
     int         on;        /* a texture is downloaded and sourced on this unit */
@@ -86,6 +95,8 @@ typedef struct tdg_tmu {
     int         small_lod;
     int         aspect;    /* GR_ASPECT_* */
     int         pattern;   /* TDG_TEX_* */
+    int         placement; /* TDG_PLACE_* */
+    int         levels;    /* GR_MIPMAPLEVELMASK_*: the levels the unit holds, all, or the even or odd ones */
     u32         solid;     /* the texel of TDG_TEX_SOLID, in the format's own bits */
     int         min_filter, mag_filter;
     int         clamp_s, clamp_t;
@@ -94,6 +105,7 @@ typedef struct tdg_tmu {
     float       lod_bias;
     int         table;     /* GR_TEXTABLE_NCC0 or NCC1 for the YIQ formats */
     int         ncc_set;   /* which test NCC table to load (0, 1) */
+    int         pal_from, pal_to; /* grTexDownloadTablePartial: these entries of test palette 1 over palette 0 */
     int         detail_bias, detail_scale; /* grTexDetailControl */
     float       detail_max;
     tdg_combine rgb, alpha; /* grTexCombine: function and factor, local is the texel, other the unit upstream */
@@ -119,14 +131,24 @@ typedef struct tdg_state {
     int         fog_table;       /* which test fog table (tdglide_ref.c tdg_fog_table) */
     int         dither;          /* grDitherMode */
     int         origin;          /* grSstOrigin */
+    int         buffer;          /* grRenderBuffer: the colour buffer drawn, written through the LFB and read */
     int         cull;            /* grCullMode */
+    int         mip_dither_hint; /* grHints(GR_HINT_ALLOW_MIPMAP_DITHER): without it Glide drops the LOD dither */
+    int         stw_hint;        /* grHints(GR_HINT_STWHINT): the units whose own W or S and T Glide sends */
     int         clip[4];         /* grClipWindow, cell relative x0, y0, x1, y1; x1 = 0 is the whole screen */
     tdg_tmu     tmu[2];
 } tdg_state;
 
+/* How a unit's texture coordinates at a vertex differ from the vertex's: W by a factor of 1 + w, S and T by these
+   offsets. All zero, they are the vertex's. */
+typedef struct tdg_unit_coords {
+    float w, s, t;
+} tdg_unit_coords;
+
 /* Vertices are cell relative; colour 0-255, z the ooz 0-65535, s and t in Glide's 0-256 texture space. */
 typedef struct tdg_vertex {
-    float x, y, z, r, g, b, a, oow, s, t;
+    float           x, y, z, r, g, b, a, oow, s, t;
+    tdg_unit_coords unit[2]; /* each unit's own coordinates, which Glide takes as the STW hint says */
 } tdg_vertex;
 
 enum {
@@ -156,7 +178,7 @@ typedef struct tdg_lfb {
     int kinds;         /* distinct pixels, repeating along the diagonals; 0 for every pixel its own */
 } tdg_lfb;
 
-#define TDG_MAX_VERTICES 12
+#define TDG_MAX_VERTICES 20
 
 typedef struct tdg_prim {
     int        kind;      /* TDG_PRIM_* */
@@ -180,7 +202,16 @@ typedef struct tdg_scene {
     u32 color; /* the clear: colour, alpha (alpha planes) and depth */
     int alpha;
     int depth;
+    int swaps; /* grBufferSwap(0)s after it is written, which bring its colour buffer round to the drawn one */
 } tdg_scene;
+
+/* How the cell is read back. */
+enum {
+    TDG_READ_REGION,     /* grLfbReadRegion */
+    TDG_READ_LOCK16,     /* grLfbLock(READ_ONLY), a pixel to a 16-bit read */
+    TDG_READ_LOCK32,     /* grLfbLock(READ_ONLY), two pixels to a 32-bit read */
+    TDG_READ_LOCK_LOWER  /* grLfbLock(READ_ONLY) with the lower left origin: rows up from the screen's last */
+};
 
 /* What a case checks. */
 #define TDG_CHECK_COLOR    0x01 /* the colour buffer, pixel by pixel */
@@ -195,6 +226,7 @@ typedef struct tdg_case {
     tdg_scene sc;
     tdg_prim  pr;
     int       checks;     /* TDG_CHECK_* */
+    int       read;       /* TDG_READ_* */
     int       tmus;       /* texture units the case needs */
 } tdg_case;
 
@@ -245,6 +277,12 @@ void tdg_fog_table(int which, u8 table[64]);
 /* The W iterator's depth (spec 5.19, the wfloat format) of 1/w. */
 u16 tdg_wfloat(float oow);
 
+/* A unit's texture coordinates as a program hands them to Glide in GrVertex's tmuvtx: S/W, T/W and W. */
+typedef struct tdg_stw {
+    float sow, tow, oow;
+} tdg_stw;
+tdg_stw tdg_tmuvtx(const tdg_vertex *v, int unit);
+
 /* ---- textures (tdglide_texel.c) ---- */
 
 int  tdg_lod_size(int lod);                                   /* GR_LOD_256 -> 256 */
@@ -252,10 +290,11 @@ void tdg_level_dims(int lod, int aspect, int *w, int *h);     /* a level's texel
 int  tdg_texel_bits(int format);                              /* 8 or 16 */
 u32  tdg_texel(const tdg_tmu *tmu, int lod, int u, int v);    /* stored texel bits at (u, v) of level lod */
 u32  tdg_expand(const tdg_tmu *tmu, u32 texel);               /* the texel as ARGB 8:8:8:8, spec 5.53 */
+u32  tdg_level_bytes(const tdg_tmu *tmu, int lod);            /* one level's size, as Glide's data holds it */
 u32  tdg_tex_bytes(const tdg_tmu *tmu);                       /* the mip map's size, all levels */
 void tdg_tex_build(const tdg_tmu *tmu, u8 *data);             /* all levels, large to small, as Glide wants them */
 void tdg_ncc(int set, GuNccTable *table);                     /* a test NCC table */
-void tdg_palette(GuTexPalette *palette);                      /* the test palette */
+void tdg_palette(int set, GuTexPalette *palette);             /* a test palette */
 u32  tdg_mix(u32 x);                                          /* the hash test values come from */
 
 /* ---- linear frame buffer writes (tdglide_lfb.c) ---- */
@@ -275,7 +314,7 @@ int  tdg_glide_open(tdg_board *board);
 void tdg_glide_close(void);
 void tdg_glide_scene(const tdg_case *c);                        /* the base state, then the scene */
 void tdg_glide_draw(const tdg_board *board, const tdg_case *c); /* the case's state, then its primitive */
-void tdg_glide_read(tdg_cell *cell);                            /* the cell's colour and depth/alpha */
+void tdg_glide_read(const tdg_board *b, const tdg_case *c, tdg_cell *cell);                            /* the cell's colour and depth/alpha */
 void tdg_glide_counts(tdg_counts *counts);                      /* the counters since tdg_glide_draw began */
 
 /* ---- platform (tdglide_dos.c) ---- */
