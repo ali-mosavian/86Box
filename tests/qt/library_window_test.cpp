@@ -848,10 +848,10 @@ TEST_F(LibraryWindow, OpensAtItsOwnSizeWithNothingKept)
 /* Larger than drawn, the list widens to 480 and shows more machines; the
    details stay in a block of at most 1200 px centred in their pane, the
    picture grows to 560 and the parts' rows to 600, and the buttons by the
-   name say their names (sheet AB) */
+   name say their names (sheet AB); the folder opens from its own link */
 TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
 {
-    library.add(machine("a", "Alpha"));
+    library.add(machine("a", "Alpha", { { "folder", "/machines/Alpha" } }));
     QQuickWindow *window = open();
     ASSERT_NE(window, nullptr);
     QQuickItem *detail = typeItem(window, "MachineDetail");
@@ -863,7 +863,7 @@ TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
             texts << button->property("text").toString();
         return texts;
     };
-    EXPECT_EQ(buttonTexts(), QStringList({ "", "", "", "Start" }));
+    EXPECT_EQ(buttonTexts(), QStringList({ "", "", "Start" }));
 
     for (const int width : { 1920, 2560 }) {
         window->resize(width, 1050);
@@ -881,7 +881,9 @@ TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
         for (const QQuickItem *row : typeItems(detail, "DriveRow"))
             EXPECT_LE(row->width(), 600) << width;
     }
-    EXPECT_EQ(buttonTexts(), QStringList({ "", "Duplicate", "Open its folder", "Start" }));
+    /* Open its folder is the link by the folder's path alone */
+    EXPECT_EQ(buttonTexts(), QStringList({ "", "Duplicate", "Start" }));
+    EXPECT_EQ(shownTexts(detail).count(QStringLiteral("Open its folder")), 1);
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

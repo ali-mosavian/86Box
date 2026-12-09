@@ -125,8 +125,9 @@ Flickable {
             }
 
             RowLayout {
-                // Duplicate and Open its folder say their names with room
-                // to spare, and leave for More actions without room
+                // Duplicate says its name with room to spare, and leaves
+                // for More actions without room. The folder opens from its
+                // link by the path, and from the menu.
                 readonly property bool named: page.width >= 960
                 readonly property bool roomy: page.width >= 600
 
@@ -147,14 +148,6 @@ Flickable {
                 CommandButton {
                     visible: parent.roomy
                     command: root.commands.duplicate
-                    machine: root.machine
-                    kind: "quiet"
-                    text: parent.named ? command.text(machine) : ""
-                }
-
-                CommandButton {
-                    visible: parent.roomy
-                    command: root.commands.openFolder
                     machine: root.machine
                     kind: "quiet"
                     text: parent.named ? command.text(machine) : ""
