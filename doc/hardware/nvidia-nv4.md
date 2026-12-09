@@ -129,7 +129,10 @@ below). A linear DMA object's PTE needs no present bit, for the pusher and
 for PGRAPH's DMA alike: nouveau's NV04 pushbuffers and notifiers leave it
 clear. Its puller knows no method below `0100h` but the bind at `0000h`, not
 REF_CNT (`0050h`): a data word for any other stops the pusher with
-INVALID_MTHD (envytools' puller documentation).
+INVALID_MTHD (envytools' puller documentation). Its pusher reads no VRAM
+(envytools `dma-pusher.rst`: on NV4 the pushbuffer object is in PCI or AGP
+memory): a target-0 object raises DMA_PUSHER with MEM_FAULT (6), suspends
+the pusher and leaves GET at 0 (`greg-pfifo-dma-tlb-vram-nv4`).
 
 ## 2D
 

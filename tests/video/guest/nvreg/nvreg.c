@@ -689,7 +689,7 @@ static void case_debug0(nvr *n)
              id, ok ? "PASS" : "FAIL", after[0], after[1], after[2]);
 }
 
-/* ---- F3: the DMA pusher's TLB (3238h tag, 323Ch PTE), NV5 to NV15 ---- */
+/* ---- F3: the DMA pusher's TLB (3238h tag, 323Ch PTE), NV5 to NV15; the TNT's fault on the same buffer ---- */
 
 /* envytools rnndb nv4_pfifo.xml names CACHE1 DMA_TLB_TAG (3238h) and DMA_TLB_PTE (323Ch) with no fields; NVIDIA's
    resource managers never touch 3238h on NV4 and later and read or clear 323Ch when they save or reset a channel
@@ -698,7 +698,10 @@ static void case_debug0(nvr *n)
    object in VRAM (NV5 and later fetch from VRAM; the TNT only over the bus): page 0 at A, page 1 at B, each word pair
    a method 0200h with its own data. Checked: the words fetched and the PTE after a fetch from each page. Logged
    (INFO; no source): the tag, which page the pusher reads after page 0's PTE changes to C under a cached entry, the
-   same after software clears 323Ch as the resource managers do, and 3238h's readback. */
+   same after software clears 323Ch as the resource managers do, and 3238h's readback. On the TNT (envytools
+   dma-pusher.rst: "On NV4, the DMA object has to be located in PCI or AGP memory") the same start must raise
+   DMA_PUSHER (PFIFO INTR bit 12) with error 6, MEM_FAULT (DMA_STATE bits 31:29), suspend the pusher (DMA_PUSH bit
+   12) and leave GET at 0. */
 #define PB_A    0x420000u
 #define PB_B    0x421000u
 #define PB_C    0x422000u
@@ -714,12 +717,29 @@ static u32 pb_wait(nvr *n, u32 put)
     return rd32(n, 0x3244);
 }
 
+/* The pusher, PFIFO and the pushbuffer object as they were before the case, its three pages too. */
+static void pb_restore(nvr *n, u32 pmc, const u32 *obj)
+{
+    wr32(n, 0x2500, 0);
+    wr32(n, 0x3220, 0);
+    wr32(n, 0x3200, 0);
+    wr32(n, 0x3204, 0);
+    wr32(n, 0x2504, 0);
+    wr32(n, 0x2100, 0xffffffffu);
+    graph_reset(n);
+    wr32(n, 0x200, pmc);
+    for (unsigned w = 0; w < 4; w++)
+        ramin_wr(n, I_PB + 4 * w, obj[w]);
+    for (u32 o = 0; o < 3 * 0x1000; o += 4)
+        vwr32(n, PB_A + o, pb_save[o / 4]);
+}
+
 static void case_dma_tlb(nvr *n)
 {
     static const char *src = "envytools rnndb nv4_pfifo.xml DMA_TLB_TAG/PTE; 323Ch as NVIDIA's RMs save and clear it";
-    if (n->chipset < 5 || !n->bar1 || n->bar1_size < PB_C + 0x1000) {
+    if (n->chipset < 4 || !n->bar1 || n->bar1_size < PB_C + 0x1000) {
         skip(n, "greg-pfifo-dma-tlb", n->chipset < 4 ? "F3 is NV4 to NV15 (the RIVA 128 has its own TLB)"
-                                                     : "the TNT fetches pushbuffers only over the bus");
+                                                     : "BAR1 does not reach the pushbuffer pages");
         return;
     }
     const u32 pmc = rd32(n, 0x200);
@@ -763,6 +783,18 @@ static void case_dma_tlb(nvr *n)
     wr32(n, 0x2500, 1);
 
     const u32 get1 = pb_wait(n, 0x10);
+    if (n->chipset == 4) {
+        const u32 intr = rd32(n, 0x2100), push = rd32(n, 0x3220), state = rd32(n, 0x3228);
+        pb_restore(n, pmc, obj);
+        nvr_logf("  PFIFO INTR %08x DMA_PUSH %08x DMA_STATE %08x GET %x", intr, push, state, get1);
+        begin("greg-pfifo-dma-tlb-vram-nv4", "envytools docs/hw/fifo/dma-pusher.rst: on NV4 the pushbuffer's DMA object "
+                                             "has to be in PCI or AGP memory; a failed read is MEM_FAULT (6)");
+        verdict(n, "greg-pfifo-dma-tlb-vram-nv4",
+                (intr & 0x1000) && (push & 0x1000) && (state >> 29) == 6 && get1 == 0,
+                "a VRAM pushbuffer: INTR bit 12 << 16 | DMA_PUSH bit 12 | DMA_STATE error | GET moved << 31", 0x10001006u,
+                (intr & 0x1000) << 16 | (push & 0x1000) | (state >> 29) | (get1 ? 0x80000000u : 0));
+        return;
+    }
     const u32 tag1 = rd32(n, 0x3238), pte1 = rd32(n, 0x323c);
     const u32 d0 = rd32(n, 0x3804), d1 = rd32(n, 0x380c);
     ramin_wr(n, I_PB + 8, PB_C | 3);
@@ -776,19 +808,7 @@ static void case_dma_tlb(nvr *n)
     wr32(n, 0x3238, 0x12345000u);
     const u32 tag_rb = rd32(n, 0x3238);
     const u32 intr = rd32(n, 0x2100), state = rd32(n, 0x3228);
-
-    wr32(n, 0x2500, 0);
-    wr32(n, 0x3220, 0);
-    wr32(n, 0x3200, 0);
-    wr32(n, 0x3204, 0);
-    wr32(n, 0x2504, 0);
-    wr32(n, 0x2100, 0xffffffffu);
-    graph_reset(n);
-    wr32(n, 0x200, pmc);
-    for (unsigned w = 0; w < 4; w++)
-        ramin_wr(n, I_PB + 4 * w, obj[w]);
-    for (u32 o = 0; o < 3 * 0x1000; o += 4)
-        vwr32(n, PB_A + o, pb_save[o / 4]);
+    pb_restore(n, pmc, obj);
 
     nvr_logf("  PFIFO INTR %08x DMA_STATE %08x; GET %x %x %x %x", intr, state, get1, get2, get3, get4);
     nvr_logf("  page 0 fetched: data %08x %08x, TAG %08x PTE %08x", d0, d1, tag1, pte1);
