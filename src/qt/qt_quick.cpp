@@ -448,6 +448,8 @@ openPreferences(const std::function<void()> &changed, const QString &section)
         return QVariantMap {
             { QStringLiteral("preferences"), QVariant::fromValue<QObject *>(preferences) },
             { QStringLiteral("productName"), QStringLiteral(EMU_DISPLAY_NAME)            },
+            /* Opened for the shortcuts alone, it goes with them */
+            { QStringLiteral("listOnly"), section == QStringLiteral("shortcuts")    },
         };
     });
     showSection(shown, section);

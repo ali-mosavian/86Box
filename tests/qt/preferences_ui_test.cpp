@@ -316,6 +316,20 @@ TEST_F(PreferencesUi, GoesToTheSectionAskedFor)
     EXPECT_GT(list->property("contentY").toDouble(), 0);
 }
 
+/* "shortcuts" shows the full list of shortcuts; a window opened only for
+   it, as from a machine's Help, closes with it, back to the machine */
+TEST_F(PreferencesUi, TheShortcutsAskedForComeAloneAndGoWithTheirWindow)
+{
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    this->window->setProperty("listOnly", true);
+    EXPECT_TRUE(QMetaObject::invokeMethod(this->window.get(), "showSection", Q_ARG(QVariant, QStringLiteral("shortcuts"))));
+    settle(window);
+    EXPECT_NE(shortcutRowOf(window->contentItem(), "pause", true), nullptr);
+    QTest::keyClick(window, Qt::Key_Escape);
+    EXPECT_TRUE(QTest::qWaitFor([window] { return !window->isVisible(); }, 2000));
+}
+
 /* Ticking a box writes the preference at once and says something changed */
 TEST_F(PreferencesUi, ATickReachesThePreferences)
 {

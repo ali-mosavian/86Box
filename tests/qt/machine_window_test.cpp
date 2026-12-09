@@ -252,8 +252,8 @@ TEST_F(MachineWindowTest, TheKeysGoBackToTheGuestAfterAnyMenu)
 }
 
 /* A menu's highlight lands on the items it shows, past hidden ones: More's
-   Devices, hidden while the strip shows, and the first items of Help and
-   About, shown only in some builds */
+   Devices, hidden while the strip shows, and the items of Help and About
+   shown only in some builds */
 TEST_F(MachineWindowTest, TheHighlightPassesOverHiddenItems)
 {
     const auto highlighted = [this] {
@@ -282,18 +282,21 @@ TEST_F(MachineWindowTest, TheHighlightPassesOverHiddenItems)
     QTest::keyClick(window, Qt::Key_Up);
     EXPECT_EQ(highlighted(), QStringList { QStringLiteral("Full screen") });
 
-    // Without documentation, with and without the update check
+    // Without documentation, with and without the update check: from
+    // Keyboard shortcuts, Down passes over the hidden ones
     for (const bool checks : { true, false }) {
-        const QString first = checks ? QStringLiteral("Check for updates…") : QStringLiteral("About Beigebox");
-        machine.checks      = checks;
+        const QString next = checks ? QStringLiteral("Check for updates…") : QStringLiteral("About Beigebox");
+        machine.checks     = checks;
         open();
         window->requestActivate();
         ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
         settle(window);
         ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Help and About")));
-        EXPECT_TRUE(highlighted().contains(first)) << qPrintable(highlighted().join(", "));
+        EXPECT_TRUE(highlighted().contains("Keyboard shortcuts")) << qPrintable(highlighted().join(", "));
         QTest::keyClick(window, Qt::Key_Up);
-        EXPECT_TRUE(highlighted().contains(first)) << qPrintable(highlighted().join(", "));
+        EXPECT_TRUE(highlighted().contains("Keyboard shortcuts")) << qPrintable(highlighted().join(", "));
+        QTest::keyClick(window, Qt::Key_Down);
+        EXPECT_TRUE(highlighted().contains(next)) << qPrintable(highlighted().join(", "));
     }
 }
 
@@ -397,6 +400,25 @@ TEST_F(MachineWindowTest, MoreTicksFastForward)
     EXPECT_FALSE(shown.contains("Its own"));
     ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Fast forward")));
     EXPECT_TRUE(machine.calls.contains("fastForward:true"));
+}
+
+/* Help and About starts with every keyboard shortcut, as Help does in the
+   Library: Preferences' full list */
+TEST_F(MachineWindowTest, HelpListsTheKeyboardShortcuts)
+{
+    QSignalSpy wanted(&machine, &Machine::preferencesRequested);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Help and About")));
+    settle(window);
+    const QQuickItem *keys  = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Keyboard shortcuts")));
+    const QQuickItem *about = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("About Beigebox")));
+    ASSERT_NE(keys, nullptr) << texts().join(", ").toStdString();
+    ASSERT_NE(about, nullptr);
+    EXPECT_LT(keys->mapToScene({}).y(), about->mapToScene({}).y());
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Keyboard shortcuts")));
+    ASSERT_EQ(wanted.count(), 1);
+    EXPECT_EQ(wanted.first().value(0).toString(), QStringLiteral("shortcuts"));
 }
 
 TEST_F(MachineWindowTest, HelpOffersDocumentationOnlyWhereTheBuildNamesIt)

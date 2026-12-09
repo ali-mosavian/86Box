@@ -1,7 +1,8 @@
 // The More menu of the machine's window: full screen, its devices while the
 // strip is hidden, its hardware, folder and picture in the Library; the first
 // screen's size, pixels, screen effects and shape; volume and fast forward;
-// submenus for the screen, the mouse and keyboard, tools, and help. Every entry of the old window's menus has its
+// submenus for the screen, the mouse and keyboard, tools, and help, with
+// every keyboard shortcut. Every entry of the old window's menus has its
 // place here, in the bars or in Preferences.
 import QtQuick
 import Beigebox.Ui
@@ -142,6 +143,13 @@ Menu {
     Menu {
         title: qsTr("Help and About")
         iconName: "help"
+
+        // As Help in the Library: Preferences' full list
+        MenuItem {
+            iconName: "keyboard"
+            text: qsTr("Keyboard shortcuts")
+            onTriggered: root.machine.openShortcuts()
+        }
 
         // Only once the build names Beigebox's own documentation, as in
         // the Library

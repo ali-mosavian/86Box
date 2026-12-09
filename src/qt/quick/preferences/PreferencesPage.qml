@@ -37,6 +37,9 @@ FocusScope {
             list.contentY = Math.max(0, Math.min(page.y + section.y, list.contentHeight - list.height))
     }
 
+    // The full list of shortcuts closed
+    signal shortcutsClosed
+
     // Shows the full list of shortcuts
     function showShortcuts() {
         allShortcuts.open()
@@ -359,6 +362,7 @@ FocusScope {
         id: allShortcuts
 
         shortcuts: root.preferences.shortcuts
+        onClosed: root.shortcutsClosed()
     }
 
     Dialog {

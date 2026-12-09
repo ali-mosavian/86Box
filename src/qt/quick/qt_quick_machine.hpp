@@ -360,6 +360,8 @@ public:
     Q_INVOKABLE void openHardware(const QString &section = {}) { emit hardwareRequested(section); }
     /* At one of its sections first, such as "start", or at the top */
     Q_INVOKABLE void openPreferences(const QString &section = {}) { emit preferencesRequested(section); }
+    /* Every keyboard shortcut: Preferences' full list, alone */
+    Q_INVOKABLE void openShortcuts() { emit preferencesRequested(QStringLiteral("shortcuts")); }
     Q_INVOKABLE void openScreenEffects() { emit screenEffectsRequested(); }
     Q_INVOKABLE void openMemoryViewer() { emit memoryViewerRequested(); }
     /* The slots of one bus, or of every bus when bus is empty */
