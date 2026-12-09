@@ -174,6 +174,20 @@ nv_d3d_wrap(unsigned mode)
     }
 }
 
+/* FORMAT's texel origins, bits 5:4 (ORIGIN_ZOH, nearest) and 7:6 (ORIGIN_FOH, bilinear), as the grid of a texture
+   whose filters are set. CORNER (2) is Direct3D's and OpenGL's grid, texel i centred at u x size = i + 0.5: NVIDIA's
+   Direct3D sends it unless TEXELALIGNMENT says otherwise (5.32's default 3, 29.57's nvSetDX6TextureState), and its
+   OpenGL ICDs send it in Celsius TEX_FORMAT, where NV10's translation puts these bits. CENTER (1) centres texel i at
+   i, half a texel on, as rnndb's names read and as 3.68's one centred draw (sub_B00D3500, a nearest copy on whole
+   pixels) needs. 0, which 48h's CONFIG gives ZOH_MS and FOH, keeps the corner grid. gfx3d takes one offset a
+   texture, so where the two filters differ the magnify filter's origin decides. */
+static void
+nv_d3d_origin(gfx3d_texture_t *texture, uint32_t format)
+{
+    const unsigned origin = (format >> (texture->mag_filter == GFX3D_FILTER_LINEAR ? 6 : 4)) & 3;
+    texture->texel_offset = origin == 1 ? 0.5f : 0.0f;
+}
+
 /* A texture's FORMAT and FILTER into `texture`, and in `offsets` each level's offset from its first texel: levels
    in Morton order, one after another. Returns its bytes, or 0 for a format or size it cannot have. */
 static uint32_t
@@ -199,6 +213,7 @@ nv_d3d_texture(const nv4_texture_state_t *state, gfx3d_texture_t *texture, uint3
     texture->min_filter = minify == 2 || minify == 4 || minify == 6 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     texture->mag_filter = ((state->filter >> 28) & 7) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     texture->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
+    nv_d3d_origin(texture, state->format);
     /* eighths of a level, as nvTranslateLODBias sends them */
     texture->lod_bias = (int8_t) (state->filter >> 16) / 8.0f;
     uint32_t bytes = 0;

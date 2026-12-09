@@ -303,8 +303,22 @@ so the guest cases (`tnt-matrix` suite) compare what every reading agrees
 on and log the rest:
 
 - Center origins (FORMAT bits 5:4 and 7:6 = 1): how far the texel grid
-  moves. 3.68 sends center unless its texel origin flag is set. The model
-  takes every texture as cornered.
+  moves. ORIGIN_ZOH applies to nearest sampling, ORIGIN_FOH to bilinear.
+  Corner (2) is Direct3D's and OpenGL's grid, texel i centred at
+  u × size = i + 0.5 ([nearest-point sampling](https://learn.microsoft.com/en-us/windows/win32/direct3d9/nearest-point-sampling)).
+  NVIDIA's drivers send it: Direct3D unless TEXELALIGNMENT clears a bit
+  (5.32's default 3; 3.68 `sub_B00DC170`, 29.57 `nvSetDX6TextureState`),
+  and the OpenGL ICDs in Celsius TEX_FORMAT, where NV10 puts these bits.
+  The model takes center as half a texel on, texel i centred at i (gfx3d's
+  texel offset 0.5), by rnndb's names; 3.68's one centred draw
+  (`sub_B00D3500`, a nearest copy on whole pixels) samples in place under
+  that reading, not under one half a texel the other way. No source draws
+  it; `*-origin-center` compares it. gfx3d takes one offset a texture, so
+  with mixed filters and origins the magnify filter's decides. 0, which
+  `48h`'s CONFIG gives ZOH_MS and FOH, keeps the corner grid. Open: NV3's
+  model (ZOH_MS offset 0, ZOH and FOH 0.5) disagrees with `48h` mapping ZOH
+  to corner (`pgraph_class_d3d56.cc`); NV3's 3.37 sends ZOH_MS for point
+  sampling and moves bilinear coordinates by 0.4375 texel (`sub_B00CD820`).
 - Address mode 4 (border): what the TNT takes outside the map; the classes
   have no border color. NV10 translates it to clamp, and so does the model.
   No driver sends it.

@@ -419,8 +419,8 @@ and PGRAPH reset through `PMC_ENABLE`, losing the channel.
 | --- | --- | --- |
 | 1:0 | DMA | 1 = DMA A (`0184h`), 2 = DMA B (`0188h`); 0 and 3 invalid. The bundle keeps bit 1. |
 | 2 | CUBE_MAP | 1 = cube map. Needs log2 U = log2 V ≤ `0Ah`, and at `0Ah` not format `06h`, `07h`, `0Bh`, `0Eh` or `0Fh`. |
-| 4:3 | — | 1 or 2; 0 and 3 invalid. The bundle keeps bit 4. NVIDIA's drivers, Mesa and nouveau write 2. |
-| 6:5 | — | 1 or 2; 0 and 3 invalid. The bundle keeps bit 6. NVIDIA's drivers, Mesa and nouveau write 2. |
+| 4:3 | ORIGIN_ZOH | 1 or 2; 0 and 3 invalid. The bundle keeps bit 4, where NV10's translation puts the legacy ORIGIN_ZOH's corner bit. NVIDIA's drivers, Mesa and nouveau write 2 (corner), the grid the model draws; 1 is not applied. |
+| 6:5 | ORIGIN_FOH | As 4:3, for bilinear; the bundle keeps bit 6. |
 | 11:7 | FORMAT | Texture format code ([table](#texture-formats-and-layouts)). `0Dh` and `19h` or above are invalid on `56h/96h`. |
 | 15:12 | LEVELS | Mipmap level count 1–12. The bundle stores min(count, max(log2 U, log2 V) + 1). rnndb calls bit 15 MIPMAP, but NVIDIA's drivers (Direct3D 45.23, OpenGL 66.94 and 71.89) write the texture's level count here: 1 without mipmaps, 7 for a full 64×64 chain, 9 for 256×256. |
 | 19:16 | BASE_SIZE_U | log2 width, 0–11 |
@@ -1385,7 +1385,7 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | FORMAT | 1:0 | DMA: 1 A, 2 B (0 and 3 invalid) |
 | | 2 | `54h`: color key enable; `55h`: 0 |
 | | 3 | 0 |
-| | 5:4, 7:6 | ORIGIN_ZOH, ORIGIN_FOH: 1 center, 2 corner |
+| | 5:4, 7:6 | ORIGIN_ZOH, ORIGIN_FOH: 1 center, 2 corner. NV10 keeps the corner bits in TEX_FORMAT bits 4 and 6. The model draws center half a texel on ([NV4 chapter](nvidia-nv4.md#direct3d)) |
 | | 11:8 | Color: 1 Y8, 2 A1R5G5B5, 3 X1R5G5B5, 4 A4R4G4B4, 5 R5G6B5, 6 A8R8G8B8, 7 X8R8G8B8; bit 11 must be 0 |
 | | 15:12 | Mipmap levels, nonzero |
 | | 19:16, 23:20 | log2 width, height, at most `0Bh` |

@@ -439,6 +439,34 @@ test_translate_dx5(void)
           draw.state.color_format == GFX3D_FMT_ARGB8888, "A8R8G8B8 draws with 24-bit depth");
 }
 
+/* FORMAT's texel origins, ORIGIN_ZOH (5:4) for nearest and ORIGIN_FOH (7:6) for bilinear: CORNER (2), which NVIDIA's
+   drivers send, keeps gfx3d's grid, CENTER (1) moves it half a texel; with mixed filters the magnify filter's decides,
+   and 0 (48h's CONFIG) keeps the corner grid. */
+static void
+test_texel_origins(void)
+{
+    static const struct {
+        uint32_t origins, minify, magnify;
+        float    offset;
+    } cases[] = {
+        { 0xa0, 1, 1, 0.0f }, { 0xa0, 2, 2, 0.0f }, { 0x50, 1, 1, 0.5f }, { 0x50, 2, 2, 0.5f },
+        { 0x90, 1, 1, 0.5f }, { 0x90, 6, 2, 0.0f }, { 0x60, 3, 1, 0.0f }, { 0x60, 2, 2, 0.5f },
+        { 0x90, 2, 1, 0.5f }, { 0x00, 1, 1, 0.0f },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv4_triangle_state_t state;
+        nv_d3d_draw_t draw;
+        memset(&state, 0, sizeof(state));
+        state.texture[0].format = 1 | cases[i].origins | (5u << 8) | (1u << 12) | (2u << 16) | (2u << 20) |
+                                  (1u << 24) | (1u << 28);
+        state.texture[0].filter = (cases[i].minify << 24) | (cases[i].magnify << 28);
+        state.blend = 2; /* MODULATE */
+        CHECK(nv_d3d_translate(&state, 5, 1, 0, &draw) && draw.state.texture[0].texel_offset == cases[i].offset,
+              "origins %02x, filters %u/%u: texel offset %g", cases[i].origins, cases[i].minify, cases[i].magnify,
+              draw.state.texture[0].texel_offset);
+    }
+}
+
 /* X1A7R8G8B8 targets (SURFACE_FORMAT 9 and 0Ah) draw their colour into the low 24 bits and keep the top byte, the
    X bit and a 7-bit alpha gfx3d has no format for, in either class. */
 static void
@@ -968,6 +996,7 @@ main(void)
     test_dma_texture();
     test_stencil_draw();
     test_cylindrical_wrap();
+    test_texel_origins();
     test_tnt_vertices();
     test_w_buffer();
     if (failures)
