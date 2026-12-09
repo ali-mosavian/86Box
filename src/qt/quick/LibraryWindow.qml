@@ -31,8 +31,19 @@ Window {
     // The menus are in the system's menu bar, as in every Mac app, and the
     // window's bar leaves them out
     property bool systemMenuBar: Qt.platform.os === "osx"
-    // The list's width beside the detail, which dragging its edge changes
-    property int listWidth: 408
+    // The list's width beside the detail as its edge was dragged, or 0 for
+    // its own: 408 px, and up to 72 more of the room the details leave over
+    // in a large window, so its rows aren't cut. Its own gives way, down to
+    // 336, to keep the details' picture beside their parts; a dragged one
+    // may put the picture above them.
+    property int listWidth: 0
+    readonly property int ownListWidth: 408 + Math.max(0, Math.min(72, width - 408 - detail.mostRoom))
+    readonly property int shownListWidth: listWidth > 0 ? draggedListWidth(listWidth)
+                                                        : Math.max(336, Math.min(ownListWidth, width - detail.leastRoom))
+
+    function draggedListWidth(wanted) {
+        return Math.max(336, Math.min(wanted, width - detail.leastStackedRoom))
+    }
     // Where the window is and how big while it is a plain window, which
     // closing keeps
     property rect normalPlace: Qt.rect(x, y, width, height)
@@ -376,8 +387,7 @@ Window {
                     id: list
 
                     Layout.fillHeight: true
-                    // The detail keeps room for its columns
-                    Layout.preferredWidth: Math.max(320, Math.min(window.listWidth, window.width - 480))
+                    Layout.preferredWidth: window.shownListWidth
                     library: window.library
                     shownState: window.shownState
                     view: window.view
@@ -411,12 +421,14 @@ Window {
                         }
                         onPositionChanged: mouse => {
                             if (pressed)
-                                window.listWidth = Math.max(320, Math.min(pressedWidth + mapToItem(null, mouse.x, 0).x - pressedX, window.width - 480))
+                                window.listWidth = window.draggedListWidth(pressedWidth + mapToItem(null, mouse.x, 0).x - pressedX)
                         }
                     }
                 }
 
                 MachineDetail {
+                    id: detail
+
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     library: window.library

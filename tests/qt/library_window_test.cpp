@@ -122,6 +122,16 @@ typeItem(QQuickWindow *window, const char *type)
     });
 }
 
+/* The visible items made from a QML type, in the order they are laid out */
+QList<QQuickItem *>
+typeItems(QQuickItem *within, const char *type)
+{
+    const QByteArray name(type);
+    return findItems(within, [&name](const QQuickItem *item) {
+        return item->isVisible() && QByteArray(item->metaObject()->className()).startsWith(name + "_QMLTYPE");
+    });
+}
+
 /* Which of the machines named the window shows */
 QStringList
 machinesShown(QQuickWindow *window, const QStringList &names)
@@ -554,6 +564,64 @@ TEST_F(LibraryWindow, OpensAtItsOwnSizeWithNothingKept)
     ASSERT_NE(window, nullptr);
     EXPECT_EQ(window->size(), QSize(1280, 800));
     EXPECT_EQ(typeItem(window, "MachineList")->width(), 408);
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* Larger than drawn, the list widens to 480 and shows more machines; the
+   details stay in a block of at most 1200 px centred in their pane, the
+   picture grows to 560 and the parts' rows to 600, and the buttons by the
+   name say their names (sheet AB) */
+TEST_F(LibraryWindow, ALargeWindowWidensTheListAndCentresTheDetails)
+{
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    QQuickItem *detail = typeItem(window, "MachineDetail");
+    ASSERT_NE(detail, nullptr);
+    QList<QQuickItem *> buttons = typeItems(detail, "CommandButton");
+    ASSERT_GE(buttons.size(), 2);
+    EXPECT_EQ(buttons[0]->property("text").toString(), QString());
+
+    for (const int width : { 1920, 2560 }) {
+        window->resize(width, 1050);
+        settle(window);
+        EXPECT_EQ(typeItem(window, "MachineList")->width(), 480) << width;
+        const QQuickItem *block = findItem(detail, itemHaving("objectName", QStringLiteral("detailBlock")));
+        ASSERT_NE(block, nullptr);
+        EXPECT_EQ(block->width(), 1200) << width;
+        EXPECT_NEAR(block->x() + block->width() / 2, detail->width() / 2, 1) << width;
+        const QQuickItem *picture = findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); });
+        ASSERT_NE(picture, nullptr);
+        EXPECT_EQ(picture->width(), 560) << width;
+        for (const QQuickItem *row : typeItems(detail, "KeyValueRow"))
+            EXPECT_LE(row->width(), 600) << width;
+        for (const QQuickItem *row : typeItems(detail, "DriveRow"))
+            EXPECT_LE(row->width(), 600) << width;
+    }
+    buttons = typeItems(detail, "CommandButton");
+    EXPECT_EQ(buttons[0]->property("text").toString(), QStringLiteral("Duplicate"));
+    EXPECT_EQ(buttons[1]->property("text").toString(), QStringLiteral("Open its folder"));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
+/* At its smallest the picture gives way first, down to 200, then the list,
+   down to 336; the picture stays beside the parts */
+TEST_F(LibraryWindow, AtItsSmallestThePictureThenTheListGiveWay)
+{
+    library.add(machine("a", "Alpha"));
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+    window->resize(900, 560);
+    settle(window);
+    EXPECT_EQ(typeItem(window, "MachineList")->width(), 336);
+    QQuickItem *detail = typeItem(window, "MachineDetail");
+    ASSERT_NE(detail, nullptr);
+    const QQuickItem *picture = findItem(detail, [](const QQuickItem *item) { return item->inherits("ScreenPicture"); });
+    const QQuickItem *row     = typeItem(window, "KeyValueRow");
+    ASSERT_NE(picture, nullptr);
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(picture->width(), 200);
+    EXPECT_LT(picture->mapToScene(QPointF(picture->width(), 0)).x(), row->mapToScene(QPointF()).x());
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

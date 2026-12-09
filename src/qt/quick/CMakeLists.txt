@@ -80,6 +80,7 @@ qt_add_qml_module(bbquick
         KeyValueRow.qml
         DriveRow.qml
         MachineDetail.qml
+        Measure.qml
         CommandField.qml
         CommandPalette.qml
         LibraryMenuBar.qml

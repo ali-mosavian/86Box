@@ -1,6 +1,8 @@
 // One machine in full: its state, what is wrong with it, its newest screen,
 // its notes, its folder, its parts and its drives, with the actions on it.
-// LibraryWindow shows it beside MachineList.
+// LibraryWindow shows it beside MachineList. In a large window it keeps to
+// a block of at most 1200 px, centred, its picture growing to 560 and its
+// rows to 600; in a small one its margins and then its picture give way.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,6 +18,20 @@ Flickable {
     property string machineId: ""
 
     readonly property var machine: row.values
+    // The least room it needs with the picture beside the parts, with the
+    // picture above them, and the most it uses, for the list beside it
+    readonly property real leastRoom: measure.leastRoom
+    readonly property real leastStackedRoom: 480
+    readonly property real mostRoom: measure.mostRoom
+    // The picture takes the share of the two columns' room the drawn board
+    // gives it, 420 of 784 px, from 200 to 560, and leaves the parts theirs
+    readonly property real pictureWidth: Math.round(Math.max(leastPicture, Math.min(560, (measure.width - columnGap) * 420 / 784,
+                                                                                    measure.width - columnGap - leastParts)))
+    readonly property real leastPicture: 200
+    readonly property real leastParts: 300
+    readonly property real columnGap: 32
+    // The parts' rows, so a value stays near its arrow
+    readonly property real widestRow: 600
 
     contentWidth: width
     contentHeight: page.implicitHeight + 48
@@ -53,12 +69,23 @@ Flickable {
         }
     }
 
+    Measure {
+        id: measure
+
+        room: root.width
+        margin: 28
+        leastMargin: 16
+        narrowest: root.leastPicture + root.columnGap + root.leastParts
+        widest: 1200
+    }
+
     ColumnLayout {
         id: page
 
-        x: 28
+        objectName: "detailBlock"
+        x: measure.x
         y: 24
-        width: root.width - 56
+        width: measure.width
         visible: row.row >= 0
         spacing: 20
 
@@ -96,21 +123,28 @@ Flickable {
             }
 
             RowLayout {
+                // Duplicate and Open its folder say their names with room
+                // to spare, and leave for More actions without room
+                readonly property bool named: page.width >= 960
+                readonly property bool roomy: page.width >= 600
+
                 Layout.alignment: Qt.AlignTop
                 spacing: 6
 
                 CommandButton {
+                    visible: parent.roomy
                     command: root.commands.duplicate
                     machine: root.machine
                     kind: "quiet"
-                    text: ""
+                    text: parent.named ? command.text(machine) : ""
                 }
 
                 CommandButton {
+                    visible: parent.roomy
                     command: root.commands.openFolder
                     machine: root.machine
                     kind: "quiet"
-                    text: ""
+                    text: parent.named ? command.text(machine) : ""
                 }
 
                 Button {
@@ -147,16 +181,17 @@ Flickable {
 
         GridLayout {
             Layout.fillWidth: true
-            // Side by side while both columns get their 320 px
-            columns: width >= 672 ? 2 : 1
-            columnSpacing: 32
+            // Side by side while both columns get their least width
+            columns: width >= measure.narrowest ? 2 : 1
+            columnSpacing: root.columnGap
             rowSpacing: 24
 
             ColumnLayout {
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
-                Layout.maximumWidth: 420
-                Layout.preferredWidth: 420
+                Layout.minimumWidth: root.pictureWidth
+                Layout.maximumWidth: root.pictureWidth
+                Layout.preferredWidth: root.pictureWidth
                 spacing: 8
 
                 ScreenPicture {
@@ -243,7 +278,8 @@ Flickable {
             ColumnLayout {
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
-                Layout.minimumWidth: 320
+                Layout.minimumWidth: root.leastParts
+                Layout.maximumWidth: root.widestRow
                 spacing: 20
 
                 ColumnLayout {
