@@ -340,6 +340,18 @@ static u32 object(nvc *n, u32 cls, int keep)
 static int sync_objects(nvc *n);
 static int nv3_sync(nvc *n, const char *step);
 
+/* New sync objects for the current channel, in place of freed ones; the RM builds their patch at their first draw.
+   0, else -1 and the run ends. */
+static int new_sync_objects(nvc *n)
+{
+    sync_rect = sync_cord = sync_surf = 0;
+    if (!sync_objects(n))
+        return 0;
+    nvc_log(n, "WEDGED after %s: the RM refused new sync objects", n->case_id);
+    n->dead = 1;
+    return -1;
+}
+
 static void free_object(u32 h)
 {
     unsigned s;
@@ -351,6 +363,19 @@ static void free_object(u32 h)
     rm_free(chan_handle, h);
 }
 
+/* Frees the current channel's sync objects, the surface last, and makes new ones without drawing them. A sync on
+   the old ones first gives the channel PGRAPH for the frees, as the frees after a case have it. 0, or -1 when the
+   RM refused the new ones and the run ends; a failed sync is the case's result. */
+static int renew_sync_objects(nvc *n)
+{
+    if (nv3_sync(n, "before new sync objects"))
+        return 0;
+    free_object(sync_rect);
+    free_object(sync_cord);
+    free_object(sync_surf);
+    return new_sync_objects(n);
+}
+
 /* Frees a case's objects in the current channel, the newest first, and renews the channel's sync objects. 3.37
    keeps a surface that an object brought into a patch in that patch until the patch goes: freeing the surface
    clears it only from the channel's current patch, and there only from the slot of its own surface index, while a
@@ -358,9 +383,10 @@ static void free_object(u32 h)
    outlived every case: it kept freed surfaces, and once one's memory was reused the RM's next unload of the patch
    (a 3Eh's 300h) took a garbage channel from it and faulted, restarting Windows after 175 cases. So the surfaces
    go after every other object and after the sync rectangle and its patchcord, when no patch holds them. The new
-   sync rectangle draws once here, so the RM builds its patch before the next case, as the first one's was: built
-   in a case, it put the RM's work between the halves of `25-itm-two-channels`, whose second store then came out
-   wrong in the emulator. A case that allocated nothing (skipped or refused) leaves the sync objects as they are. */
+   sync rectangle draws once here, before the next case's objects join it: an image to memory made while it had
+   not drawn has a patch with no destination record, from which 3.37 loads the channel's clip state as the real-mode
+   vector table at the next switch to the channel (`25-itm-two-channels` lost its second store) and 3.43 faults.
+   A case that allocated nothing (skipped or refused) leaves the sync objects as they are. */
 static void free_objects(nvc *n, obj_list *l)
 {
     unsigned i, surfaces;
@@ -376,16 +402,9 @@ static void free_objects(nvc *n, obj_list *l)
         }
     }
     free_object(sync_surf);
-    l->count  = 0;
-    sync_rect = sync_cord = sync_surf = 0;
-    if (n->dead)
-        return;
-    if (sync_objects(n)) {
-        nvc_log(n, "WEDGED after %s: the RM refused new sync objects", n->case_id);
-        n->dead = 1;
-        return;
-    }
-    nv3_sync(n, "new sync objects");
+    l->count = 0;
+    if (!n->dead && !new_sync_objects(n))
+        nv3_sync(n, "new sync objects");
 }
 
 static void free_other_objects(nvc *n);
@@ -1884,12 +1903,13 @@ static void c_sifm_channels(nvc *n)
 /* R4. Image to memory in two channels: the first stores a 12x8 block of its surface at (2, 3) to (20, 10); the
    second stores a 4x4 block of its own; the first then sends only 314h (the destination offset, which starts the
    store) for (4, 1), and its point, size and pitch (308h-310h) hold. No sync in the first channel between: the
-   sync rectangle moves vertex 0, ITM's point. */
-static void c_itm_channels(nvc *n)
+   sync rectangle moves vertex 0, ITM's point. With `new_sync` the second channel stores nothing: it makes new sync
+   objects and draws them once, so the RM builds their patch between the first channel's two stores. */
+static void c_itm_channels(nvc *n, int new_sync)
 {
     static nvc_target src, dst, u;
     u32               ss, o, ss2, o2, x, y;
-    nvc_case_begin(n, "25-itm-two-channels");
+    nvc_case_begin(n, "25-itm-two-channels%s", new_sync ? "-new-sync" : "");
     nvc_target_init(n, &src, NVC_S_X8R8G8B8, 40, 24, 0);
     nvc_target_pattern(n, &src);
     nvc_target_init(n, &dst, NVC_S_X8R8G8B8, 40, 24, 0);
@@ -1913,15 +1933,23 @@ static void c_itm_channels(nvc *n)
         skip_case(n, "second channel refused");
         return;
     }
-    ss2 = surface(n, &u);
-    o2  = object(n, 0x25, 0);
-    link(n, ss2, o2, 0x200, 0x0E);
-    m(n, o2, 0x300, nv3_format(NVC_S_X8R8G8B8));
-    m(n, o2, 0x304, H_FBDMA);
-    m(n, o2, 0x308, xy16(0, 0));
-    m(n, o2, 0x30C, xy16(4, 4));
-    m(n, o2, 0x310, 64);
-    m(n, o2, 0x314, test_off + u.offset + 12 * u.pitch);
+    if (new_sync) {
+        if (!n->skipping && renew_sync_objects(n)) {
+            leave_other();
+            skip_case(n, "no new sync objects");
+            return;
+        }
+    } else {
+        ss2 = surface(n, &u);
+        o2  = object(n, 0x25, 0);
+        link(n, ss2, o2, 0x200, 0x0E);
+        m(n, o2, 0x300, nv3_format(NVC_S_X8R8G8B8));
+        m(n, o2, 0x304, H_FBDMA);
+        m(n, o2, 0x308, xy16(0, 0));
+        m(n, o2, 0x30C, xy16(4, 4));
+        m(n, o2, 0x310, 64);
+        m(n, o2, 0x314, test_off + u.offset + 12 * u.pitch);
+    }
     nv3_sync(n, "second channel");
     leave_other();
     m(n, o, 0x314, test_off + dst.offset + 1 * dst.pitch + 4 * 4);
@@ -2134,7 +2162,8 @@ static void s_chan(nvc *n, int phase)
     if (!phase)
         return;
     c_sifm_channels(n);
-    c_itm_channels(n);
+    c_itm_channels(n, 0);
+    c_itm_channels(n, 1);
     for (i = 0; i < sizeof(image_splits) / sizeof(image_splits[0]); i++)
         c_image_channels(n, &image_splits[i]);
     c_polyline_channels(n);

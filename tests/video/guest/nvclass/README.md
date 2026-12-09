@@ -100,7 +100,10 @@ the patch is built. The RM sets PGRAPH DEBUG_2 bit 28, so an object switch drops
 3.37 leaves a freed surface in any patch other than the channel's current one, and in its current one too when the
 surface sits in a slot other than its index (a surface patched into an input). A later unload of that patch then
 faults and Windows restarts. Case objects join the sync rectangle's patch, so each case frees its surfaces after
-its other objects and the sync rectangle, and the sync objects are made again.
+its other objects and the sync rectangle, and the sync objects are made again and drawn at once: an image to memory
+made while they had not drawn has a patch without the record the RMs load a channel's clip state from at a switch
+to it (3.37 reads the real-mode vector table and drops the store, 3.43 faults). `25-itm-two-channels-new-sync` has
+the second channel make and draw new sync objects between the first channel's two stores.
 
 Phase-1 suites of `nvclass3.exe` test what the RM does with the state the chip leaves:
 

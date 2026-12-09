@@ -296,6 +296,25 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   sat in slot 3; Windows restarted 175 cases on, at
   `37-trap-output-format`. RM code, so a board does the same; nvclass now
   frees surfaces after every other object and its sync rectangle.
+- **Clip state loaded from no record** (3.37's `nv3rm.vxd` `C0035143h`,
+  3.43's `nv3_mini` `20A6Bh`; nvclass NV3 runs with `NV4_TRACE` and guest
+  memory dumped in the second channel): the RMs do not load a channel's
+  canvas and clip rectangles from what was unloaded, but from its current
+  patch: `400550h`/`554h` from the record at patch `+28h` (or `+24h`),
+  `400558h`/`55Ch`, `4006A0h` (`CLIPRECT_CTRL`) and `400690h`-`69Ch` from
+  the record at `+24h`, which neither checks for none. An image to memory
+  joined to its channel's drawn sync rectangle has that record; made while
+  the channel's sync objects were new and not yet drawn, its patch has only
+  `+28h`. 3.37 then reads the real-mode vector table at linear 0:
+  `05700028h`, `F000EF6Fh` (vectors 9, 0Ah) for the destination canvas,
+  `F000EF6Fh` (vector 0Ch) for `CLIPRECT_CTRL`, vectors 3Eh-41h for the
+  rectangles. Bit 8 of that `CLIPRECT_CTRL` raises `INTR` bit 24 on the
+  store's `314h` and the store is not done (envytools hwtest
+  `MthdIxmOffset`); the RM clears the bit and goes on. 3.43 faults on the
+  read: its switch wrote `400550h` = 0 and `554h` = `3FFF07FFh` from `+28h`
+  and XP restarted before `400558h`. RM code, so a board does the same. New
+  sync objects drawn in the other channel between a channel's two stores
+  change nothing (`25-itm-two-channels-new-sync` passes on both).
 - **Large modes and the full-screen DOS box** (3.37 and 3.43, `gsys-desk`):
   both list 1600x1200 at 16 bpp and set `CR2D` bit 0 for it (horizontal
   total past 255 characters). Giving the screen to a full-screen DOS box,
@@ -587,9 +606,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   decoding source. `21-ifc-cf-y16` and `-yuv422` log their pixels.
 - Clip rectangles (`400690h`–`4006A0h`): no driver programs them. 3.37 and
   3.43 write them only as context loads, `CLIPRECT_CTRL` 0 and full-screen
-  rectangles (traced). 3.43 has no clip-list code. 3.37 has it (PM API
-  `3F5h`), reached only through NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which
-  no 3.37 component calls. Exclude mode and `INTR` bit 24 stay unchecked.
+  rectangles (traced), but for 3.37's load from no record (above), whose
+  bit 8 raises `INTR` bit 24 as envytools' hwtest has it. 3.43 has no
+  clip-list code. 3.37 has it (PM API `3F5h`), reached only through
+  NV3SYS.DLL's 16-bit `NVSYSSETCANVAS*`, which no 3.37 component calls.
+  Exclude mode stays unchecked.
 - PRM (`4000h`–`4FFFh`): envytools lists it as `UNK004000` ("???"), and
   nv3_mini reaches none of it (none of the 250 register offsets in its
   decompile). Kept as written (`greg-nv3-prm`).
