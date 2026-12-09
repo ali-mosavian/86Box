@@ -18,6 +18,8 @@
  *          (IND_ACCESS) is not announced: it changes far too
  *          often, so frontends poll it on a timer, and may clear it with
  *          indicator_take() once shown to make a short burst visible.
+ *          indicator_accesses() counts the reports of use, for frontends
+ *          that only watch whether a kind of device is busy.
  *
  * Authors: David Hrdlička, <hrdlickadavid@outlook.com>
  *
@@ -113,6 +115,19 @@ extern uint32_t indicator_get(indicator_kind_t kind, int index);
  * @return The mask as it was before clearing; 0 if index is out of range.
  */
 extern uint32_t indicator_take(indicator_kind_t kind, int index, uint32_t flags);
+
+/**
+ * @brief How many times use was reported on the indicators of one kind.
+ *
+ * Any thread. Every report of access (IND_READ, IND_WRITE or IND_ACTIVE
+ * set) counts, also while the flag is still latched, and the count is
+ * never cleared: a frontend that only watches can tell a device in use
+ * from a flag nobody took, as the count moves only while it is used.
+ *
+ * @param kind   What the indicators belong to.
+ * @return The count, wrapping around; 0 for a kind that isn't there.
+ */
+extern uint32_t indicator_accesses(indicator_kind_t kind);
 
 #ifdef __cplusplus
 }

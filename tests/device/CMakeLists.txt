@@ -121,3 +121,29 @@ if(BUILD_TESTING)
 endif()
 
 add_subdirectory(modem)
+
+# The status indicators: how often each kind of device reported use
+if(BUILD_TESTING)
+    add_executable(indicator_tests
+        indicator_test.cpp
+        ../../src/indicator.c
+    )
+    target_include_directories(indicator_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    # Only the indicators are linked: what indicator_init() reads of the
+    # drives goes with the sections nothing uses
+    target_compile_options(indicator_tests PRIVATE
+        $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+    )
+    target_link_options(indicator_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+    )
+    target_link_libraries(indicator_tests PRIVATE GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(indicator_tests)
+endif()
