@@ -891,7 +891,8 @@ static void
 anti_alias(rr *r)
 {
     if (!rr_case(r, "rreg-e-anti-alias",
-                 "Mesa radeon_reg.h PP_CNTL ANTI_ALIAS [25:24] (1 lines, 2 polygons): edge pixels get their coverage"))
+                 "Mesa radeon_reg.h PP_CNTL ANTI_ALIAS [25:24] (1 lines, 2 polygons), radeon_state.c GL_LINE_SMOOTH "
+                 "and GL_POLYGON_SMOOTH: edge pixels get their coverage, each code its own primitives"))
         return;
     t3 g;
     if (!t3_open(r, &g, 64, 64, 6, BG))
@@ -899,8 +900,8 @@ anti_alias(rr *r)
     /* white over the background, blended by source alpha (GL codes, Mesa), as coverage would be applied */
     reg(r, RB3D_CNTL, (6 << 10) | 1);
     reg(r, RB3D_BLENDCNTL, 0x27260000);
-    rr_note(r, "the doc gives ANTI_ALIAS's field only: how coverage reaches the pixel is open; the check asks for "
-               "edge pixels between the background and the colour, under alpha blending");
+    rr_note(r, "no source gives the chip's samples or rounding; the model weighs the alpha by gfx3d's 4x4 grid "
+               "(G35); the checks ask for edge pixels between the background and the colour, under alpha blending");
     aa_draw(r, 0, 0);
     rr_check(r, "polygon, ANTI_ALIAS 0: pixels between background and colour", 0, count_partial(r, &g, 0xffffffff));
     rr_clear(r, &g.cb, BG);
@@ -913,6 +914,12 @@ anti_alias(rr *r)
     n = count_partial(r, &g, 0xffffffff);
     rr_info(r, "line, ANTI_ALIAS 1: partial pixels", n);
     rr_check(r, "line, ANTI_ALIAS 1: some pixels partial", 1, n > 0);
+    rr_clear(r, &g.cb, BG);
+    aa_draw(r, PP_AA(2), 1);
+    rr_check(r, "line, ANTI_ALIAS 2: pixels between background and colour", 0, count_partial(r, &g, 0xffffffff));
+    rr_clear(r, &g.cb, BG);
+    aa_draw(r, PP_AA(1), 0);
+    rr_check(r, "polygon, ANTI_ALIAS 1: pixels between background and colour", 0, count_partial(r, &g, 0xffffffff));
     t3_close(r);
 }
 

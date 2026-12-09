@@ -7808,6 +7808,71 @@ threed_line_pattern_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* A white Direct3D point at (x, y). */
+static void
+d3d_point(float x, float y)
+{
+    const uint32_t p[] = { VF_D3D, (VF_TRIS & ~0xfu) | 1 | (1u << VF_NUM_SHIFT),
+                           fl(x), fl(y), fl(0.5f), fl(1.0f), 0xffffffff, 0xff000000 };
+
+    packet3(0x29, sizeof(p) / 4, p);
+}
+
+/* An RGB565 pixel neither black nor white. */
+static int
+partial565(uint16_t v)
+{
+    return (v != 0) && (v != 0xffff);
+}
+
+/* PP_CNTL's ANTI_ALIAS [25:24] as Mesa's radeonEnable sets it for
+   GL_LINE_SMOOTH (1) and GL_POLYGON_SMOOTH (2), under GL's SRC_ALPHA,
+   ONE_MINUS_SRC_ALPHA blend: white over black, a pixel the edge or line
+   half covers draws grey, where the hard edge draws it whole or not at
+   all. Each code smooths its own primitives; no code smooths points. */
+static void
+threed_anti_alias_tests(void)
+{
+    threed_open();
+    wr(R3D_RB3D_CNTL, (4 << RB3D_FORMAT_SHIFT) | RB3D_ALPHA_BLEND);
+    wr(R3D_RB3D_BLENDCNTL, 0x27260000);
+
+    /* Hard: the diagonal x + y = 48 through (24, 24)'s centre and the top
+       edge through row 4's centres draw those pixels whole or not. */
+    fill565(0);
+    d3d_triangle(4.0f, 4.0f, 40.0f, 0.5f, 0xffffffff);
+    CHECK(!partial565(px(24, 24)) && px(10, 4) == 0xffff && px(23, 23) == 0xffff && px(25, 25) == 0);
+
+    /* Polygons: half of each such pixel, inside white, outside black. */
+    wr(R3D_PP_CNTL, PP_AA_POLYGONS);
+    fill565(0);
+    d3d_triangle(4.0f, 4.0f, 40.0f, 0.5f, 0xffffffff);
+    CHECK(partial565(px(24, 24)) && near565(px(10, 4), 128, 128, 128) && near565(px(4, 10), 128, 128, 128));
+    CHECK(px(23, 23) == 0xffff && px(25, 25) == 0);
+
+    /* A line along y = 10.5 between rows 10 and 11: polygon smoothing
+       leaves it one hard row; line smoothing gives each row its half. */
+    fill565(0);
+    d3d_line(4.0f, 36.0f, 10.5f);
+    CHECK(!partial565(px(20, 10)) && !partial565(px(20, 11)) && (px(20, 10) != px(20, 11)));
+    wr(R3D_PP_CNTL, PP_AA_LINES);
+    fill565(0);
+    d3d_line(4.0f, 36.0f, 10.5f);
+    CHECK(near565(px(20, 10), 128, 128, 128) && near565(px(20, 11), 128, 128, 128) && px(20, 9) == 0 && px(20, 12) == 0);
+
+    /* Line smoothing leaves polygons hard. */
+    fill565(0);
+    d3d_triangle(4.0f, 4.0f, 40.0f, 0.5f, 0xffffffff);
+    CHECK(!partial565(px(24, 24)) && px(10, 4) == 0xffff);
+
+    /* Both codes: a point is its one pixel. */
+    wr(R3D_PP_CNTL, PP_AA_LINES | PP_AA_POLYGONS);
+    fill565(0);
+    d3d_point(50.0f, 50.0f);
+    CHECK(px(50, 50) == 0xffff && px(49, 50) == 0 && px(51, 50) == 0 && px(50, 49) == 0 && px(50, 51) == 0);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* RB3D_CNTL's ROP_ENABLE with RB3D_ROPCNTL [11:8] as ATI's OpenGL driver
    writes glLogicOp: bit (s << 1 | d) of the operation on each bit of
    the colour and the destination, XOR 6, COPY_INVERTED 3, COPY 12. */
@@ -11713,6 +11778,7 @@ main(void)
     threed_color_format_tests();
     threed_a8_mask_tests();
     threed_line_pattern_tests();
+    threed_anti_alias_tests();
     threed_texture_tests();
     threed_vertex_order_tests();
     threed_strip_winding_tests();

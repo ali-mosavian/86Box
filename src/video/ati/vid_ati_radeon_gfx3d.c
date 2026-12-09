@@ -93,6 +93,17 @@
  *          AUTO_RESET and start 0 its init sets, so every Direct3D line
  *          starts the pattern again [5].
  *
+ *          PP_CNTL's ANTI_ALIAS [25:24], 1 lines, 2 polygons, 3 both
+ *          [1], is gfx3d's smoothing of those primitives: each pixel's
+ *          alpha weighed by the share of its samples the primitive
+ *          holds, before the alpha test and the blend the application
+ *          sets, as OpenGL applies a smoothed primitive's coverage. Mesa
+ *          sets the codes for GL_LINE_SMOOTH and GL_POLYGON_SMOOTH [6],
+ *          ATI's OpenGL driver too [4]; ATI's Direct3D driver never
+ *          does, D3DRS_EDGEANTIALIAS ignored and D3DRS_ANTIALIAS drawn
+ *          through supersampled surfaces [5]. No code smooths points;
+ *          the chip's samples are not known (gfx3d's 4x4 grid).
+ *
  *          SE_ZBIAS_FACTOR, while SE_CNTL's ZBIAS_ENABLE_TRI is set, is
  *          gfx3d's slope-scaled depth bias: each triangle's depth moves by
  *          the factor times its steeper depth slope a pixel, Mesa writing
@@ -122,7 +133,9 @@
  *
  *          [4] atioglxx.dll of ATI's XP driver 6.13.3276, decompiled:
  *              its state emit (RE_MISC at 1CC4h, the stipple rows,
- *              glLogicOp, glLineStipple) and glBitmap through the stipple.
+ *              glLogicOp, glLineStipple; GL_LINE_SMOOTH, under its
+ *              enableAALines option, on by default, and GL_POLYGON_SMOOTH
+ *              into ANTI_ALIAS) and glBitmap through the stipple.
  *
  *          [5] ati3d1ag.dll of ATI's XP driver 6.13.3276, decompiled:
  *              UpdateTextureContext, SetChromaKey and
@@ -141,12 +154,16 @@
  *              clear values, which its and Windows 98 4.13.7189's
  *              traces of WDEPTH.EXE show alike); SetWrapModeByCoordSet
  *              and SetTexFilter_WrapUVW0-2 (D3DRS_WRAPn's U and V into
- *              TXFILTER's WRAPEN_S [22] and WRAPEN_T [26]).
+ *              TXFILTER's WRAPEN_S [22] and WRAPEN_T [26]);
+ *              Rend2Reg_ANTIALIAS (EnableAARendering's supersampled
+ *              surfaces) and Rend2Reg_EDGEANTIALIAS (an empty handler).
  *
  *          [6] Mesa, src/mesa/drivers/dri/radeon/radeon_state.c
  *              (radeonStencilOpSeparate: "radeon 7200 have stencil bug";
  *              radeonPolygonOffset: SE_ZBIAS_FACTOR glPolygonOffset's
- *              factor, SE_ZBIAS_CONSTANT its units over the depth's range)
+ *              factor, SE_ZBIAS_CONSTANT its units over the depth's range;
+ *              radeonEnable: GL_LINE_SMOOTH and GL_POLYGON_SMOOTH into
+ *              PP_CNTL's ANTI_ALIAS, GL_POINT_SMOOTH nowhere)
  *              and radeon_screen.c (RADEON_CHIPSET_BROKEN_STENCIL, and
  *              RADEON_CHIPSET_DEPTH_ALWAYS_TILED on the R100, not the
  *              RV100), radeon_fbo.c (get_depth_z32, get_depth_z16).
@@ -1147,6 +1164,14 @@ fog_table(const radeon_t *dev, gfx3d_state_t *st)
         st->fog_table[i] = (uint8_t) dev->fog_table[i];
 }
 
+/* PP_CNTL's ANTI_ALIAS as gfx3d's smoothed primitives: lines for 1,
+   polygons for 2; points under neither. */
+static uint8_t
+smoothing(uint32_t pp)
+{
+    return (uint8_t) (((pp & PP_AA_LINES) ? GFX3D_SMOOTH_LINES : 0) | ((pp & PP_AA_POLYGONS) ? GFX3D_SMOOTH_POLYGONS : 0));
+}
+
 int
 radeon_gfx3d_begin(radeon_t *dev)
 {
@@ -1170,6 +1195,7 @@ radeon_gfx3d_begin(radeon_t *dev)
     st->alpha_test        = !!(pp & PP_ALPHA_TEST);
     st->alpha_func        = compares[(misc >> 8) & 7];
     st->alpha_ref         = (uint8_t) misc;
+    st->smooth            = smoothing(pp);
     st->fog               = !!(pp & PP_FOG);
     st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
     fog_table(dev, st);

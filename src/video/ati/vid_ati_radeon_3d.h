@@ -188,6 +188,8 @@
 #define PP_SPECULAR        0x00200000
 #define PP_FOG             0x00400000
 #define PP_ALPHA_TEST      0x00800000
+#define PP_AA_LINES        0x01000000 /* ANTI_ALIAS [25:24]: lines smoothed by their coverage (GL_LINE_SMOOTH) */
+#define PP_AA_POLYGONS     0x02000000 /* and polygons (GL_POLYGON_SMOOTH) */
 #define PP_BUMP_MAP        0x04000000 /* unit 2's du/dv texels move BUMPED_MAP's coordinates */
 #define PP_BUMPED_SHIFT    27         /* [28:27] BUMPED_MAP: the unit they move */
 #define R3D_BUMP_UNIT      2          /* the unit a bump map takes */

@@ -508,7 +508,7 @@ whole factor.
 | 21 | SPECULAR_ENABLE | Add the specular colour after the stages |
 | 22 | FOG_ENABLE | Fog |
 | 23 | ALPHA_TEST_ENABLE | Alpha test, PP_MISC |
-| [25:24] | ANTI_ALIAS | 0 none, 1 lines, 2 polygons, 3 both |
+| [25:24] | ANTI_ALIAS | 0 none, 1 lines, 2 polygons, 3 both ([Anti-aliasing](#anti-aliasing)) |
 | 26 | BUMP_MAP_ENABLE | Unit 2's du/dv texel moves BUMPED_MAP's coordinates ([bump](#bump-mapping-registers)) |
 | [28:27] | BUMPED_MAP | Unit whose coordinates the bump map moves: 0 or 1 in ATI's draws |
 | 29, 30 | TEX_3D_ENABLE_0, _1 | Volume textures on units 0, 1 |
@@ -517,6 +517,23 @@ whole factor.
 Traced values: 1012h, 1032h, 1030h (Catalyst, XP), 3032h and 3070h in 3DMark 2000, Quake III and DxDiag; 1010h and
 00107070h (xf86-video-ati Xv); 2 (Mesa init); 0 (DRM depth clear). Mesa draws untextured primitives with every
 TEX and TEX_BLEND enable clear (radeon_texstate.c), so with no stage enabled the diffuse colour goes on.
+
+### Anti-aliasing
+
+Mesa sets ANTI_ALIAS 1 for GL_LINE_SMOOTH and 2 for GL_POLYGON_SMOOTH (radeon_state.c, radeonEnable) and has no
+case for GL_POINT_SMOOTH. ATI's XP OpenGL driver (6.13.3276, decompiled) builds the field from the same two enables,
+lines only under its enableAALines option (on by default, `__ATI_ENABLE_AALINES` overrides it); with line smoothing
+it writes SE_LINE_WIDTH as the width × 16 and sets WIDELINE_ENABLE for any width but 1.0, without it the rounded
+width. Neither driver touches the blend: GL weighs the fragment's alpha by its coverage and the application's blend
+applies it (SRC_ALPHA, ONE_MINUS_SRC_ALPHA for lines; SRC_ALPHA_SATURATE, ONE for polygons; OpenGL 1.5,
+"Antialiasing Application"). ATI's XP Direct3D driver never sets the field: D3DRS_EDGEANTIALIAS goes to an empty
+handler, and D3DRS_ANTIALIAS draws the scene into supersampled surfaces (Rend2Reg_ANTIALIAS, EnableAARendering).
+
+The model is gfx3d's smoothing (gfx3d G35): ANTI_ALIAS 1 smooths lines, 2 triangles and rectangles, 3 both; each
+pixel the primitive holds any of a 4×4 grid of samples of draws, its alpha weighed by the samples held, before the
+alpha test and the blend. Points stay one whole pixel. The grid and the rounding are gfx3d's; that the chip weighs
+the alpha as GL does is inferred from the drivers passing GL's enables straight to the field
+(`threed_anti_alias_tests`).
 
 ### Texture unit registers
 
@@ -1478,6 +1495,7 @@ The 3D functions:
 | `threed_perspective_tests` | PERSPECTIVE_ENABLE on and off |
 | `threed_stipple_tests` | The polygon stipple RAM through RE_STIPPLE_ADDR/DATA, RE_MISC offsets, little and big bit order, the 1CC4h alias |
 | `threed_line_pattern_tests` | RE_LINE_PATTERN's bits, repeat counts, AUTO_RESET, big order, RE_LINE_STATE carried to the next line |
+| `threed_anti_alias_tests` | ANTI_ALIAS 2: a triangle's diagonal and top-left edges half covered, grey; 1: a line between two rows half in each; each code leaves the other's primitives hard; points whole under 3 |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE: XOR, COPY_INVERTED, COPY, off |
 | `threed_color_format_tests` | COLOR_FORMAT 3, 7, 8, 9 and 15: a flat colour packed per format, alpha included |
 | `threed_a8_mask_tests` | EXA's anti-aliased glyph: coverage added into an A8 mask in COLOR_FORMAT 9, then read on unit 1 under PictOpOver |
@@ -1528,7 +1546,8 @@ backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's sp
 - The dither matrices and error diffusion; ZBLOCK16, DEPTH_XZ_OFFSET, CLRCMP_FLIP, MC_ENABLE.
 - T0-T2_EQ_TCUR on hardware (decompiled only); T3_EQ_TCUR and what T3 reads on a three-unit chip.
 - Whether the bump map can sit on unit 0 or 1; formats 18 and 19 and whether the luminance applies; whether du and
-  dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; anti-aliasing; 3D textures.
+  dv are over 127 or 128; shadow compare; which texels a CHROMA_KEY 1 filter reads; ANTI_ALIAS's samples and
+  rounding, and a pattern on a smoothed line; 3D textures.
 - DOT_ALPHA_DONT_REPLICATE at bit 12 (Mesa) or 9 (X, kernel).
 - The R100 stencil-op bug as Mesa describes it (modelled so).
 - The anisotropic filter's taps, spacing and weights (modelled by the footprint rule), LOD selection,
@@ -1579,8 +1598,10 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   filter across faces, RIGHT_HAND_CUBE not read; WRAPEN wraps from a primitive's first vertex, and not on cube maps.
   Textures outside VRAM are copied through the memory controller at each draw that samples them.
 - Fog: FPFOG overrides the source. Table fog (FOG_TABLE, FOG_USE 0) takes the table at the depth, z or under a W
-  buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare,
-  anti-aliasing and occlusion counts are stored, not drawn.
+  buffer W over SE_W0_RANGE, interpolated between entries; FOG_USE 2 and 3 keep their vertex source. Shadow compare
+  and occlusion counts are stored, not drawn.
+- Anti-aliasing: gfx3d's 4×4 coverage in the alpha ([Anti-aliasing](#anti-aliasing)); a smoothed line draws without
+  the line pattern, which still moves on (gfx3d's smoothed lines are unstippled).
 - Time: a draw lasts the longer of fragments ÷ pipes and bytes at the memory's peak, at SCLK; the setup engine's
   per-triangle time and the texture cache are not modelled.
 - Code: [3D engine and packets](../../src/video/ati/vid_ati_radeon_3d.c) ·
@@ -1622,7 +1643,11 @@ These are 86Box's choices where no source decides, not hardware behaviour.
   RE_MISC at 1CC4h, glBitmap through the stipple, D3DRS_STIPPLEDPOLYGON (Rend2Reg_STIPPLEENABLE,
   Rad1SetRenderStateToHw), the texture colour key (UpdateTextureContext, SetChromaKey,
   InitHWRegistersToD3DRenderStates), the line pattern (glLineStipple and its per-primitive reset,
-  Rend2Reg_LINEPATTERN).
+  Rend2Reg_LINEPATTERN), anti-aliasing (GL_LINE_SMOOTH, GL_POLYGON_SMOOTH and the enableAALines option into
+  ANTI_ALIAS; Rend2Reg_ANTIALIAS, EnableAARendering, Rend2Reg_EDGEANTIALIAS).
+- The OpenGL Graphics System: A Specification, version 1.5 (Mark Segal, Kurt Akeley, 2003): "Antialiasing
+  Application", and antialiasing under "Line Segments" and "Polygons": a smoothed primitive's coverage in the
+  fragment's alpha.
 - RV100 register dumps after POST, under X and under DRI, Launchpad bug 272991,
   https://bugs.launchpad.net/ubuntu/+source/xserver-xorg-video-ati/+bug/272991.
 - OpenGL and DirectX caps dumps of the Radeon 7200 and 7000, Windows XP, Catalyst 6.5:

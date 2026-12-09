@@ -94,6 +94,7 @@ documents; each fixed gap added a check that failed before its fix.
 | `threed_dstcache_mode_tests` | RB3D_DSTCACHE_MODE's reset, the RV100's after POST |
 | `threed_stipple_tests` | The polygon stipple: rows loaded as ATI's Direct3D driver loads them in little bit order, RE_MISC's offsets and big order, and a glBitmap as ATI's OpenGL driver draws it through RE_MISC at 1CC4h and a burst |
 | `threed_line_pattern_tests` | The line pattern: auto reset from the start pointer, big order from RE_LINE_STATE's pointer carried to the next line, a count part-way through a repeat, RE_LINE_STATE after each line, and off |
+| `threed_anti_alias_tests` | PP_CNTL's ANTI_ALIAS as Mesa's radeonEnable sets it for GL_POLYGON_SMOOTH (2) and GL_LINE_SMOOTH (1), under GL's SRC_ALPHA blend: half-covered edge pixels of a triangle and of a line between two rows draw grey where the hard edge draws whole or nothing; each code leaves the other's primitives hard; a point stays whole |
 | `threed_rop_tests` | RB3D_ROPCNTL under ROP_ENABLE as ATI's OpenGL driver writes glLogicOp: XOR, COPY_INVERTED, COPY, and off |
 | `threed_color_key_tests` | Texture colour keys as ATI's Direct3D driver sets them: CHROMA_FUNC equal and not equal, the nearest texel's test and the zero rule under a linear filter, the unit's enable |
 | `threed_border_mode_tests` | GL_CLAMP_TO_BORDER and GL_MIRROR_CLAMP_TO_BORDER as Mesa writes them (CLAMP 6 or 7 with BORDER_MODE) read the border colour; GL_CLAMP (6 alone) the last texel under nearest |
