@@ -1896,18 +1896,24 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - `96h:0D40h`/`0D44h` (COLOR_LOGIC_OP enable and operation) are kept in BLEND bits 16 and 15:12; an operation outside
   `1500h`–`150Fh` is refused. With bit 16 set a draw takes the operation as gfx3d's raster operation of S and D in
   place of the blend, after the dither, before the write mask; the blend equation is then not checked.
-- `MMIO 400E70h`–`400E7Ch` and `400F40h`–`400F48h` are the channel's method
-  state packed as [Bundle encoding](#bundle-encoding) gives it, and a write
-  sets that state. A field two words hold is one value, which the later write
+- `MMIO 400E70h`–`400E7Ch`, `400E88h`–`400EA8h` and `400F40h`–`400F48h` are
+  the method state packed as [Bundle encoding](#bundle-encoding) gives it, and
+  a write sets that state; PGRAPH has one set, which the RMs' context switch
+  moves. A field two words hold is one value, which the later write
   sets: fog (`400E7Ch` bit 8, `400F44h` bit 31), point parameters (`400E7Ch`
   bit 9, `400F40h` bit 25) and a unit's enable (`400F44h` bit 0 or 14,
   TEX_CONTROL_A bit 30). A code no method value has (stencil op 0 or 9–15, fog
-  codes 2, 4 and 6, texgen code 7) is kept and draws as KEEP, no fog and the
-  vertex's coordinate. `400E7Ch` bit 4 and `400F48h` bits 16–26 and 28 (class
+  codes 2, 4 and 6, texgen code 7, polygon mode code 3, cull face code 0) is
+  kept and draws as KEEP, no fog, the vertex's coordinate, FILL and no cull. `400E7Ch` bit 4 and `400F48h` bits 16–26 and 28 (class
   `55h`'s) are kept and do nothing. `400F48h` bit 8 is
   BEGIN_END's open flag, which the state methods' warning 4 tests; the
-  primitive itself is PIPE `0040h`'s. PIPE `0200h`–`02BFh` is not kept
-  ([PGRAPH](nvidia-nv15-pgraph.md)).
+  primitive itself is PIPE `0040h`'s. PIPE `0200h`–`02BFh` is not kept: the
+  model keeps the open primitive's vertices untransformed, with the channel
+  whose methods left them ([PGRAPH](nvidia-nv15-pgraph.md#model-choices)).
+  PIPE `4470h`–`447Fh` is the staging row the light position and spot
+  direction methods fill before their last word (envytools'
+  `celsius_pipe_junk`); the copies of the XF mode words into its last two
+  words are not kept.
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
   target with color code 7, the max mip level (17:14) bits,

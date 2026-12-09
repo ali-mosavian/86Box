@@ -659,7 +659,7 @@ typedef struct {
     nv_d3d_draw_t        draw[32];
 } nv_d3d_state_t;
 
-/* vid_nv_celsius.c: the gfx3d state a channel's Celsius state translates to, but for the surfaces and texels a draw
+/* vid_nv_celsius.c: the gfx3d state the Celsius state translates to, but for the surfaces and texels a draw
    reaches, which each draw fills in, and what it was translated for. */
 typedef struct {
     gfx3d_state_t state;
@@ -676,40 +676,42 @@ typedef struct {
     uint8_t       current;  /* no method changed the state since */
 } nv10_celsius_draw_t;
 
-/* vid_nv_celsius.c: the Celsius state of one channel. */
+/* vid_nv_celsius.c: the vertices of an open primitive and the words of an inline vertex not yet complete. The chip
+   keeps them transformed in PIPE 0200h and in the current vertex, which the RMs save and restore with a channel; the
+   model keeps them untransformed, past PIPE 0200h's 48 words, so it keeps them for each channel. */
+typedef struct {
+    nv10_celsius_vertex_t assembly[4];
+    unsigned vertex_count, odd_triangle;
+    unsigned inline_words;
+    uint32_t inline_data[32];
+} nv10_celsius_open_t;
+
+/* vid_nv_celsius.c: the Celsius state: PGRAPH's registers and PIPE, and the open primitive. */
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
     uint32_t raster_control, transform_latch;
-    uint32_t raster_3f8;           /* 3F8h, of unknown use (envytools' old_unk3f8) */
-    uint32_t light_position_staging[3];
-    uint32_t spot_direction_staging[4];
+    uint32_t raster_3f8;    /* 3F8h, of unknown use (envytools' old_unk3f8) */
+    uint32_t xf_staging[4]; /* PIPE 4470h: a transform row's words before its last (envytools' celsius_pipe_junk) */
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
-    nv10_celsius_vertex_t vertex, assembly[4];
+    nv10_celsius_vertex_t vertex;
     uint32_t primitive, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     uint32_t primitive_open; /* 400F48h bit 8: BEGIN_END's flag, which state methods warn on */
     uint32_t bundle_kept[2]; /* 400E7Ch bit 4 and 400F48h's class 55h bits: kept, of no known use here */
-    unsigned vertex_count, odd_triangle;
-    unsigned inline_words, inline_vertex_words;
-    uint32_t inline_data[32];
+    unsigned inline_vertex_words;
+    nv10_celsius_open_t open;
     nv10_celsius_draw_t draw;
 } nv10_celsius_t;
 
-/* vid_nv_celsius.c: a Celsius register write PGRAPH took while it held no channel. */
+/* vid_nv_celsius.c: PGRAPH has one set of Celsius registers and one PIPE, which the RMs switch between channels by
+   MMIO; the open primitives of the channels it does not hold wait in `parked`. */
 typedef struct {
-    uint32_t addr, pipe_address, value;
-} nv10_celsius_write_t;
-
-#define NV10_CELSIUS_PENDING 1024 /* a channel's context load writes about 780 (NVIDIA's 5.32 and 71.89) */
-
-/* vid_nv_celsius.c */
-typedef struct {
-    nv10_celsius_t       channel[32];
-    uint32_t             pipe_address;
-    unsigned             pending; /* the writes below, the state of the channel PGRAPH holds next */
-    nv10_celsius_write_t pending_write[NV10_CELSIUS_PENDING];
+    nv10_celsius_t      current;
+    uint32_t            pipe_address;
+    unsigned            open_channel; /* the channel whose open primitive current.open is */
+    nv10_celsius_open_t parked[32];
 } nv10_celsius_state_t;
 
 typedef struct {
@@ -1590,7 +1592,6 @@ int                     nv10_celsius_translate(const nv10_celsius_raster_t *rast
                                                unsigned depth_bits, unsigned units, nv10_celsius_draw_t *draw);
 uint32_t                nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
-void                    nv10_celsius_claim(nv_t *d, unsigned channel);
 extern const nv_class_t nv10_celsius_class;
 extern const nv_class_t nv15_celsius_class;
 

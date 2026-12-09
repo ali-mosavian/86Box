@@ -299,9 +299,6 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             pclog("NV4 PGRAPH CONTEXT SWITCH addr=%08x data=%08x\n", graph->trap_addr, data);
         return 0;
     }
-    if (d->chip->celsius)
-        nv10_celsius_claim(d, channel);
-
     const unsigned method = entry & 0x1ffc;
     const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != NV3_GRAPH_NOTIFY &&
                                 method != NV4_GRAPH_DMA_NOTIFY;
@@ -567,7 +564,8 @@ nv_pgraph_init(nv_t *d)
     if (!d->chip->celsius)
         return;
     nv4_graph_add_block(d, 0x550, 0x55f, nv10_celsius_register_read, nv10_celsius_register_write);
-    nv4_graph_add_block(d, 0xe00, 0xe87, nv10_celsius_register_read, nv10_celsius_register_write);
+    nv4_graph_add_block(d, NV10_PGRAPH_TEX_OFFSET, NV10_PGRAPH_BUNDLE_END - 1, nv10_celsius_register_read,
+                        nv10_celsius_register_write);
     /* the window clip, XFMODE0 and 1, GLOBALSTATE0 and 1 and the pipe window */
     nv4_graph_add_block(d, NV10_PGRAPH_WINDOW_CLIP, NV10_PGRAPH_PIPE_DATA + 3, nv10_celsius_register_read,
                         nv10_celsius_register_write);

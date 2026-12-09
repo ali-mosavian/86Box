@@ -117,6 +117,13 @@ static const nv10_celsius_codes_t nv10_texgen_codes = {
          NV10_3D_TEX_GEN_MODE_NORMAL_MAP, NV10_3D_TEX_GEN_MODE_REFLECTION_MAP, NV10_3D_TEX_GEN_MODE_EMBOSS_MAP }
 };
 static const nv10_celsius_codes_t nv10_shade_codes = { 2, { NV10_3D_SHADE_MODEL_FLAT, NV10_3D_SHADE_MODEL_FLAT + 1 } };
+static const nv10_celsius_codes_t nv10_polygon_mode_codes = {
+    3, { NV10_3D_POLYGON_MODE_FILL, NV10_3D_POLYGON_MODE_POINT, NV10_3D_POLYGON_MODE_LINE }
+};
+static const nv10_celsius_codes_t nv10_cull_face_codes = {
+    4, { NV10_CELSIUS_NO_VALUE, NV10_3D_CULL_FACE_FRONT, NV10_3D_CULL_FACE_BACK, NV10_3D_CULL_FACE_FRONT_AND_BACK }
+};
+static const nv10_celsius_codes_t nv10_front_face_codes = { 2, { NV10_3D_FRONT_FACE_CW, NV10_3D_FRONT_FACE_CCW } };
 
 /* The code of method value `value`, or -1 for a value the list does not have. */
 static int
@@ -304,7 +311,7 @@ nv15_celsius_logic_rop(unsigned op)
     return rop;
 }
 
-/* Translates a channel's Celsius state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
+/* Translates the Celsius state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format` with a depth of `depth_bits`, the textures bound that `units` has a bit for. Returns 0 for a state
    that draws nothing gfx3d can; a texture it cannot draw leaves texture_ok clear. */
 int
@@ -510,10 +517,10 @@ static int
 nv10_graph_submit_quad(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
                        const nv10_celsius_vertex_t *vertex)
 {
-    nv10_celsius_vertex_t *quad = celsius->assembly;
-    quad[celsius->vertex_count] = *vertex;
-    if (celsius->vertex_count < 3) {
-        celsius->vertex_count++;
+    nv10_celsius_vertex_t *quad = celsius->open.assembly;
+    quad[celsius->open.vertex_count] = *vertex;
+    if (celsius->open.vertex_count < 3) {
+        celsius->open.vertex_count++;
         return 1;
     }
 
@@ -530,7 +537,7 @@ nv10_graph_submit_quad(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         quad[0] = quad[2];
         quad[1] = quad[3];
     }
-    celsius->vertex_count = strip ? 2 : 0;
+    celsius->open.vertex_count = strip ? 2 : 0;
     return 1;
 }
 
@@ -539,12 +546,12 @@ nv10_graph_submit_quad(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 static int
 nv10_graph_polygon_triangle(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius, int last)
 {
-    nv10_celsius_vertex_t fan[3] = { celsius->assembly[0], celsius->assembly[1], celsius->assembly[2] };
-    if (celsius->odd_triangle)
+    nv10_celsius_vertex_t fan[3] = { celsius->open.assembly[0], celsius->open.assembly[1], celsius->open.assembly[2] };
+    if (celsius->open.odd_triangle)
         fan[0].edge = 0;
     if (!last)
         fan[2].edge = 0;
-    celsius->odd_triangle = 1;
+    celsius->open.odd_triangle = 1;
     return nv10_graph_draw_primitive(d, subchannel, celsius, fan, 3);
 }
 
@@ -553,13 +560,13 @@ nv10_graph_polygon_triangle(nv_t *d, unsigned subchannel, nv10_celsius_t *celsiu
 static int
 nv10_graph_polygon_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius, const nv10_celsius_vertex_t *vertex)
 {
-    if (celsius->vertex_count == 3) {
+    if (celsius->open.vertex_count == 3) {
         if (!nv10_graph_polygon_triangle(d, subchannel, celsius, 0))
             return 0;
-        celsius->assembly[1] = celsius->assembly[2];
-        celsius->vertex_count = 2;
+        celsius->open.assembly[1] = celsius->open.assembly[2];
+        celsius->open.vertex_count = 2;
     }
-    celsius->assembly[celsius->vertex_count++] = *vertex;
+    celsius->open.assembly[celsius->open.vertex_count++] = *vertex;
     return 1;
 }
 
@@ -572,65 +579,65 @@ nv10_graph_submit_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     if (celsius->primitive == NV10_PRIMITIVE_POLYGON)
         return nv10_graph_polygon_vertex(d, subchannel, celsius, vertex);
     if (celsius->primitive == NV10_PRIMITIVE_POINTS) {
-        celsius->assembly[0] = *vertex;
-        return nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 1);
+        celsius->open.assembly[0] = *vertex;
+        return nv10_graph_draw_primitive(d, subchannel, celsius, celsius->open.assembly, 1);
     }
     if (celsius->primitive == NV10_PRIMITIVE_LINE_LOOP) {
-        if (!celsius->vertex_count) {
+        if (!celsius->open.vertex_count) {
             /* Keep the first vertex for the edge emitted by END. */
-            celsius->assembly[2] = *vertex;
-            celsius->vertex_count = 1;
+            celsius->open.assembly[2] = *vertex;
+            celsius->open.vertex_count = 1;
         } else {
-            celsius->assembly[1] = *vertex;
-            if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 2))
+            celsius->open.assembly[1] = *vertex;
+            if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->open.assembly, 2))
                 return 0;
-            celsius->vertex_count = 2;
+            celsius->open.vertex_count = 2;
         }
-        celsius->assembly[0] = *vertex;
+        celsius->open.assembly[0] = *vertex;
         return 1;
     }
     if (celsius->primitive == NV10_PRIMITIVE_QUADS || celsius->primitive == NV10_PRIMITIVE_QUAD_STRIP)
         return nv10_graph_submit_quad(d, subchannel, celsius, vertex);
     const int line_strip = celsius->primitive == NV10_PRIMITIVE_LINE_STRIP;
     const unsigned count = (line_strip || celsius->primitive == NV10_PRIMITIVE_LINES) ? 2 : 3;
-    celsius->assembly[celsius->vertex_count] = *vertex;
-    if (celsius->vertex_count < count - 1) {
-        celsius->vertex_count++;
+    celsius->open.assembly[celsius->open.vertex_count] = *vertex;
+    if (celsius->open.vertex_count < count - 1) {
+        celsius->open.vertex_count++;
         return 1;
     }
     if (count == 2) {
-        if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, count))
+        if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->open.assembly, count))
             return 0;
         if (line_strip)
-            celsius->assembly[0] = *vertex;
+            celsius->open.assembly[0] = *vertex;
         else
-            celsius->vertex_count = 0;
+            celsius->open.vertex_count = 0;
         return 1;
     }
 
-    const int swap = celsius->primitive == NV10_PRIMITIVE_TRIANGLE_STRIP && celsius->odd_triangle;
+    const int swap = celsius->primitive == NV10_PRIMITIVE_TRIANGLE_STRIP && celsius->open.odd_triangle;
     if (swap) {
-        const nv10_celsius_vertex_t first = celsius->assembly[0];
-        celsius->assembly[0] = celsius->assembly[1];
-        celsius->assembly[1] = first;
+        const nv10_celsius_vertex_t first = celsius->open.assembly[0];
+        celsius->open.assembly[0] = celsius->open.assembly[1];
+        celsius->open.assembly[1] = first;
     }
-    const int drawn = nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, count);
+    const int drawn = nv10_graph_draw_primitive(d, subchannel, celsius, celsius->open.assembly, count);
     if (swap) {
-        const nv10_celsius_vertex_t first = celsius->assembly[0];
-        celsius->assembly[0] = celsius->assembly[1];
-        celsius->assembly[1] = first;
+        const nv10_celsius_vertex_t first = celsius->open.assembly[0];
+        celsius->open.assembly[0] = celsius->open.assembly[1];
+        celsius->open.assembly[1] = first;
     }
     if (!drawn)
         return 0;
 
     if (celsius->primitive == NV10_PRIMITIVE_TRIANGLES) {
-        celsius->vertex_count = 0;
+        celsius->open.vertex_count = 0;
     } else {
         if (celsius->primitive == NV10_PRIMITIVE_TRIANGLE_STRIP) {
-            celsius->assembly[0] = celsius->assembly[1];
-            celsius->odd_triangle ^= 1;
+            celsius->open.assembly[0] = celsius->open.assembly[1];
+            celsius->open.odd_triangle ^= 1;
         }
-        celsius->assembly[1] = *vertex;
+        celsius->open.assembly[1] = *vertex;
     }
     return 1;
 }
@@ -812,11 +819,11 @@ static int
 nv10_graph_celsius_inline(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius, uint32_t data)
 {
     const unsigned count = celsius->inline_vertex_words;
-    if (!celsius->primitive || !count || celsius->inline_words >= count)
+    if (!celsius->primitive || !count || celsius->open.inline_words >= count)
         return 1;
-    celsius->inline_data[celsius->inline_words] = data;
-    if (celsius->inline_words + 1 < count) {
-        celsius->inline_words++;
+    celsius->open.inline_data[celsius->open.inline_words] = data;
+    if (celsius->open.inline_words + 1 < count) {
+        celsius->open.inline_words++;
         return 1;
     }
 
@@ -831,20 +838,20 @@ nv10_graph_celsius_inline(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
             continue;
         uint32_t value[4] = { 0, 0, 0, 0x3f800000 };
         if (type == 0 || type == 4) {
-            value[0] = celsius->inline_data[word++];
+            value[0] = celsius->open.inline_data[word++];
         } else if (type == 1) {
             for (unsigned field = 0; field < fields; field++)
-                value[field] = (celsius->inline_data[word + field / 2] >> ((field & 1) * 16)) & 0xffff;
+                value[field] = (celsius->open.inline_data[word + field / 2] >> ((field & 1) * 16)) & 0xffff;
             word += (fields + 1) / 2;
         } else {
             for (unsigned field = 0; field < fields; field++)
-                value[field] = celsius->inline_data[word++];
+                value[field] = celsius->open.inline_data[word++];
         }
         nv10_graph_vertex_attribute(&vertex, attr, type, fields, value);
     }
     if (!nv10_graph_submit_vertex(d, subchannel, celsius, &vertex))
         return 0;
-    celsius->inline_words = 0;
+    celsius->open.inline_words = 0;
     return 1;
 }
 
@@ -1165,11 +1172,24 @@ nv10_celsius_raster_control(nv_t *d, const nv_class_t *cls, nv10_celsius_t *cels
     return 1;
 }
 
+/* The open primitive of `channel` into the Celsius state, the one there parked (nv10_celsius_open_t). */
+static void
+nv10_celsius_own(nv10_celsius_state_t *state, unsigned channel)
+{
+    if (state->open_channel == channel)
+        return;
+    state->parked[state->open_channel] = state->current.open;
+    state->current.open = state->parked[channel];
+    state->open_channel = channel;
+}
+
 static int
 nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv10_celsius_t *celsius = &d->graph.celsius.channel[channel];
+    nv10_celsius_t *celsius = &d->graph.celsius.current;
     nv10_celsius_raster_t *raster = &celsius->raster;
+
+    nv10_celsius_own(&d->graph.celsius, channel);
 
     if (method >= NV10_3D_VTXBUF_DATA)
         return nv10_graph_celsius_inline(d, subchannel, celsius, data);
@@ -1289,18 +1309,19 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
             return 1;
         }
         if (offset >= NV10_3D_LIGHT_SPOT_DIRECTION && offset < NV10_3D_LIGHT_POSITION) {
-            // The spot direction goes to its transform row as a whole, on its last word.
+            // The spot direction and the position go to their transform rows as a whole, on their last word, from
+            // the one staging row both fill (PIPE 4470h; envytools' MthdCelsiusXfrm and MthdCelsiusXfrm3).
             const unsigned component = (offset - NV10_3D_LIGHT_SPOT_DIRECTION) >> 2;
-            celsius->spot_direction_staging[component] = data;
+            celsius->xf_staging[component] = data;
             if (component == 3)
-                memcpy(light->spot_direction, celsius->spot_direction_staging, sizeof(light->spot_direction));
+                memcpy(light->spot_direction, celsius->xf_staging, sizeof(light->spot_direction));
             return 1;
         }
         if (offset >= NV10_3D_LIGHT_POSITION && offset < NV10_3D_LIGHT_ATTENUATION) {
             const unsigned component = (offset - NV10_3D_LIGHT_POSITION) >> 2;
-            celsius->light_position_staging[component] = data;
+            celsius->xf_staging[component] = data;
             if (component == 2)
-                memcpy(light->position, celsius->light_position_staging, sizeof(light->position));
+                memcpy(light->position, celsius->xf_staging, sizeof(light->position));
             return 1;
         }
         if (offset >= NV10_3D_LIGHT_ATTENUATION && offset < NV10_3D_LIGHT_ATTENUATION_END) {
@@ -1578,18 +1599,18 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
                 nv_pgraph_warning(d, code);
                 return 1;
             }
-            if (!data && celsius->primitive == NV10_PRIMITIVE_LINE_LOOP && celsius->vertex_count == 2) {
-                celsius->assembly[1] = celsius->assembly[2];
-                if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 2))
+            if (!data && celsius->primitive == NV10_PRIMITIVE_LINE_LOOP && celsius->open.vertex_count == 2) {
+                celsius->open.assembly[1] = celsius->open.assembly[2];
+                if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->open.assembly, 2))
                     return 0;
             }
-            if (!data && celsius->primitive == NV10_PRIMITIVE_POLYGON && celsius->vertex_count == 3 &&
+            if (!data && celsius->primitive == NV10_PRIMITIVE_POLYGON && celsius->open.vertex_count == 3 &&
                 !nv10_graph_polygon_triangle(d, subchannel, celsius, 1))
                 return 0;
             celsius->primitive = data;
             celsius->primitive_open = data != 0;
             celsius->pipe_vertex_state &= ~0x70000000u;
-            celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
+            celsius->open.vertex_count = celsius->open.odd_triangle = celsius->open.inline_words = 0;
             return 1;
         }
         default:
@@ -1605,7 +1626,7 @@ nv10_celsius_texture_register(nv10_celsius_t *celsius, uint32_t addr, uint32_t *
 }
 
 /* PIPE words kept as state, in rows 10h apart (`step` for the five rows of a light): `count` rows from `first`, the
-   first `words` words of each, at `offset` in a channel's state and `stride` bytes from row to row. The PIPE map of
+   first `words` words of each, at `offset` in the Celsius state and `stride` bytes from row to row. The PIPE map of
    envytools' pgraph state and nouveau's nv10_gr context. */
 typedef struct {
     uint16_t first, count, step, words;
@@ -1627,6 +1648,7 @@ static const nv10_pipe_rows_t nv10_pipe_rows[] = {
     { 0x4450, 1, 0x10, 3, NV10_PIPE_STATE(vertex.normal), 0 },
     { 0x4460, 1, 0x10, 1, NV10_PIPE_STATE(vertex.weight), 0 },
     { 0x442c, 1, 0x10, 1, NV10_PIPE_STATE(vertex.fog), 0 },      /* the secondary colour's fourth word */
+    { 0x4470, 1, 0x10, 4, NV10_PIPE_STATE(xf_staging), 0 },      /* the transform staging row */
     NV10_PIPE_MATRIX(0x6400, modelview[0]),                      /* transform rows 00h-23h */
     NV10_PIPE_MATRIX(0x6440, inverse_modelview[0]),
     NV10_PIPE_MATRIX(0x6480, projection),
@@ -1670,7 +1692,7 @@ static const nv10_pipe_rows_t nv10_pipe_rows[] = {
     NV10_PIPE_ROW(0x78b0, material_factor[3], 1),
 };
 
-/* The PIPE word at `address` of a channel's state, or NULL for a word the model does not keep or keeps as a byte. */
+/* The PIPE word at `address` of the Celsius state, or NULL for a word the model does not keep or keeps as a byte. */
 static uint32_t *
 nv10_celsius_pipe_word(nv10_celsius_t *celsius, unsigned address)
 {
@@ -1718,7 +1740,7 @@ nv10_celsius_float_byte(uint32_t bits)
     return !(value > 0.0f) ? 0 : value >= 1.0f ? 255 : (unsigned) (value * 255.0f + 0.5f);
 }
 
-/* Reads and writes PIPE word `address` of a channel's state; 0 for a word it does not keep. */
+/* Reads and writes PIPE word `address` of the Celsius state; 0 for a word it does not keep. */
 static uint32_t
 nv10_celsius_pipe_read(nv10_celsius_t *celsius, unsigned address)
 {
@@ -1759,8 +1781,9 @@ nv10_celsius_window_word(nv10_celsius_t *celsius, uint32_t addr)
     return &celsius->viewport_clip[index >> 3][index & 7];
 }
 
-/* The bundle words CONFIG_A to CONFIG_B (400E70h-400E7Ch) and the transform mode words and CONFIG_C (400F40h-400F48h)
-   as the state the methods set, packed as envytools' pgraph_class_celsius.cc packs it: `width` bits from `shift` of
+/* The bundle words CONFIG_A to CONFIG_B (400E70h-400E7Ch) and RASTER to POINT_SIZE (400E88h-400EA8h), and the
+   transform mode words and CONFIG_C (400F40h-400F48h) as the state the methods set, packed as envytools'
+   pgraph_class_celsius.cc packs it: `width` bits from `shift` of
    the word at `addr` are the bits from `from` of the state word at `offset`, or with `codes` the code of its value.
    A field two words hold (fog, point parameters; a unit's enable, also TEX_CONTROL_A bit 30) is one state word, which
    the later write sets. */
@@ -1816,6 +1839,28 @@ static const nv10_bundle_field_t nv10_bundle_fields[] = {
     NV10_BUNDLE_BITS(0xe7c, 8, 1, raster.fog_enable, 0),
     NV10_BUNDLE_BITS(0xe7c, 9, 1, raster.raster_enables, 0),
     NV10_BUNDLE_BITS(0xe7c, 10, 4, raster.config, 8),
+    NV10_BUNDLE_CODE(0xe88, 0, 2, raster.polygon_mode[0], nv10_polygon_mode_codes), /* RASTER */
+    NV10_BUNDLE_CODE(0xe88, 2, 2, raster.polygon_mode[1], nv10_polygon_mode_codes),
+    NV10_BUNDLE_BITS(0xe88, 6, 3, raster.raster_enables, 6), /* polygon offset: point, line, fill */
+    NV10_BUNDLE_BITS(0xe88, 9, 3, raster.raster_enables, 1), /* smoothing: point, line, polygon */
+    NV10_BUNDLE_BITS(0xe88, 12, 9, raster.line_width, 0),
+    NV10_BUNDLE_CODE(0xe88, 21, 2, raster.cull_face, nv10_cull_face_codes),
+    NV10_BUNDLE_CODE(0xe88, 23, 1, raster.front_face, nv10_front_face_codes),
+    NV10_BUNDLE_BITS(0xe88, 26, 2, raster_control, 0),
+    NV10_BUNDLE_BITS(0xe88, 28, 1, raster.cull_enable, 0),
+    NV10_BUNDLE_BITS(0xe88, 29, 1, raster.config, 12),
+    NV10_BUNDLE_BITS(0xe88, 30, 2, raster_3f8, 0),
+    NV10_BUNDLE_BITS(0xe8c, 0, 8, raster.fog_color, 16), /* FOG_COLOR, the method's bytes 0 and 2 swapped */
+    NV10_BUNDLE_BITS(0xe8c, 8, 8, raster.fog_color, 8),
+    NV10_BUNDLE_BITS(0xe8c, 16, 8, raster.fog_color, 0),
+    NV10_BUNDLE_BITS(0xe8c, 24, 8, raster.fog_color, 24),
+    NV10_BUNDLE_BITS(0xe90, 0, 32, raster.polygon_offset[0], 0), /* factor, units */
+    NV10_BUNDLE_BITS(0xe94, 0, 32, raster.polygon_offset[1], 0),
+    NV10_BUNDLE_BITS(0xe98, 0, 32, raster.depth_range[0], 0), /* near, far */
+    NV10_BUNDLE_BITS(0xe9c, 0, 32, raster.depth_range[1], 0),
+    NV10_BUNDLE_BITS(0xea0, 0, 32, raster.texture[0].color_key, 0),
+    NV10_BUNDLE_BITS(0xea4, 0, 32, raster.texture[1].color_key, 0),
+    NV10_BUNDLE_BITS(0xea8, 0, 9, raster.point_size, 0),
     NV10_BUNDLE_BITS(0xf40, 0, 16, raster.lights, 0), /* XF mode A */
     NV10_BUNDLE_BITS(0xf40, 16, 2, raster.fog_source, 0),
     NV10_BUNDLE_BITS(0xf40, 18, 1, raster.light_model, 2),
@@ -1843,7 +1888,14 @@ static int
 nv10_celsius_bundle_word(uint32_t addr)
 {
     return (addr >= NV10_PGRAPH_CONFIG_A && addr < NV10_PGRAPH_BLEND) ||
+           (addr >= NV10_PGRAPH_RASTER && addr < NV10_PGRAPH_BUNDLE_END) ||
            (addr >= NV10_PGRAPH_XF_MODE_A && addr < NV10_PGRAPH_CELSIUS_DMA);
+}
+
+static uint32_t
+nv10_bundle_mask(const nv10_bundle_field_t *field)
+{
+    return field->width < 32 ? (1u << field->width) - 1 : 0xffffffffu;
 }
 
 static uint32_t
@@ -1856,7 +1908,7 @@ nv10_celsius_bundle_read(nv10_celsius_t *celsius, uint32_t addr)
             continue;
         const uint32_t value = *(const uint32_t *) ((const uint8_t *) celsius + field->offset);
         const uint32_t bits  = field->codes ? nv10_celsius_encode(field->codes, value) : value >> field->from;
-        word |= (bits & ((1u << field->width) - 1)) << field->shift;
+        word |= (bits & nv10_bundle_mask(field)) << field->shift;
     }
     return word;
 }
@@ -1869,19 +1921,66 @@ nv10_celsius_bundle_write(nv10_celsius_t *celsius, uint32_t addr, uint32_t word)
         if (field->addr != addr)
             continue;
         uint32_t      *value = (uint32_t *) ((uint8_t *) celsius + field->offset);
-        const uint32_t mask  = (1u << field->width) - 1, bits = (word >> field->shift) & mask;
+        const uint32_t mask  = nv10_bundle_mask(field), bits = (word >> field->shift) & mask;
         *value = field->codes ? nv10_celsius_decode(field->codes, bits)
                               : (*value & ~(mask << field->from)) | bits << field->from;
     }
 }
 
-/* A Celsius register write into a channel's state; PIPE_DATA writes the PIPE word at `pipe_address`. */
-static void
-nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t *write)
+/* PGRAPH registers that hold Celsius state: the target clip, the texture,
+   combiner, bundle and blend words, the window clip, the transform mode words,
+   the DMA objects and the pipe window. PGRAPH has one set of them and one PIPE,
+   whatever channel CTX_USER names: the RMs switch them by saving one channel's
+   and loading the next one's (nvidia-nv15-pgraph.md, "What to save and restore").
+   `completes` is set when the access reads the register's last byte. */
+uint32_t
+nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
 {
-    const uint32_t addr = write->addr, value = write->value;
+    nv10_celsius_state_t *state = &d->graph.celsius;
+    nv10_celsius_t *celsius = &state->current;
     uint32_t mask;
+    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
+        return *nv10_celsius_clip_word(celsius, addr, &mask);
+    if (addr >= NV10_PGRAPH_WINDOW_CLIP && addr < NV10_PGRAPH_WINDOW_CLIP_END)
+        return *nv10_celsius_window_word(celsius, addr);
+    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
+        return *nv10_celsius_texture_register(celsius, addr, &mask);
+    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
+        return *nv10_celsius_combiner_word(&celsius->raster.combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2,
+                                           &mask);
+    if (nv10_celsius_bundle_word(addr))
+        return nv10_celsius_bundle_read(celsius, addr);
+    switch (addr) {
+        case NV10_PGRAPH_BLEND: return celsius->raster.blend;
+        case NV10_PGRAPH_BLEND_COLOR: return celsius->raster.blend_color;
+        case NV10_PGRAPH_CELSIUS_DMA: return celsius->vertex_dma | ((uint32_t) celsius->state_dma << 16);
+        case NV10_PGRAPH_PIPE_ADDRESS: return state->pipe_address;
+        case NV10_PGRAPH_PIPE_DATA: {
+            const uint32_t value = nv10_celsius_pipe_read(celsius, state->pipe_address);
+            if (completes)
+                state->pipe_address += 4;
+            return value;
+        }
+        default: return 0;
+    }
+}
+
+void
+nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv10_celsius_state_t *state = &d->graph.celsius;
+    nv10_celsius_t *celsius = &state->current;
+    uint32_t mask;
+    if (addr == NV10_PGRAPH_PIPE_ADDRESS) {
+        state->pipe_address = value & ~3u;
+        return;
+    }
     celsius->draw.current = 0;
+    if (addr == NV10_PGRAPH_PIPE_DATA) {
+        nv10_celsius_pipe_write(celsius, state->pipe_address, value);
+        state->pipe_address += 4;
+        return;
+    }
     if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END) {
         uint32_t *word = nv10_celsius_clip_word(celsius, addr, &mask);
         *word = value & mask;
@@ -1919,99 +2018,20 @@ nv10_celsius_store(nv_t *d, nv10_celsius_t *celsius, const nv10_celsius_write_t 
             celsius->vertex_dma = value & 0xffff;
             celsius->state_dma = value >> 16;
             return;
-        case NV10_PGRAPH_PIPE_DATA: nv10_celsius_pipe_write(celsius, write->pipe_address, value); return;
         default: return;
     }
-}
-
-/* PGRAPH has one set of Celsius registers and one PIPE; the model keeps them per channel. NVIDIA's resource manager
-   loads a channel's with CTX_CONTROL holding no channel and CTX_USER still another's, 0 for a fresh channel, and then
-   writes CTX_CONTROL and CTX_USER (nvHalGrLoadChannelContext_NV10 after nvHalGrLoadHW; nouveau's
-   nv10_gr_load_context in the same order). Those writes wait here and go, in order, to the channel PGRAPH holds next:
-   when it runs one of its methods, or the registers are reached with CTX_CONTROL holding it. */
-void
-nv10_celsius_claim(nv_t *d, unsigned channel)
-{
-    nv10_celsius_state_t *state = &d->graph.celsius;
-    for (unsigned i = 0; i < state->pending; i++)
-        nv10_celsius_store(d, &state->channel[channel], &state->pending_write[i]);
-    state->pending = 0;
-}
-
-/* The Celsius state the registers reach: CTX_USER's channel's. */
-static nv10_celsius_t *
-nv10_celsius_current(nv_t *d)
-{
-    const unsigned channel = nv_pgraph_channel(d);
-    if (nv_pgraph_loaded(d))
-        nv10_celsius_claim(d, channel);
-    return &d->graph.celsius.channel[channel];
-}
-
-/* PGRAPH registers that hold Celsius state: the target clip, the texture,
-   combiner, bundle and blend words, the window clip, the transform mode words,
-   the DMA objects and the pipe window.
-   `completes` is set when the access reads the register's last byte. */
-uint32_t
-nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
-{
-    nv10_celsius_state_t *state = &d->graph.celsius;
-    nv10_celsius_t *celsius = nv10_celsius_current(d);
-    uint32_t mask;
-    if (addr >= NV10_PGRAPH_TARGET_CLIP && addr < NV10_PGRAPH_TARGET_CLIP_END)
-        return *nv10_celsius_clip_word(celsius, addr, &mask);
-    if (addr >= NV10_PGRAPH_WINDOW_CLIP && addr < NV10_PGRAPH_WINDOW_CLIP_END)
-        return *nv10_celsius_window_word(celsius, addr);
-    if (addr >= NV10_PGRAPH_TEX_OFFSET && addr < NV10_PGRAPH_TEX_END)
-        return *nv10_celsius_texture_register(celsius, addr, &mask);
-    if (addr >= NV10_PGRAPH_COMBINER0_IN_ALPHA && addr < NV10_PGRAPH_COMBINER_END)
-        return *nv10_celsius_combiner_word(&celsius->raster.combiner, (addr - NV10_PGRAPH_COMBINER0_IN_ALPHA) >> 2,
-                                           &mask);
-    if (nv10_celsius_bundle_word(addr))
-        return nv10_celsius_bundle_read(celsius, addr);
-    switch (addr) {
-        case NV10_PGRAPH_BLEND: return celsius->raster.blend;
-        case NV10_PGRAPH_BLEND_COLOR: return celsius->raster.blend_color;
-        case NV10_PGRAPH_CELSIUS_DMA: return celsius->vertex_dma | ((uint32_t) celsius->state_dma << 16);
-        case NV10_PGRAPH_PIPE_ADDRESS: return state->pipe_address;
-        case NV10_PGRAPH_PIPE_DATA: {
-            const uint32_t value = nv10_celsius_pipe_read(celsius, state->pipe_address);
-            if (completes)
-                state->pipe_address += 4;
-            return value;
-        }
-        default: return 0;
-    }
-}
-
-/* A write with CTX_CONTROL holding no channel waits for the channel it loads; with too many waiting it goes to
-   CTX_USER's. */
-void
-nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    nv10_celsius_state_t *state = &d->graph.celsius;
-    const nv10_celsius_write_t write = { addr, state->pipe_address, value };
-    if (addr == NV10_PGRAPH_PIPE_ADDRESS) {
-        state->pipe_address = value & ~3u;
-        return;
-    }
-    if (addr == NV10_PGRAPH_PIPE_DATA)
-        state->pipe_address += 4;
-    if (!nv_pgraph_loaded(d) && state->pending < NV10_CELSIUS_PENDING)
-        state->pending_write[state->pending++] = write;
-    else
-        nv10_celsius_store(d, nv10_celsius_current(d), &write);
 }
 
 /* What a blocked inline vertex word shows under NV4_TRACE. */
 static void
 nv10_celsius_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
-    const nv10_celsius_t *state = &d->graph.celsius.channel[channel];
+    const nv10_celsius_t *state = &d->graph.celsius.current;
     const uint32_t *fmt = state->vertex_format;
+    (void) channel;
     if (method >= NV10_3D_VTXBUF_DATA)
         pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
-              state->primitive, state->inline_words, state->inline_vertex_words,
+              state->primitive, state->open.inline_words, state->inline_vertex_words,
               fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
 }
 

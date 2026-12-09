@@ -1444,31 +1444,21 @@ where no NV15 measurement exists:
   methods). The model still clips from the vertices and clips themselves when
   it draws, and a draw, which envytools leaves untested, leaves them as its
   method set them. Every
-  other offset, including the bundle words `MMIO 400E88h`–`400EA8h`, reads 0
-  and ignores writes.
-- The model keeps Celsius state per channel instead of in one set of
-  registers. Methods reach their own channel's copy; Celsius register and
-  PIPE accesses with `CTX_CONTROL` bit 16 set reach `CTX_USER[28:24]`'s.
-  Writes with bit 16 clear wait (up to 1024, then they go to `CTX_USER`'s
-  copy) and go, in order, to the channel PGRAPH holds next: at its first
-  method or the first Celsius register access with bit 16 set. Hardware's
-  one set behaves so for NVIDIA's resource manager, which loads a channel
-  with bit 16 clear and `CTX_USER` still the last value, 0 for a fresh
-  channel, then writes `CTX_CONTROL = 10010100h` and the channel into
-  `CTX_USER` (`nvHalGrLoadHW` in `nvHalGrLoadChannelContext_NV10`; traced
-  on Windows 98 5.32 and XP 71.89, about 780 Celsius writes a load;
-  nouveau's `nv10_gr_load_context` keeps the order). A fresh channel's
-  load carries the GL fog plane (0, 0, 1, 0) and blend 0, logic op off.
-  The one set and the copies differ where the RM loads a channel without
-  its PIPE (one with no 3D object): the chip keeps the last loaded channel's
-  PIPE, the model the channel's own copy, 0 where nothing wrote it. Only a
-  save after a 3D object is made on the channel PGRAPH holds reads that
-  ([the resource manager's copy](#the-resource-managers-copy-of-a-channel)).
-  The load reads no Celsius register, and the save runs while the channel
-  is held, so reads with bit 16 clear reach `CTX_USER`'s copy. Windows 98
-  71.84 loads with the channel already held. A new channel does not get
-  the seed `400E88h = 08000000h`, `400E9Ch = 4B7FFFFFh`, which the model
-  does not keep. NVIDIA's drivers never access `STATE3D`.
+  other offset reads 0 and ignores writes.
+- The Celsius registers and PIPE are one set, as on the chip, whatever
+  channel `CTX_USER` names: methods and MMIO reach the same state, and only
+  the RM's saves and loads switch it. A word a load leaves alone keeps the
+  last channel's value (6.50's load, nouveau's `nv10_gr_load_context`). One
+  part stays per channel: the open primitive's vertices and the words of an
+  inline vertex not yet complete. The chip keeps them transformed in PIPE
+  `0200h` and the current vertex, which every RM saves and restores; the
+  model keeps them untransformed, past `0200h`'s 48 words, so it parks them
+  with the channel whose methods left them. Before, the model kept all
+  Celsius state per channel and held register writes made with
+  `CTX_CONTROL` bit 16 clear for the channel loaded next, so a channel
+  whose load skipped a row saw its own old value where the chip shows the
+  last channel's, and `400E88h`–`400EA8h` read 0 and dropped writes, so a
+  load did not set them. NVIDIA's drivers never access `STATE3D`.
 - Power-on and a PMC bit 12 reset set every PGRAPH register, the Celsius state
   and the PGRAPH tile map to 0. That includes FIFO access, so PGRAPH takes no
   method until a driver writes `FIFO = 1`. NVIDIA's drivers write FIFO access
@@ -1567,9 +1557,11 @@ where no NV15 measurement exists:
   takes no swizzled surface, which counts as a wrong class. A notifier bind
   while a Celsius warning is armed raises NOTIFY_IN_USE after writing PRAMIN
   (unless the class check failed first) and leaves the cache alone.
-- Celsius bundle and PIPE registers address the channel's copy of Celsius
-  state described above. PIPE covers the vertex arrays and vertex state
-  (`0000h`–`004Fh`), the current attributes `4400h`–`446Fh`, transform rows
+- Celsius bundle and PIPE registers address the one Celsius state described
+  above. PIPE covers the vertex arrays and vertex state
+  (`0000h`–`004Fh`), the current attributes `4400h`–`446Fh`, the transform
+  staging row `4470h`–`447Fh` (the light position and spot direction
+  methods' words before their last), transform rows
   `00h`–`3Ah`, light rows `00h`–`2Eh` and the scalars the class methods set
   ([PIPE map](nvidia-nv15-celsius.md#pipe-map)); `653Ch` holds the arrays'
   component counts. The current colours are kept as bytes: they read as
@@ -1581,8 +1573,8 @@ where no NV15 measurement exists:
   through bypass again after a `010Ch` restore or a `1648h` offset change; the
   model keeps the vertices untransformed, so a primitive left open across
   such a restore goes on from the vertices it last assembled.
-- `MMIO 400E70h`–`400E7Ch` and `400F40h`–`400F48h` read as the channel's
-  method state packed into their bits
+- `MMIO 400E70h`–`400E7Ch`, `400E88h`–`400EA8h` and `400F40h`–`400F48h`
+  read as the method state packed into their bits
   ([bundle encoding](nvidia-nv15-celsius.md#bundle-encoding)), and a write sets
   that state, so the resource manager's `010Ch` save and restore and its
   context switch move it. `400F48h` bit 8 is BEGIN_END's open flag, which the

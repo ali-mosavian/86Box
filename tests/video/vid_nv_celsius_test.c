@@ -693,7 +693,7 @@ test_translate_once(void)
     }
     CHECK(draws == 1 && drawn.alpha_ref == 0x40, "first triangle: %u draws", draws);
     /* behind the methods' back: the translation stays as it was */
-    d->graph.celsius.channel[0].raster.alpha_ref = 0x50;
+    d->graph.celsius.current.raster.alpha_ref = 0x50;
     for (unsigned v = 0; v < 3; v++)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f)); /* each completes a vertex */
     CHECK(draws == 2 && drawn.alpha_ref == 0x40, "no method changed the state: alpha ref %02x", drawn.alpha_ref);
@@ -703,7 +703,7 @@ test_translate_once(void)
     for (unsigned v = 0; v < 3; v++)
         cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
     CHECK(drawn.alpha_ref == 0x60, "ALPHA_REF translates again: %02x", drawn.alpha_ref);
-    d->graph.celsius.channel[0].raster.alpha_ref = 0x70;
+    d->graph.celsius.current.raster.alpha_ref = 0x70;
     d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 0 */
     nv10_celsius_register_write(d, 0xe84, 0);
     for (unsigned v = 0; v < 3; v++)
@@ -712,18 +712,19 @@ test_translate_once(void)
     free(d);
 }
 
-/* NVIDIA's resource manager loads a channel's Celsius registers and PIPE with CTX_CONTROL holding no channel, and
-   writes CTX_CONTROL and CTX_USER after (nvHalGrLoadChannelContext_NV10; nouveau's nv10_gr_load_context the same).
-   A fresh channel's load runs with CTX_USER 0. PGRAPH has one set of those registers, so the load is the state of the
-   channel it then holds: not channel 0's, and nothing of what the channel's slot held before stays. */
+static void pipe_access(nv_t *d, uint32_t address, uint32_t *words, unsigned count, int write);
+
+/* NVIDIA's resource manager loads a channel's Celsius registers and PIPE with CTX_CONTROL holding no channel and
+   CTX_USER still another's, 0 for a fresh channel, and writes CTX_CONTROL and CTX_USER after
+   (nvHalGrLoadChannelContext_NV10; nouveau's nv10_gr_load_context the same). PGRAPH has one set of those registers,
+   so the load is the state of the channel it then holds, whichever channel CTX_USER named during it. */
 static void
 test_context_load(void)
 {
     nv_t *d = calloc(1, sizeof(nv_t));
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
-    nv10_celsius_t *zero = &d->graph.celsius.channel[0], *one = &d->graph.celsius.channel[1];
     d->chip = &chip;
-    one->raster.blend = (1u << 16) | (6u << 12); /* the logic op XOR a freed channel left */
+    d->graph.celsius.current.raster.blend = (1u << 16) | (6u << 12); /* the logic op XOR a freed channel left */
     d->graph.ctx_control = 0x10000000;
     nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_ADDRESS, NV10_PIPE_FOG_PLANE);
     for (unsigned i = 0; i < 4; i++)
@@ -732,20 +733,56 @@ test_context_load(void)
     d->graph.ctx_control = 0x10010100;
     d->graph.ctx_user = 1u << 24;
     nv10_celsius_register_write(d, NV10_PGRAPH_PIPE_ADDRESS, NV10_PIPE_FOG_PLANE + 8);
-    CHECK(nv10_celsius_register_read(d, NV10_PGRAPH_PIPE_DATA, 1) == float_word(1.0f) &&
-              !nv10_celsius_register_read(d, NV10_PGRAPH_BLEND, 1),
-          "channel 1 reads its load back: fog plane z %08x, blend %08x", one->raster.fog_plane[2], one->raster.blend);
-    CHECK(!zero->raster.fog_plane[2] && !zero->raster.blend, "channel 0 kept its own state");
+    const uint32_t z = nv10_celsius_register_read(d, NV10_PGRAPH_PIPE_DATA, 1);
+    const uint32_t blend = nv10_celsius_register_read(d, NV10_PGRAPH_BLEND, 1);
+    CHECK(z == float_word(1.0f) && !blend, "channel 1 reads its load back: fog plane z %08x, blend %08x", z, blend);
+    free(d);
+}
 
-    /* the next load, and PGRAPH runs one of channel 2's methods before the registers are reached */
-    d->graph.ctx_control = 0x10000000;
-    d->graph.ctx_user = 0;
-    nv10_celsius_register_write(d, NV10_PGRAPH_BLEND_COLOR, 0x12345678);
+/* The open primitive's vertices are the one state the model keeps for each channel (nv10_celsius_open_t): a channel
+   switched between two vertices of a triangle goes on with its own, as the RMs' save and load of PIPE 0200h give. The
+   switch here saves and loads what the RMs do of the primitive besides: CONFIG_C (400F48h) and PIPE 0040h. */
+static void
+test_open_primitive(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const float corners[2][3][2] = { { { 2, 2 }, { 40, 2 }, { 2, 40 } }, { { 10, 10 }, { 20, 10 }, { 10, 20 } } };
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    uint32_t saved[2][2] = { { 0 } }, zero = 0;
+    d->chip = &chip;
     d->graph.ctx_control = 0x10010100;
-    d->graph.ctx_user = 2u << 24;
-    nv10_celsius_claim(d, 2);
-    CHECK(d->graph.celsius.channel[2].raster.blend_color == 0x12345678 && !zero->raster.blend_color,
-          "channel 2's method found its load: %08x", d->graph.celsius.channel[2].raster.blend_color);
+    cls->method(d, cls, 1, 0, 0x3e8, 1); /* pretransformed vertices, at their pixels */
+    for (unsigned i = 0; i < 4; i++) {
+        cls->method(d, cls, 1, 0, 0x440 + 4 * i, float_word(1.0f));
+        cls->method(d, cls, 1, 0, 0x450 + 4 * i, float_word(i < 2 ? -2048.0f : 0));
+    }
+    cls->method(d, cls, 1, 0, 0x398, float_word(65536.0f));
+    draws = 0;
+    for (unsigned i = 0; i < 6; i++) {
+        /* channel 1's first two vertices, channel 2's triangle, then channel 1's last vertex */
+        const unsigned channel = i < 2 || i == 5 ? 1 : 2, v = i < 2 ? i : i == 5 ? 2 : i - 2;
+        if (i == 2 || i == 5) {
+            const unsigned from = 3 - channel;
+            saved[from - 1][0] = nv10_celsius_register_read(d, 0xf48, 1);
+            pipe_access(d, NV10_PIPE_PRIMITIVE, &saved[from - 1][1], 1, 0);
+            nv10_celsius_register_write(d, 0xf48, saved[channel - 1][0]);
+            pipe_access(d, NV10_PIPE_PRIMITIVE, i == 2 ? &zero : &saved[channel - 1][1], 1, 1);
+        }
+        if (i == 0 || i == 2)
+            cls->method(d, cls, channel, 0, 0xdfc, 5);
+        cls->method(d, cls, channel, 0, 0xc18, float_word(corners[channel - 1][v][0]));
+        cls->method(d, cls, channel, 0, 0xc1c, float_word(corners[channel - 1][v][1]));
+        cls->method(d, cls, channel, 0, 0xc20, 0);
+        cls->method(d, cls, channel, 0, 0xc24, float_word(1.0f));
+    }
+    float left = drawn_triangle[0].x, right = left;
+    for (unsigned v = 1; v < 3; v++) {
+        left  = drawn_triangle[v].x < left ? drawn_triangle[v].x : left;
+        right = drawn_triangle[v].x > right ? drawn_triangle[v].x : right;
+    }
+    CHECK(draws == 2 && right - left == 38.0f, "channel 1's triangle has its own vertices: %u draws, %.1f wide", draws,
+          right - left);
     free(d);
 }
 
@@ -770,7 +807,7 @@ test_pipe_map(void)
 {
     nv_t *d = calloc(1, sizeof(nv_t));
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
-    nv10_celsius_t *c = &d->graph.celsius.channel[0];
+    nv10_celsius_t *c = &d->graph.celsius.current;
     uint32_t offset[4] = { float_word(4.0f - 2048.0f), float_word(2.0f - 2048.0f), 0, 0 };
     uint32_t emission[3] = { 0, float_word(1.0f), 0 };
     uint32_t saved[32];
@@ -832,7 +869,7 @@ test_bundle_words(void)
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
     const nv_class_t *cls = &nv10_celsius_class;
     nv_t *d = calloc(1, sizeof(nv_t));
-    nv10_celsius_t *c = &d->graph.celsius.channel[0], *before = malloc(sizeof(*before));
+    nv10_celsius_t *c = &d->graph.celsius.current, *before = malloc(sizeof(*before));
     uint32_t words[7], primitive = 5;
     d->chip = &chip;
     d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 0 */
@@ -873,6 +910,102 @@ test_bundle_words(void)
     cls->method(d, cls, 0, 0, 0x340, 0x20);
     CHECK(c->raster.alpha_ref == 0x7f, "the restored open flag makes state methods warn again");
     free(before);
+    free(d);
+}
+
+/* MMIO 400E88h-400EA8h, the rest of the bundle the RMs save and restore with a channel (6.50's context save and load
+   copy 400E00h-400EA8h): RASTER, FOG_COLOR, the polygon offset, the depth range, the two texture colour keys and
+   POINT_SIZE, packed as envytools' class_celsius.cc packs them (pgraph_state.cc's masks). They read back as the
+   methods left them, and writing them back sets that state again. */
+static void
+test_raster_words(void)
+{
+    static const struct {
+        uint16_t method;
+        uint32_t data;
+    } methods[] = {
+        { 0x38c, 0x1b00 }, { 0x390, 0x1b01 }, { 0x330, 1 }, { 0x338, 1 }, { 0x31c, 1 }, { 0x324, 1 }, /* RASTER */
+        { 0x380, 0x28 }, { 0x39c, 0x405 }, { 0x3a0, 0x901 }, { 0x3f0, 2 }, { 0x308, 1 }, { 0x290, 0x1000 },
+        { 0x3f8, 3 }, { 0x2a8, 0x11223344 }, { 0x384, 0x40000000 }, { 0x388, 0x3f800000 }, { 0x398, 0x477fff00 },
+        { 0x2ac, 0xff00ff00 }, { 0x2b0, 0x12345678 }, { 0x3ec, 0x1ab },
+    };
+    static const uint32_t expected[9] = { 0xf8c28b49, 0x11443322, 0x40000000, 0x3f800000, 0,
+                                          0x477fff00, 0xff00ff00, 0x12345678, 0x1ab };
+    static const uint32_t masks[9] = { 0xfcffffcf, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+                                       0xffffffff, 0xffffffff, 0xffffffff, 0x1ff };
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv_class_t *cls = &nv10_celsius_class;
+    nv_t *d = calloc(1, sizeof(nv_t));
+    uint32_t words[9];
+    d->chip = &chip;
+    d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 0 */
+    for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
+        cls->method(d, cls, 0, 0, methods[i].method, methods[i].data);
+    for (unsigned i = 0; i < 9; i++) {
+        words[i] = nv10_celsius_register_read(d, 0xe88 + 4 * i, 1);
+        CHECK(words[i] == expected[i], "%06Xh packs the methods' state: %08x, not %08x", 0x400e88 + 4 * i, words[i],
+              expected[i]);
+    }
+    for (unsigned i = 0; i < 9; i++) {
+        nv10_celsius_register_write(d, 0xe88 + 4 * i, 0xffffffff);
+        const uint32_t read = nv10_celsius_register_read(d, 0xe88 + 4 * i, 1);
+        CHECK(read == masks[i], "%06Xh keeps its writable bits: %08x", 0x400e88 + 4 * i, read);
+    }
+    for (unsigned i = 0; i < 9; i++)
+        nv10_celsius_register_write(d, 0xe88 + 4 * i, words[i]);
+    for (unsigned i = 0; i < 9; i++) {
+        const uint32_t read = nv10_celsius_register_read(d, 0xe88 + 4 * i, 1);
+        CHECK(read == words[i], "%06Xh reads as saved: %08x", 0x400e88 + 4 * i, read);
+    }
+    free(d);
+}
+
+/* PGRAPH has one set of Celsius registers and one PIPE. The RMs switch them by MMIO: they save the held channel's
+   and load the next one's with CTX_CONTROL holding none (6.50's context save and load; nouveau's
+   nv10_gr_unload_context and nv10_gr_load_context). A word the load leaves alone keeps what the last channel left,
+   whatever the next channel's slot held before. */
+static void
+test_one_pipe(void)
+{
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    const nv_class_t *cls = &nv10_celsius_class;
+    nv_t *d = calloc(1, sizeof(nv_t));
+    uint32_t fog[4] = { 0, 0, float_word(1.0f), 0 }, read[4];
+    d->chip = &chip;
+    d->graph.ctx_control = 0x10010100; /* PGRAPH holds channel 1, whose methods set a fog colour and plane */
+    d->graph.ctx_user = 1u << 24;
+    cls->method(d, cls, 1, 0, 0x2a8, 0x00ff0000);
+    pipe_access(d, NV10_PIPE_FOG_PLANE, fog, 4, 1);
+
+    /* the RM loads channel 0 without the fog plane, then channel 1 again without the fog colour */
+    d->graph.ctx_control = 0x10000000;
+    nv10_celsius_register_write(d, NV10_PGRAPH_BLEND_COLOR, 0x11223344);
+    d->graph.ctx_control = 0x10010100;
+    d->graph.ctx_user = 0;
+    cls->method(d, cls, 0, 0, 0x2a8, 0x000000ff);
+    pipe_access(d, NV10_PIPE_FOG_PLANE + 8, read, 1, 0);
+    CHECK(read[0] == float_word(1.0f), "channel 0 finds the fog plane channel 1 left: z %08x", read[0]);
+    d->graph.ctx_control = 0x10000000;
+    pipe_access(d, NV10_PIPE_FOG_PLANE, fog, 4, 1);
+    d->graph.ctx_control = 0x10010100;
+    d->graph.ctx_user = 1u << 24;
+    CHECK(nv10_celsius_register_read(d, 0xe8c, 1) == 0x00ff0000 &&
+              nv10_celsius_register_read(d, NV10_PGRAPH_BLEND_COLOR, 1) == 0x11223344,
+          "channel 1 finds channel 0's fog colour and blend colour: %08x, %08x",
+          nv10_celsius_register_read(d, 0xe8c, 1), nv10_celsius_register_read(d, NV10_PGRAPH_BLEND_COLOR, 1));
+
+    /* a light position's first words wait in the transform staging row, PIPE 4470h, which a load sets */
+    uint32_t staging[4] = { float_word(5.0f), float_word(6.0f), float_word(7.0f), float_word(8.0f) }, position[3];
+    cls->method(d, cls, 1, 0, 0x85c, float_word(1.0f));
+    cls->method(d, cls, 1, 0, 0x860, float_word(2.0f));
+    pipe_access(d, 0x4470, read, 2, 0);
+    CHECK(read[0] == float_word(1.0f) && read[1] == float_word(2.0f), "PIPE 4470h holds the staged words: %08x %08x",
+          read[0], read[1]);
+    pipe_access(d, 0x4470, staging, 4, 1);
+    cls->method(d, cls, 1, 0, 0x864, float_word(3.0f));
+    pipe_access(d, 0x6640, position, 3, 0);
+    CHECK(position[0] == staging[0] && position[1] == staging[1] && position[2] == float_word(3.0f),
+          "light 0's position takes the loaded staging row: %08x %08x %08x", position[0], position[1], position[2]);
     free(d);
 }
 
@@ -969,7 +1102,7 @@ test_short_attributes(void)
         nv_t                    *d       = calloc(1, sizeof(nv_t));
         const nv_class_t        *cls     = &nv10_celsius_class;
         const nv_chip_t          chip    = { .celsius_blend_mask = 0xffffffff, .celsius_short_min_zero = nv10 };
-        const nv10_celsius_t    *celsius = &d->graph.celsius.channel[0];
+        const nv10_celsius_t    *celsius = &d->graph.celsius.current;
         const uint32_t          *t0 = celsius->vertex.texture[0], *t1 = celsius->vertex.texture[1];
         const uint32_t          *normal = celsius->vertex.normal, *position = celsius->vertex.position;
         d->chip = &chip;
@@ -1007,7 +1140,7 @@ test_secondary_fog(void)
     nv_t                 *d    = calloc(1, sizeof(nv_t));
     const nv_class_t     *cls  = &nv15_celsius_class;
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
-    const nv10_celsius_t *c    = &d->graph.celsius.channel[0];
+    const nv10_celsius_t *c    = &d->graph.celsius.current;
     uint32_t              bias[3] = { 0, 0, float_word(1.0f) }, fog = 0;
     d->chip                   = &chip;
     d->graph.ctx_control      = 0x10010100;
@@ -1099,7 +1232,7 @@ test_window_clip(void)
     nv_t *d = calloc(1, sizeof(nv_t));
     const nv_class_t *cls = &nv15_celsius_class;
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
-    const nv10_celsius_t *c = &d->graph.celsius.channel[0];
+    const nv10_celsius_t *c = &d->graph.celsius.current;
     d->chip = &chip;
     cls->method(d, cls, 0, 0, 0x3e8, 1);
     cls->method(d, cls, 0, 0, 0x2c0, 0x08170808); /* pixels 8-23 */
@@ -1497,7 +1630,7 @@ test_texture_data_errors(void)
     nv_t *d = calloc(1, sizeof(nv_t));
     const nv_class_t *cls = &nv15_celsius_class;
     static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
-    const nv10_celsius_texture_t *texture = &d->graph.celsius.channel[0].raster.texture[0];
+    const nv10_celsius_texture_t *texture = &d->graph.celsius.current.raster.texture[0];
     d->chip = &chip;
     for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
         const uint32_t *stored = texture_word(texture, words[i].method);
@@ -1545,8 +1678,11 @@ main(void)
     test_window_clip();
     test_texture_data_errors();
     test_context_load();
+    test_open_primitive();
     test_pipe_map();
     test_bundle_words();
+    test_raster_words();
+    test_one_pipe();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
