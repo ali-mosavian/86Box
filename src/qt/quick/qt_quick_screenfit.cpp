@@ -49,8 +49,18 @@ namespace {
 }
 
 QRect
-place(const QSize &area, const QSize &frame, Fill fill, qreal shape, int snap)
+place(const QSize &area, const QSize &frame, Fill fill, qreal shape, int snap, const QSize &largest)
 {
+    /* The room is the largest size, centred, or the largest box of its
+       shape in a smaller area; the picture goes in that room */
+    if (!largest.isEmpty() && !area.isEmpty() && area != largest) {
+        const bool   larger = area.width() >= largest.width() && area.height() >= largest.height();
+        const QSizeF room   = larger ? QSizeF(largest)
+                                     : fitted(area.width(), area.height(), double(largest.width()) / largest.height());
+        const QRect  box    = centred(area.width(), area.height(), room.width(), room.height());
+        return place(box.size(), frame, fill, shape, snap).translated(box.topLeft());
+    }
+
     const double width         = area.width();
     const double height        = area.height();
     const double pictureWidth  = frame.width();

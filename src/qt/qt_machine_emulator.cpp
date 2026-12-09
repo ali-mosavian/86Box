@@ -158,7 +158,7 @@ EmulatorScreen::setShape(Shape shape)
 }
 
 void
-EmulatorScreen::setScale(int step)
+EmulatorScreen::scaleTo(int step)
 {
     vid_resize = 0;
     ::scale    = qBound(0, step, 9);
@@ -167,7 +167,7 @@ EmulatorScreen::setScale(int step)
 }
 
 void
-EmulatorScreen::fitWindow()
+EmulatorScreen::fitToWindow()
 {
     vid_resize = 1;
     config_save();
@@ -175,7 +175,7 @@ EmulatorScreen::fitWindow()
 }
 
 void
-EmulatorScreen::setExactSize(int width, int height, bool locked)
+EmulatorScreen::sizeExactly(int width, int height, bool locked)
 {
     if (locked) {
         vid_resize      = 2;
@@ -263,18 +263,25 @@ EmulatorScreen::place()
        exactly as many device pixels, so a pixel or so more shows the
        picture at its own size */
     const int snap = (!stretchMode && !dpi_scale && (vid_resize == 0)) ? int(std::ceil(qGuiApp->devicePixelRatio())) : 0;
+    /* At a size of its own the picture keeps it in a window made larger,
+       centred; Fit fills the window in the picture's shape */
+    const bool  fits      = vid_resize == 1;
+    const bool  keepsSize = !stretchMode && !fits;
+    const qreal tube      = 4.0 / 3.0;
 
     if (deviceShape) {
-        setPlacing(ScreenFit::Shape, qreal(monitor.mon_device_aspect_x) / monitor.mon_device_aspect_y, snap);
+        setPlacing(ScreenFit::Shape, qreal(monitor.mon_device_aspect_x) / monitor.mon_device_aspect_y, snap, keepsSize);
         return;
     }
-    if (!stretchMode && !(force_43 && vid_resize)) {
-        setPlacing(ScreenFit::Stretch, 0, snap);
+    if (!stretchMode) {
+        if (force_43 && vid_resize)
+            setPlacing(ScreenFit::Shape, tube, 0, keepsSize);
+        else
+            setPlacing(fits ? ScreenFit::Shape : ScreenFit::Stretch, 0, snap, keepsSize);
         return;
     }
 
-    const int   mode = (force_43 && vid_resize && !stretchMode) ? int(FULLSCR_SCALE_43) : video_fullscreen_scale;
-    const qreal tube = 4.0 / 3.0;
+    const int mode = video_fullscreen_scale;
     switch (mode) {
         case FULLSCR_SCALE_43:
             setPlacing(ScreenFit::Shape, tube, 0);

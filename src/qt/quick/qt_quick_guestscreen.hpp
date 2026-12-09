@@ -49,6 +49,9 @@ class GuestScreen : public QQuickItem {
     /* How many device pixels larger than the picture the item may be and
        still show it at its own size; see ScreenFit::place() */
     Q_PROPERTY(int snap READ snap WRITE setSnap NOTIFY snapChanged)
+    /* The largest the picture's room may be, centred in the item, or empty
+       for all of it; see ScreenFit::place() */
+    Q_PROPERTY(QSizeF largest READ largest WRITE setLargest NOTIFY largestChanged)
     /* Where the picture is drawn, in the item */
     Q_PROPERTY(QRectF pictureRect READ pictureRect NOTIFY pictureRectChanged)
     /* At most this many new frames a second, or 0 for each as it comes */
@@ -69,6 +72,8 @@ public:
     void            setShape(qreal shape);
     int             snap() const { return snapPixels; }
     void            setSnap(int snap);
+    QSizeF          largest() const { return largestRoom; }
+    void            setLargest(const QSizeF &largest);
     QRectF          pictureRect() const { return picture; }
     int             framesPerSecond() const { return pace.framesPerSecond(); }
     void            setFramesPerSecond(int framesPerSecond);
@@ -83,6 +88,7 @@ signals:
     void fillChanged();
     void shapeChanged();
     void snapChanged();
+    void largestChanged();
     void pictureRectChanged();
     void framesPerSecondChanged();
 
@@ -120,6 +126,7 @@ private:
     ScreenFit::Fill       fillMode   = ScreenFit::Stretch;
     qreal                 shapeRatio = 0;
     int                   snapPixels = 0;
+    QSizeF                largestRoom;
     QRectF                picture;
     FramePace             pace;
     QElapsedTimer         clock;

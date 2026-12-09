@@ -156,6 +156,16 @@ GuestScreen::setSnap(int snap)
     emit snapChanged();
 }
 
+void
+GuestScreen::setLargest(const QSizeF &largest)
+{
+    if (largestRoom == largest)
+        return;
+    largestRoom = largest;
+    replace();
+    emit largestChanged();
+}
+
 qreal
 GuestScreen::pixelRatio() const
 {
@@ -167,7 +177,8 @@ GuestScreen::placeFrame(const QSize &frame) const
 {
     const qreal ratio = pixelRatio();
     const QSize area(int(std::round(width() * ratio)), int(std::round(height() * ratio)));
-    const QRect placed = ScreenFit::place(area, frame, fillMode, shapeRatio, snapPixels);
+    const QSize largest(int(std::round(largestRoom.width() * ratio)), int(std::round(largestRoom.height() * ratio)));
+    const QRect placed = ScreenFit::place(area, frame, fillMode, shapeRatio, snapPixels, largest);
     return QRectF(placed.x() / ratio, placed.y() / ratio, placed.width() / ratio, placed.height() / ratio);
 }
 

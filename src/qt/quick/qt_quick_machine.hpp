@@ -53,19 +53,23 @@ class MachineScreen : public QObject {
     /* The guest's picture size, in its own pixels */
     Q_PROPERTY(QSize size READ size NOTIFY sizeChanged)
     /* The size its window's screen area should have, in the window's
-       pixels, while the window is not one the user sizes */
+       pixels, while the window hugs the picture */
     Q_PROPERTY(QSize wantedSize READ wantedSize NOTIFY wantedSizeChanged)
     /* How the picture fills the screen area, for GuestScreen */
     Q_PROPERTY(ScreenFit::Fill fill READ fill NOTIFY placingChanged)
     Q_PROPERTY(qreal ratio READ ratio NOTIFY placingChanged)
     Q_PROPERTY(int snap READ snap NOTIFY placingChanged)
+    /* Whether the picture keeps the wanted size, centred, in a window the
+       user made larger or maximised */
+    Q_PROPERTY(bool keepsSize READ keepsSize NOTIFY placingChanged)
 
     // How the user wants it shown
     Q_PROPERTY(Sizing sizing READ sizing NOTIFY sizingChanged)
     /* 0 is 0.5x, 1 is 1x, then 1.5x, 2x, 3x up to 8x at 9 */
     Q_PROPERTY(int scale READ scale NOTIFY sizingChanged)
     Q_PROPERTY(QSize exactSize READ exactSize NOTIFY sizingChanged)
-    /* Whether the user may size the window: not while it hugs the picture */
+    /* Whether the picture fits whatever size the window has; otherwise the
+       window hugs the picture, until the user sizes it */
     Q_PROPERTY(bool resizable READ resizable NOTIFY sizingChanged)
     Q_PROPERTY(bool smooth READ smooth WRITE setSmooth NOTIFY pictureChanged)
     Q_PROPERTY(Shape shape READ shape WRITE setShape NOTIFY pictureChanged)
@@ -115,6 +119,7 @@ public:
     ScreenFit::Fill fill() const { return fillMode; }
     qreal           ratio() const { return shapeRatio; }
     int             snap() const { return snapPixels; }
+    bool            keepsSize() const { return keepsWanted; }
     QString         rate() const { return rateText; }
     bool            shown() const { return isShown; }
     bool            fullScreen() const { return isFullScreen; }
@@ -131,13 +136,14 @@ public:
     QString         monitorShape() const { return monitorShapeText; }
     int             framesPerSecond() const { return perSecond; }
     /* These only keep what they are given; the app applies it too */
-    virtual void             setSmooth(bool smooth);
-    virtual void             setShape(Shape shape);
-    Q_INVOKABLE virtual void setScale(int scale);
-    Q_INVOKABLE virtual void fitWindow();
-    /* Draws the picture at an exact size; locked, the window can't be
-       sized either */
-    Q_INVOKABLE virtual void setExactSize(int width, int height, bool locked);
+    virtual void setSmooth(bool smooth);
+    virtual void setShape(Shape shape);
+    /* The user picks a size: its window hugs the picture again, whatever
+       size the user gave it since */
+    Q_INVOKABLE void setScale(int scale);
+    Q_INVOKABLE void fitWindow();
+    /* Draws the picture at an exact size; locked, the window hugs it */
+    Q_INVOKABLE void setExactSize(int width, int height, bool locked);
     /* Where its own window was left: the screen area's place and size in
        the desktop's pixels, without the bars. Empty when nothing is kept. */
     Q_INVOKABLE virtual QRect keptPlace() const { return kept; }
@@ -146,7 +152,7 @@ public:
     /* For the implementation */
     void setCard(const QString &card);
     void setWantedSize(const QSize &size);
-    void setPlacing(ScreenFit::Fill fill, qreal ratio, int snap);
+    void setPlacing(ScreenFit::Fill fill, qreal ratio, int snap, bool keepsSize = false);
     void setRate(const QString &rate);
     void showSizing(Sizing sizing, int scale, const QSize &exactSize, bool resizable);
     void showPicture(bool smooth, Shape shape, const QString &monitorShape);
@@ -170,6 +176,14 @@ signals:
        pixels: a size the user may change after, such as an exact size that
        isn't locked */
     void windowSizeRequested(const QSize &size);
+    /* The user picked a size; its window should hug the picture again */
+    void sizePicked();
+
+protected:
+    /* The picked size, kept; the app applies it too */
+    virtual void scaleTo(int scale);
+    virtual void fitToWindow();
+    virtual void sizeExactly(int width, int height, bool locked);
 
 private:
     int             number;
@@ -179,6 +193,7 @@ private:
     ScreenFit::Fill fillMode   = ScreenFit::Stretch;
     qreal           shapeRatio = 0;
     int             snapPixels = 0;
+    bool            keepsWanted = false;
     QString         rateText;
     bool            isShown      = false;
     bool            isFullScreen = false;

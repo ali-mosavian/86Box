@@ -71,13 +71,14 @@ MachineScreen::setWantedSize(const QSize &size)
 }
 
 void
-MachineScreen::setPlacing(ScreenFit::Fill fill, qreal ratio, int snap)
+MachineScreen::setPlacing(ScreenFit::Fill fill, qreal ratio, int snap, bool keepsSize)
 {
-    if (fillMode == fill && shapeRatio == ratio && snapPixels == snap)
+    if (fillMode == fill && shapeRatio == ratio && snapPixels == snap && keepsWanted == keepsSize)
         return;
-    fillMode   = fill;
-    shapeRatio = ratio;
-    snapPixels = snap;
+    fillMode    = fill;
+    shapeRatio  = ratio;
+    snapPixels  = snap;
+    keepsWanted = keepsSize;
     emit placingChanged();
 }
 
@@ -96,17 +97,38 @@ MachineScreen::setShape(Shape shape)
 void
 MachineScreen::setScale(int scale)
 {
-    showSizing(Scaled, scale, exact, false);
+    scaleTo(scale);
+    emit sizePicked();
 }
 
 void
 MachineScreen::fitWindow()
 {
-    showSizing(FitWindow, scaleStep, exact, true);
+    fitToWindow();
+    emit sizePicked();
 }
 
 void
 MachineScreen::setExactSize(int width, int height, bool locked)
+{
+    sizeExactly(width, height, locked);
+    emit sizePicked();
+}
+
+void
+MachineScreen::scaleTo(int scale)
+{
+    showSizing(Scaled, scale, exact, false);
+}
+
+void
+MachineScreen::fitToWindow()
+{
+    showSizing(FitWindow, scaleStep, exact, true);
+}
+
+void
+MachineScreen::sizeExactly(int width, int height, bool locked)
 {
     showSizing(Exact, scaleStep, QSize(width, height), !locked);
 }

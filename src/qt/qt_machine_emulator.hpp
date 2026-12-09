@@ -51,9 +51,6 @@ public:
     void setMaximized(bool maximized) override;
     void setSmooth(bool smooth) override;
     void setShape(Shape shape) override;
-    void setScale(int scale) override;
-    void fitWindow() override;
-    void setExactSize(int width, int height, bool locked) override;
     QRect keptPlace() const override;
     void  keepPlace(const QRect &place) override;
 
@@ -63,6 +60,11 @@ public:
     void want(const QSize &pixels);
     /* Its refresh rate, once a second */
     void tick();
+
+protected:
+    void scaleTo(int scale) override;
+    void fitToWindow() override;
+    void sizeExactly(int width, int height, bool locked) override;
 
 private:
     void place();

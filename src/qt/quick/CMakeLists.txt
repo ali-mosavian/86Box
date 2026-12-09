@@ -147,8 +147,6 @@ qt_add_qml_module(bbquick
         qt_quick_screenfit.cpp
         qt_quick_screenfit.hpp
         qt_quick_veritedebug.hpp
-        qt_quick_windowhold.cpp
-        qt_quick_windowhold.hpp
         qt_quick_pointerwatch.cpp
         qt_quick_pointerwatch.hpp
         qt_quick_appfront.cpp

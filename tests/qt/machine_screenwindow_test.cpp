@@ -65,6 +65,18 @@ TEST_F(ScreenWindowTest, ShowsTheMachinesNameInFull)
     }
 }
 
+/* Any size from the smallest VGA picture up, maximised too */
+TEST_F(ScreenWindowTest, CanBeSizedDownToASmallPicture)
+{
+    machine.screen(1)->setWantedSize(QSize(640, 480));
+    machine.screen(1)->setScale(1);
+    settle(window);
+    const int bars = qRound(window->property("barsHeight").toReal());
+    EXPECT_EQ(window->minimumSize(), QSize(320, 240 + bars));
+    EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_GT(window->maximumHeight(), 10000);
+}
+
 /* The keys go back to the guest once the window's menu closes, as in the
    machine's window */
 TEST_F(ScreenWindowTest, TheKeysGoBackToTheGuestAfterItsMenu)

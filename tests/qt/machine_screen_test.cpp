@@ -83,6 +83,18 @@ TEST(ScreenFit, SnapShowsAPictureAtItsSizeInARoomJustLarger)
     EXPECT_EQ(place({ 639, 400 }, { 640, 400 }, ScreenFit::Stretch, 0, 2), QRect(0, 0, 639, 400));
 }
 
+/* A picture at a size of its own, such as 2x, keeps it in a larger window,
+   centred; a smaller window holds it in that size's shape */
+TEST(ScreenFit, ALargestSizeIsKeptCentredInALargerRoom)
+{
+    EXPECT_EQ(place({ 1920, 1000 }, { 640, 480 }, ScreenFit::Stretch, 0, 0, { 1280, 960 }), QRect(320, 20, 1280, 960));
+    EXPECT_EQ(place({ 1000, 600 }, { 640, 480 }, ScreenFit::Stretch, 0, 0, { 1280, 960 }), QRect(100, 0, 800, 600));
+    // The fill places the picture in that room
+    EXPECT_EQ(place({ 1000, 700 }, { 640, 400 }, ScreenFit::Shape, 1.0, 0, { 800, 600 }), QRect(200, 50, 600, 600));
+    // A room just larger than the picture still shows it at its own size
+    EXPECT_EQ(place({ 641, 401 }, { 640, 400 }, ScreenFit::Stretch, 0, 1, { 641, 401 }), QRect(0, 0, 640, 400));
+}
+
 TEST(ScreenFit, AnEmptySideBecomes256)
 {
     EXPECT_EQ(place({ 0, 0 }, { 640, 400 }, ScreenFit::Shape), QRect(0, 0, 256, 256));
@@ -253,6 +265,15 @@ TEST_F(GuestScreenTest, KeepsTheShapeOnBlack)
     // The source learns at what size it is shown
     ASSERT_FALSE(frames.shownSizes.isEmpty());
     EXPECT_EQ(frames.shownSizes.last(), QSizeF(400, 200));
+}
+
+TEST_F(GuestScreenTest, KeepsItsLargestSizeCentredOnBlack)
+{
+    screen->setLargest({ 200, 100 });
+    settle();
+    EXPECT_EQ(screen->pictureRect(), QRectF(100, 100, 200, 100));
+    EXPECT_EQ(QColor(shot.pixel(50, 150)), QColor(Qt::black));
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::red));
 }
 
 TEST_F(GuestScreenTest, FollowsNewFramesAndSizes)

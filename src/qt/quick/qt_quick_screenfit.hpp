@@ -47,8 +47,12 @@ Q_ENUM_NS(Fill)
    the width over the height to keep, or 0 for the picture's own. A room at
    most snap pixels larger than the picture on each side shows it at its own
    size in the corner, so a window sized to the picture never stretches it
-   by a pixel it could not avoid. An empty side becomes 256 pixels. */
-QRect place(const QSize &area, const QSize &frame, Fill fill, qreal shape = 0, int snap = 0);
+   by a pixel it could not avoid. A largest size, where given, bounds the
+   room: centred in a larger area, and in its shape in a smaller one, so a
+   picture at a size of its own, such as 2x, keeps it in a maximised window.
+   An empty side becomes 256 pixels. */
+QRect place(const QSize &area, const QSize &frame, Fill fill, qreal shape = 0, int snap = 0,
+            const QSize &largest = {});
 
 /* The size in device-independent pixels that covers pixels device pixels at
    a pixel ratio, rounded so it never comes out a pixel short */

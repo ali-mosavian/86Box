@@ -20,6 +20,7 @@
 #include "machine_ui_helpers.hpp"
 #include "qstring_print.hpp"
 #include "quick/qt_quick_framefullscreen.hpp"
+#include "quick/qt_quick_guestscreen.hpp"
 #include "quick/qt_quick_windowframe.hpp"
 
 #include <QGuiApplication>
@@ -387,25 +388,23 @@ TEST_F(MachineWindowTest, AMonitorWithAShapeOfItsOwnGetsThreeChoices)
     EXPECT_EQ(machine.screen()->shape(), MachineScreen::AsDrawn);
 }
 
-TEST_F(MachineWindowTest, AWindowThatHugsItsPictureKeepsThatSize)
+TEST_F(MachineWindowTest, AWindowThatHugsItsPictureCanBeSizedAndMaximised)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
     machine.screen()->setScale(1);
     settle(window);
     const QSize hugged(640, 350 + qRound(window->property("barsHeight").toReal()));
     EXPECT_EQ(window->size(), hugged);
-    // Neither the user nor the window manager sizes it, as after full screen
-    EXPECT_EQ(window->minimumSize(), hugged);
-    EXPECT_EQ(window->maximumSize(), hugged);
-    machine.screen()->fitWindow();
-    settle(window);
+    // The window manager offers to size and maximise it, as any window
     EXPECT_LT(window->minimumWidth(), 640);
+    EXPECT_LT(window->minimumHeight(), hugged.height());
     EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_GT(window->maximumHeight(), 10000);
 }
 
-/* A held window went to a new picture's size its width first, through an
-   in-between size, and macOS redrew it for each: it goes in one step */
-TEST_F(MachineWindowTest, AHeldWindowGoesStraightToItsNewSize)
+/* A hugging window went to a new picture's size its width first, through
+   an in-between size, and macOS redrew it for each: it goes in one step */
+TEST_F(MachineWindowTest, AHuggingWindowGoesStraightToTheGuestsNewSize)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
     machine.screen()->setScale(1);
@@ -413,54 +412,109 @@ TEST_F(MachineWindowTest, AHeldWindowGoesStraightToItsNewSize)
     WindowSizes sizes(window);
     machine.screen()->setWantedSize(QSize(720, 400));
     settle(window);
-    const QSize held(720, 400 + qRound(window->property("barsHeight").toReal()));
-    EXPECT_EQ(sizes.seen, QList<QSize> { held });
-    EXPECT_EQ(window->minimumSize(), held);
-    EXPECT_EQ(window->maximumSize(), held);
+    const QSize hugged(720, 400 + qRound(window->property("barsHeight").toReal()));
+    EXPECT_EQ(sizes.seen, QList<QSize> { hugged });
 }
 
-/* macOS calls a window zoomed once its frame is its largest size, as a held
-   window's is, and Qt reports that as maximised after each move: the window
-   stays held, and the machine isn't told it is maximised */
-TEST_F(MachineWindowTest, AHeldWindowCalledMaximisedStaysHeld)
+/* Sized by hand, the window keeps its size as the guest changes mode, until
+   a size is picked again, the one it has too */
+TEST_F(MachineWindowTest, AWindowSizedByHandKeepsItsSizeUntilASizeIsPicked)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
     machine.screen()->setScale(1);
     settle(window);
-    const QSize hugged = window->size();
+    const int bars = qRound(window->property("barsHeight").toReal());
+    window->resize(760, 600);
+    settle(window);
+    machine.screen()->setWantedSize(QSize(720, 400));
+    settle(window);
+    EXPECT_EQ(window->size(), QSize(760, 600));
+    machine.screen()->setScale(1);
+    settle(window);
+    EXPECT_EQ(window->size(), QSize(720, 400 + bars));
+    machine.screen()->setWantedSize(QSize(640, 350));
+    settle(window);
+    EXPECT_EQ(window->size(), QSize(640, 350 + bars));
+}
+
+/* At a size of its own, such as 1x, the picture keeps it in a larger window,
+   centred on black */
+TEST_F(MachineWindowTest, APictureAtASizeOfItsOwnIsCentredInALargerWindow)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setPlacing(ScreenFit::Stretch, 0, 0, true);
+    machine.screen()->setScale(1);
+    settle(window);
+    const int bars = qRound(window->property("barsHeight").toReal());
+    window->resize(800, 350 + bars + 100);
+    settle(window);
+    auto *guest = window->findChild<GuestScreen *>();
+    ASSERT_NE(guest, nullptr);
+    EXPECT_EQ(guest->pictureRect(), QRectF(80, 50, 640, 350));
+}
+
+/* Maximised, it is maximised for the machine too; back, it hugs the
+   picture the guest has then */
+TEST_F(MachineWindowTest, AHuggingWindowMaximisesAndComesBackToItsPicture)
+{
+    machine.screen()->setWantedSize(QSize(640, 350));
+    machine.screen()->setScale(1);
+    settle(window);
+    const int bars = qRound(window->property("barsHeight").toReal());
     window->setWindowStates(Qt::WindowMaximized);
     settle(window);
     ASSERT_EQ(window->visibility(), QWindow::Maximized);
-    EXPECT_EQ(window->minimumSize(), hugged);
-    EXPECT_EQ(window->maximumSize(), hugged);
-    EXPECT_FALSE(machine.screen()->maximized());
-    EXPECT_TRUE(window->property("plain").toBool());
-    // Let go of, it is still the plain window it was
-    machine.screen()->fitWindow();
+    EXPECT_TRUE(machine.screen()->maximized());
+    EXPECT_FALSE(window->property("plain").toBool());
+    EXPECT_GT(window->width(), 640);
+    machine.screen()->setWantedSize(QSize(720, 400));
     settle(window);
+    EXPECT_NE(window->size(), QSize(720, 400 + bars));
+    window->setWindowStates(Qt::WindowNoState);
+    settle(window);
+    EXPECT_EQ(window->size(), QSize(720, 400 + bars));
+    EXPECT_FALSE(machine.screen()->maximized());
+}
+
+/* macOS calls a window zoomed once its frame is as large as it may be, and
+   Qt reports that as maximised: one at its picture's size is still the
+   plain window it was, and the machine isn't told it is maximised */
+TEST_F(MachineWindowTest, AWindowCalledMaximisedAtItsPicturesSizeIsStillPlain)
+{
+    window->setWindowStates(Qt::WindowMaximized);
+    settle(window);
+    const QSize largest = window->size();
+    window->setWindowStates(Qt::WindowNoState);
+    settle(window);
+    const int bars = qRound(window->property("barsHeight").toReal());
+    machine.screen()->setWantedSize(QSize(largest.width(), largest.height() - bars));
+    machine.screen()->setScale(1);
+    settle(window);
+    ASSERT_EQ(window->size(), largest);
+    window->setWindowStates(Qt::WindowMaximized);
+    settle(window);
+    ASSERT_EQ(window->visibility(), QWindow::Maximized);
     EXPECT_FALSE(machine.screen()->maximized());
     EXPECT_TRUE(window->property("plain").toBool());
 }
 
 /* macOS's green button, its menu and the system's keys go to full screen on
-   their own: the window lets go of its size as the system begins, or it
-   would fill the screen at the guest's size */
-TEST_F(MachineWindowTest, AHeldWindowLetsGoAsTheSystemBeginsFullScreen)
+   their own: the window lets go of its limits as the system begins */
+TEST_F(MachineWindowTest, AWindowLetsGoOfItsLimitsAsTheSystemBeginsFullScreen)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
     machine.screen()->setScale(1);
     settle(window);
-    ASSERT_EQ(window->maximumWidth(), 640);
+    ASSERT_GT(window->minimumWidth(), 0);
     auto *frame = window->findChild<FrameFullScreen *>();
     ASSERT_NE(frame, nullptr);
     emit frame->entering();
-    EXPECT_GT(window->maximumWidth(), 10000);
-    EXPECT_GT(window->maximumHeight(), 10000);
+    EXPECT_EQ(window->minimumSize(), QSize(0, 0));
 }
 
-/* Full screen hides the bars: a held window was sized to its bare picture
-   on the way, which macOS called maximised, and that called the full
-   screen off before it was asked of the system */
+/* Full screen hides the bars: a hugging window was sized to its bare
+   picture on the way, which macOS called maximised, and that called the
+   full screen off before it was asked of the system */
 TEST_F(MachineWindowTest, FullScreenDoesntSizeTheWindowToItsBarePicture)
 {
     machine.screen()->setWantedSize(QSize(640, 350));
@@ -507,7 +561,7 @@ TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
                             "    id: w\n"
                             "    property MachineScreen machineScreen\n"
                             "    property bool full: false\n"
-                            "    WindowHug { id: hug; window: w; screen: w.machineScreen; fullScreen: w.full }\n"
+                            "    WindowHug { id: hug; window: w; screen: w.machineScreen; smallest: Qt.size(400, 200); fullScreen: w.full }\n"
                             "}\n";
     QQmlEngine        engine;
     const QVariantMap properties {
@@ -518,12 +572,13 @@ TEST(WindowHug, LetsGoOfTheWindowBeforeItAsksForFullScreen)
     ASSERT_NE(window, nullptr);
     window->show();
     settle(window);
-    EXPECT_EQ(window->maximumWidth(), 640);
+    EXPECT_EQ(window->size(), QSize(640, 350));
+    EXPECT_EQ(window->minimumSize(), QSize(400, 200));
     // The window manager won't fill the display past the limits, so they
     // go while the window is still windowed
     window->setProperty("full", true);
     EXPECT_EQ(window->visibility(), QWindow::Windowed);
-    EXPECT_GT(window->maximumWidth(), 10000);
+    EXPECT_EQ(window->minimumSize(), QSize(0, 0));
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
 

@@ -175,6 +175,8 @@ Window {
         window: root
         screen: root.screen
         barsHeight: root.barsHeight
+        // The smallest VGA picture under its bars
+        smallest: Qt.size(320, 240 + Math.round(root.barsHeight))
     }
 
     Connections {
