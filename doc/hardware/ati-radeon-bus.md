@@ -352,28 +352,39 @@ The model keeps the PLL file as 64 dwords; undeclared indices keep what is writt
 | 04h-07h | PPLL_DIV_0-3 | 1BBh, 1F2h, 1BBh, 1BBh | [below](#pixel-pll) |
 | 08h | VCLK_ECP_CNTL | 0 (RRG) | VCLK_SRC_SEL [1:0]: 0 CPUCLK (the bus clock), 1 PSCANCLK, 2 BYTE_CLK, 3 the PPLL; VCLK_INVERT [4]; PIXCLK_ALWAYS_ONb [6]; PIXCLK_DAC_ALWAYS_ONb [7]; ECP_DIV [9:8] (0 VCLK, 1 VCLK/2, for pixel clocks above 175 MHz); ECP_FORCE_ON [18]; SUBCLK_FORCE_ON [19] (p. 2-62). Linux's DAC load detection sets the two ALWAYS_ONb bits (radeon_legacy_encoders.c). The model gates no pixel clock |
 | 09h | HTOTAL_CNTL | ? | [Display](ati-radeon-display.md) |
-| 0Ah | M_SPLL_REF_FB_DIV | 0 | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]. The DDX calls it X_MPLL_REF_FB_DIV |
+| 0Ah | M_SPLL_REF_FB_DIV | 0 (RRG) | REF_DIV [7:0], MPLL_FB_DIV [15:8], SPLL_FB_DIV [23:16], MPLL_REF_SRC_SEL [24]; [31:25] read 0 (p. 2-46). The DDX calls it X_MPLL_REF_FB_DIV |
 | 0Bh | AGP_PLL_CNTL | 58000200h (RRG) | the AGP PLL: SLEEP [0], RESET [1], XSEL [3:2], TST_EN [4], TCPOFF [5], TVCOMAX [6], REF_SKEW [9:7], FB_SKEW [12:10], X0-X4 clock skews [24:13], PUMP_GAIN [27:25], VCO_GAIN [30:28]. With a ROM the gains load from ROM 70h (pinout Table 2-27): 78000200h on both boards |
 | 0Ch | SPLL_CNTL | 04006403h (RRG) | SLEEP [0], RESET [1] (either set: no SPLL clock), TST_EN [2], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], PCP [10:8], PVG [13:11], PDC [15:14], X1_CLK_SKEW [18:16], X2_CLK_SKEW [22:20], SPLL_MODE [27:24], MYCLK_SOURCED_FROM_SPLL_SEL [29:28], ENABLE_MYCLK_FROM_SPLL [30] |
 | 0Dh | SCLK_CNTL | FFFFFFF8h (RRG) | SCLK_SRC_SEL [2:0] (below); per-block MAX_DYN_STOP_LAT [14:3] (CP, HDP, TV, E2, SE, IDCT, VIP, RE, PB, TAM, TDM, RB); FORCE_DISP2 [15], FORCE_CP [16], HDP [17], DISP1 [18], TOP [19], E2 [20], SE [21], IDCT [22], VIP [23], RE [24], PB [25], TAM [26], TDM [27], RB [28], TV_SCLK [29], SUBPIC [30], OV0 [31]: each keeps its block's clock running. The 7000's DYN_CLK_1 table writes 00000002h after POST (trace) |
 | 0Eh | MPLL_CNTL | 04006403h (RRG) | RESET [0], SLEEP [1] (either set: no MPLL clock), then SPLL_CNTL's layout; MPLL_MODE [27:24] |
-| 0Fh, 10h | MDLL_CKO, MDLL_RDCKA | ? | memory clock DLLs |
-| 11h | (unnamed) | ? | written like MDLL_RDCKA by the R100 BIOS (channel B); in neither the RRG nor the DDX |
+| 0Fh | MDLL_CKO | 0000805Bh (RRG, m) | the memory clock DLLs: MCKOA [15:0] (p. 2-53): SLEEP [0], RESET [1], RANGE [3:2], ERSTA_SOUTSEL [5:4], FB_SEL [7:6], REF_SKEW [10:8], FB_SKEW [14:12], BP_SEL [15]; MCKOB [31:16] the same (radeonfb), reset 0 as no source gives it. Bits 11 and 27 read 0. The 7200's BIOS writes 033F033Fh |
+| 10h | MDLL_RDCKA | 800B800Bh (RRG) | the read strobe DLLs MRDCKA0 [15:0] and MRDCKA1 [31:16]: SLEEP, RESET, RANGE [3:2], REF_SEL [5:4], FB_SEL [7:6], REF_SKEW [10:8], SINSEL [11], FB_SKEW [14:12], BP_SEL [15] (p. 2-53) |
+| 11h | MDLL_RDCKB | 0 (m) | MRDCKB0 and MRDCKB1, MDLL_RDCKA's layout for channel B (radeonfb's include/video/radeon.h); not in the RRG or the DDX, so no reset: 0. The 7200's BIOS writes 08830883h |
 | 12h | MCLK_CNTL | 00350000h (RRG) | MCLKA_SRC_SEL [2:0], YCLKA_SRC_SEL [6:4] (below); FORCE_MCLKA [16], FORCE_MCLKB [17], FORCE_YCLKA [18], FORCE_YCLKB [19], FORCE_MC [20], FORCE_AIC [21]; MRDCKA0/1_SOUTSEL [27:24]. [17] and [19] are R100 (DDX) |
 | 13h | PLL_TEST_CNTL | 00000200h | [below](#test-counter) |
 | 14h | CLK_PWRMGT_CNTL | 00E87000h (RRG, m) | [below](#clock-power-management) |
 | 15h | PLL_PWRMGT_CNTL | 0007C000h (RRG) | [below](#clock-power-management) |
 | 16h-19h, 1Ah-1Dh | CG_TEST_MACRO_RW_*, DISP_TEST_MACRO_RW_* | 0 (RRG) | test access: WRITE [27:0], READ [31:0], DATA read only, CNTL [17:0] with MISMATCH [15] read only |
 | 1Fh | MCLK_MISC | 0 (RRG) | SCLK_SOURCED_FROM_MPLL_SEL [1:0], MCLK_FROM_SPLL_DIV_SEL [2], ENABLE_SCLK_FROM_MPLL [3], DLL_READY_LAT [8], CGM_CLK_TO_OUTPIN [16], CLK_OR_COUNT_SEL [17], CGM_SPARE [18], CGM_SPARE_RD [21:20] read only |
-| 20h-22h | TV_PLL_FINE_CNTL, TV_PLL_CNTL, TV_PLL_CNTL1 | ? | TV out (DDX) |
-| 2Ah-2Ch | P2PLL_CNTL, P2PLL_REF_DIV, P2PLL_DIV_0 | ? | the second pixel PLL, for CRTC2 |
+| 20h | TV_PLL_FINE_CNTL | 10000000h (RRG) | TV_M1 [10:0], TV_N1 [21:11], TV_DIVIDER_SEL [22], TV_MNFLIP_REQ [23], TV_MNFLIP_DONE [24] read only, TV_SLIP_REQ [25], TV_SLIP_DONE [26] read only, TV_MNFLIP_EN [27], TV_SLIP_COUNT [31:28] (p. 2-39). The DONE bits read 0 |
+| 21h | TV_PLL_CNTL | 0300F939h (RRG) | TV_M0_LO [7:0], TV_N0_LO [16:8], TV_M0_HI [20:18], TV_N0_HI [22:21], TV_SLIP_EN [23], TV_P [27:24], TV_DTO_EN [28], TV_DTO_TYPE [29], TV_REF_CLK_SEL [30] (pp. 2-39, 2-40) |
+| 22h | TV_PLL_CNTL1 | 8000640Ah (RRG) | TVPLL_RESET [1], TVPLL_SLEEP [3], REFCLK_SEL [4], FBCLK_SEL [5], TCPOFF [6], TVCOMAX [7], TVPCP [10:8], TVPVG [13:11], TVPDC [15:14], TVCLK_SRC_SEL [30], TVPLL_TEST [31] (p. 2-40) |
+| 23h | TV_DTO_INCREMENTS | 0 (RRG) | TV_DTO_INC0 [15:0], TV_DTO_INC1 [31:16] (p. 2-40) |
+| 2Ah | P2PLL_CNTL | 00006403h (RRG) | the second pixel PLL, for CRTC2: PPLL_CNTL's layout without [17] (p. 2-41); Linux's radeon_reg.h names [17] P2PLL_VGA_ATOMIC_UPDATE_EN, which the model drops as the RRG does |
+| 2Bh | P2PLL_REF_DIV | 0 (RRG) | P2PLL_REF_DIV [9:0], ATOMIC_UPDATE [15] (write: update; read: pending, 0 in the model), P2PLL_REF_DIV_SRC [17:16] (p. 2-41) |
+| 2Ch | P2PLL_DIV_0 | 0 (RRG) | P2PLL_FB_DIV [10:0], ATOMIC_UPDATE [15] as in 2Bh, P2PLL_POST_DIV [18:16] (p. 2-47) |
 | 2Dh | PIXCLKS_CNTL | 0 (RRG) | PIX2CLK_SRC_SEL [1:0], PIX2CLK_INVERT [4], PIX2CLK_ALWAYS_ONb [6], PIX2CLK_DAC_ALWAYS_ONb [7], PIXCLK_TV_SRC_SEL [8], PIXCLK_BLEND/GV/DIG_TMDS/LVDS/TMDS_ALWAYS_ONb [15:11] (p. 2-63); F8C0h after the 7000's DYN_CLK_1 table |
-| 2Eh | HTOTAL2_CNTL | ? | [Display](ati-radeon-display.md) |
+| 2Eh | HTOTAL2_CNTL | 0 (RRG) | HTOTAL_CNTL's layout for CRTC2: HTOT2_PIX_SLIP [3:0], HTOT2_PIX2CLK_SLIP [11:8], HTOT2_P2PLL_SLIP [18:16], HTOT2_CNTL_EDGE [24], HTOT2_CNTL_UPDATE [28] (p. 2-48) |
 
-Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; ROM tables; model (`pll_reset_tests`, `pll_storage_tests`, `pll_pwrmgt_tests`,
-`clk_pwrmgt_tests`, `dynclk_tests`, `vclk_ecp_tests`). Values with no RRG tag are the model's resets; the model takes
-the RRG's where tagged, the five clock registers, VCLK_ECP_CNTL and PIXCLKS_CNTL keeping all 32 bits (the DDX names
-fields the RRG lacks).
+Sources: M6 RRG pp. 2-30 to 2-63; DDX radeon_reg.h; Linux radeon_reg.h and radeonfb's include/video/radeon.h; ROM
+tables; model (`pll_reset_tests`, `pll_storage_tests`, `pll_declared_tests`, `pll_pwrmgt_tests`, `clk_pwrmgt_tests`,
+`dynclk_tests`, `vclk_ecp_tests`). Values with no RRG tag are the model's resets; the model takes the RRG's where
+tagged, the five clock registers, VCLK_ECP_CNTL and PIXCLKS_CNTL keeping all 32 bits (the DDX names fields the RRG
+lacks). The TV PLL, the P2PLL and HTOTAL2_CNTL are kept and run nothing: CRTC2 and TV-out are not modelled.
+
+Undeclared: 00h, 1Eh, 24h-29h and 2Fh-3Fh, which the RRG does not list. radeonfb's header names 1Eh SCLK_CNTL2,
+24h-25h SPLL_AUX_CNTL and MPLL_AUX_CNTL, and 30h-35h (the spread-spectrum PLL, SCLK_MORE_CNTL), with fields of
+later chips: Linux writes SCLK_MORE_CNTL from the RV200 on and SCLK_CNTL2 on the R300.
 
 ### Pixel PLL
 

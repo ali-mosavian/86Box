@@ -195,6 +195,9 @@
 #define RADEON_PLL_SPLL_CNTL         0x0c
 #define RADEON_PLL_SCLK_CNTL         0x0d
 #define RADEON_PLL_MPLL_CNTL         0x0e
+#define RADEON_PLL_MDLL_CKO          0x0f
+#define RADEON_PLL_MDLL_RDCKA        0x10
+#define RADEON_PLL_MDLL_RDCKB        0x11
 #define RADEON_PLL_MCLK_CNTL         0x12
 #define RADEON_PLL_TEST_CNTL     0x13
 #define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
@@ -202,7 +205,10 @@
 #define RADEON_PLL_CG_TEST_MACRO     0x16 /* CG_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
 #define RADEON_PLL_DISP_TEST_MACRO   0x1a /* DISP_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
 #define RADEON_PLL_MCLK_MISC         0x1f
+#define RADEON_PLL_TV_PLL_FINE_CNTL  0x20 /* then TV_PLL_CNTL, TV_PLL_CNTL1, TV_DTO_INCREMENTS */
+#define RADEON_PLL_P2PLL_CNTL        0x2a /* then P2PLL_REF_DIV, P2PLL_DIV_0 */
 #define RADEON_PLL_PIXCLKS_CNTL      0x2d
+#define RADEON_PLL_HTOTAL2_CNTL      0x2e
 
 #define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
 #define RADEON_VGA_ATI_LINEAR    0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */

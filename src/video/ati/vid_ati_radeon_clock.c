@@ -82,6 +82,10 @@
  *              0, then SPLL_SLEEP and SPLL_RESET, the dividers, and the
  *              wake.
  *
+ *          [9] Linux include/video/radeon.h (GPL-2.0), radeonfb's
+ *              register header: MDLL_CKO's MCKOB fields and MDLL_RDCKB
+ *              at index 11h.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -463,7 +467,16 @@ static const ati_regs_block_t pll_blocks[] = {
    WRITE has 28 bits (pp. 2-55, 2-56, 2-301). PLL_PWRMGT_CNTL resets with
    EN_PWRSEQ_DONE_COND to SU_MCLK_USE_BCLK; APM_PWRSTATE_RD reads 0, the
    chip in D0, and TCL_CLOCK_ACTIVE_RD as radeon_pll_pwrmgt_read gives
-   it (p. 2-31). */
+   it (p. 2-31).
+
+   Kept without a block behind them (pp. 2-39 to 2-53): the memory DLLs
+   MDLL_CKO, its MCKOA half resetting asleep, in reset, range 2, no
+   delay, delayed feedback and bypassed, and MDLL_RDCKA, both its strobes
+   so; MDLL_CKO's MCKOB half and MDLL_RDCKB [9], which no source gives a
+   reset, at 0 (the BIOSes write them); the TV PLL, with TV_MNFLIP_DONE
+   and TV_SLIP_DONE reading 0; the P2PLL, whose ATOMIC_UPDATE_R reads 0,
+   the update done; HTOTAL2_CNTL. Nothing runs from them: CRTC2 and
+   TV-out are not modelled. */
 #define CLK_PWRMGT_MC_BUSY   0x00010000
 #define CLK_PWRMGT_DLL_READY 0x00080000
 #define CLK_PWRMGT_RESET     (0x00e07000 | CLK_PWRMGT_DLL_READY)
@@ -473,37 +486,61 @@ static const ati_regs_block_t pll_blocks[] = {
 #define APLL_GAINS           0x7e000000
 #define TEST_MACRO_WRITE_RW  0x0fffffff
 #define TEST_MACRO_CNTL_RW   0x00037fff
+#define M_SPLL_REF_FB_DIV_RW 0x01ffffff
+#define MDLL_CKO_RESET       0x0000805b
+#define MDLL_CKO_RW          0xf7fff7ff /* bits 11 and 27 unused */
+#define MDLL_RDCKA_RESET     0x800b800b
+#define TV_PLL_FINE_RESET    0x10000000 /* TV_SLIP_COUNT 1 */
+#define TV_PLL_FINE_RW       0xfaffffff /* TV_MNFLIP_DONE, TV_SLIP_DONE read only */
+#define TV_PLL_CNTL_RESET    0x0300f939
+#define TV_PLL_CNTL_RW       0x7ffdffff
+#define TV_PLL_CNTL1_RESET   0x8000640a
+#define TV_PLL_CNTL1_RW      0xc000fffa
+#define P2PLL_CNTL_RW        0x0005fff7
 /* HTOTAL_CNTL's fields [1]: HTOT_PIX_SLIP [3:0], HTOT_VCLK_SLIP [11:8],
-   HTOT_PPLL_SLIP [18:16], HTOT_CNTL_EDGE [24], HTOT_CNTL_VGA_EN [28]. */
+   HTOT_PPLL_SLIP [18:16], HTOT_CNTL_EDGE [24], HTOT_CNTL_VGA_EN [28];
+   HTOTAL2_CNTL's the same for CRTC2, [28] HTOT2_CNTL_UPDATE (p. 2-48). */
 #define HTOTAL_CNTL_RW 0x11070f0f
 static const ati_regs_def_t pll_defs[] = {
-    { RADEON_PLL_AGP_PLL_CNTL << 2,          0x58000200,             0x7fffffff                                   },
-    { RADEON_PLL_MCLK_MISC << 2,             0,                      0x0007010f                                   },
-    { RADEON_PLL_CG_TEST_MACRO << 2,         0,                      TEST_MACRO_WRITE_RW                          },
-    { (RADEON_PLL_CG_TEST_MACRO + 1) << 2,   0,                      0xffffffff                                   },
-    { (RADEON_PLL_CG_TEST_MACRO + 2) << 2,   0,                      0                                            },
-    { (RADEON_PLL_CG_TEST_MACRO + 3) << 2,   0,                      TEST_MACRO_CNTL_RW                           },
-    { RADEON_PLL_DISP_TEST_MACRO << 2,       0,                      TEST_MACRO_WRITE_RW                          },
-    { (RADEON_PLL_DISP_TEST_MACRO + 1) << 2, 0,                      0xffffffff                                   },
-    { (RADEON_PLL_DISP_TEST_MACRO + 2) << 2, 0,                      0                                            },
-    { (RADEON_PLL_DISP_TEST_MACRO + 3) << 2, 0,                      TEST_MACRO_CNTL_RW                           },
-    { RADEON_PLL_CLK_PIN_CNTL << 2,          0x00008005,             0xffffffff                                   },
-    { RADEON_PLL_SPLL_CNTL << 2,             CORE_PLL_CNTL_RESET,    0xffffffff                                   },
-    { RADEON_PLL_SCLK_CNTL << 2,             0xfffffff8,             0xffffffff                                   },
-    { RADEON_PLL_MPLL_CNTL << 2,             CORE_PLL_CNTL_RESET,    0xffffffff                                   },
-    { RADEON_PLL_MCLK_CNTL << 2,             0x00350000,             0xffffffff                                   },
-    { RADEON_PLL_PPLL_CNTL << 2,             0x00006403,             0x0007fff7                                   },
-    { RADEON_PLL_PPLL_REF_DIV << 2,          0x0000003f,             0x000303ff                                   },
-    { RADEON_PLL_PPLL_DIV_0 << 2,            0x000001bb,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2,      0x000001f2,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2,      0x000001bb,             0x000707ff                                   },
-    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,      0x000001bb,             0x000707ff                                   },
-    { RADEON_PLL_VCLK_ECP_CNTL << 2,         0,                      0xffffffff                                   },
-    { RADEON_PLL_HTOTAL_CNTL << 2,           0,                      HTOTAL_CNTL_RW                               },
-    { RADEON_PLL_TEST_CNTL << 2,             RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
-    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,       CLK_PWRMGT_RESET,       ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
-    { RADEON_PLL_PLL_PWRMGT_CNTL << 2,       0x0007c000,             0xff1fe7ff                                   },
-    { RADEON_PLL_PIXCLKS_CNTL << 2,          0,                      0xffffffff                                   },
+    { RADEON_PLL_AGP_PLL_CNTL << 2,           0x58000200,             0x7fffffff                                   },
+    { RADEON_PLL_MCLK_MISC << 2,              0,                      0x0007010f                                   },
+    { RADEON_PLL_CG_TEST_MACRO << 2,          0,                      TEST_MACRO_WRITE_RW                          },
+    { (RADEON_PLL_CG_TEST_MACRO + 1) << 2,    0,                      0xffffffff                                   },
+    { (RADEON_PLL_CG_TEST_MACRO + 2) << 2,    0,                      0                                            },
+    { (RADEON_PLL_CG_TEST_MACRO + 3) << 2,    0,                      TEST_MACRO_CNTL_RW                           },
+    { RADEON_PLL_DISP_TEST_MACRO << 2,        0,                      TEST_MACRO_WRITE_RW                          },
+    { (RADEON_PLL_DISP_TEST_MACRO + 1) << 2,  0,                      0xffffffff                                   },
+    { (RADEON_PLL_DISP_TEST_MACRO + 2) << 2,  0,                      0                                            },
+    { (RADEON_PLL_DISP_TEST_MACRO + 3) << 2,  0,                      TEST_MACRO_CNTL_RW                           },
+    { RADEON_PLL_CLK_PIN_CNTL << 2,           0x00008005,             0xffffffff                                   },
+    { RADEON_PLL_SPLL_CNTL << 2,              CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_SCLK_CNTL << 2,              0xfffffff8,             0xffffffff                                   },
+    { RADEON_PLL_MPLL_CNTL << 2,              CORE_PLL_CNTL_RESET,    0xffffffff                                   },
+    { RADEON_PLL_MCLK_CNTL << 2,              0x00350000,             0xffffffff                                   },
+    { RADEON_PLL_PPLL_CNTL << 2,              0x00006403,             0x0007fff7                                   },
+    { RADEON_PLL_PPLL_REF_DIV << 2,           0x0000003f,             0x000303ff                                   },
+    { RADEON_PLL_PPLL_DIV_0 << 2,             0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 1) << 2,       0x000001f2,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 2) << 2,       0x000001bb,             0x000707ff                                   },
+    { (RADEON_PLL_PPLL_DIV_0 + 3) << 2,       0x000001bb,             0x000707ff                                   },
+    { RADEON_PLL_VCLK_ECP_CNTL << 2,          0,                      0xffffffff                                   },
+    { RADEON_PLL_HTOTAL_CNTL << 2,            0,                      HTOTAL_CNTL_RW                               },
+    { RADEON_PLL_TEST_CNTL << 2,              RADEON_PLL_MASK_READ_B, PLL_TEST_CNTL_RW                             },
+    { RADEON_PLL_CLK_PWRMGT_CNTL << 2,        CLK_PWRMGT_RESET,       ~(CLK_PWRMGT_MC_BUSY | CLK_PWRMGT_DLL_READY) },
+    { RADEON_PLL_PLL_PWRMGT_CNTL << 2,        0x0007c000,             0xff1fe7ff                                   },
+    { RADEON_PLL_PIXCLKS_CNTL << 2,           0,                      0xffffffff                                   },
+    { RADEON_PLL_M_SPLL_REF_FB_DIV << 2,      0,                      M_SPLL_REF_FB_DIV_RW                         },
+    { RADEON_PLL_MDLL_CKO << 2,               MDLL_CKO_RESET,         MDLL_CKO_RW                                  },
+    { RADEON_PLL_MDLL_RDCKA << 2,             MDLL_RDCKA_RESET,       0xffffffff                                   },
+    { RADEON_PLL_MDLL_RDCKB << 2,             0,                      0xffffffff                                   },
+    { RADEON_PLL_TV_PLL_FINE_CNTL << 2,       TV_PLL_FINE_RESET,      TV_PLL_FINE_RW                               },
+    { (RADEON_PLL_TV_PLL_FINE_CNTL + 1) << 2, TV_PLL_CNTL_RESET,      TV_PLL_CNTL_RW                               },
+    { (RADEON_PLL_TV_PLL_FINE_CNTL + 2) << 2, TV_PLL_CNTL1_RESET,     TV_PLL_CNTL1_RW                              },
+    { (RADEON_PLL_TV_PLL_FINE_CNTL + 3) << 2, 0,                      0xffffffff                                   },
+    { RADEON_PLL_P2PLL_CNTL << 2,             0x00006403,             P2PLL_CNTL_RW                                },
+    { (RADEON_PLL_P2PLL_CNTL + 1) << 2,       0,                      0x000303ff                                   },
+    { (RADEON_PLL_P2PLL_CNTL + 2) << 2,       0,                      0x000707ff                                   },
+    { RADEON_PLL_HTOTAL2_CNTL << 2,           0,                      HTOTAL_CNTL_RW                               },
 };
 
 const ati_regs_table_t radeon_clock_pll = {

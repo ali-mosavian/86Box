@@ -1025,6 +1025,56 @@ pll_storage_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* Whether a traced access fell on a register the chip does not declare. */
+static int
+unclaimed_logged(void)
+{
+    for (unsigned i = 0; i < nlines; i++) {
+        if (strstr(lines[i], " unclaimed"))
+            return 1;
+    }
+    return 0;
+}
+
+/* The PLL registers the model keeps without running them, declared with
+   their resets and writable bits: M_SPLL_REF_FB_DIV (M6 RRG p. 2-46);
+   MDLL_CKO's MCKOA half and MDLL_RDCKA (p. 2-53), MDLL_CKO's MCKOB half
+   and MDLL_RDCKB as radeonfb's include/video/radeon.h gives their
+   fields, resetting to 0 as no source gives them; the TV PLL and its DTO
+   (pp. 2-39, 2-40), whose TV_MNFLIP_DONE and TV_SLIP_DONE read 0; the
+   P2PLL (pp. 2-41, 2-47), whose ATOMIC_UPDATE_R reads 0, the update
+   done; HTOTAL2_CNTL (p. 2-48). */
+static void
+pll_declared_tests(void)
+{
+    static const struct {
+        uint32_t index, reset, rw;
+    } regs[] = {
+        { RADEON_PLL_M_SPLL_REF_FB_DIV,    0,          0x01ffffff },
+        { RADEON_PLL_MDLL_CKO,             0x0000805b, 0xf7fff7ff },
+        { RADEON_PLL_MDLL_RDCKA,           0x800b800b, 0xffffffff },
+        { RADEON_PLL_MDLL_RDCKB,           0,          0xffffffff },
+        { RADEON_PLL_TV_PLL_FINE_CNTL,     0x10000000, 0xfaffffff },
+        { RADEON_PLL_TV_PLL_FINE_CNTL + 1, 0x0300f939, 0x7ffdffff },
+        { RADEON_PLL_TV_PLL_FINE_CNTL + 2, 0x8000640a, 0xc000fffa },
+        { RADEON_PLL_TV_PLL_FINE_CNTL + 3, 0,          0xffffffff },
+        { RADEON_PLL_P2PLL_CNTL,           0x00006403, 0x0005fff7 },
+        { RADEON_PLL_P2PLL_CNTL + 1,       0,          0x000303ff },
+        { RADEON_PLL_P2PLL_CNTL + 2,       0,          0x000707ff },
+        { RADEON_PLL_HTOTAL2_CNTL,         0,          0x11070f0f },
+    };
+
+    open_decoded("1");
+    for (size_t i = 0; i < (sizeof(regs) / sizeof(regs[0])); i++) {
+        nlines = 0;
+        CHECK(pll_rd(regs[i].index) == regs[i].reset);
+        CHECK(!unclaimed_logged());
+        pll_wr(regs[i].index, 0xffffffff);
+        CHECK(pll_rd(regs[i].index) == regs[i].rw);
+    }
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* PLL_PWRMGT_CNTL resets with the suspend and state-change conditions
    on (bits 14-18); APM_PWRSTATE_RD [12:11] and TCL_CLOCK_ACTIVE_RD [21]
    read only, [23:22] undefined (M6 RRG p. 2-31). TCL_BYPASS_DISABLE
@@ -10645,6 +10695,7 @@ main(void)
     clk_pwrmgt_tests();
     pll_reset_tests();
     pll_storage_tests();
+    pll_declared_tests();
     pll_pwrmgt_tests();
     bus_clock_tests();
     pll_power_tests();
