@@ -48,8 +48,14 @@ Window {
         send_ctrl_alt_del: () => machine.keyboard.send("ctrl_alt_del"),
         send_ctrl_alt_esc: () => machine.keyboard.send("ctrl_alt_esc"),
         paste_as_typing: () => machine.keyboard.typeClipboard(),
-        fullscreen: () => machine.fullScreen = !machine.fullScreen,
-        toggle_ui_fullscreen: () => showBarKeys(),
+        fullscreen: () => {
+            const other = activeOther()
+            if (other)
+                other.toggleFullScreen()
+            else
+                machine.fullScreen = !machine.fullScreen
+        },
+        toggle_ui_fullscreen: () => (activeOther() || root).showBarKeys(),
         screenshot: () => machine.files.screenshot(false, false),
         raw_screenshot: () => machine.files.screenshot(true, false),
         copy_screenshot: () => machine.files.screenshot(false, true),
@@ -131,6 +137,17 @@ Window {
                             machine.closing.confirmTurnOff = false
                         machine.turnOff()
                     })
+    }
+
+    // The window of another screen that has the keyboard, if any: the keys
+    // of full screen and of its bar act on that window
+    function activeOther() {
+        for (let i = 0; i < others.count; i++) {
+            const other = others.objectAt(i)
+            if (other && other.active)
+                return other
+        }
+        return null
     }
 
     // The full-screen bar with the keyboard on it

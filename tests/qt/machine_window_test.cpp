@@ -1028,3 +1028,54 @@ TEST(MachineWindowScreens, AnotherScreenOpensInItsOwnWindow)
     EXPECT_FALSE(machine.screen(1)->shown());
     EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
 }
+
+/* Another screen alone in full screen: its keys for full screen and for
+   the bar act on it while its window has the keys, and the mouse at its
+   top edge brings a bar that leaves full screen */
+TEST(MachineWindowScreens, AnotherScreenInFullScreenHasAWayOut)
+{
+    Complaints  collecting;
+    FakeMachine machine(2);
+    QQmlEngine  engine;
+    auto        object = create(engine, "MachineWindow {}\n", {
+                                                           { "machine",     QVariant::fromValue<QObject *>(&machine) },
+                                                           { "productName", QStringLiteral("Beigebox")               }
+    });
+    auto       *window = qobject_cast<QQuickWindow *>(object.get());
+    ASSERT_NE(window, nullptr);
+    window->show();
+    machine.screen(1)->setShown(true);
+    settle(window);
+    QQuickWindow *other = nullptr;
+    for (QWindow *each : QGuiApplication::topLevelWindows())
+        if (each->isVisible() && each->title() == QStringLiteral("MS-DOS 6.22 · Screen 2"))
+            other = qobject_cast<QQuickWindow *>(each);
+    ASSERT_NE(other, nullptr);
+    other->requestActivate();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(other));
+
+    emit machine.commandTriggered(QStringLiteral("fullscreen"));
+    settle(other);
+    EXPECT_TRUE(machine.screen(1)->fullScreen());
+    EXPECT_FALSE(machine.fullScreen());
+
+    QTest::mouseMove(other, QPoint(other->width() / 2, other->height() / 2));
+    settle(other);
+    EXPECT_FALSE(shownTexts(other).contains("Leave full screen"));
+    QTest::mouseMove(other, QPoint(other->width() / 2, 1));
+    settle(other);
+    EXPECT_TRUE(shownTexts(other).contains("Drives, sound and power are in the main window."));
+    ASSERT_TRUE(clickText(other, QStringLiteral("Leave full screen")));
+    EXPECT_FALSE(machine.screen(1)->fullScreen());
+
+    // The bar's own keys bring it with the keyboard on it
+    emit machine.commandTriggered(QStringLiteral("fullscreen"));
+    settle(other);
+    ASSERT_TRUE(machine.screen(1)->fullScreen());
+    QTest::mouseMove(other, QPoint(other->width() / 2, other->height() / 2));
+    emit machine.commandTriggered(QStringLiteral("toggle_ui_fullscreen"));
+    settle(other);
+    EXPECT_TRUE(shownTexts(other).contains("Leave full screen"));
+    EXPECT_FALSE(machine.fullScreen());
+    EXPECT_TRUE(complaints().isEmpty()) << complaints().join("\n").toStdString();
+}

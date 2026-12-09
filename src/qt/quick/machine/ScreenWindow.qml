@@ -1,6 +1,9 @@
 // One of the machine's other screens in its own, lighter window: its name
 // and card, a screenshot, full screen and its own size, pixels and shape;
-// drives, sound and power stay in the machine's window. Closing it only
+// drives, sound and power stay in the machine's window. In full screen a
+// bar comes with the mouse at the top edge, or the keys of Show the bar,
+// to leave it; MachineWindow sends those keys here while this window has
+// the keyboard. Closing it only
 // hides it; the Screens menu brings it back. It opens where it was left,
 // else beside the machine's window. MachineWindow makes one for each other
 // screen.
@@ -28,12 +31,31 @@ Window {
     property bool besideHost: false
 
     readonly property bool wanted: screen !== null && screen.shown && hostShown
+    readonly property bool full: root.visibility === Window.FullScreen
 
     readonly property int number: screen ? screen.index + 1 : 0
     readonly property real barsHeight: bar.height + foot.height
 
     function showScreenshot(file) {
         area.showScreenshot(file)
+        cameraTick.restart()
+    }
+
+    function toggleFullScreen() {
+        screen.fullScreen = !screen.fullScreen
+    }
+
+    // The full-screen bar with the keyboard on it
+    function showBarKeys() {
+        if (!full)
+            return
+        fullBar.keyboard = true
+        fullBar.forceActiveFocus()
+    }
+
+    function giveKeysBack() {
+        fullBar.keyboard = false
+        area.guest.forceActiveFocus()
     }
 
     function placeBesideHost() {
@@ -135,6 +157,13 @@ Window {
         keepPlace()
     }
 
+    // The camera buttons tick for a moment once a screenshot is saved
+    Timer {
+        id: cameraTick
+
+        interval: 1500
+    }
+
     GuestKeys {
         window: root
         onHome: area.guest.forceActiveFocus()
@@ -152,6 +181,7 @@ Window {
         target: root.screen
 
         function onFullScreenChanged() {
+            root.giveKeysBack()
             // The size limits go first, or the window manager keeps them
             hug.fullScreen = root.screen.fullScreen
             if (root.screen.fullScreen && root.visibility !== Window.FullScreen)
@@ -185,34 +215,17 @@ Window {
                 color: Theme.fg2
             }
 
-            Label {
+            ScreenName {
                 Layout.leftMargin: 4
                 Layout.fillWidth: true
-                // In whole pixels: a layout rounds a fraction down, and
-                // the name would lose its last letters
-                Layout.preferredWidth: Math.ceil(implicitWidth)
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                text: root.machine ? root.machine.name : ""
-                font.weight: Theme.weightSemiBold
-            }
-
-            Tag {
-                Layout.leftMargin: 6
-                text: qsTr("Screen %1").arg(root.number)
-            }
-
-            Label {
-                Layout.leftMargin: 6
-                Layout.fillWidth: true
-                text: root.screen ? root.screen.card : ""
-                font.pixelSize: Theme.smallSize
-                color: Theme.fg3
+                machine: root.machine
+                screen: root.screen
             }
 
             Button {
                 size: "small"
                 kind: "quiet"
-                iconName: "camera"
+                iconName: cameraTick.running ? "check" : "camera"
                 Accessible.name: qsTr("Take a screenshot of screen %1").arg(root.number)
                 onClicked: root.machine.files.screenshot(false, false, root.screen.index)
             }
@@ -246,6 +259,7 @@ Window {
             screen: root.screen
             productName: root.productName
             showsPause: false
+            coveredTop: root.full ? fullBar.y + fullBar.height : 0
         }
 
         Rectangle {
@@ -280,6 +294,39 @@ Window {
                 }
             }
         }
+    }
+
+    // Full screen: the bar comes with the mouse at the top edge
+    TopEdgeReveal {
+        id: reveal
+
+        window: root
+        active: root.full
+        reach: fullBar.y + fullBar.height + 10
+    }
+
+    ScreenFullScreenBar {
+        id: fullBar
+
+        property bool keyboard: false
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 10
+        visible: root.full && (keyboard || reveal.shown)
+        machine: root.machine
+        screen: root.screen
+        screenshotTaken: cameraTick.running
+        onDone: root.giveKeysBack()
+    }
+
+    FullScreenHints {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 48
+        visible: fullBar.visible
+        machine: root.machine
+        keyboard: fullBar.keyboard
+        note: qsTr("Drives, sound and power are in the main window.")
     }
 
     ScreenViewMenu {

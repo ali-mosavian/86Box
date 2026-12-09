@@ -1,6 +1,7 @@
 // The keys for the full-screen bar, on a pill under it at the bottom of the
-// picture: shown by the mouse, how it hides and what frees the mouse; with
-// the keyboard on it, how to walk it and give the keyboard back.
+// picture: shown by the mouse, how it hides, a note of the window's own and
+// what frees the mouse; with the keyboard on it, how to walk it and give
+// the keyboard back.
 import QtQuick
 import Beigebox.Ui
 
@@ -10,6 +11,8 @@ Pill {
     property Machine machine
     // Whether the keyboard is on the bar
     property bool keyboard: false
+    // Said after how the bar hides, such as where the rest of the machine is
+    property string note: ""
 
     function keys(name) {
         return machine ? (machine.keys[name] || "") : ""
@@ -21,6 +24,14 @@ Pill {
         anchors.verticalCenter: parent.verticalCenter
         visible: !root.keyboard
         text: qsTr("The bar hides when the mouse leaves the top edge.")
+        font.pixelSize: Theme.smallSize
+        color: Theme.fg2
+    }
+
+    Label {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: !root.keyboard && root.note !== ""
+        text: root.note
         font.pixelSize: Theme.smallSize
         color: Theme.fg2
     }

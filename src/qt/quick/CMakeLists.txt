@@ -351,6 +351,8 @@ qt_target_qml_sources(bbquick
         machine/FullScreenBar.qml
         machine/TopEdgeReveal.qml
         machine/FullScreenHints.qml
+        machine/ScreenName.qml
+        machine/ScreenFullScreenBar.qml
         machine/GuestKeys.qml
         machine/WindowHug.qml
         machine/ScreenWindow.qml
