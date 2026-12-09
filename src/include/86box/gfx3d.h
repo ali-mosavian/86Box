@@ -88,7 +88,12 @@ typedef enum gfx3d_format_t {
        (gfx3d_texture_t), YUV420's 2 x 2, YUV410's 4 x 4 and the planes between (doc/gfx3d/rules.md) */
     GFX3D_FMT_YUV_PLANAR,
     /* ARGB8888 rotated right by 8: red in 31-24, green in 23-16, blue in 15-8, alpha in 7-0 */
-    GFX3D_FMT_RGBA8888
+    GFX3D_FMT_RGBA8888,
+    /* a bump map's (gfx3d_bump_t), Direct3D's L6V5U5: L in 15-10 unsigned, V in 9-5 and U in 4-0 two's complement; as
+       ARGB8888 U x 8 + 128 on red and V x 8 + 128 on green, which a bump reads as DUDV88's, U / 16 and V / 16, and a
+       filter weighs linearly, L widened by repeat on blue, alpha FFh; sampled by the interpreter alone, as a bump map
+       and as a stage's texture */
+    GFX3D_FMT_L6V5U5
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -917,8 +922,8 @@ typedef struct gfx3d_texture_t {
 
 /* Environment bump mapping, Direct3D's BUMPENVMAP: before stage target samples, a texel of map, sampled at the
    coordinates of slot coord (the vertex's tex[coord], a stage's or one no stage draws with), moves that stage's
-   coordinates: s += matrix[0][0] du + matrix[0][1] dv and t += matrix[1][0] du + matrix[1][1] dv, du and dv the
-   texel's red and green less 128, over 128, as a GFX3D_FMT_DUDV88 texel reads. The stage's level of detail stays its
+   coordinates: s += matrix[0][0] du + matrix[0][1] dv and t += matrix[1][0] du + matrix[1][1] dv, du and dv the texel's
+   red and green less 128, over 128, as a GFX3D_FMT_DUDV88 or _L6V5U5 texel reads. The stage's level of detail stays its
    unmoved coordinates'; the map's keys and alpha mask do not apply. gfx3d_draw draws it in the interpreter, the span
    compiler and the host backends leaving such draws to it; fixed spans do not bump. */
 typedef struct gfx3d_bump_t {
@@ -927,6 +932,12 @@ typedef struct gfx3d_bump_t {
     unsigned int    coord;  /* below GFX3D_MAX_TEXTURES */
     float           matrix[2][2];
     gfx3d_texture_t map;
+    /* Direct3D's BUMPENVMAPLUMINANCE: stage target's filtered texel, each channel alpha included, taken times
+       L' = L x lum_scale + lum_offset, L the map texel's blue over 255 (an L6V5U5 texel's L; DUDV88's FFh, 1), each
+       product rounded down and held to 0 to 255. L' itself is not held, only the product. 0: BUMPENVMAP's, L' 1. */
+    int   luminance;
+    float lum_scale;
+    float lum_offset;
 } gfx3d_bump_t;
 
 /* Compares a value as stored, a texel's or a destination pixel's, with a key. */

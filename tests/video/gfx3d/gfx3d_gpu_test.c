@@ -2467,7 +2467,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
    operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
    chroma in its planes, one filtered anisotropically, one counting the fragments it passes, whose count is
    software's, one with a float depth of z or of a W in widths given, one whose colour, depth or texture bytes
-   swap (byte_xor), and one with a texture of signed channels. The device runs the other two
+   swap (byte_xor), one with a texture of signed channels, and one sampling an L6V5U5 bump texture. The device runs
+   the other two
    draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
    two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
@@ -2853,6 +2854,14 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                            = st;
     refused.texture[0].signed_channels = GFX3D_SIGNED_RGB;
     refused_draw_lands_in_memory(backend, "refused signed texture", &st, &refused, 0);
+
+    /* a stage sampling an L6V5U5 bump texture itself */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                   = st;
+    refused.texture[0].format = GFX3D_FMT_L6V5U5;
+    refused_draw_lands_in_memory(backend, "refused L6V5U5 texture", &st, &refused, 0);
 
     /* a texture filtered anisotropically */
     reset_memory();

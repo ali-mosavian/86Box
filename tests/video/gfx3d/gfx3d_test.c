@@ -5951,6 +5951,91 @@ test_signed_channels(void)
 #endif
 }
 
+/* The L6V5U5 bump texel and a luminance bump (gfx3d_bump_t.luminance, Direct3D's BUMPENVMAPLUMINANCE), the map at the
+   stage's own coordinates: an L6V5U5 du of 8 moves s half the map as DUDV88's 64 does, and one of -8 back; with
+   luminance, L 63 at a scale of 0.5 takes the bumped texel's FFh, alpha included, to 7Fh; L 0 at an offset of 0.25 to
+   3Fh; a scale of 2 holds FFh, and takes 40h to 80h, L' not held; a scale of -1 gives 0; a DUDV88 map reads L 1, so a
+   scale of 0.5 halves the texel; luminance 0 leaves it. The span compiler refuses a stage sampling L6V5U5 itself, as
+   the GPU backends do. */
+static void
+test_bump_luminance(void)
+{
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       texel; /* of the map */
+        int            luminance;
+        float          scale, offset;
+        float          t; /* row 0: FFh a channel moved onto; row 2: 40h */
+        uint32_t       want;
+    } cases[] = {
+        { GFX3D_FMT_DUDV88, 64,                0, 0.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, 8,                 0, 0.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 0.5f,  0.0f,  0.125f, 0x7f7f7f7f },
+        { GFX3D_FMT_L6V5U5, 8,                 1, 0.5f,  0.25f, 0.125f, 0x3f3f3f3f },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 2.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 2.0f,  0.0f,  0.625f, 0x80808080 },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, -1.0f, 0.0f,  0.125f, 0x00000000 },
+        { GFX3D_FMT_DUDV88, 64,                1, 0.5f,  0.0f,  0.125f, 0x7f7f7f7f },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    0, 0.5f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 0x18, 0, 0.0f,  0.0f,  0.125f, 0x22222222 }, /* -8: from texel 3 to 1 */
+    };
+    const uint32_t env = 2048;
+    const uint32_t map = 2048 + 64;
+    gfx3d_state_t  st;
+
+    CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_L6V5U5) == 2);
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_L6V5U5, (63 << 10) | (0x10 << 5) | 0x0f, NULL) == 0xfff800ff);
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_L6V5U5, (1 << 5) | 0x1f, NULL) == 0xff788800);
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.gouraud            = 0;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], env);
+    st.texture[0].format = GFX3D_FMT_ARGB8888;
+    st.texture[0].wrap_s = GFX3D_WRAP_CLAMP; /* a move's sign shows */
+    st.bump.enable       = 1;
+    st.bump.target       = 0;
+    st.bump.coord        = 0;
+    st.bump.matrix[0][0] = 1.0f;
+    st.bump.matrix[1][1] = 1.0f;
+    small_texture(&st.bump.map, map);
+    memset(vram, 0, sizeof(vram));
+    for (unsigned int v = 0; v < 4; v++) /* column u 11h (u + 1) a byte, but column 2: FFh in row 0, 40h in row 2 */
+        for (unsigned int u = 0; u < 4; u++)
+            gfx3d_store_le(vram + env + 4 * (4 * v + u), 4, (u != 2) ? 0x11111111 * (u + 1) : ((v == 2) ? 0x40404040 : 0xffffffff));
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        for (unsigned int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + map + 2 * i, 2, cases[k].texel);
+        st.bump.map.format = cases[k].format;
+        st.bump.luminance  = cases[k].luminance;
+        st.bump.lum_scale  = cases[k].scale;
+        st.bump.lum_offset = cases[k].offset;
+        if (argb8888_at(&st, (cases[k].texel & 0x10) ? 0.875f : 0.125f, cases[k].t) != cases[k].want) {
+            fprintf(stderr, "bump luminance: case %u\n", (unsigned int) k);
+            failures++;
+        }
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.bump.enable = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].format = GFX3D_FMT_DUDV88;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].format = GFX3D_FMT_L6V5U5;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* The stencil on pixel (1, 1) of 32-bit depth cells: each operation on the stencil test failing, the depth test
    failing and both passing, masked compares and writes, the stencil above a 24-bit depth or below one in [31:8], an
    alpha-test discard leaving the stencil as it is, and the stencil with the depth test off. The pixel's depth is
@@ -13553,6 +13638,7 @@ main(void)
     test_register_combiner_mux_lsb();
     test_register_combiner_draws();
     test_signed_channels();
+    test_bump_luminance();
     test_stencil();
     test_stipple_and_table_fog();
     test_raster_operation();

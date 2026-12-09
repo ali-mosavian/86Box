@@ -8,6 +8,13 @@
  *
  *          Triangle pipeline: pixel formats and comparisons.
  *
+ *          L6V5U5's layout is Direct3D's [1].
+ *
+ *          Relevant literature:
+ *
+ *          [1] Microsoft, Direct3D 9 documentation, "D3DFORMAT"
+ *              (D3DFMT_L6V5U5).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -65,6 +72,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_Y16:
         case GFX3D_FMT_DUDV88:
         case GFX3D_FMT_G8B8:
+        case GFX3D_FMT_L6V5U5:
             return 2;
         case GFX3D_FMT_RGB888:
             return 3;
@@ -178,6 +186,8 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return argb((p >> 8) & 0xff, i, i, i);
         case GFX3D_FMT_DUDV88:
             return argb(0xff, (p & 0xff) ^ 0x80, ((p >> 8) & 0xff) ^ 0x80, 0xff);
+        case GFX3D_FMT_L6V5U5: /* U and V's top bits flipped, x 8: U x 8 + 128 */
+            return argb(0xff, ((p & 31) ^ 16) << 3, (((p >> 5) & 31) ^ 16) << 3, expand6((p >> 10) & 63));
         case GFX3D_FMT_R8:
             return 0xff00ffff | ((p & 0xff) << 16);
         case GFX3D_FMT_B8:

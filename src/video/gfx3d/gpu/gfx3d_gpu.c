@@ -1800,7 +1800,7 @@ held_drawable(gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size)
    (GFX3D_MIP_OTHER_ALPHA, of spans), nor a cube map, nor one whose GL wrap holds its coordinate short of the level,
    nor a planar one whose chroma is filtered in its planes: the decode converts each texel before the shader filters,
    nor one that samples anisotropically: a host GPU's anisotropy is its own rule, nor one whose bytes swap, nor one of
-   signed channels, which the decode does not flip. */
+   signed channels, which the decode does not flip, nor one of L6V5U5, a bump format, sampled where bumps are. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
@@ -1808,7 +1808,7 @@ samplable(const gfx3d_texture_t *tex)
         && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
         && (tex->mip_filter != GFX3D_MIP_OTHER_ALPHA) && !tex->cube && held_drawable(tex->wrap_s, tex->log2_width, tex->clamp_width)
         && held_drawable(tex->wrap_t, tex->log2_height, tex->clamp_height) && !(tex->chroma_filtered && gfx3d_format_planar(tex->format))
-        && !gfx3d_texture_anisotropic(tex) && !tex->byte_xor && !tex->signed_channels;
+        && !gfx3d_texture_anisotropic(tex) && !tex->byte_xor && !tex->signed_channels && (tex->format != GFX3D_FMT_L6V5U5);
 }
 
 static int

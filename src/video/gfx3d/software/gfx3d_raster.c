@@ -11,6 +11,7 @@
  *
  *          A cube map's face and face coordinates are OpenGL's [1], its
  *          ties broken as Mesa's software rasterizer breaks them [2].
+ *          A bump's luminance is Direct3D's BUMPENVMAPLUMINANCE [3].
  *
  *          Relevant literature:
  *
@@ -19,6 +20,9 @@
  *              Selection".
  *
  *          [2] Mesa, src/mesa/swrast/s_texfilter.c (choose_cube_face).
+ *
+ *          [3] Microsoft, Direct3D 9 documentation, "Bump Mapping
+ *              Formulas" (D3DTOP_BUMPENVMAPLUMINANCE).
  *
  * Authors: Ali Mosavian
  *
@@ -386,8 +390,8 @@ stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t ma
     return 1;
 }
 
-/* Moves a stage's coordinates (s, t) by the bump map's texel at the pixel, as gfx3d_bump_t says. */
-static void
+/* Moves a stage's coordinates (s, t) by the bump map's texel at the pixel, as gfx3d_bump_t says; returns the texel. */
+static uint32_t
 bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
             const gfx3d_attr_t *dy, float *s, float *t)
 {
@@ -412,23 +416,41 @@ bump_coords(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr
     dv    = ((float) ((texel >> 8) & 0xff) - 128.0f) / 128.0f;
     *s += b->matrix[0][0] * du + b->matrix[0][1] * dv;
     *t += b->matrix[1][0] * du + b->matrix[1][1] * dv;
+    return texel;
+}
+
+/* A texel's channels, alpha included, times l [3]: each product rounded down and held to 0 to 255. */
+static uint32_t
+luminance_texel(uint32_t texel, float l)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        const float v = floorf((float) ((texel >> sh) & 0xff) * l);
+
+        out |= ((v >= 255.0f) ? 255u : ((v > 0.0f) ? (uint32_t) v : 0u)) << sh;
+    }
+    return out;
 }
 
 /* Stage i's texel of the texture tex at (s, t), a level of detail and the pixel's anisotropic footprint a (NULL: none),
-   into a pixel's inputs, of the level of detail it sampled at. 0 when no pixel is drawn. */
+   taken times a bump's luminance (NULL: none), into a pixel's inputs, of the level of detail it sampled at. 0 when no
+   pixel is drawn. */
 static int
 sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_texture_t *tex, float s, float t,
-          float lod, const gfx3d_aniso_t *a, gfx3d_inputs_t *in)
+          float lod, const gfx3d_aniso_t *a, const float *luminance, gfx3d_inputs_t *in)
 {
     const gfx3d_memory_t *tmem  = tex->memory ? tex->memory : mem;
     int                   keyed = 0;
     float                 at    = lod;
-    const uint32_t        texel = a ? gfx3d_sample_aniso(tmem, tex, s, t, lod, a, &at, &keyed) : gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
+    uint32_t              texel = a ? gfx3d_sample_aniso(tmem, tex, s, t, lod, a, &at, &keyed) : gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     unsigned int          level;
     unsigned int          fraction;
 
     if (keyed)
         return 0;
+    if (luminance)
+        texel = luminance_texel(texel, *luminance);
     gfx3d_texture_detail(tex, at, &level, &fraction);
     return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, at) : 0, level, fraction, in);
 }
@@ -502,7 +524,7 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
         }
         lod = footprint_lod(&face, ds[0], dt[0], ds[1], dt[1], NULL);
     }
-    return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, NULL, in);
+    return sample_at(mem, st, i, &face, 0.5f * (sc / ma + 1.0f), 0.5f * (tc / ma + 1.0f), lod, NULL, NULL, in);
 }
 
 int
@@ -516,6 +538,7 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     float                  s      = c->s;
     float                  t      = c->t;
     float                  lod;
+    float                  lum;
 
     if (tex->cube)
         return sample_cube(mem, st, i, p, dx, dy, in);
@@ -524,9 +547,11 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
         t /= c->w;
     }
     lod = gfx3d_stage_needs_lod(tex) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t, bumped ? NULL : &a) : 0.0f;
-    if (bumped)
-        bump_coords(mem, st, p, dx, dy, &s, &t);
-    return sample_at(mem, st, i, tex, s, t, lod, &a, in);
+    if (!bumped)
+        return sample_at(mem, st, i, tex, s, t, lod, &a, NULL, in);
+    /* L' [3], of the map texel's blue */
+    lum = (float) (bump_coords(mem, st, p, dx, dy, &s, &t) & 0xff) / 255.0f * st->bump.lum_scale + st->bump.lum_offset;
+    return sample_at(mem, st, i, tex, s, t, lod, &a, st->bump.luminance ? &lum : NULL, in);
 }
 
 /* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as
