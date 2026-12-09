@@ -44,6 +44,8 @@ gfx3d_test(gfx3d_compose_bench gfx3d_compose_bench.c)
 set(gfx3d_tested software)
 if(NOT gfx3d_backends STREQUAL "software")
     gfx3d_test(gfx3d_gpu_tests gfx3d_gpu_test.c)
+    # MPEG motion-compensation blits, on each host GPU backend
+    gfx3d_test(gfx3d_mc_tests gfx3d_mc_test.c)
 endif()
 foreach(backend IN LISTS gfx3d_backends)
     if(backend STREQUAL "software")
@@ -52,14 +54,22 @@ foreach(backend IN LISTS gfx3d_backends)
     list(APPEND gfx3d_tested ${backend})
     add_test(NAME Gfx3D.${backend} COMMAND gfx3d_gpu_tests ${backend})
     set_tests_properties(Gfx3D.${backend} PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME Gfx3D.MC.${backend} COMMAND gfx3d_mc_tests ${backend})
+    set_tests_properties(Gfx3D.MC.${backend} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 if(vulkan IN_LIST gfx3d_backends)
     # again under the validation layer, where the host has it: an error it reports fails the test
-    add_test(NAME Gfx3D.vulkan.Validation COMMAND gfx3d_gpu_tests vulkan)
-    set_tests_properties(Gfx3D.vulkan.Validation PROPERTIES
-        ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
-        FAIL_REGULAR_EXPRESSION "Validation Error"
-        SKIP_RETURN_CODE 77)
+    foreach(suite gfx3d_gpu_tests gfx3d_mc_tests)
+        set(name Gfx3D.vulkan.Validation)
+        if(suite STREQUAL "gfx3d_mc_tests")
+            set(name Gfx3D.MC.vulkan.Validation)
+        endif()
+        add_test(NAME ${name} COMMAND ${suite} vulkan)
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
+            FAIL_REGULAR_EXPRESSION "Validation Error"
+            SKIP_RETURN_CODE 77)
+    endforeach()
 endif()
 
 # Auto on a host whose Vulkan and OpenGL devices rasterize on the CPU, made from Mesa's lavapipe and llvmpipe where
