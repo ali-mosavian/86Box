@@ -15,6 +15,7 @@ struct tdg {
     char        resume[72];
     int         resuming;
     int         bmp_all;
+    int         captures_off; /* a capture that did not fit the output disk stops the rest */
     int         list;
     u32         n, pass, fail, counts, skip, unchecked;
     int         conv_first; /* the convention that won last, tried first */
@@ -52,8 +53,8 @@ put32(u8 *p, u32 v)
 }
 
 /* Three panels, each pixel doubled: what the board drew, what the model expects, and where they part (red differs,
-   green matches, grey is left out). */
-static void
+   green matches, grey is left out). 0 when the file could not be written whole. */
+static int
 write_bmp(tdg *t, const char *name, const tdg_cell *got, const tdg_expect *e, const u8 *differs)
 {
     static u8 row[TDG_W * 3 * 2 * 3];
@@ -62,11 +63,12 @@ write_bmp(tdg *t, const char *name, const tdg_cell *got, const tdg_expect *e, co
     tdg_file *f;
     int       y, x, panel, rep;
     u32       w = TDG_W * 3 * 2, h = TDG_H * 2;
+    int       ok;
 
     sprintf(path, "%s%s", t->outdir, name);
     f = plat_create(path);
     if (!f)
-        return;
+        return 0;
     memset(head, 0, sizeof(head));
     head[0] = 'B';
     head[1] = 'M';
@@ -78,7 +80,7 @@ write_bmp(tdg *t, const char *name, const tdg_cell *got, const tdg_expect *e, co
     put16(head + 26, 1);
     put16(head + 28, 24);
     put32(head + 34, w * h * 3);
-    plat_write(f, head, 54);
+    ok = plat_write(f, head, 54);
     for (y = TDG_H - 1; y >= 0; y--) {
         u8 *p = row;
 
@@ -107,9 +109,10 @@ write_bmp(tdg *t, const char *name, const tdg_cell *got, const tdg_expect *e, co
                 }
             }
         for (rep = 0; rep < 2; rep++)
-            plat_write(f, row, w * 3);
+            ok = ok && plat_write(f, row, w * 3);
     }
     plat_close(f);
+    return ok;
 }
 
 /* ---- judging ---- */
@@ -306,11 +309,14 @@ run_case(tdg *t, const tdg_case *c)
         out(t, "  aux first at %d,%d got %04x want %04x before %04x", best_v.aux_first % TDG_W,
             best_v.aux_first / TDG_W, after.aux[best_v.aux_first], best_e.cell.aux[best_v.aux_first],
             before.aux[best_v.aux_first]);
-    if (pixels || t->bmp_all) {
+    if ((pixels || t->bmp_all) && !t->captures_off) {
         char name[16];
 
         sprintf(name, "C%05lu.BMP", t->n);
-        write_bmp(t, name, &after, &best_e, best_v.differs);
+        if (!write_bmp(t, name, &after, &best_e, best_v.differs)) {
+            t->captures_off = 1;
+            out(t, "CAPTURES OFF: %s did not fit, no more are written", name);
+        }
     }
 }
 

@@ -321,7 +321,7 @@ void tdg_glide_counts(tdg_counts *counts);                      /* the counters 
 
 typedef struct tdg_file tdg_file;
 tdg_file *plat_create(const char *path);
-void      plat_write(tdg_file *f, const void *data, u32 size);
+int                     plat_write(tdg_file *f, const void *data, u32 size); /* 1 when every byte reached the file */
 void      plat_close(tdg_file *f);
 void      plat_debug(const char *text); /* the emulator's debug port (E9h) and the screen */
 u32       plat_ms(void);

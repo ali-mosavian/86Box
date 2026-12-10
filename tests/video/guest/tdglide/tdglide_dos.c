@@ -27,11 +27,10 @@ plat_create(const char *path)
     return t;
 }
 
-void
+int
 plat_write(tdg_file *t, const void *data, u32 size)
 {
-    fwrite(data, 1, size, t->f);
-    fflush(t->f);
+    return fwrite(data, 1, size, t->f) == size && !fflush(t->f);
 }
 
 void

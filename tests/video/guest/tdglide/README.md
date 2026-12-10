@@ -31,7 +31,8 @@ Build with `sh build.sh OUTDIR` (Open Watcom 1.9 and the Glide 2.4 SDK's DOS imp
 
 The program finds the board through Glide, runs the named suites (all without names) and writes `tdglide.log`
 and, for each case whose pixels differ, a BMP of the read-back cell, the model's and the difference. Each line
-also goes to the debug port E9h.
+also goes to the debug port E9h. A BMP that does not fit the disk ends the captures (`CAPTURES OFF`); the run
+goes on.
 
 ## Verdicts
 
