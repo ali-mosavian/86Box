@@ -370,7 +370,9 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
   is the class's MODULATEALPHA, not BLEND's map (NV10's emulation
   combines texture times diffuse, `08040000h`, as NV3 draws the class),
   and the surfaces are 5Ah's and 5Bh's in rows, swizzled only under word A
-  bit 14, whatever 53h's SURFACE_TYPE holds.
+  bit 14, whatever 53h's SURFACE_TYPE holds. CONFIG bit 8 is open: NV10's
+  emulation multiplies the texel alpha by the vertex's only with it set,
+  the TNT model always does.
 - Before, the class was missing and its methods raised ILLEGAL_MTHD; the
   nvclass `48-flat` case stopped its channel on every TNT and GeForce 256
   driver.
