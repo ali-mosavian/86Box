@@ -5047,6 +5047,9 @@ test_3d_d3d_celsius_registers(void)
               pipe_rd(r, 0x880 + 4 * word), ring[word]);
     CHECK(pipe_rd(r, 0x4400) == vertex[0] && pipe_rd(r, 0x440c) == vertex[3], "current vertex X %08x, RHW %08x",
           pipe_rd(r, 0x4400), pipe_rd(r, 0x440c));
+    /* the colours as floats, a byte each (MthdEmuD3D56TlvColor, TlvFogCol1): red FFh, the fog byte FFh */
+    CHECK(pipe_rd(r, 0x4410) == 0x3f800000 && pipe_rd(r, 0x442c) == 0x3f800000, "current red %08x, fog %08x",
+          pipe_rd(r, 0x4410), pipe_rd(r, 0x442c));
     nv3_rig_destroy(r);
 
     r = nv4_3d_setup(0x94);
@@ -5056,6 +5059,52 @@ test_3d_d3d_celsius_registers(void)
           "94h: colour key %08x, TEX_CONTROL_A %08x %08x", rd(r, 0x400ea0), rd(r, 0x400e18), rd(r, 0x400e1c));
     CHECK(rd(r, 0x400e10) == 0x11111290 && rd(r, 0x400e14) == 0x11111290, "94h: TEX_FORMAT %08x %08x",
           rd(r, 0x400e10), rd(r, 0x400e14));
+    nv3_rig_destroy(r);
+}
+
+/* PIPE 4470h-447Ch on the NV10 family, the staging words of the commands PGRAPH sends on for the legacy classes
+   (envytools' pgraph_celsius_raw_icmd, celsius_pipe_junk): the last command times 4 and its word as passed on, and
+   after TEXTURE_FORMAT, BLEND, CONTROL and 48h's CONFIG the XF mode words A and B (pgraph_class_emu_d3d56.cc). 95h:
+   stage 1's colour passes PREVIOUS on, then stage 0's complements it (MAP 6), so COMBINE_COLOR(0) ends with RC_FINAL1
+   (command 1Bh) and bit 5 set in passing, the register left 0; BLEND ends with BLEND (20h), CONTROL0 with RASTER (22h).
+   94h's CONTROL ends with RASTER after STENCIL_A, 48h's CONFIG with RASTER. A vertex leaves them. Before, the words
+   read 0. */
+static void
+test_3d_d3d_staging_words(void)
+{
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return;
+    nv3_rig_t *r = nv4_3d_setup(0x95);
+    nv4_method(r, 1, 0x330, 0x04040510);
+    nv4_method(r, 1, 0x324, 0xc508050d);
+    CHECK(pipe_rd(r, 0x4470) == 0x6c && pipe_rd(r, 0x4474) == 0x20 && rd(r, 0x400e6c) == 0,
+          "95h COMBINE_COLOR(0): staged %08x %08x, RC_FINAL1 %08x", pipe_rd(r, 0x4470), pipe_rd(r, 0x4474),
+          rd(r, 0x400e6c));
+    nv4_method(r, 1, 0x338, 0x651111a0);
+    CHECK(pipe_rd(r, 0x4470) == 0x80 && pipe_rd(r, 0x4474) == rd(r, 0x400e80) && pipe_rd(r, 0x4478) == rd(r, 0x400f40) &&
+          pipe_rd(r, 0x447c) == rd(r, 0x400f44), "95h BLEND: staged %08x %08x %08x %08x, BLEND %08x, XF %08x %08x",
+          pipe_rd(r, 0x4470), pipe_rd(r, 0x4474), pipe_rd(r, 0x4478), pipe_rd(r, 0x447c), rd(r, 0x400e80),
+          rd(r, 0x400f40), rd(r, 0x400f44));
+    nv4_method(r, 1, 0x33c, 0x7f747580);
+    CHECK(pipe_rd(r, 0x4470) == 0x88 && pipe_rd(r, 0x4474) == rd(r, 0x400e88) && pipe_rd(r, 0x4478) == rd(r, 0x400f40),
+          "95h CONTROL0: staged %08x %08x %08x, RASTER %08x", pipe_rd(r, 0x4470), pipe_rd(r, 0x4474),
+          pipe_rd(r, 0x4478), rd(r, 0x400e88));
+    nv4_method(r, 1, 0x400, 0x41200000);
+    CHECK(pipe_rd(r, 0x4470) == 0x88, "a vertex word leaves the staging words: %08x", pipe_rd(r, 0x4470));
+    nv3_rig_destroy(r);
+
+    r = nv4_3d_setup(0x94);
+    nv4_method(r, 1, 0x314, 0x00100000);
+    CHECK(pipe_rd(r, 0x4470) == 0x88 && pipe_rd(r, 0x4474) == rd(r, 0x400e88), "94h CONTROL: staged %08x %08x",
+          pipe_rd(r, 0x4470), pipe_rd(r, 0x4474));
+    nv3_rig_destroy(r);
+
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h */
+    r = d3d0_setup();
+    nv4_method(r, 1, 0x314, 0x040811f0);
+    CHECK(pipe_rd(r, 0x4470) == 0x88 && pipe_rd(r, 0x4474) == rd(r, 0x400e88) && pipe_rd(r, 0x447c) == rd(r, 0x400f44),
+          "48h CONFIG: staged %08x %08x %08x", pipe_rd(r, 0x4470), pipe_rd(r, 0x4474), pipe_rd(r, 0x447c));
     nv3_rig_destroy(r);
 }
 
@@ -9366,6 +9415,7 @@ static const test_t threed_tests[] = {
     { "D3D0 triangle",       test_3d_d3d0_triangle       },
     { "D3D0 texel origins",  test_3d_d3d0_origins        },
     { "D3D0 source modes",   test_3d_d3d0_source_modes   },
+    { "D3D staging words",   test_3d_d3d_staging_words   },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "STATE3D check",       test_3d_state3d_check       },

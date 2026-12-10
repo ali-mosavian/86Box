@@ -1496,8 +1496,16 @@ the other channel's state (`3d:D3D state across a switch`, `3d:D3D Celsius
 registers`). Not modelled:
 
 - The bypass rows' arithmetic: the ring keeps the method's words.
-- PIPE's staging words (`4470h`) and the current vertex's colors (`4410h`,
-  `4420h`) for these classes.
+
+Each bundle command a legacy method sends leaves its number × 4 and its
+word as passed on in PIPE `4470h` and `4474h` (envytools'
+`pgraph_celsius_raw_icmd`), and TEXTURE_FORMAT, BLEND, CONTROL and `48h`'s
+CONFIG end with XF mode A and B in `4478h` and `447Ch`; the model sends
+each method's commands in envytools' order, so the last is theirs: BLEND
+ends with BLEND, CONTROL with RASTER, and `55h`/`95h` COMBINE with RC_FINAL1
+as CONFIG_C passes it on (`3d:D3D staging words`). The current vertex's
+colors read as floats, a byte each (`4410h`, `4420h`). The RMs move the
+row with the channel; no guest reads it.
 
 ### Legacy arithmetic on NV15
 
@@ -1969,8 +1977,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   whose methods left them ([PGRAPH](nvidia-nv15-pgraph.md#model-choices)).
   PIPE `4470h`–`447Fh` is the staging row the light position and spot
   direction methods fill before their last word (envytools'
-  `celsius_pipe_junk`); the copies of the XF mode words into its last two
-  words are not kept.
+  `celsius_pipe_junk`); for `56h` and `96h` the bundle commands and the
+  copies of the XF mode words into it are not kept (the legacy classes'
+  are, [above](#legacy-state-and-vertices)).
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
   target with color code 7, the max mip level (17:14) bits,

@@ -458,10 +458,32 @@ nv10_d3d_get(nv_t *d, unsigned command)
     return nv10_celsius_register_read(d, NV10_PGRAPH_TEX_OFFSET + 4 * command, 0);
 }
 
+/* Bundle command `command`: `value` into its register, and the command times 4 and the word PGRAPH passes on,
+   `passed`, into PIPE's staging words 4470h and 4474h, which hold the last command sent (envytools'
+   pgraph_celsius_raw_icmd, celsius_pipe_junk). */
+static void
+nv10_d3d_send(nv_t *d, unsigned command, uint32_t value, uint32_t passed)
+{
+    uint32_t *staging = d->graph.celsius.current.xf_staging;
+    nv10_celsius_register_write(d, NV10_PGRAPH_TEX_OFFSET + 4 * command, value);
+    staging[0] = command << 2;
+    staging[1] = passed;
+}
+
 static void
 nv10_d3d_set(nv_t *d, unsigned command, uint32_t value)
 {
-    nv10_celsius_register_write(d, NV10_PGRAPH_TEX_OFFSET + 4 * command, value);
+    nv10_d3d_send(d, command, value, value);
+}
+
+/* The XF mode words A and B into staging words 4478h and 447Ch, as TEXTURE_FORMAT, BLEND, CONTROL and 48h's CONFIG
+   end (envytools' pgraph_class_emu_d3d56.cc). */
+static void
+nv10_d3d_stage_xf(nv_t *d)
+{
+    uint32_t *staging = d->graph.celsius.current.xf_staging;
+    staging[2] = nv10_celsius_register_read(d, NV10_D3D_XF_A, 0);
+    staging[3] = nv10_celsius_register_read(d, NV10_D3D_XF_B, 0);
 }
 
 /* The bits `mask` of the register at `addr` set to those of `bits`. */
@@ -487,11 +509,33 @@ static const uint32_t nv10_d3d5_functions[9][2] = {
     [7] = { 0x18200000, 0x08200000 }, [8] = { 0x14200000, 0x08200420 }
 };
 
-/* The combiners as PGRAPH passes the legacy classes' words on (envytools' pgraph_celsius_icmd). Those 55h and 95h
-   send change with CONFIG_C: stage 1's inputs from spare 0 inverted where stage 0 complements (bits 20 + c) and stage
-   1 does not pass it on (bits 18 + c), RC_FINAL1 bit 13 for the alpha and bit 5 for the colour where the last stage
-   that runs complements. The registers keep the words as sent. Combiners no method or load set, all 0, leave the
-   colour to the texture function, as Celsius' own draws do (nv10_celsius_translate). */
+/* Bundle command `command`'s word `value` as PGRAPH passes it on for 55h and 95h, by CONFIG_C (envytools'
+   pgraph_celsius_icmd): stage 1's inputs from spare 0 inverted where stage 0 complements (bits 20 + c) and stage 1
+   does not pass it on (bits 18 + c); RC_FINAL1 bit 13 for the alpha and bit 5 for the colour where the last stage
+   that runs complements. The registers keep the words as sent. TEX_CONTROL_A(1), which the chip passes on disabled
+   where no stage reads texture 1 (CONFIG_C bits 19:16 all set), is left as sent: no combiner input then reads it,
+   and it is never a method's last command. */
+static uint32_t
+nv10_d3d6_passed(uint32_t config_c, unsigned command, uint32_t value)
+{
+    if (command == NV10_D3D_RC_IN_ALPHA + 1 || command == NV10_D3D_RC_IN_COLOR + 1) {
+        const unsigned color = command == NV10_D3D_RC_IN_COLOR + 1;
+        if (((config_c >> (20 + color)) & 1) && !((config_c >> (18 + color)) & 1))
+            for (unsigned arg = 0; arg < 4; arg++)
+                if (((value >> (8 * arg)) & 15) == 0xc)
+                    value ^= 1u << (8 * arg + 5);
+    } else if (command == NV10_D3D_RC_FINAL + 1) {
+        if (((config_c >> 23) & 1) || ((config_c >> 19) & (config_c >> 21) & 1))
+            value |= 0x20;
+        if (((config_c >> 22) & 1) || ((config_c >> 18) & (config_c >> 20) & 1))
+            value |= 0x2000;
+    }
+    return value;
+}
+
+/* The combiners as PGRAPH passed the legacy classes' words on: 55h's and 95h's as nv10_d3d6_passed changes them.
+   Combiners no method or load set, all 0, leave the colour to the texture function, as Celsius' own draws do
+   (nv10_celsius_translate). */
 static void
 nv10_d3d_combiner(nv_t *d, int multitexture, nv10_combiner_t *combiner)
 {
@@ -499,17 +543,9 @@ nv10_d3d_combiner(nv_t *d, int multitexture, nv10_combiner_t *combiner)
     *combiner = d->graph.celsius.current.raster.combiner;
     if (!multitexture || !combiner->enabled)
         return;
-    for (unsigned color = 0; color < 2; color++) {
-        uint32_t *input = color ? &combiner->input_color[1] : &combiner->input_alpha[1];
-        if (((config_c >> (20 + color)) & 1) && !((config_c >> (18 + color)) & 1))
-            for (unsigned arg = 0; arg < 4; arg++)
-                if (((*input >> (8 * arg)) & 15) == 0xc)
-                    *input ^= 1u << (8 * arg + 5);
-    }
-    if (((config_c >> 23) & 1) || ((config_c >> 19) & (config_c >> 21) & 1))
-        combiner->final[1] |= 0x20;
-    if (((config_c >> 22) & 1) || ((config_c >> 18) & (config_c >> 20) & 1))
-        combiner->final[1] |= 0x2000;
+    combiner->input_alpha[1] = nv10_d3d6_passed(config_c, NV10_D3D_RC_IN_ALPHA + 1, combiner->input_alpha[1]);
+    combiner->input_color[1] = nv10_d3d6_passed(config_c, NV10_D3D_RC_IN_COLOR + 1, combiner->input_color[1]);
+    combiner->final[1]       = nv10_d3d6_passed(config_c, NV10_D3D_RC_FINAL + 1, combiner->final[1]);
 }
 
 /* The legacy classes' state as the Celsius registers hold it, in their terms (nv4_triangle_state_t), for
@@ -1045,6 +1081,7 @@ nv10_d3d_format(nv_t *d, unsigned units, int d3d5, uint32_t data)
     if (units & 1)
         nv10_d3d_perspective(d, 0, 1);
     nv10_d3d_insert(d, NV10_D3D_XF_A, 1u << 28, ~0u);
+    nv10_d3d_stage_xf(d);
 }
 
 /* TEXTURE_FILTER of texture `unit` (VALID2 bit 16 or 23): the minify filter and bits 27 and 31 kept, the magnify
@@ -1106,6 +1143,10 @@ nv10_d3d_combine(nv_t *d, const nv_class_t *cls, unsigned stage, int color, uint
                          (nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + 1) & ~0x30000000u) | (one ? 1u : 2u) << 28);
     }
     nv10_d3d_set(d, out, written);
+    /* RC_FINAL1 last, unchanged, as CONFIG_C now passes it on */
+    const uint32_t final = nv10_d3d_get(d, NV10_D3D_RC_FINAL + 1);
+    nv10_d3d_send(d, NV10_D3D_RC_FINAL + 1, final,
+                  nv10_d3d6_passed(nv10_celsius_register_read(d, NV10_D3D_CONFIG_C, 0), NV10_D3D_RC_FINAL + 1, final));
 }
 
 /* A word into a register a method sets whole: 54h's COLOR_KEY (VALID2 bit 12), the fog colour (13) and 55h's
@@ -1137,23 +1178,24 @@ nv10_d3d_blend(nv_t *d, int d3d5, uint32_t data)
     const unsigned function = d3d5 ? data & 15 : 0;
     const uint32_t config_c = nv10_celsius_register_read(d, NV10_D3D_CONFIG_C, 0);
     const unsigned stages   = !d3d5 && ((config_c >> 18) & 3) != 3 ? 2 : 1;
-    nv10_d3d_set(d, NV10_D3D_RC_FINAL, (data & 0x10000) ? 0x13000300u | color << 16 : color);
-    nv10_d3d_set(d, NV10_D3D_RC_FINAL + 1, 0x1c80);
-    nv10_d3d_set(d, NV10_D3D_BLEND, (nv10_d3d_get(d, NV10_D3D_BLEND) & ~0x1ffffu) | 2 | ((data >> 17) & 8) |
-                                        ((((data >> 24) & 15) - 1) & 15) << 4 | ((((data >> 28) & 15) - 1) & 15) << 8);
-    nv10_d3d_set(d, NV10_D3D_CONFIG_B, (nv10_d3d_get(d, NV10_D3D_CONFIG_B) & ~0x1ffu) | ((data >> 7) & 0x20) |
-                                           ((data >> 2) & 0x40) | (data & 0x80) | ((data >> 8) & 0x100));
-    nv10_d3d_set(d, NV10_D3D_RC_OUT_COLOR + 1, (nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + 1) & ~0x38000000u) |
-                                                   (data & 0x20) << 22 | stages << 28);
     if (function <= 8 && nv10_d3d5_functions[function][0]) {
         nv10_d3d_set(d, NV10_D3D_RC_IN_ALPHA, nv10_d3d5_functions[function][0]);
         nv10_d3d_set(d, NV10_D3D_RC_IN_COLOR, nv10_d3d5_functions[function][1]);
         nv10_d3d_set(d, NV10_D3D_RC_OUT_ALPHA, outputs[function]);
         nv10_d3d_set(d, NV10_D3D_RC_OUT_COLOR, outputs[function]);
     }
+    nv10_d3d_set(d, NV10_D3D_RC_OUT_COLOR + 1, (nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + 1) & ~0x38000000u) |
+                                                   (data & 0x20) << 22 | stages << 28);
+    nv10_d3d_set(d, NV10_D3D_RC_FINAL, (data & 0x10000) ? 0x13000300u | color << 16 : color);
+    nv10_d3d_set(d, NV10_D3D_RC_FINAL + 1, 0x1c80);
+    nv10_d3d_set(d, NV10_D3D_CONFIG_B, (nv10_d3d_get(d, NV10_D3D_CONFIG_B) & ~0x1ffu) | ((data >> 7) & 0x20) |
+                                           ((data >> 2) & 0x40) | (data & 0x80) | ((data >> 8) & 0x100));
+    nv10_d3d_set(d, NV10_D3D_BLEND, (nv10_d3d_get(d, NV10_D3D_BLEND) & ~0x1ffffu) | 2 | ((data >> 17) & 8) |
+                                        ((((data >> 24) & 15) - 1) & 15) << 4 | ((((data >> 28) & 15) - 1) & 15) << 8);
     nv10_d3d_insert(d, NV10_D3D_XF_A, 1u << 28, ~0u);
     nv10_d3d_perspective(d, 0, 1);
     nv10_d3d_perspective(d, 1, !d3d5);
+    nv10_d3d_stage_xf(d);
 }
 
 /* CONTROL of 54h (`d3d5`) or 55h (VALID2 bit 17; 54h's 18 too) into CONFIG_A bits 29:0: bits 13, 15, 21 and 20 clear,
@@ -1174,11 +1216,12 @@ nv10_d3d_config(nv_t *d, int d3d5, uint32_t data)
     if (d3d5)
         value = (value & ~0x3e000000u) | 0x1eu << 25;
     nv10_d3d_set(d, NV10_D3D_CONFIG_A, (nv10_d3d_get(d, NV10_D3D_CONFIG_A) & 0xc0000000u) | value);
+    if (d3d5)
+        nv10_d3d_set(d, NV10_D3D_STENCIL_A, 0x70);
     nv10_d3d_set(d, NV10_D3D_RASTER, (nv10_d3d_get(d, NV10_D3D_RASTER) & 0xc0000000u) | (cull == 2 ? 1u : 2u) << 21 |
                                          8u << 23 | (cull != 1 ? 1u << 28 : 0) | ((data >> 31) << 29));
     nv10_d3d_insert(d, NV10_D3D_XF_A, 3u << 28, 1u << 28 | ((data & 0x2000) ? 0 : 1u << 29));
-    if (d3d5)
-        nv10_d3d_set(d, NV10_D3D_STENCIL_A, 0x70);
+    nv10_d3d_stage_xf(d);
 }
 
 /* 55h's CONTROL1 (VALID2 bit 18) into STENCIL_A, the compare less 1, and CONTROL2 (bit 20) into STENCIL_B. */
@@ -1638,6 +1681,7 @@ nv10_d3d0_config(nv_t *d, uint32_t data)
     nv10_d3d_set(d, NV10_D3D_BLEND, 0xa | sblend << 4 | dblend << 8);
     nv10_d3d_set(d, NV10_D3D_RASTER, (nv10_d3d_get(d, NV10_D3D_RASTER) & 0xe0000000u) | (cull == 3 ? 1u : 2u) << 21 |
                                          8u << 23 | (cull != 1 ? 1u << 28 : 0));
+    nv10_d3d_stage_xf(d);
 }
 
 /* 48h's ALPHA (VALID2 bit 18): the reference and compare less 1 into CONFIG_A bits 11:0, alpha test on. */
