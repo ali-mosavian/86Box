@@ -298,12 +298,57 @@ voodoo_readw(uint32_t addr, void *priv)
     return 0xffff;
 }
 
+/* The status register (SST-1 5.1), which configuration space's cfgStatus also reads. */
+static uint32_t
+voodoo_status(void *priv)
+{
+    voodoo_t *voodoo       = (voodoo_t *) priv;
+    int       fifo_entries = FIFO_ENTRIES;
+    int       swap_count   = voodoo->swap_count;
+    int       busy         = voodoo_engine_busy(voodoo);
+    int       fifo_size;
+    uint32_t  temp;
+
+    if (SLI_ENABLED && voodoo->type != VOODOO_2) {
+        voodoo_t *voodoo_other = (voodoo == voodoo->set->voodoos[0]) ? voodoo->set->voodoos[1] : voodoo->set->voodoos[0];
+
+        if (voodoo_other->swap_count > swap_count)
+            swap_count = voodoo_other->swap_count;
+        if ((voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx) > fifo_entries)
+            fifo_entries = voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx;
+        if (voodoo_engine_busy(voodoo_other))
+            busy = 1;
+        if (!voodoo_other->voodoo_busy)
+            voodoo_wake_fifo_thread(voodoo_other);
+    }
+
+    fifo_size = 0xffff - fifo_entries;
+    temp      = fifo_size << 12;
+    if (fifo_size < 0x40)
+        temp |= fifo_size;
+    else
+        temp |= 0x3f;
+    if (swap_count < 7)
+        temp |= (swap_count << 28);
+    else
+        temp |= (7 << 28);
+    if (!voodoo->v_retrace)
+        temp |= 0x40;
+    temp |= voodoo_displayed_buffer(voodoo) << 10;
+
+    if (busy)
+        temp |= 0x380; /*Busy*/
+
+    if (!voodoo->voodoo_busy)
+        voodoo_wake_fifo_thread(voodoo);
+    return temp;
+}
+
 static uint32_t
 voodoo_readl(uint32_t addr, void *priv)
 {
     voodoo_t *voodoo = (voodoo_t *) priv;
     uint32_t  temp   = 0xffffffff;
-    int       fifo_size;
     voodoo->rd_count++;
     addr &= 0xffffff;
 
@@ -423,44 +468,7 @@ voodoo_readl(uint32_t addr, void *priv)
 
         switch (addr & 0x3fc) {
             case SST_status:
-                {
-                    int fifo_entries = FIFO_ENTRIES;
-                    int swap_count   = voodoo->swap_count;
-                    int busy         = voodoo_engine_busy(voodoo);
-
-                    if (SLI_ENABLED && voodoo->type != VOODOO_2) {
-                        voodoo_t *voodoo_other = (voodoo == voodoo->set->voodoos[0]) ? voodoo->set->voodoos[1] : voodoo->set->voodoos[0];
-
-                        if (voodoo_other->swap_count > swap_count)
-                            swap_count = voodoo_other->swap_count;
-                        if ((voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx) > fifo_entries)
-                            fifo_entries = voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx;
-                        if (voodoo_engine_busy(voodoo_other))
-                            busy = 1;
-                        if (!voodoo_other->voodoo_busy)
-                            voodoo_wake_fifo_thread(voodoo_other);
-                    }
-
-                    fifo_size = 0xffff - fifo_entries;
-                    temp      = fifo_size << 12;
-                    if (fifo_size < 0x40)
-                        temp |= fifo_size;
-                    else
-                        temp |= 0x3f;
-                    if (swap_count < 7)
-                        temp |= (swap_count << 28);
-                    else
-                        temp |= (7 << 28);
-                    if (!voodoo->v_retrace)
-                        temp |= 0x40;
-                    temp |= voodoo_displayed_buffer(voodoo) << 10;
-
-                    if (busy)
-                        temp |= 0x380; /*Busy*/
-
-                    if (!voodoo->voodoo_busy)
-                        voodoo_wake_fifo_thread(voodoo);
-                }
+                temp = voodoo_status(voodoo);
                 break;
 
             case SST_intrCtrl:
@@ -1057,111 +1065,25 @@ voodoo_recalcmapping(voodoo_set_t *set)
     }
 }
 
-uint8_t
-voodoo_pci_read(int func, int addr, UNUSED(int len), void *priv)
+static uint8_t
+voodoo_pci_read(int func, int addr, int len, void *priv)
 {
-    const voodoo_t *voodoo = (voodoo_t *) priv;
+    voodoo_t *voodoo = (voodoo_t *) priv;
 
-    if (func)
-        return 0;
-
-#if 0
-    voodoo_log("Voodoo PCI read %08X PC=%08x\n", addr, cpu_state.pc);
-#endif
-
-    switch (addr) {
-        case 0x00:
-            return 0x1a; /*3Dfx*/
-        case 0x01:
-            return 0x12;
-
-        case 0x02:
-            if (voodoo->type == VOODOO_2)
-                return 0x02; /*Voodoo 2*/
-            else
-                return 0x01; /*SST-1 (Voodoo Graphics)*/
-        case 0x03:
-            return 0x00;
-
-        case 0x04:
-            return voodoo->pci_enable ? 0x02 : 0x00; /*Respond to memory accesses*/
-
-        case 0x08:
-            return 2; /*Revision ID*/
-        case 0x09:
-            return 0; /*Programming interface*/
-        case 0x0a:
-            return 0;
-        case 0x0b:
-            return 0x04;
-
-        case 0x10:
-            return 0x00; /*memBaseAddr*/
-        case 0x11:
-            return 0x00;
-        case 0x12:
-            return 0x00;
-        case 0x13:
-            return voodoo->memBaseAddr >> 24;
-
-        case 0x40:
-            return voodoo->initEnable & 0xff;
-        case 0x41:
-            if (voodoo->type == VOODOO_2)
-                return 0x50 | ((voodoo->initEnable >> 8) & 0x0f);
-            return (voodoo->initEnable >> 8) & 0x0f;
-        case 0x42:
-            return (voodoo->initEnable >> 16) & 0xff;
-        case 0x43:
-            return (voodoo->initEnable >> 24) & 0xff;
-
-        default:
-            break;
-    }
-    return 0;
+    return func ? 0 : voodoo_cfg_read(&voodoo->cfg, addr, len);
 }
 
-void
+static void
 voodoo_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     voodoo_t *voodoo = (voodoo_t *) priv;
 
-    if (func)
+    if (func || !voodoo_cfg_write(&voodoo->cfg, addr, val))
         return;
-
-#if 0
-    voodoo_log("Voodoo PCI write %04X %02X PC=%08x\n", addr, val, cpu_state.pc);
-#endif
-
-    switch (addr) {
-        case 0x04:
-            voodoo->pci_enable = val & 2;
-            voodoo_recalcmapping(voodoo->set);
-            break;
-
-        case 0x13:
-            voodoo->memBaseAddr = val << 24;
-            voodoo_recalcmapping(voodoo->set);
-            break;
-
-        case 0x40:
-            voodoo->initEnable = (voodoo->initEnable & ~0x000000ff) | val;
-            break;
-        case 0x41:
-            voodoo->initEnable = (voodoo->initEnable & ~0x0000ff00) | (val << 8);
-            break;
-        case 0x42:
-            voodoo->initEnable = (voodoo->initEnable & ~0x00ff0000) | (val << 16);
-            voodoo_recalcmapping(voodoo->set);
-            break;
-        case 0x43:
-            voodoo->initEnable = (voodoo->initEnable & ~0xff000000) | (val << 24);
-            voodoo_recalcmapping(voodoo->set);
-            break;
-
-        default:
-            break;
-    }
+    voodoo->pci_enable  = voodoo->cfg.value[PCI_REG_COMMAND_L] & PCI_COMMAND_MEM;
+    voodoo->memBaseAddr = voodoo_cfg_dword(&voodoo->cfg, PCI_REG_BAR0_BYTE0) & ~0xfu;
+    voodoo->initEnable  = voodoo_cfg_dword(&voodoo->cfg, VOODOO_CFG_INIT_ENABLE);
+    voodoo_recalcmapping(voodoo->set);
 }
 
 static void
@@ -1281,6 +1203,7 @@ voodoo_card_init(const device_t *info)
     else
         voodoo_generate_filter_v1(voodoo);
 
+    voodoo_cfg_init_sst(&voodoo->cfg, voodoo->type == VOODOO_2, voodoo_status, voodoo);
     pci_add_card(PCI_ADD_NORMAL, voodoo_pci_read, voodoo_pci_write, voodoo, &voodoo->pci_slot);
 
     mem_mapping_add(&voodoo->mapping, 0, 0, NULL, voodoo_readw, voodoo_readl, NULL, voodoo_writew, voodoo_writel, NULL, MEM_MAPPING_EXTERNAL, voodoo);

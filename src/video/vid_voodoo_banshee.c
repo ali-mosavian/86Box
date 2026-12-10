@@ -107,7 +107,7 @@ typedef struct banshee_t {
 
     rom_t bios_rom;
 
-    uint8_t pci_regs[256];
+    voodoo_cfg_t cfg;
 
     uint32_t memBaseAddr0;
     uint32_t memBaseAddr1;
@@ -406,7 +406,7 @@ banshee_log(const char *fmt, ...)
 #    define banshee_log(fmt, ...)
 #endif
 
-static uint32_t banshee_status(banshee_t *banshee);
+static uint32_t banshee_status(void *priv);
 
 static int
 banshee_vga_vsync_enabled(banshee_t *banshee)
@@ -880,7 +880,7 @@ banshee_updatemapping(banshee_t *banshee)
     svga_t *svga = &banshee->svga;
     xga_t  *xga  = (xga_t *) svga->xga;
 
-    if (!(banshee->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+    if (!(banshee->cfg.value[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
 #if 0
         banshee_log("Update mapping - PCI disabled\n");
 #endif
@@ -1570,9 +1570,11 @@ banshee_ext_inw(uint16_t addr, void *priv)
     return ret;
 }
 
+/* The status register, which configuration space's cfgStatus also reads. */
 static uint32_t
-banshee_status(banshee_t *banshee)
+banshee_status(void *priv)
 {
+    banshee_t    *banshee      = (banshee_t *) priv;
     voodoo_t     *voodoo       = banshee->voodoo;
     const svga_t *svga         = &banshee->svga;
     int           fifo_entries = FIFO_ENTRIES;
@@ -2479,7 +2481,7 @@ banshee_read_linear(uint32_t addr, void *priv)
 
     cycles -= voodoo->read_time;
 
-    if ((banshee->pci_regs[0x30] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
+    if ((banshee->cfg.value[PCI_REG_ROM_BAR_BYTE0] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
         return rom_read(addr & (banshee->bios_rom.sz - 1), &banshee->bios_rom);
     }
     addr &= svga->decode_mask;
@@ -2521,7 +2523,7 @@ banshee_read_linear_w(uint32_t addr, void *priv)
         return banshee_read_linear(addr, priv) | (banshee_read_linear(addr + 1, priv) << 8);
 
     cycles -= voodoo->read_time;
-    if ((banshee->pci_regs[0x30] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
+    if ((banshee->cfg.value[PCI_REG_ROM_BAR_BYTE0] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
         return rom_readw(addr & (banshee->bios_rom.sz - 1), &banshee->bios_rom);
     }
     addr &= svga->decode_mask;
@@ -2564,7 +2566,7 @@ banshee_read_linear_l(uint32_t addr, void *priv)
 
     cycles -= voodoo->read_time;
 
-    if ((banshee->pci_regs[0x30] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
+    if ((banshee->cfg.value[PCI_REG_ROM_BAR_BYTE0] & 0x01) && addr >= banshee->bios_rom.mapping.base && addr < (banshee->bios_rom.mapping.base + banshee->bios_rom.sz)) {
         return rom_readl(addr & (banshee->bios_rom.sz - 1), &banshee->bios_rom);
     }
     addr &= svga->decode_mask;
@@ -3212,349 +3214,59 @@ banshee_vsync_callback(svga_t *svga)
 }
 
 static uint8_t
-banshee_pci_read(int func, int addr, UNUSED(int len), void *priv)
+banshee_pci_read(int func, int addr, int len, void *priv)
 {
-    const banshee_t *banshee = (banshee_t *) priv;
-#if 0
-    svga_t *svga = &banshee->svga;
-#endif
-    uint8_t ret = 0;
+    banshee_t *banshee = (banshee_t *) priv;
 
-    if (func)
-        return 0xff;
-#if 0
-    banshee_log("Banshee PCI read %08X  ", addr);
-#endif
-    switch (addr) {
-        case 0x00:
-            ret = 0x1a;
-            break; /*3DFX*/
-        case 0x01:
-            ret = 0x12;
-            break;
+    return func ? 0xff : voodoo_cfg_read(&banshee->cfg, addr, len);
+}
 
-        case 0x02:
-            ret = (banshee->type == TYPE_BANSHEE) ? 0x03 : 0x05;
-            break;
-        case 0x03:
-            ret = 0x00;
-            break;
+/* Places the chip where its command register, BARs and ROM BAR say: the VGA and extended I/O ports, the register
+   and LFB apertures, the ROM. */
+static void
+banshee_decode(banshee_t *banshee)
+{
+    const voodoo_cfg_t *cfg = &banshee->cfg;
 
-        case 0x04:
-            ret = banshee->pci_regs[0x04] & 0x27;
-            break;
+    io_removehandler(0x03a0, 0x0040, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+    if (banshee->ioBaseAddr)
+        io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
 
-        case 0x06:
-            ret = PCI_STATUS_L_CAPAB | (banshee->agp ? PCI_STATUS_L_66MHZ : 0);
-            break;
+    banshee->memBaseAddr0 = voodoo_cfg_dword(cfg, PCI_REG_BAR0_BYTE0) & ~0xfu;
+    banshee->memBaseAddr1 = voodoo_cfg_dword(cfg, PCI_REG_BAR1_BYTE0) & ~0xfu;
+    banshee->ioBaseAddr   = voodoo_cfg_dword(cfg, PCI_REG_BAR2_BYTE0) & ~0x3u;
+    banshee_log("Banshee ioBaseAddr=%08x\n", banshee->ioBaseAddr);
 
-        case 0x07:
-            ret = banshee->pci_regs[0x07] & 0x36;
-            break;
-
-        case 0x08:
-            ret = (banshee->type == TYPE_BANSHEE) ? 3 : 1;
-            break; /*Revision ID*/
-        case 0x09:
-            ret = 0;
-            break; /*Programming interface*/
-
-        case 0x0a:
-            ret = 0x00;
-            break; /*Supports VGA interface*/
-        case 0x0b:
-            ret = 0x03;
-            break;
-
-        case 0x0d:
-            ret = banshee->pci_regs[0x0d] & 0xf8;
-            break;
-
-        case 0x10:
-            ret = 0x00;
-            break; /*memBaseAddr0*/
-        case 0x11:
-            ret = 0x00;
-            break;
-        case 0x12:
-            ret = 0x00;
-            break;
-        case 0x13:
-            ret = banshee->memBaseAddr0 >> 24;
-            break;
-
-        case 0x14:
-            ret = 0x00;
-            break; /*memBaseAddr1*/
-        case 0x15:
-            ret = 0x00;
-            break;
-        case 0x16:
-            ret = 0x00;
-            break;
-        case 0x17:
-            ret = banshee->memBaseAddr1 >> 24;
-            break;
-
-        case 0x18:
-            ret = 0x01;
-            break; /*ioBaseAddr*/
-        case 0x19:
-            ret = banshee->ioBaseAddr >> 8;
-            break;
-        case 0x1a:
-            ret = banshee->ioBaseAddr >> 16;
-            break;
-        case 0x1b:
-            ret = banshee->ioBaseAddr >> 24;
-            break;
-
-        /*Subsystem vendor ID*/
-        case 0x2c:
-            ret = banshee->pci_regs[0x2c];
-            break;
-        case 0x2d:
-            ret = banshee->pci_regs[0x2d];
-            break;
-        case 0x2e:
-            ret = banshee->pci_regs[0x2e];
-            break;
-        case 0x2f:
-            ret = banshee->pci_regs[0x2f];
-            break;
-
-        case 0x30:
-            ret = banshee->pci_regs[0x30] & 0x01;
-            break; /*BIOS ROM address*/
-        case 0x31:
-            ret = 0x00;
-            break;
-        case 0x32:
-            ret = banshee->pci_regs[0x32];
-            break;
-        case 0x33:
-            ret = banshee->pci_regs[0x33];
-            break;
-
-        case 0x34:
-            ret = banshee->agp ? 0x54 : 0x60;
-            break;
-
-        case 0x3c:
-            ret = banshee->pci_regs[0x3c];
-            break;
-
-        case 0x3d:
-            ret = 0x01;
-            break; /*INTA*/
-
-        case 0x3e:
-            ret = 0x04;
-            break;
-        case 0x3f:
-            ret = 0xff;
-            break;
-
-        case 0x40:
-            ret = 0x01;
-            break;
-
-        case 0x50:
-            ret = banshee->pci_regs[0x50];
-            break;
-
-        case 0x54:
-            ret = 0x02;
-            break;
-        case 0x55:
-            ret = 0x60;
-            break;
-        case 0x56:
-            ret = 0x10;
-            break; /* assumed AGP 1.0 */
-
-        case 0x58:
-            ret = (banshee->type == TYPE_BANSHEE) ? 0x21 : 0x23;
-            break;
-        case 0x59:
-            ret = 0x02;
-            break;
-        case 0x5b:
-            ret = 0x07;
-            break;
-
-        case 0x5c:
-            ret = banshee->pci_regs[0x5c];
-            break;
-        case 0x5d:
-            ret = banshee->pci_regs[0x5d];
-            break;
-        case 0x5e:
-            ret = banshee->pci_regs[0x5e];
-            break;
-        case 0x5f:
-            ret = banshee->pci_regs[0x5f];
-            break;
-
-        case 0x60:
-            ret = 0x01;
-            break;
-        case 0x62:
-            ret = 0x21;
-            break;
-
-        case 0x64:
-            ret = banshee->pci_regs[0x64];
-            break;
-        case 0x65:
-            ret = banshee->pci_regs[0x65];
-            break;
-        case 0x66:
-            ret = banshee->pci_regs[0x66];
-            break;
-        case 0x67:
-            ret = banshee->pci_regs[0x67];
-            break;
-
-        default:
-            break;
+    if (cfg->value[PCI_REG_COMMAND] & PCI_COMMAND_IO) {
+        if (!(banshee->svga.miscout & 0x01))
+            io_sethandler(0x03a0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+        io_sethandler(0x03c0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+        if (banshee->ioBaseAddr)
+            io_sethandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
     }
-#if 0
-    banshee_log("%02X\n", ret);
-#endif
-    return ret;
+
+    if (banshee->has_bios) {
+        const uint32_t rom = voodoo_cfg_dword(cfg, PCI_REG_ROM_BAR_BYTE0);
+
+        if (rom & 0x01) {
+            banshee_log("Banshee bios_rom enabled at %08x\n", rom & ~0xffffu);
+            mem_mapping_set_addr(&banshee->bios_rom.mapping, rom & ~0xffffu, 0x10000);
+            mem_mapping_enable(&banshee->bios_rom.mapping);
+        } else {
+            banshee_log("Banshee bios_rom disabled\n");
+            mem_mapping_disable(&banshee->bios_rom.mapping);
+        }
+    }
+    banshee_updatemapping(banshee);
 }
 
 static void
 banshee_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     banshee_t *banshee = (banshee_t *) priv;
-#if 0
-    svga_t *svga = &banshee->svga;
-#endif
 
-    if (func)
-        return;
-#if 0
-    banshee_log("Banshee write %08X %02X %04X:%08X\n", addr, val, CS, cpu_state.pc);
-#endif
-    switch (addr) {
-        case 0x00:
-        case 0x01:
-        case 0x02:
-        case 0x03:
-        case 0x08:
-        case 0x09:
-        case 0x0a:
-        case 0x0b:
-        case 0x3d:
-        case 0x3e:
-        case 0x3f:
-            return;
-
-        case PCI_REG_COMMAND:
-            if (val & PCI_COMMAND_IO) {
-                io_removehandler(0x03a0, 0x0040, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
-                if (banshee->ioBaseAddr)
-                    io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
-
-                if (!(banshee->svga.miscout & 0x01))
-                    io_sethandler(0x03a0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
-                io_sethandler(0x03c0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
-                if (banshee->ioBaseAddr)
-                    io_sethandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
-            } else {
-                io_removehandler(0x03a0, 0x0040, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
-                io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
-            }
-            banshee->pci_regs[PCI_REG_COMMAND] = val & 0x27;
-            banshee_updatemapping(banshee);
-            return;
-        case 0x07:
-            banshee->pci_regs[0x07] = val & 0x3e;
-            return;
-        case 0x0d:
-            banshee->pci_regs[0x0d] = val & 0xf8;
-            return;
-
-        case 0x13:
-            banshee->memBaseAddr0 = (val & 0xfe) << 24;
-            banshee_updatemapping(banshee);
-            return;
-
-        case 0x17:
-            banshee->memBaseAddr1 = (val & 0xfe) << 24;
-            banshee_updatemapping(banshee);
-            return;
-
-        case 0x19:
-            if (banshee->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)
-                io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
-            banshee->ioBaseAddr &= 0xffff00ff;
-            banshee->ioBaseAddr |= val << 8;
-            if ((banshee->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) && banshee->ioBaseAddr)
-                io_sethandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
-            banshee_log("Banshee ioBaseAddr=%08x\n", banshee->ioBaseAddr);
-            return;
-
-        case 0x1a:
-            banshee->ioBaseAddr &= 0xff00ffff;
-            banshee->ioBaseAddr |= val << 16;
-            break;
-
-        case 0x1b:
-            banshee->ioBaseAddr &= 0x00ffffff;
-            banshee->ioBaseAddr |= val << 24;
-            break;
-
-        case 0x30:
-        case 0x32:
-        case 0x33:
-            if (!banshee->has_bios)
-                return;
-            banshee->pci_regs[addr] = val;
-            if (banshee->pci_regs[0x30] & 0x01) {
-                uint32_t biosaddr = (banshee->pci_regs[0x32] << 16) | (banshee->pci_regs[0x33] << 24);
-                banshee_log("Banshee bios_rom enabled at %08x\n", biosaddr);
-                mem_mapping_set_addr(&banshee->bios_rom.mapping, biosaddr, 0x10000);
-                mem_mapping_enable(&banshee->bios_rom.mapping);
-            } else {
-                banshee_log("Banshee bios_rom disabled\n");
-                mem_mapping_disable(&banshee->bios_rom.mapping);
-            }
-            return;
-        case 0x3c:
-        case 0x50:
-        case 0x65:
-        case 0x67:
-            banshee->pci_regs[addr] = val;
-            return;
-
-        case 0x5c:
-            /* The rates the status register (58h) offers and 4G; 4x is
-               not one of them (AGP 2.0 6.1.10: unimplemented fields read 0). */
-            banshee->pci_regs[0x5c] = val & ((banshee->type == TYPE_BANSHEE) ? 0x21 : 0x23);
-            return;
-
-        case 0x5d:
-            banshee->pci_regs[0x5d] = val & 0x03;
-            return;
-
-        case 0x5f:
-            banshee->pci_regs[0x5f] = val;
-            return;
-
-        case 0x64:
-            banshee->pci_regs[0x64] = val & 0x03;
-            return;
-
-        case 0x66:
-            banshee->pci_regs[0x66] = val & 0xc0;
-            return;
-
-        default:
-            break;
-    }
+    if (!func && voodoo_cfg_write(&banshee->cfg, addr, val) && voodoo_cfg_decodes(addr))
+        banshee_decode(banshee);
 }
 
 static void *
@@ -3643,6 +3355,7 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
         banshee->dramInit1 = 1 << 30; /*SDRAM*/
     banshee->svga.decode_mask = 0x1ffffff;
 
+    voodoo_cfg_init_h3(&banshee->cfg, voodoo_type == VOODOO_3, banshee->agp, banshee->has_bios, banshee_status, banshee);
     if (banshee->has_bios)
         pci_add_card(banshee->agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, banshee_pci_read, banshee_pci_write, banshee, &banshee->pci_slot);
     else
@@ -3721,82 +3434,82 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     switch (type) {
         case TYPE_BANSHEE:
             if (has_sgram) {
-                banshee->pci_regs[0x2c] = 0x1a;
-                banshee->pci_regs[0x2d] = 0x12;
-                banshee->pci_regs[0x2e] = 0x04;
-                banshee->pci_regs[0x2f] = 0x00;
+                banshee->cfg.value[0x2c] = 0x1a;
+                banshee->cfg.value[0x2d] = 0x12;
+                banshee->cfg.value[0x2e] = 0x04;
+                banshee->cfg.value[0x2f] = 0x00;
             } else {
-                banshee->pci_regs[0x2c] = 0x02;
-                banshee->pci_regs[0x2d] = 0x11;
-                banshee->pci_regs[0x2e] = 0x17;
-                banshee->pci_regs[0x2f] = 0x10;
+                banshee->cfg.value[0x2c] = 0x02;
+                banshee->cfg.value[0x2d] = 0x11;
+                banshee->cfg.value[0x2e] = 0x17;
+                banshee->cfg.value[0x2f] = 0x10;
             }
             break;
 
         case TYPE_QUANTUM3D_RAVEN:
             /* This case basically exists only to set the subsystem ID correctly for SF: Rush, a vendor-locked game. */
             /*  We set the type back to TYPE_BANSHEE so the card behaves as a regular Banshee (no 3D glasses emulation). */
-            banshee->pci_regs[0x2c] = 0x9c;
-            banshee->pci_regs[0x2d] = 0x13;
-            banshee->pci_regs[0x2e] = banshee->agp ? 0x16 : 0x17;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x9c;
+            banshee->cfg.value[0x2d] = 0x13;
+            banshee->cfg.value[0x2e] = banshee->agp ? 0x16 : 0x17;
+            banshee->cfg.value[0x2f] = 0x00;
             banshee->type = TYPE_BANSHEE;
             break;
 
         case TYPE_V3_1000:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x52;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x52;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_V3_2000:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x30;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x30;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_V3_3000:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x3a;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x3a;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_V3_3500:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x60;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x60;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_V3_3500_COMPAQ:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x4f;
-            banshee->pci_regs[0x2f] = 0x12;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x4f;
+            banshee->cfg.value[0x2f] = 0x12;
             break;
 
         case TYPE_V3_3500_SI:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x61;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x61;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_VELOCITY100:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x4b;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x4b;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         case TYPE_VELOCITY200:
-            banshee->pci_regs[0x2c] = 0x1a;
-            banshee->pci_regs[0x2d] = 0x12;
-            banshee->pci_regs[0x2e] = 0x54;
-            banshee->pci_regs[0x2f] = 0x00;
+            banshee->cfg.value[0x2c] = 0x1a;
+            banshee->cfg.value[0x2d] = 0x12;
+            banshee->cfg.value[0x2e] = 0x54;
+            banshee->cfg.value[0x2f] = 0x00;
             break;
 
         default:
