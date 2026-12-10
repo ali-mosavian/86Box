@@ -833,9 +833,10 @@ banshee_host_data(voodoo_t *voodoo, uint32_t data)
    its two extents, the other stepping where an error that starts at half the longer falls below 0. A line draws its
    last pixel and a polyline's segment leaves it to the next.
 
-   The foreground colour is the source, and the pattern is the stipple's: the bit of lineStipple at the stipple's
-   position (every bit set without STIPPLE_LINE) gives the foreground or the background, or with TRANS_MONO a clear
-   bit leaves the pixel as it is. A bit lasts the repeat count's pixels and one more, and the bit after the mask's
+   The stipple picks the source ("colorFore will be used in the ROP in place of source data"): the bit of lineStipple
+   at the stipple's position (every bit set without STIPPLE_LINE) gives the foreground or the background, or with
+   TRANS_MONO a clear bit leaves the pixel as it is; P is the pattern at the pixel, as a fill's. 3dfx's Windows 9x
+   driver draws styled pens by ROPs of S. A bit lasts the repeat count's pixels and one more, and the bit after the mask's
    last is bit 0. The position moves on past the pixels drawn, a polyline segment's last pixel not among them, and
    stays for the next line (Banshee r1.1 lineStyle's pseudo-code steps it a pixel generated). */
 static void
@@ -877,6 +878,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
         stipple.transparent = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) != 0;
         stipple.foreground  = voodoo->banshee_blt.colorFore;
         stipple.background  = voodoo->banshee_blt.colorBack;
+        stipple.operand     = GFX3D_LINE_SOURCE;
         /* the line's bounds, for the rows the display draws again */
         voodoo_gfx3d_rect(&bounds, MIN(voodoo->banshee_blt.srcX, voodoo->banshee_blt.dstX), 1, dx + 1,
                           MIN(voodoo->banshee_blt.srcY, voodoo->banshee_blt.dstY), 1, dy + 1);

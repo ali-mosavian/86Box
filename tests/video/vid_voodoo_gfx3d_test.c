@@ -1827,6 +1827,38 @@ check_banshee_source_key(voodoo_t *voodoo)
     }
 }
 
+/* A line's stipple picks its source, the colour the ROP takes as S: the foreground where the stipple's bit is set,
+   else the background, or with TRANS_MONO nothing; P is the pattern at each pixel, as a fill's ("colorFore will be
+   used in the ROP in place of source data"). 3dfx's Windows 9x driver draws styled pens so, by ROPs of S. A line by
+   P xor S over 0, and a transparent one by the pattern alone, through a colour pattern of a value a pixel. Found by
+   tdreg's 2d suite: the stipple stood in for the pattern, and dashed pens drew solid. */
+static void
+check_banshee_line_source(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    for (uint32_t i = 0; i < 32; i++)
+        voodoo_2d_reg_writel(voodoo, 0x100 + i * 4, (0x4000 + i * 2) | ((0x4001 + i * 2) << 16));
+    voodoo_2d_reg_writel(voodoo, 0x64, 0x07ff);
+    voodoo_2d_reg_writel(voodoo, 0x60, 0xf800);
+    voodoo_2d_reg_writel(voodoo, 0x3c, 0x5);
+    for (int t = 0; t < 2; t++) {
+        const int y = 5 + 2 * t;
+
+        voodoo_2d_reg_writel(voodoo, 0x40, 3 << 8); /* four bits of a pixel each, from bit 0 */
+        voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(10, y));
+        voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(25, y));
+        voodoo_2d_reg_writel(voodoo, 0x70,
+                             COMMAND_CMD_LINE | COMMAND_INITIATE | COMMAND_STIPPLE_LINE | (t ? (COMMAND_TRANS_MONO | (0xf0u << 24)) : (0x96u << 24)));
+        for (int x = 10; x <= 25; x++) {
+            const int      set = (0x5 >> ((x - 10) % 4)) & 1;
+            const uint16_t pat = (uint16_t) (0x4000 + (y % 8) * 8 + x % 8);
+
+            b2d_expect(voodoo, t ? "transparent stippled line by P" : "stippled line by P xor S", x, y,
+                       t ? (set ? pat : 0) : (uint16_t) (pat ^ (set ? 0x07ff : 0xf800)));
+        }
+    }
+}
+
 #define B2D_SOURCE 0x80000u
 
 /* The texel pixel i along an axis of a stretch reads, by the engine's count: the error falls by the source's size a
@@ -3625,6 +3657,7 @@ main(int argc, char **argv)
         check_banshee_reg_readback(voodoo);
         check_banshee_dst_advance(voodoo);
         check_banshee_source_key(voodoo);
+        check_banshee_line_source(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_centres(voodoo);
         check_banshee_stretch_launch(voodoo);

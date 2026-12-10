@@ -398,7 +398,9 @@ as a swap by a screen-to-screen blit is.
   falls by the source's size a pixel and steps the source below 0. By
   the engine's own term a pixel reads the texel under its centre. It
   draws to the right, and down the screen or with DY up it.
-- A line is a pixel a step along its longer extent. Its stipple keeps
+- A line is a pixel a step along its longer extent. Its stipple picks
+  the source the ROP takes, the foreground or the background (nothing
+  with TRANS_MONO); P is the pattern, as a fill's. The stipple keeps
   its position from line to line, past each pixel drawn: a line's last
   pixel counts, a polyline segment's, which it does not draw, does not.
 - Between 16, 24 and 32 bits a blit converts its source: fewer bits a
@@ -438,6 +440,11 @@ with a test:
   term automatically"). The blitter started down the screen from the
   low 16 bits of bresError0, whatever bit 31, less what the stretch
   before had left, and across from half the size alone.
+- A line's stipple picks its source, not its pattern ("colorFore will
+  be used in the ROP in place of source data"): 3dfx's 9x driver draws
+  styled pens by ROPs of S. The blitter took the stipple's colours as P
+  and the foreground as S, so dashed pens drew solid and a line ignored
+  its pattern. Found by tdreg's 2d-line-styled and 2d-line-strip.
 - By its own term a stretch reads the texel under each pixel's centre,
   never outside its source: 3dfx's NT 4.0 driver repeats a row it has
   stretched on the CPU, itself sampling centres, by a stretch of that
