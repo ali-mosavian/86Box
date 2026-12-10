@@ -1377,6 +1377,7 @@ clear_cell(const tdg_board *board, const tdg_case *c, tdg_expect *e)
             y = TDG_Y + i / TDG_W;
             if (x < f[k].left || x >= f[k].right || y < f[k].top || y >= f[k].bottom)
                 continue;
+            e->drawn[i] = 1;
             if (f[k].rgb) {
                 e->cell.color[i] = to_565(col);
                 e->full[i]       = TDG_ARGB(col.a, col.r, col.g, col.b);
@@ -1482,6 +1483,7 @@ take(tdg_expect *e, int p, const readings *r, int engine)
         e->aux_slack[p] = 1;
     }
     if (r->po.drawn) {
+        e->drawn[p] = 1;
         /* the RGB mask does not keep a pixel out of fbiPixelsOut (5.35) */
         e->counts.in += (u32) engine;
         if (r->po.failed == 1)
@@ -1548,6 +1550,7 @@ lfb_direct(const tdg_state *s, const tdg_lfb *l, int x, int y, tdg_expect *e)
     rgba col;
 
     lfb_values(l, x, y, &col, &depth);
+    e->drawn[p] = 1;
     if (carries & TDG_LFB_COLOR) {
         e->cell.color[p] = to_565(col);
         e->full[p]       = TDG_ARGB(col.a, col.r, col.g, col.b);
@@ -1639,6 +1642,7 @@ tdg_ref_run(const tdg_board *board, const tdg_case *asked, const tdg_cell *befor
         e->cell.aux[i]   = before->aux[i];
         e->sure[i] = e->aux_sure[i] = 1;
         e->slack[i] = e->aux_slack[i] = 0;
+        e->drawn[i] = 0;
         e->full[i] = argb_of_565(before->color[i]);
     }
     e->counts.in = e->counts.chroma_fail = e->counts.z_fail = e->counts.a_fail = e->counts.out = 0;

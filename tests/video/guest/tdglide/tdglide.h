@@ -263,6 +263,7 @@ typedef struct tdg_expect {
     u8         slack[TDG_PIXELS]; /* the colour's slack */
     u8         aux_sure[TDG_PIXELS];
     u8         aux_slack[TDG_PIXELS];
+    u8         drawn[TDG_PIXELS]; /* the case reaches the pixel: its primitive covers it, a fill or LFB write lands */
     u32        full[TDG_PIXELS];  /* the colour before it is cut to 5:6:5, for the dither check */
     tdg_counts counts;
     u32        counts_slack;      /* pixels whose counting the model is unsure of */

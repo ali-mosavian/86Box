@@ -44,8 +44,9 @@ goes on.
 | `DIFFER` | pixels differ; the log names the first one, its value and the model's |
 | `COUNTS` | the pixels match and only the counters (`grSstPerfStats`) differ |
 | `SKIP` | the board lacks what the case needs (a second TMU) |
-| `UNCHECKED` | the case asks for pixels but the model is sure of none of them, so it shows nothing |
+| `UNCHECKED` | the case asks for a buffer (colour or aux) but the model is sure of none of the pixels it draws there, so it shows nothing of it |
 
 Where the specifications leave a reading open (a texel edge or a bilinear weight's step, a test a step from
 flipping, an edge pixel, the LOD formula), the model runs every choice and leaves out of the comparison the pixels
-the choice changes.
+the choice changes. A convention under which the model is sure of none of the drawn pixels never wins over one
+that checks them.

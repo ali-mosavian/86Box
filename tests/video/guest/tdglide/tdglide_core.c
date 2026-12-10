@@ -120,8 +120,10 @@ write_bmp(tdg *t, const char *name, const tdg_cell *got, const tdg_expect *e, co
 typedef struct verdict {
     u32 checked, differ;         /* colour pixels */
     u32 aux_checked, aux_differ; /* depth or alpha pixels */
+    u32 drawn_checked, aux_drawn_checked; /* of those, the pixels the case reaches */
     u32 mean_differ;             /* 4x4 blocks whose mean is off (dithering) */
     int counts_differ;
+    int unchecked;               /* a buffer the case asks for has none of the pixels it reaches checked */
     int first, aux_first;        /* the first pixel that differs, -1 for none */
     u8  differs[TDG_PIXELS];
 } verdict;
@@ -154,6 +156,7 @@ judge(const tdg_case *c, const tdg_cell *got, const tdg_counts *gc, const tdg_ex
     for (i = 0; i < TDG_PIXELS; i++) {
         if ((c->checks & TDG_CHECK_COLOR) && e->sure[i]) {
             v->checked++;
+            v->drawn_checked += e->drawn[i];
             if (off565(got->color[i], e->cell.color[i], e->slack[i])) {
                 if (v->first < 0)
                     v->first = i;
@@ -165,6 +168,7 @@ judge(const tdg_case *c, const tdg_cell *got, const tdg_counts *gc, const tdg_ex
             int d = (int) got->aux[i] - (int) e->cell.aux[i];
 
             v->aux_checked++;
+            v->aux_drawn_checked += e->drawn[i];
             if (d > e->aux_slack[i] || -d > e->aux_slack[i]) {
                 if (v->aux_first < 0)
                     v->aux_first = i;
@@ -198,6 +202,14 @@ judge(const tdg_case *c, const tdg_cell *got, const tdg_counts *gc, const tdg_ex
                     v->mean_differ++;
             }
     }
+    /* a case that reaches no pixel (all clipped or culled) is checked by the pixels it leaves alone */
+    for (i = 0; i < TDG_PIXELS && !e->drawn[i]; i++)
+        ;
+    if (i == TDG_PIXELS)
+        v->unchecked = ((c->checks & TDG_CHECK_COLOR) && !v->checked) || ((c->checks & TDG_CHECK_AUX) && !v->aux_checked);
+    else
+        v->unchecked = ((c->checks & TDG_CHECK_COLOR) && !v->drawn_checked)
+                       || ((c->checks & TDG_CHECK_AUX) && !v->aux_drawn_checked);
     if (c->checks & TDG_CHECK_COUNTERS)
         v->counts_differ = count_off(gc->in, e->counts.in, e->counts_slack)
                            || count_off(gc->chroma_fail, e->counts.chroma_fail, e->counts_slack)
@@ -207,9 +219,20 @@ judge(const tdg_case *c, const tdg_cell *got, const tdg_counts *gc, const tdg_ex
 }
 
 static u32
-score(const verdict *v)
+differences(const verdict *v)
 {
     return v->differ + v->aux_differ + v->mean_differ + (u32) v->counts_differ;
+}
+
+/* How far a convention is from the drawing, the closest first: one that checks pixels the case reaches, by its
+   differences (0 a match), then one that checks none of them in a buffer the case asks for, which is no evidence
+   either way and so never wins over one that checks. */
+static u32
+score(const verdict *v)
+{
+    const u32 d = differences(v);
+
+    return v->unchecked ? 0x80000000UL + d : d;
 }
 
 /* ---- running a case ---- */
@@ -280,13 +303,13 @@ run_case(tdg *t, const tdg_case *c)
     }
     if (!score(&best_v))
         t->conv_first = best;
-    /* the pixels decide DIFFER; counters alone that differ are COUNTS; a case that asks for pixels and has none the
-       model is sure of shows nothing, whatever its counters do */
+    /* the pixels decide DIFFER; counters alone that differ are COUNTS; a case that asks for a buffer and has none of
+       the pixels it reaches there checked shows nothing of it, whatever its counters do */
     pixels = best_v.differ + best_v.aux_differ + best_v.mean_differ;
     if (pixels) {
         word = "DIFFER";
         t->fail++;
-    } else if ((c->checks & (TDG_CHECK_COLOR | TDG_CHECK_AUX)) && !(best_v.checked + best_v.aux_checked)) {
+    } else if (best_v.unchecked) {
         word = "UNCHECKED";
         t->unchecked++;
     } else if (best_v.counts_differ) {
