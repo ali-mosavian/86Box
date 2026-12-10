@@ -1830,17 +1830,35 @@ ref_line_step(gfx3d_line_pattern_t *pat)
     pat->position = (((uint64_t) pat->position + 1) < length) ? (pat->position + 1) : 0;
 }
 
+/* P, S and K at a line's pixel (x, y): P from its pattern, or the blit's at the pixel without one or with one that
+   gives S and K; S and K from the blit's solid source with the pattern's value for its value where the pattern gives
+   them, else from the source as the top left pixel of a rectangle at texel (0, 0). 0 where nothing is stored. */
+static int
+ref_line_operands(const gfx3d_blit_t *op, const gfx3d_line_pattern_t *pat, int x, int y, const gfx3d_memory_t *src,
+                  const gfx3d_memory_t *view, uint32_t *p, ref_sample_t *s)
+{
+    static const gfx3d_blit_rect_t origin = { 0, 0, 1, 1, 0, 0 };
+    gfx3d_blit_t                   solid;
+
+    if (pat && (pat->operand == GFX3D_LINE_SOURCE)) {
+        solid = *op;
+        return ref_line_pattern(pat, &solid.source.value) && ref_pattern(&op->pattern, x, y, p)
+            && ref_source(&solid, &origin, 0, 0, src, view, s);
+    }
+    return (pat ? ref_line_pattern(pat, p) : ref_pattern(&op->pattern, x, y, p)) && ref_source(op, &origin, 0, 0, src, view, s);
+}
+
 /* A line's pixels in walk order, each read from the source as the top left pixel of a rectangle at texel (0, 0);
-   leaves the pattern past the walk. Without a pattern, P is the blit's at each pixel. */
+   leaves the pattern past the walk. Without a pattern, or with one that gives S and K, P is the blit's at each
+   pixel. */
 static void
 ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
               gfx3d_line_pattern_t *pattern)
 {
-    static const gfx3d_blit_rect_t origin = { 0, 0, 1, 1, 0, 0 };
-    const gfx3d_memory_t          *dst    = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
-    const gfx3d_memory_t          *src    = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
-    uint8_t                       *copy   = (uint8_t *) malloc(src->size);
-    const gfx3d_memory_t           held   = { copy, src->size };
+    const gfx3d_memory_t *dst  = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
+    const gfx3d_memory_t *src  = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
+    uint8_t              *copy = (uint8_t *) malloc(src->size);
+    const gfx3d_memory_t  held = { copy, src->size };
     /* as copied: the source as memory held it before the line */
     const gfx3d_memory_t *view  = (op->order == GFX3D_BLIT_AS_COPIED) ? &held : src;
     int64_t               x     = walk->x;
@@ -1853,8 +1871,7 @@ ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_lin
         ref_sample_t s;
 
         if (ref_draws(op) && ref_covered(op, (int) x, (int) y)
-            && (pattern ? ref_line_pattern(pattern, &p) : ref_pattern(&op->pattern, (int) x, (int) y, &p))
-            && ref_source(op, &origin, 0, 0, src, view, &s))
+            && ref_line_operands(op, pattern, (int) x, (int) y, src, view, &p, &s))
             ref_pixel(op, dst, (int) x, (int) y, p, &s, NULL, op->write_mask);
         if (pattern)
             ref_line_step(pattern);
@@ -2214,6 +2231,8 @@ random_line_of(const gfx3d_blit_t *op, gfx3d_line_walk_t *walk, gfx3d_line_patte
         return NULL;
     random_walk(walk);
     random_line_pattern(pattern, gfx3d_bytes_per_pixel(op->dst.format));
+    /* a solid source's value from the pattern at times */
+    pattern->operand = ((op->source.kind == GFX3D_BLIT_SRC_SOLID) && (next() % 2)) ? GFX3D_LINE_SOURCE : GFX3D_LINE_PATTERN;
     return walk;
 }
 

@@ -590,6 +590,18 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
         sample_surface(b, r, i, j, out, 0);
 }
 
+/* S and K of a solid source of value at pixel i, j of rectangle r. */
+static void
+solid_at(const blit_t *b, uint32_t value, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
+{
+    out->stores = 1;
+    out->argb   = 0;
+    out->s      = b->triples ? triple_byte(b, value, (int) ((uint32_t) r->left + i)) : value;
+    out->k      = out->s;
+    if (b->blends) /* at factor bits: the sample S's top 8 bits, alpha FFh */
+        out->argb = blend_source(b, 0xff000000 | top8_of(out->s), i, j);
+}
+
 /* S and K at pixel i, j of rectangle r. */
 static void
 source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
@@ -603,8 +615,8 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
     out->argb   = 0;
     switch (src->kind) {
         case GFX3D_BLIT_SRC_SOLID:
-            out->s = b->triples ? triple_byte(b, src->value, (int) ((uint32_t) r->left + i)) : src->value;
-            break;
+            solid_at(b, src->value, r, i, j, out);
+            return;
         case GFX3D_BLIT_SRC_SURFACE:
             surface_at(b, r, i, j, out);
             return; /* its K is the raw texel */
@@ -1862,15 +1874,36 @@ one_pattern_value(const gfx3d_blit_t *op)
     return opaque(&op->pattern);
 }
 
+/* Whether a line's pattern gives S and K, P then being the blit's. */
+static int
+gives_source(const gfx3d_line_pattern_t *pat)
+{
+    return pat && (pat->operand == GFX3D_LINE_SOURCE);
+}
+
+/* S and K at a line's pixel from a pattern that gives them, at index i of line_index: the blit's solid source's
+   with the pattern's value; 0 where the pattern stores nothing. */
+static int
+line_source_at(const blit_t *b, const gfx3d_line_pattern_t *pat, unsigned int i, sample_t *out)
+{
+    uint32_t value;
+
+    if (!line_pattern_value(pat, i, &value))
+        return 0;
+    solid_at(b, value, &line_source, 0, 0, out);
+    return 1;
+}
+
 /* LINE: S and K fixed along the line, and each P of the pattern storing a value or nothing whatever D holds; without
-   a pattern, the blit's one P. */
+   a pattern, or with one that gives each S and K, the blit's one P. */
 static int
 line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
 {
     const unsigned int count = !pat ? 1 : ((pat->kind == GFX3D_PATTERN_COLOR) ? 8 : ((pat->kind == GFX3D_PATTERN_MONO) ? 2 : 1));
+    const int          gives = gives_source(pat);
     sample_t           sample;
 
-    if (((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source)) || (!pat && !one_pattern_value(b->op)))
+    if (((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source)) || ((!pat || gives) && !one_pattern_value(b->op)))
         return 0;
     /* the source as memory holds it before the line, which is how the line reads it; a colour into 4:2:2 packs at
        each pixel's place */
@@ -1879,7 +1912,7 @@ line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
         return 0;
     for (unsigned int i = 0; i < count; i++) {
         uint32_t  p  = b->op->pattern.foreground;
-        const int at = pat ? line_pattern_value(pat, i, &p) : 1;
+        const int at = gives ? line_source_at(b, pat, i, &sample) : (pat ? line_pattern_value(pat, i, &p) : 1);
 
         b->stores[i] = (sample.stores && at) ? fixed_store(b, p, sample.s, sample.k, &b->value[i]) : 0;
         if (b->stores[i] < 0)
@@ -3184,39 +3217,49 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
         walk_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse);
 }
 
-/* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE; P from its pattern, or without
-   one from the blit's at the pixel. */
+/* P, S and K at a line's pixel (x, y), its pattern, if any, at index i of line_index: P from the pattern, or the
+   blit's at the pixel without one or with one that gives S and K; S and K from the pattern that gives them, else
+   sample as the line set it up, or walked as the pixel finds the source. 0 where nothing is stored. */
+static int
+line_operands(const blit_t *b, const gfx3d_line_pattern_t *pat, unsigned int i, int x, int y, uint32_t *p, sample_t *sample)
+{
+    if (gives_source(pat))
+        return line_source_at(b, pat, i, sample) && pattern_at(&b->op->pattern, x, y, p);
+    if (!(pat ? line_pattern_value(pat, i, p) : pattern_at(&b->op->pattern, x, y, p)))
+        return 0;
+    if (b->op->order == GFX3D_BLIT_WALKED)
+        source_at(b, &line_source, 0, 0, sample);
+    return 1;
+}
+
+/* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE; P, S and K as line_operands. */
 static void
 blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
 {
     const gfx3d_blit_t  *op = b->op;
     gfx3d_line_walk_t    w  = *walk;
-    gfx3d_line_pattern_t pat;
+    gfx3d_line_pattern_t  pat = pattern ? *pattern : (gfx3d_line_pattern_t) { 0 };
+    gfx3d_line_pattern_t *at  = pattern ? &pat : NULL; /* the pattern as the walk moves it on */
     gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
     sample_t             sample;
     uint32_t             p;
 
-    if (pattern)
-        pat = *pattern;
     /* the source as memory held it before the line; walked, as each pixel finds it */
     if (b->path != PATH_LINE)
         source_at(b, &line_source, 0, 0, &sample);
     for (unsigned int n = 0; n < walk->pixels; n++) {
         if (inside_bounds(op, w.x, w.y) && clip_runs(op, w.y, w.x, w.x + 1, runs)) {
-            const unsigned int i = pattern ? line_index(&pat) : 0;
+            const unsigned int i = at ? line_index(at) : 0;
 
             if (b->path == PATH_LINE) {
                 if (b->stores[i])
                     write_pixel(b->dst_mem, op->dst.wrap, op->dst.buffer.byte_xor, gfx3d_address(&op->dst.buffer, w.x, w.y, b->bytes), b->bytes,
                                 b->value[i]);
-            } else if (pattern ? line_pattern_value(&pat, i, &p) : pattern_at(&op->pattern, w.x, w.y, &p)) {
-                if (op->order == GFX3D_BLIT_WALKED)
-                    source_at(b, &line_source, 0, 0, &sample);
+            } else if (line_operands(b, at, i, w.x, w.y, &p, &sample))
                 draw_pixel(b, w.x, w.y, p, &sample, NULL);
-            }
         }
-        if (pattern)
-            gfx3d_line_pattern_advance(&pat, 1);
+        if (at)
+            gfx3d_line_pattern_advance(at, 1);
         walk_step(&w);
     }
 }
