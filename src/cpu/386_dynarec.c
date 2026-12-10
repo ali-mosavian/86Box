@@ -1363,7 +1363,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
     uint64_t oldtsc;
     uint64_t delta;
 
-    int32_t cyc_period = cycs / (force_10ms ? 2000 : 200); /*5us*/
+    int32_t cyc_period = cycs / (force_10ms ? 200 : 20); /*50us*/
 
     cycles_main += cycs;
     while (cycles_main > 0) {
