@@ -1,8 +1,9 @@
 name: Save build environment
 description: >-
-  Pushes the environment the env-image action set up, once build.sh set up
-  its dependencies, as the image for the current inputs. Builds of main also
-  point main's image at it, which later builds of other inputs start from.
+  Pushes the environment the env-image action set up, once build.sh (or on
+  macOS runners, the setup-macports action) set up the dependencies, as the
+  image for the current inputs. Builds of main also point main's image at
+  it, which later builds of other inputs start from.
 
 inputs:
 
@@ -19,15 +20,16 @@ inputs:
     default: ""
 
   build-cache-dir:
-    description: The build-cache-dir output of the env-image action.
-    required: true
+    description: The build-cache-dir output of the env-image action, for Linux images.
+    default: ""
 
 runs:
 
   using: composite
 
   steps:
-    # Linux runs it in the container, where build.sh's cache is
+    # It runs in the container, where build.sh's cache is. MacPorts images
+    # have none.
     - name: Prepare build.sh's cache
       id: prepare
       if: inputs.push == 'true'
@@ -36,7 +38,7 @@ runs:
         IMAGE: ${{ inputs.image }}
         BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
       run: |
-        if $BUILD_ENV_RUN sh "$GITHUB_ACTION_PATH/prepare.sh" "$BUILD_CACHE_DIR" "$IMAGE"; then
+        if [ "$RUNNER_OS" = macOS ] || $BUILD_ENV_RUN sh "$GITHUB_ACTION_PATH/prepare.sh" "$BUILD_CACHE_DIR" "$IMAGE"; then
           echo "ready=true" >> "$GITHUB_OUTPUT"
         fi
 
@@ -56,8 +58,6 @@ runs:
     - name: Pack image
       if: runner.os == 'macOS' && steps.prepare.outputs.ready == 'true'
       shell: bash
-      env:
-        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
       run: |
         if [ -n "$(/opt/local/bin/port -q echo inactive)" ]; then
           sudo /opt/local/bin/port -N uninstall inactive
@@ -66,7 +66,7 @@ runs:
           --exclude opt/local/var/macports/build \
           --exclude opt/local/var/macports/distfiles \
           --exclude opt/local/var/macports/logs \
-          opt/local "${BUILD_CACHE_DIR#/}" | zstd -T0 -q -o "$RUNNER_TEMP/build-env.tar.zst"
+          opt/local | zstd -T0 -q -o "$RUNNER_TEMP/build-env.tar.zst"
 
     - name: Push image
       if: runner.os == 'macOS' && steps.prepare.outputs.ready == 'true'

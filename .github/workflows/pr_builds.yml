@@ -7,7 +7,10 @@ name: Pull request builds
 # The label name is also used in the concurrency group below, so keep both
 # in sync when renaming it.
 #
-# Windows builds are cross-compiled on Linux, against MSYS2's packages.
+# Windows and macOS builds are cross-compiled on Linux, against MSYS2's and
+# MacPorts' packages. MacPorts can only be set up on a Mac: the MacPorts job
+# does that when the dependency list changes, and the macOS builds wait for
+# it.
 #
 # Every build starts from an image of its environment in the repository's
 # container registry (see the env-image action): what build.sh installs and
@@ -74,7 +77,8 @@ permissions:
 jobs:
 
   # Determine the build ID once, so that it is the same across all builds of
-  # this run (including re-runs of failed builds, which reuse this output)
+  # this run (including re-runs of failed builds, which reuse this output),
+  # and what the MacPorts job has to set up
   prepare:
 
     name: Prepare build ID
@@ -83,8 +87,16 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    # Builds of main point main's MacPorts images at theirs
+    permissions:
+      contents: read
+      packages: write
+
     outputs:
       build_id: ${{ steps.build_id.outputs.build_id }}
+      macports: ${{ steps.macports_jobs.outputs.macports }}
+      sdk-key: ${{ steps.macports.outputs.sdk-key }}
+      sdk-missing: ${{ steps.sdk.outputs.cache-hit != 'true' }}
 
     steps:
       # Manual runs are named after the branch, reduced to characters that
@@ -101,6 +113,158 @@ jobs:
             name=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-')
           fi
           echo "build_id=$name.$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+
+      # The same files as the builds hash to name their images
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: .ci
+          persist-credentials: false
+
+      - name: Checkout actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Find MacPorts images
+        id: macports
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          get() { sed -n "s/^$1=//p"; }
+          image_sh=_workflow/.github/actions/env-image/image.sh
+          targets=
+          for arch in arm64 x86_64; do
+            macports=$(sh "$image_sh" macOS macOS "$arch")
+            cross=$(sh "$image_sh" Linux macOS "$arch")
+            image=$(get image <<< "$macports")
+            if oras manifest fetch "$image" > /dev/null 2>&1; then
+              missing=false
+              if [ "$GITHUB_REF" = refs/heads/main ]; then
+                main_image=$(get main-image <<< "$macports")
+                oras tag "$image" "${main_image##*:}" > /dev/null || echo "::warning::Could not point $main_image at $image."
+              fi
+            else
+              echo "No MacPorts image $image."
+              missing=true
+            fi
+            targets="$targets{\"arch\":\"$arch\",\"runner\":\"$(get macports-runner <<< "$cross")\",\"missing\":$missing},"
+          done
+          echo "targets=[${targets%,}]" >> "$GITHUB_OUTPUT"
+          echo "sdk-key=$(get sdk-key <<< "$cross")" >> "$GITHUB_OUTPUT"
+
+      - name: Look for the macOS SDK
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos-sdk.tar.zst
+          key: ${{ steps.macports.outputs.sdk-key }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
+      # The arm64 job saves the SDK, when it is missing
+      - name: List MacPorts jobs
+        id: macports_jobs
+        shell: bash
+        env:
+          TARGETS: ${{ steps.macports.outputs.targets }}
+          SDK_MISSING: ${{ steps.sdk.outputs.cache-hit != 'true' }}
+        run: |
+          jobs=$(jq -c --argjson sdk "$SDK_MISSING" '[.[] | select(.missing or ($sdk and .arch == "arm64"))]' <<< "$TARGETS")
+          echo "macports=$jobs" >> "$GITHUB_OUTPUT"
+
+  # macOS builds cross-compile against MacPorts' libraries and the SDK of a
+  # Mac's Xcode, which only a Mac can set up. This sets up what the prepare
+  # job found missing: an image of MacPorts with the dependencies, which
+  # only changes along with them, and the SDK.
+  macports:
+
+    name: "macOS ${{ matrix.target.arch }} MacPorts"
+
+    needs: prepare
+
+    if: needs.prepare.outputs.macports != '[]'
+
+    runs-on: ${{ matrix.target.runner }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.macports) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Checkout actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Set up build environment
+        id: env
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/env-image
+        with:
+          os: macOS
+          arch: ${{ matrix.target.arch }}
+
+      - name: Set up MacPorts
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/setup-macports
+        with:
+          arch: ${{ matrix.target.arch }}
+          source: ${{ steps.env.outputs.source }}
+          image: ${{ steps.env.outputs.image }}
+
+      - name: Save build environment
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/env-image-save
+        with:
+          image: ${{ steps.env.outputs.image }}
+          push: ${{ steps.env.outputs.source != 'exact' }}
+          main-image: ${{ github.ref == 'refs/heads/main' && steps.env.outputs.main-image || '' }}
+
+      # Apple's license does not allow sharing the SDK, so it goes in the
+      # Actions cache, which only this repository's workflows can read
+      - name: Pack macOS SDK
+        if: needs.prepare.outputs.sdk-missing == 'true' && matrix.target.arch == 'arm64'
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          echo "Packing $(basename "$(cd "$sdk" && pwd -P)")."
+          COPYFILE_DISABLE=1 tar -C "$sdk/" -cf - . | zstd -T0 -10 -q -o macos-sdk.tar.zst
+          ls -lh macos-sdk.tar.zst
+
+      - name: Save macOS SDK
+        if: needs.prepare.outputs.sdk-missing == 'true' && matrix.target.arch == 'arm64'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos-sdk.tar.zst
+          key: ${{ needs.prepare.outputs.sdk-key }}
+          enableCrossOsArchive: true
 
   build:
 
@@ -138,17 +302,8 @@ jobs:
           - os: Linux
             arch: arm64
             runner: ubuntu-26.04-arm
-          # Jenkins makes a single universal build, which requires both a
-          # native and an Intel MacPorts installation on one machine. Build
-          # each architecture on its own runner instead.
-          - os: macOS
-            arch: x86_64
-            runner: macos-15-intel
-          - os: macOS
-            arch: arm64
-            runner: macos-15
 
-    steps:
+    steps: &build_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,30 +325,23 @@ jobs:
         id: env
         uses: ./_workflow/.github/actions/env-image
         with:
+          os: ${{ matrix.target.os }}
           arch: ${{ matrix.target.arch }}
           msystem: ${{ matrix.target.msystem }}
 
-      - name: Set up MacPorts
-        if: matrix.target.os == 'macOS'
-        uses: ./_workflow/.github/actions/setup-macports
-        with:
-          arch: ${{ matrix.target.arch }}
-          source: ${{ steps.env.outputs.source }}
-          image: ${{ steps.env.outputs.image }}
-          build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
-
+      # The build containers come with ccache
       - name: Restore compiler cache
         id: ccache
         uses: ./_workflow/.github/actions/ccache
         with:
           name: ${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}
-          install: ${{ matrix.target.os == 'macOS' }}
+          install: false
 
       # Only fixed strings and the build ID (made of the pull request number
       # or the sanitized branch name, and a timestamp) end up in the build.sh
       # arguments, as it evaluates its CMake flags with eval. The image name
-      # as BUILD_TAG makes build.sh skip setting up what the image holds. On
-      # Linux runners, BUILD_ENV_RUN runs build.sh in the build container.
+      # as BUILD_TAG makes build.sh skip setting up what the image holds.
+      # BUILD_ENV_RUN runs build.sh in the build container.
       - name: Build
         id: build
         env:
@@ -260,3 +408,36 @@ jobs:
           path: _output/${{ steps.build.outputs.package }}.*
           archive: false
           if-no-files-found: error
+
+  # The same builds for macOS, once MacPorts is set up
+  build-macos:
+
+    name: "${{ matrix.target.os }} ${{ matrix.target.arch }} ${{ matrix.preset }}"
+
+    needs: [prepare, macports]
+
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.macports.result != 'failure' }}
+
+    runs-on: ${{ matrix.target.runner }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: ${{ fromJSON((contains(github.event.pull_request.labels.*.name, 'dev branch') || inputs.dev) && '["Regular", "Dev"]' || '["Regular"]') }}
+        target:
+          - os: macOS
+            arch: x86_64
+            runner: ubuntu-26.04
+          - os: macOS
+            arch: arm64
+            runner: ubuntu-26.04
+
+    steps: *build_steps

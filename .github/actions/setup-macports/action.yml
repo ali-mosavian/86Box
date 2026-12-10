@@ -1,9 +1,11 @@
 name: Set up MacPorts
 description: >-
-  Sets up MacPorts as build.sh needs it, after the env-image action: installs
-  MacPorts unless the image it pulled is the one for the current inputs,
-  extracts that image over it, and makes sure Qt is up to date and built
-  with Vulkan support.
+  Sets up MacPorts with the libraries of macOS builds, after the env-image
+  action: installs MacPorts unless the image it pulled is the one for the
+  current inputs, extracts that image over it, makes sure Qt is up to date
+  and built with Vulkan support, and installs the dependency list. Builds
+  cross-compile against an image of it on Linux, so build.sh does not run
+  here.
 
 inputs:
 
@@ -17,10 +19,6 @@ inputs:
 
   image:
     description: The image output of the env-image action.
-    required: true
-
-  build-cache-dir:
-    description: The build-cache-dir output of the env-image action.
     required: true
 
   macports-version:
@@ -56,16 +54,13 @@ runs:
         rm -f "$RUNNER_TEMP/macports.pkg"
         printf 'build_arch %s\nuniversal_archs\nui_interactive no\n' "$ARCH" | sudo tee -a /opt/local/etc/macports/macports.conf
 
-    # Extract over the fresh installation, if any, replacing it. build.sh's
-    # cache keeps its owner, the runner user, so build.sh can write to it.
+    # Extract over the fresh installation, if any, replacing it. Older
+    # images also hold build.sh's cache, which is left out.
     - name: Extract image
       if: inputs.source != 'none'
       shell: bash
-      env:
-        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
       run: |
-        mkdir -p "$BUILD_CACHE_DIR"
-        zstd -dc "$RUNNER_TEMP/build-env/build-env.tar.zst" | sudo tar -C / -xpf -
+        zstd -dc "$RUNNER_TEMP/build-env/build-env.tar.zst" | sudo tar -C / -xpf - opt/local
         rm -rf "$RUNNER_TEMP/build-env"
 
     # build.sh patches Qt to enable Vulkan support, which MoltenVK requires,
@@ -74,9 +69,9 @@ runs:
     # else.
     #
     # This also runs on main's image, as its Qt may be outdated after
-    # updating the ports tree. build.sh would then upgrade it to the binary
-    # archive without Vulkan support, since port install upgrades outdated
-    # dependencies.
+    # updating the ports tree. Installing the dependencies would then upgrade
+    # it to the binary archive without Vulkan support, since port install
+    # upgrades outdated dependencies.
     #
     # Building Qt takes 15 to 45 minutes, so every build is kept in the
     # registry as a MacPorts archive, named after the qtbase version, and
@@ -156,5 +151,37 @@ runs:
 
         if ! qt_has_vulkan; then
           echo "::error::Qt was built without Vulkan support."
+          exit 1
+        fi
+
+    # As build.sh does on Macs: wget is patched to leave out libproxy, which
+    # fails to build for older targets (MacPorts issue 69406), and a port
+    # that another version of blocks is deactivated or activated.
+    - name: Install dependencies
+      if: inputs.source != 'exact'
+      shell: bash
+      run: |
+        port=/opt/local/bin/port
+        portfile=$("$port" file wget)
+        sudo sed -i '' -e 's/--enable-libproxy/--disable-libproxy/g' -e 's/port:libproxy//g' "$portfile"
+
+        while :; do
+          sudo "$port" -N install $(cat .ci/dependencies_macports.txt) 2>&1 | tee "$RUNNER_TEMP/macports.log"
+          stuck=$(grep " cannot be built while another version of " "$RUNNER_TEMP/macports.log" | cut -d" " -f10)
+          if [ -n "$stuck" ]; then
+            sudo "$port" -N -f deactivate "$stuck"
+            continue
+          fi
+          stuck=$(grep " Please deactivate this port first, or " "$RUNNER_TEMP/macports.log" | cut -d" " -f5 | tr -d :)
+          if [ -n "$stuck" ]; then
+            sudo "$port" -N -f activate "$stuck"
+            continue
+          fi
+          break
+        done
+        rm -f "$RUNNER_TEMP/macports.log"
+
+        if ! grep -E '^QT\.gui\.enabled_features' /opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri | grep -w vulkan > /dev/null; then
+          echo "::error::Installing the dependencies replaced Qt with one without Vulkan support."
           exit 1
         fi
