@@ -278,9 +278,19 @@ family `pgraph_class_emu_d3d56.cc`):
   (`3d:D3D state across subchannels`). Before, the draw read the registers:
   nvclass's `53-clip-hv` and `53-target-*` cases, which send `53h` methods
   between the `55h` state and the draw, sampled the texel at 0. Whether the
-  chip's copy takes an MMIO write is not known; the model's does, so the
-  load of a channel that left a 2D colour in MISC32_0 takes that as its
-  texture offset.
+  chip's copy takes an MMIO write is not known. The RMs move the registers
+  alone (29.57 `nvHalGrUnloadChannelContext_NV04` reads MISC32_0–3 and
+  MISC24_0 with the rest of PGRAPH, `nvHalGrLoadChannelContext_NV04` writes
+  them back, nothing else), and XP's Direct3D shares the display driver's
+  channel and sends every state word again once subchannel 7 held another
+  object (`nvSetDx6MultiTextureState`), so a traced Direct3D 7–9 run on 6.50
+  drew nothing after a load before a new offset. The model's copy takes the
+  load: in nvclass's `55-chan-texture-offset` a `5Eh` colour leaves the red
+  texture's offset in MISC32_0, a second channel takes PGRAPH, the RM loads
+  the colour back (`BAR0 WRITE 40050Ch`), and the next draw, vertices only,
+  is red where a copy that kept the method's offset gives green (3.68, 6.50,
+  71.84, 72.14 and Linux 71.86 on NV4 and NV5). On hardware the case tells
+  the two apart.
 - W buffer (CONTROL bit 23): the depth is 1/RHW, not SZ, in unsigned fixed
   point over the zeta's range, held to 1. For D3DZB_USEW `nvSetDX6State`
   and `nvSetDx5TriangleState` (XP 29.57; 3.68 `sub_B00DC170`) set bit 23
@@ -332,8 +342,12 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
 - `314h` CONFIG sets the origin, filters and address modes (0 becomes 9)
   of both textures, BLEND's shading and factors, and CONTROL's Z test and
   write, compare, cull, dithering and colour writes; CONTROL1 and 2 become
-  `80h` and `222h`; the TNT keeps the word in MISC32_3. `318h` ALPHA sets
-  CONTROL bits 11:0 and the alpha test.
+  `80h` and `222h`; the TNT keeps the word in MISC32_3. The source mode
+  (bits 11:10) reaches no register but MISC32_3, so the model draws every
+  mode as mode 0; what the TNT draws is open (nvclass's `48-source-*` log
+  it). NV10 draws the modes through its combiners
+  ([Celsius chapter](nvidia-nv15-celsius.md#legacy-state-and-vertices)).
+  `318h` ALPHA sets CONTROL bits 11:0 and the alpha test.
 - The vertex words (`1000h` on, `20h` each) go to the TLV registers;
   FOG_TRI is 54h's specular word with the fog byte inverted. The last word
   stores them in slot FOG_TRI bits 3:0, its bits 23:0 in MISC24_1, and

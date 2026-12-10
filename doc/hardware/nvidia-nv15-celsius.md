@@ -1248,7 +1248,10 @@ the final combiner once.
 
 POINT_SIZE and LINE_WIDTH are in 1/8 pixel (Mesa writes size × 8; nouveau and
 Mesa initialize both to 8). LINE_WIDTH keeps nine bits from NV15 on and eight on
-NV10, whose RASTER still takes nine by MMIO (envytools' MthdCelsiusLineWidth). With point parameters enabled (`96h:0318h`), T&L
+NV10, whose RASTER still takes nine by MMIO (envytools' MthdCelsiusLineWidth).
+nvclass's `56-line-width-110` and `96-line-width-110` draw 110h eighths 34
+pixels wide on NV15 and 2 on NV10, and as wide again after a second channel
+made the RM save RASTER and load it back. With point parameters enabled (`96h:0318h`), T&L
 computes a per-vertex size (envytools' LT model; bypass keeps POINT_SIZE):
 
 ```text
@@ -1486,7 +1489,8 @@ or load set, all 0, leave the colour to the texture function, as the
 model's own Celsius draws do. So `48h`'s source mode 3 (RC_IN_ALPHA
 `20200000h`) draws alpha 1, modes 2 and 1 invert the alpha (RC_FINAL1 bit
 13), mode 1 the colour too (bit 5), and `48h` draws without fog on NV10:
-its final combiner reads spare0 alone (`3d:D3D0 source modes`). Before,
+its final combiner reads spare0 alone (`3d:D3D0 source modes`; nvclass's
+`48-source-*` under 3.68, 6.50, 71.84, 71.89 and Linux 71.86). Before,
 mode 3 matched no `54h` texture function and drew nothing, and modes 1 and
 2 drew as mode 0.
 
@@ -1495,7 +1499,15 @@ PGRAPH, so the registers read 0 and a channel's draw after a switch took
 the other channel's state (`3d:D3D state across a switch`, `3d:D3D Celsius
 registers`). Not modelled:
 
-- The bypass rows' arithmetic: the ring keeps the method's words.
+- The bypass rows' arithmetic: the ring keeps the method's words. envytools
+  leaves the legacy vertices' completion untested, and the RMs' rows do not
+  fit its bypass. 29.57's `nvHalGrInitDx5_NV10` sets a `94h`/`95h` channel's
+  rows `0Ch`–`0Eh` (`64C0h`) to (1, 1, FFFFFFh, 0), (−2048, −2048, 0, 0) and
+  (−2047.5, −2047.5, 0, 0); 6.50, 71.84, 71.89 and Linux 71.86 load them,
+  3.68 and 5.32 load zeros. With those rows X and Y come out as the model
+  draws them (half a pixel on by XF mode A bit 29, CONTROL bit 13 clear), but
+  W and the texture coordinates would be 0 and Z scaled for a 24-bit zeta;
+  with zeros nothing would be drawn.
 
 Each bundle command a legacy method sends leaves its number × 4 and its
 word as passed on in PIPE `4470h` and `4474h` (envytools'
