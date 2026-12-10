@@ -593,6 +593,16 @@ the layout and both orders.
   through 3dfx's own Glide libraries for Voodoo Graphics, Voodoo2 and
   Voodoo3, and holds the buffers and pixel counters read back to a CPU
   model of the specifications.
+- `tests/video/guest/3dfx/tdreg` drives each chip's registers and
+  commands directly on a DOS guest, with no driver, and holds them to
+  the specifications. Its `pci` suite found these departures, still
+  open: on Voodoo Graphics and Voodoo2 no interrupt pin (INTA#) and a
+  read-only interrupt line, no cfgStatus (4Ch) and, on Voodoo2, no
+  cfgScratch (50h); on Banshee and Voodoo3 a write of ones sets the
+  status register's abort bits (they clear on a write of one), BAR1 is
+  not prefetchable, cfgStatus reads 0, cfgScratch keeps 8 bits,
+  fabID's scratch bits 31:4 keep nothing, and the ACPI power state
+  takes D1 and D2.
 
 ## Driver behaviour
 

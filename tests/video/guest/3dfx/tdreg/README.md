@@ -1,0 +1,24 @@
+# tdreg
+
+Register-level guest cases for 3dfx's Voodoo Graphics, Voodoo2, Banshee and Voodoo3, for what Glide (`tdglide`)
+does not reach. `TDREG.EXE` is a DOS/32A program on the guest DOS runtime (`../../dos`). It finds the board on PCI,
+maps its BARs through DPMI and drives the chip directly, with no driver. Build with `sh build.sh OUTDIR`.
+
+    tdreg [-o OUTDIR] [SUITE...]
+
+Each case names its source: the chip's specification (SST-1 r1.61, Voodoo2 r1.16, Banshee r1.1, Voodoo3 r1.0), or
+3dfx's driver where it and the specification differ. A value no source decides is logged as `INFO`.
+
+| Suite | Chips | Cases |
+| --- | --- | --- |
+| `pci` | all | configuration space: IDs, which bits keep a write, fixed bits, BAR sizes and types, the ROM BAR, `cfgStatus` against the status register, `cfgScratch`, `fabID`, the AGP and ACPI capabilities, the ACPI power state |
+
+## Running
+
+The compat library's `tdg.py` puts `TDREG.EXE` and `DOS32A.EXE` on a DOS volume (`vol --name TDREG --file
+DOS32A.EXE`) and runs it on each board. Every log line also goes to port E9h behind `tdreg `.
+
+## Output
+
+`tdreg.log` opens with `BOARD`, then for each case `CASE id` and its source, a `RESULT id PASS|FAIL|INFO|SKIP what
+expected got` line per check, and ends with `SUMMARY` and `TDREG DONE` (`TDREG NO-BOARD` without a board).
