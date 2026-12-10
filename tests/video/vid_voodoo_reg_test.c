@@ -83,12 +83,7 @@ voodoo_gfx3d_clear_pixel_counters(UNUSED(voodoo_gfx3d_t *g))
 }
 
 void
-voodoo_recalc_tex12(UNUSED(voodoo_t *voodoo), UNUSED(int tmu))
-{
-}
-
-void
-voodoo_recalc_tex3(UNUSED(voodoo_t *voodoo), UNUSED(int tmu))
+voodoo_recalc_tex(UNUSED(voodoo_t *voodoo), UNUSED(int tmu))
 {
 }
 

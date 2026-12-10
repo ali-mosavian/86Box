@@ -92,8 +92,7 @@ voodoo_reg_pixel_counter(voodoo_t *voodoo, int counter)
 void
 voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 {
-    voodoo_t *voodoo                                      = (voodoo_t *) priv;
-    void (*voodoo_recalc_tex)(voodoo_t * voodoo, int tmu) = NULL;
+    voodoo_t *voodoo = (voodoo_t *) priv;
     union {
         uint32_t i;
         float    f;
@@ -102,11 +101,6 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
     int chip = (addr >> 10) & 0xf;
     if (!chip)
         chip = 0xf;
-
-    if (voodoo->type == VOODOO_3)
-        voodoo_recalc_tex = voodoo_recalc_tex3;
-    else
-        voodoo_recalc_tex = voodoo_recalc_tex12;
 
     tempif.i = val;
 #if 0

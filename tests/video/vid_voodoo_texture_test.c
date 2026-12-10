@@ -287,55 +287,57 @@ test_small_levels_laid_out(voodoo_t *voodoo)
     set_format(voodoo, TEX_I8);
 }
 
-/* A Voodoo3 split mip map (lod_tsplit) holds its own parity's levels of 16 bytes or more, each side kept at two
-   texels, and every level under 16 bytes, of either parity, packed as unsplit after them: Voodoo3's Glide 2 places
-   a split level so (grTexDownloadMipMapLevelPartial and grTexTextureMemRequired, decompiled). The square 16-bit
-   map's 1x1 level on the even unit lies 8 bytes, the 2x2 level's room, past the 4x4. */
+/* A Banshee or Voodoo3 split mip map (lod_tsplit) holds its own parity's levels of 16 bytes or more, each side kept
+   at two texels, and every level under 16 bytes, of either parity, packed as unsplit after them: the one Glide 2 of
+   both chips places a split level so (grTexDownloadMipMapLevelPartial and grTexTextureMemRequired, decompiled). The
+   square 16-bit map's 1x1 level on the even unit lies 8 bytes, the 2x2 level's room, past the 4x4. */
 static void
 test_split_levels_laid_out(voodoo_t *voodoo)
 {
+    static const int types[]   = { VOODOO_BANSHEE, VOODOO_3 };
     static const int formats[] = { TEX_I8, TEX_R5G6B5 };
     const int        type      = voodoo->type;
 
-    voodoo->type = VOODOO_3;
-    for (int aspect = 0; aspect < 4; aspect++)
-        for (int wider = 0; wider < 2; wider++)
-            for (int f = 0; f < 2; f++)
-                for (int odd = 0; odd < 2; odd++) {
-                    const int bytes  = (formats[f] & 8) ? 2 : 1;
-                    const int width  = wider ? 256 : 256 >> aspect;
-                    const int height = wider ? 256 >> aspect : 256;
-                    int       want   = 0;
+    for (int c = 0; c < 2; c++)
+        for (int aspect = 0; aspect < 4; aspect++)
+            for (int wider = 0; wider < 2; wider++)
+                for (int f = 0; f < 2; f++)
+                    for (int odd = 0; odd < 2; odd++) {
+                        const int bytes  = (formats[f] & 8) ? 2 : 1;
+                        const int width  = wider ? 256 : 256 >> aspect;
+                        const int height = wider ? 256 >> aspect : 256;
+                        int       want   = 0;
 
-                    voodoo->params.tLOD[0] = (aspect << 21) | (wider ? LOD_S_IS_WIDER : 0) | (8 << 8) | LOD_SPLIT
-                        | (odd ? LOD_ODD : 0);
-                    voodoo->params.tformat[0]     = formats[f];
-                    voodoo->params.textureMode[0] = (formats[f] << 8) | TEXTUREMODE_TRILINEAR;
-                    voodoo_recalc_tex3(voodoo, 0);
-                    for (int level = 0; level <= 8; level++) {
-                        const int w     = (width >> level) ? (width >> level) : 1;
-                        const int h     = (height >> level) ? (height >> level) : 1;
-                        const int small = w * h * bytes < 16;
+                        voodoo->type           = types[c];
+                        voodoo->params.tLOD[0] = (aspect << 21) | (wider ? LOD_S_IS_WIDER : 0) | (8 << 8) | LOD_SPLIT
+                            | (odd ? LOD_ODD : 0);
+                        voodoo->params.tformat[0]     = formats[f];
+                        voodoo->params.textureMode[0] = (formats[f] << 8) | TEXTUREMODE_TRILINEAR;
+                        voodoo_recalc_tex(voodoo, 0);
+                        for (int level = 0; level <= 8; level++) {
+                            const int w     = (width >> level) ? (width >> level) : 1;
+                            const int h     = (height >> level) ? (height >> level) : 1;
+                            const int small = w * h * bytes < 16;
 
-                        if ((level & 1) == odd) {
-                            for (int lod = 0; lod <= 8; lod++) {
-                                const int at = (int) (voodoo->params.tex_base[0][lod] - voodoo->params.texBaseAddr[0]);
+                            if ((level & 1) == odd) {
+                                for (int lod = 0; lod <= 8; lod++) {
+                                    const int at = (int) (voodoo->params.tex_base[0][lod] - voodoo->params.texBaseAddr[0]);
 
-                                if ((voodoo->params.tex_lod[0][lod] == level) && (at != want)) {
-                                    fprintf(stderr, "split aspect %d%s format %x %s: level %d at %d, %d wanted\n",
-                                            aspect, wider ? " (s wider)" : "", formats[f], odd ? "odd" : "even", level,
-                                            at, want);
-                                    failures++;
-                                    break;
+                                    if ((voodoo->params.tex_lod[0][lod] == level) && (at != want)) {
+                                        fprintf(stderr, "type %d split aspect %d%s format %x %s: level %d at %d, %d wanted\n",
+                                                types[c], aspect, wider ? " (s wider)" : "", formats[f], odd ? "odd" : "even",
+                                                level, at, want);
+                                        failures++;
+                                        break;
+                                    }
                                 }
                             }
+                            if (small)
+                                want += w * h * bytes;
+                            else if ((level & 1) == odd)
+                                want += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
                         }
-                        if (small)
-                            want += w * h * bytes;
-                        else if ((level & 1) == odd)
-                            want += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
                     }
-                }
     voodoo->type                  = type;
     voodoo->params.tLOD[0]        = (8 << 2) | (8 << 8);
     voodoo->params.textureMode[0] = 0;
@@ -348,29 +350,22 @@ test_split_levels_laid_out(voodoo_t *voodoo)
 static void
 test_split_levels_read(voodoo_t *voodoo)
 {
-    static const struct {
-        int type;
-        void (*recalc)(voodoo_t *voodoo, int tmu);
-        const char *name;
-    } chips[] = {
-        { VOODOO_2, voodoo_recalc_tex12, "voodoo_recalc_tex12" },
-        { VOODOO_3, voodoo_recalc_tex3,  "voodoo_recalc_tex3"  },
-    };
-    const int type = voodoo->type;
+    static const int types[] = { VOODOO_1, VOODOO_2, VOODOO_BANSHEE, VOODOO_3 };
+    const int        type    = voodoo->type;
 
-    for (int c = 0; c < (int) (sizeof(chips) / sizeof(chips[0])); c++)
+    for (int c = 0; c < (int) (sizeof(types) / sizeof(types[0])); c++)
         for (int odd = 0; odd < 2; odd++)
             for (int trilinear = 0; trilinear < 2; trilinear++) {
-                voodoo->type                  = chips[c].type;
+                voodoo->type                  = types[c];
                 voodoo->params.tLOD[0]        = (8 << 8) | LOD_SPLIT | (odd ? LOD_ODD : 0);
                 voodoo->params.tformat[0]     = TEX_I8;
                 voodoo->params.textureMode[0] = (TEX_I8 << 8) | (trilinear ? TEXTUREMODE_TRILINEAR : 0);
-                chips[c].recalc(voodoo, 0);
+                voodoo_recalc_tex(voodoo, 0);
                 for (int lod = 0; lod <= 8; lod++) {
                     const int want = lod + ((lod & 1) != odd);
 
                     if (voodoo->params.tex_lod[0][lod] != want) {
-                        fprintf(stderr, "%s split %s%s: LOD %d reads level %d, %d wanted\n", chips[c].name,
+                        fprintf(stderr, "type %d split %s%s: LOD %d reads level %d, %d wanted\n", types[c],
                                 odd ? "odd" : "even", trilinear ? " trilinear" : "", lod,
                                 voodoo->params.tex_lod[0][lod], want);
                         failures++;

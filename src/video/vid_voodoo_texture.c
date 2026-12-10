@@ -251,7 +251,7 @@ voodoo_recalc_tex12(voodoo_t *voodoo, int tmu)
     voodoo->params.tex_width[tmu] = width;
 }
 
-/*The room a Voodoo3 mip level takes before the next, as Voodoo3's Glide 2 lays the levels out (its
+/*The room a Banshee or Voodoo3 mip level takes before the next, as their one Glide 2 lays the levels out (its
   grTexDownloadMipMapLevelPartial and grTexTextureMemRequired, decompiled): its texels, each side kept at a texel.
   A split map (lod_tsplit) holds its own parity's levels of 16 bytes or more, each side kept at two texels, and every
   level under 16 bytes, of either parity, packed as unsplit*/
@@ -345,6 +345,16 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
     }
 
     voodoo->params.tex_width[tmu] = width;
+}
+
+/*TMU tmu's mip levels laid out as its chip addresses them: Banshee's as Voodoo3's, which share one Glide*/
+void
+voodoo_recalc_tex(voodoo_t *voodoo, int tmu)
+{
+    if (voodoo->type >= VOODOO_BANSHEE)
+        voodoo_recalc_tex3(voodoo, tmu);
+    else
+        voodoo_recalc_tex12(voodoo, tmu);
 }
 
 #define makergba(r, g, b, a) ((b) | ((g) << 8) | ((r) << 16) | ((a) << 24))
