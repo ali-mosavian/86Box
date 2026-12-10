@@ -71,10 +71,12 @@ FocusScope {
         anchors.fill: parent
         spacing: 0
 
-        // The way back, the title, finding and resetting
+        // The way back, the title, finding and resetting; a slip on Reset
+        // all… must not minimise the window
         TitleBar {
             Layout.fillWidth: true
             tall: true
+            systemDivider: true
 
             Button {
                 visible: root.backText !== ""

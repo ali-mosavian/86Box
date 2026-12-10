@@ -148,6 +148,28 @@ clickText(QQuickWindow *window, const QString &text, QQuickItem *in = nullptr)
     return clickItem(window, textItem(in ? in : window->contentItem(), text));
 }
 
+/* What stands between a bar's last control and the system's buttons Beigebox
+   draws, where the frame is merged: the room to Minimise, past the system's
+   own 8 px, and whether the bar's divider stands in it. A room of -1 when
+   the control, Minimise or the divider is not shown. */
+struct SystemButtonsGap {
+    qreal room           = -1;
+    bool  dividerBetween = false;
+};
+
+inline SystemButtonsGap
+gapBeforeSystemButtons(QQuickWindow *window, const QQuickItem *last)
+{
+    const QQuickItem *minimize = findItem(window->contentItem(), itemWith("QQuickAbstractButton", "modelData", QStringLiteral("minimize")));
+    const QQuickItem *divider  = findItem(window->contentItem(), itemWith("QQuickItem", "objectName", QStringLiteral("systemDivider")));
+    if (!last || !minimize || !divider)
+        return {};
+    const qreal lastEnd = last->mapToScene(QPointF(last->width(), 0)).x();
+    const qreal line    = divider->mapToScene(QPointF(divider->width() / 2, 0)).x();
+    const qreal buttons = minimize->mapToScene({}).x() - 8;
+    return { buttons - lastEnd, (line > lastEnd) && (line < buttons) };
+}
+
 }
 
 #endif

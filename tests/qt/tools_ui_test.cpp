@@ -23,6 +23,7 @@
 #include "qstring_print.hpp"
 #include "quick_test_snapshots.hpp"
 #include "quick_test_window.hpp"
+#include "qt_quick_windowframe.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -129,6 +130,24 @@ TEST_F(MemoryWindowUi, ShowsAPageOfTheMachine)
     settle(window);
     EXPECT_TRUE(shownTexts(window).contains(QStringLiteral("Paused")));
     EXPECT_TRUE(complaints().isEmpty()) << qPrintable(complaints().join('\n'));
+}
+
+/* Where the frame is merged, 16 px and the bar's divider stand before the
+   system's buttons, after the bar's last words (board 20) */
+TEST_F(MemoryWindowUi, ADividerKeepsTheSystemsButtonsApart)
+{
+    const Host::System   other = Host::System::Other;
+    FramePolicy::Desktop desktop;
+    NativeFrame::readSettingWith([] { return int(FramePolicy::Choice::Automatic); });
+    NativeFrame::pretend(&other, &desktop);
+    QQuickWindow *window = openViewer();
+    NativeFrame::pretend(nullptr, nullptr);
+    NativeFrame::readSettingWith({});
+    ASSERT_NE(window, nullptr);
+
+    const SystemButtonsGap gap = gapBeforeSystemButtons(window, textItem(window->contentItem(), QStringLiteral("A developer tool. It only reads.")));
+    EXPECT_GE(gap.room, 16);
+    EXPECT_TRUE(gap.dividerBetween);
 }
 
 /* An address typed and Enter go there; a click on a byte selects it and the

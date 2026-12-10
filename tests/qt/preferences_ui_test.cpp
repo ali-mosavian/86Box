@@ -21,6 +21,7 @@
 #include "qt_quick_engine.hpp"
 #include "qt_quick_preferences.hpp"
 #include "qt_quick_shortcuts.hpp"
+#include "qt_quick_windowframe.hpp"
 #include "quick_test_items.hpp"
 
 #include <QDeadlineTimer>
@@ -328,6 +329,25 @@ TEST_F(PreferencesUi, TheShortcutsAskedForComeAloneAndGoWithTheirWindow)
     EXPECT_NE(shortcutRowOf(window->contentItem(), "pause", true), nullptr);
     QTest::keyClick(window, Qt::Key_Escape);
     EXPECT_TRUE(QTest::qWaitFor([window] { return !window->isVisible(); }, 2000));
+}
+
+/* A slip on Reset all… can't minimise the window: 16 px and the bar's
+   divider stand before the system's buttons (boards 11, 19 and AA) */
+TEST_F(PreferencesUi, ADividerKeepsTheSystemsButtonsApart)
+{
+    const Host::System   other = Host::System::Other;
+    FramePolicy::Desktop desktop;
+    NativeFrame::readSettingWith([] { return int(FramePolicy::Choice::Automatic); });
+    NativeFrame::pretend(&other, &desktop);
+    QQuickWindow *window = open();
+    NativeFrame::pretend(nullptr, nullptr);
+    NativeFrame::readSettingWith({});
+    ASSERT_NE(window, nullptr);
+
+    const QQuickItem      *reset = findItem(window->contentItem(), itemWith("QQuickAbstractButton", "text", QStringLiteral("Reset all…")));
+    const SystemButtonsGap gap   = gapBeforeSystemButtons(window, reset);
+    EXPECT_GE(gap.room, 16);
+    EXPECT_TRUE(gap.dividerBetween);
 }
 
 /* Ticking a box writes the preference at once and says something changed */

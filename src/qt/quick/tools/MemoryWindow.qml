@@ -91,9 +91,11 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        // What it shows, of which machine
+        // What it shows, of which machine, ending as board 20 has it: 16 px
+        // and the bar's divider before the system's buttons
         ToolHeader {
             Layout.fillWidth: true
+            systemDivider: true
             iconName: "code"
             title: qsTr("Memory viewer")
             machineName: window.memory.machineName
