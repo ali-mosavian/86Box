@@ -395,7 +395,8 @@ as a swap by a screen-to-screen blit is.
   area, and when the FIFO has run the writes it holds, so an idle engine
   has drawn what it was sent.
 - A stretch steps its source by a count along each axis: the error
-  falls by the source's size a pixel and steps the source below 0. It
+  falls by the source's size a pixel and steps the source below 0. By
+  the engine's own term a pixel reads the texel under its centre. It
   draws to the right, and down the screen or with DY up it.
 - A line is a pixel a step along its longer extent. Its stipple keeps
   its position from line to line, past each pixel drawn: a line's last
@@ -430,13 +431,19 @@ with a test:
 - A 4:2:2 source is 16 bits a pixel, and a blit draws as many pixels as
   its width. The blitter read 32 bits a pixel and drew two for each,
   twice the width, with the red and the blue coefficients exchanged.
-- A stretch starts each blit from its own error terms: half the
-  destination's size along an axis, or the term of bresError0 (down) and
-  bresError1 (across) where the register's bit 31 says to use it ("If
-  this bit is 0, the line and stretch blt engines will generate the
-  initial error term automatically"). The blitter started down the
-  screen from the low 16 bits of bresError0, whatever bit 31, less what
-  the stretch before had left, and across from half the size alone.
+- A stretch starts each blit from its own error terms: the engine's
+  own along an axis, or the term of bresError0 (down) and bresError1
+  (across) where the register's bit 31 says to use it ("If this bit is
+  0, the line and stretch blt engines will generate the initial error
+  term automatically"). The blitter started down the screen from the
+  low 16 bits of bresError0, whatever bit 31, less what the stretch
+  before had left, and across from half the size alone.
+- By its own term a stretch reads the texel under each pixel's centre,
+  never outside its source: 3dfx's NT 4.0 driver repeats a row it has
+  stretched on the CPU, itself sampling centres, by a stretch of that
+  one row (srcSize w by 1). From half the destination's size a stretch
+  of one row onto 20 read the row below from the eleventh row on.
+  Found by tdreg's 2d-stretch-row.
 - A write to the launch area starts a screen-to-screen stretch from the
   source corner it holds, as it starts a blit. The blitter started one
   only from the command's initiate bit.
@@ -517,16 +524,18 @@ Windows 2000 1.02.02b), read from their code:
   start a 1 bpp blit on a byte boundary with clip0Min hiding the extra
   pixels. The 9x driver sends rows by the stride, srcXY naming the bit,
   and converts 32 bpp to 16 in a host blit.
-- StretchBlt stretches a row on the CPU, then repeats it by a stretch of
-  one source row. The 2000 driver stretches video memory sources on the
-  chip, with bit 9 when shrinking.
-- The 2000 driver's GradientFill repeats rows by one copy down onto
-  itself (source y, destination y + n), each row reading the rows the
-  copy has just written, and sends dithered rows by host blits with
-  INC_Y.
+- NT 4.0's StretchBlt stretches a row on the CPU, then repeats it by a
+  stretch of one source row. The 2000 driver stretches video memory
+  sources on the chip, with bit 9 when shrinking.
+- The 2000 driver's GradientFill sends four dithered rows by host blits
+  with INC_Y, then repeats them by copies down: up to 192 pixels wide
+  by copies that double the rows and do not overlap, wider by one copy
+  onto itself (source y, destination y + 4), each row reading rows the
+  copy has just written.
 - DirectDraw always clips by clip1. A destination key uses ROP0 AAh and
   the rop register AAAA00h plus the ROP. 4:2:2 sources are YUYV and
-  UYVY.
+  UYVY. A stretch within one surface whose rectangles overlap goes up
+  the screen: DY, srcXY and dstXY naming the bottom rows.
 - Waits: status bits 11:9 on NT and 2000; on 9x bit 5, then
   cmdFifoDepth, then bit 9.
 - Unused: command 6, NOP, bresError, commandExtra bit 2 and byte swizzle.
@@ -537,10 +546,9 @@ Where the specification is silent the choice is the model's:
 - 4:2:2 becomes red, green and blue by ITU-R BT.601 over the whole of 0
   to 255, with the blitter's numbers (359, 88, 183 and 453 of 256). No
   key compares a 4:2:2 pixel.
-- How an error term counts is the blitter's. With a destination more
-  than twice the source's size the count reads one texel past the
-  source for the last pixels. A term is held below the destination's
-  size.
+- How a term set by bresError counts is the blitter's, held below the
+  destination's size. The engine's own term samples pixel centres, as
+  3dfx's drivers do on the CPU.
 - A stipple position past its mask or its repeat count is undefined in
   the specification; gfx3d's line pattern wraps it.
 

@@ -1861,22 +1861,35 @@ b2d_stretch_canvas(voodoo_t *voodoo, int x, int y)
     voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(x, y));
 }
 
-/* A stretch starts every blit from its own error terms: half the destination's size along each axis, or the term of
-   bresError0 (down) and bresError1 (across) where the register's bit 31 says to use it ("If this bit is 0, the line
-   and stretch blt engines will generate the initial error term automatically"). Two by two pixels onto four by
-   four, twice with the registers as a reset leaves them and once with terms of their own. */
+/* The texel pixel i along an axis of a stretch reads by the engine's own error term: the one under the pixel's
+   centre, (i + 1/2) * src_size / dst_size rounded down. */
+static int
+b2d_stretch_centre(int i, int src_size, int dst_size)
+{
+    return ((2 * i + 1) * src_size) / (2 * dst_size);
+}
+
+/* The texel pixel i along an axis of b2d_stretch_canvas()'s stretch, two onto four, reads by an error register. */
+static int
+b2d_stretch_axis(int i, uint32_t error)
+{
+    return (error & 0x80000000u) ? b2d_stretch_texel(i, 2, 4, (int) (error & 0xffff)) : b2d_stretch_centre(i, 2, 4);
+}
+
+/* A stretch starts every blit from its own error terms: the engine's own along each axis, or the term of bresError0
+   (down) and bresError1 (across) where the register's bit 31 says to use it ("If this bit is 0, the line and stretch
+   blt engines will generate the initial error term automatically"). Two by two pixels onto four by four, twice with
+   the registers as a reset leaves them and once with terms of their own. */
 static void
 check_banshee_stretch_error(voodoo_t *voodoo)
 {
     static const struct {
         const char *name;
         uint32_t    error[2]; /* bresError0, bresError1 */
-        int         down;     /* the terms expected */
-        int         across;
     } passes[3] = {
-        { "stretch",             { 0, 0 },                   2, 2 },
-        { "stretch, again",      { 0, 0 },                   2, 2 },
-        { "stretch, with terms", { 0x80000001, 0x80000003 }, 1, 3 }
+        { "stretch",             { 0, 0 }                   },
+        { "stretch, again",      { 0, 0 }                   },
+        { "stretch, with terms", { 0x80000001, 0x80000003 } }
     };
 
     b2d_stretch_canvas(voodoo, 20, 10);
@@ -1887,8 +1900,34 @@ check_banshee_stretch_error(voodoo_t *voodoo)
         for (int y = 0; y < 4; y++)
             for (int x = 0; x < 4; x++)
                 b2d_expect(voodoo, passes[p].name, 20 + x, 10 + y,
-                           (uint16_t) (((b2d_stretch_texel(y, 2, 4, passes[p].down) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, passes[p].across) + 1)));
+                           (uint16_t) (((b2d_stretch_axis(y, passes[p].error[0]) + 1) << 8) | (b2d_stretch_axis(x, passes[p].error[1]) + 1)));
     }
+}
+
+/* By its own error terms a stretch reads the texel under each pixel's centre, and so only texels inside its source:
+   3dfx's NT 4.0 driver repeats a row it has stretched on the CPU by a stretch of that one row onto the rows below it
+   (srcSize w by 1). One to four texels square onto one to eight pixels square. Found by tdreg's 2d suite: from half
+   the destination's size a stretch of one row onto 20 read the row below it from the eleventh row on. */
+static void
+check_banshee_stretch_centres(voodoo_t *voodoo)
+{
+    b2d_stretch_canvas(voodoo, 20, 10);
+    voodoo_2d_reg_writel(voodoo, 0x28, 0);
+    voodoo_2d_reg_writel(voodoo, 0x2c, 0);
+    for (int s = 1; s <= 4; s++)
+        for (int d = 1; d <= 8; d++) {
+            char what[48];
+
+            snprintf(what, sizeof(what), "stretch of %d onto %d by its own terms", s, d);
+            voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(s, s));
+            voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(d, d));
+            voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+            voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | (0xccu << 24));
+            for (int y = 0; y < d; y++)
+                for (int x = 0; x < d; x++)
+                    b2d_expect(voodoo, what, 20 + x, 10 + y,
+                               (uint16_t) (((b2d_stretch_centre(y, s, d) + 1) << 8) | (b2d_stretch_centre(x, s, d) + 1)));
+        }
 }
 
 /* A write to the launch area starts a stretch from the source corner it holds, as it starts a blit ("The write to the
@@ -1917,12 +1956,11 @@ check_banshee_stretch_pattern(voodoo_t *voodoo)
             b2d_expect(voodoo, "stretch of a colour pattern", 16 + x, 8 + y, (uint16_t) (0x4000 + y * 8 + x));
 }
 
-/* What b2d_stretch_canvas() leaves at column x and row y of its stretch, from error terms of half the destination's
-   size. */
+/* What b2d_stretch_canvas() leaves at column x and row y of its stretch, by the engine's own error terms. */
 static uint16_t
 b2d_stretched(int x, int y)
 {
-    return (uint16_t) (((b2d_stretch_texel(y, 2, 4, 2) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, 2) + 1));
+    return (uint16_t) (((b2d_stretch_centre(y, 2, 4) + 1) << 8) | (b2d_stretch_centre(x, 2, 4) + 1));
 }
 
 /* A stretch with the command's DY goes up the screen from dstXY, its source up from srcXY, as a blit does: 3dfx's
@@ -1938,7 +1976,7 @@ check_banshee_stretch_direction(voodoo_t *voodoo)
     for (int y = 0; y < 4; y++)
         for (int x = 0; x < 4; x++)
             b2d_expect(voodoo, "stretch up the screen", 20 + x, 10 + y,
-                       (uint16_t) (((2 - b2d_stretch_texel(3 - y, 2, 4, 2)) << 8) | (b2d_stretch_texel(x, 2, 4, 2) + 1)));
+                       (uint16_t) (((2 - b2d_stretch_centre(3 - y, 2, 4)) << 8) | (b2d_stretch_centre(x, 2, 4) + 1)));
 }
 
 /* A stretch reads a tiled source by its tiles, as a blit does: the texel past a tile's last column is the first of
@@ -3588,6 +3626,7 @@ main(int argc, char **argv)
         check_banshee_dst_advance(voodoo);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
+        check_banshee_stretch_centres(voodoo);
         check_banshee_stretch_launch(voodoo);
         check_banshee_stretch_pattern(voodoo);
         check_banshee_stretch_direction(voodoo);

@@ -496,25 +496,28 @@ source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
     return 1;
 }
 
-/* The error an axis of a stretch starts a blit from: half the destination's size along it, or the register's term
-   where its bit 31 says to use it, held below that size. */
-static int
-stretch_error(uint32_t reg, int dst_size)
+/* How far along its count an axis of a stretch starts a blit, in dst_size a texel: the error falls by src_size a
+   pixel and each time it is below 0 takes dst_size and steps the source, so from an error of e the count starts
+   dst_size - 1 - e along. The engine's own term starts it half a texel along, at the first pixel's centre, as 3dfx's
+   drivers stretch on the CPU: every pixel reads the texel under its centre, inside the source whatever the sizes, and
+   a stretch of one row repeats that row, as the NT 4.0 driver's StretchBlt has it. The register's term, where its
+   bit 31 says to use it, is held below dst_size. */
+static uint32_t
+stretch_phase(uint32_t reg, int src_size, int dst_size)
 {
     const int term = (int) (reg & BRES_ERROR_MASK);
 
     if (!(reg & BRES_ERROR_USE))
-        return dst_size / 2;
-    return (term < dst_size) ? term : (dst_size - 1);
+        return (uint32_t) (src_size / 2);
+    return (uint32_t) (dst_size - 1 - ((term < dst_size) ? term : (dst_size - 1)));
 }
 
 /* An axis of a stretch as gfx3d steps a source along it, src_size texels over dst_size pixels by the engine's
-   count: the error falls by src_size a pixel from where it starts, and each time it is below 0 it takes dst_size
-   and the source steps a texel. */
+   count. */
 static void
 stretch_step(gfx3d_step_t *step, uint32_t error_reg, int src_size, int dst_size)
 {
-    step->phase       = (dst_size > 0) ? (uint32_t) (dst_size - 1 - stretch_error(error_reg, dst_size)) : 0;
+    step->phase       = (dst_size > 0) ? stretch_phase(error_reg, src_size, dst_size) : 0;
     step->step        = (uint32_t) src_size;
     step->denominator = (uint32_t) dst_size;
 }
