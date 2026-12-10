@@ -1422,6 +1422,56 @@ test_color_op_and_texel_offset(gfx3d_renderer_t *gpu)
         }
 }
 
+/* Texture coordinates far past an 8 x 8 map drawn as software reads them: the texel held at GFX3D_TEXEL_LIMIT, the
+   filter's fraction 0, under each wrap and filter, where the texel's index no longer fits an int. */
+static void
+test_far_texel_coordinates(gfx3d_renderer_t *gpu)
+{
+    static const float        far[]   = { 268435456.0f, -268435456.0f, 1.0e30f };
+    static const gfx3d_wrap_t wraps[] = { GFX3D_WRAP_CLAMP, GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR };
+    const int                 n       = (int) (sizeof(far) / sizeof(far[0]));
+
+    for (int w = 0; w < (int) (sizeof(wraps) / sizeof(wraps[0])); w++)
+        for (int linear = 0; linear < 2; linear++) {
+            gfx3d_state_t st;
+            int           diff;
+
+            reset_memory();
+            target(&st, GFX3D_FMT_ARGB8888);
+            texture(&st, GFX3D_FMT_ARGB8888, 3, 1, TEXELS);
+            st.texture_function      = GFX3D_TEX_REPLACE;
+            st.texture[0].mag_filter = linear ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+            st.texture[0].min_filter = st.texture[0].mag_filter;
+            st.texture[0].wrap_s     = wraps[w];
+            st.texture[0].wrap_t     = wraps[w];
+            for (int f = 0; f < n; f++) {
+                gfx3d_vertex_t v[3];
+
+                for (int k = 0; k < 3; k++) {
+                    v[k]               = random_vertex();
+                    v[k].attr.tex[0].s = far[f];
+                    v[k].attr.tex[0].t = far[(f + 1) % n];
+                    v[k].attr.tex[0].w = 1.0f;
+                }
+                v[0].x = 0.0f;
+                v[0].y = 0.0f;
+                v[1].x = (float) WIDTH;
+                v[1].y = 0.0f;
+                v[2].x = 0.0f;
+                v[2].y = (float) HEIGHT;
+                gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            }
+            gfx3d_synchronize(gpu);
+            diff = differences(&st, 1);
+            if (diff > OUTLIERS) {
+                fprintf(stderr, "far texel coordinates, wrap %d, filter %d: %d pixels differ\n", (int) wraps[w], linear,
+                        diff);
+                failures++;
+            }
+        }
+}
+
 /* Stippled lines drawn on the backend as software draws them: Gouraud and depth-tested, each from a place of its own,
    drawn by the backend itself, then in memory under a raster operation it refuses. */
 static void
@@ -4212,6 +4262,7 @@ main(int argc, char **argv)
     test_wide_lines(gpu);
     test_spans(gpu);
     test_color_op_and_texel_offset(gpu);
+    test_far_texel_coordinates(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
