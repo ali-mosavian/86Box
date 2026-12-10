@@ -368,3 +368,6 @@ skipped.
 
 `Scripts.ClangWrappers` checks that the Clang wrappers keep their file times
 while Clang and its settings stay the same.
+
+`Scripts.QtTranslationsDir` checks that a Qt translations directory a build
+names is kept.
