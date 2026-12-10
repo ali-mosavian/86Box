@@ -1038,6 +1038,37 @@ gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
     return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter) || gfx3d_texture_anisotropic(tex));
 }
 
+/* The unit reads the source, on its colour or its alpha. */
+static inline int
+gfx3d_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s)
+{
+    return (u->rgb.a.source == s) || (u->rgb.b.source == s) || (u->rgb.c.source == s) || (u->rgb.d.source == s)
+        || (u->alpha.a.source == s) || (u->alpha.b.source == s) || (u->alpha.c.source == s) || (u->alpha.d.source == s);
+}
+
+/* Stage i's unit reads its detail factor, which counts from the stage's level of detail. */
+static inline int
+gfx3d_stage_reads_detail(const gfx3d_state_t *st, unsigned int i)
+{
+    return st->combine && !st->register_combine && gfx3d_unit_reads(&st->combiner.stage[i], GFX3D_SOURCE_DETAIL);
+}
+
+/* Stage i derives its level of detail from its coordinates: to sample (gfx3d_stage_needs_lod), or for its detail
+   factor. */
+static inline int
+gfx3d_stage_derives_lod(const gfx3d_state_t *st, unsigned int i)
+{
+    return gfx3d_stage_needs_lod(&st->texture[i]) || (!st->texture[i].fixed_lod && gfx3d_stage_reads_detail(st, i));
+}
+
+/* The level of detail a texture takes for one derived from its coordinates, before its bias and bounds: its own
+   fixed one, or that. */
+static inline float
+gfx3d_calculated_lod(const gfx3d_texture_t *tex, float lod)
+{
+    return tex->fixed_lod ? tex->lod : lod;
+}
+
 /* The level of detail of a pixel whose footprint covers rho texels squared: half rho's log2, rounded down to 1/256,
    from its exponent and the thresholds its mantissa reaches, so it is the same on every host; a footprint below the
    smallest normal float counts as that, infinity as 2^128, 0, below it or NaN as a level of detail of -16. */
@@ -1104,6 +1135,7 @@ typedef struct gfx3d_inputs_t {
     uint32_t     texel[GFX3D_MAX_TEXTURES];    /* of each stage that samples */
     unsigned int level[GFX3D_MAX_TEXTURES];    /* the level each sampled */
     unsigned int fraction[GFX3D_MAX_TEXTURES]; /* of a level its level of detail lies beyond that, 0 to 255 */
+    float        lod[GFX3D_MAX_TEXTURES];      /* each one's level of detail before its bias and bounds */
     uint32_t     depth;                        /* the iterated depth in 16 bits, beyond them when it is */
     uint32_t     fog;                          /* 0 to 255 */
     uint32_t     fog_color;                    /* RGB888 */

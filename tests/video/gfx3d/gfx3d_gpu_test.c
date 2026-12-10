@@ -3873,6 +3873,18 @@ main(int argc, char **argv)
         st.combiner.detail[0]      = (gfx3d_detail_t) { 0x300, 4, 0xe0 };
         st.combiner.detail[1]      = (gfx3d_detail_t) { 0x200, 6, 0xff };
         check_on_device(gpu, "detail factor", &st, NULL, 1);
+
+        /* the same under a bias, on one level each, unfiltered: the factor counts from the level of detail before
+           the bias, which the stages derive though their sampling needs none */
+        for (int i = 0; i < 2; i++) {
+            st.texture[i].lod_bias   = 1.5f;
+            st.texture[i].levels     = 1;
+            st.texture[i].mip_filter = GFX3D_MIP_NONE;
+            st.texture[i].min_filter = st.texture[i].mag_filter;
+        }
+        check_on_device(gpu, "detail factor before the bias", &st, NULL, 1);
+        for (int i = 0; i < 2; i++)
+            st.texture[i].lod_bias = 0.0f;
         memset(st.combiner.detail, 0, sizeof(st.combiner.detail));
 
         /* the colour unit on constant colours, colour 0 where the texture alpha's top bit is set, and the depth as

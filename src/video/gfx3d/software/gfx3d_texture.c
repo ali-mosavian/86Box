@@ -921,7 +921,7 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
 static float
 biased_lod(const gfx3d_texture_t *tex, float lod)
 {
-    lod = (tex->fixed_lod ? tex->lod : lod) + tex->lod_bias;
+    lod = gfx3d_calculated_lod(tex, lod) + tex->lod_bias;
     return (lod >= tex->min_lod) ? lod : tex->min_lod;
 }
 

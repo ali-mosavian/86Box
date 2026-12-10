@@ -126,7 +126,7 @@ combiner_reads(const gfx3d_state_t *st, gfx3d_source_t s)
     const unsigned int  n = gfx3d_jit_pixel_units(st, &st->combiner, units);
 
     for (unsigned int i = 0; i < n; i++)
-        if (gfx3d_jit_unit_reads(units[i], s))
+        if (gfx3d_unit_reads(units[i], s))
             return 1;
     return 0;
 }
@@ -211,19 +211,6 @@ gfx3d_jit_pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c, const 
     if (st->fog)
         units[n++] = &c->fog;
     return n;
-}
-
-static int
-combine_reads(const gfx3d_combine_t *c, gfx3d_source_t s)
-{
-    return (c->a.source == s) || (c->b.source == s) || (c->c.source == s) || (c->d.source == s);
-}
-
-/* The unit reads the source. */
-int
-gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s)
-{
-    return combine_reads(&u->rgb, s) || combine_reads(&u->alpha, s);
 }
 
 /* The operand is the source as it is, or with complement 255 less it; not quantized. */
