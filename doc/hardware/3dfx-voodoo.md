@@ -205,6 +205,12 @@ established.
   packet_type_5 drops the low two bits). Both command FIFOs wrote from
   the byte address, across two words. Voodoo3's Glide 2 sends such
   bases (below). Found by tdglide's texmem suite on a Voodoo3.
+- Narrow texture downloads. A download word to a level under four
+  texels wide (8-bit) or two (16-bit) writes only its row's texels; the
+  upper ones are inhibited (SST-1 and Voodoo2 specs, Texture Load).
+  Voodoo Graphics' Glide 2 sends such a level a row a word, the texel
+  zero-extended, so the whole word zeroed the next rows. Found by
+  tdglide's texmem suite on a Voodoo Graphics.
 
 ## SLI
 

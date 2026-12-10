@@ -731,6 +731,16 @@ flush_texture_cache(voodoo_t *voodoo, uint32_t dirty_addr, int tmu)
         voodoo_wait_for_render_thread_idle(voodoo);
 }
 
+/*The bytes of a texture download word that level lod's row holds: to a level under four texels wide (8-bit) or two
+  (16-bit) the upper texels' writes are inhibited (SST-1 and Voodoo2 specs, Texture Load)*/
+static uint32_t
+voodoo_tex_row_kept(const voodoo_t *voodoo, int tmu, int lod)
+{
+    const int row = (voodoo->params.tex_w_mask[tmu][lod] + 1) * ((voodoo->params.tformat[tmu] & 8) ? 2 : 1);
+
+    return (row >= 4) ? 0xffffffff : ((1u << (row * 8)) - 1);
+}
+
 /*A write to the texture download port of the bytes kept (as a mask): all of a PCI write's, those a CMDFIFO packet 5
   leaves on*/
 void
@@ -772,6 +782,7 @@ voodoo_tex_write_kept(voodoo_t *voodoo, uint32_t addr, uint32_t val, uint32_t ke
         }
         if (lod > LOD_MAX)
             return;
+        kept &= voodoo_tex_row_kept(voodoo, tmu, lod);
 
 #if 0
         if (addr >= 0x200000)

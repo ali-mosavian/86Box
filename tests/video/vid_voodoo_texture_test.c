@@ -11,7 +11,8 @@
  *          while everything its decode read is the same, as the SST-1
  *          decodes each texel as it samples it (spec 5.53 textureMode,
  *          5.56 nccTable); each level takes its size, a side at least
- *          a texel, as Glide lays the levels out.
+ *          a texel, as Glide lays the levels out; a download word
+ *          writes only the texels of a narrow level's row.
  *
  * Authors: Ali Mosavian
  *
@@ -382,6 +383,49 @@ test_split_levels_read(voodoo_t *voodoo)
     set_format(voodoo, TEX_I8);
 }
 
+/* A texture download word writes the texels of the row it addresses: to a level under four texels wide (8-bit) or
+   two (16-bit) the upper texels' writes are inhibited (SST-1 and Voodoo2 specs, Texture Load), so the rows after it
+   keep theirs. Voodoo Graphics' Glide 2 sends such a level a row a word, the texel zero-extended
+   (grTexDownloadMipMapLevelPartial, decompiled). */
+static void
+test_narrow_rows_inhibited(voodoo_t *voodoo)
+{
+    static const int types[]   = { VOODOO_1, VOODOO_2 };
+    static const int formats[] = { TEX_I8, TEX_R5G6B5 };
+    const int        type      = voodoo->type;
+
+    for (int c = 0; c < 2; c++)
+        for (int f = 0; f < 2; f++)
+            for (int lod = 6; lod <= 8; lod++) {
+                const int texel = (formats[f] & 8) ? 2 : 1;
+                const int row   = (256 >> lod) * texel;
+                const int kept  = row < 4 ? row : 4;
+                uint8_t  *at;
+
+                voodoo->type                  = types[c];
+                voodoo->params.tLOD[0]        = (6 << 2) | (8 << 8);
+                voodoo->params.tformat[0]     = formats[f];
+                voodoo->params.textureMode[0] = formats[f] << 8;
+                voodoo_recalc_tex12(voodoo, 0);
+                at = &voodoo->tex_mem[0][voodoo->params.tex_base[0][lod] + row];
+                memset(at, 0x5a, 4);
+                voodoo_tex_writel((uint32_t) (lod << 17) | (1 << 9), 0xa4a3a2a1, voodoo);
+                for (int b = 0; b < 4; b++) {
+                    const uint8_t want = (b < kept) ? (uint8_t) (0xa1 + b) : 0x5a;
+
+                    if (at[b] != want) {
+                        fprintf(stderr, "type %d format %x level %d (%d-byte rows): byte %d of row 1 is %02x, not %02x\n",
+                                types[c], formats[f], lod, row, b, at[b], want);
+                        failures++;
+                    }
+                }
+            }
+    voodoo->type                  = type;
+    voodoo->params.tLOD[0]        = (8 << 2) | (8 << 8);
+    voodoo->params.textureMode[0] = 0;
+    set_format(voodoo, TEX_I8);
+}
+
 int
 main(void)
 {
@@ -395,6 +439,7 @@ main(void)
     test_small_levels_laid_out(voodoo);
     test_split_levels_laid_out(voodoo);
     test_split_levels_read(voodoo);
+    test_narrow_rows_inhibited(voodoo);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;
