@@ -1,9 +1,10 @@
 name: MSYS2 cache
 
 # Refreshes the MSYS2 package caches used by the Windows CMake and CodeQL
-# workflows. Only caches saved on master are available to all pull requests,
-# and MSYS2 packages are updated often, so updating them daily makes it more
-# likely for pull requests to find up to date packages in the cache.
+# workflows. Only caches saved on main, the default branch, are available to
+# all pull requests, and MSYS2 packages are updated often, so updating them
+# daily makes it more likely for pull requests to find up to date packages in
+# the cache.
 #
 # setup-msys2 saves the cache by itself when any packages changed.
 
@@ -11,7 +12,7 @@ on:
 
   push:
     branches:
-      - master
+      - main
     paths:
       - .github/actions/setup-msys2/**
       - .github/workflows/msys2_cache.yml
