@@ -5,6 +5,11 @@
 - Write clean code in a clean architecture: DRY, SRP, open/closed, separation of concerns.
 - Solve each problem at the right level of abstraction.
 - Comment only the non-obvious: hidden constraints, subtle invariants, workarounds. Names and structure carry the rest.
+- Leave the code in a better state than you found it.
+
+## Emulation speed
+- The guest never runs faster than the hardware it emulates.
+- Lowering the host's load for the same emulation is allowed.
 
 ## Writing
 - Keep it short and to the point. No rambling.
