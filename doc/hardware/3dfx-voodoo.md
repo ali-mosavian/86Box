@@ -38,12 +38,15 @@ established.
   `lod` is the TMU's calculated LOD in 8.8, before its bias and clamp:
   Glide's references define the detail factor on "the calculated LOD
   before grTexLodBiasValue is added" (Glide 2 and 3 Reference Manuals,
-  `grTexDetailControl`), and tLOD adds the bias before the clamp. Whether the LOD dither counts is not documented; it does not
-  here. The renderer used the LOD's integer part, read the bias as
+  `grTexDetailControl`), and tLOD adds the bias before the clamp.
+  Whether the LOD dither counts is not documented; it does not here.
+  gfx3d counts the same, in software and on the GPU: a stage that
+  reads its detail factor derives its LOD even where its sampling needs
+  none. The renderer used the LOD's integer part, read the bias as
   unsigned, and went negative past the bias, so distant detail-textured
-  pixels blended with garbage. Then it and both recompilers took the
-  biased and clamped LOD, as MAME does, so a map magnified past lod_min
-  faded by lod_min's distance. Found by tdglide's detail cases.
+  pixels blended with garbage. Then it, both recompilers and gfx3d took
+  the biased and clamped LOD, as MAME does, so a map magnified past
+  lod_min faded by lod_min's distance. Found by tdglide's detail cases.
 - Dither. A 5-bit channel is `((c << 1) - (c >> 4) + (c >> 7) + t) >> 4`
   and a 6-bit one is `((c << 2) - (c >> 4) + (c >> 6) + t) >> 4`. `t` is
   the 4x4 Bayer matrix (0 to 15), or the 2x2 matrix {2, 10}, {14, 6}.

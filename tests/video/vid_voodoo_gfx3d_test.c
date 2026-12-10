@@ -261,6 +261,17 @@ params_textured(voodoo_params_t *params)
     }
 }
 
+/* Both TMUs' tLOD and their level of detail, by S's step in X and T's in Y, in texels with 32 fraction bits. */
+static void
+params_lod(voodoo_params_t *params, uint32_t tlod, int64_t dsdx, int64_t dtdy)
+{
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params->tLOD[tmu]     = tlod;
+        params->tmu[tmu].dSdX = dsdx;
+        params->tmu[tmu].dTdY = dtdy;
+    }
+}
+
 /* tc or tca bits of textureMode, at shift 12 or 21: other times local, as Q3 lights its walls */
 #define MODULATE(shift) ((TC_MSELECT_CLOCAL << ((shift) + 2)) | (1u << ((shift) + 5)))
 /* (other - local) * fraction + local, blending TMU1's map into TMU0's by the level of detail fraction */
@@ -3254,11 +3265,7 @@ main(int argc, char **argv)
     params_textured(&params);
     params.textureMode[0] = TRILINEAR(12) | TRILINEAR(21) | TEXTUREMODE_TRILINEAR | 6;
     params.textureMode[1] |= 6;
-    for (int tmu = 0; tmu < 2; tmu++) {
-        params.tLOD[tmu]     = 8 << 8; /* lod_min 0, lod_max 8 */
-        params.tmu[tmu].dSdX = 0x330000000LL;
-        params.tmu[tmu].dTdY = 0x200000000LL;
-    }
+    params_lod(&params, 8 << 8, 0x330000000LL, 0x200000000LL); /* lod_min 0, lod_max 8 */
     check(voodoo, g, "trilinear", &params);
 
     /* TMU1's detail map faded into TMU0's by the detail factor, below a detail bias of 2 at a level of detail about
@@ -3272,6 +3279,13 @@ main(int argc, char **argv)
     check(voodoo, g, "detail past the bias", &params);
     params.detail_bias[0] = 0x3f;
     check(voodoo, g, "detail below a negative bias", &params);
+
+    /* the detail factor counts from the level of detail before the LOD bias and the clamp: magnified to about -0.3
+       under lod_min 2 and a bias of 1.5, where the biased and clamped level of detail, 2, gives 0 */
+    params.detail_bias[0] = 2;
+    params_lod(&params, (8 << 8) | 8 | (6 << 12), 0x0cc000000LL, 0x080000000LL); /* lod_min 2, lod_max 8, bias 1.5 */
+    check(voodoo, g, "detail before the bias and clamp", &params);
+    params_lod(&params, 8 << 8, 0x330000000LL, 0x200000000LL);
 
     /* TMU1's own texel weighed by its detail factor, as TMU1 combines it, then times TMU0's */
     params.textureMode[0]  = MODULATE(12) | MODULATE(21) | 6;
