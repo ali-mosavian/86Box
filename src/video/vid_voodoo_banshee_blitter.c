@@ -775,26 +775,48 @@ host_row_complete(voodoo_t *voodoo, int offset, int src_x)
 /* A word of a host blit's or a host stretch's data, its bytes and then its halves swapped where srcFormat says. It
    joins the row under way, dstSize's width of pixels or a stretch's srcSize's, and a row it completes is drawn.
 
-   Packed by srcFormat's stride, a row's first pixel lies in its first word where srcXY's x says, a bit of the 32 or
-   a byte of the 4, and the row ends with the word that holds its last pixel, whose other bytes are dropped; the
-   next row's first pixel lies a stride further on. Packed to bytes, words or double words, a row is its pixels'
-   bytes rounded up to that many, and what a word holds past a row's end begins the next.
+   A blit's first pixel lies in the first word where srcXY's x says, a bit of the 32 or a byte of the 4. Packed by
+   srcFormat's stride, a row ends with the word that holds its last pixel, whose other bytes are dropped, and the
+   next row's first pixel lies a stride further on in the word that follows. Packed to bytes, words or double words,
+   a row is its pixels' bytes rounded up to that many, and the next row follows on from its end, in the same word.
 
    The engine holds a row of host_data's size: the words of a longer one are dropped, and those of a row packed to
    no bytes. */
-static void
-banshee_host_data(voodoo_t *voodoo, uint32_t data)
+/* The bytes from one packed row of a host blit to the next: a stretch's of srcSize's width, a blit's of dstSize's. */
+static int
+host_packed_stride(const voodoo_t *voodoo)
+{
+    return host_stretches(voodoo) ? voodoo->banshee_blt.src_stride_src : voodoo->banshee_blt.src_stride_dest;
+}
+
+/* The row of a host blit under way in the words held: the bytes before its first byte, the bit of that byte it
+   starts at, and the bytes it waits for, packed until the next row's first byte. */
+static int
+host_row_wait(const voodoo_t *voodoo, int *lead, int *bit)
 {
     const int stretch = host_stretches(voodoo);
     const int mono    = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP;
-    const int packed  = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) != SRC_FORMAT_PACKING_STRIDE;
     const int width   = stretch ? voodoo->banshee_blt.srcSizeX : voodoo->banshee_blt.dstSizeX;
     const int bytes   = stretch ? voodoo->banshee_blt.host_data_size_src : voodoo->banshee_blt.host_data_size_dest;
-    const int stride  = stretch ? voodoo->banshee_blt.src_stride_src : voodoo->banshee_blt.src_stride_dest;
-    /* the bytes a row waits for */
-    const int row = packed ? stride : (mono ? (((voodoo->banshee_blt.srcX & 31) + width + 7) >> 3) : ((voodoo->banshee_blt.srcX & 3) + bytes));
+    const int need    = mono ? (((voodoo->banshee_blt.srcX & 31) + width + 7) >> 3) : ((voodoo->banshee_blt.srcX & 3) + bytes);
 
-    if ((row > ((int) sizeof(voodoo->banshee_blt.host_data) - 4)) || (packed && (row <= 0)))
+    *lead = mono ? ((voodoo->banshee_blt.srcX >> 3) & 3) : (voodoo->banshee_blt.srcX & 3);
+    *bit  = mono ? (voodoo->banshee_blt.srcX & 7) : 0;
+    if (!(voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK))
+        return need;
+    return MAX(need, *lead + host_packed_stride(voodoo));
+}
+
+static void
+banshee_host_data(voodoo_t *voodoo, uint32_t data)
+{
+    const int packed = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) != SRC_FORMAT_PACKING_STRIDE;
+    const int mono   = (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP;
+    const int stride = host_packed_stride(voodoo);
+    int       lead;
+    int       bit;
+
+    if ((host_row_wait(voodoo, &lead, &bit) > ((int) sizeof(voodoo->banshee_blt.host_data) - 4)) || (packed && (stride <= 0)))
         return;
     if (voodoo->banshee_blt.srcFormat & SRC_FORMAT_BYTE_SWIZZLE)
         data = (data >> 24) | ((data >> 8) & 0xff00) | ((data << 8) & 0xff0000) | (data << 24);
@@ -803,22 +825,18 @@ banshee_host_data(voodoo_t *voodoo, uint32_t data)
 
     *(uint32_t *) &voodoo->banshee_blt.host_data[voodoo->banshee_blt.host_data_count] = data;
     voodoo->banshee_blt.host_data_count += 4;
-    if (!packed) {
-        if (voodoo->banshee_blt.host_data_count < row)
+    while (voodoo->banshee_blt.host_data_count >= host_row_wait(voodoo, &lead, &bit)) {
+        host_row_complete(voodoo, lead, bit);
+        if (!packed) {
+            voodoo->banshee_blt.srcX += (voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK) << (mono ? 3 : 0);
+            voodoo->banshee_blt.host_data_count = 0;
             return;
-        if (mono)
-            host_row_complete(voodoo, (voodoo->banshee_blt.srcX >> 3) & 3, voodoo->banshee_blt.srcX & 7);
-        else
-            host_row_complete(voodoo, voodoo->banshee_blt.srcX & 3, 0);
-        voodoo->banshee_blt.srcX += (voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK) << (mono ? 3 : 0);
-        voodoo->banshee_blt.host_data_count = 0;
-        return;
-    }
-    while (voodoo->banshee_blt.host_data_count >= row) {
-        voodoo->banshee_blt.host_data_count -= row;
-        host_row_complete(voodoo, 0, 0);
-        if (voodoo->banshee_blt.host_data_count)
-            *(uint32_t *) &voodoo->banshee_blt.host_data[0] = data >> (4 - voodoo->banshee_blt.host_data_count) * 8;
+        }
+        /* the next row starts where this one's stride ends, at the same bit of a byte */
+        voodoo->banshee_blt.host_data_count -= lead + stride;
+        memmove(voodoo->banshee_blt.host_data, voodoo->banshee_blt.host_data + lead + stride,
+                (size_t) voodoo->banshee_blt.host_data_count);
+        voodoo->banshee_blt.srcX = bit;
     }
 }
 

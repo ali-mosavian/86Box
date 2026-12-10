@@ -457,6 +457,12 @@ with a test:
 - A line's stipple position moves past its last pixel too, which line
   mode draws (lineStyle's pseudo-code steps a pixel generated). The
   blitter counted a line as a polyline segment.
+- A packed host blit starts at the bit or byte of the first word that
+  srcXY names, as one by the stride does, and its rows follow on from
+  there ("the srcXY register must be set in order to specify the initial
+  alignment of the bitmask"). The blitter started it at the first byte.
+  3dfx's Windows 9x driver writes srcXY with the byte-packed srcFormat of
+  its glyphs.
 
 Upstream's blitter also wrote past the 16384 bytes it holds of a host
 blit's row, and never returned from a row packed to no bytes: the words
