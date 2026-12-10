@@ -18,4 +18,7 @@
 
 void voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv);
 
+/* A pixel counter's register as a read finds it (VOODOO_PIXELS_IN on, SST-1 spec 5.31 to 5.35). */
+uint32_t voodoo_reg_pixel_counter(voodoo_t *voodoo, int counter);
+
 #endif /*VIDEO_VOODOO_REG_H*/

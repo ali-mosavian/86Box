@@ -329,27 +329,41 @@ differences(const voodoo_t *voodoo, const voodoo_params_t *params, int steps)
     return count;
 }
 
-/* The triangle drawn both ways, its pixels within steps of each other in every channel and the depth. */
+/* The pixel counters' registers, in their order. */
+static const char *const counter_names[VOODOO_PIXEL_COUNTERS] = { "fbiPixelsIn", "fbiChromaFail", "fbiZFuncFail",
+                                                                  "fbiAFuncFail", "fbiPixelsOut" };
+
+/* The triangle drawn both ways, its pixels within steps of each other in every channel and the depth, and each pixel
+   counter within as many pixels as may differ. */
 static void
 check_within(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params_t *params, int steps)
 {
     voodoo_params_t copy = *params;
+    uint32_t        counted[VOODOO_PIXEL_COUNTERS];
     int             diff;
 
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
     voodoo_triangle(voodoo, &copy, 0);
     memcpy(reference, voodoo->fb_mem, FB_SIZE);
 
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
     voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
+    voodoo_gfx3d_clear_pixel_counters(g);
     voodoo_gfx3d_triangle(g, voodoo, params);
-    voodoo_gfx3d_synchronize(g);
+    voodoo_gfx3d_pixel_counters(g, counted);
 
     diff = differences(voodoo, params, steps);
     if (diff > OUTLIERS) {
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        if (abs((int) (counted[c] - voodoo_pixel_counter(voodoo, c))) > OUTLIERS) {
+            fprintf(stderr, "%s: %s %u, the renderer here %u\n", name, counter_names[c], counted[c],
+                    voodoo_pixel_counter(voodoo, c));
+            failures++;
+        }
 }
 
 static void
@@ -496,12 +510,14 @@ check_video_in_held(voodoo_t *voodoo)
 }
 
 /* A swap starts the read-back of the buffer it shows and does not wait for it, where the host GPU can start one; the
-   retrace lands it, waiting, as it does what is drawn into the shown buffer with no swap. */
+   retrace lands it, waiting, as it does what is drawn into the shown buffer with no swap. On a renderer of its own,
+   whose triangles no counter read has the renderer in memory count. */
 static void
-check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
+check_show_starts(voodoo_t *voodoo, const char *backend, int starts)
 {
-    const uint64_t before = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started;
-    uint64_t       started;
+    voodoo_gfx3d_t *g      = voodoo_gfx3d_open(voodoo, backend);
+    const uint64_t  before = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started;
+    uint64_t        started;
 
     voodoo->row_width = ROW_BYTES;
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
@@ -524,6 +540,7 @@ check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
     draw_into(voodoo, g, 0);
     if ((voodoo_gfx3d_retrace(g, voodoo) != VOODOO_GFX3D_LANDED) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555))
         fail("show: the retrace left the drawing into the shown buffer out");
+    voodoo_gfx3d_close(g);
 }
 
 /* With no buffer that is drawn into shown, as with a Banshee's overlay off, a retrace brings nothing of what is drawn
@@ -3245,9 +3262,9 @@ main(int argc, char **argv)
     check_v2_blit_flush(voodoo);
     check_sli(voodoo, g);
 
-    if (host)
-        check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
+    if (host)
+        check_show_starts(voodoo, backend, !strcmp(backend, "vulkan"));
     if (!host) { /* in memory, whatever the renderer */
         check_voodoo_scanout(voodoo);
         check_banshee_cursor(voodoo);

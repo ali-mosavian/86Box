@@ -514,7 +514,7 @@ voodoo_readl(uint32_t addr, void *priv)
             case SST_fbiZFuncFail:
             case SST_fbiAFuncFail:
             case SST_fbiPixelsOut:
-                temp = voodoo_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
+                temp = voodoo_reg_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
                 break;
             case SST_fbiTrianglesOut:
                 if (voodoo->type >= VOODOO_2)

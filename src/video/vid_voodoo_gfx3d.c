@@ -73,6 +73,13 @@ struct voodoo_gfx3d_t {
     gfx3d_state_t     lfb_state; /* of the last linear frame buffer pixel put through the pixel pipeline, */
     lfb_key_t         lfb_key;   /* made from this, */
     int               lfb_keyed; /* once one was */
+    volatile int      counting;  /* the triangles count their pixels: a program reads or clears the counters */
+};
+
+/* The combiner's keys: the chroma key, then the alpha mask. */
+enum {
+    KEY_CHROMA,
+    KEY_ALPHA_MASK
 };
 
 #define COLOR_ONE (1.0 / 4096.0)       /* colour and depth iterators: 12 fraction bits */
@@ -613,10 +620,10 @@ static void
 chroma_key_of(uint32_t fbz, uint32_t key, gfx3d_source_t other, gfx3d_combiner_t *c)
 {
     if (fbz & FBZ_CHROMAKEY) {
-        c->key[0].source    = other;
-        c->key[0].test.func = GFX3D_CMP_EQUAL;
-        c->key[0].test.key  = key;
-        c->key[0].test.mask = 0x00ffffff;
+        c->key[KEY_CHROMA].source    = other;
+        c->key[KEY_CHROMA].test.func = GFX3D_CMP_EQUAL;
+        c->key[KEY_CHROMA].test.key  = key;
+        c->key[KEY_CHROMA].test.mask = 0x00ffffff;
     }
 }
 
@@ -625,9 +632,9 @@ static void
 alpha_mask_of(uint32_t fbz, gfx3d_source_t alpha_other, gfx3d_combiner_t *c)
 {
     if (fbz & FBZ_ALPHA_MASK) {
-        c->key[1].source    = alpha_other;
-        c->key[1].test.func = GFX3D_CMP_EQUAL;
-        c->key[1].test.mask = 0x01000000; /* bit 0 clear */
+        c->key[KEY_ALPHA_MASK].source    = alpha_other;
+        c->key[KEY_ALPHA_MASK].test.func = GFX3D_CMP_EQUAL;
+        c->key[KEY_ALPHA_MASK].test.mask = 0x01000000; /* bit 0 clear */
     }
 }
 
@@ -751,6 +758,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     sli_rows_of(voodoo, &st->depth_buffer);
     st->color_format     = GFX3D_FMT_RGB565;
     st->color_write_mask = (fbz & FBZ_RGB_WMASK) ? 0xffff : 0;
+    st->count_pixels     = g->counting;
     if (fbz & FBZ_CLIP) {
         st->clip_left   = params->clipLeft;
         st->clip_right  = params->clipRight;
@@ -979,6 +987,32 @@ voodoo_gfx3d_lfb_pixel(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_g
     at.z   = ((float) lfb->depth + 0.5f) / 65535.0f;
     at.fog = ((float) lfb->fog + 0.5f) / 255.0f;
     gfx3d_shade_span(&g->fb, &g->lfb_state, lfb->y, lfb->x, lfb->x + 1, &at, &level, &level);
+}
+
+void
+voodoo_gfx3d_pixel_counters(voodoo_gfx3d_t *g, uint32_t counts[VOODOO_PIXEL_COUNTERS])
+{
+    gfx3d_counters_t c;
+
+    g->counting = 1;
+    voodoo_gfx3d_synchronize(g);
+    gfx3d_renderer_counters(g->renderer, &c);
+    /* the stipple's drops count in fbiPixelsIn alone, as the renderer here counts them */
+    counts[VOODOO_PIXELS_IN]   = (uint32_t) c.walked;
+    counts[VOODOO_CHROMA_FAIL] = (uint32_t) c.combine_keyed[KEY_CHROMA];
+    counts[VOODOO_Z_FAIL]      = (uint32_t) c.depth;
+    counts[VOODOO_A_FAIL]      = (uint32_t) (c.combine_keyed[KEY_ALPHA_MASK] + c.alpha); /* the alpha mask's too (5.34) */
+    counts[VOODOO_PIXELS_OUT]  = (uint32_t) c.passed;
+}
+
+void
+voodoo_gfx3d_clear_pixel_counters(voodoo_gfx3d_t *g)
+{
+    static const gfx3d_counters_t none;
+
+    g->counting = 1;
+    voodoo_gfx3d_synchronize(g);
+    gfx3d_renderer_set_counters(g->renderer, &none);
 }
 
 /* Fills a rectangle of 16-bit pixels; the caller holds the guard. */

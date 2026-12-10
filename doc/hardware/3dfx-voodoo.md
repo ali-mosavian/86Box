@@ -118,6 +118,14 @@ established.
   a Voodoo Graphics. A pixel the alpha mask (fbzMode bit 13) drops
   counts in fbiAfuncFail (5.34); the renderer and both recompilers
   dropped it uncounted.
+- Pixel counters on the host GPU. Triangles drawn through gfx3d
+  counted nothing. They now count through gfx3d's counters (in from
+  walked, chroma from the first combiner key, Z from depth, A from the
+  alpha mask's key and the alpha test, out from passed), once a program
+  clears or reads a counter. A counted draw falls back to gfx3d's
+  software rasterizer, so programs that never read the counters keep the
+  GPU. LFB writes through the pixel pipeline on that path still count
+  nothing.
 - fbiTrianglesOut (Voodoo2 on, 0x25c) counts the triangles walked, by
   either triangle command or the setup unit's for a triangle it does not
   cull, in 24 bits; nopCMD bit 1 clears it (Voodoo2 spec 5.21, 5.34).

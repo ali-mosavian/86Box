@@ -67,6 +67,21 @@ voodoo_gfx3d_fastfill(UNUSED(voodoo_gfx3d_t *g), UNUSED(const voodoo_t *voodoo),
 {
 }
 
+/* What the triangles drawn through gfx3d counted, for a stand-in renderer. */
+static uint32_t gfx3d_counted[VOODOO_PIXEL_COUNTERS];
+
+void
+voodoo_gfx3d_pixel_counters(UNUSED(voodoo_gfx3d_t *g), uint32_t counts[VOODOO_PIXEL_COUNTERS])
+{
+    memcpy(counts, gfx3d_counted, sizeof(gfx3d_counted));
+}
+
+void
+voodoo_gfx3d_clear_pixel_counters(UNUSED(voodoo_gfx3d_t *g))
+{
+    memset(gfx3d_counted, 0, sizeof(gfx3d_counted));
+}
+
 void
 voodoo_recalc_tex12(UNUSED(voodoo_t *voodoo), UNUSED(int tmu))
 {
@@ -223,6 +238,25 @@ check_nop_clears_counters_after_queued_triangles(voodoo_t *voodoo)
     expect("nopCMD 1 after a queued triangle: the counters", counters_sum(voodoo), 0);
 }
 
+/* With the triangles drawn through gfx3d, a counter's register adds what they counted to what the threads here
+   counted, in its 24 bits, and nopCMD bit 0 clears both. */
+static void
+check_counters_through_gfx3d(voodoo_t *voodoo)
+{
+    static char stand_in;
+
+    voodoo->gfx3d = (voodoo_gfx3d_t *) &stand_in;
+    set_counters(voodoo, 7);
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        gfx3d_counted[c] = 0xfffff0 + (uint32_t) c;
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        expect("a counter with gfx3d's", voodoo_reg_pixel_counter(voodoo, c), (7 + 0xfffff0 + (uint32_t) c) & 0xffffff);
+    voodoo_reg_writel(SST_nopCMD, 1, voodoo);
+    for (int c = 0; c < VOODOO_PIXEL_COUNTERS; c++)
+        expect("nopCMD 1: a counter with gfx3d's", voodoo_reg_pixel_counter(voodoo, c), 0);
+    voodoo->gfx3d = NULL;
+}
+
 /* fbiTrianglesOut counts each triangle the FIFO hands the walker, by either command, in 24 bits; nopCMD bit 1 clears
    it and bit 0 leaves it (Voodoo2 5.21, 5.34). */
 static void
@@ -345,6 +379,7 @@ main(void)
 
     check_nop_clears_counters_on_bit_0(voodoo);
     check_nop_clears_counters_after_queued_triangles(voodoo);
+    check_counters_through_gfx3d(voodoo);
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
     check_status_busy_while_triangles_queued();

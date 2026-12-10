@@ -37,6 +37,7 @@
 #include <86box/vid_voodoo_blitter.h>
 #include <86box/vid_voodoo_dither.h>
 #include <86box/vid_voodoo_fifo.h>
+#include <86box/vid_voodoo_reg.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_setup.h>
@@ -75,6 +76,17 @@ voodoo_reset_texture_cache(voodoo_t *voodoo, int tmu)
 
     for (uint8_t c = 0; c < TEX_CACHE_MAX; c++)
         voodoo->texture_cache[tmu][c].base = -1;
+}
+
+uint32_t
+voodoo_reg_pixel_counter(voodoo_t *voodoo, int counter)
+{
+    uint32_t drawn[VOODOO_PIXEL_COUNTERS] = { 0 };
+
+    /* what every thread counted, and the triangles drawn through gfx3d, held to the register's 24 bits */
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_pixel_counters(voodoo->gfx3d, drawn);
+    return (voodoo_pixel_counter(voodoo, counter) + drawn[counter]) & 0xffffff;
 }
 
 void
@@ -597,6 +609,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                    for idle */
                 voodoo_wait_for_render_thread_idle(voodoo);
                 memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
+                if (voodoo->gfx3d)
+                    voodoo_gfx3d_clear_pixel_counters(voodoo->gfx3d);
             }
             if (val & 2) /* bit 1 clears fbiTrianglesOut (Voodoo2 5.21) */
                 voodoo->triangles_out = 0;

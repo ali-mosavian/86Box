@@ -34,6 +34,12 @@ extern struct gfx3d_renderer_t *voodoo_gfx3d_renderer(voodoo_gfx3d_t *g);
 /* Draws the triangle that voodoo_triangle() would. */
 extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 
+/* The pixel counters' share of the triangles drawn here, in the order of the registers (VOODOO_PIXELS_IN on, SST-1
+   spec 5.31 to 5.35), since the last clear; and the clear. Either starts the triangles counting, which a host GPU
+   leaves to the renderer in memory, so they count only once a program uses the counters. */
+extern void voodoo_gfx3d_pixel_counters(voodoo_gfx3d_t *g, uint32_t counts[VOODOO_PIXEL_COUNTERS]);
+extern void voodoo_gfx3d_clear_pixel_counters(voodoo_gfx3d_t *g);
+
 /* Fills as voodoo_fastfill() does. */
 extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 

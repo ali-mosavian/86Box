@@ -47,6 +47,7 @@
 #include <86box/vid_voodoo_display.h>
 #include <86box/vid_voodoo_fb.h>
 #include <86box/vid_voodoo_fifo.h>
+#include <86box/vid_voodoo_reg.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_scanout.h>
@@ -2078,7 +2079,7 @@ banshee_reg_readl(uint32_t addr, void *priv)
                 case SST_fbiZFuncFail:
                 case SST_fbiAFuncFail:
                 case SST_fbiPixelsOut:
-                    ret = voodoo_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
+                    ret = voodoo_reg_pixel_counter(voodoo, ((addr & 0x3fc) - SST_fbiPixelsIn) >> 2);
                     break;
                 case SST_fbiTrianglesOut:
                     ret = voodoo_triangles_out(voodoo);
