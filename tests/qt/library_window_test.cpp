@@ -216,8 +216,9 @@ protected:
        the menu to go; of the menu open if no machine is named */
     void pick(QQuickWindow *window, const QString &name, const QString &item)
     {
-        if (!name.isEmpty())
+        if (!name.isEmpty()) {
             ASSERT_TRUE(openMenu(window, name)) << qPrintable(name);
+        }
         QQuickItem *found = menuItem(window, item);
         ASSERT_NE(found, nullptr) << qPrintable(item);
         ASSERT_TRUE(found->isEnabled()) << qPrintable(item);
@@ -702,16 +703,17 @@ TEST_F(LibraryWindow, AltAndF10OpenTheMenus)
     for (const char *menu : { "File", "Machine", "View" })
         EXPECT_TRUE(shownTexts(bar).contains(QString::fromUtf8(menu))) << menu;
 
-    /* Which menu is open, by a line of each, once the one closing has gone */
+    /* Which menu is open, by a line of each, once the one closing has gone;
+       the caller checks the lines, so a wait that runs out is no failure */
     const auto openMenu = [window] {
         QStringList open;
-        QTest::qWaitFor([&] {
+        static_cast<void>(QTest::qWaitFor([&] {
             open.clear();
             for (const char *line : { "New machine…", "Rename", "List with details" })
                 if (menuItem(window, QString::fromUtf8(line)))
                     open << QString::fromUtf8(line);
             return open.size() == 1;
-        }, 1000);
+        }, 1000));
         return open.join(", ");
     };
 

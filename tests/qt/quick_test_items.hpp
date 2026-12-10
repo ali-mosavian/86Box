@@ -129,7 +129,7 @@ inline bool
 pickPath(QQuickWindow *window, const char *picker, const QString &path)
 {
     QObject *dialog = nullptr;
-    QTest::qWaitFor([&] {
+    const bool asked = QTest::qWaitFor([&] {
         /* The one asked, where several have the name */
         const auto loaders = window->findChildren<QObject *>(QLatin1String(picker));
         for (const bool waiting : { true, false })
@@ -139,7 +139,7 @@ pickPath(QQuickWindow *window, const char *picker, const QString &path)
         return false;
     },
                     2000);
-    return dialog && QMetaObject::invokeMethod(dialog, "picked", Q_ARG(QUrl, QUrl::fromLocalFile(path)));
+    return asked && QMetaObject::invokeMethod(dialog, "picked", Q_ARG(QUrl, QUrl::fromLocalFile(path)));
 }
 
 inline bool

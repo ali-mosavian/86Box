@@ -785,8 +785,9 @@ TEST_F(MachineWindowTest, EveryCommandWithKeysInTheWindowIsCarriedOut)
 {
     const QJSValue commands = window->property("commands").value<QJSValue>();
     for (const accelKey &binding : def_acc_keys) {
-        if (binding.where == ACCEL_MACHINE_WINDOW)
+        if (binding.where == ACCEL_MACHINE_WINDOW) {
             EXPECT_TRUE(commands.property(QString::fromUtf8(binding.name)).isCallable()) << binding.name;
+        }
     }
 }
 

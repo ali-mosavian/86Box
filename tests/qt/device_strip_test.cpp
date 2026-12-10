@@ -220,10 +220,10 @@ protected:
     /* Waits for the open popups' closing fade to end */
     void waitClosed()
     {
-        QTest::qWaitFor([this] {
+        EXPECT_TRUE(QTest::qWaitFor([this] {
             const auto items = overlay()->childItems();
             return std::none_of(items.begin(), items.end(), [](const QQuickItem *item) { return item->isVisible(); });
-        });
+        }));
         settle();
     }
 
@@ -553,8 +553,7 @@ TEST_F(DeviceStrip, MenuFromTheListOpensOverTheStrip)
     click(row, Qt::RightButton);
 
     QQuickItem *entry = nullptr;
-    QTest::qWaitFor([&] { return (entry = menuItem(QStringLiteral("Eject"))) != nullptr; });
-    ASSERT_NE(entry, nullptr);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return (entry = menuItem(QStringLiteral("Eject"))) != nullptr; }));
     QQuickItem *card = entry;
     while (card->parentItem() != overlay())
         card = card->parentItem();
@@ -772,7 +771,7 @@ TEST_F(DeviceStrip, ASetsCardEndsWithTheWayToTheDrivesMenu)
     ASSERT_NE(more, nullptr) << qPrintable(texts(overlay()).join(QStringLiteral(", ")));
     click(more);
     /* The card fades as the menu comes */
-    QTest::qWaitFor([this] { return !texts(overlay()).contains(QStringLiteral("Add images…")); });
+    EXPECT_TRUE(QTest::qWaitFor([this] { return !texts(overlay()).contains(QStringLiteral("Add images…")); }));
     settle();
     const QStringList shown = texts(overlay());
     EXPECT_TRUE(shown.contains(QStringLiteral("Insert an image…"))) << qPrintable(shown.join(QStringLiteral(", ")));
