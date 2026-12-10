@@ -7,6 +7,8 @@ name: Pull request builds
 # The label name is also used in the concurrency group below, so keep both
 # in sync when renaming it.
 #
+# Windows builds are cross-compiled on Linux, against MSYS2's packages.
+#
 # Every build starts from an image of its environment in the repository's
 # container registry (see the env-image action): what build.sh installs and
 # its cache. A build that finds none for its inputs sets one up and pushes
@@ -115,7 +117,7 @@ jobs:
 
     defaults:
       run:
-        shell: ${{ matrix.target.shell }}
+        shell: bash
 
     strategy:
       fail-fast: false
@@ -125,32 +127,26 @@ jobs:
           - os: Windows
             arch: "64"
             msystem: UCRT64
-            runner: windows-2022
-            shell: msys2 {0}
+            runner: ubuntu-26.04
           - os: Windows
             arch: ARM64
             msystem: CLANGARM64
-            runner: windows-11-arm
-            shell: msys2 {0}
+            runner: ubuntu-26.04
           - os: Linux
             arch: x86_64
             runner: ubuntu-26.04
-            shell: bash
           - os: Linux
             arch: arm64
             runner: ubuntu-26.04-arm
-            shell: bash
           # Jenkins makes a single universal build, which requires both a
           # native and an Intel MacPorts installation on one machine. Build
           # each architecture on its own runner instead.
           - os: macOS
             arch: x86_64
             runner: macos-15-intel
-            shell: bash
           - os: macOS
             arch: arm64
             runner: macos-15
-            shell: bash
 
     steps:
       - name: Checkout repository
@@ -186,15 +182,6 @@ jobs:
           image: ${{ steps.env.outputs.image }}
           build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
 
-      # build.sh packages Windows builds with the 7-Zip from Program Files
-      - name: Install 7-Zip
-        if: matrix.target.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
-            choco install 7zip -y --no-progress
-          }
-
       - name: Restore compiler cache
         id: ccache
         uses: ./_workflow/.github/actions/ccache
@@ -206,7 +193,7 @@ jobs:
       # or the sanitized branch name, and a timestamp) end up in the build.sh
       # arguments, as it evaluates its CMake flags with eval. The image name
       # as BUILD_TAG makes build.sh skip setting up what the image holds. On
-      # Linux, BUILD_ENV_RUN runs build.sh in the build container.
+      # Linux runners, BUILD_ENV_RUN runs build.sh in the build container.
       - name: Build
         id: build
         env:

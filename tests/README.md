@@ -1,6 +1,6 @@
 86Box tests and benchmarks
 =========================
-Last updated: 2026-09-11
+Last updated: 2026-12-10
 
 ## Overview
 
@@ -358,3 +358,13 @@ or fails, that four concurrent callers run the producer once, that a lock
 left by a dead process is taken over, and that a changed recipe names new
 trees for the dependency and for what depends on it. They do not fetch or
 build a dependency.
+
+# CI build scripts
+
+These tests check what the CI builds run to cross-compile on Linux and to set
+MacPorts up. Run them as the dependency build tests above. Tools are stubbed:
+no Clang, MacPorts or Mac tool runs, and a test whose tools are missing is
+skipped.
+
+`Scripts.ClangWrappers` checks that the Clang wrappers keep their file times
+while Clang and its settings stay the same.

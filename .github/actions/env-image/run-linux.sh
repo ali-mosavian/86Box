@@ -6,7 +6,7 @@
 # BUILD_ENV_RUN, so that build steps can prefix their commands with it.
 #
 exec docker exec -w "$PWD" \
-	-e CI -e BUILD_TAG -e BUILD_CACHE_DIR \
+	-e CI -e BUILD_TAG -e BUILD_CACHE_DIR -e MSYSTEM \
 	-e CCACHE_DIR -e CCACHE_BASEDIR -e CCACHE_MAXSIZE -e CCACHE_STATSLOG \
 	-e CMAKE_C_COMPILER_LAUNCHER -e CMAKE_CXX_COMPILER_LAUNCHER \
 	build-env "$@"

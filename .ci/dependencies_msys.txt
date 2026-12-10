@@ -1,7 +1,7 @@
-ninja
-cmake
+ninja tool
+cmake tool
 gcc
-pkgconf
+pkgconf tool
 openal
 freetype
 sdl3
@@ -18,8 +18,8 @@ qt6-translations
 vulkan-headers
 libsndfile
 libserialport
-make
-rust
-rust-src
-cargo-c
-corrosion
+make tool
+rust tool
+rust-src tool
+cargo-c tool
+corrosion tool

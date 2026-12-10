@@ -26,6 +26,10 @@
 # - For Windows (MSYS MinGW) builds:
 #   - Packaging requires 7-Zip on Program Files
 #   - Packaging the Ghostscript DLL requires 32-bit and/or 64-bit Ghostscript on Program Files
+# - For Windows builds on Linux (cross-compiled with Clang):
+#   - Set MSYSTEM to the MSYS2 environment to build for (UCRT64 or CLANGARM64)
+#   - MSYS2's packages go into a sysroot in the cache, through Linux pacman
+#   - apt-get and pacman are called through sudo, as for Linux builds
 # - For Linux builds:
 #   - Only Debian and derivatives are supported
 #   - dpkg and apt-get are called through sudo to manage dependencies; make sure those
@@ -54,6 +58,7 @@
 # Define common functions.
 alias is_windows='[ -n "$MSYSTEM" ]'
 alias is_mac='uname -s | grep -q Darwin'
+alias is_linux_host='[ "$(uname -s)" = Linux ]'
 
 make_tar() {
 	# Install dependencies.
@@ -126,8 +131,8 @@ download_source() {
 		tmp_dir=$(mktemp -d "$cache_dir/source.XXXXXX") || return 1
 		echo "[-] Downloading sources from [$url]"
 		if curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 \
-			--output "$tmp_dir/source.tar.gz" "$url" &&
-			tar zxf "$tmp_dir/source.tar.gz" -C "$tmp_dir" &&
+			--output "$tmp_dir/source.tar" "$url" &&
+			tar xf "$tmp_dir/source.tar" -C "$tmp_dir" &&
 			[ -d "$tmp_dir/$source_name" ] &&
 			mv "$tmp_dir/$source_name" "$source_dir"
 		then
@@ -140,8 +145,10 @@ download_source() {
 	return 1
 }
 
+. "$(dirname "$0")/clang-wrappers.sh"
+
 cache_dir="${BUILD_CACHE_DIR:-$HOME/86box-build-cache}"
-is_windows && cache_dir=$(cygpath -u "$cache_dir")
+is_windows && ! is_linux_host && cache_dir=$(cygpath -u "$cache_dir")
 [ ! -d "$cache_dir" ] && mkdir -p "$cache_dir"
 check_buildtag() {
 	[ -z "$BUILD_TAG" -o "$BUILD_TAG" != "$(cat "$cache_dir/buildtag.$1" 2> /dev/null)" ]
@@ -370,10 +377,208 @@ fi
 
 echo [-] Building [$package_name] for [$arch] with flags [$cmake_flags]
 
+# Set build thread count.
+build_threads=$(cat ~/86box-build-threads.txt 2> /dev/null)
+[ -z "$build_threads" ] && build_threads=$(is_mac && sysctl -n hw.logicalcpu || nproc)
+
 # Perform platform-specific setup.
 cc_binary=gcc
 strip_binary=strip
-if is_windows
+if is_windows && is_linux_host
+then
+	# Cross-compile with Clang, against MSYS2's packages for the environment
+	# MSYSTEM names, which Linux pacman installs into a sysroot. UCRT64's are
+	# built with GCC, so its C++ and runtime libraries are GCC's.
+	case $MSYSTEM in
+		UCRT64)
+			triplet=x86_64-w64-mingw32
+			MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64
+			processor=AMD64
+			clang_flags=-pthread
+			;;
+		CLANGARM64)
+			triplet=aarch64-w64-mingw32
+			MINGW_PACKAGE_PREFIX=mingw-w64-clang-aarch64
+			processor=ARM64
+			clang_flags="-stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind"
+			;;
+		*)
+			echo [!] Cannot cross-compile for MSYSTEM [$MSYSTEM]
+			exit 2
+			;;
+	esac
+	echo [-] Cross-compiling for MSYSTEM [$MSYSTEM]
+	msys_root="$cache_dir/msys64"
+	export MSYSTEM_PREFIX="/$(echo "$MSYSTEM" | tr A-Z a-z)"
+	sysroot="$msys_root$MSYSTEM_PREFIX"
+	pacman_conf="$msys_root/etc/pacman.conf"
+
+	# Install dependencies only if we're in a new build and/or environment.
+	if check_buildtag "$MSYSTEM"
+	then
+		echo [-] Installing host tools through apt
+		sudo apt-get update
+		DEBIAN_FRONTEND=noninteractive sudo apt-get -y install build-essential clang lld llvm cmake ninja-build pkgconf git make curl ca-certificates xz-utils zstd p7zip-full pacman-package-manager
+		sudo apt-get clean
+
+		# Configure pacman for the sysroot, which also keeps its keyring. pacman
+		# wants every directory it is configured with to exist.
+		repo=$(echo "$MSYSTEM_PREFIX" | tr -d /)
+		for dir in etc/pacman.d/gnupg etc/pacman.d/hooks var/lib/pacman var/cache/pacman/pkg var/log
+		do
+			sudo mkdir -p "$msys_root/$dir"
+		done
+		cat << EOF | sudo tee "$pacman_conf" > /dev/null
+[options]
+RootDir = $msys_root
+DBPath = $msys_root/var/lib/pacman/
+CacheDir = $msys_root/var/cache/pacman/pkg/
+LogFile = $msys_root/var/log/pacman.log
+GPGDir = $msys_root/etc/pacman.d/gnupg/
+HookDir = $msys_root/etc/pacman.d/hooks/
+Architecture = auto
+SigLevel = Required DatabaseOptional
+
+[$repo]
+Server = https://mirror.msys2.org/mingw/$repo/
+Server = https://repo.msys2.org/mingw/$repo/
+EOF
+
+		# Trust MSYS2's package signing keys.
+		keyring=$(curl -fsSL https://repo.msys2.org/msys/x86_64/ | grep -o 'msys2-keyring-[^"]*-any\.pkg\.tar\.zst' | sort -uV | tail -n 1)
+		tmp_dir=$(mktemp -d "$cache_dir/keyring.XXXXXX") || exit 2
+		if ! curl -fsSL -o "$tmp_dir/keyring.pkg.tar.zst" "https://repo.msys2.org/msys/x86_64/$keyring" ||
+		   ! tar -C "$tmp_dir" -xf "$tmp_dir/keyring.pkg.tar.zst" ||
+		   ! sudo pacman-key --config "$pacman_conf" --init ||
+		   ! sudo pacman-key --config "$pacman_conf" --populate-from "$tmp_dir/usr/share/pacman/keyrings" --populate msys2
+		then
+			echo [!] MSYS2 keyring setup failed
+			exit 2
+		fi
+		rm -rf "$tmp_dir"
+
+		# Establish architecture-specific dependencies, leaving out build
+		# tools (marked "tool" on the list), which come from the host.
+		pkgs=
+		while read pkg rest
+		do
+			case $rest in
+				tool*)	;;
+				*)	pkgs="$pkgs $MINGW_PACKAGE_PREFIX-$(echo "$pkg" | tr -d '\r')";;
+			esac
+		done < .ci/dependencies_msys.txt
+
+		# Install or update dependencies, without running their install
+		# scripts, which are Windows programs.
+		echo [-] Installing dependencies through pacman
+		if ! sudo pacman --config "$pacman_conf" -Syu --needed --noconfirm --noprogressbar --noscriptlet $pkgs
+		then
+			echo [!] Dependency installation failed
+			exit 2
+		fi
+		sudo pacman --config "$pacman_conf" -Scc --noconfirm > /dev/null
+
+		# Save build tag to skip this later. Doing it here (once everything is
+		# in place) is important to avoid potential issues with retried builds.
+		save_buildtag "$MSYSTEM"
+	else
+		echo [-] Not installing dependencies again
+	fi
+
+	# Build Qt's host tools (moc, rcc, uic, lrelease and others), of the same
+	# version as the sysroot's Qt, unless they were already built.
+	qt_version=$(pacman --config "$pacman_conf" -Q "$MINGW_PACKAGE_PREFIX-qt6-static" | cut -d" " -f2 | cut -d- -f1)
+	qt_host="$cache_dir/qt6-host-$qt_version"
+	if [ ! -x "$qt_host/bin/lrelease" ]
+	then
+		echo [-] Building Qt [$qt_version] host tools
+		rm -rf "$cache_dir/qt6-host-"* # remove old versions
+		for module in qtbase qttools
+		do
+			prefix="$cache_dir/$module-everywhere-src-$qt_version"
+			[ -d "$prefix" ] || download_source "https://download.qt.io/official_releases/qt/${qt_version%.*}/$qt_version/submodules/$module-everywhere-src-$qt_version.tar.xz" "$prefix" || exit 2
+		done
+		# Only the tools are used, so leave out what the target's Qt does
+		# with the system, and the compiler cache, which they would fill.
+		if ! CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= cmake -G Ninja \
+			-S "$cache_dir/qtbase-everywhere-src-$qt_version" -B "$cache_dir/qtbase-build" \
+			-D CMAKE_BUILD_TYPE=Release -D "CMAKE_INSTALL_PREFIX=$qt_host" \
+			-D QT_BUILD_EXAMPLES=OFF -D QT_BUILD_TESTS=OFF \
+			-D FEATURE_opengl=OFF -D INPUT_opengl=no -D FEATURE_vulkan=OFF -D FEATURE_xcb=OFF -D FEATURE_xlib=OFF \
+			-D FEATURE_dbus=OFF -D FEATURE_glib=OFF -D FEATURE_icu=OFF -D FEATURE_libudev=OFF -D FEATURE_xkbcommon=OFF \
+			-D FEATURE_openssl=OFF -D FEATURE_sql=OFF -D FEATURE_printsupport=OFF ||
+		   ! cmake --build "$cache_dir/qtbase-build" -j $build_threads ||
+		   ! cmake --install "$cache_dir/qtbase-build" ||
+		   ! CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= cmake -G Ninja \
+			-S "$cache_dir/qttools-everywhere-src-$qt_version" -B "$cache_dir/qttools-build" \
+			-D CMAKE_BUILD_TYPE=Release -D "CMAKE_PREFIX_PATH=$qt_host" -D "CMAKE_INSTALL_PREFIX=$qt_host" \
+			-D QT_BUILD_EXAMPLES=OFF -D QT_BUILD_TESTS=OFF -D FEATURE_linguist=ON \
+			-D FEATURE_assistant=OFF -D FEATURE_designer=OFF -D FEATURE_pixeltool=OFF -D FEATURE_qtdiag=OFF \
+			-D FEATURE_qtplugininfo=OFF -D FEATURE_distancefieldgenerator=OFF -D FEATURE_qdoc=OFF \
+			-D FEATURE_clang=OFF -D FEATURE_qdbus=OFF -D FEATURE_qtattributionsscanner=OFF ||
+		   ! cmake --build "$cache_dir/qttools-build" -j $build_threads ||
+		   ! cmake --install "$cache_dir/qttools-build"
+		then
+			echo [!] Qt host tools build failed
+			exit 2
+		fi
+		rm -rf "$cache_dir/qt"*"-everywhere-src-"* "$cache_dir/qtbase-build" "$cache_dir/qttools-build"
+	fi
+
+	# Set up the cross-compiler. Clang's own headers come with it, and the
+	# runtime library it links (compiler-rt on CLANGARM64) with the sysroot.
+	toolchain_dir="$cache_dir/toolchain-$triplet"
+	rm -rf "$toolchain_dir/resource"
+	mkdir -p "$toolchain_dir/resource/lib/windows"
+	ln -s "$(clang -print-resource-dir)/include" "$toolchain_dir/resource/include"
+	for lib in "$sysroot/lib/clang/"*"/lib/windows/"*
+	do
+		[ -e "$lib" ] && ln -s "$lib" "$toolchain_dir/resource/lib/windows/"
+	done
+	cat << EOF | make_clang_wrappers "$toolchain_dir" "$triplet" || exit 2
+--target=$triplet
+--sysroot=$sysroot
+-resource-dir=$toolchain_dir/resource
+-fuse-ld=lld
+$clang_flags
+EOF
+	for tool in ar dlltool ranlib strip windres
+	do
+		ln -sf "$(command -v llvm-$tool)" "$toolchain_dir/$triplet-$tool"
+	done
+	export PATH="$toolchain_dir:$PATH"
+
+	# Create CMake cross toolchain file. The Qt host tools are found through
+	# QT_HOST_PATH, and everything else in the sysroot.
+	toolchain_file="$toolchain_dir/toolchain.cmake"
+	cat << EOF > "$toolchain_file"
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR $processor)
+
+set(CMAKE_C_COMPILER $toolchain_dir/$triplet-clang)
+set(CMAKE_CXX_COMPILER $toolchain_dir/$triplet-clang++)
+set(CMAKE_RC_COMPILER $toolchain_dir/$triplet-windres)
+set(CMAKE_AR $toolchain_dir/$triplet-ar)
+set(CMAKE_RANLIB $toolchain_dir/$triplet-ranlib)
+set(CMAKE_STRIP $toolchain_dir/$triplet-strip)
+
+set(CMAKE_FIND_ROOT_PATH $msys_root)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(ENV{CMAKE_PREFIX_PATH} $MSYSTEM_PREFIX)
+
+set(QT_HOST_PATH $qt_host)
+set(Qt6LinguistTools_DIR $qt_host/lib/cmake/Qt6LinguistTools)
+
+set(ENV{PKG_CONFIG_PATH} "")
+set(ENV{PKG_CONFIG_LIBDIR} "$sysroot/lib/pkgconfig:$sysroot/share/pkgconfig")
+set(ENV{PKG_CONFIG_SYSROOT_DIR} $msys_root)
+EOF
+	cc_binary="$toolchain_dir/$triplet-clang"
+	strip_binary="$toolchain_dir/$triplet-strip"
+elif is_windows
 then
 	# Switch into the correct MSYSTEM if required.
 	msys=UCRT$arch
@@ -815,15 +1020,14 @@ EOF
 	else
 		echo [-] Not installing dependencies again
 	fi
+fi
 
-	# Set up the Rust environment.
+# Set up the Rust environment on Linux.
+if is_linux_host
+then
 	[ ! -x "$HOME/.cargo/bin/cargo" ] && curl -sSf https://sh.rustup.rs | sh -s -- -y
 	export PATH="$HOME/.cargo/bin:$PATH"
 fi
-
-# Set build thread count.
-build_threads=$(cat ~/86box-build-threads.txt 2> /dev/null)
-[ -z "$build_threads" ] && build_threads=$(is_mac && sysctl -n hw.logicalcpu || nproc)
 
 # Build librashader library, unless this version was already built for this
 # target: its library files are kept in a directory named after both.
@@ -844,8 +1048,19 @@ then
 	arch_rust="$arch_rust-apple-darwin"
 else
 	arch_rust="$arch_rust-unknown-linux-gnu"
+fi
+if is_linux_host
+then
+	# Add the target's standard library, and link with the C compiler.
 	rustup target add "$arch_rust"
-	export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+	export "CARGO_TARGET_$(echo "$arch_rust" | tr a-z- A-Z_)_LINKER=$cc_binary"
+
+	# Crates build their C and C++ code with the cross-compiler too.
+	if is_windows
+	then
+		target_env=$(echo "$arch_rust" | tr - _)
+		export "CC_$target_env=$cc_binary" "CXX_$target_env=$cc_binary++" "AR_$target_env=$toolchain_dir/$triplet-ar"
+	fi
 fi
 librashader_target="$cache_dir/librashader-$librashader_commit-$arch_rust"
 if [ ! -d "$librashader_target" ]
@@ -872,8 +1087,14 @@ then
 fi
 if is_windows
 then
-	export CMAKE_LIBRARY_PATH="$librashader_target"
 	cmake_flags_extra="$cmake_flags_extra -D LIBRASHADER_STATIC=ON -D LIBRASHADER_STATIC_FIND_LIB=ON"
+	if is_linux_host
+	then
+		# Cross builds only look for libraries in the sysroot.
+		cmake_flags_extra="$cmake_flags_extra -D \"LIBRASHADER_STATIC_LIB=$librashader_target/liblibrashader_capi.a\""
+	else
+		export CMAKE_LIBRARY_PATH="$librashader_target"
+	fi
 fi
 
 # Point CMake at the toolchain file.
@@ -1004,8 +1225,9 @@ else
 		git clone --depth 1 "$companion_repos/mdsx.git" "$prefix" && break
 	done
 fi
-[ "$cmake_build_type" = "Debug" ] && debug_args=DEBUG=y || debug_args=
-make -C "$prefix/src" -j $build_threads CC="$cc_binary" STRIP="$strip_binary" $debug_args || exit 99
+[ "$cmake_build_type" = "Debug" ] && make_args=DEBUG=y || make_args=
+is_windows && make_args="$make_args OS=Windows_NT" # set by Windows, but not on Linux
+make -C "$prefix/src" -j $build_threads CC="$cc_binary" STRIP="$strip_binary" $make_args || exit 99
 find "$prefix/src" -name '*.[oa]' -delete
 mv "$prefix/src/mdsx."* archive_tmp/ || exit 99
 
@@ -1054,7 +1276,7 @@ then
 	# Determine Program Files directory for Ghostscript and 7-Zip.
 	# Manual checks because MSYS is bad at passing the ProgramFiles variables.
 	pf="/c/Program Files"
-	sevenzip="$pf/7-Zip/7z.exe"
+	is_linux_host && sevenzip=7z || sevenzip="$pf/7-Zip/7z.exe"
 	[ "$arch" = "32" -a -d "/c/Program Files (x86)" ] && pf="/c/Program Files (x86)"
 
 	# Archive Ghostscript DLL from local official distribution installation.
@@ -1262,7 +1484,8 @@ if is_windows
 then
 	# Create zip.
 	cd archive_tmp
-	"$sevenzip" a -y "$(cygpath -w "$cwd")\\$package_name.zip" *
+	is_linux_host && zip_name="$cwd/$package_name.zip" || zip_name="$(cygpath -w "$cwd")\\$package_name.zip"
+	"$sevenzip" a -y "$zip_name" *
 	status=$?
 elif is_mac
 then
