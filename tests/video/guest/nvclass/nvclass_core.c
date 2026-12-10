@@ -280,23 +280,6 @@ u32 nvc_object_get(nvc *n, u32 cls, u32 index)
     return h;
 }
 
-void nvc_object_free(nvc *n, u32 cls)
-{
-    unsigned i, keep = 0;
-    for (i = 0; i < n->object_count; i++) {
-        nvc_object *o = &n->objects[i];
-        if (o->cls != cls || o->generation != n->generation) {
-            n->objects[keep++] = *o;
-            continue;
-        }
-        if (!o->status && !n->dead) {
-            nvc_log(n, "  free class %02Xh handle %08X: RM status %08X", cls, o->handle, n->rm->free(n, o->handle));
-            forget(n, o);
-        }
-    }
-    n->object_count = keep;
-}
-
 nvc_object *nvc_object_rec(nvc *n, u32 handle)
 {
     unsigned i;
@@ -450,29 +433,58 @@ static void free_objects(nvc *n, int cases_only)
     n->object_count = keep;
 }
 
-/* The selected channel's case objects. First the channel runs out what it was sent, on its clip (one made for it
-   where the case made none there), so no method still in the push buffer finds its object gone; a channel that
-   does not is replaced, as after a stall, and its objects go with it. */
-static void free_channel_case_objects(nvc *n)
+/* The selected channel runs out what it was sent, on its clip (one made for it where the case made none there), so
+   no method left in the push buffer names an object freed after it; a channel that does not is replaced, as after
+   a stall, and its objects go with it. `when` names the moment in the log. */
+static void run_out(nvc *n, const char *when)
 {
     nvc_object *clip;
     int         result;
-    if (n->unsynced && n->chip >= 4 && !n->dead && !n->skipping && !n->case_lost) {
-        nvc_object_try(n, 0x19, CLIP_INDEX);
-        clip = object_find(n, 0x19, CLIP_INDEX);
-        if (!clip || clip->status) {
-            nvc_log(n, "  end of case: channel %u has methods not synced and no clip to sync on", n->chan);
-        } else {
-            nvc_use(n, 7, clip->handle);
-            result = notify(n, 7);
-            if (result)
-                nvc_log(n, "  end of case: channel %u did not run out its methods (%s %04X)", n->chan,
-                        result == -1 ? "no notifier" : "notifier status", (u32) result & 0xFFFF);
-            if (result == -1)
-                channel_lost(n);
+    if (!n->unsynced || n->chip < 4 || n->dead || n->skipping || n->case_lost)
+        return;
+    nvc_object_try(n, 0x19, CLIP_INDEX);
+    clip = object_find(n, 0x19, CLIP_INDEX);
+    if (!clip || clip->status) {
+        nvc_log(n, "  %s: channel %u has methods not synced and no clip to sync on", when, n->chan);
+        return;
+    }
+    nvc_use(n, 7, clip->handle);
+    result = notify(n, 7);
+    if (result)
+        nvc_log(n, "  %s: channel %u did not run out its methods (%s %04X)", when, n->chan,
+                result == -1 ? "no notifier" : "notifier status", (u32) result & 0xFFFF);
+    if (result == -1)
+        channel_lost(n);
+}
+
+/* The selected channel's case objects, once it has run out its methods. */
+static void free_channel_case_objects(nvc *n)
+{
+    run_out(n, "end of case");
+    free_objects(n, 1);
+}
+
+/* A case's free of a class: as at the end of a case, the channel first runs out its methods, which may still bind
+   or use the object. */
+void nvc_object_free(nvc *n, u32 cls)
+{
+    unsigned i, keep = 0, live = 0;
+    for (i = 0; i < n->object_count; i++)
+        live |= n->objects[i].cls == cls && n->objects[i].generation == n->generation && !n->objects[i].status;
+    if (live)
+        run_out(n, "before a free");
+    for (i = 0; i < n->object_count; i++) {
+        nvc_object *o = &n->objects[i];
+        if (o->cls != cls || o->generation != n->generation) {
+            n->objects[keep++] = *o;
+            continue;
+        }
+        if (!o->status && !n->dead) {
+            nvc_log(n, "  free class %02Xh handle %08X: RM status %08X", cls, o->handle, n->rm->free(n, o->handle));
+            forget(n, o);
         }
     }
-    free_objects(n, 1);
+    n->object_count = keep;
 }
 
 /* A case's objects go when it ends, in both channels: the other one is selected for its frees, as the RM frees an
