@@ -147,6 +147,7 @@ uint32_t svga_readl_linear(uint32_t addr, void *priv) { abort(); }
 void svga_write_linear(uint32_t addr, uint8_t val, void *priv) { abort(); }
 void svga_writew_linear(uint32_t addr, uint16_t val, void *priv) { abort(); }
 void svga_writel_linear(uint32_t addr, uint32_t val, void *priv) { abort(); }
+uint32_t svga_writel_linear_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv) { abort(); }
 uint8_t xga_read_test(uint32_t addr, void *priv) { abort(); }
 void xga_write_test(uint32_t addr, uint8_t val, void *priv) { abort(); }
 
@@ -160,6 +161,8 @@ void mem_mapping_set_handler(mem_mapping_t *map, uint8_t (*read_b)(uint32_t addr
                              void (*write_b)(uint32_t addr, uint8_t val, void *priv),
                              void (*write_w)(uint32_t addr, uint16_t val, void *priv),
                              void (*write_l)(uint32_t addr, uint32_t val, void *priv)) { }
+void mem_mapping_set_write_l_run(mem_mapping_t *map,
+                                 uint32_t (*write_l_run)(uint32_t addr, const uint32_t *src, uint32_t n, void *priv)) { }
 void pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state) { }
 static int dac_writes; /* Writes that reach the DAC (3C6h-3C9h) */
 void svga_out(uint16_t addr, uint8_t val, void *priv) { dac_writes += (addr >= 0x3c6) && (addr <= 0x3c9); }
