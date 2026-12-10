@@ -501,8 +501,8 @@ TEST_F(PreferencesUi, AllShortcutsSayWhereEachWorks)
     KeyBinding palette = binding("command_palette", "Command palette", "Ctrl+K", false);
     palette.group      = QStringLiteral("library");
     const QList<Shortcuts::GroupTitle> groups {
-        { QStringLiteral("machine"), "In a machine's window" },
-        { QStringLiteral("library"), "In the Library"        },
+        { QStringLiteral("machine"), "In a machine's window", "The program keeps its Ctrl keys." },
+        { QStringLiteral("library"), "In the Library",        "Alt or F10 opens the menus."      },
     };
     const QList<KeyBinding>              bindings { binding("release_mouse", "Free the mouse", "Ctrl+End", true), palette };
     const QList<AppPreferences::Section> sections {
@@ -523,6 +523,21 @@ TEST_F(PreferencesUi, AllShortcutsSayWhereEachWorks)
     EXPECT_LT(top(inWindow), top(mouse));
     EXPECT_LT(top(mouse), top(inLibrary));
     EXPECT_LT(top(inLibrary), top(palettes));
+
+    /* Each place says what it keeps, under its title, until a search */
+    QQuickItem *keeps = textItem(window->contentItem(), QStringLiteral("The program keeps its Ctrl keys."));
+    QQuickItem *menus = textItem(window->contentItem(), QStringLiteral("Alt or F10 opens the menus."));
+    ASSERT_TRUE(keeps && menus);
+    EXPECT_LT(top(inWindow), top(keeps));
+    EXPECT_LT(top(keeps), top(mouse));
+    EXPECT_LT(top(inLibrary), top(menus));
+    EXPECT_LT(top(menus), top(palettes));
+    QQuickItem *find = findItem(window->contentItem(), itemWith("QQuickTextField", "placeholderText", QStringLiteral("Find a shortcut or a key")));
+    ASSERT_NE(find, nullptr);
+    find->setProperty("text", QStringLiteral("mouse"));
+    settle(window);
+    EXPECT_NE(shortcutRowOf(window->contentItem(), "release_mouse", true), nullptr);
+    EXPECT_EQ(textItem(window->contentItem(), QStringLiteral("The program keeps its Ctrl keys.")), nullptr);
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 

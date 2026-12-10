@@ -112,8 +112,9 @@ Shortcuts::groups() const
     QVariantList list;
     for (const GroupTitle &group : groupList)
         list.append(QVariantMap {
-            { QStringLiteral("id"),    group.id                },
-            { QStringLiteral("title"), translated(group.title) }
+            { QStringLiteral("id"),    group.id                                      },
+            { QStringLiteral("title"), translated(group.title)                       },
+            { QStringLiteral("note"),  group.note ? translated(group.note) : QString() }
         });
     return list;
 }

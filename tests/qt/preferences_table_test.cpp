@@ -588,6 +588,35 @@ TEST_F(PreferenceTableTest, ShortcutsAreTheEmulatorsBindings)
     EXPECT_STREQ(acc_keys[FindAccelerator("pause")].seq, "");
 }
 
+/* The bar's key reads by what it does, and each place says what it keeps
+   and why (sheet N): the plain Ctrl keys kept on purpose, Mute without
+   one, how the keyboard reaches the bar, and the Library's menus by Alt or
+   F10. The tests' table has no Quit, so where it is listed is not tried
+   here. */
+TEST_F(PreferenceTableTest, ShortcutsAreNamedAndExplainedAsSheetNHasThem)
+{
+    start("");
+    auto       preferences = open();
+    Shortcuts *shortcuts   = preferences->shortcuts();
+    ASSERT_NE(shortcuts, nullptr);
+
+    QStringList labels;
+    for (int row = 0; row < shortcuts->rowCount(); row++)
+        labels << shortcuts->index(row).data(Shortcuts::Label).toString();
+    EXPECT_TRUE(labels.contains(QStringLiteral("Move the keyboard to the bar")));
+    EXPECT_FALSE(labels.contains(QStringLiteral("Show the bar in full screen")));
+
+    QMap<QString, QString> notes;
+    for (const QVariant &group : shortcuts->groups())
+        notes.insert(group.toMap().value(QStringLiteral("id")).toString(), group.toMap().value(QStringLiteral("note")).toString());
+    for (const char *said : { "uses Ctrl+Alt or none", "Ctrl End and Ctrl F11 are kept from 86Box", "Mute has no key",
+                              "Ctrl Alt M moves the keyboard to the window's bar in every state", "Tab reaches the device strip",
+                              "Esc gives the keyboard back to the machine" })
+        EXPECT_TRUE(notes.value(QStringLiteral("machine")).contains(QString::fromUtf8(said))) << said;
+    for (const char *said : { "Ctrl K, Ctrl E and Ctrl PgDn go to the program running there", "Alt or F10 opens the Library's menus" })
+        EXPECT_TRUE(notes.value(QStringLiteral("library")).contains(QString::fromUtf8(said))) << said;
+}
+
 int
 main(int argc, char **argv)
 {

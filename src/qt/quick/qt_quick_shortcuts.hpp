@@ -50,7 +50,7 @@ class Shortcuts final : public QAbstractListModel {
     QML_ELEMENT
     QML_UNCREATABLE("The app gives the window its shortcuts")
 
-    /* The groups in order, as maps of id and title */
+    /* The groups in order, as maps of id, title and note */
     Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
     Q_PROPERTY(int count READ count CONSTANT)
 
@@ -65,9 +65,12 @@ public:
         Featured,
     };
 
+    /* A group's title and what it says under it, such as why some keys
+       stay with the program in a machine; both untranslated */
     struct GroupTitle {
         QString     id;
         const char *title;
+        const char *note = nullptr;
     };
 
     explicit Shortcuts(const QList<GroupTitle> &groups, const QList<KeyBinding> &table, QObject *parent = nullptr);

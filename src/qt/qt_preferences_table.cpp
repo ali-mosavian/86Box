@@ -991,9 +991,24 @@ clearRecentImages(const QString &folder)
 QList<Shortcuts::GroupTitle>
 shortcutGroups()
 {
+    /* What each place keeps and why, as sheet N says it */
     return {
-        { QStringLiteral("machine"), QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window") },
-        { QStringLiteral("library"), QT_TRANSLATE_NOOP("Shortcuts", "In the Library")        },
+        { QStringLiteral("machine"), QT_TRANSLATE_NOOP("Shortcuts", "In a machine's window"),
+         QT_TRANSLATE_NOOP("Shortcuts",
+         "A new shortcut here uses Ctrl+Alt or none, so the program in the machine keeps its Ctrl keys. Five plain Ctrl keys "
+         "stay on purpose: Ctrl End and Ctrl F11 are kept from 86Box, Ctrl Shift F11 and Ctrl F12 sit beside them, and "
+         "Ctrl Shift V needs Shift as well. Each can be changed or cleared here. Mute has no key: Ctrl M is Enter to DOS "
+         "programs and a WordStar key, and the sound button is one click away in the strip.\n"
+         "Ctrl Alt M moves the keyboard to the window's bar in every state: in a window, in full screen, and with the bar "
+         "hidden, which it shows first. From the bar Tab reaches the device strip, and Esc gives the keyboard back to the "
+         "machine.") },
+        { QStringLiteral("library"), QT_TRANSLATE_NOOP("Shortcuts", "In the Library"),
+         QT_TRANSLATE_NOOP("Shortcuts",
+         "In a machine's window Ctrl K, Ctrl E and Ctrl PgDn go to the program running there: WordStar and others use "
+         "them. The command palette, Hardware and Next disk stay one click away in the window's bar and strip. Preferences "
+         "opens with Ctrl , on Windows, Linux and macOS (⌘, there) while the Library is in front; that key is fixed and "
+         "has no row here. Alt or F10 opens the Library's menus in its bar, the arrow keys move through them and Esc "
+         "closes them, as on Windows and Linux; on macOS the menus are the system's. Those keys are fixed too.") },
     };
 }
 
@@ -1010,7 +1025,7 @@ keyBindings()
     } shown[] = {
         { "release_mouse",        QT_TRANSLATE_NOOP("Shortcuts", "Free the mouse"),                true  },
         { "fullscreen",           QT_TRANSLATE_NOOP("Shortcuts", "Full screen, on and off"),       true  },
-        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Show the bar in full screen"),   false },
+        { "toggle_ui_fullscreen", QT_TRANSLATE_NOOP("Shortcuts", "Move the keyboard to the bar"),  false },
         { "pause",                QT_TRANSLATE_NOOP("Shortcuts", "Pause and resume"),              true  },
         { "screenshot",           QT_TRANSLATE_NOOP("Shortcuts", "Take a screenshot"),             false },
         { "copy_screenshot",      QT_TRANSLATE_NOOP("Shortcuts", "Copy a screenshot"),             false },
@@ -1020,11 +1035,11 @@ keyBindings()
         { "send_ctrl_alt_esc",    QT_TRANSLATE_NOOP("Shortcuts", "Send Ctrl+Alt+Esc"),             false },
         { "paste_as_typing",      QT_TRANSLATE_NOOP("Shortcuts", "Paste as typing"),               false },
         { "hard_reset",           QT_TRANSLATE_NOOP("Shortcuts", "Restart the machine"),           false },
+        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
         { "mute",                 QT_TRANSLATE_NOOP("Shortcuts", "Mute"),                          false },
         { "fast_forward",         QT_TRANSLATE_NOOP("Shortcuts", "Fast forward"),                  false },
         { "force_interpretation", QT_TRANSLATE_NOOP("Shortcuts", "Force the slow CPU mode"),       false },
         { "nmi",                  QT_TRANSLATE_NOOP("Shortcuts", "Send a non-maskable interrupt"), false },
-        { "exit",                 QT_TRANSLATE_NOOP("Shortcuts", "Quit the machine"),              false },
         { "command_palette",      QT_TRANSLATE_NOOP("Shortcuts", "Command palette"),               false },
         { "change_hardware",      QT_TRANSLATE_NOOP("Shortcuts", "Change hardware"),               false },
         { "next_disk",            QT_TRANSLATE_NOOP("Shortcuts", "Next disk"),                     false },

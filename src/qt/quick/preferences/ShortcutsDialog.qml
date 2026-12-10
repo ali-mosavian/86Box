@@ -1,5 +1,6 @@
-// Every shortcut, by where it works, to find by name or keys and change with
-// the keys pressed, and Reset all… with its ask. PreferencesPage opens it
+// Every shortcut, by where it works, with what each place keeps and why, to
+// find by name or keys and change with the keys pressed, and Reset all…
+// with its ask. PreferencesPage opens it
 // from "All shortcuts"; the Library from Help and the palette, over itself.
 pragma ComponentBehavior: Bound
 
@@ -103,6 +104,19 @@ Popover {
                             topPadding: 6
                             bottomPadding: 6
                             text: group.modelData.title
+                        }
+
+                        // What the place keeps and why; a search shows only
+                        // the rows
+                        Label {
+                            width: group.width
+                            visible: text !== "" && find.text === ""
+                            bottomPadding: 10
+                            text: group.modelData.note ?? ""
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.smallSize
+                            lineHeight: 1.35
+                            color: Theme.fg2
                         }
 
                         Repeater {
