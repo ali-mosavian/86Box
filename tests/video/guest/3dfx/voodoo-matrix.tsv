@@ -224,35 +224,35 @@ BLT013	blt	V2	bltCommand (R/W): BitBLT command mode	Voodoo2 r1.16 ch. 5 register
 BLT014	blt	V2	bltData (W): BitBLT data for CPU-to-Screen BitBLTs	Voodoo2 r1.16 ch. 5 register map	unverified			r:2fc
 TWD001	2d	BANSHEE V3	status (R): Banshee status register	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:000
 TWD002	2d	BANSHEE V3	intCtrl (R/W): Interrupt control and status	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:004
-TWD003	2d	BANSHEE V3	clip0Min (R/W): Min X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:008
-TWD004	2d	BANSHEE V3	clip0Max (R/W): Max X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:00c
-TWD005	2d	BANSHEE V3	dstBaseAddr (R/W): Destination base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:010
-TWD006	2d	BANSHEE V3	dstFormat (R/W): Destination stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:014
-TWD007	2d	BANSHEE V3	srcColorkeyMin (R/W): Source Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:018
-TWD008	2d	BANSHEE V3	srcColorkeyMax (R/W): Source Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:01c
-TWD009	2d	BANSHEE V3	dstColorkeyMin (R/W): Destination Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:020
-TWD010	2d	BANSHEE V3	dstColorkeyMax (R/W): Destination Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:024
-TWD011	2d	BANSHEE V3	bresError0 (R/W): Initial error for lines, right edges & stretch blt x	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:028
-TWD012	2d	BANSHEE V3	bresError1 (R/W): Initial error for left poly edges & stretch blt y	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:02c
-TWD013	2d	BANSHEE V3	rop (R/W): 4 Ternary Raster operations	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:030
-TWD014	2d	BANSHEE V3	srcBaseAddr (R/W): Source base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:034
-TWD015	2d	BANSHEE V3	commandExtra (R/W): Extra control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:038
-TWD016	2d	BANSHEE V3	lineStipple (R/W): Monochrome pattern for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:03c
-TWD017	2d	BANSHEE V3	lineStyle (R/W): Style register for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:040
-TWD018	2d	BANSHEE V3	pattern0Alias (R/W): Alias to colorPattern(0)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:044
-TWD019	2d	BANSHEE V3	pattern1Alias (R/W): Alias to colorPattern(1)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:048
-TWD020	2d	BANSHEE V3	clip1Min (R/W): Min X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:04c
-TWD021	2d	BANSHEE V3	clip1Max (R/W): Max X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:050
-TWD022	2d	BANSHEE V3	srcFormat (R/W): Source stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:054
-TWD023	2d	BANSHEE V3	srcSize (R/W): Height and width of source for stretch blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:058
-TWD024	2d	BANSHEE V3	srcXY (R/W): Starting pixel of blt source data	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:05c
-TWD025	2d	BANSHEE V3	colorBack (R/W): Background color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:060
-TWD026	2d	BANSHEE V3	colorFore (R/W): Foreground color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:064
-TWD027	2d	BANSHEE V3	dstSize (R/W): Destination width and height for blts and	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:068
-TWD028	2d	BANSHEE V3	dstXY (R/W): Starting X and Y of destination for blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:06c
-TWD029	2d	BANSHEE V3	command (R/W): 2D command mode & control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:070
-TWD030	2d	BANSHEE V3	launchArea (R): Initiates 2D commands	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:080
-TWD031	2d	BANSHEE V3	colorPattern (R/W): Pattern Registers (64 entries)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:100
+TWD003	2d	BANSHEE V3	clip0Min (R/W): Min X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip 2d-blt-clip	reg	2d:008
+TWD004	2d	BANSHEE V3	clip0Max (R/W): Max X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip 2d-blt-clip	reg	2d:00c
+TWD005	2d	BANSHEE V3	dstBaseAddr (R/W): Destination base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:010
+TWD006	2d	BANSHEE V3	dstFormat (R/W): Destination stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:014
+TWD007	2d	BANSHEE V3	srcColorkeyMin (R/W): Source Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:018
+TWD008	2d	BANSHEE V3	srcColorkeyMax (R/W): Source Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:01c
+TWD009	2d	BANSHEE V3	dstColorkeyMin (R/W): Destination Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:020
+TWD010	2d	BANSHEE V3	dstColorkeyMax (R/W): Destination Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:024
+TWD011	2d	BANSHEE V3	bresError0 (R/W): Initial error for lines, right edges & stretch blt x	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:028
+TWD012	2d	BANSHEE V3	bresError1 (R/W): Initial error for left poly edges & stretch blt y	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:02c
+TWD013	2d	BANSHEE V3	rop (R/W): 4 Ternary Raster operations	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:030
+TWD014	2d	BANSHEE V3	srcBaseAddr (R/W): Source base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-blt-*	reg	2d:034
+TWD015	2d	BANSHEE V3	commandExtra (R/W): Extra control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-* 2d-pat-row0	reg	2d:038
+TWD016	2d	BANSHEE V3	lineStipple (R/W): Monochrome pattern for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-line-stipple	reg	2d:03c
+TWD017	2d	BANSHEE V3	lineStyle (R/W): Style register for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-line-stipple	reg	2d:040
+TWD018	2d	BANSHEE V3	pattern0Alias (R/W): Alias to colorPattern(0)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:044
+TWD019	2d	BANSHEE V3	pattern1Alias (R/W): Alias to colorPattern(1)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:048
+TWD020	2d	BANSHEE V3	clip1Min (R/W): Min X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip	reg	2d:04c
+TWD021	2d	BANSHEE V3	clip1Max (R/W): Max X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip	reg	2d:050
+TWD022	2d	BANSHEE V3	srcFormat (R/W): Source stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-host-* 2d-convert-*	reg	2d:054
+TWD023	2d	BANSHEE V3	srcSize (R/W): Height and width of source for stretch blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-stretch*	reg	2d:058
+TWD024	2d	BANSHEE V3	srcXY (R/W): Starting pixel of blt source data	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-blt-* 2d-host-*	reg	2d:05c
+TWD025	2d	BANSHEE V3	colorBack (R/W): Background color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-mono 2d-host-mono	reg	2d:060
+TWD026	2d	BANSHEE V3	colorFore (R/W): Foreground color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-mono 2d-host-mono 2d-*line*	reg	2d:064
+TWD027	2d	BANSHEE V3	dstSize (R/W): Destination width and height for blts and	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:068
+TWD028	2d	BANSHEE V3	dstXY (R/W): Starting X and Y of destination for blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-advance	reg	2d:06c
+TWD029	2d	BANSHEE V3	command (R/W): 2D command mode & control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-*	reg	2d:070
+TWD030	2d	BANSHEE V3	launchArea (R): Initiates 2D commands	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-fill-launch 2d-host-*	reg	2d:080
+TWD031	2d	BANSHEE V3	colorPattern (R/W): Pattern Registers (64 entries)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-*	reg	2d:100
 H3D001	3d-h3	BANSHEE V3	status (R): Banshee Status	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:000
 H3D002	3d-h3	BANSHEE V3	intrCtrl (R/W): Interrupt Status and Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:004
 H3D003	3d-h3	BANSHEE V3	vertexAx (W): Vertex A x-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:008
@@ -407,14 +407,14 @@ CMD030	cmd	BANSHEE V3	yuvStride (R/W): Y, U and V planes stride value	Banshee r1
 CMD031	cmd	BANSHEE	crc1 (R/W): CRC in control path (for testing purposes only)	Banshee r1.1 AGP/CMD transfer registers	unverified			cmd:120
 CMD032	cmd	BANSHEE	crc2 (R): Video CRC output.	Banshee r1.1 AGP/CMD transfer registers	unverified			cmd:130
 TWC001	2d-cmd	BANSHEE V3	2D command 0: NOP	Banshee r1.1 2D command register	unverified		reg	2d:070=0
-TWC002	2d-cmd	BANSHEE V3	2D command 1: screen-to-screen blit	Banshee r1.1 2D command register	unverified		reg	2d:070=1
-TWC003	2d-cmd	BANSHEE V3	2D command 2: screen-to-screen stretch blit	Banshee r1.1 2D command register	unverified		reg	2d:070=2
-TWC004	2d-cmd	BANSHEE V3	2D command 3: host-to-screen blit	Banshee r1.1 2D command register	unverified		reg	2d:070=3
-TWC005	2d-cmd	BANSHEE V3	2D command 4: host-to-screen stretch blit	Banshee r1.1 2D command register	unverified		reg	2d:070=4
-TWC006	2d-cmd	BANSHEE V3	2D command 5: rectangle fill	Banshee r1.1 2D command register	unverified		reg	2d:070=5
-TWC007	2d-cmd	BANSHEE V3	2D command 6: line	Banshee r1.1 2D command register	unverified		reg	2d:070=6
-TWC008	2d-cmd	BANSHEE V3	2D command 7: polyline	Banshee r1.1 2D command register	unverified		reg	2d:070=7
-TWC009	2d-cmd	BANSHEE V3	2D command 8: polygon fill	Banshee r1.1 2D command register	unverified		reg	2d:070=8
+TWC002	2d-cmd	BANSHEE V3	2D command 1: screen-to-screen blit	Banshee r1.1 2D command register	implemented	2d-blt-* 2d-convert-* 2d-key-src 2d-key-dst 2d-key-both	reg	2d:070=1
+TWC003	2d-cmd	BANSHEE V3	2D command 2: screen-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-stretch 2d-stretch-convert	reg	2d:070=2
+TWC004	2d-cmd	BANSHEE V3	2D command 3: host-to-screen blit	Banshee r1.1 2D command register	implemented	2d-host-mono 2d-host-16 2d-host-8-24-32 2d-host-swizzle 2d-host-flip 2d-host-key	reg	2d:070=3
+TWC005	2d-cmd	BANSHEE V3	2D command 4: host-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-host-stretch	reg	2d:070=4
+TWC006	2d-cmd	BANSHEE V3	2D command 5: rectangle fill	Banshee r1.1 2D command register	implemented	2d-fill-* 2d-clip 2d-rop-all 2d-pat-* 2d-key-fill	reg	2d:070=5
+TWC007	2d-cmd	BANSHEE V3	2D command 6: line	Banshee r1.1 2D command register	implemented	2d-line 2d-line-stipple	reg	2d:070=6
+TWC008	2d-cmd	BANSHEE V3	2D command 7: polyline	Banshee r1.1 2D command register	implemented	2d-polyline	reg	2d:070=7
+TWC009	2d-cmd	BANSHEE V3	2D command 8: polygon fill	Banshee r1.1 2D command register	implemented	2d-polyfill*	reg	2d:070=8
 PKT001	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 0: NOP, JSR, RET, JMP local, JMP AGP	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:0
 PKT002	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 1: register writes, one address or consecutive	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:1
 PKT003	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 2: 2D register writes by mask	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:2

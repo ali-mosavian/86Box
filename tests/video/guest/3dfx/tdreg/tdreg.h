@@ -56,5 +56,6 @@ reg_write(const board_t *b, uint32_t offset, uint32_t v)
 
 extern const suite_t suite_pci;
 extern const suite_t suite_init;
+extern const suite_t suite_2d;
 
 #endif
