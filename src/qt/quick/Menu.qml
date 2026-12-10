@@ -18,7 +18,19 @@ T.Menu {
     // item: the bar opens the menu beside it, by direction -1 or 1
     signal stepped(int direction)
 
-    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, contentWidth + leftPadding + rightPadding)
+    // As wide as its widest shown item, at least the card's own width; the
+    // list draws no width of its own from its items
+    readonly property real itemsWidth: {
+        let widest = 0
+        for (let i = 0; i < contentModel.count; ++i) {
+            const item = contentModel.get(i)
+            if (item.visible && item.height > 0)
+                widest = Math.max(widest, item.implicitWidth)
+        }
+        return widest
+    }
+
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, itemsWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding)
     padding: 6
     margins: 8

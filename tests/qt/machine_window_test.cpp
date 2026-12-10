@@ -421,6 +421,38 @@ TEST_F(MachineWindowTest, HelpListsTheKeyboardShortcuts)
     EXPECT_EQ(wanted.first().value(0).toString(), QStringLiteral("shortcuts"));
 }
 
+/* A menu item with a line under it and a long key shows its words whole,
+   clear of the key, in a narrow window too: the menu kept its least width,
+   then rounded the words' room down, and cut "Save a raw screenshot" short */
+TEST_F(MachineWindowTest, AnItemWithALineUnderItShowsItsWordsWhole)
+{
+    machine.shortcuts.insert(QStringLiteral("raw_screenshot"), QStringLiteral("Ctrl Shift F11"));
+    open();
+    window->resize(640, 520);
+    settle(window);
+    ASSERT_TRUE(clickIcon(window, QStringLiteral("more")));
+    settle(window);
+    ASSERT_TRUE(clickMenuItem(window, QStringLiteral("Tools")));
+    settle(window);
+
+    // Where an item's words are drawn, whole
+    const auto drawn = [](QQuickItem *item, const QString &text) {
+        const QQuickItem *label = findItem(item, itemWith("QQuickText", "text", text));
+        EXPECT_NE(label, nullptr) << qPrintable(text);
+        if (!label)
+            return QRectF();
+        EXPECT_FALSE(label->property("truncated").toBool()) << qPrintable(text);
+        return label->mapRectToScene(QRectF(0, 0, label->property("contentWidth").toReal(), label->property("contentHeight").toReal()));
+    };
+    QQuickItem *item = findItem(window->contentItem(), itemWith("QQuickMenuItem", "text", QStringLiteral("Save a raw screenshot")));
+    ASSERT_NE(item, nullptr) << texts().join(", ").toStdString();
+    const QRectF words = drawn(item, QStringLiteral("Save a raw screenshot"));
+    const QRectF key   = drawn(item, QStringLiteral("Ctrl Shift F11"));
+    EXPECT_FALSE(words.intersects(key));
+    EXPECT_LE(key.right(), item->mapRectToScene(QRectF(0, 0, item->width(), item->height())).right());
+    drawn(item, item->property("subtext").toString());
+}
+
 TEST_F(MachineWindowTest, HelpOffersDocumentationOnlyWhereTheBuildNamesIt)
 {
     for (const QString &address : { QString(), QStringLiteral("https://docs.example/") }) {

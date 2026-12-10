@@ -53,11 +53,17 @@ RowLayout {
         }
     }
 
+    // Asks for the text's whole width, so a menu widens for it, rounded up
+    // as the layout rounds it down; the line under it wraps in what room
+    // there is
     Column {
         Layout.fillWidth: true
+        Layout.preferredWidth: Math.ceil(title.implicitWidth)
         Layout.alignment: Qt.AlignVCenter
 
         Label {
+            id: title
+
             width: parent.width
             text: root.text
             mono: root.mono
