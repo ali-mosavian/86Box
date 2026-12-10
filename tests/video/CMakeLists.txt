@@ -196,6 +196,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.Reg COMMAND voodoo_reg_tests)
 
+    # The chips' PCI configuration space against their specifications.
+    add_executable(voodoo_cfg_tests vid_voodoo_cfg_test.c ../../src/video/vid_voodoo_cfg.c)
+    target_include_directories(voodoo_cfg_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Cfg COMMAND voodoo_cfg_tests)
+
     # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
     find_package(Threads REQUIRED)
     add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c

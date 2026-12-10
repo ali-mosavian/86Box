@@ -487,6 +487,29 @@ is told of them, so a host GPU's later draws and copies of the buffer read
 the captured pixels. Upstream's capture did neither. `Voodoo.Gfx3D` holds
 the layout and both orders.
 
+## PCI configuration
+
+`vid_voodoo_cfg.c` holds each chip's configuration space as a table of
+registers from its specification. 3dfx's INF files give the device IDs
+where a specification copies another chip's: Voodoo2 2, Voodoo3 5.
+
+- cfgStatus (4Ch) reads the memory-mapped status register. A dword
+  read takes it once, at its first byte.
+- Voodoo Graphics and Voodoo2 raise INTA# and keep the interrupt line.
+  Voodoo2 keeps cfgScratch (50h) and initEnable's 31:20; its 15:12 read
+  the second revision (5), its 19:16 the fab.
+- Banshee's and Voodoo3's status is read-only. The LFB BAR is
+  prefetchable, fabID keeps 31:4 and cfgScratch all 32 bits. The ACPI
+  power state takes D0 and D3 only: the capability offers neither D1
+  nor D2.
+- Where a specification and boards differ and no source decides, the
+  model keeps the old values: bus mastering, a latency timer, min_gnt 4
+  and max_lat FFh on Banshee and Voodoo3, class 040000h on Voodoo
+  Graphics.
+
+Upstream had none of the above. The tdreg guest found each gap and
+`Voodoo.Cfg` holds them.
+
 ## Model choices
 
 - A W whose fraction has none of its top 16 bits set is the depth
@@ -593,16 +616,11 @@ the layout and both orders.
   through 3dfx's own Glide libraries for Voodoo Graphics, Voodoo2 and
   Voodoo3, and holds the buffers and pixel counters read back to a CPU
   model of the specifications.
+- `Voodoo.Cfg` holds each chip's PCI configuration space to its
+  specification.
 - `tests/video/guest/3dfx/tdreg` drives each chip's registers and
   commands directly on a DOS guest, with no driver, and holds them to
-  the specifications. Its `pci` suite found these departures, still
-  open: on Voodoo Graphics and Voodoo2 no interrupt pin (INTA#) and a
-  read-only interrupt line, no cfgStatus (4Ch) and, on Voodoo2, no
-  cfgScratch (50h); on Banshee and Voodoo3 a write of ones sets the
-  status register's abort bits (they clear on a write of one), BAR1 is
-  not prefetchable, cfgStatus reads 0, cfgScratch keeps 8 bits,
-  fabID's scratch bits 31:4 keep nothing, and the ACPI power state
-  takes D1 and D2.
+  the specifications. Its `pci` suite covers configuration space.
 
 ## Driver behaviour
 
