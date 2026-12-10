@@ -1077,34 +1077,41 @@ suite_stw(tdg *t, tdg_emit emit, const tdg_case *base)
             }
 }
 
-/* Detail textures: unit 0 blends towards unit 1 by the detail factor. */
+/* Detail textures: unit 0 blends towards unit 1 by the detail factor. Under an LOD bias too, which the factor's LOD
+   is taken before (grTexDetailControl). */
 static void
 suite_detail(tdg *t, tdg_emit emit, const tdg_case *base)
 {
-    static const int   biases[] = { -4, 0, 3, 7 };
-    static const float maxes[]  = { 0.0f, 0.5f, 1.0f };
-    int                b, sc, mx;
+    static const int   biases[]     = { -4, 0, 3, 7 };
+    static const float maxes[]      = { 0.0f, 0.5f, 1.0f };
+    static const float lod_biases[] = { 0.0f, 1.5f };
+    int                b, sc, mx, lb;
 
     for (b = 0; b < N(biases); b++)
         for (sc = 0; sc < 8; sc += 3)
-            for (mx = 0; mx < N(maxes); mx++) {
-                tdg_case c = *base;
+            for (mx = 0; mx < N(maxes); mx++)
+                for (lb = 0; lb < N(lod_biases); lb++) {
+                    tdg_case c = *base;
 
-                texture_case(&c, 0, GR_TEXFMT_RGB_565, TDG_TEX_CHECKER);
-                c.tmus                     = 2;
-                c.st.tmu[1].on             = 1;
-                c.st.tmu[1].format         = GR_TEXFMT_RGB_565;
-                c.st.tmu[1].pattern        = TDG_TEX_NOISE;
-                c.st.tmu[0].rgb.func       = GR_COMBINE_FUNCTION_BLEND;
-                c.st.tmu[0].rgb.factor     = GR_COMBINE_FACTOR_DETAIL_FACTOR;
-                c.st.tmu[0].detail_bias    = biases[b];
-                c.st.tmu[0].detail_scale   = sc;
-                c.st.tmu[0].detail_max     = maxes[mx];
-                tdg_case_id(&c, "detail-bias%d-scale%d-max%d", biases[b], sc, (int) (maxes[mx] * 100.0f));
-                tdg_case_calls(&c, "grTexDetailControl(0,%d,%d,%d/100) grTexCombine(0,BLEND,DETAIL)", biases[b], sc,
-                               (int) (maxes[mx] * 100.0f));
-                emit(t, &c);
-            }
+                    texture_case(&c, 0, GR_TEXFMT_RGB_565, TDG_TEX_CHECKER);
+                    c.tmus                     = 2;
+                    c.st.tmu[1].on             = 1;
+                    c.st.tmu[1].format         = GR_TEXFMT_RGB_565;
+                    c.st.tmu[1].pattern        = TDG_TEX_NOISE;
+                    c.st.tmu[0].rgb.func       = GR_COMBINE_FUNCTION_BLEND;
+                    c.st.tmu[0].rgb.factor     = GR_COMBINE_FACTOR_DETAIL_FACTOR;
+                    c.st.tmu[0].detail_bias    = biases[b];
+                    c.st.tmu[0].detail_scale   = sc;
+                    c.st.tmu[0].detail_max     = maxes[mx];
+                    c.st.tmu[0].lod_bias       = lod_biases[lb];
+                    tdg_case_id(&c, "detail-bias%d-scale%d-max%d%s", biases[b], sc, (int) (maxes[mx] * 100.0f),
+                                lb ? "-lodbias" : "");
+                    tdg_case_calls(&c,
+                                   "grTexDetailControl(0,%d,%d,%d/100) grTexCombine(0,BLEND,DETAIL) "
+                                   "grTexLodBiasValue(%d/4)",
+                                   biases[b], sc, (int) (maxes[mx] * 100.0f), (int) (lod_biases[lb] * 4.0f));
+                    emit(t, &c);
+                }
 }
 
 /* ---- linear frame buffer writes ---- */

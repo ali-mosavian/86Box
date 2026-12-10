@@ -712,9 +712,10 @@ combine(const tdg_combine *rgb, const tdg_combine *alpha, const operands *o, int
     return out;
 }
 
-/* tDetail (5.52): (detail_bias - LOD) << detail_scale, held at detail_max. Glide's float detail_max becomes an 8-bit
-   field by a scale the manual does not give (255 or 256), which makes the pixel inexact; a LOD between levels leaves
-   open whether the LOD's fraction takes part (MAME keeps it). */
+/* tDetail (5.52): (detail_bias - LOD) << detail_scale, held at detail_max, LOD being the calculated one, before
+   grTexLodBiasValue's bias (grTexDetailControl) and the clamp tLOD takes after it. Glide's float detail_max becomes
+   an 8-bit field by a scale the manual does not give (255 or 256), which makes the pixel inexact; a LOD between levels
+   leaves open whether the LOD's fraction takes part (MAME keeps it), and the LOD dither whether it counts. */
 static int
 detail_factor(const tdg_tmu *u, float lod, know *k)
 {
@@ -786,10 +787,11 @@ static rgba
 tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rgba upstream, const tdg_conv *conv,
         know *k)
 {
-    const tdg_tmu  *u   = &s->tmu[unit];
+    const tdg_tmu  *u          = &s->tmu[unit];
     const frag_tex *f          = &fr->tex[unit];
     const float     calculated = fragment_lod(f, k);
-    float           lod        = calculated + glide_lod_bias(u->lod_bias) + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
+    const float     dither     = lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f;
+    float           lod        = calculated + glide_lod_bias(u->lod_bias) + dither;
     int             level, frac, filter, bilinear;
     float           pick;
     rgba            texel;
@@ -831,7 +833,7 @@ tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rg
     o.lod_frac = frac;
     o.tex_alpha = ((rgb.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR
                    || (alpha.factor & 7) == GR_COMBINE_FACTOR_DETAIL_FACTOR)
-                      ? detail_factor(u, lod, k)
+                      ? detail_factor(u, (dither != 0.0f && either(k)) ? calculated + dither : calculated, k)
                       : 0;
     return combine(&rgb, &alpha, &o, &k->inexact);
 }
