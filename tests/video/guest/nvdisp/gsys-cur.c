@@ -13,10 +13,11 @@
      4  as 1, with XP's pointer shadow (SPI_SETCURSORSHADOW) off, where the system has it */
 #include "gsys.h"
 
-const char gsys_name[]   = "gsys-cur";
-const int  gsys_program  = 1;
+const char gsys_name[]  = "gsys-cur";
+const int  gsys_program = 1;
 
-static void place(void)
+static void
+place(void)
 {
     POINT p;
     SetCursorPos(gsys_w / 2, gsys_h / 2);
@@ -25,11 +26,12 @@ static void place(void)
     gsys_log("pointer at %d,%d", p.x, p.y);
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
     BOOL    shadow = FALSE, had_shadow;
-    HCURSOR ibeam = LoadCursorA(NULL, (LPCSTR) IDC_IBEAM),
-            block = gsys_pointer("iiiiiiiiiiiiiiiibbbbbbbbbbbbbbbb", "iiiiiiiiiiiiiiii................");
+    HCURSOR ibeam  = LoadCursorA(NULL, (LPCSTR) IDC_IBEAM),
+            block  = gsys_pointer("iiiiiiiiiiiiiiiibbbbbbbbbbbbbbbb", "iiiiiiiiiiiiiiii................");
     (void) argc;
     (void) argv;
     had_shadow = SystemParametersInfoA(SPI_GETCURSORSHADOW, 0, &shadow, 0);

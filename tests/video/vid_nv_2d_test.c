@@ -343,8 +343,8 @@ fill_at(const int64_t *p, uint64_t *state, nv_2d_pattern_t *pattern, nv_2d_fill_
     fill->combine.rop = (uint8_t) p[9];
     pattern_of((uint32_t) p[10], state, pattern);
     fill->combine.pattern = pattern;
-    fill->past_pitch = (int) p[11];
-    fill->refused    = !fill->surface.bytes; /* a surface without bytes stands for an object that cannot fill */
+    fill->past_pitch      = (int) p[11];
+    fill->refused         = !fill->surface.bytes; /* a surface without bytes stands for an object that cannot fill */
 }
 
 /* surface 0-7, mode 8, rop 9, beta4 10, pattern 11, key 12-14, clipped 15, clip 16-19 */
@@ -418,12 +418,12 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
 
                 surface_at(p, &blit.destination);
                 surface_at(p + 8, &blit.source);
-                blit.source_x = (int) p[16];
-                blit.source_y = (int) p[17];
-                blit.x        = (int) p[18];
-                blit.y        = (int) p[19];
-                blit.width    = (int) p[20];
-                blit.height   = (int) p[21];
+                blit.source_x    = (int) p[16];
+                blit.source_y    = (int) p[17];
+                blit.x           = (int) p[18];
+                blit.y           = (int) p[19];
+                blit.width       = (int) p[20];
+                blit.height      = (int) p[21];
                 blit.combine.rop = (uint8_t) p[22];
                 pattern_of((uint32_t) p[23], &state, &pattern);
                 blit.combine.pattern = &pattern;
@@ -445,21 +445,21 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 mono.combine.rop = (uint8_t) p[8];
                 pattern_of((uint32_t) p[9], &state, &pattern);
                 mono.combine.pattern = &pattern;
-                mono.colors[0]  = (uint32_t) p[10];
-                mono.colors[1]  = (uint32_t) p[11];
-                mono.opaque     = (int) p[12];
-                mono.msb_first  = (int) p[13];
-                mono.width      = (unsigned) p[14];
-                mono.height     = (unsigned) p[15];
-                mono.stride     = (unsigned) p[16];
-                mono.out_width  = (unsigned) p[17];
-                mono.out_height = (unsigned) p[18];
-                mono.x          = (int) p[19];
-                mono.y          = (int) p[20];
-                mono.clip       = rect_at(p + 21);
-                bits            = mono.stride * mono.height;
-                words           = (bits + 31) / 32;
-                bitmap          = malloc((words + 1) * sizeof(uint32_t));
+                mono.colors[0]       = (uint32_t) p[10];
+                mono.colors[1]       = (uint32_t) p[11];
+                mono.opaque          = (int) p[12];
+                mono.msb_first       = (int) p[13];
+                mono.width           = (unsigned) p[14];
+                mono.height          = (unsigned) p[15];
+                mono.stride          = (unsigned) p[16];
+                mono.out_width       = (unsigned) p[17];
+                mono.out_height      = (unsigned) p[18];
+                mono.x               = (int) p[19];
+                mono.y               = (int) p[20];
+                mono.clip            = rect_at(p + 21);
+                bits                 = mono.stride * mono.height;
+                words                = (bits + 31) / 32;
+                bitmap               = malloc((words + 1) * sizeof(uint32_t));
                 for (unsigned i = 0; i < words; i++)
                     bitmap[i] = next32(&state);
                 for (unsigned i = 0; i < words;) {
@@ -564,13 +564,13 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
             {
                 /* input 0, output 1, offsets 2-3, pitches 4-5, width 6, rows 7 */
                 const nv_2d_copy_t copy = {
-                    .input  = (uint16_t) p[0],
-                    .output = (uint16_t) p[1],
-                    .offset = { (uint32_t) p[2], (uint32_t) p[3] },
-                    .pitch  = { (int32_t) p[4], (int32_t) p[5] },
-                    .increment = { 1, 1 },
-                    .width  = (uint32_t) p[6],
-                    .rows   = (uint32_t) p[7],
+                    .input     = (uint16_t) p[0],
+                    .output    = (uint16_t) p[1],
+                    .offset    = { (uint32_t) p[2], (uint32_t) p[3] },
+                    .pitch     = { (int32_t) p[4],  (int32_t) p[5]  },
+                    .increment = { 1,               1               },
+                    .width     = (uint32_t) p[6],
+                    .rows      = (uint32_t) p[7],
                 };
 
                 *result = nv_2d_copy(&nv, &copy, NULL);

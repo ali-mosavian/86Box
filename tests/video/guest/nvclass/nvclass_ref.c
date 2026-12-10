@@ -4,37 +4,63 @@
    leaves arithmetic open (beta blending, BETA4 rounding) the scripts compare with a tolerance and say so. */
 #include "nvclass.h"
 
-static u32 expand5(u32 v) { return (v << 3) | (v >> 2); }
-static u32 expand6(u32 v) { return (v << 2) | (v >> 4); }
+static u32
+expand5(u32 v)
+{
+    return (v << 3) | (v >> 2);
+}
+static u32
+expand6(u32 v)
+{
+    return (v << 2) | (v >> 4);
+}
 
-static u32 rgb555(u32 v)
+static u32
+rgb555(u32 v)
 {
     return expand5((v >> 10) & 31) << 16 | expand5((v >> 5) & 31) << 8 | expand5(v & 31);
 }
 
-static u32 rgb565(u32 v)
+static u32
+rgb565(u32 v)
 {
     return expand5((v >> 11) & 31) << 16 | expand6((v >> 5) & 63) << 8 | expand5(v & 31);
 }
 
-u32 nvc_color_argb(u32 kind, u32 v)
+u32
+nvc_color_argb(u32 kind, u32 v)
 {
     switch (kind) {
-        case NVC_K_Y8: return 0xFF000000u | (v & 0xFF) * 0x010101u;
-        case NVC_K_X16A8Y8: return ((v >> 8) & 0xFF) << 24 | (v & 0xFF) * 0x010101u;
-        case NVC_K_X24Y8: return 0xFF000000u | (v & 0xFF) * 0x010101u;
-        case NVC_K_A1R5G5B5: case NVC_K_X16A1R5G5B5: return (v & 0x8000 ? 0xFF000000u : 0) | rgb555(v);
-        case NVC_K_X1R5G5B5: case NVC_K_X17R5G5B5: return 0xFF000000u | rgb555(v);
-        case NVC_K_R5G6B5: case NVC_K_X16R5G6B5: return 0xFF000000u | rgb565(v);
-        case NVC_K_A16R5G6B5: return (v >> 24) << 24 | rgb565(v);
-        case NVC_K_A8R8G8B8: return v;
-        case NVC_K_X8R8G8B8: return 0xFF000000u | (v & 0xFFFFFF);
-        case NVC_K_X16Y16: return 0xFF000000u | ((v >> 8) & 0xFF) * 0x010101u;
-        default: return v;
+        case NVC_K_Y8:
+            return 0xFF000000u | (v & 0xFF) * 0x010101u;
+        case NVC_K_X16A8Y8:
+            return ((v >> 8) & 0xFF) << 24 | (v & 0xFF) * 0x010101u;
+        case NVC_K_X24Y8:
+            return 0xFF000000u | (v & 0xFF) * 0x010101u;
+        case NVC_K_A1R5G5B5:
+        case NVC_K_X16A1R5G5B5:
+            return (v & 0x8000 ? 0xFF000000u : 0) | rgb555(v);
+        case NVC_K_X1R5G5B5:
+        case NVC_K_X17R5G5B5:
+            return 0xFF000000u | rgb555(v);
+        case NVC_K_R5G6B5:
+        case NVC_K_X16R5G6B5:
+            return 0xFF000000u | rgb565(v);
+        case NVC_K_A16R5G6B5:
+            return (v >> 24) << 24 | rgb565(v);
+        case NVC_K_A8R8G8B8:
+            return v;
+        case NVC_K_X8R8G8B8:
+            return 0xFF000000u | (v & 0xFFFFFF);
+        case NVC_K_X16Y16:
+            return 0xFF000000u | ((v >> 8) & 0xFF) * 0x010101u;
+        default:
+            return v;
     }
 }
 
-void nvc_pipe_init(nvc_pipe *p)
+void
+nvc_pipe_init(nvc_pipe *p)
 {
     nvc_fill(p, 0, sizeof(*p));
     p->op         = 3;
@@ -42,9 +68,10 @@ void nvc_pipe_init(nvc_pipe *p)
     p->pat_select = 1;
 }
 
-u32 nvc_rop3(u32 rop, u32 p, u32 s, u32 d)
+u32
+nvc_rop3(u32 rop, u32 p, u32 s, u32 d)
 {
-    u32 r = 0;
+    u32      r = 0;
     unsigned i;
     for (i = 0; i < 8; i++)
         if ((rop >> i) & 1)
@@ -52,21 +79,29 @@ u32 nvc_rop3(u32 rop, u32 p, u32 s, u32 d)
     return r;
 }
 
-static u32 pattern_argb(const nvc_pipe *p, int x, int y)
+static u32
+pattern_argb(const nvc_pipe *p, int x, int y)
 {
     u32 index, bit;
     if (p->pat_select == 2)
         return 0xFF000000u | p->pat_cells[((y & 7) << 3) | (x & 7)];
     switch (p->pat_shape) {
-        case 1: index = (u32) x & 63; break;
-        case 2: index = (u32) y & 63; break;
-        default: index = (u32) ((y & 7) << 3 | (x & 7)); break;
+        case 1:
+            index = (u32) x & 63;
+            break;
+        case 2:
+            index = (u32) y & 63;
+            break;
+        default:
+            index = (u32) ((y & 7) << 3 | (x & 7));
+            break;
     }
     bit = (p->pat_bits[index >> 5] >> (index & 31)) & 1;
     return p->pat_color[bit];
 }
 
-static u32 mix(u32 s, u32 d, u32 f)
+static u32
+mix(u32 s, u32 d, u32 f)
 {
     u32 r = 0, sh;
     for (sh = 0; sh < 32; sh += 8) {
@@ -76,7 +111,8 @@ static u32 mix(u32 s, u32 d, u32 f)
     return r;
 }
 
-static u32 premult(u32 s, u32 f4)
+static u32
+premult(u32 s, u32 f4)
 {
     u32 r = 0, sh;
     for (sh = 0; sh < 32; sh += 8)
@@ -84,7 +120,8 @@ static u32 premult(u32 s, u32 f4)
     return r;
 }
 
-static u32 over(u32 s, u32 d)
+static u32
+over(u32 s, u32 d)
 {
     u32 r = 0, sh, a = s >> 24;
     for (sh = 0; sh < 32; sh += 8) {
@@ -94,14 +131,16 @@ static u32 over(u32 s, u32 d)
     return r;
 }
 
-void nvc_ref_raw(nvc_target *t, int x, int y, u32 raw)
+void
+nvc_ref_raw(nvc_target *t, int x, int y, u32 raw)
 {
     if (x < 0 || y < 0 || x >= (int) t->w || y >= (int) t->h)
         return;
     t->ref[y * t->w + x] = raw & nvc_fmt_mask(t->fmt);
 }
 
-void nvc_ref_plot(nvc_target *t, const nvc_pipe *p, int x, int y, u32 s)
+void
+nvc_ref_plot(nvc_target *t, const nvc_pipe *p, int x, int y, u32 s)
 {
     u32 k, d_raw, out, m = nvc_fmt_mask(t->fmt);
     if (x < 0 || y < 0 || x >= (int) t->w || y >= (int) t->h)
@@ -138,7 +177,8 @@ void nvc_ref_plot(nvc_target *t, const nvc_pipe *p, int x, int y, u32 s)
     t->ref[k] = out & m;
 }
 
-void nvc_ref_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 argb)
+void
+nvc_ref_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 argb)
 {
     int i, j;
     for (j = y; j < y + h; j++)
@@ -148,7 +188,8 @@ void nvc_ref_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, 
 
 /* Bresenham as the 2D chapter gives it: first endpoint drawn, second not; minor = minor0 + (rise*i + length/2) /
    length. Scripts avoid exact ties, whose direction the chapter fixes only for increasing minor coordinates. */
-void nvc_ref_line(nvc_target *t, const nvc_pipe *p, int x0, int y0, int x1, int y1, u32 argb)
+void
+nvc_ref_line(nvc_target *t, const nvc_pipe *p, int x0, int y0, int x1, int y1, u32 argb)
 {
     int dx = x1 - x0, dy = y1 - y0, sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
     int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy, i;
@@ -161,18 +202,21 @@ void nvc_ref_line(nvc_target *t, const nvc_pipe *p, int x0, int y0, int x1, int 
     }
 }
 
-static int edge(int ax, int ay, int bx, int by, int px, int py)
+static int
+edge(int ax, int ay, int bx, int by, int px, int py)
 {
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
-static int top_left(int ax, int ay, int bx, int by)
+static int
+top_left(int ax, int ay, int bx, int by)
 {
     return (by == ay && bx > ax) || by < ay;
 }
 
 /* Pixel centers on integer coordinates; an edge through a center belongs to the triangle for top and left edges. */
-void nvc_ref_triangle(nvc_target *t, const nvc_pipe *p, const int *xy, u32 argb)
+void
+nvc_ref_triangle(nvc_target *t, const nvc_pipe *p, const int *xy, u32 argb)
 {
     int v[6], x, y, i;
     for (i = 0; i < 6; i++)

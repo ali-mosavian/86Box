@@ -2,6 +2,7 @@
    charges, result, cursor }. Recorded from the CPU 2D executor but for the scaled images into a swizzled surface, the
    stretched images' results, recorded again under pixel centres, and the overlapped blits of two pitches, recorded
    again from their walk; see vid_nv_2d_test.c. */
+// clang-format off
 static const nv_2d_vector_t nv_2d_vectors[] = {
     { 0, 0xe3866ad8, 0xf572cb76, { 0x11300, 1563, 92, 3747, 1, 0, 0, 0, 0xd28ef23, 51, 0, 0, -17, 39, 74, 154 }, 0x02eab10a45b8801cull, 0x02eab10a45b8801cull, 0x811c9dc5, 0, 0x0 },
     { 0, 0x81d3f112, 0x01c813aa, { 0x13900, 3776, 72, 0x289f, 2, 0, 0, 0, 0x4ae5ebc, 87, 19, 0, 44, 63, 61, 114 }, 0x9ef2ddb049406064ull, 0x9ef2ddb049406064ull, 0x811c9dc5, 1, 0x0 },
@@ -3004,3 +3005,4 @@ static const nv_2d_vector_t nv_2d_vectors[] = {
     { 9, 0xbc92bc3f, 0x89b01f15, { 1, 2, 7912, 0x5bfe, 215, 132, 132, 36 }, 0x6501cec038a39d22ull, 0x6501cec038a39d22ull, 0x811c9dc5, 0, 0x0 },
     { 9, 0x0b314930, 0x60fc5f5b, { 1, 3, 3446, 2795, 225, 384, 98, 3 }, 0xd4b2f2b2d97f5de8ull, 0x39a5ed99f5db2148ull, 0x811c9dc5, 1, 0x0 },
 };
+// clang-format on

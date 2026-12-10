@@ -13,22 +13,18 @@
 void
 nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill)
 {
-    const uint32_t color = nv_xy_misc32(d, 0);
-    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    const uint32_t color         = nv_xy_misc32(d, 0);
+    const uint32_t context_a     = nv_pgraph_object(d, subchannel)[0];
     const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
-    const uint32_t valid = nv_surface_2d_target(d, context_a, &fill->surface);
-    fill->color = nv_2d_solid_color(source_format, &fill->surface, color);
-    fill->argb = nv_2d_solid_argb(source_format, color);
+    const uint32_t valid         = nv_surface_2d_target(d, context_a, &fill->surface);
+    fill->color                  = nv_2d_solid_color(source_format, &fill->surface, color);
+    fill->argb                   = nv_2d_solid_argb(source_format, color);
     nv_ctx_combine(d, context_a, &fill->combine);
-    fill->past_pitch = !fill->surface.swizzled && fill->surface.luma && fill->surface.bytes == 4 &&
-                       (cls->solid & NV_SOLID_Y32_PITCH);
-    fill->pixel = NULL;
+    fill->past_pitch = !fill->surface.swizzled && fill->surface.luma && fill->surface.bytes == 4 && (cls->solid & NV_SOLID_Y32_PITCH);
+    fill->pixel      = NULL;
     // a surface without a format is state the draw lacks, as nv_ctx_can_draw's
-    fill->idle = !nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, source_format) ||
-                 !fill->surface.bytes;
-    fill->refused = (!fill->surface.pitch && !fill->surface.swizzled) ||
-                    (fill->surface.bytes == 4 && !d->chip->graph_2d_rop3 && fill->combine.rop != 0 &&
-                     fill->combine.rop != 0xcc);
+    fill->idle    = !nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, source_format) || !fill->surface.bytes;
+    fill->refused = (!fill->surface.pitch && !fill->surface.swizzled) || (fill->surface.bytes == 4 && !d->chip->graph_2d_rop3 && fill->combine.rop != 0 && fill->combine.rop != 0xcc);
 }
 
 /* COLOR, SOURCE_COLOR to the resource managers: MISC32_0, which also sets VALID bit 16 (envytools' MthdSolidColor).
@@ -47,9 +43,9 @@ nv4_graph_solid_clip(nv_t *d, unsigned subchannel, nv_2d_rect_t *bounds)
     if (nv_pgraph_object(d, subchannel)[0] & 0x2000) {
         nv_2d_rect_t clip;
         nv_ctx_clip(d, &clip);
-        bounds->left = MAX(bounds->left, clip.left);
-        bounds->top = MAX(bounds->top, clip.top);
-        bounds->right = MIN(bounds->right, clip.right);
+        bounds->left   = MAX(bounds->left, clip.left);
+        bounds->top    = MAX(bounds->top, clip.top);
+        bounds->right  = MIN(bounds->right, clip.right);
         bounds->bottom = MIN(bounds->bottom, clip.bottom);
     }
 }
@@ -69,7 +65,8 @@ enum {
 static unsigned
 nv_shape_vertex(nv_t *d, const nv_class_t *cls, unsigned kind, unsigned halves, int32_t x, int32_t y)
 {
-    const unsigned how = kind == NV_SHAPE_FIRST ? NV_VTX_FIRST : kind == NV_SHAPE_POLY ? NV_VTX_POLY : 0;
+    const unsigned how = kind == NV_SHAPE_FIRST ? NV_VTX_FIRST : kind == NV_SHAPE_POLY ? NV_VTX_POLY
+                                                                                       : 0;
     return nv_xy_take_vertex(d, cls, halves | how, x, y);
 }
 
@@ -108,8 +105,7 @@ nv_shape_vertex_method(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsi
 static int
 nv_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    if (method == NV3_LINE_COLOR ||
-        (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END && !(method & 4))) {
+    if (method == NV3_LINE_COLOR || (method >= NV3_LINE_CPOLYLINE && method < NV3_LINE_CPOLYLINE_END && !(method & 4))) {
         nv_shape_set_color(d, data);
         return 1;
     }
@@ -135,8 +131,7 @@ nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, un
                          int32_t x, int32_t y)
 {
     nv_shape_vertex(d, cls, kind, halves, x, y);
-    if (!(halves & NV_VTX_Y) || kind == NV_SHAPE_FIRST || kind == NV_SHAPE_NEXT ||
-        (kind == NV_SHAPE_POLY && ((nv_pgraph_vertex_valid(d) >> 4) & 7) != 7))
+    if (!(halves & NV_VTX_Y) || kind == NV_SHAPE_FIRST || kind == NV_SHAPE_NEXT || (kind == NV_SHAPE_POLY && ((nv_pgraph_vertex_valid(d) >> 4) & 7) != 7))
         return 1;
 
     const int32_t xs[] = { nv_xy_vertex(d, 0)[0], nv_xy_vertex(d, 1)[0], nv_xy_vertex(d, 2)[0] };
@@ -152,7 +147,8 @@ nv_shape_triangle_vertex(nv_t *d, const nv_class_t *cls, unsigned subchannel, un
 static unsigned
 nv_shape_triangle_kind(unsigned vertex)
 {
-    return vertex == 0 ? NV_SHAPE_FIRST : vertex == 1 ? NV_SHAPE_NEXT : NV_SHAPE_DRAW;
+    return vertex == 0 ? NV_SHAPE_FIRST : vertex == 1 ? NV_SHAPE_NEXT
+                                                      : NV_SHAPE_DRAW;
 }
 
 /* The triangle class's vertices come as packed 16-bit points or as a 32-bit X method then a 32-bit Y method, which
@@ -161,8 +157,7 @@ nv_shape_triangle_kind(unsigned vertex)
 static int
 nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    if (method == NV3_TRI_COLOR || (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH && !(method & 0xc)) ||
-        (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END && !(method & 4))) {
+    if (method == NV3_TRI_COLOR || (method >= NV3_TRI_CTRIANGLE && method < NV3_TRI_CTRIMESH && !(method & 0xc)) || (method >= NV3_TRI_CTRIMESH && method < NV3_TRI_CTRIMESH_END && !(method & 4))) {
         nv_shape_set_color(d, data);
         return 1;
     }
@@ -205,7 +200,7 @@ nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     const int32_t *from = nv_xy_vertex(d, 0);
     const int32_t *to   = nv_xy_vertex(d, 1);
     nv_2d_rect_t   rect = { from[0], from[1], to[0], to[1] };
-    nv_2d_fill_t fill;
+    nv_2d_fill_t   fill;
     nv4_graph_solid_clip(d, subchannel, &rect);
     nv_shape_fill(d, cls, subchannel, &fill);
     return nv_2d_fill(d, &fill, rect);
@@ -215,9 +210,9 @@ const nv_class_t nv4_line_class = {
     .id               = NV4_LIN_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x198,
-    .context          = { 0x184, 0x194 },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv10_context_slots_solid,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_MESH,
@@ -225,25 +220,25 @@ const nv_class_t nv4_line_class = {
 };
 
 const nv_class_t nv10_line_class = {
-    .id                = NV4_LIN_CLASS,
-    .format            = NV_FORMAT_SOLID,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .gpu_safe          = { 0, 0x1ffc },
-    .surface2d_method  = 0x198,
-    .context           = { 0x184, 0x194 },
-    .context_slots     = nv10_context_slots_solid,
-    .operation_method  = 0x2fc,
-    .xy                = NV_XY_RENDER | NV_XY_MESH,
-    .method            = nv_shape_line_method
+    .id               = NV4_LIN_CLASS,
+    .format           = NV_FORMAT_SOLID,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
+    .gpu_safe         = { 0,     0x1ffc },
+    .surface2d_method = 0x198,
+    .context          = { 0x184, 0x194  },
+    .context_slots    = nv10_context_slots_solid,
+    .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH,
+    .method           = nv_shape_line_method
 };
 
 const nv_class_t nv4_triangle_class = {
     .id               = NV4_TRI_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x198,
-    .context          = { 0x184, 0x194 },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv10_context_slots_solid,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
@@ -251,16 +246,16 @@ const nv_class_t nv4_triangle_class = {
 };
 
 const nv_class_t nv10_triangle_class = {
-    .id                = NV4_TRI_CLASS,
-    .format            = NV_FORMAT_SOLID,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .gpu_safe          = { 0, 0x1ffc },
-    .surface2d_method  = 0x198,
-    .context           = { 0x184, 0x194 },
-    .context_slots     = nv10_context_slots_solid,
-    .operation_method  = 0x2fc,
-    .xy                = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
-    .method            = nv_shape_triangle_method
+    .id               = NV4_TRI_CLASS,
+    .format           = NV_FORMAT_SOLID,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
+    .gpu_safe         = { 0,     0x1ffc },
+    .surface2d_method = 0x198,
+    .context          = { 0x184, 0x194  },
+    .context_slots    = nv10_context_slots_solid,
+    .operation_method = 0x2fc,
+    .xy               = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
+    .method           = nv_shape_triangle_method
 };
 
 const nv_class_t nv4_rect_class = {
@@ -268,25 +263,25 @@ const nv_class_t nv4_rect_class = {
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .solid            = NV_SOLID_Y32_PITCH,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x198,
-    .context          = { 0x184, 0x194 },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv10_context_slots_solid,
     .operation_method = 0x2fc,
     .method           = nv_shape_rectangle_method
 };
 
 const nv_class_t nv10_rect_class = {
-    .id                = NV4_RECT_CLASS,
-    .format            = NV_FORMAT_SOLID,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .solid             = NV_SOLID_Y32_PITCH,
-    .gpu_safe          = { 0, 0x1ffc },
-    .surface2d_method  = 0x198,
-    .context           = { 0x184, 0x194 },
-    .context_slots     = nv10_context_slots_solid,
-    .operation_method  = 0x2fc,
-    .method            = nv_shape_rectangle_method
+    .id               = NV4_RECT_CLASS,
+    .format           = NV_FORMAT_SOLID,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
+    .solid            = NV_SOLID_Y32_PITCH,
+    .gpu_safe         = { 0,     0x1ffc },
+    .surface2d_method = 0x198,
+    .context          = { 0x184, 0x194  },
+    .context_slots    = nv10_context_slots_solid,
+    .operation_method = 0x2fc,
+    .method           = nv_shape_rectangle_method
 };
 
 /* NV1's line, triangle and rectangle, which NV4 and later keep (envytools' Line, Tri and Rect with is_new false): the
@@ -296,8 +291,8 @@ const nv_class_t nv1_line_class = {
     .id               = NV1_LIN_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x194 },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv1_context_slots_solid,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_MESH,
@@ -308,8 +303,8 @@ const nv_class_t nv1_triangle_class = {
     .id               = NV1_TRI_CLASS,
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x194 },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv1_context_slots_solid,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_MESH | NV_XY_TRIANGLE,
@@ -321,8 +316,8 @@ const nv_class_t nv1_rect_class = {
     .format           = NV_FORMAT_SOLID,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
     .solid            = NV_SOLID_Y32_PITCH,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x194 },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv1_context_slots_solid,
     .operation_method = 0x2fc,
     .method           = nv_shape_rectangle_method

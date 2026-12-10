@@ -155,4 +155,3 @@ nv3_rma_out(nv_t *d, uint16_t port, uint8_t value)
     nv3_rma_write(d, (d->svga.crtc[0x38] & 0x0e) * 2 + (port & 3), value);
     nv_pmc_update_irq(d);
 }
-

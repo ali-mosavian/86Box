@@ -21,37 +21,69 @@
 #include <unistd.h>
 #include <sys/io.h>
 
-typedef struct { char depth; unsigned long visual_id; } XvFormat;
-typedef struct { unsigned long base_id, num_ports; char type; char *name; unsigned long num_formats; XvFormat *formats;
-                 unsigned long num_adaptors; } XvAdaptorInfo;
-typedef struct { int id, width, height, data_size, num_planes; int *pitches, *offsets; char *data; char *obdata; } XvImage;
-typedef struct { int flags, min_value, max_value; char *name; } XvAttribute;
-typedef struct { long pad[24]; } XEvent;
-typedef void Display;
-Display *XOpenDisplay(const char *);
+typedef struct {
+    char          depth;
+    unsigned long visual_id;
+} XvFormat;
+typedef struct {
+    unsigned long base_id, num_ports;
+    char          type;
+    char         *name;
+    unsigned long num_formats;
+    XvFormat     *formats;
+    unsigned long num_adaptors;
+} XvAdaptorInfo;
+typedef struct {
+    int   id, width, height, data_size, num_planes;
+    int  *pitches, *offsets;
+    char *data;
+    char *obdata;
+} XvImage;
+typedef struct {
+    int   flags, min_value, max_value;
+    char *name;
+} XvAttribute;
+typedef struct {
+    long pad[24];
+} XEvent;
+typedef void  Display;
+Display      *XOpenDisplay(const char *);
 unsigned long XDefaultRootWindow(Display *);
 unsigned long XCreateSimpleWindow(Display *, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long,
                                   unsigned long);
-int XMapRaised(Display *, unsigned long), XSync(Display *, int), XStoreName(Display *, unsigned long, const char *);
-int XSelectInput(Display *, unsigned long, long), XWindowEvent(Display *, unsigned long, long, XEvent *);
-void *XGetImage(Display *, unsigned long, int, int, unsigned, unsigned, unsigned long, int);
-void *XCreateGC(Display *, unsigned long, unsigned long, void *);
-int XvQueryAdaptors(Display *, unsigned long, unsigned *, XvAdaptorInfo **);
-int XvGrabPort(Display *, unsigned long, unsigned long);
-XvImage *XvCreateImage(Display *, unsigned long, int, char *, int, int);
-XvAttribute *XvQueryPortAttributes(Display *, unsigned long, int *);
+int           XMapRaised(Display *, unsigned long), XSync(Display *, int), XStoreName(Display *, unsigned long, const char *);
+int           XSelectInput(Display *, unsigned long, long), XWindowEvent(Display *, unsigned long, long, XEvent *);
+void         *XGetImage(Display *, unsigned long, int, int, unsigned, unsigned, unsigned long, int);
+void         *XCreateGC(Display *, unsigned long, unsigned long, void *);
+int           XvQueryAdaptors(Display *, unsigned long, unsigned *, XvAdaptorInfo **);
+int           XvGrabPort(Display *, unsigned long, unsigned long);
+XvImage      *XvCreateImage(Display *, unsigned long, int, char *, int, int);
+XvAttribute  *XvQueryPortAttributes(Display *, unsigned long, int *);
 unsigned long XInternAtom(Display *, const char *, int);
-int XvSetPortAttribute(Display *, unsigned long, unsigned long, int);
-int XvPutImage(Display *, unsigned long, unsigned long, void *, XvImage *, int, int, unsigned, unsigned, int, int,
-               unsigned, unsigned);
+int           XvSetPortAttribute(Display *, unsigned long, unsigned long, int);
+int           XvPutImage(Display *, unsigned long, unsigned long, void *, XvImage *, int, int, unsigned, unsigned, int, int,
+                         unsigned, unsigned);
 
-enum { W = 128, H = 96, EXPOSURE = 1L << 15, YUY2 = 0x32595559, YV12 = 0x32315659 };
+enum { W        = 128,
+       H        = 96,
+       EXPOSURE = 1L << 15,
+       YUY2     = 0x32595559,
+       YV12     = 0x32315659 };
 
-static const unsigned char bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
-                                          { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
+static const unsigned char bars[8][3] = {
+    { 235, 128, 128 },
+    { 210, 16,  146 },
+    { 170, 166, 16  },
+    { 145, 54,  34  },
+    { 106, 202, 222 },
+    { 81,  90,  240 },
+    { 41,  240, 110 },
+    { 16,  128, 128 }
+};
 
 /* The same texels as gsys-ovl.c. */
-static void texel(int x, int y, unsigned char yuv[3])
+static void
+texel(int x, int y, unsigned char yuv[3])
 {
     unsigned char l = 128;
     yuv[1] = yuv[2] = 128;
@@ -69,7 +101,8 @@ static void texel(int x, int y, unsigned char yuv[3])
 }
 
 /* YUY2: Y0 U Y1 V, each pair's chroma the mean of its two texels. */
-static void fill_packed(XvImage *im)
+static void
+fill_packed(XvImage *im)
 {
     int x, y;
     for (y = 0; y < H; y++)
@@ -85,9 +118,10 @@ static void fill_packed(XvImage *im)
 }
 
 /* YV12: the Y plane, then V and U at half size each way, each the mean of its 2x2 block. */
-static void fill_planar(XvImage *im)
+static void
+fill_planar(XvImage *im)
 {
-    int x, y, i, c[2];
+    int           x, y, i, c[2];
     unsigned char t[3];
     for (y = 0; y < H; y++)
         for (x = 0; x < W; x++) {
@@ -108,7 +142,8 @@ static void fill_planar(XvImage *im)
 }
 
 /* Waits for vertical retrace to start on port 3DAh: 0 once it has, 1 if it did not within a few million reads. */
-static int retrace(void)
+static int
+retrace(void)
 {
     long n;
     for (n = 0; n < 4000000 && (inb(0x3da) & 8); n++)
@@ -119,7 +154,8 @@ static int retrace(void)
     return 1;
 }
 
-static int settle(Display *d)
+static int
+settle(Display *d)
 {
     int i;
     if (d && !XGetImage(d, XDefaultRootWindow(d), 0, 0, 1, 1, ~0UL, 2))
@@ -136,7 +172,8 @@ static int settle(Display *d)
     return 0;
 }
 
-int main(int argc, char **argv)
+int
+main(int argc, char **argv)
 {
     Display       *d = XOpenDisplay(0);
     XvAdaptorInfo *ad;

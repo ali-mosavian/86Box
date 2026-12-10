@@ -31,12 +31,14 @@
 const char gsys_name[]  = "gsys-mode";
 const int  gsys_program = 5;
 
-enum { GREYS = 32, PALETTE = GREYS + 6 };
+enum { GREYS   = 32,
+       PALETTE = GREYS + 6 };
 
 static HPALETTE palette;
 static WORD     ramp[3][256], identity[3][256];
 
-static void bar(HDC dc, int x0, int x1, int y0, int y1, COLORREF c)
+static void
+bar(HDC dc, int x0, int x1, int y0, int y1, COLORREF c)
 {
     RECT   r = { x0, y0, x1, y1 };
     HBRUSH b = CreateSolidBrush(c);
@@ -44,10 +46,17 @@ static void bar(HDC dc, int x0, int x1, int y0, int y1, COLORREF c)
     DeleteObject(b);
 }
 
-static void make_palette(void)
+static void
+make_palette(void)
 {
-    static const BYTE extra[6][3] = { { 0x81, 0, 0 }, { 0, 0x82, 0 }, { 0, 0, 0x83 }, { 1, 1, 1 }, { 2, 2, 2 },
-                                      { 3, 3, 3 } };
+    static const BYTE extra[6][3] = {
+        { 0x81, 0,    0    },
+        { 0,    0x82, 0    },
+        { 0,    0,    0x83 },
+        { 1,    1,    1    },
+        { 2,    2,    2    },
+        { 3,    3,    3    }
+    };
     static struct {
         WORD         version, entries;
         PALETTEENTRY e[PALETTE];
@@ -56,7 +65,7 @@ static void make_palette(void)
     p.version = 0x300;
     p.entries = PALETTE;
     for (i = 0; i < PALETTE; i++) {
-        const BYTE v = (BYTE) (0x80 + i);
+        const BYTE v   = (BYTE) (0x80 + i);
         p.e[i].peRed   = i < GREYS ? v : extra[i - GREYS][0];
         p.e[i].peGreen = i < GREYS ? v : extra[i - GREYS][1];
         p.e[i].peBlue  = i < GREYS ? v : extra[i - GREYS][2];
@@ -66,7 +75,8 @@ static void make_palette(void)
 }
 
 /* Step 1: palette bars in rows h/8-3h/8 (greys) and h/2-3h/4 (the rest). */
-static void paint_palette(HDC dc)
+static void
+paint_palette(HDC dc)
 {
     HPALETTE old = SelectPalette(dc, palette, FALSE);
     int      i;
@@ -79,7 +89,8 @@ static void paint_palette(HDC dc)
 }
 
 /* Steps 2-4 and 6: green, red, blue and grey ramps in the rows from h/8 down by h/8, the grey field from 5h/8 + 8. */
-static void paint_ramps(HDC dc)
+static void
+paint_ramps(HDC dc)
 {
     int k;
     for (k = 0; k < 64; k++)
@@ -93,7 +104,8 @@ static void paint_ramps(HDC dc)
     bar(dc, gsys_w / 2 - 64, gsys_w / 2 + 64, gsys_h * 5 / 8 + 8, gsys_h * 7 / 8, RGB(128, 128, 128));
 }
 
-static void log_modes(void)
+static void
+log_modes(void)
 {
     DEVMODEA m;
     DWORD    i;
@@ -122,7 +134,8 @@ static struct {
     reg_close_t close;
 } reg;
 
-static void log_edid(const char *key, const BYTE *e, DWORD n)
+static void
+log_edid(const char *key, const BYTE *e, DWORD n)
 {
     DWORD i, sum = 0;
     char  line[80];
@@ -140,7 +153,8 @@ static void log_edid(const char *key, const BYTE *e, DWORD n)
 }
 
 /* Each <root>\<monitor>\<instance>[\<sub>] key's EDID value. */
-static void find_edids(const char *root, const char *sub)
+static void
+find_edids(const char *root, const char *sub)
 {
     HKEY  top, mon, key;
     char  id[128], inst[128], path[512];
@@ -169,7 +183,8 @@ static void find_edids(const char *root, const char *sub)
     gsys_log("%s: %lu EDID values", root, found);
 }
 
-static void log_edids(void)
+static void
+log_edids(void)
 {
     reg.open      = (reg_open_t) gsys_proc("advapi32.dll", "RegOpenKeyExA");
     reg.enumerate = (reg_enum_t) gsys_proc("advapi32.dll", "RegEnumKeyExA");
@@ -184,7 +199,8 @@ static void log_edids(void)
 }
 
 /* Sets (on) or takes back the ramp of step 3, through the screen's DC. */
-static void gamma(int on)
+static void
+gamma(int on)
 {
     HDC  dc = GetDC(NULL);
     BOOL ok = SetDeviceGammaRamp(dc, on ? ramp : identity);
@@ -192,7 +208,8 @@ static void gamma(int on)
     ReleaseDC(NULL, dc);
 }
 
-static void ramps_step(int step, int with_gamma, const char *what, HCURSOR pointer)
+static void
+ramps_step(int step, int with_gamma, const char *what, HCURSOR pointer)
 {
     gsys_set_background(gsys_colour(GSYS_BLACK));
     gsys_set_painter(paint_ramps);
@@ -210,12 +227,19 @@ static void ramps_step(int step, int with_gamma, const char *what, HCURSOR point
     }
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
-    static const DWORD low[5][2] = { { 320, 240 }, { 400, 300 }, { 320, 200 }, { 512, 384 }, { 640, 400 } };
-    HCURSOR            white = gsys_pointer("iiiiiiiiiiiiiiiiwwwwwwwwwwwwwwww", "iiiiiiiiiiiiiiiiwwwwwwwwwwwwwwww"),
+    static const DWORD low[5][2] = {
+        { 320, 240 },
+        { 400, 300 },
+        { 320, 200 },
+        { 512, 384 },
+        { 640, 400 }
+    };
+    HCURSOR white = gsys_pointer("iiiiiiiiiiiiiiiiwwwwwwwwwwwwwwww", "iiiiiiiiiiiiiiiiwwwwwwwwwwwwwwww"),
             block = gsys_pointer("iiiiiiiiiiiiiiiibbbbbbbbbbbbbbbb", "iiiiiiiiiiiiiiii................");
-    HDC   dc = GetDC(NULL);
+    HDC   dc      = GetDC(NULL);
     DWORD i, c, d;
     int   got;
     (void) argc;

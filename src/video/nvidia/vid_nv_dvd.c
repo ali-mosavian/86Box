@@ -76,8 +76,7 @@ nv_dvd_overlay_texel(const uint8_t *row, unsigned format, unsigned i)
     if (format == 1)
         return (word & 0xff00ff00u) | (word & 0xff) << 16 | ((word >> 16) & 0xff);
     const uint32_t half = (i & 1) ? word >> 16 : word & 0xffff;
-    return ((half >> 12) & 0xf) * 0x11000000u | nv_dvd_widen6(half & 0x3f) << 16 |
-           nv_dvd_widen6((word >> 6) & 0x3f) << 8 | nv_dvd_widen6((word >> 22) & 0x3f);
+    return ((half >> 12) & 0xf) * 0x11000000u | nv_dvd_widen6(half & 0x3f) << 16 | nv_dvd_widen6((word >> 6) & 0x3f) << 8 | nv_dvd_widen6((word >> 22) & 0x3f);
 }
 
 /* The overlay picture of FORMAT 1 or 2 blended over `rect` of IMAGEOUT by its alpha through `image`, sampled as the
@@ -122,9 +121,9 @@ nv_dvd_blend_overlay(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, c
             .rect    = *rect,
             .src_x   = ((int16_t) point + 8) >> 4,
             .src_y   = (int) (v >> 20),
-            .x       = { 0, nv_pgraph_register(d, NV_DVD_OVERLAY_DU), 0x100000, (int32_t) width - 1, 1 },
+            .x       = { 0,                        nv_pgraph_register(d, NV_DVD_OVERLAY_DU), 0x100000, (int32_t) width - 1, 1 },
             .y       = { (uint32_t) (v & 0xfffff), nv_pgraph_register(d, NV_DVD_OVERLAY_DV), 0x100000,
-                         (int32_t) height - 1, 1 },
+                        (int32_t) height - 1,                                                                               1 },
         };
         nv_2d_resample(d, &resample);
     }
@@ -144,25 +143,24 @@ nv_dvd_blend_overlay(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, c
 static int
 nv_dvd_draw(nv_t *d, unsigned subchannel)
 {
-    const uint32_t dvd_format = nv_pgraph_register(d, nv_dvd_format_register(d));
-    const uint32_t pitches    = nv_pgraph_register(d, d->chip->graph_dma_pitch);
-    const uint32_t in_point   = nv_pgraph_register(d, NV_DVD_IN_POINT);
-    const uint32_t in_size    = nv_pgraph_register(d, NV_DVD_IN_SIZE);
-    const unsigned in_width   = nv_pgraph_register(d, NV_DVD_IN_WIDTH) & 0xffff;
-    const unsigned in_height  = (in_size >> 11) & 0x7ff;
-    const unsigned in_color   = nv_dvd_color(dvd_format & 0x3f, 0x12);
-    const unsigned out_color  = nv_dvd_color((nv_surface_formats(d) >> 16) & 0xf, 0xe);
-    const unsigned overlay    = (dvd_format >> 8) & 3;
-    const int      in_x       = ((int16_t) in_point + 8) >> 4;
-    const int      out_x      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_X);
-    const int      out_y      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_Y);
-    const int      width      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_RIGHT) - out_x;
-    const int      height     = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_HEIGHT);
+    const uint32_t  dvd_format = nv_pgraph_register(d, nv_dvd_format_register(d));
+    const uint32_t  pitches    = nv_pgraph_register(d, d->chip->graph_dma_pitch);
+    const uint32_t  in_point   = nv_pgraph_register(d, NV_DVD_IN_POINT);
+    const uint32_t  in_size    = nv_pgraph_register(d, NV_DVD_IN_SIZE);
+    const unsigned  in_width   = nv_pgraph_register(d, NV_DVD_IN_WIDTH) & 0xffff;
+    const unsigned  in_height  = (in_size >> 11) & 0x7ff;
+    const unsigned  in_color   = nv_dvd_color(dvd_format & 0x3f, 0x12);
+    const unsigned  out_color  = nv_dvd_color((nv_surface_formats(d) >> 16) & 0xf, 0xe);
+    const unsigned  overlay    = (dvd_format >> 8) & 3;
+    const int       in_x       = ((int16_t) in_point + 8) >> 4;
+    const int       out_x      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_X);
+    const int       out_y      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_Y);
+    const int       width      = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_RIGHT) - out_x;
+    const int       height     = (int32_t) nv_pgraph_register(d, NV_DVD_OUT_HEIGHT);
     nv_2d_surface_t out;
 
     nv_surface_linear(d, 4, 2, &out);
-    if (!(nv_pgraph_valid(d) & 0x10) || !in_color || !out_color || !overlay || ((out_x | width) & 1) ||
-        !(pitches & 0xffff) || !out.pitch || in_width < 2 || !in_height)
+    if (!(nv_pgraph_valid(d) & 0x10) || !in_color || !out_color || !overlay || ((out_x | width) & 1) || !(pitches & 0xffff) || !out.pitch || in_width < 2 || !in_height)
         return 1;
 
     nv_2d_scaled_t scaled = {
@@ -258,11 +256,10 @@ nv_dvd_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             nv_pgraph_set_register(d, NV_DVD_OUT_HEIGHT, data >> 16);
             return 1;
         case NV4_DVD_IMAGEOUT_FORMAT: /* a color format 1-2, a nonzero pitch, aligned to 32 bytes on 38h, 64 on 88h */
-            nv_dvd_check(d, format >= 1 && format <= 2 && (data & 0xffff) &&
-                            !(data & (cls->id == NV10_DVD_SUBPICTURE_CLASS ? 0x3fu : 0xe01fu)));
+            nv_dvd_check(d, format >= 1 && format <= 2 && (data & 0xffff) && !(data & (cls->id == NV10_DVD_SUBPICTURE_CLASS ? 0x3fu : 0xe01fu)));
             nv_pgraph_set_register(d, NV_DVD_OUT_PITCH, data & 0xffff);
-            nv_dvd_set_bits(d, NV4_PGRAPH_SURF_FORMAT, 0xf0000, (format & 0xf) == 1 ? 0xe0000 :
-                                                               (format & 0xf) == 2 ? 0xf0000 : 0);
+            nv_dvd_set_bits(d, NV4_PGRAPH_SURF_FORMAT, 0xf0000, (format & 0xf) == 1 ? 0xe0000 : (format & 0xf) == 2 ? 0xf0000
+                                                                                                                    : 0);
             return 1;
         case NV4_DVD_IMAGEOUT_OFFSET: /* aligned to 32 bytes */
             nv_surface_offset(d, 4, 0x1f, data);
@@ -290,8 +287,8 @@ nv_dvd_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             if (overlay)
                 nv_dvd_set_bits(d, nv_dvd_format_register(d), 0x300, (format & 3) << 8);
             else
-                nv_dvd_set_bits(d, nv_dvd_format_register(d), 0x3f, (format & 3) == 1 ? 0x12 :
-                                                                    (format & 3) == 2 ? 0x13 : 0);
+                nv_dvd_set_bits(d, nv_dvd_format_register(d), 0x3f, (format & 3) == 1 ? 0x12 : (format & 3) == 2 ? 0x13
+                                                                                                                 : 0);
             return 1;
         case NV4_DVD_IMAGEIN_OFFSET:
         case NV4_DVD_OVERLAY_OFFSET:
@@ -304,7 +301,8 @@ nv_dvd_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         case NV4_DVD_OVERLAY_POINT:
             nv_pgraph_set_register(d, NV_DVD_OVERLAY_POINT, data);
             return nv_dvd_draw(d, subchannel);
-        default: return nv_dvd_bind(d, cls, subchannel, method, data);
+        default:
+            return nv_dvd_bind(d, cls, subchannel, method, data);
     }
 }
 

@@ -195,9 +195,9 @@ nv3_pfifo_reset(nv_t *d)
     timer_disable(&d->dma_event);
     memcpy(reset.cache1_address, f->cache1_address, sizeof(reset.cache1_address));
     memcpy(reset.cache1_data, f->cache1_data, sizeof(reset.cache1_data));
-    reset.ramfc = 0x1c00;
+    reset.ramfc       = 0x1c00;
     reset.runout.base = 0x1e00;
-    *f          = reset;
+    *f                = reset;
 }
 
 int
@@ -632,7 +632,7 @@ nv3_pfifo_write_register(nv_t *d, uint32_t reg, uint32_t value)
             f->cache1_push1 = value & 0x17f;
             break;
         case NV3_CACHE1_PUT:
-            f->cache1_put    = value & nv3_pointer_mask(d);
+            f->cache1_put     = value & nv3_pointer_mask(d);
             f->runout.ran_out = 0;
             break;
         case NV3_CACHE1_GET:

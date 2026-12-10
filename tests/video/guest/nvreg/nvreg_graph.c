@@ -13,18 +13,23 @@
 /* DEBUG_3 with every check off, the rest as the drivers set it: the TNT's from xf86-video-nv (4004FF31h), the NV10
    family's from NVIDIA's drivers and nouveau (F5DE0830h) less bits 20-24. Bits 29 and 30 stay set on the NV10
    family, so context binds and OPERATION run in hardware. */
-static u32 debug3_base(const nvr *n)
+static u32
+debug3_base(const nvr *n)
 {
     return is_celsius(n) ? 0xf40e0830u : 0x4004ff31u;
 }
 
 /* A channel with a clip object (19h) and a 2D surface (42h) in RAMHT, the surface bound on subchannel 0, then one
    method; returns NSOURCE (400108h) once PGRAPH is idle or interrupting. INTR and NSOURCE are logged. */
-static u32 surf_method(nvr *n, const char *id, u32 debug3, u32 method, u32 data)
+static u32
+surf_method(nvr *n, const char *id, u32 debug3, u32 method, u32 data)
 {
     chan_open(n);
     graph_channel(n, debug3);
-    const u32 objects[2][2] = { { I_CLIP, 0x19 }, { I_SURF, 0x42 } };
+    const u32 objects[2][2] = {
+        { I_CLIP, 0x19 },
+        { I_SURF, 0x42 }
+    };
     for (unsigned i = 0; i < 2; i++) {
         ramin_wr(n, objects[i][0], objects[i][1]);
         for (u32 w = 4; w < 16; w += 4)
@@ -33,7 +38,7 @@ static u32 surf_method(nvr *n, const char *id, u32 debug3, u32 method, u32 data)
     ramht_put(n, H_CLIP, I_CLIP);
     ramht_put(n, H_SURF, I_SURF);
     wr32(n, USER(0, 0), H_SURF);
-    const int bind = wait_graph(n);
+    const int bind      = wait_graph(n);
     const u32 bind_intr = rd32(n, 0x400100);
     wr32(n, USER(0, method), data);
     const int done = wait_graph(n);
@@ -52,24 +57,25 @@ static u32 surf_method(nvr *n, const char *id, u32 debug3, u32 method, u32 data)
    the same for a bind of an object of the wrong class (42h 0184h given the clip object); STATE_CHECK (bit 28 on
    NV4/NV5, 24 on the NV10 family) raises NSOURCE bit 11 STATE_INVALID for 0104h NOTIFY with no notifier DMA object;
    bit 21 DATA_CHECK_FORCE_FAIL, with bit 20, makes every method but 0000h a DATA_ERROR. */
-static void case_debug3_checks(nvr *n)
+static void
+case_debug3_checks(nvr *n)
 {
-    static const char *src = "nvidia-nv15-pgraph.md Debug and configuration; envytools hwtest/pgraph_mthd.h";
-    const u32 base = debug3_base(n), state = is_celsius(n) ? 1u << 24 : 1u << 28;
-    u32 ns;
+    static const char *src  = "nvidia-nv15-pgraph.md Debug and configuration; envytools hwtest/pgraph_mthd.h";
+    const u32          base = debug3_base(n), state = is_celsius(n) ? 1u << 24 : 1u << 28;
+    u32                ns;
     begin("greg-pgraph-data-check", src);
-    ns = surf_method(n, "data check on", base | 1u << 20, 0x300, 0);
+    ns            = surf_method(n, "data check on", base | 1u << 20, 0x300, 0);
     const u32 off = surf_method(n, "data check off", base, 0x300, 0);
     verdict(n, "greg-pgraph-data-check", (ns & 2) && !(off & 2),
             "NSOURCE bit 1 for 42h FORMAT 0 with DEBUG_3 bit 20 (and none without)", 2, (ns & 2) | (off & 2) << 4);
     begin("greg-pgraph-dma-check", src);
-    ns = surf_method(n, "dma check on", base | 1u << 23, 0x184, H_CLIP);
+    ns                = surf_method(n, "dma check on", base | 1u << 23, 0x184, H_CLIP);
     const u32 dma_off = surf_method(n, "dma check off", base, 0x184, H_CLIP);
     verdict(n, "greg-pgraph-dma-check", (ns & 2) && !(dma_off & 2),
             "NSOURCE bit 1 for 42h 0184h given a clip object with bit 23 (and none without)", 2,
             (ns & 2) | (dma_off & 2) << 4);
     begin("greg-pgraph-state-check", src);
-    ns = surf_method(n, "state check on", base | state, 0x104, 0);
+    ns               = surf_method(n, "state check on", base | state, 0x104, 0);
     const u32 st_off = surf_method(n, "state check off", base, 0x104, 0);
     verdict(n, "greg-pgraph-state-check", (ns & 0x800) && !(st_off & 0x800),
             "NSOURCE bit 11 for 0104h without a notifier (STATE_CHECK set, then clear)", 0x800,
@@ -89,10 +95,11 @@ static void case_debug3_checks(nvr *n)
    access is set; LIMIT_VIOL_PIX FFFFFFF0h; FIFO_MTHD 01171FFCh; DMA_A_XLATE_INST FFFFh; STATE3D 631FFFFFh (NV15),
    7100FFFFh after FFFFFFFFh (NV10). A DEBUG_1
    write swaps bits 30 and 31 on the NV10 family. */
-static void case_graph_regs(nvr *n)
+static void
+case_graph_regs(nvr *n)
 {
-    static const char *src = "nvidia-nv15-pgraph.md register table (envytools hwtest pgraph register masks)";
-    const u32 access = rd32(n, 0x400720);
+    static const char *src    = "nvidia-nv15-pgraph.md register table (envytools hwtest pgraph register masks)";
+    const u32          access = rd32(n, 0x400720);
     rb_check(n, "greg-pgraph-intr-en", src, 0x400140, 0xffffffffu, 0xffffffffu, is_tnt(n) ? 0x11311u : 0x1113711u);
     if (!is_celsius(n)) {
         const u32 old = rd32(n, 0x400170);
@@ -165,11 +172,12 @@ static void case_graph_regs(nvr *n)
 /* envytools nvhw/pgraph.c pgraph_state3d_ok and hwtest MthdTest::mutate: on the NV10 family, DEBUG_3 bit 27 makes a 3D
    class's method (54h CONTROL, 314h) wait with INTR bit 13 unless STATE3D carries the class's flag (D5, bit 29, with
    DEBUG_3 bit 13 clear); NV10 keeps it through bit 28, which sets bits 30:28 (MMIOWriteControlNv4Test). */
-static void case_state3d_check(nvr *n)
+static void
+case_state3d_check(nvr *n)
 {
-    static const char *src = "nvidia-nv15-pgraph.md STATE3D; envytools nvhw/pgraph.c pgraph_state3d_ok";
-    const u32 saved = rd32(n, 0x40077c), d5 = n->chipset == 0x15 ? 0x20000000u : 0x10000000u;
-    u32 intr[2];
+    static const char *src   = "nvidia-nv15-pgraph.md STATE3D; envytools nvhw/pgraph.c pgraph_state3d_ok";
+    const u32          saved = rd32(n, 0x40077c), d5 = n->chipset == 0x15 ? 0x20000000u : 0x10000000u;
+    u32                intr[2];
     for (unsigned owner = 0; owner < 2; owner++) {
         chan_open(n);
         graph_channel(n, debug3_base(n) | 1u << 27);
@@ -182,7 +190,7 @@ static void case_state3d_check(nvr *n)
         const int bind = wait_graph(n);
         wr32(n, USER(0, 0x314), 0x00100000u);
         const int done = wait_graph(n);
-        intr[owner] = rd32(n, 0x400100);
+        intr[owner]    = rd32(n, 0x400100);
         nvr_logf("  STATE3D %08x: 54h bind wait %d, CONTROL wait %d, INTR %08x, FIFO access %u", rd32(n, 0x40077c),
                  bind, done, intr[owner], rd32(n, 0x400720));
         chan_close(n);
@@ -199,7 +207,8 @@ static void case_state3d_check(nvr *n)
 /* envytools hwtest pgraph register masks for NV3 (INTR_EN 11111111h, INVALID_EN 11111h, DMA_INTR_EN 11111h, FIFO
    bit 0) and its pgraph_reset: a DEBUG_0 write with bit 0 clears DMA_INTR_EN and XY_MISC_1 but bits 27:24; DEBUG_1
    bit 4 clears XY_MISC_1 bit 0; PGRAPH's reset leaves FIFO (4006A4h) at 1. NT4 nv3_mini grService reads STATUS. */
-static void case_nv3_graph(nvr *n)
+static void
+case_nv3_graph(nvr *n)
 {
     static const char *src = "envytools hwtest pgraph_state (NV3 masks, pgraph_reset); NT4 nv3_mini";
     rb_check(n, "greg-nv3-pgraph-intr-en", src, 0x400140, 0xffffffffu, 0xffffffffu, 0x11111111u);
@@ -244,7 +253,8 @@ static void case_nv3_graph(nvr *n)
     info(n, "greg-nv3-pgraph-status", "STATUS (4006B0h) with PGRAPH idle", rd32(n, 0x4006b0));
 }
 
-void nvr_run_graph(nvr *n)
+void
+nvr_run_graph(nvr *n)
 {
     if (n->chipset == 3) {
         case_nv3_graph(n);

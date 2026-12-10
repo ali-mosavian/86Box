@@ -13,7 +13,8 @@ struct nvc_file {
 
 static nvc_file files[4];
 
-nvc_file *plat_create(const char *name)
+nvc_file *
+plat_create(const char *name)
 {
     unsigned i;
     for (i = 0; i < 4; i++)
@@ -28,20 +29,23 @@ nvc_file *plat_create(const char *name)
     return 0;
 }
 
-void plat_write(nvc_file *f, const void *data, u32 size)
+void
+plat_write(nvc_file *f, const void *data, u32 size)
 {
     DWORD done;
     if (f)
         WriteFile(f->h, data, size, &done, NULL);
 }
 
-void plat_sync(nvc_file *f)
+void
+plat_sync(nvc_file *f)
 {
     if (f)
         FlushFileBuffers(f->h);
 }
 
-void plat_close(nvc_file *f)
+void
+plat_close(nvc_file *f)
 {
     if (!f)
         return;
@@ -50,22 +54,26 @@ void plat_close(nvc_file *f)
     f->used = 0;
 }
 
-void plat_console(const char *text)
+void
+plat_console(const char *text)
 {
     (void) text;
 }
 
-u32 plat_ms(void)
+u32
+plat_ms(void)
 {
     return GetTickCount();
 }
 
-void plat_pause(void)
+void
+plat_pause(void)
 {
     Sleep(0);
 }
 
-volatile u8 *plat_pages(u32 pages, u32 hole)
+volatile u8 *
+plat_pages(u32 pages, u32 hole)
 {
     u8 *mem = (u8 *) VirtualAlloc(NULL, pages * 4096, MEM_RESERVE, PAGE_NOACCESS);
     u32 i;
@@ -78,20 +86,23 @@ volatile u8 *plat_pages(u32 pages, u32 hole)
 }
 
 /* The compiler may emit these for structure copies and initialisers. */
-void *memset(void *d, int c, size_t n)
+void *
+memset(void *d, int c, size_t n)
 {
     nvc_fill(d, c, (u32) n);
     return d;
 }
 
-void *memcpy(void *d, const void *s, size_t n)
+void *
+memcpy(void *d, const void *s, size_t n)
 {
     nvc_copy(d, s, (u32) n);
     return d;
 }
 
 /* Splits the command line at spaces; double quotes group. */
-static int split(char *s, char **argv, int max)
+static int
+split(char *s, char **argv, int max)
 {
     int argc = 0;
     while (*s) {
@@ -118,7 +129,8 @@ static int split(char *s, char **argv, int max)
 
 /* A fault ends the program with a line in the log (the first file it opened) and exit status 3, not with the
    system's fault dialog, which would wait for a key. */
-static LONG WINAPI fault(EXCEPTION_POINTERS *e)
+static LONG WINAPI
+fault(EXCEPTION_POINTERS *e)
 {
     char line[96];
     int  len = nvc_fmt(line, sizeof(line), "EXCEPTION %08X at %08X\r\n", (u32) e->ExceptionRecord->ExceptionCode,
@@ -131,9 +143,10 @@ static LONG WINAPI fault(EXCEPTION_POINTERS *e)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-void _start(void)
+void
+_start(void)
 {
-    static char line[512];
+    static char  line[512];
     static char *argv[32];
     const char  *cmd = GetCommandLineA();
     int          argc;

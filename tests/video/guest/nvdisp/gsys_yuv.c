@@ -9,10 +9,19 @@
      y 88-95            eight colour bars (BT.601: white, yellow, cyan, green, magenta, red, blue, black) */
 #include "gsys.h"
 
-static const BYTE bars[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
-                                 { 106, 202, 222 }, { 81, 90, 240 },  { 41, 240, 110 }, { 16, 128, 128 } };
+static const BYTE bars[8][3] = {
+    { 235, 128, 128 },
+    { 210, 16,  146 },
+    { 170, 166, 16  },
+    { 145, 54,  34  },
+    { 106, 202, 222 },
+    { 81,  90,  240 },
+    { 41,  240, 110 },
+    { 16,  128, 128 }
+};
 
-void gsys_yuv_texel(int x, int y, BYTE yuv[3])
+void
+gsys_yuv_texel(int x, int y, BYTE yuv[3])
 {
     BYTE l = 128;
     yuv[1] = yuv[2] = 128;

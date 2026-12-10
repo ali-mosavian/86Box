@@ -25,10 +25,13 @@
 const char gsys_name[]  = "gsys-flip";
 const int  gsys_program = 6;
 
-static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
+static const GUID iid_ddraw4 = {
+    0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 }
+};
 
 /* Fills s with colour (unless it is CLR_INVALID) and paints the marker of (step, GSYS_SHOT) on it. */
-static void paint(IDirectDrawSurface4 *s, COLORREF colour, int step)
+static void
+paint(IDirectDrawSurface4 *s, COLORREF colour, int step)
 {
     HDC     dc;
     HRESULT hr = IDirectDrawSurface4_GetDC(s, &dc);
@@ -48,7 +51,8 @@ static void paint(IDirectDrawSurface4 *s, COLORREF colour, int step)
 
 /* Flips and waits until the flip is made: for the flip status, then for two vertical blanks, since 5.32 reports a
    flip done before the vblank that makes it. */
-static HRESULT flip(IDirectDraw4 *dd, IDirectDrawSurface4 *front, DWORD flags)
+static HRESULT
+flip(IDirectDraw4 *dd, IDirectDrawSurface4 *front, DWORD flags)
 {
     HRESULT hr = IDirectDrawSurface4_Flip(front, NULL, flags);
     gsys_log("Flip %08lX: %08lX", flags, (DWORD) hr);
@@ -62,11 +66,13 @@ static HRESULT flip(IDirectDraw4 *dd, IDirectDrawSurface4 *front, DWORD flags)
     return hr;
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
-    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
-    IDirectDraw         *dd1 = NULL;
-    IDirectDraw4        *dd  = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, LPDIRECTDRAW *, IUnknown *);
+    IDirectDraw         *dd1   = NULL;
+    IDirectDraw4        *dd    = NULL;
     IDirectDrawSurface4 *front = NULL, *back = NULL;
     DDSURFACEDESC2       d;
     DDSCAPS2             caps;

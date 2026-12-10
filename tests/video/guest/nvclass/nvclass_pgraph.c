@@ -16,28 +16,39 @@
    nvidia-nv15-pgraph.md and nvidia-nv15-2d.md; nouveau nvkm/engine/fifo for the push-buffer commands and REF_CNT. */
 #include "nvclass.h"
 
-#define OBJ  0 /* the drawing object */
-#define SURF 1 /* the 2D surface pair */
-#define CTX  2 /* context objects */
-#define IDX  0x50 /* object index, apart from the other scripts' objects */
-#define CLIP_INDEX 0 /* the core's clip: some RMs (71.84) refuse a second 19h in a channel */
+#define OBJ        0    /* the drawing object */
+#define SURF       1    /* the 2D surface pair */
+#define CTX        2    /* context objects */
+#define IDX        0x50 /* object index, apart from the other scripts' objects */
+#define CLIP_INDEX 0    /* the core's clip: some RMs (71.84) refuse a second 19h in a channel */
 
-#define RED   0x00FF0000u
-#define GREEN 0x0000FF00u
-#define BLUE  0x000000FFu
+#define RED        0x00FF0000u
+#define GREEN      0x0000FF00u
+#define BLUE       0x000000FFu
 
 /* Chips, as bits for the cases that only some have. */
-enum { C4 = 1, C5 = 2, C10 = 4, C15 = 8, CALL = 15, CNV5 = 14, CNV10 = 12 };
+enum { C4    = 1,
+       C5    = 2,
+       C10   = 4,
+       C15   = 8,
+       CALL  = 15,
+       CNV5  = 14,
+       CNV10 = 12 };
 
-static int on(const nvc *n, unsigned chips)
+static int
+on(const nvc *n, unsigned chips)
 {
-    unsigned bit = n->chip == 0x04 ? C4 : n->chip == 0x05 ? C5 : n->chip == 0x10 ? C10 : n->chip == 0x15 ? C15 : 0;
+    unsigned bit = n->chip == 0x04 ? C4 : n->chip == 0x05 ? C5
+        : n->chip == 0x10                                 ? C10
+        : n->chip == 0x15                                 ? C15
+                                                          : 0;
     return (chips & bit) != 0;
 }
 
 /* A 5Eh rectangle object at `index` on a 2D surface pair over `t`, SRCCOPY, X8R8G8B8 colours; `surface` 0 leaves
    the surface unbound. The object's handle, or 0 when the RM refuses it. */
-static u32 rect_object(nvc *n, nvc_target *t, u32 index, int surface)
+static u32
+rect_object(nvc *n, nvc_target *t, u32 index, int surface)
 {
     u32 h;
     if (nvc_surf2d(n, SURF, t->fmt, t->pitch, t->offset, t->offset))
@@ -53,7 +64,8 @@ static u32 rect_object(nvc *n, nvc_target *t, u32 index, int surface)
     return h;
 }
 
-static void rect(nvc *n, nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 color)
+static void
+rect(nvc *n, nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 color)
 {
     nvc_m(n, OBJ, 0x304, color);
     nvc_m(n, OBJ, 0x400, (u32) y << 16 | (u32) x);
@@ -62,20 +74,23 @@ static void rect(nvc *n, nvc_target *t, const nvc_pipe *p, int x, int y, int w, 
 }
 
 /* The Direct3D 5 triangle class: 54h, or the NV10 family's 94h. */
-static u32 d3d5_class(const nvc *n)
+static u32
+d3d5_class(const nvc *n)
 {
     return on(n, CNV10) ? 0x94 : 0x54;
 }
 
 /* The NV10 family's Celsius class: 56h, or NV15's 96h. */
-static u32 celsius_class(const nvc *n)
+static u32
+celsius_class(const nvc *n)
 {
     return on(n, C15) ? 0x96 : 0x56;
 }
 
 /* A Celsius object. 3.68, 5.32 and 6.50 refuse one in a channel that holds 94h (RM status 5 or 6) and the 71.x RMs
    grant both, so the 94h of the cases before goes first. */
-static u32 celsius_object(nvc *n)
+static u32
+celsius_object(nvc *n)
 {
     nvc_object_free(n, 0x94);
     return nvc_object_get(n, celsius_class(n), IDX);
@@ -83,7 +98,8 @@ static u32 celsius_object(nvc *n)
 
 /* Sets up a case on a 32 x 32 X8R8G8B8 target with a rectangle object and a red rectangle drawn. 0 when the RM
    refused something (the case is then skipped). */
-static int setup(nvc *n, nvc_target *t, nvc_pipe *p)
+static int
+setup(nvc *n, nvc_target *t, nvc_pipe *p)
 {
     nvc_target_init(n, t, NVC_S_X8R8G8B8, 32, 32, 0);
     nvc_pipe_init(p);
@@ -97,7 +113,8 @@ static int setup(nvc *n, nvc_target *t, nvc_pipe *p)
 }
 
 /* Begins case `id` as setup() does. */
-static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
+static int
+begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
 {
     nvc_case_begin(n, "%s", id);
     return !n->skipping && setup(n, t, p);
@@ -107,7 +124,8 @@ static int begin(nvc *n, const char *id, nvc_target *t, nvc_pipe *p)
    copy of the channel, subchannel objects and 2D state included, and the copy reaches PGRAPH at the channel's next
    load only if another channel holds PGRAPH (nvidia-nv15-pgraph.md, "The resource manager's copy of a channel"); the
    case's own state, set after it, holds in either timing. */
-static int begin_with(nvc *n, const char *id, u32 cls, u32 *h, nvc_target *t, nvc_pipe *p)
+static int
+begin_with(nvc *n, const char *id, u32 cls, u32 *h, nvc_target *t, nvc_pipe *p)
 {
     nvc_case_begin(n, "%s", id);
     if (n->skipping)
@@ -124,7 +142,8 @@ static int begin_with(nvc *n, const char *id, u32 cls, u32 *h, nvc_target *t, nv
    shows the state the method left; when the RM stopped the channel, the pixels of the case are not compared. With
    `open`, where PGRAPH stores the refused value all the same and no source says what a draw then does, the blue
    rectangle's pixels are only logged. */
-static void end_open(nvc *n, nvc_target *t, const nvc_pipe *p, int stopped, const char *open)
+static void
+end_open(nvc *n, nvc_target *t, const nvc_pipe *p, int stopped, const char *open)
 {
     u32 x, y;
     if (stopped) {
@@ -143,14 +162,16 @@ static void end_open(nvc *n, nvc_target *t, const nvc_pipe *p, int stopped, cons
     nvc_case_end(n, t);
 }
 
-static void end_after(nvc *n, nvc_target *t, const nvc_pipe *p, int stopped)
+static void
+end_after(nvc *n, nvc_target *t, const nvc_pipe *p, int stopped)
 {
     end_open(n, t, p, stopped, 0);
 }
 
 /* One method the class refuses, or a value it does not take, between the two rectangles: `data`, or with `cls` the
    handle of an object of that class; `open` as for end_open. */
-static void refused_with(nvc *n, const char *id, u32 mthd, u32 data, u32 cls, const char *open)
+static void
+refused_with(nvc *n, const char *id, u32 mthd, u32 data, u32 cls, const char *open)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -170,7 +191,8 @@ static void refused_with(nvc *n, const char *id, u32 mthd, u32 data, u32 cls, co
     end_open(n, &t, &p, nvc_sync_error(n, OBJ, "refused"), open);
 }
 
-static void refused(nvc *n, const char *id, u32 mthd, u32 data)
+static void
+refused(nvc *n, const char *id, u32 mthd, u32 data)
 {
     refused_with(n, id, mthd, data, 0, 0);
 }
@@ -179,7 +201,8 @@ static void refused(nvc *n, const char *id, u32 mthd, u32 data)
 
 /* NOTIFY 1 (WRITE_AND_AWAKEN): the record as for 0, and the NOTIFY interrupt to the RM (envytools MthdNotify;
    NVIDIA's drivers arm their DirectDraw and OpenGL events this way). Rows CMN005, PGR001, CMN019. */
-static void case_notify_awaken(nvc *n)
+static void
+case_notify_awaken(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -193,7 +216,8 @@ static void case_notify_awaken(nvc *n)
 /* DMA_NOTIFY (0180h) naming the notifier DMA the RM bound at the object's creation: word B bits 31:16 take it again
    (envytools MthdDmaNotify), and the NOTIFY after the next rectangle completes into it. On the TNT the RM runs the
    bind. Row CMN019. */
-static void case_dma_notify(nvc *n)
+static void
+case_dma_notify(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -207,7 +231,8 @@ static void case_dma_notify(nvc *n)
 
 /* WAIT_FOR_IDLE (0108h) of 62h, 7Bh, 88h, 89h, 8Ah and NV15's 9Fh takes any value and holds until earlier rendering
    is done (envytools MthdSync). Row CMN010. */
-static void case_wait_for_idle(nvc *n)
+static void
+case_wait_for_idle(nvc *n)
 {
     static const u8 classes[] = { 0x62, 0x7B, 0x88, 0x89, 0x8A, 0x9F };
     unsigned        i;
@@ -233,9 +258,10 @@ static void case_wait_for_idle(nvc *n)
 /* Objects on all eight subchannels, the rectangle on 0 using the clip on 2: PFIFO keeps each subchannel's engine
    (CACHE1 ENGINE, 3280h) and PGRAPH each one's object words; the clip's context bit counts in CTX_VALID. The
    rectangle is an object of its own, as the clip stays bound to it. Rows PFI046, PGR099, PGR100. */
-static void case_subchannels(nvc *n)
+static void
+case_subchannels(nvc *n)
 {
-    static const u8 contexts[] = { 0x43, 0x44, 0x12, 0x72, 0x57 };
+    static const u8   contexts[] = { 0x43, 0x44, 0x12, 0x72, 0x57 };
     static nvc_target t;
     nvc_pipe          p;
     unsigned          i;
@@ -273,7 +299,8 @@ static void case_subchannels(nvc *n)
    set, as NVIDIA's RMs set them (envytools hwtest nv04_pgraph_mthd, pgraph_volatile_reset): COLOR, which MISC32_0
    keeps, is gone after a NOP on another subchannel, so the rectangle sent after it does not draw in that colour.
    Whether it draws in colour 0 or is refused for lacking its colour no source says: logged. Row PGR042. */
-static void case_volatile_color(nvc *n)
+static void
+case_volatile_color(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -297,7 +324,8 @@ static void case_volatile_color(nvc *n)
 /* M2MF (39h) with BUFFER_NOTIFY (0328h) = 1: the copy and its notifier record as for 0, and PGRAPH INTR bit 16
    (BUFFER_NOTIFY), which the RM takes and clears (envytools MthdM2mfTrigger; nvidia-nv15-pgraph.md "Interrupts").
    The trace shows the RM's write of 10000h to INTR (400100h). Row PGR009. */
-static void case_m2mf_buffer_notify(nvc *n)
+static void
+case_m2mf_buffer_notify(nvc *n)
 {
     static nvc_target t;
     u32               h, src, x, y;
@@ -336,7 +364,8 @@ static void case_m2mf_buffer_notify(nvc *n)
 
 /* REF_CNT (method 0050h, NV10 family): the puller stores the value in the channel's REF counter, which the channel's
    control area shows at +48h (nouveau nv10_fifo; envytools pfifo). Rows PFI041, PFI042, PFI058. */
-static void case_ref(nvc *n)
+static void
+case_ref(nvc *n)
 {
     u32 got, clip;
     nvc_case_begin(n, "pf-ref");
@@ -357,7 +386,8 @@ static void case_ref(nvc *n)
 
 /* A non-increasing header (40000000h): every data word to the one method. The NV10 family takes it; the TNT family
    has no such command (nouveau's nv10 push-buffer headers; envytools pfifo). Rows PFI061, PFI062. */
-static void case_non_increasing(nvc *n)
+static void
+case_non_increasing(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -388,7 +418,8 @@ static void case_non_increasing(nvc *n)
 
 /* A header with bits 1:0 set is no command on NV4 to NV15: the pusher stops with DMA_PUSHER error 4 (envytools
    pfifo dma-pusher; NV11 and later give 10b a meaning, NV15 not). Row PFI004. */
-static void case_invalid_command(nvc *n)
+static void
+case_invalid_command(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -407,7 +438,8 @@ static void case_invalid_command(nvc *n)
 /* A data word for a method below 100h the puller does not know (40h): the pusher stops with DMA_PUSHER error 2,
    INVALID_MTHD, the word reaching neither CACHE1 nor PGRAPH (envytools' DMA pusher and puller documentation);
    NV4_TRACE logs "NV4 PUSHER ERROR ... error=2". Row PFI005. */
-static void case_invalid_mthd(nvc *n)
+static void
+case_invalid_mthd(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -424,14 +456,16 @@ static void case_invalid_mthd(nvc *n)
 }
 
 /* A second NOTIFY while one is armed: DOUBLE_NOTIFY (NSTATUS STATE_IN_USE), FIFO access off. Rows CMN007, PGR024. */
-static void case_notify_double(nvc *n)
+static void
+case_notify_double(nvc *n)
 {
     refused(n, "pg-notify-double", 0x104, 0);
 }
 
 /* NOTIFY of an object without a notifier DMA: STATE_INVALID under DEBUG_3's state check; it still arms. The case's
    second object has no 0180h bind. Rows CMN008, PGR023, PGR065. */
-static void case_notify_no_dma(nvc *n)
+static void
+case_notify_no_dma(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -453,7 +487,8 @@ static void case_notify_no_dma(nvc *n)
    MISSING_HW for 1 or 0 without the bit and DATA_ERROR above 1; the TNT2 raises MISSING_HW for any value; the NV10
    family's 2D classes do not list it (ILLEGAL_MTHD). After 0 on the TNT the second rectangle is the RM's business,
    so its pixels are not compared there. Rows CMN012-CMN016, PGR003, PGR022, PGR059. */
-static void case_patch(nvc *n, u32 value)
+static void
+case_patch(nvc *n, u32 value)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -482,7 +517,8 @@ static void case_patch(nvc *n, u32 value)
 /* DMA_NOTIFY (0180h) naming an object that is no notifier DMA (the clip): DATA_ERROR under DEBUG_3 bit 23, the
    binding kept. Kept, the NOTIFY that follows completes; taken, it would write into the clip object. Rows CMN020,
    PGR064. */
-static void case_dma_notify_wrong(nvc *n)
+static void
+case_dma_notify_wrong(nvc *n)
 {
     refused_with(n, "pg-dma-notify-wrong", 0x180, 0, 0x19, 0);
 }
@@ -490,14 +526,16 @@ static void case_dma_notify_wrong(nvc *n)
 /* A context bind of the wrong class (a pattern in the clip slot, 0184h): DATA_ERROR under bit 23, the slot kept
    (no clip), so the second rectangle is drawn whole. The TNT runs the binds in the RM. Rows CMN028, PGR064,
    PGR066. */
-static void case_ctx_wrong(nvc *n)
+static void
+case_ctx_wrong(nvc *n)
 {
     refused_with(n, "pg-ctx-wrong", 0x184, 0, 0x44, 0);
 }
 
 /* A context bind of NULL (class 30h) clears the slot's context bit: the clip bound first no longer clips. Row
    CMN027. */
-static void case_ctx_null(nvc *n)
+static void
+case_ctx_null(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -521,14 +559,16 @@ static void case_ctx_null(nvc *n)
 }
 
 /* NOTIFY above 1: DATA_ERROR under bit 20; the notifier stays as it was. Rows CMN006, PGR015, PGR062. */
-static void case_notify_value(nvc *n)
+static void
+case_notify_value(nvc *n)
 {
     refused(n, "pg-notify-2", 0x104, 2);
 }
 
 /* OPERATION 6 (02FCh; 0-5 valid): DATA_ERROR under bit 20, and PGRAPH stores bits 2:0 in word A all the same
    (envytools MthdOperation); what operation 6 draws no source says. Rows CMN039, PGR062. */
-static void case_operation(nvc *n)
+static void
+case_operation(nvc *n)
 {
     refused_with(n, "pg-operation-6", 0x2FC, 6, 0, "operation 6 stored, its draw unknown");
 }
@@ -536,7 +576,8 @@ static void case_operation(nvc *n)
 /* COLOR_FORMAT 0 (0300h; 1-3 valid on 5Eh): DATA_ERROR under bit 20, and PGRAPH stores the invalid format all the
    same (envytools MthdSolidFormat); whether a draw then raises STATE_INVALID or draws nothing no source says. Row
    CMN040. */
-static void case_color_format(nvc *n)
+static void
+case_color_format(nvc *n)
 {
     refused_with(n, "pg-color-format-0", 0x300, 0, 0, "format 0 stored, its draw unknown");
 }
@@ -544,7 +585,8 @@ static void case_color_format(nvc *n)
 /* Methods the class does not list: WAIT_FOR_IDLE (0108h), a Celsius method (0110h), PM_TRIGGER (0140h, valid only
    with DEBUG_3 bit 15, which NVIDIA's drivers leave clear): ILLEGAL_MTHD (NSOURCE 40h; NOTIFY on the TNT family,
    ERROR on the NV10 family). Rows CMN011, CMN017, CMN018, CMN022, PGR002, PGR010, PGR070. */
-static void case_illegal(nvc *n)
+static void
+case_illegal(nvc *n)
 {
     refused(n, "pg-illegal-0108", 0x108, 0);
     refused(n, "pg-illegal-0110", 0x110, 0);
@@ -553,7 +595,8 @@ static void case_illegal(nvc *n)
 }
 
 /* The first patchcord output (0200h) of 5Eh: MISSING_HW, FIFO access off. Row PGR003. */
-static void case_missing(nvc *n)
+static void
+case_missing(nvc *n)
 {
     refused(n, "pg-missing-0200", 0x200, 0);
 }
@@ -563,7 +606,8 @@ static void case_missing(nvc *n)
    raises STATE_INVALID there is open (nvidia-nv15-2d.md). The TNT2's RMs set DEBUG_3 bit 31 IGNORE_PATCHVALID, under
    which no bit of word A gates a draw (envytools rnndb nv4_pgraph.xml; the RMs clear the surface bit whenever they
    rewrite word A, nvidia-nv5.md), so it draws on the surface pair PGRAPH holds, the target's. Row CMN042. */
-static void case_no_surface(nvc *n)
+static void
+case_no_surface(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -589,7 +633,8 @@ static void case_no_surface(nvc *n)
    format was never set (SURF_FORMAT bits 11:8 0): FORMAT_EXCEPTION under DEBUG_3 bit 22, which NVIDIA's RMs set;
    the vertex is still taken (envytools MthdD3D56TlvUv). The pgraph suite runs in a channel of its own, so no 53h or 93h FORMAT reached it; an RM that
    sets one at channel creation leaves the case nothing to raise (the trace shows which). Row PGR021. */
-static void case_format_exception(nvc *n)
+static void
+case_format_exception(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -606,7 +651,8 @@ static void case_format_exception(nvc *n)
    missing (VALID2) and the vertex VALID bits 19:16 name, 0 after the switch's volatile reset, is not valid, so PGRAPH
    raises METHOD_CNT (NSOURCE 4000h, NSTATUS INVALID_STATE; envytools MthdD3D56TlvUv), FORMAT_EXCEPTION with it where
    the channel has no 3D format. Row PGR025. */
-static void case_method_cnt(nvc *n)
+static void
+case_method_cnt(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -621,7 +667,8 @@ static void case_method_cnt(nvc *n)
 /* The 2D surface's source bound to the system memory DMA object: PROTECTION_ERROR (NSOURCE 4h), the object
    lying outside VRAM (envytools MthdDmaSurf); the base is taken all the same, and the destination, which the
    rectangles draw to, stays. Row PGR016. */
-static void case_surface_sys(nvc *n)
+static void
+case_surface_sys(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -638,7 +685,8 @@ static void case_surface_sys(nvc *n)
 /* 53h's CLIP_HORIZONTAL (02F8h) and CLIP_VERTICAL (02FCh): PGRAPH runs them on the NV10 family and, where DEBUG_3
    bit 25 (SURF3D_CLIP_METHODS) is set, on the TNT2; otherwise they are ILLEGAL_MTHD, which the RM may run as its
    software methods (29.57 nvHalGrClassSoftwareMethod_NV04). The trace shows which. Row PGR067. */
-static void case_surf3d_clip(nvc *n)
+static void
+case_surf3d_clip(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -658,7 +706,8 @@ static void case_surf3d_clip(nvc *n)
 
 /* DMA_NOTIFY while a Celsius warning is armed (WARNING 0108h = 1): NOTIFY_IN_USE (NSOURCE 2000h, NSTATUS
    STATE_IN_USE; envytools MthdDmaNotify). Row PGR025. */
-static void case_notify_in_use(nvc *n)
+static void
+case_notify_in_use(nvc *n)
 {
     u32 h;
     nvc_case_begin(n, "pg-notify-in-use");
@@ -678,7 +727,8 @@ static void case_notify_in_use(nvc *n)
     nvc_case_end(n, 0);
 }
 
-static void s_pgraph(nvc *n, int phase)
+static void
+s_pgraph(nvc *n, int phase)
 {
     if (phase == 0) {
         case_notify_awaken(n);
@@ -732,7 +782,8 @@ static void s_pgraph(nvc *n, int phase)
 /* PBUS017, PBUS018, PMC003: the media port classes 4Dh (external video decoder), 4Eh (external decompressor) and 4Fh
    (external parallel bus), asked of the RM. Their PMEDIA interrupts need a transfer, which only a granted object
    could start: the statuses are logged. */
-static void case_media_classes(nvc *n)
+static void
+case_media_classes(nvc *n)
 {
     static const u32 cls[3] = { 0x4D, 0x4E, 0x4F };
     unsigned         i, granted = 0;
@@ -750,7 +801,8 @@ static void case_media_classes(nvc *n)
    LIMIT_COLOR (NSOURCE bit 4, NSTATUS PROTECTION_FAULT; nouveau's logs of NV25, NV31 and G71 blits), which the 71.x
    RMs answer by stopping the channel and 3.68, 5.32 and 6.50 by going on. Which of the rectangle's pixels the chip
    draws no source says: where the channel goes on they are logged, and the rest of the target is compared. */
-static void case_limit_color(nvc *n)
+static void
+case_limit_color(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -782,7 +834,8 @@ static void case_limit_color(nvc *n)
    is copied. The 71.x RMs stop the channel at the first error; 3.68, 5.32 and 6.50 go on, and the Y8 target keeps
    its fill. The refused bind leaves the input an earlier case bound in PGRAPH's context, so the case takes a fresh
    object. */
-static void case_read_protection(nvc *n)
+static void
+case_read_protection(nvc *n)
 {
     static nvc_target t;
     u32               h, words[8], i;
@@ -817,7 +870,8 @@ static void case_read_protection(nvc *n)
 
 /* PFI060: a JUMP over one word to the next: GET moves to the target and the channel goes on; the word jumped over,
    an invalid command, is never fetched. */
-static void case_jump_mid(nvc *n)
+static void
+case_jump_mid(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -839,7 +893,8 @@ static void case_jump_mid(nvc *n)
    a word and restart the pusher, once per fault, so PUT one word on ends it (a target far past the limit faulted
    millions of times). GET is logged and the channel given up. The target clears the 100h bytes the 71.x RMs add to
    a DMA object's limit: 71.89 maps them over the buffer's first page again, so a JUMP to its end runs it anew. */
-static void case_past_limit(nvc *n)
+static void
+case_past_limit(nvc *n)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -860,7 +915,8 @@ static void case_past_limit(nvc *n)
 
 /* PFI001: a bind of a handle no object has on subchannel 3: the puller's RAMHT lookup fails, CACHE_ERROR (PFIFO INTR
    bit 0) with PULL0 bit 4 for the RM; its answer is logged. */
-static void case_unknown_handle(nvc *n)
+static void
+case_unknown_handle(nvc *n)
 {
     const u32 words[2] = { 1u << 18 | 3u << 13, 0x4E0DBEEFu };
     nvc_case_begin(n, "pg-unknown-handle");
@@ -875,7 +931,8 @@ static void case_unknown_handle(nvc *n)
 /* PGR006: Celsius VERTEX_DMA (18Ch) bound to an object that is not a DMA object (the clip, 19h), whose word A has
    neither the page-table nor the linear bit: INTR bit 10 with FIFO access off (and DATA_ERROR for the class under
    DEBUG_3 bit 23); the RM's answer is logged. */
-static void case_celsius_vtx_dma(nvc *n)
+static void
+case_celsius_vtx_dma(nvc *n)
 {
     u32 h, clip;
     nvc_case_begin(n, "pg-celsius-vtx-dma");
@@ -893,7 +950,8 @@ static void case_celsius_vtx_dma(nvc *n)
 
 /* D3D012, CMN023: NV15's PGRAPH has no 48h, which the RMs grant: the bind and a NOP are taken, 0304h raises
    ILLEGAL_MTHD (NSOURCE bit 6); the RM's answer is logged. */
-static void case_illegal_48(nvc *n)
+static void
+case_illegal_48(nvc *n)
 {
     u32 h;
     nvc_case_begin(n, "48-illegal-nv15");
@@ -919,7 +977,8 @@ static void case_illegal_48(nvc *n)
    keep the limit; the 71.x RMs, Linux 71.86 too, add 100h bytes to it, and the record fits. The object is made
    before a fresh second channel, which holds it. The RM's status for it, the 8 bytes after the NOP and the RM's
    answer are logged. */
-static void case_notify_small(nvc *n)
+static void
+case_notify_small(nvc *n)
 {
     volatile u8 *mem = 0;
     u32          status, h, i;
@@ -965,7 +1024,8 @@ static void case_notify_small(nvc *n)
    copies nothing and writes the transfer's notify with a protection fault). Every RM traced refuses it (3.68 to
    72.14, and Linux 71.86 with FFFFFFFFh), so no DMA object of a client, push buffer included, has a page that is not
    present. */
-static void case_dma_hole(nvc *n)
+static void
+case_dma_hole(nvc *n)
 {
     static nvc_target t;
     volatile u8      *mem = 0;
@@ -1014,7 +1074,8 @@ static void case_dma_hole(nvc *n)
 }
 
 /* Error paths each in its own case, the ones that may stop the channel last and the new context DMAs after them. */
-static void s_nvcpg(nvc *n, int phase)
+static void
+s_nvcpg(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -1032,4 +1093,8 @@ static void s_nvcpg(nvc *n, int phase)
     case_dma_hole(n);
 }
 
-const nvc_suite nvc_suites_pgraph[] = { { "pgraph", s_pgraph }, { "nvcpg", s_nvcpg }, { 0, 0 } };
+const nvc_suite nvc_suites_pgraph[] = {
+    { "pgraph", s_pgraph },
+    { "nvcpg",  s_nvcpg  },
+    { 0,        0        }
+};

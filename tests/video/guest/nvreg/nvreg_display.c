@@ -9,7 +9,8 @@
 #include "nvreg.h"
 
 /* Waits until the display is active (3DAh bits 0 and 3 clear), bounded by a count of port reads. */
-static int wait_active(void)
+static int
+wait_active(void)
 {
     for (u32 i = 0; i < 5000000; i++)
         if (!(plat_inb(0x3da) & 9))
@@ -17,7 +18,8 @@ static int wait_active(void)
     return 0;
 }
 
-static void unlock_ext(nvr *n)
+static void
+unlock_ext(nvr *n)
 {
     if (n->chipset == 3)
         seq_wr(0x06, 0x57);
@@ -31,18 +33,19 @@ static void unlock_ext(nvr *n)
    each vertical blank and writing 1 clears it, INTR_EN_0 (600140h) bit 0 routes it to PMC bit 24, and PMC_ENABLE bit
    24 gates the latch (29.57 dacService). The RIVA 128 has no PCRTC: PGRAPH INTR (400100h) bit 8 is its vertical
    blank, enabled by 400140h bit 8 onto PMC bit 24 (envytools pmc.xml; NT4 nv3_mini VBlank). */
-static void case_vblank(nvr *n)
+static void
+case_vblank(nvr *n)
 {
-    static const char *src = "nvidia-nv15-bus.md Interrupts; 29.57 dacService; NT4 nv3_mini VBlank; envytools pmc.xml";
-    const u32 intr_reg = n->chipset == 3 ? 0x400100 : 0x600100, en_reg = n->chipset == 3 ? 0x400140 : 0x600140;
-    const u32 bit = n->chipset == 3 ? 0x100 : 1;
-    const u32 en = rd32(n, en_reg), pmc = rd32(n, 0x200);
+    static const char *src      = "nvidia-nv15-bus.md Interrupts; 29.57 dacService; NT4 nv3_mini VBlank; envytools pmc.xml";
+    const u32          intr_reg = n->chipset == 3 ? 0x400100 : 0x600100, en_reg = n->chipset == 3 ? 0x400140 : 0x600140;
+    const u32          bit = n->chipset == 3 ? 0x100 : 1;
+    const u32          en = rd32(n, en_reg), pmc = rd32(n, 0x200);
     /* The bit sets where the blank starts, lines before the retrace (3DAh bit 3) wait_retraces sees: a clear in
        between would take that frame's bit and leave the wait none. So the clear happens in the active display. */
     wait_active();
     wr32(n, en_reg, en & ~bit);
     wr32(n, intr_reg, bit);
-    const u32 before = rd32(n, intr_reg) & bit;
+    const u32 before  = rd32(n, intr_reg) & bit;
     const u32 raster0 = n->chipset == 3 ? 0 : rd32(n, 0x600808);
     wait_retraces(1);
     const u32 latched = rd32(n, intr_reg) & bit, pmc_masked = rd32(n, 0x100) & 0x01000000u;
@@ -81,7 +84,8 @@ static void case_vblank(nvr *n)
    0-1 on the NV10 family and 0-2 on NV4/NV5 (NVIDIA's TNT drivers write 2 there); RASTER (600808h) bits 10:0 the
    scanline and bit 16 in vertical blank (45.23 masks 7FFh and waits on bit 16); 600868h bits 15:0 the scanline and
    31:16 the horizontal position (nouveau nv04 disp scanoutpos). */
-static void case_pcrtc(nvr *n)
+static void
+case_pcrtc(nvr *n)
 {
     static const char *src = "nvidia-nv15-display.md PCRTC registers; 45.23 RASTER use; nouveau nv04 scanoutpos";
     if (n->chipset == 3)
@@ -96,14 +100,13 @@ static void case_pcrtc(nvr *n)
     verdict(n, "greg-pcrtc-config", (cfg_rb & cfg_want) == cfg_want, "CONFIG after writing 7", cfg_want, cfg_rb);
     wait_retraces(1);
     const u32 in_blank = rd32(n, 0x600808), pos_blank = rd32(n, 0x600868);
-    const int active = wait_active();
+    const int active    = wait_active();
     const u32 in_active = rd32(n, 0x600808), pos_active = rd32(n, 0x600868), in_active2 = rd32(n, 0x600808);
     const u32 vde = (crtc_rd(0x12) | (crtc_rd(0x07) & 2) << 7 | (crtc_rd(0x07) & 0x40) << 3) + 1;
     nvr_logf("  RASTER in retrace %08x, active %08x (%d) then %08x; 600868h %08x, %08x; display end line %u", in_blank,
              in_active, active, in_active2, pos_blank, pos_active, vde);
     begin("greg-pcrtc-raster", src);
-    verdict(n, "greg-pcrtc-raster", (in_blank & 0x10000) && (in_blank & 0x7ff) >= vde && !(in_active & 0x10000) &&
-                                        (in_active & 0x7ff) < vde,
+    verdict(n, "greg-pcrtc-raster", (in_blank & 0x10000) && (in_blank & 0x7ff) >= vde && !(in_active & 0x10000) && (in_active & 0x7ff) < vde,
             "RASTER bit 16 and line: in retrace, then while displaying", 0x10000, in_blank & 0x10000);
     begin("greg-pcrtc-raster-position", "nouveau nv04 disp scanoutpos: 600868h bits 15:0 the scanline");
     const u32 line = pos_active & 0xffff, lo = in_active & 0x7ff, hi = in_active2 & 0x7ff;
@@ -119,15 +122,23 @@ static void case_pcrtc(nvr *n)
    and its registers return to their reset values. NV3 to NV5 (the model's reading of the RIVA 128 and TNT
    overlay): with the overlay on and a buffer handed over (SU_STATE equal to OE_STATE), the engine shows it for a
    frame and hands it back, setting PRAMDAC VIDEO_INTR (680100h) bit 0, which 680140h routes to PMC bit 16. */
-static void case_overlay(nvr *n)
+static void
+case_overlay(nvr *n)
 {
     static const char *src = "nvidia-nv15-display.md overlay; xf86-video-nv NV10PutOverlayImage; 29.57 videoService";
-    const u32 pmc = rd32(n, 0x200);
+    const u32          pmc = rd32(n, 0x200);
     if (is_celsius(n)) {
         static const u32 setup[][2] = {
-            { 0x8900, 0 }, { 0x8908, 0 }, { 0x8920, 0x400000 }, { 0x8928, 16u << 16 | 16 }, { 0x8930, 0 },
-            { 0x8938, 1u << 20 }, { 0x8940, 1u << 20 }, { 0x8948, 0 }, { 0x8950, 16u << 16 | 16 },
-            { 0x8958, 0x10000 | 32 },
+            { 0x8900, 0              },
+            { 0x8908, 0              },
+            { 0x8920, 0x400000       },
+            { 0x8928, 16u << 16 | 16 },
+            { 0x8930, 0              },
+            { 0x8938, 1u << 20       },
+            { 0x8940, 1u << 20       },
+            { 0x8948, 0              },
+            { 0x8950, 16u << 16 | 16 },
+            { 0x8958, 0x10000 | 32   },
         };
         const u32 en = rd32(n, 0x8140);
         wr32(n, 0x200, pmc | 0x10000000u); /* PVIDEO out of reset, as the drivers' overlay setup leaves it */
@@ -171,7 +182,7 @@ static void case_overlay(nvr *n)
     }
     static const u32 regs[] = { 0x680200, 0x680214, 0x680218, 0x68020c, 0x680210, 0x680230, 0x680234, 0x680228,
                                 0x680244 };
-    u32 saved[sizeof(regs) / sizeof(regs[0])];
+    u32              saved[sizeof(regs) / sizeof(regs[0])];
     for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
         saved[i] = rd32(n, regs[i]);
     const u32 en = rd32(n, 0x680140);
@@ -211,21 +222,22 @@ static void case_overlay(nvr *n)
    CR2F/CR30/CR31 give, a CR31 write alone leaves it; CURSOR_CONFIG (600810h) bit 8 puts the image in VRAM (29.57
    nvHalDacProgramCursorImage_NV10 also uses instance memory); NV10_CURSYNC (680404h) bit 25 is read-write (nouveau
    and xf86-video-nv set it). */
-static void case_cursor(nvr *n)
+static void
+case_cursor(nvr *n)
 {
     static const char *src = "nvidia-nv15-display.md Hardware cursor; xf86-video-nv nv_hw.c; nouveau";
     if (!is_celsius(n))
         return;
     unlock_ext(n);
     const u32 cur = rd32(n, 0x60080c);
-    const u8 c2f = crtc_rd(0x2f), c30 = crtc_rd(0x30), c31 = crtc_rd(0x31);
+    const u8  c2f = crtc_rd(0x2f), c30 = crtc_rd(0x30), c31 = crtc_rd(0x31);
     wr32(n, 0x60080c, 0x00123800u);
     const u32 direct = rd32(n, 0x60080c);
     crtc_wr(0x31, c31);
     const u32 after31 = rd32(n, 0x60080c);
     crtc_wr(0x30, c30);
     const u32 after30 = rd32(n, 0x60080c);
-    const u32 want = (u32) c2f << 24 | (u32) (c30 & 0x7f) << 17 | (u32) (c31 & 0xfc) << 9;
+    const u32 want    = (u32) c2f << 24 | (u32) (c30 & 0x7f) << 17 | (u32) (c31 & 0xfc) << 9;
     wr32(n, 0x60080c, cur);
     nvr_logf("  CR2F %02x CR30 %02x CR31 %02x: 60080Ch written %08x, after CR31 %08x, after CR30 %08x (from the CRs "
              "%08x)",
@@ -248,7 +260,8 @@ static void case_cursor(nvr *n)
    the VGA ports at BAR0 0C03xxh (PRMVIO), 6013xxh (PRMCIO) and 6813xxh (PRMDIO), and the VGA window at BAR0 0A0000h
    (PRMFB on the RIVA 128, PRMVGA later). The RIVA 128 locks with SR06 (57h unlocks, reads 1; locked reads 0), which
    also hides ports 3D0h-3D3h. */
-static void case_vga(nvr *n)
+static void
+case_vga(nvr *n)
 {
     static const char *src = "FreeVGA; nvidia-nv15-display.md Lock, Register table, Ports and MMIO aliases";
     /* CR11 bit 7 */
@@ -309,11 +322,11 @@ static void case_vga(nvr *n)
     } else {
         const u8 sr06 = seq_rd(0x06);
         seq_wr(0x06, 0x99);
-        const u8 locked = seq_rd(0x06);
+        const u8 locked      = seq_rd(0x06);
         const u8 port_locked = plat_inb(0x3d0);
         seq_wr(0x06, 0x57);
         const u8 unlocked = seq_rd(0x06);
-        const u8 c38 = crtc_rd(0x38);
+        const u8 c38      = crtc_rd(0x38);
         crtc_wr(0x38, 1);
         const u32 sig = plat_inl(0x3d0);
         crtc_wr(0x38, c38);
@@ -332,7 +345,7 @@ static void case_vga(nvr *n)
         wait_retraces(1);
         line_blank = crtc_rd(0x34) | (u32) (crtc_rd(0x35) & 7) << 8;
         wait_active();
-        line_active = crtc_rd(0x34) | (u32) (crtc_rd(0x35) & 7) << 8;
+        line_active   = crtc_rd(0x34) | (u32) (crtc_rd(0x35) & 7) << 8;
         const u32 vde = (crtc_rd(0x12) | (crtc_rd(0x07) & 2) << 7 | (crtc_rd(0x07) & 0x40) << 3) + 1;
         if (sr06 != 1)
             seq_wr(0x06, sr06 ? sr06 : 0x99);
@@ -386,7 +399,7 @@ static void case_vga(nvr *n)
        the one reads come from, in 32 KiB units: bank 1's start is bank 0's offset 8000h. Checked through the window
        alone, since where a chain-4 byte lies in VRAM is the VGA addressing's business, not the banks'. */
     const u8 sr02 = seq_rd(0x02), sr04 = seq_rd(0x04), c1d = crtc_rd(0x1d), c1e = crtc_rd(0x1e);
-    u8 gr05, gr06;
+    u8       gr05, gr06;
     plat_outb(0x3ce, 0x05);
     gr05 = plat_inb(0x3cf);
     plat_outb(0x3ce, 0x06);
@@ -422,7 +435,8 @@ static void case_vga(nvr *n)
     seq_wr(0x04, sr04);
     seq_wr(0x02, sr02);
     nvr_logf("  writes 5Ah with CR1D 1, A5h with CR1D 2; CR1E 1 reads %02x at 10h and %02x at 8010h, CR1E 0 %02x at "
-             "8010h", b1, b1_up, b0_up);
+             "8010h",
+             b1, b1_up, b0_up);
     begin("greg-vga-banks", src);
     verdict(n, "greg-vga-banks", b1 == 0x5a && b1_up == 0xa5 && b0_up == 0x5a,
             "bank bytes: CR1E 1 at 10h and 8010h, CR1E 0 at 8010h", 0x5aa55a, (u32) b1 << 16 | (u32) b1_up << 8 | b0_up);
@@ -433,9 +447,14 @@ static void case_vga(nvr *n)
 /* nvidiafb nv_i2c.c: bus B is written through CR37 (bit 5 SCL, bit 4 SDA, bit 0 set) and read through CR36 (bit 2
    SCL, bit 3 SDA). The emulated boards have no device on it (nvidia-nv15-display.md): the lines follow what is
    driven, and an address byte gets no acknowledge. */
-static void i2c_set(u8 scl, u8 sda) { crtc_wr(0x37, (u8) ((scl ? 0x20 : 0) | (sda ? 0x10 : 0) | 1)); }
+static void
+i2c_set(u8 scl, u8 sda)
+{
+    crtc_wr(0x37, (u8) ((scl ? 0x20 : 0) | (sda ? 0x10 : 0) | 1));
+}
 
-static void case_ddc_b(nvr *n)
+static void
+case_ddc_b(nvr *n)
 {
     static const char *src = "nvidiafb nv_i2c.c (bus B: CR37 write, CR36 read); nvidia-nv15-display.md DDC";
     if (n->chipset < 5)
@@ -476,13 +495,15 @@ static void case_ddc_b(nvr *n)
 
 /* ---- the RIVA 128: PRI007 and the standard VGA registers (VGA001, VGA005, VGA006, VGA017) ---- */
 
-static u8 gr_rd(u8 index)
+static u8
+gr_rd(u8 index)
 {
     plat_outb(0x3ce, index);
     return plat_inb(0x3cf);
 }
 
-static void gr_wr(u8 index, u8 value)
+static void
+gr_wr(u8 index, u8 value)
 {
     plat_outb(0x3ce, index);
     plat_outb(0x3cf, value);
@@ -490,9 +511,14 @@ static void gr_wr(u8 index, u8 value)
 
 /* The attribute controller: reading input status 1 sets the flip-flop to the index; registers 00h-0Fh (the palette)
    take an index with bit 5 (palette address source) clear, which blanks the screen until an index with it set. */
-static u16 input_status(void) { return (plat_inb(0x3cc) & 1) ? 0x3da : 0x3ba; }
+static u16
+input_status(void)
+{
+    return (plat_inb(0x3cc) & 1) ? 0x3da : 0x3ba;
+}
 
-static u8 ar_rd(u8 index)
+static u8
+ar_rd(u8 index)
 {
     const u16 status = input_status();
     (void) plat_inb(status);
@@ -502,7 +528,8 @@ static u8 ar_rd(u8 index)
     return value;
 }
 
-static void ar_wr(u8 index, u8 value)
+static void
+ar_wr(u8 index, u8 value)
 {
     (void) plat_inb(input_status());
     plat_outb(0x3c0, index < 0x10 ? index : (u8) (index | 0x20));
@@ -514,7 +541,8 @@ static void ar_wr(u8 index, u8 value)
    selecting 32 KiB banks. VBE's banked window is the linear frame buffer seen 64 KiB at a time, so a word written
    through BAR1 at VRAM v reads back through PRMFB (BAR0 A0000h) at v's offset in bank v / 8000h, and bytes written
    there read back through BAR1. Two places: 7F00h (bank 0) and 100010h (bank 20h). */
-static void case_nv3_bar1_linear(nvr *n)
+static void
+case_nv3_bar1_linear(nvr *n)
 {
     static const char *id = "greg-nv3-bar1-linear";
     begin(id, "nvidia-nv15-bus.md BAR1 linear aperture; VBE banked window over a CR28 packed-pixel mode");
@@ -535,7 +563,7 @@ static void case_nv3_bar1_linear(nvr *n)
     gr_wr(0x06, 0x05);
     crtc_wr(0x28, (u8) ((c28 & ~3u) | 1));
     static const u32 at[2] = { 0x7f00, 0x100010 };
-    u32 good = 0;
+    u32              good  = 0;
     for (unsigned k = 0; k < 2; k++) {
         const u32 v = at[k], window = 0xa0000 + (v & 0x7fff);
         const u32 want = 0x6b5a4d3cu ^ (k * 0x01010101u), back = ~want;
@@ -570,8 +598,9 @@ static void case_nv3_bar1_linear(nvr *n)
 }
 
 /* FreeVGA: the bits each register defines. Each has those bits flipped and is read back, then put back. */
-static void vga_flip(nvr *n, const char *id, const char *what, u8 (*rd)(u8), void (*wr)(u8, u8), const u8 *index,
-                     const u8 *mask, unsigned count)
+static void
+vga_flip(nvr *n, const char *id, const char *what, u8 (*rd)(u8), void (*wr)(u8, u8), const u8 *index,
+         const u8 *mask, unsigned count)
 {
     u32 bad = 0;
     for (unsigned i = 0; i < count; i++) {
@@ -588,12 +617,13 @@ static void vga_flip(nvr *n, const char *id, const char *what, u8 (*rd)(u8), voi
     verdict(n, id, bad == 0, what, 0, bad);
 }
 
-static void case_nv3_vga_std(nvr *n)
+static void
+case_nv3_vga_std(nvr *n)
 {
     static const u8 seq[] = { 0x01, 0x02, 0x03, 0x04 }, seq_mask[] = { 0x3d, 0x0f, 0x3f, 0x0e };
-    static const u8 gr[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+    static const u8 gr[]      = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
                     gr_mask[] = { 0x0f, 0x0f, 0x0f, 0x1f, 0x03, 0x7b, 0x0f, 0x0f, 0xff };
-    static const u8 ar[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x10, 0x11, 0x12, 0x14 },
+    static const u8 ar[]      = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x10, 0x11, 0x12, 0x14 },
                     ar_mask[] = { 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f,
                                   0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0xef, 0xff, 0x3f, 0x0f };
     static const u8 cr[] = { 0x0a, 0x0b, 0x0e, 0x0f }, cr_mask[] = { 0x3f, 0x7f, 0xff, 0xff };
@@ -606,7 +636,8 @@ static void case_nv3_vga_std(nvr *n)
              sizeof(cr));
 }
 
-void nvr_run_display(nvr *n)
+void
+nvr_run_display(nvr *n)
 {
     case_vblank(n);
     case_pcrtc(n);

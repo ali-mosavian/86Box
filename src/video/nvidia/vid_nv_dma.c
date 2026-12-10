@@ -16,11 +16,10 @@ int
 nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma)
 {
     dma->object = instance << 4;
-    dma->flags = nv_ramin_readl(d, dma->object);
-    dma->limit = nv_ramin_readl(d, dma->object + 4);
+    dma->flags  = nv_ramin_readl(d, dma->object);
+    dma->limit  = nv_ramin_readl(d, dma->object + 4);
     dma->target = (dma->flags >> 16) & 3;
-    return instance && (dma->flags & 0x1000) && dma->target != 1 &&
-           (!dma->target || (d->pci[4] & PCI_COMMAND_L_BM));
+    return instance && (dma->flags & 0x1000) && dma->target != 1 && (!dma->target || (d->pci[4] & PCI_COMMAND_L_BM));
 }
 
 unsigned
@@ -30,17 +29,16 @@ nv_dma_span(nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *
     if (offset > dma->limit || adjusted > UINT32_MAX)
         return 0;
 
-    const int linear = dma->flags & 0x2000;
+    const int      linear      = dma->flags & 0x2000;
     const uint32_t pte_address = dma->object + 8 + (linear ? 0 : (adjusted >> 12) * 4);
-    const uint32_t pte = pte_address < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, pte_address) : 0;
-    const uint64_t physical = (pte & ~0xfffu) + (linear ? adjusted : adjusted & 0xfff);
+    const uint32_t pte         = pte_address < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, pte_address) : 0;
+    const uint64_t physical    = (pte & ~0xfffu) + (linear ? adjusted : adjusted & 0xfff);
     // A linear object's one PTE needs no present bit, as for the pusher: nouveau's notifiers leave it clear.
-    if ((!linear && !(pte & 1)) || (write && !(pte & 2)) ||
-        physical > (dma->target ? UINT32_MAX : d->svga.vram_mask))
+    if ((!linear && !(pte & 1)) || (write && !(pte & 2)) || physical > (dma->target ? UINT32_MAX : d->svga.vram_mask))
         return 0;
 
-    *address = physical;
-    const unsigned page_remaining = 4096 - (*address & 0xfff);
+    *address                        = physical;
+    const unsigned page_remaining   = 4096 - (*address & 0xfff);
     const uint64_t object_remaining = (uint64_t) dma->limit - offset + 1;
     return object_remaining < page_remaining ? object_remaining : page_remaining;
 }
@@ -92,7 +90,7 @@ nv_dma_system_ptr(const nv_t *d, uint32_t address, unsigned length)
 {
     if (d->trace_bus || d->inputs)
         return NULL;
-    const uint8_t *memory = agpgart_bus_ptr(address, length);
+    const uint8_t  *memory = agpgart_bus_ptr(address, length);
     const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
     if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
         return NULL;
@@ -170,7 +168,7 @@ nv_dma_unchanged(nv_t *d, const nv_dma_t *dma, uint32_t offset, const uint8_t *k
         unsigned length = nv_dma_span(d, dma, (uint64_t) offset + done, 0, &address);
         if (!length)
             return 0;
-        length                 = MIN(length, bytes - done);
+        length                = MIN(length, bytes - done);
         const uint8_t *memory = nv_dma_system_ptr(d, address, length);
         if (!memory || memcmp(memory, kept + done, length))
             return 0;
@@ -231,10 +229,11 @@ nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t
 void
 nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
 {
-    const unsigned bytes = sizeof(notifier->address) / sizeof(notifier->address[0]);
+    const unsigned bytes     = sizeof(notifier->address) / sizeof(notifier->address[0]);
     const uint64_t timestamp = nv_ptimer_time(d);
     for (unsigned i = 0; i < bytes; i++) {
-        const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
+        const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8)
+                                                                     : 0;
         if (notifier->target)
             nv4_bus_writeb(d, notifier->address[i], value);
         else {

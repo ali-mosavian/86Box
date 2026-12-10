@@ -18,7 +18,7 @@ static double
 nv_pramdac_pll_frequency(const nv_t *d, uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
-    const unsigned p = (coefficients >> 16) & 7;
+    const unsigned p       = (coefficients >> 16) & 7;
     const double   crystal = (d->strap & NV3_PEXTDEV_STRAP_CRYSTAL) ? 14318180.0 : 13500000.0;
     return m ? crystal * n / (m << p) : 0.0;
 }
@@ -69,12 +69,18 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->pvideo == &nv4_pvideo && nv4_pvideo_owns(addr))
         return nv4_pvideo_read(d, addr);
     switch (addr) {
-        case NV4_PRAMDAC_PLL_LOCK: return d->chip->pll_locked;
-        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
-        case NV4_PRAMDAC_TEST_CONTROL: return d->ramdac_test_control;
-        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
-        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
-        default: return nv_kept_read(d, addr);
+        case NV4_PRAMDAC_PLL_LOCK:
+            return d->chip->pll_locked;
+        case NV10_PRAMDAC_GENERAL:
+            return d->ramdac_general;
+        case NV4_PRAMDAC_TEST_CONTROL:
+            return d->ramdac_test_control;
+        case NV10_PRAMDAC_FP_TG_CONTROL:
+            return d->fp_tg_control;
+        case NV10_PRAMDAC_FP_DEBUG_0:
+            return d->fp_debug_0;
+        default:
+            return nv_kept_read(d, addr);
     }
 }
 
@@ -127,7 +133,9 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
             if (d->chip->flat_panel)
                 d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
             break;
-        default: nv_kept_write(d, addr, value); break;
+        default:
+            nv_kept_write(d, addr, value);
+            break;
     }
 }
 

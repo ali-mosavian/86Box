@@ -32,15 +32,22 @@
 const char gsys_name[]  = "gsys-ovl";
 const int  gsys_program = 3;
 
-static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
-static const GUID iid_color_control = { 0x4b9f0ee0, 0x0d7e, 0x11d0,
-                                        { 0x9b, 0x06, 0x00, 0xa0, 0xc9, 0x03, 0xa3, 0xb8 } };
+static const GUID iid_ddraw4 = {
+    0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 }
+};
+static const GUID iid_color_control = {
+    0x4b9f0ee0, 0x0d7e, 0x11d0, { 0x9b, 0x06, 0x00, 0xa0, 0xc9, 0x03, 0xa3, 0xb8 }
+};
 
-enum { W = GSYS_YUV_W, H = GSYS_YUV_H, X0 = 64, Y0 = 64 };
+enum { W  = GSYS_YUV_W,
+       H  = GSYS_YUV_H,
+       X0 = 64,
+       Y0 = 64 };
 
 #define KEY RGB(0, 128, 128)
 
-static HRESULT fill(IDirectDrawSurface4 *s)
+static HRESULT
+fill(IDirectDrawSurface4 *s)
 {
     DDSURFACEDESC2 d;
     HRESULT        hr;
@@ -66,7 +73,8 @@ static HRESULT fill(IDirectDrawSurface4 *s)
     return IDirectDrawSurface4_Unlock(s, NULL);
 }
 
-static void log_caps(IDirectDraw4 *dd)
+static void
+log_caps(IDirectDraw4 *dd)
 {
     DDCAPS hal, hel;
     DWORD  n = 0, codes[32], i;
@@ -88,37 +96,40 @@ static void log_caps(IDirectDraw4 *dd)
     }
 }
 
-static IDirectDrawSurface4 *overlay_surface(IDirectDraw4 *dd, int flip)
+static IDirectDrawSurface4 *
+overlay_surface(IDirectDraw4 *dd, int flip)
 {
     DDSURFACEDESC2       d;
     IDirectDrawSurface4 *s = NULL;
     HRESULT              hr;
     memset(&d, 0, sizeof(d));
-    d.dwSize         = sizeof(d);
-    d.dwFlags        = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | (flip ? DDSD_BACKBUFFERCOUNT : 0);
-    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY | (flip ? DDSCAPS_FLIP | DDSCAPS_COMPLEX : 0);
-    d.dwWidth        = W;
-    d.dwHeight       = H;
-    d.dwBackBufferCount           = flip ? 1 : 0;
-    d.ddpfPixelFormat.dwSize      = sizeof(d.ddpfPixelFormat);
-    d.ddpfPixelFormat.dwFlags     = DDPF_FOURCC;
-    d.ddpfPixelFormat.dwFourCC    = MAKEFOURCC('Y', 'U', 'Y', '2');
-    hr = IDirectDraw4_CreateSurface(dd, &d, &s, NULL);
+    d.dwSize                   = sizeof(d);
+    d.dwFlags                  = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | (flip ? DDSD_BACKBUFFERCOUNT : 0);
+    d.ddsCaps.dwCaps           = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY | (flip ? DDSCAPS_FLIP | DDSCAPS_COMPLEX : 0);
+    d.dwWidth                  = W;
+    d.dwHeight                 = H;
+    d.dwBackBufferCount        = flip ? 1 : 0;
+    d.ddpfPixelFormat.dwSize   = sizeof(d.ddpfPixelFormat);
+    d.ddpfPixelFormat.dwFlags  = DDPF_FOURCC;
+    d.ddpfPixelFormat.dwFourCC = MAKEFOURCC('Y', 'U', 'Y', '2');
+    hr                         = IDirectDraw4_CreateSurface(dd, &d, &s, NULL);
     gsys_log("YUY2 overlay %dx%d%s: %08lX", W, H, flip ? " with a back buffer" : "", (DWORD) hr);
     return SUCCEEDED(hr) ? s : NULL;
 }
 
-static HRESULT show(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary, int top, DWORD flags)
+static HRESULT
+show(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary, int top, DWORD flags)
 {
     RECT    src = { 0, top, W, H }, dst = { X0, Y0, X0 + 2 * W, Y0 + 2 * (H - top) };
-    HRESULT hr  = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, flags, NULL);
+    HRESULT hr = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, flags, NULL);
     gsys_log("UpdateOverlay src %d,%d-%d,%d dst %d,%d-%d,%d flags %08lX: %08lX", src.left, src.top, src.right,
              src.bottom, dst.left, dst.top, dst.right, dst.bottom, flags, (DWORD) hr);
     return hr;
 }
 
 /* Logs the overlay's colour controls as the driver reports them. */
-static void log_controls(IDirectDrawColorControl *cc, const char *when)
+static void
+log_controls(IDirectDrawColorControl *cc, const char *when)
 {
     DDCOLORCONTROL c;
     HRESULT        hr;
@@ -131,7 +142,8 @@ static void log_controls(IDirectDrawColorControl *cc, const char *when)
 
 /* Sets the overlay's brightness, logs what the driver reads back (and, at step 5, what it reported first), and shows
    the overlay as step `step`. */
-static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
+static void
+brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
 {
     IDirectDrawColorControl *cc = NULL;
     DDCOLORCONTROL           c;
@@ -152,7 +164,8 @@ static void brightness(IDirectDrawSurface4 *ovl, int step, LONG value)
 }
 
 /* The key's half of the overlay's rectangle teal, the other half white. */
-static void paint_key(HDC dc)
+static void
+paint_key(HDC dc)
 {
     RECT   keyed = { X0, Y0, X0 + W, Y0 + 2 * H }, open = { X0 + W, Y0, X0 + 2 * W, Y0 + 2 * H };
     HBRUSH k = CreateSolidBrush(KEY), w = CreateSolidBrush(RGB(255, 255, 255));
@@ -166,7 +179,8 @@ static void paint_key(HDC dc)
    03EFh at 16 bits, not the 0410h its top bits give). 0 when the primary cannot be locked. Not DDLOCK_READONLY: XP's
    nv3 (3.43) waits for the engine only on a lock that may write, and a read-only one read the background while the
    teal fill still sat in the FIFO. */
-static DWORD painted_key(IDirectDrawSurface4 *primary, DWORD bits)
+static DWORD
+painted_key(IDirectDrawSurface4 *primary, DWORD bits)
 {
     RECT           at = { X0 + 4, Y0 + 4, X0 + 5, Y0 + 5 };
     DDSURFACEDESC2 d;
@@ -185,7 +199,8 @@ static DWORD painted_key(IDirectDrawSurface4 *primary, DWORD bits)
 }
 
 /* Step 7: the overlay keyed to teal over the painted window. */
-static void keyed(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary)
+static void
+keyed(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary)
 {
     RECT          src = { 0, 0, W, H }, dst = { X0, Y0, X0 + 2 * W, Y0 + 2 * H };
     DDPIXELFORMAT f;
@@ -204,7 +219,7 @@ static void keyed(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary)
     fx.dwSize                                = sizeof(fx);
     fx.dckDestColorkey.dwColorSpaceLowValue  = painted_key(primary, f.dwRGBBitCount);
     fx.dckDestColorkey.dwColorSpaceHighValue = fx.dckDestColorkey.dwColorSpaceLowValue;
-    hr = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE, &fx);
+    hr                                       = IDirectDrawSurface4_UpdateOverlay(ovl, &src, primary, &dst, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE, &fx);
     gsys_log("UpdateOverlay keyed to %08lX: %08lX", fx.dckDestColorkey.dwColorSpaceLowValue, (DWORD) hr);
     if (SUCCEEDED(hr))
         gsys_step(7, GSYS_SHOT, "overlay keyed to teal, left half");
@@ -212,11 +227,13 @@ static void keyed(IDirectDrawSurface4 *ovl, IDirectDrawSurface4 *primary)
     gsys_repaint();
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
-    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
-    IDirectDraw         *dd1 = NULL;
-    IDirectDraw4        *dd  = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, LPDIRECTDRAW *, IUnknown *);
+    IDirectDraw         *dd1     = NULL;
+    IDirectDraw4        *dd      = NULL;
     IDirectDrawSurface4 *primary = NULL, *ovl = NULL, *back = NULL;
     HCURSOR              pointer = gsys_pointer("wwwwwwwwbbbbbbbb................", "wwwwwwwwbbbbbbbb................");
     DDSURFACEDESC2       d;

@@ -49,7 +49,7 @@ void     nv3_rig_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned
 uint32_t nv3_rig_bar1_read(nv3_rig_t *rig, uint32_t offset, unsigned size);
 void     nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size);
 void     nv3_rig_vga_write(nv3_rig_t *rig, uint32_t address, uint32_t value, unsigned size); /* A0000h-BFFFFh */
-uint8_t  nv3_rig_in(nv3_rig_t *rig, uint16_t port); /* VGA ports, in colour mode */
+uint8_t  nv3_rig_in(nv3_rig_t *rig, uint16_t port);                                          /* VGA ports, in colour mode */
 void     nv3_rig_out(nv3_rig_t *rig, uint16_t port, uint8_t value);
 uint32_t nv3_rig_config_read(nv3_rig_t *rig, uint8_t reg, unsigned size);
 void     nv3_rig_config_write(nv3_rig_t *rig, uint8_t reg, uint32_t value, unsigned size);
@@ -67,29 +67,29 @@ void nv3_rig_set_line(nv3_rig_t *rig, int line);
 
 /* What the extended CRTC and PRAMDAC registers make of the display. */
 typedef struct {
-    uint32_t start_high;  /* start address bits 16-22, in dwords */
-    uint32_t start;       /* the whole start address scanout latches, in dwords */
+    uint32_t start_high;            /* start address bits 16-22, in dwords */
+    uint32_t start;                 /* the whole start address scanout latches, in dwords */
     uint32_t read_bank, write_bank; /* where CR1E and CR1D put the A0000h window, in the svga core's VRAM bytes */
-    uint32_t offset_high; /* row offset bits 8-11 */
-    uint32_t pixel_clock; /* Hz */
-    unsigned depth;       /* CR28: 0 VGA, 1 8 bpp, 2 16 bpp, 3 32 bpp */
+    uint32_t offset_high;           /* row offset bits 8-11 */
+    uint32_t pixel_clock;           /* Hz */
+    unsigned depth;                 /* CR28: 0 VGA, 1 8 bpp, 2 16 bpp, 3 32 bpp */
     int      rgb565;
     int      dac8;
     int      cursor; /* the cursor is on */
     /* added to the VGA timings: character clocks, then scan lines */
     unsigned htotal, hdisp;
     unsigned vtotal, dispend, vsyncstart, vblankstart;
-    unsigned line_compare; /* the scan line the VGA split restarts the scanout at; past vtotal for none */
+    unsigned line_compare;                          /* the scan line the VGA split restarts the scanout at; past vtotal for none */
     unsigned hblank_start, hblank_end, hblank_bits; /* character clocks; the end compares its low hblank_bits */
-    unsigned pel_panning; /* the AR13 the svga core pans the scanout by */
-    uint32_t frame_start; /* the byte a frame's scanout starts at, as the svga core latches it */
-    int      dpms;        /* the svga core's DPMS state: a black frame of the screen's last size */
-    unsigned width;       /* pixels a scan line shows */
-    int      linear;      /* scanout and the A0000h window address video memory linearly, whatever CR14 and CR17 say */
-    int      interlace;   /* two fields a frame, the vertical timings each field's */
+    unsigned pel_panning;                           /* the AR13 the svga core pans the scanout by */
+    uint32_t frame_start;                           /* the byte a frame's scanout starts at, as the svga core latches it */
+    int      dpms;                                  /* the svga core's DPMS state: a black frame of the screen's last size */
+    unsigned width;                                 /* pixels a scan line shows */
+    int      linear;                                /* scanout and the A0000h window address video memory linearly, whatever CR14 and CR17 say */
+    int      interlace;                             /* two fields a frame, the vertical timings each field's */
 } nv3_rig_display_t;
 
-void     nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display);
+void nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display);
 
 /* The depth the svga core picked its renderer by at the last recalculation, before the card's own timings. */
 unsigned nv3_rig_core_depth(const nv3_rig_t *rig);
@@ -110,7 +110,7 @@ typedef struct {
 void nv3_rig_set_bus(nv3_rig_t *rig, const nv3_rig_bus_t *bus);
 /* One access of `size` bytes at `offset` in BAR0 or BAR1 (`bar`), a read or a write of 0: the CPU clocks it waited
    for the bus. */
-int  nv3_rig_bus_wait(nv3_rig_t *rig, unsigned bar, int write, uint32_t offset, unsigned size);
+int nv3_rig_bus_wait(nv3_rig_t *rig, unsigned bar, int write, uint32_t offset, unsigned size);
 
 /* The X8R8G8B8 a raw pixel of the screen shows; the svga core's tables show 15 and 16 bpp pixels as these. */
 #define NV3_RIG_SHOWN_15(pixel) (0x500000u | (pixel))
@@ -165,7 +165,7 @@ uint64_t nv3_rig_bus_free(const nv3_rig_t *rig);
 /* PGRAPH draws as on a host GPU: the renderer keeps what it draws until a reader synchronizes (the software renderer
    on threads stands in). Returns 0 where it cannot hold: GFX3D_JIT=verify draws on one thread. nv3_rig_holding says
    whether it keeps any. */
-int  nv3_rig_hold_drawing(nv3_rig_t *rig);
-int  nv3_rig_holding(const nv3_rig_t *rig);
+int nv3_rig_hold_drawing(nv3_rig_t *rig);
+int nv3_rig_holding(const nv3_rig_t *rig);
 
 #endif

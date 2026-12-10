@@ -240,8 +240,8 @@ key_16bpp(void)
 {
     svga_t *svga = &nv.svga;
 
-    svga->bpp          = 16;
-    svga->conv_16to32  = conv_16to32;
+    svga->bpp         = 16;
+    svga->conv_16to32 = conv_16to32;
     nv10_pvideo_reset(&nv);
     nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_LIMIT * 8, VRAM_SIZE - 1);
     nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_IN * 8, 0x00080008);

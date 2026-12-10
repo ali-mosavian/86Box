@@ -102,8 +102,8 @@ nv_ctx_set_clip_size(nv_t *d, const nv_class_t *cls, uint32_t data)
     for (unsigned axis = 0; axis < 2; axis++)
         nv_xy_set_status(d, cls, axis, 1, 0, 0, 0, nv_xy_clip_status(d, cls, axis, vertex[axis]));
     ctx->clip_min[0][0] = ctx->clip_min[0][1] = 0;
-    ctx->clip_max[0][0] = vertex[0];
-    ctx->clip_max[0][1] = vertex[1];
+    ctx->clip_max[0][0]                       = vertex[0];
+    ctx->clip_max[0][1]                       = vertex[1];
     nv_pgraph_set_vertex_valid(d, 0x50000000u, 0);
     nv_xy_change_b(d, 0, 0x111030, 0);
 }
@@ -146,10 +146,10 @@ static void
 nv_ctx_clip_rect(const nv_t *d, unsigned which, nv_2d_rect_t *clip)
 {
     const nv_ctx_state_t *ctx = &d->graph.ctx;
-    clip->left   = (int16_t) ctx->clip_min[which][0];
-    clip->top    = (int16_t) ctx->clip_min[which][1];
-    clip->right  = (int32_t) (ctx->clip_max[which][0] << 14) >> 14;
-    clip->bottom = (int32_t) (ctx->clip_max[which][1] << 14) >> 14;
+    clip->left                = (int16_t) ctx->clip_min[which][0];
+    clip->top                 = (int16_t) ctx->clip_min[which][1];
+    clip->right               = (int32_t) (ctx->clip_max[which][0] << 14) >> 14;
+    clip->bottom              = (int32_t) (ctx->clip_max[which][1] << 14) >> 14;
 }
 
 /* The clip rectangle of the clip object. */
@@ -182,10 +182,10 @@ void
 nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
 {
     const nv_ctx_state_t *ctx = &d->graph.ctx;
-    clip[0] = (int16_t) ctx->clip_min[0][0];
-    clip[1] = (int16_t) ctx->clip_min[0][1];
-    clip[2] = ctx->clip_max[0][0];
-    clip[3] = ctx->clip_max[0][1];
+    clip[0]                   = (int16_t) ctx->clip_min[0][0];
+    clip[1]                   = (int16_t) ctx->clip_min[0][1];
+    clip[2]                   = ctx->clip_max[0][0];
+    clip[3]                   = ctx->clip_max[0][1];
 }
 
 /* A bitmap word as PGRAPH takes it from an object of `subchannel` (envytools' pgraph_expand_mono): under the object's
@@ -225,13 +225,22 @@ nv4_pattern_transparent(const nv_ctx_state_t *ctx, int y8)
     for (unsigned i = 0; i < 2; i++) {
         const uint32_t color = ctx->pattern.color[i];
         switch ((ctx->context_format >> 16) & 0x3f) {
-            case NV_COLOR_X16A1R5G5B5: opaque[i] = (color >> 15) & 1; break;
-            case NV_COLOR_A16R5G6B5: opaque[i] = color >> 16; break;
-            case NV_COLOR_A8R8G8B8: opaque[i] = y8 ? (color >> 8) & 0xff : color >> 24; break;
-            default:  opaque[i] = 1; break;
+            case NV_COLOR_X16A1R5G5B5:
+                opaque[i] = (color >> 15) & 1;
+                break;
+            case NV_COLOR_A16R5G6B5:
+                opaque[i] = color >> 16;
+                break;
+            case NV_COLOR_A8R8G8B8:
+                opaque[i] = y8 ? (color >> 8) & 0xff : color >> 24;
+                break;
+            default:
+                opaque[i] = 1;
+                break;
         }
     }
-    return !opaque[0] ? 1 : !opaque[1] ? 2 : 0;
+    return !opaque[0] ? 1 : !opaque[1] ? 2
+                                       : 0;
 }
 
 /* Whether an object whose first context word is `context_a` has the state a draw needs. On the TNT family PATCH_VALID
@@ -260,23 +269,24 @@ nv_ctx_can_draw(nv_t *d, uint32_t context_a, uint32_t bound, uint32_t valid, uns
 void
 nv_ctx_combine(nv_t *d, uint32_t context_a, nv_2d_combine_t *combine)
 {
-    nv_ctx_state_t *ctx = &d->graph.ctx;
-    const unsigned operation = (context_a >> 15) & 7;
+    nv_ctx_state_t *ctx       = &d->graph.ctx;
+    const unsigned  operation = (context_a >> 15) & 7;
     // Under ROP_AND a monochrome pattern's colours of alpha 0 store nothing.
-    ctx->pattern.transparent = operation == 1 && !(ctx->pattern.config & 0x10) ?
-                               nv4_pattern_transparent(ctx, (nv_surface_formats(d) & 0xf) == 1) : 0;
-    combine->mode = operation == 2 ? NV_2D_BETA : operation == 4 ? NV_2D_PREMULTIPLY :
-                    operation == 5 ? NV_2D_BLEND : NV_2D_ROP;
+    ctx->pattern.transparent = operation == 1 && !(ctx->pattern.config & 0x10) ? nv4_pattern_transparent(ctx, (nv_surface_formats(d) & 0xf) == 1) : 0;
+    combine->mode            = operation == 2 ? NV_2D_BETA : operation == 4 ? NV_2D_PREMULTIPLY
+                   : operation == 5                                         ? NV_2D_BLEND
+                                                                            : NV_2D_ROP;
     // OPERATION 6 and 7, data errors whose bits PGRAPH keeps, leave the destination as it is (no source says).
-    combine->rop = operation == 1 ? ctx->rop : operation > 5 ? 0xaa : 0xcc;
+    combine->rop = operation == 1 ? ctx->rop : operation > 5 ? 0xaa
+                                                             : 0xcc;
     // SRCCOPY_AND drops a source pixel of alpha 0 (envytools' class list: 64h, "source copy with 0-alpha discard").
     combine->alpha_discard = operation == 0;
-    combine->beta = (uint8_t) (ctx->beta >> 23);
-    combine->beta4 = ctx->beta4;
+    combine->beta          = (uint8_t) (ctx->beta >> 23);
+    combine->beta4         = ctx->beta4;
     // A monochrome colour reaches the surface by the format CTX_FORMAT records for it (bits 13:8 and 21:16).
     ctx->pattern.format[0] = (ctx->context_format >> 8) & 0x3f;
     ctx->pattern.format[1] = (ctx->context_format >> 16) & 0x3f;
-    combine->pattern = &ctx->pattern;
+    combine->pattern       = &ctx->pattern;
 }
 
 static int
@@ -311,16 +321,15 @@ nv_ctx_key_alpha(uint32_t chroma, unsigned bytes)
 void
 nv_ctx_color_key(const nv_t *d, uint32_t context_a, const nv_2d_surface_t *surface, nv_2d_key_t *key)
 {
-    const nv_ctx_state_t *ctx = &d->graph.ctx;
-    const unsigned        bytes = surface->bytes;
-    const int             rgb16 = bytes == 2 && !surface->luma;
+    const nv_ctx_state_t *ctx    = &d->graph.ctx;
+    const unsigned        bytes  = surface->bytes;
+    const int             rgb16  = bytes == 2 && !surface->luma;
     uint16_t              key565 = 0;
-    key->enabled = (context_a & 0x1000) &&
-                   (rgb16 ? nv4_graph_color_key_565(ctx, &key565) : nv_ctx_key_alpha(ctx->chroma, bytes));
-    key->color = !rgb16 ? ctx->chroma :
-                 surface->rgb555 ? gfx3d_pack_color(GFX3D_FMT_XRGB1555, gfx3d_unpack_color(GFX3D_FMT_RGB565, key565, NULL)) :
-                 key565;
-    key->mask = bytes == 1 ? 0xff : bytes == 2 ? (surface->rgb555 ? 0x7fff : 0xffff) : 0xffffff;
+    key->enabled                 = (context_a & 0x1000) && (rgb16 ? nv4_graph_color_key_565(ctx, &key565) : nv_ctx_key_alpha(ctx->chroma, bytes));
+    key->color                   = !rgb16 ? ctx->chroma : surface->rgb555 ? gfx3d_pack_color(GFX3D_FMT_XRGB1555, gfx3d_unpack_color(GFX3D_FMT_RGB565, key565, NULL))
+                                                                          : key565;
+    key->mask                    = bytes == 1 ? 0xff : bytes == 2 ? (surface->rgb555 ? 0x7fff : 0xffff)
+                                                                  : 0xffffff;
 }
 
 /* Where an image object whose first context word is `context_a` draws: its 2D surface in its format
@@ -373,8 +382,8 @@ static uint32_t
 nv_ctx_object_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t data)
 {
     static const uint8_t formats[] = { NV_COLOR_INVALID, NV_COLOR_A16R5G6B5, NV_COLOR_X16A1R5G5B5, NV_COLOR_A8R8G8B8 };
-    const int            nv1 = cls->id == NV1_CHROMA_CLASS || cls->id == NV1_PATTERN_CLASS;
-    const uint32_t       format = nv1 && (data & 3) == 1 ? NV_COLOR_X16A8Y8 : formats[data & 3];
+    const int            nv1       = cls->id == NV1_CHROMA_CLASS || cls->id == NV1_PATTERN_CLASS;
+    const uint32_t       format    = nv1 && (data & 3) == 1 ? NV_COLOR_X16A8Y8 : formats[data & 3];
     if (data < 1 || data > 3)
         nv_pgraph_data_error(d);
     nv4_graph_set_object_format(d, subchannel, 0x3f00, format << 8);
@@ -387,7 +396,7 @@ nv_ctx_object_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32
 static uint32_t
 nv_ctx_nv1_color(nv_t *d, uint32_t format, uint32_t data)
 {
-    const uint32_t y = (data & 0xff) * 0x010101u;
+    const uint32_t y   = (data & 0xff) * 0x010101u;
     const uint32_t rgb = ((data & 0x1f) << 3) | ((data & 0x3e0) << 6) | ((data & 0x7c00) << 9);
     switch (format) {
         case NV_COLOR_INVALID:
@@ -413,9 +422,12 @@ unsigned
 nv_ctx_nv1_format(unsigned format)
 {
     switch (format) {
-        case NV_COLOR_X16A1R5G5B5: return NV_COLOR_A8R8G8B8;
-        case NV_COLOR_X17R5G5B5: return NV_COLOR_X8R8G8B8;
-        default: return format;
+        case NV_COLOR_X16A1R5G5B5:
+            return NV_COLOR_A8R8G8B8;
+        case NV_COLOR_X17R5G5B5:
+            return NV_COLOR_X8R8G8B8;
+        default:
+            return format;
     }
 }
 
@@ -455,16 +467,16 @@ nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned m
     // NV1's, which the NV1-style classes keep
     static const uint8_t solid_nv1[16] = { NV_COLOR_INVALID, NV_COLOR_X24Y8, NV_COLOR_X17R5G5B5, NV_COLOR_X8R8G8B8,
                                            NV_COLOR_X16Y16 };
-    static const uint8_t upload[8] = { NV_COLOR_INVALID, NV_COLOR_R5G6B5, NV_COLOR_A1R5G5B5, NV_COLOR_X1R5G5B5,
-                                       NV_COLOR_A8R8G8B8, NV_COLOR_X8R8G8B8 };
+    static const uint8_t upload[8]     = { NV_COLOR_INVALID, NV_COLOR_R5G6B5, NV_COLOR_A1R5G5B5, NV_COLOR_X1R5G5B5,
+                                           NV_COLOR_A8R8G8B8, NV_COLOR_X8R8G8B8 };
     // NV1's, with Y8 at 1 (envytools' MthdIfcFormat with is_new false)
     static const uint8_t upload_nv1[8] = { NV_COLOR_INVALID, NV_COLOR_Y8, NV_COLOR_A1R5G5B5, NV_COLOR_X1R5G5B5,
                                            NV_COLOR_A8R8G8B8, NV_COLOR_X8R8G8B8 };
-    static const uint8_t scaled[16] = { NV_COLOR_INVALID, NV_COLOR_A1R5G5B5, NV_COLOR_X1R5G5B5, NV_COLOR_A8R8G8B8,
-                                        NV_COLOR_X8R8G8B8, NV_COLOR_V8YB8U8YA8, NV_COLOR_YB8V8YA8U8, NV_COLOR_R5G6B5,
-                                        NV_COLOR_Y8, NV_COLOR_AY8 };
-    uint32_t format;
-    uint32_t last;
+    static const uint8_t scaled[16]    = { NV_COLOR_INVALID, NV_COLOR_A1R5G5B5, NV_COLOR_X1R5G5B5, NV_COLOR_A8R8G8B8,
+                                           NV_COLOR_X8R8G8B8, NV_COLOR_V8YB8U8YA8, NV_COLOR_YB8V8YA8U8, NV_COLOR_R5G6B5,
+                                           NV_COLOR_Y8, NV_COLOR_AY8 };
+    uint32_t             format;
+    uint32_t             last;
     switch (cls->format) {
         case NV_FORMAT_GDI:
             if (method == NV4_GDI_MONOCHROME_FORMAT) {
@@ -477,21 +489,22 @@ nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned m
                 return 0;
             // 4Bh takes no X16Y16, though its value 4 selects it (envytools' MthdSolidFormat)
             format = (cls->rules & NV_CLASS_NV1_STYLE ? solid_nv1 : solid)[data & 0xf];
-            last = cls->rules & NV_CLASS_NV1_STYLE && cls->id != NV3_GDI_CLASS ? 4 : 3;
+            last   = cls->rules & NV_CLASS_NV1_STYLE && cls->id != NV3_GDI_CLASS ? 4 : 3;
             break;
         case NV_FORMAT_UPLOAD:
         case NV_FORMAT_INDEXED:
             if (method != (cls->format == NV_FORMAT_INDEXED ? NV4_IIFC_COLOR_FORMAT : NV4_2D_COLOR_FORMAT))
                 return 0;
             format = (cls->rules & NV_CLASS_NV1_STYLE ? upload_nv1 : upload)[data & 7];
-            last = 5;
+            last   = 5;
             break;
         case NV_FORMAT_SCALED:
             if (method != NV4_2D_COLOR_FORMAT)
                 return 0;
             format = scaled[data & d->chip->graph_sifm_format_mask];
             // envytools' MthdSifmFormat
-            last = cls->id == NV10_SIFM_CLASS ? 9 : cls->rules & NV_CLASS_NV1_STYLE ? 6 : 7;
+            last = cls->id == NV10_SIFM_CLASS ? 9 : cls->rules & NV_CLASS_NV1_STYLE ? 6
+                                                                                    : 7;
             break;
         default:
             return 0;
@@ -515,14 +528,14 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
         return 1;
     }
     if (method >= NV4_PATTERN_COLOR_R5G6B5 && method < NV4_PATTERN_COLOR_R5G6B5_END) {
-        const unsigned index = (method - NV4_PATTERN_COLOR_R5G6B5) >> 1;
-        ctx->pattern.colors[index] = nv_2d_rgb565_to_rgb888(data);
+        const unsigned index           = (method - NV4_PATTERN_COLOR_R5G6B5) >> 1;
+        ctx->pattern.colors[index]     = nv_2d_rgb565_to_rgb888(data);
         ctx->pattern.colors[index + 1] = nv_2d_rgb565_to_rgb888(data >> 16);
         return 1;
     }
     if (method >= NV4_PATTERN_COLOR_X1R5G5B5 && method < NV4_PATTERN_COLOR_X1R5G5B5_END) {
-        const unsigned index = (method - NV4_PATTERN_COLOR_X1R5G5B5) >> 1;
-        ctx->pattern.colors[index] = nv_2d_rgb555_to_rgb888(data);
+        const unsigned index           = (method - NV4_PATTERN_COLOR_X1R5G5B5) >> 1;
+        ctx->pattern.colors[index]     = nv_2d_rgb555_to_rgb888(data);
         ctx->pattern.colors[index + 1] = nv_2d_rgb555_to_rgb888(data >> 16);
         return 1;
     }
@@ -531,14 +544,15 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
         return 1;
     }
     switch (method) {
-        case NV3_PATTERN_COLOR_FORMAT: {
-            const uint32_t format = nv_ctx_object_format(d, cls, subchannel, data);
-            if (cls->id == NV4_PATTERN_CLASS) {
-                ctx->context_format = (ctx->context_format & ~0x003f3f00u) | (format * 0x10100u);
-                nv_ctx_set_valid(d, 0x100000, nv_ctx_data_taken(d));
+        case NV3_PATTERN_COLOR_FORMAT:
+            {
+                const uint32_t format = nv_ctx_object_format(d, cls, subchannel, data);
+                if (cls->id == NV4_PATTERN_CLASS) {
+                    ctx->context_format = (ctx->context_format & ~0x003f3f00u) | (format * 0x10100u);
+                    nv_ctx_set_valid(d, 0x100000, nv_ctx_data_taken(d));
+                }
+                return 1;
             }
-            return 1;
-        }
         case NV3_PATTERN_BITMAP_FORMAT:
             nv_ctx_bitmap_format(d, subchannel, data);
             if (cls->id == NV4_PATTERN_CLASS)
@@ -556,30 +570,32 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
             nv_ctx_set_valid(d, 0x400000, nv_ctx_data_taken(d));
             return 1;
         case NV3_PATTERN_BITMAP_COLOR_0:
-        case NV3_PATTERN_BITMAP_COLOR_1: {
-            const unsigned which = (method - NV3_PATTERN_BITMAP_COLOR_0) >> 2;
-            if (cls->id != NV1_PATTERN_CLASS) {
-                ctx->pattern.color[which] = data;
+        case NV3_PATTERN_BITMAP_COLOR_1:
+            {
+                const unsigned which = (method - NV3_PATTERN_BITMAP_COLOR_0) >> 2;
+                if (cls->id != NV1_PATTERN_CLASS) {
+                    ctx->pattern.color[which] = data;
+                    return 1;
+                }
+                const uint32_t format     = nv_ctx_object_color_format(d, subchannel);
+                ctx->pattern.color[which] = nv_ctx_nv1_color(d, format, data);
+                nv_ctx_set_valid(d, 0x1000000u << which, nv_ctx_data_taken(d));
+                ctx->context_format = (ctx->context_format & ~(0x3fu << (8 + which * 8))) | (format << (8 + which * 8));
                 return 1;
             }
-            const uint32_t format = nv_ctx_object_color_format(d, subchannel);
-            ctx->pattern.color[which] = nv_ctx_nv1_color(d, format, data);
-            nv_ctx_set_valid(d, 0x1000000u << which, nv_ctx_data_taken(d));
-            ctx->context_format = (ctx->context_format & ~(0x3fu << (8 + which * 8))) | (format << (8 + which * 8));
-            return 1;
-        }
         case NV3_PATTERN_BITMAP_0:
-        case NV3_PATTERN_BITMAP_1: {
-            const unsigned which = (method - NV3_PATTERN_BITMAP_0) >> 2;
-            const uint32_t bit_order = nv_pgraph_object(d, subchannel)[1] & 3;
-            ctx->pattern.bitmap[which] = nv_ctx_mono_word(d, subchannel, data);
-            if (cls->id == NV1_PATTERN_CLASS) {
-                if (bit_order != 1 && bit_order != 2)
-                    nv_pgraph_state_error(d);
-                nv_ctx_set_valid(d, 0x4000000u << which, nv_ctx_data_taken(d));
+        case NV3_PATTERN_BITMAP_1:
+            {
+                const unsigned which       = (method - NV3_PATTERN_BITMAP_0) >> 2;
+                const uint32_t bit_order   = nv_pgraph_object(d, subchannel)[1] & 3;
+                ctx->pattern.bitmap[which] = nv_ctx_mono_word(d, subchannel, data);
+                if (cls->id == NV1_PATTERN_CLASS) {
+                    if (bit_order != 1 && bit_order != 2)
+                        nv_pgraph_state_error(d);
+                    nv_ctx_set_valid(d, 0x4000000u << which, nv_ctx_data_taken(d));
+                }
+                return 1;
             }
-            return 1;
-        }
         default:
             return 0;
     }
@@ -605,7 +621,7 @@ nv_ctx_chroma_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned 
                 ctx->chroma = data;
                 return 1;
             }
-            format = nv_ctx_object_color_format(d, subchannel);
+            format      = nv_ctx_object_color_format(d, subchannel);
             ctx->chroma = nv_ctx_nv1_color(d, format, data);
             nv_ctx_set_valid(d, 0x10000, format != NV_COLOR_INVALID);
             break;
@@ -673,18 +689,30 @@ nv_ctx_register_read(nv_t *d, uint32_t addr, int completes)
         return (index & 2 ? ctx->clip_max : ctx->clip_min)[which][index & 1];
     }
     switch (addr) {
-        case NV4_PGRAPH_BITMAP_MONO_COLOR0: return ctx->mono_color0;
-        case NV4_PGRAPH_ROP: return ctx->rop;
-        case NV4_PGRAPH_BETA1: return ctx->beta;
-        case NV4_PGRAPH_BETA4: return ctx->beta4;
-        case NV4_PGRAPH_PATTERN_MONO_COLOR0: return ctx->pattern.color[0];
-        case NV4_PGRAPH_PATTERN_MONO_COLOR1: return ctx->pattern.color[1];
-        case NV4_PGRAPH_PATTERN_MONO_BITMAP0: return ctx->pattern.bitmap[0];
-        case NV4_PGRAPH_PATTERN_MONO_BITMAP1: return ctx->pattern.bitmap[1];
-        case NV4_PGRAPH_PATTERN_CONFIG: return ctx->pattern.config;
-        case NV4_PGRAPH_CHROMA: return ctx->chroma;
-        case NV4_PGRAPH_CTX_FORMAT: return ctx->context_format;
-        default: return 0;
+        case NV4_PGRAPH_BITMAP_MONO_COLOR0:
+            return ctx->mono_color0;
+        case NV4_PGRAPH_ROP:
+            return ctx->rop;
+        case NV4_PGRAPH_BETA1:
+            return ctx->beta;
+        case NV4_PGRAPH_BETA4:
+            return ctx->beta4;
+        case NV4_PGRAPH_PATTERN_MONO_COLOR0:
+            return ctx->pattern.color[0];
+        case NV4_PGRAPH_PATTERN_MONO_COLOR1:
+            return ctx->pattern.color[1];
+        case NV4_PGRAPH_PATTERN_MONO_BITMAP0:
+            return ctx->pattern.bitmap[0];
+        case NV4_PGRAPH_PATTERN_MONO_BITMAP1:
+            return ctx->pattern.bitmap[1];
+        case NV4_PGRAPH_PATTERN_CONFIG:
+            return ctx->pattern.config;
+        case NV4_PGRAPH_CHROMA:
+            return ctx->chroma;
+        case NV4_PGRAPH_CTX_FORMAT:
+            return ctx->context_format;
+        default:
+            return 0;
     }
 }
 
@@ -706,18 +734,41 @@ nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
-        case NV4_PGRAPH_BITMAP_MONO_COLOR0: nv_ctx_set_bitmap_color0(d, value); return;
-        case NV4_PGRAPH_ROP: ctx->rop = value; return;
-        case NV4_PGRAPH_BETA1: ctx->beta = nv_ctx_beta_factor(value); return;
-        case NV4_PGRAPH_BETA4: ctx->beta4 = value; return;
-        case NV4_PGRAPH_PATTERN_MONO_COLOR0: ctx->pattern.color[0] = value; return;
-        case NV4_PGRAPH_PATTERN_MONO_COLOR1: ctx->pattern.color[1] = value; return;
-        case NV4_PGRAPH_PATTERN_MONO_BITMAP0: ctx->pattern.bitmap[0] = value; return;
-        case NV4_PGRAPH_PATTERN_MONO_BITMAP1: ctx->pattern.bitmap[1] = value; return;
-        case NV4_PGRAPH_PATTERN_CONFIG: ctx->pattern.config = value & 0x13; return;
-        case NV4_PGRAPH_CHROMA: ctx->chroma = value; return;
-        case NV4_PGRAPH_CTX_FORMAT: ctx->context_format = value & 0x3f3f3f3f; return;
-        default: return;
+        case NV4_PGRAPH_BITMAP_MONO_COLOR0:
+            nv_ctx_set_bitmap_color0(d, value);
+            return;
+        case NV4_PGRAPH_ROP:
+            ctx->rop = value;
+            return;
+        case NV4_PGRAPH_BETA1:
+            ctx->beta = nv_ctx_beta_factor(value);
+            return;
+        case NV4_PGRAPH_BETA4:
+            ctx->beta4 = value;
+            return;
+        case NV4_PGRAPH_PATTERN_MONO_COLOR0:
+            ctx->pattern.color[0] = value;
+            return;
+        case NV4_PGRAPH_PATTERN_MONO_COLOR1:
+            ctx->pattern.color[1] = value;
+            return;
+        case NV4_PGRAPH_PATTERN_MONO_BITMAP0:
+            ctx->pattern.bitmap[0] = value;
+            return;
+        case NV4_PGRAPH_PATTERN_MONO_BITMAP1:
+            ctx->pattern.bitmap[1] = value;
+            return;
+        case NV4_PGRAPH_PATTERN_CONFIG:
+            ctx->pattern.config = value & 0x13;
+            return;
+        case NV4_PGRAPH_CHROMA:
+            ctx->chroma = value;
+            return;
+        case NV4_PGRAPH_CTX_FORMAT:
+            ctx->context_format = value & 0x3f3f3f3f;
+            return;
+        default:
+            return;
     }
 }
 

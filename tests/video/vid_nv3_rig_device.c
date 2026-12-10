@@ -27,7 +27,7 @@ struct nv3_rig_t {
 };
 
 static const nv_chip_t *const chips[] = { &nv3_chip, &nv3t_chip, &nv3_ct6730_chip, &nv4_chip, &nv5_chip,
-                                         &nv10_chip, &nv15_chip };
+                                          &nv10_chip, &nv15_chip };
 
 static nv3_rig_t *
 rig_open(const nv_chip_t *chip, int timed)
@@ -219,30 +219,33 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->offset_high = (uint32_t) s->rowoffset & ~0xffu;
     display->pixel_clock = (uint32_t) (cpuclock * (double) (1ull << 32) / s->clock + 0.5);
     if (s->crtc[0x28] & 3)
-        display->depth = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2 : s->bpp == 32 ? 3 : 0;
-    display->rgb565      = !nv_pramdac_rgb555(rig->d);
-    display->dac8        = (rig->d->ramdac_general & NV10_PRAMDAC_DAC_8BIT) != 0;
-    display->cursor      = s->hwcursor.ena;
-    display->htotal      = (unsigned) s->htotal;
-    display->hdisp       = (unsigned) s->hdisp_time;
-    display->vtotal      = (unsigned) s->vtotal;
-    display->dispend     = (unsigned) s->dispend;
-    display->vsyncstart  = (unsigned) s->vsyncstart;
+        display->depth = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2
+            : s->bpp == 32                                                ? 3
+                                                                          : 0;
+    display->rgb565       = !nv_pramdac_rgb555(rig->d);
+    display->dac8         = (rig->d->ramdac_general & NV10_PRAMDAC_DAC_8BIT) != 0;
+    display->cursor       = s->hwcursor.ena;
+    display->htotal       = (unsigned) s->htotal;
+    display->hdisp        = (unsigned) s->hdisp_time;
+    display->vtotal       = (unsigned) s->vtotal;
+    display->dispend      = (unsigned) s->dispend;
+    display->vsyncstart   = (unsigned) s->vsyncstart;
     display->vblankstart  = (unsigned) s->vblankstart;
     display->line_compare = (unsigned) s->split;
     /* as the svga core compares: seven bits when the end has bit 6 or above set, else six */
     const uint32_t mask   = (s->hblank_end_val & ~0x3fu) ? s->hblank_end_mask : 0x3fu;
     display->hblank_start = (unsigned) s->hblankstart;
     display->hblank_end   = (unsigned) (s->hblank_end_val & mask);
-    display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6 : 0;
+    display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6
+                                                            : 0;
     display->pel_panning  = s->attrregs[0x13];
     s->memaddr = s->memaddr_backup = s->memaddr_latch << 2;
     nv_vga_frame_start(s);
-    display->frame_start  = (uint32_t) s->memaddr;
-    display->dpms         = s->dpms;
-    display->width        = (unsigned) s->hdisp;
-    display->linear       = s->fb_only;
-    display->interlace    = s->interlace;
+    display->frame_start = (uint32_t) s->memaddr;
+    display->dpms        = s->dpms;
+    display->width       = (unsigned) s->hdisp;
+    display->linear      = s->fb_only;
+    display->interlace   = s->interlace;
 }
 
 uint32_t
@@ -368,11 +371,11 @@ nv3_rig_scan_line(nv3_rig_t *rig, uint32_t *line, unsigned width)
     buffer->dat = buffer->line[0] = store + BITMAP_GUARD;
     s->monitor->target_buffer     = buffer;
     s->displine = s->y_add = 0;
-    s->lastline_draw = 0;
-    s->scrollcache   = 0; /* the svga core's latch of AR13 in extended scanout */
-    s->x_add         = s->left_overscan;
+    s->lastline_draw       = 0;
+    s->scrollcache         = 0; /* the svga core's latch of AR13 in extended scanout */
+    s->x_add               = s->left_overscan;
     nv_gfx3d_finish(rig->d); /* video memory as scanout reads it */
-    nv_vga_scanout_line(s); /* the remap and the pel pan, as each line has them */
+    nv_vga_scanout_line(s);  /* the remap and the pel pan, as each line has them */
     s->render(s);
     memcpy(line, buffer->line[0], width * sizeof(uint32_t));
     s->monitor->target_buffer = NULL;

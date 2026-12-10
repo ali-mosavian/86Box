@@ -9,20 +9,27 @@
 #include "nvclass.h"
 
 enum {
-    ESC_ROOT = 0x7022, ESC_DEVICE = 0x7023, ESC_CTXDMA = 0x7024, ESC_CHANNEL = 0x7026, ESC_MEMORY = 0x7027,
-    ESC_FREE = 0x7029, ESC_ALLOC = 0x702B, ESC_MAP = 0x704E, ESC_CTXDMA2 = 0x7054
+    ESC_ROOT    = 0x7022,
+    ESC_DEVICE  = 0x7023,
+    ESC_CTXDMA  = 0x7024,
+    ESC_CHANNEL = 0x7026,
+    ESC_MEMORY  = 0x7027,
+    ESC_FREE    = 0x7029,
+    ESC_ALLOC   = 0x702B,
+    ESC_MAP     = 0x704E,
+    ESC_CTXDMA2 = 0x7054
 };
 
-#define H_DEVICE 0x4E0D0001u
-#define H_FB     0x4E0D0002u
-#define H_PUSH   0x4E0D0003u
-#define H_NOTIFY 0x4E0D0004u
-#define H_VRAM   0x4E0D0005u
-#define H_SYS    0x4E0D0006u
-#define H_MEM    0x4E0D0010u /* class 70h memory behind a context DMA, one per buffer */
-#define H_CHAN   0x4E0D0100u
-#define H_PUSH1  0x4E0D0008u /* channel 1's push buffer */
-#define H_CHAN1  0x4E0D0200u
+#define H_DEVICE    0x4E0D0001u
+#define H_FB        0x4E0D0002u
+#define H_PUSH      0x4E0D0003u
+#define H_NOTIFY    0x4E0D0004u
+#define H_VRAM      0x4E0D0005u
+#define H_SYS       0x4E0D0006u
+#define H_MEM       0x4E0D0010u /* class 70h memory behind a context DMA, one per buffer */
+#define H_CHAN      0x4E0D0100u
+#define H_PUSH1     0x4E0D0008u /* channel 1's push buffer */
+#define H_CHAN1     0x4E0D0200u
 
 #define PUSH_BYTES  (256u * 1024)
 #define PUSH1_BYTES (1024u * 1024) /* room to keep a large kick in flight (the two-channel FIFO case) */
@@ -42,7 +49,8 @@ static u32       client;
 static chan_slot chans[2], *cur = &chans[0];
 
 /* One escape: returns the RM status, NVC_NO_CALL when the driver refused the escape itself. */
-static u32 esc(u32 code, u32 *block, u32 size, unsigned status_word)
+static u32
+esc(u32 code, u32 *block, u32 size, unsigned status_word)
 {
     block[status_word] = NVC_NO_CALL;
     if (ExtEscape(hdc, (int) code, (int) size, (LPCSTR) block, (int) size, (LPSTR) block) <= 0)
@@ -50,28 +58,32 @@ static u32 esc(u32 code, u32 *block, u32 size, unsigned status_word)
     return block[status_word];
 }
 
-static u32 rm_free(u32 parent, u32 handle)
+static u32
+rm_free(u32 parent, u32 handle)
 {
     u32 b[4] = { client, parent, handle, 0 };
     return esc(ESC_FREE, b, 0x10, 3);
 }
 
 /* NVOS03 has the same offsets in both layouts; 6.50's block is 24h bytes long, the later ones 28h. */
-static u32 ctxdma_legacy(u32 handle, u32 flags, volatile void *base, u32 limit)
+static u32
+ctxdma_legacy(u32 handle, u32 flags, volatile void *base, u32 limit)
 {
     u32 b[10] = { client, handle, 0x02, flags, (u32) (UINT_PTR) base, 0, limit, 0, 0, 0 };
     return esc(ESC_CTXDMA, b, packed ? 0x24 : 0x28, 8);
 }
 
 /* 71.89 and later: a context DMA over a memory handle at an offset. */
-static u32 ctxdma_on_memory(u32 handle, u32 flags, u32 memory, u32 offset, u32 limit)
+static u32
+ctxdma_on_memory(u32 handle, u32 flags, u32 memory, u32 offset, u32 limit)
 {
     u32 b[12] = { client, handle, 0x02, flags, 0, memory, offset, 0, limit, 0, 0, 0 };
     return esc(ESC_CTXDMA2, b, 0x30, 10);
 }
 
 /* NVOS02: memory of class `cls` under the device. Returns the status; pointer and limit through `ptr`/`limit`. */
-static u32 memory(u32 handle, u32 cls, u32 flags, u32 *ptr, u32 *limit)
+static u32
+memory(u32 handle, u32 cls, u32 flags, u32 *ptr, u32 *limit)
 {
     u32 b[12], status;
     nvc_fill(b, 0, sizeof(b));
@@ -95,7 +107,8 @@ static u32 memory(u32 handle, u32 cls, u32 flags, u32 *ptr, u32 *limit)
 }
 
 /* 72.14: maps part of a memory object into this process. */
-static u32 map(u32 handle, u32 offset, u32 length, u32 *ptr)
+static u32
+map(u32 handle, u32 offset, u32 length, u32 *ptr)
 {
     u32 b[12], status;
     nvc_fill(b, 0, sizeof(b));
@@ -110,7 +123,8 @@ static u32 map(u32 handle, u32 offset, u32 length, u32 *ptr)
 }
 
 /* A context DMA over `bytes` of fresh system memory: VirtualAlloc and the legacy call, else class 70h memory. */
-static u32 sysmem_ctxdma(nvc *n, u32 handle, u32 flags, u32 bytes, u32 limit, volatile u8 **cpu)
+static u32
+sysmem_ctxdma(nvc *n, u32 handle, u32 flags, u32 bytes, u32 limit, volatile u8 **cpu)
 {
     static u32 mem_handle = H_MEM;
     void      *va         = VirtualAlloc(NULL, bytes, MEM_COMMIT, PAGE_READWRITE);
@@ -138,7 +152,8 @@ static u32 sysmem_ctxdma(nvc *n, u32 handle, u32 flags, u32 bytes, u32 limit, vo
     return status;
 }
 
-static u32 open_channel(nvc *n, chan_slot *c)
+static u32
+open_channel(nvc *n, chan_slot *c)
 {
     static const u32 classes[] = { 0x6E, 0x206E, 0x6C };
     unsigned         i;
@@ -146,7 +161,7 @@ static u32 open_channel(nvc *n, chan_slot *c)
     for (i = 0; i < 3; i++) {
         u32 b[12] = { client, H_DEVICE, c->handle, classes[i], 0, c->push_handle, 0, 0, 0, 0, 0, 0 };
         u32 control;
-        status = esc(ESC_CHANNEL, b, packed ? 0x28 : 0x30, packed ? 9 : 10);
+        status  = esc(ESC_CHANNEL, b, packed ? 0x28 : 0x30, packed ? 9 : 10);
         control = packed ? b[7] : b[8];
         nvc_log(n, "channel class %Xh handle %08X: RM status %08X control %08X", classes[i], c->handle, status,
                 control);
@@ -164,7 +179,8 @@ static u32 open_channel(nvc *n, chan_slot *c)
    the class to FFh and writes its device reference through pAllocParms before the RM sees the call (nv4_disp 71.89
    38DC3h-38DDBh, 72.14 38DE3h-38DFBh). So pAllocParms must point at 8 writable bytes for them: a NULL one stops
    Windows in the display driver (stop 1000008Eh, C0000005h). 6.50 passes them to its RM as they are. */
-static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
+static u32
+fe_alloc(nvc *n, u32 handle, u32 cls)
 {
     static u32 device_ref[2];
     u32        b[8] = { client, cur->handle, handle, cls, 0, 0, 0, 0 };
@@ -174,19 +190,22 @@ static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
     return esc(ESC_ALLOC, b, packed ? 0x1C : 0x20, 6);
 }
 
-static u32 fe_free(nvc *n, u32 handle)
+static u32
+fe_free(nvc *n, u32 handle)
 {
     (void) n;
     return rm_free(cur->handle, handle);
 }
 
-static void fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
+static void
+fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     (void) n;
     nvc_push_methods(&cur->push, subc, mthd, data, count);
 }
 
-static int fe_kick(nvc *n)
+static int
+fe_kick(nvc *n)
 {
     (void) n;
     return nvc_push_kick(&cur->push);
@@ -194,7 +213,8 @@ static int fe_kick(nvc *n)
 
 /* Freeing the stuck channel makes the RM drop what it still holds of it, so a fresh channel runs. On XP the free
    can take the guest down; the boot then ends inside this case and the next one resumes after it. */
-static int fe_reopen(nvc *n)
+static int
+fe_reopen(nvc *n)
 {
     u32 status;
     nvc_log(n, "  freeing channel %08X", cur->handle);
@@ -207,7 +227,8 @@ static int fe_reopen(nvc *n)
 
 /* Channel 1 gets its push buffer and context DMA on first use, in the same client: the RM binds the client's
    other context DMAs to it when it opens. */
-static int fe_select(nvc *n, unsigned chan)
+static int
+fe_select(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     if (!c->open) {
@@ -228,7 +249,8 @@ static int fe_select(nvc *n, unsigned chan)
     return 0;
 }
 
-static u32 fe_close(nvc *n, unsigned chan)
+static u32
+fe_close(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     u32        status;
@@ -244,7 +266,8 @@ static u32 fe_close(nvc *n, unsigned chan)
 /* The case that frees the client: the exit path then only logs its status, as the last line. */
 static u32 released = NVC_NO_CALL;
 
-static u32 fe_release(nvc *n)
+static u32
+fe_release(nvc *n)
 {
     (void) n;
     released = rm_free(0, client);
@@ -253,7 +276,8 @@ static u32 fe_release(nvc *n)
 }
 
 /* A context DMA over fresh pages, one of which may be reserved only. */
-static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
+static u32
+fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
 {
     volatile u8 *mem = plat_pages(pages, hole);
     (void) n;
@@ -263,10 +287,11 @@ static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 lim
     return ctxdma_legacy(handle, flags, mem, limit);
 }
 
-static const nvc_rm rm = { "xp-escape", fe_alloc,  fe_free,  fe_methods, fe_kick,
-                           fe_reopen,   fe_select, fe_close, fe_release, fe_ctxdma };
+static const nvc_rm rm = { "xp-escape", fe_alloc, fe_free, fe_methods, fe_kick,
+                           fe_reopen, fe_select, fe_close, fe_release, fe_ctxdma };
 
-int fe_main(int argc, char **argv)
+int
+fe_main(int argc, char **argv)
 {
     static nvc   n;
     u32          b[8], status, fb_ptr = 0, fb_limit = 0, test_off;
@@ -335,7 +360,7 @@ int fe_main(int argc, char **argv)
     chans[0].push.buf    = (volatile u32 *) cpu;
     chans[0].push_bytes  = PUSH_BYTES;
     chans[0].push_handle = H_PUSH;
-    status   = sysmem_ctxdma(&n, H_NOTIFY, 2, 4096, 0x1F, &cpu);
+    status               = sysmem_ctxdma(&n, H_NOTIFY, 2, 4096, 0x1F, &cpu);
     if (status)
         goto out;
     n.notify.cpu    = cpu;

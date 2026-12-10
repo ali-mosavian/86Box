@@ -12,20 +12,27 @@ typedef ULONG(__stdcall *nvio_t)(ULONG fn, void *params);
 typedef ULONG(__stdcall *base_get_t)(ULONG index, ULONG device);
 
 enum {
-    FN_FREE = 0, FN_ROOT = 1, FN_MEMORY = 2, FN_CTXDMA = 3, FN_OBJECT = 5, FN_DEVICE = 6, FN_CHANNEL_DMA = 7,
-    FN_MAP_MEMORY = 0x1B, FN_CTXDMA_ON_MEMORY = 0x1D
+    FN_FREE             = 0,
+    FN_ROOT             = 1,
+    FN_MEMORY           = 2,
+    FN_CTXDMA           = 3,
+    FN_OBJECT           = 5,
+    FN_DEVICE           = 6,
+    FN_CHANNEL_DMA      = 7,
+    FN_MAP_MEMORY       = 0x1B,
+    FN_CTXDMA_ON_MEMORY = 0x1D
 };
 
 /* Handles below the client; any unique values. */
-#define H_DEVICE 0x4E0D0001u
-#define H_FB     0x4E0D0010u /* and +1 */
-#define H_PUSH   0x4E0D0003u
-#define H_NOTIFY 0x4E0D0004u
-#define H_VRAM   0x4E0D0005u
-#define H_SYS    0x4E0D0006u
-#define H_CHAN   0x4E0D0100u
-#define H_PUSH1  0x4E0D0008u /* channel 1's push buffer */
-#define H_CHAN1  0x4E0D0200u
+#define H_DEVICE    0x4E0D0001u
+#define H_FB        0x4E0D0010u /* and +1 */
+#define H_PUSH      0x4E0D0003u
+#define H_NOTIFY    0x4E0D0004u
+#define H_VRAM      0x4E0D0005u
+#define H_SYS       0x4E0D0006u
+#define H_CHAN      0x4E0D0100u
+#define H_PUSH1     0x4E0D0008u /* channel 1's push buffer */
+#define H_CHAN1     0x4E0D0200u
 
 #define PUSH_BYTES  (256u * 1024)
 #define PUSH1_BYTES (1024u * 1024) /* room to keep a large kick in flight (the two-channel FIFO case) */
@@ -39,12 +46,13 @@ typedef struct chan_slot {
     nvc_push push;
 } chan_slot;
 
-static nvio_t     nvio;
-static u32        client, flat_ds;
-static chan_slot  chans[2], *cur = &chans[0];
-static char       device_name[64];
+static nvio_t    nvio;
+static u32       client, flat_ds;
+static chan_slot chans[2], *cur = &chans[0];
+static char      device_name[64];
 
-static u32 data_selector(void)
+static u32
+data_selector(void)
 {
     u16 ds;
     __asm__ volatile("movw %%ds, %0" : "=r"(ds));
@@ -53,7 +61,8 @@ static u32 data_selector(void)
 
 /* The primary surface from DirectDraw: the desktop starts the frame buffer, so its address is the frame buffer's in
    this process. `bytes` gets the desktop's size. */
-static volatile u8 *primary_surface(u32 *bytes)
+static volatile u8 *
+primary_surface(u32 *bytes)
 {
     typedef HRESULT(WINAPI * create_t)(GUID *, LPDIRECTDRAW *, IUnknown *);
     HMODULE             lib    = LoadLibraryA("ddraw.dll");
@@ -85,7 +94,8 @@ static volatile u8 *primary_surface(u32 *bytes)
 
 /* A 1 MB (and a page) off-screen surface in video memory, kept for the life of the process: DirectDraw's heap gives
    VRAM no one else uses. Its address, in the same mapping as the primary, gives its frame buffer offset. */
-static volatile u8 *offscreen_surface(void)
+static volatile u8 *
+offscreen_surface(void)
 {
     typedef HRESULT(WINAPI * create_t)(GUID *, LPDIRECTDRAW *, IUnknown *);
     HMODULE             lib    = LoadLibraryA("ddraw.dll");
@@ -115,7 +125,8 @@ static volatile u8 *offscreen_surface(void)
     return p; /* the surface and DirectDraw stay: the memory is ours until the process ends */
 }
 
-static u32 call(u32 fn, u32 *block, unsigned status_word)
+static u32
+call(u32 fn, u32 *block, unsigned status_word)
 {
     block[status_word] = NVC_NO_CALL;
     nvio(fn, block);
@@ -124,7 +135,8 @@ static u32 call(u32 fn, u32 *block, unsigned status_word)
 
 /* NVOS02 and NVOS03 lost their limit_hi word between 66.94 and 71.84, moving the status up one word. The block is
    the older, larger one with a sentinel in the older status slot: if the RM wrote there, it is the older layout. */
-static u32 call_two_layouts(u32 fn, u32 *block, unsigned old_status)
+static u32
+call_two_layouts(u32 fn, u32 *block, unsigned old_status)
 {
     block[old_status - 1] = 0;
     block[old_status]     = NVC_NO_CALL;
@@ -132,19 +144,22 @@ static u32 call_two_layouts(u32 fn, u32 *block, unsigned old_status)
     return block[old_status] != NVC_NO_CALL ? block[old_status] : block[old_status - 1];
 }
 
-static u32 ctxdma(u32 handle, u32 flags, volatile void *base, u32 limit)
+static u32
+ctxdma(u32 handle, u32 flags, volatile void *base, u32 limit)
 {
     u32 b[9] = { client, handle, 0x02, flags, (u32) (UINT_PTR) base, flat_ds, limit, 0, 0 };
     return call_two_layouts(FN_CTXDMA, b, 8);
 }
 
-static u32 rm_free(u32 parent, u32 handle)
+static u32
+rm_free(u32 parent, u32 handle)
 {
     u32 b[4] = { client, parent, handle, 0 };
     return call(FN_FREE, b, 3);
 }
 
-static u32 open_channel(nvc *n, chan_slot *c)
+static u32
+open_channel(nvc *n, chan_slot *c)
 {
     static const u32 classes[] = { 0x6E, 0x6C };
     unsigned         i;
@@ -163,26 +178,30 @@ static u32 open_channel(nvc *n, chan_slot *c)
     return status;
 }
 
-static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
+static u32
+fe_alloc(nvc *n, u32 handle, u32 cls)
 {
     u32 b[5] = { client, cur->handle, handle, cls, 0 };
     (void) n;
     return call(FN_OBJECT, b, 4);
 }
 
-static u32 fe_free(nvc *n, u32 handle)
+static u32
+fe_free(nvc *n, u32 handle)
 {
     (void) n;
     return rm_free(cur->handle, handle);
 }
 
-static void fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
+static void
+fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     (void) n;
     nvc_push_methods(&cur->push, subc, mthd, data, count);
 }
 
-static int fe_kick(nvc *n)
+static int
+fe_kick(nvc *n)
 {
     (void) n;
     return nvc_push_kick(&cur->push);
@@ -190,7 +209,8 @@ static int fe_kick(nvc *n)
 
 /* Freeing the stuck channel makes the RM drop what it still holds of it, so a fresh channel runs. On XP the free
    can take the guest down; the boot then ends inside this case and the next one resumes after it. */
-static int fe_reopen(nvc *n)
+static int
+fe_reopen(nvc *n)
 {
     u32 status;
     nvc_log(n, "  freeing channel %08X", cur->handle);
@@ -203,12 +223,13 @@ static int fe_reopen(nvc *n)
 
 /* Channel 1 gets its push buffer and context DMA on first use, in the same client: the RM binds the client's
    other context DMAs to it when it opens. */
-static int fe_select(nvc *n, unsigned chan)
+static int
+fe_select(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     if (!c->open) {
         if (!c->push.buf) {
-            void *mem = VirtualAlloc(NULL, PUSH1_BYTES, MEM_COMMIT, PAGE_READWRITE);
+            void *mem    = VirtualAlloc(NULL, PUSH1_BYTES, MEM_COMMIT, PAGE_READWRITE);
             u32   status = mem ? ctxdma(H_PUSH1, 0, mem, PUSH1_BYTES - 1) : NVC_NO_CALL;
             nvc_log(n, "channel 1 push buffer context DMA: RM status %08X", status);
             if (status)
@@ -226,7 +247,8 @@ static int fe_select(nvc *n, unsigned chan)
     return 0;
 }
 
-static u32 fe_close(nvc *n, unsigned chan)
+static u32
+fe_close(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     u32        status;
@@ -242,7 +264,8 @@ static u32 fe_close(nvc *n, unsigned chan)
 /* The case that frees the client: the exit path then only logs its status, as the last line. */
 static u32 released = NVC_NO_CALL;
 
-static u32 fe_release(nvc *n)
+static u32
+fe_release(nvc *n)
 {
     (void) n;
     released = rm_free(0, client);
@@ -251,7 +274,8 @@ static u32 fe_release(nvc *n)
 }
 
 /* A context DMA over fresh pages, one of which may be reserved only. */
-static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
+static u32
+fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
 {
     volatile u8 *mem = plat_pages(pages, hole);
     (void) n;
@@ -261,15 +285,16 @@ static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 lim
     return ctxdma(handle, flags, mem, limit);
 }
 
-static const nvc_rm rm = { "win9x-nvarch32", fe_alloc, fe_free,    fe_methods, fe_kick, fe_reopen,
-                           fe_select,        fe_close, fe_release, fe_ctxdma };
+static const nvc_rm rm = { "win9x-nvarch32", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen,
+                           fe_select, fe_close, fe_release, fe_ctxdma };
 
-int fe_main(int argc, char **argv)
+int
+fe_main(int argc, char **argv)
 {
-    static nvc n;
-    HMODULE    lib;
-    u32        b[10], status, fb_size, test_off, fb_handle = H_FB;
-    void      *push_mem, *notify_mem, *sys_mem;
+    static nvc   n;
+    HMODULE      lib;
+    u32          b[10], status, fb_size, test_off, fb_handle = H_FB;
+    void        *push_mem, *notify_mem, *sys_mem;
     volatile u8 *fb, *mapped = 0;
 
     argc = nvc_args(&n, argc, argv);
@@ -320,8 +345,8 @@ int fe_main(int argc, char **argv)
             nvc_log(&n, "frame buffer memory flags %X: RM status %08X pointer %08X limit %08X", flags[i], status, m[5],
                     m[7]);
             if (!status) {
-                fb      = (volatile u8 *) (UINT_PTR) m[5];
-                fb_size = m[7] + 1;
+                fb        = (volatile u8 *) (UINT_PTR) m[5];
+                fb_size   = m[7] + 1;
                 fb_handle = H_FB + i;
             }
         }
@@ -367,7 +392,7 @@ int fe_main(int argc, char **argv)
     }
     if (!fb && !mapped)
         goto out;
-    n.vram.cpu = mapped ? mapped : fb + test_off;
+    n.vram.cpu  = mapped ? mapped : fb + test_off;
     n.vram.size = TEST_BYTES;
     n.vram.vram = 1;
     n.vram.cls  = 0x02;

@@ -86,9 +86,9 @@ nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc)
     }
     /* RC_OUT_RGB(1) bit 27, which PGRAPH sets from the legacy classes' BLEND MASK_BIT MSB (envytools
        pgraph_class_emu_d3d56): clear, the mux tests spare 0 alpha's lowest bit */
-    rc->mux_lsb = !(regs->output_color[1] & (1u << 27));
-    rc->constant[0]     = regs->constant[0];
-    rc->constant[1]     = regs->constant[1];
+    rc->mux_lsb     = !(regs->output_color[1] & (1u << 27));
+    rc->constant[0] = regs->constant[0];
+    rc->constant[1] = regs->constant[1];
 }
 
 /* The NV4 operations (MAP): 5 is the mux, 6 the complement of the sum, 1 - (a * b + c * d). */
@@ -116,10 +116,11 @@ nv4_combiner_input(unsigned operand, unsigned stage, int color, unsigned complem
 {
     static const uint8_t sources[7] = { GFX3D_RC_ZERO, GFX3D_RC_ZERO, GFX3D_RC_CONSTANT0, GFX3D_RC_PRIMARY,
                                         GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1 };
-    const unsigned   source = operand >> 2;
-    gfx3d_rc_input_t input;
+    const unsigned       source     = operand >> 2;
+    gfx3d_rc_input_t     input;
 
-    input.reg     = source >= 7 ? GFX3D_RC_ZERO : (source == 4 && stage) ? GFX3D_RC_SPARE0 : sources[source];
+    input.reg     = source >= 7 ? GFX3D_RC_ZERO : (source == 4 && stage) ? GFX3D_RC_SPARE0
+                                                                         : sources[source];
     input.alpha   = !color || (operand & 2);
     input.mapping = (operand & 1) ? GFX3D_RC_UNSIGNED_INVERT : GFX3D_RC_UNSIGNED_IDENTITY;
     nv4_combiner_read_spare(&input, complemented);
@@ -132,14 +133,14 @@ nv4_combiner_half(uint32_t word, unsigned stage, int color, unsigned complemente
 {
     static const uint8_t scales[8] = { GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_TWO, GFX3D_RC_SCALE_FOUR,
                                        GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_TWO };
-    const unsigned operation = word >> 29;
+    const unsigned       operation = word >> 29;
 
     memset(half, 0, sizeof(*half));
-    half->a       = nv4_combiner_input(word & 0xff, stage, color, complemented);
-    half->b       = nv4_combiner_input((word >> 8) & 0xff, stage, color, complemented);
-    half->c       = nv4_combiner_input((word >> 16) & 0xff, stage, color, complemented);
-    half->d       = nv4_combiner_input((word >> 24) & 0x1f, stage, color, complemented);
-    half->mux     = operation == NV4_MAP_MUX;
+    half->a   = nv4_combiner_input(word & 0xff, stage, color, complemented);
+    half->b   = nv4_combiner_input((word >> 8) & 0xff, stage, color, complemented);
+    half->c   = nv4_combiner_input((word >> 16) & 0xff, stage, color, complemented);
+    half->d   = nv4_combiner_input((word >> 24) & 0x1f, stage, color, complemented);
+    half->mux = operation == NV4_MAP_MUX;
     if (half->mux && (complemented & NV4_SPARE_ALPHA)) {
         /* the mux takes c * d when spare 0's alpha is at least one half; held as its complement, a * b */
         const gfx3d_rc_input_t a = half->a, b = half->b;

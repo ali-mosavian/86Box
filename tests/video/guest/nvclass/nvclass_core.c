@@ -5,21 +5,23 @@
 
 /* ---- formatting and memory ---- */
 
-static void put_char(char *out, unsigned size, unsigned *pos, char c)
+static void
+put_char(char *out, unsigned size, unsigned *pos, char c)
 {
     if (*pos + 1 < size)
         out[*pos] = c;
     (*pos)++;
 }
 
-int nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap)
+int
+nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap)
 {
     unsigned pos = 0;
     for (; *fmt; fmt++) {
-        char digits[24];
+        char     digits[24];
         unsigned width = 0, n = 0, base = 10, upper = 0, negative = 0;
-        char pad = ' ';
-        u32 value;
+        char     pad = ' ';
+        u32      value;
         if (*fmt != '%') {
             put_char(out, size, &pos, *fmt);
             continue;
@@ -30,35 +32,37 @@ int nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap)
             fmt++;
         }
         while (*fmt >= '0' && *fmt <= '9')
-            width = width * 10 + (unsigned)(*fmt++ - '0');
+            width = width * 10 + (unsigned) (*fmt++ - '0');
         while (*fmt == 'l')
             fmt++;
         switch (*fmt) {
-            case 's': {
-                const char *s = va_arg(ap, const char *);
-                unsigned len = 0;
-                if (!s)
-                    s = "(null)";
-                while (s[len])
-                    len++;
-                while (len < width--)
-                    put_char(out, size, &pos, ' ');
-                while (*s)
-                    put_char(out, size, &pos, *s++);
-                continue;
-            }
+            case 's':
+                {
+                    const char *s   = va_arg(ap, const char *);
+                    unsigned    len = 0;
+                    if (!s)
+                        s = "(null)";
+                    while (s[len])
+                        len++;
+                    while (len < width--)
+                        put_char(out, size, &pos, ' ');
+                    while (*s)
+                        put_char(out, size, &pos, *s++);
+                    continue;
+                }
             case 'c':
                 put_char(out, size, &pos, (char) va_arg(ap, int));
                 continue;
             case '%':
                 put_char(out, size, &pos, '%');
                 continue;
-            case 'd': {
-                s32 v = va_arg(ap, s32);
-                negative = v < 0;
-                value = negative ? (u32) -v : (u32) v;
-                break;
-            }
+            case 'd':
+                {
+                    s32 v    = va_arg(ap, s32);
+                    negative = v < 0;
+                    value    = negative ? (u32) -v : (u32) v;
+                    break;
+                }
             case 'u':
                 value = va_arg(ap, u32);
                 break;
@@ -67,14 +71,14 @@ int nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap)
                 /* fall through */
             case 'x':
                 value = va_arg(ap, u32);
-                base = 16;
+                base  = 16;
                 break;
             default:
                 put_char(out, size, &pos, '?');
                 continue;
         }
         do {
-            unsigned d = value % base;
+            unsigned d  = value % base;
             digits[n++] = (char) (d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
             value /= base;
         } while (value);
@@ -90,7 +94,8 @@ int nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap)
     return (int) pos;
 }
 
-int nvc_fmt(char *out, unsigned size, const char *fmt, ...)
+int
+nvc_fmt(char *out, unsigned size, const char *fmt, ...)
 {
     va_list ap;
     int     r;
@@ -100,14 +105,16 @@ int nvc_fmt(char *out, unsigned size, const char *fmt, ...)
     return r;
 }
 
-void nvc_fill(void *p, int value, u32 size)
+void
+nvc_fill(void *p, int value, u32 size)
 {
     u8 *b = p;
     while (size--)
         *b++ = (u8) value;
 }
 
-void nvc_copy(void *dst, const void *src, u32 size)
+void
+nvc_copy(void *dst, const void *src, u32 size)
 {
     u8       *d = dst;
     const u8 *s = src;
@@ -115,7 +122,8 @@ void nvc_copy(void *dst, const void *src, u32 size)
         *d++ = *s++;
 }
 
-int nvc_streq(const char *a, const char *b)
+int
+nvc_streq(const char *a, const char *b)
 {
     while (*a && *a == *b) {
         a++;
@@ -128,7 +136,8 @@ int nvc_streq(const char *a, const char *b)
    of their object record names, a word they never write (doc/hardware/nvidia-nv15-pfifo.md). On the object's own
    subchannel the method traps again and the RM replays it for good, so cases leave those methods out there. The
    methods are the ones their traces showed replayed; the others they drop. */
-int nvc_rm_replays(const nvc *n, u32 cls, u32 method)
+int
+nvc_rm_replays(const nvc *n, u32 cls, u32 method)
 {
     if (nvc_streq(n->driver, "3.68"))
         return cls == 0x56 && (method == 0xD40 || (method >= 0x72C && method <= 0x734));
@@ -137,14 +146,16 @@ int nvc_rm_replays(const nvc *n, u32 cls, u32 method)
     return 0;
 }
 
-float nvc_sqrt(float x)
+float
+nvc_sqrt(float x)
 {
     float r;
     __asm__("fsqrt" : "=t"(r) : "0"(x));
     return r;
 }
 
-u32 nvc_fbits(float f)
+u32
+nvc_fbits(float f)
 {
     union {
         float f;
@@ -156,7 +167,8 @@ u32 nvc_fbits(float f)
 
 /* ---- logging ---- */
 
-void nvc_log(nvc *n, const char *fmt, ...)
+void
+nvc_log(nvc *n, const char *fmt, ...)
 {
     char    line[512];
     va_list ap;
@@ -190,7 +202,8 @@ void nvc_log(nvc *n, const char *fmt, ...)
 static u32      gone[GONE_RING];
 static unsigned gone_next;
 
-static void forget(nvc *n, const nvc_object *o)
+static void
+forget(nvc *n, const nvc_object *o)
 {
     unsigned s;
     gone[gone_next++ % GONE_RING] = o->handle;
@@ -199,7 +212,8 @@ static void forget(nvc *n, const nvc_object *o)
             n->subc_handle[s] = SUBC_GONE;
 }
 
-static int is_gone(nvc *n, u32 handle)
+static int
+is_gone(nvc *n, u32 handle)
 {
     unsigned i;
     for (i = 0; i < n->object_count; i++)
@@ -211,13 +225,15 @@ static int is_gone(nvc *n, u32 handle)
     return 0;
 }
 
-static void stale(nvc *n, const char *what, u32 value)
+static void
+stale(nvc *n, const char *what, u32 value)
 {
     nvc_log(n, "  STALE: %s %08X: its object went at the end of an earlier case or suite", what, value);
     n->case_check = 1;
 }
 
-static nvc_object *object_find(nvc *n, u32 cls, u32 index)
+static nvc_object *
+object_find(nvc *n, u32 cls, u32 index)
 {
     unsigned i;
     for (i = 0; i < n->object_count; i++)
@@ -226,12 +242,16 @@ static nvc_object *object_find(nvc *n, u32 cls, u32 index)
     return 0;
 }
 
-static const char *status_name(u32 status)
+static const char *
+status_name(u32 status)
 {
     switch (status) {
-        case 0: return "OK";
-        case NVC_NO_CALL: return "NO-CALL";
-        default: return "REFUSED";
+        case 0:
+            return "OK";
+        case NVC_NO_CALL:
+            return "NO-CALL";
+        default:
+            return "REFUSED";
     }
 }
 
@@ -243,14 +263,16 @@ static const char *status_name(u32 status)
    PGRAPH on the other channel, and the copy reaches the chip: a case makes its Celsius object before it binds or sets
    what it uses. The NV10 family's 94h and 95h get the same reset (nvHalGrInitDx5_NV10), but no case needs their
    defaults, and the pgraph suite's cases make one before they set what they use (begin_with). */
-static int seeds_context(const nvc *n, u32 cls)
+static int
+seeds_context(const nvc *n, u32 cls)
 {
     return n->chip >= 0x10 && (cls == 0x56 || cls == 0x96);
 }
 
 static void park_pgraph(nvc *n);
 
-u32 nvc_object_try(nvc *n, u32 cls, u32 index)
+u32
+nvc_object_try(nvc *n, u32 cls, u32 index)
 {
     nvc_object *o = object_find(n, cls, index);
     if (n->skipping)
@@ -273,8 +295,7 @@ u32 nvc_object_try(nvc *n, u32 cls, u32 index)
         o->cls          = cls;
         o->index        = index;
         o->generation   = n->generation;
-        o->handle       = 0x4E000000u | (n->generation & 0xF) << 20 | (n->chan & 1) << 16 | (cls & 0xFF) << 8 |
-                    (index & 0xFF);
+        o->handle       = 0x4E000000u | (n->generation & 0xF) << 20 | (n->chan & 1) << 16 | (cls & 0xFF) << 8 | (index & 0xFF);
         o->notify_bound = 0;
         o->user         = 0;
         o->in_case      = n->in_case;
@@ -285,7 +306,8 @@ u32 nvc_object_try(nvc *n, u32 cls, u32 index)
     return o->status ? 0 : o->handle;
 }
 
-u32 nvc_object_get(nvc *n, u32 cls, u32 index)
+u32
+nvc_object_get(nvc *n, u32 cls, u32 index)
 {
     u32 h = nvc_object_try(n, cls, index);
     if (!h)
@@ -293,7 +315,8 @@ u32 nvc_object_get(nvc *n, u32 cls, u32 index)
     return h;
 }
 
-nvc_object *nvc_object_rec(nvc *n, u32 handle)
+nvc_object *
+nvc_object_rec(nvc *n, u32 handle)
 {
     unsigned i;
     for (i = 0; i < n->object_count; i++)
@@ -302,13 +325,15 @@ nvc_object *nvc_object_rec(nvc *n, u32 handle)
     return 0;
 }
 
-u32 nvc_object_status(nvc *n, u32 cls, u32 index)
+u32
+nvc_object_status(nvc *n, u32 cls, u32 index)
 {
     nvc_object *o = object_find(n, cls, index);
     return o ? o->status : NVC_NO_CALL;
 }
 
-void nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
+void
+nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     if (n->dead || n->skipping || n->case_lost)
         return;
@@ -322,17 +347,20 @@ void nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
     n->unsynced = 1;
 }
 
-void nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data)
+void
+nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data)
 {
     nvc_mv(n, subc, mthd, &data, 1);
 }
 
-void nvc_mf(nvc *n, unsigned subc, u32 mthd, float value)
+void
+nvc_mf(nvc *n, unsigned subc, u32 mthd, float value)
 {
     nvc_m(n, subc, mthd, nvc_fbits(value));
 }
 
-void nvc_bind(nvc *n, unsigned subc, u32 handle)
+void
+nvc_bind(nvc *n, unsigned subc, u32 handle)
 {
     if (handle && !n->skipping && !n->dead && is_gone(n, handle)) {
         stale(n, "bind of", handle);
@@ -343,11 +371,12 @@ void nvc_bind(nvc *n, unsigned subc, u32 handle)
     n->subc_handle[subc & 7] = handle;
 }
 
-void nvc_use(nvc *n, unsigned subc, u32 handle)
+void
+nvc_use(nvc *n, unsigned subc, u32 handle)
 {
     unsigned i;
     if (n->case_lost)
-        return;   /* no notifier bind is sent, so none is recorded */
+        return; /* no notifier bind is sent, so none is recorded */
     nvc_bind(n, subc, handle);
     for (i = 0; i < n->object_count; i++) {
         nvc_object *o = &n->objects[i];
@@ -359,7 +388,8 @@ void nvc_use(nvc *n, unsigned subc, u32 handle)
 }
 
 /* Arms a notify on `subc`, sends a NOP and waits: 0 done, the status written, or -1 when nothing came. */
-static int notify_with(nvc *n, unsigned subc, u32 value)
+static int
+notify_with(nvc *n, unsigned subc, u32 value)
 {
     volatile u16 *status = (volatile u16 *) (n->notify.cpu + 0x0E);
     volatile u32 *words  = (volatile u32 *) n->notify.cpu;
@@ -383,7 +413,8 @@ static int notify_with(nvc *n, unsigned subc, u32 value)
     return -1;
 }
 
-static int notify(nvc *n, unsigned subc)
+static int
+notify(nvc *n, unsigned subc)
 {
     return notify_with(n, subc, 0);
 }
@@ -394,7 +425,8 @@ static int notify(nvc *n, unsigned subc)
 
 /* After a stall: a fresh channel, then a context object (19h) set in it. When that does not complete either, the
    chip takes no more work from this boot and the run ends; the runner resumes after this case on a fresh boot. */
-static void channel_lost(nvc *n)
+static void
+channel_lost(nvc *n)
 {
     u32 h;
     nvc_log(n, "  channel stopped taking methods; opening a fresh one");
@@ -424,7 +456,8 @@ static void channel_lost(nvc *n)
    72h; 17h, 57h; 18h, 44h; 19h; 43h; 38h, 88h; 42h, 58h, 59h, 62h; 53h, 5Ah, 5Bh, 93h; 52h, 9Eh. Objects kept for
    later cases made those cases refused, and in a long run they filled the table. Objects of an earlier generation
    went with their channel; refused ones were never made. */
-static void free_objects(nvc *n, int cases_only)
+static void
+free_objects(nvc *n, int cases_only)
 {
     unsigned i = n->object_count, keep = 0;
     while (i--) {
@@ -449,7 +482,8 @@ static void free_objects(nvc *n, int cases_only)
 /* The selected channel runs out what it was sent, on its clip (one made for it where the case made none there), so
    no method left in the push buffer names an object freed after it; a channel that does not is replaced, as after
    a stall, and its objects go with it. `when` names the moment in the log. */
-static void run_out(nvc *n, const char *when)
+static void
+run_out(nvc *n, const char *when)
 {
     nvc_object *clip;
     int         result;
@@ -471,7 +505,8 @@ static void run_out(nvc *n, const char *when)
 }
 
 /* The selected channel's case objects, once it has run out its methods. */
-static void free_channel_case_objects(nvc *n)
+static void
+free_channel_case_objects(nvc *n)
 {
     run_out(n, "end of case");
     free_objects(n, 1);
@@ -479,7 +514,8 @@ static void free_channel_case_objects(nvc *n)
 
 /* A case's free of a class: as at the end of a case, the channel first runs out its methods, which may still bind
    or use the object. */
-void nvc_object_free(nvc *n, u32 cls)
+void
+nvc_object_free(nvc *n, u32 cls)
 {
     unsigned i, keep = 0, live = 0;
     for (i = 0; i < n->object_count; i++)
@@ -502,7 +538,8 @@ void nvc_object_free(nvc *n, u32 cls)
 
 /* A case's objects go when it ends, in both channels: the other one is selected for its frees, as the RM frees an
    object through its channel. */
-static void free_case_objects(nvc *n)
+static void
+free_case_objects(nvc *n)
 {
     unsigned i, chan = n->chan, other = 0;
     free_channel_case_objects(n);
@@ -514,18 +551,21 @@ static void free_case_objects(nvc *n)
     }
 }
 
-void nvc_give_up_channel(nvc *n)
+void
+nvc_give_up_channel(nvc *n)
 {
     if (!n->skipping && !n->dead && !n->case_lost)
         channel_lost(n);
 }
 
-int nvc_sync(nvc *n, unsigned subc, const char *step)
+int
+nvc_sync(nvc *n, unsigned subc, const char *step)
 {
     return nvc_sync_notify(n, subc, 0, step);
 }
 
-int nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step)
+int
+nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step)
 {
     int result;
     if (n->skipping)
@@ -550,7 +590,8 @@ int nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step)
     return result;
 }
 
-int nvc_sync_error(nvc *n, unsigned subc, const char *step)
+int
+nvc_sync_error(nvc *n, unsigned subc, const char *step)
 {
     int result;
     if (n->skipping)
@@ -570,7 +611,8 @@ int nvc_sync_error(nvc *n, unsigned subc, const char *step)
     return -1;
 }
 
-int nvc_raw(nvc *n, const u32 *words, unsigned count)
+int
+nvc_raw(nvc *n, const u32 *words, unsigned count)
 {
     if (!n->push || n->skipping || n->dead || n->case_lost)
         return -1;
@@ -579,7 +621,8 @@ int nvc_raw(nvc *n, const u32 *words, unsigned count)
     return 0;
 }
 
-int nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data)
+int
+nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data)
 {
     char step[32];
     nvc_fmt(step, sizeof(step), "%04X=%08X", mthd, data);
@@ -587,7 +630,8 @@ int nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data)
     return nvc_sync(n, subc, step);
 }
 
-int nvc_kick(nvc *n)
+int
+nvc_kick(nvc *n)
 {
     if (n->dead || n->skipping || n->case_lost)
         return -1;
@@ -597,7 +641,8 @@ int nvc_kick(nvc *n)
 /* ---- two channels ---- */
 
 /* Swaps the selected channel's objects with the parked ones. */
-static void swap_channel(nvc *n)
+static void
+swap_channel(nvc *n)
 {
     static nvc_chan c;
     nvc_copy(c.objects, n->objects, sizeof(c.objects));
@@ -613,7 +658,8 @@ static void swap_channel(nvc *n)
     n->parked     = c;
 }
 
-int nvc_channel(nvc *n, unsigned chan)
+int
+nvc_channel(nvc *n, unsigned chan)
 {
     if (n->skipping)
         return 0;
@@ -631,7 +677,8 @@ int nvc_channel(nvc *n, unsigned chan)
     return 0;
 }
 
-u32 nvc_channel_close(nvc *n, unsigned chan)
+u32
+nvc_channel_close(nvc *n, unsigned chan)
 {
     u32 status;
     if (n->skipping || n->dead)
@@ -648,7 +695,8 @@ u32 nvc_channel_close(nvc *n, unsigned chan)
     return status;
 }
 
-int nvc_fresh_channel(nvc *n)
+int
+nvc_fresh_channel(nvc *n)
 {
     if (nvc_channel(n, 0))
         return -1;
@@ -662,7 +710,8 @@ int nvc_fresh_channel(nvc *n)
 }
 
 /* A NOP with notify on the selected channel's clip object (CLIP_INDEX, subchannel 7). */
-static int clip_sync(nvc *n, const char *step)
+static int
+clip_sync(nvc *n, const char *step)
 {
     const u32 h = nvc_object_try(n, 0x19, CLIP_INDEX);
     if (!h)
@@ -673,7 +722,8 @@ static int clip_sync(nvc *n, const char *step)
 
 /* Takes PGRAPH off the selected channel: its methods are waited for, then the other channel runs a NOP, so PGRAPH
    holds the other channel until the selected one sends again (seeds_context). */
-static void park_pgraph(nvc *n)
+static void
+park_pgraph(nvc *n)
 {
     const unsigned home = n->chan;
     if (n->dead || n->case_lost || !n->rm->select)
@@ -684,7 +734,8 @@ static void park_pgraph(nvc *n)
     nvc_channel(n, home);
 }
 
-u32 nvc_release(nvc *n)
+u32
+nvc_release(nvc *n)
 {
     u32 status;
     if (n->skipping || n->dead || !n->rm->release)
@@ -694,7 +745,8 @@ u32 nvc_release(nvc *n)
     return status;
 }
 
-u64 nvc_cycles(void)
+u64
+nvc_cycles(void)
 {
     u32 lo, hi;
     __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
@@ -706,7 +758,8 @@ u64 nvc_cycles(void)
 static u32 vram_next;
 static u32 sys_next;
 
-u32 nvc_vram_alloc(nvc *n, u32 size, u32 align)
+u32
+nvc_vram_alloc(nvc *n, u32 size, u32 align)
 {
     u32 off = (vram_next + align - 1) & ~(align - 1);
     if (off + size > n->vram.size)
@@ -715,7 +768,8 @@ u32 nvc_vram_alloc(nvc *n, u32 size, u32 align)
     return off;
 }
 
-void nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size)
+void
+nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size)
 {
     const u8 *s = data;
     u32       i;
@@ -726,10 +780,11 @@ void nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size)
     }
     for (i = 0; i < size; i += 4)
         *(volatile u32 *) (n->vram.cpu + offset + i) = (u32) s[i] | (u32) s[i + 1] << 8 | (u32) s[i + 2] << 16
-                                                       | (u32) s[i + 3] << 24;
+            | (u32) s[i + 3] << 24;
 }
 
-u32 nvc_sys_alloc(nvc *n, u32 size, u32 align)
+u32
+nvc_sys_alloc(nvc *n, u32 size, u32 align)
 {
     u32 off = (sys_next + align - 1) & ~(align - 1);
     if (off + size > n->sys.size)
@@ -738,7 +793,8 @@ u32 nvc_sys_alloc(nvc *n, u32 size, u32 align)
     return off;
 }
 
-void nvc_sys_write(nvc *n, u32 offset, const void *data, u32 size)
+void
+nvc_sys_write(nvc *n, u32 offset, const void *data, u32 size)
 {
     const u8 *s = data;
     u32       i;
@@ -746,80 +802,138 @@ void nvc_sys_write(nvc *n, u32 offset, const void *data, u32 size)
         n->sys.cpu[offset + i] = s[i];
 }
 
-u32 nvc_fmt_bpp(u32 fmt)
+u32
+nvc_fmt_bpp(u32 fmt)
 {
     switch (fmt) {
-        case NVC_S_Y8: return 1;
-        case 2: case 3: case 4: case 5: return 2;
-        default: return 4;
+        case NVC_S_Y8:
+            return 1;
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+            return 2;
+        default:
+            return 4;
     }
 }
 
-u32 nvc_fmt_mask(u32 fmt)
+u32
+nvc_fmt_mask(u32 fmt)
 {
     switch (fmt) {
-        case NVC_S_Y8: return 0xFF;
-        case NVC_S_X1R5G5B5_Z: case NVC_S_X1R5G5B5: return 0x7FFF;
-        case NVC_S_R5G6B5: case NVC_S_Y16: return 0xFFFF;
-        case NVC_S_X8R8G8B8_Z: case NVC_S_X8R8G8B8: return 0xFFFFFF;
-        case 8: case 9: return 0x7FFFFFFF;
-        default: return 0xFFFFFFFFu;
+        case NVC_S_Y8:
+            return 0xFF;
+        case NVC_S_X1R5G5B5_Z:
+        case NVC_S_X1R5G5B5:
+            return 0x7FFF;
+        case NVC_S_R5G6B5:
+        case NVC_S_Y16:
+            return 0xFFFF;
+        case NVC_S_X8R8G8B8_Z:
+        case NVC_S_X8R8G8B8:
+            return 0xFFFFFF;
+        case 8:
+        case 9:
+            return 0x7FFFFFFF;
+        default:
+            return 0xFFFFFFFFu;
     }
 }
 
-static u32 expand5(u32 v) { return (v << 3) | (v >> 2); }
-static u32 expand6(u32 v) { return (v << 2) | (v >> 4); }
+static u32
+expand5(u32 v)
+{
+    return (v << 3) | (v >> 2);
+}
+static u32
+expand6(u32 v)
+{
+    return (v << 2) | (v >> 4);
+}
 
-u32 nvc_encode(u32 fmt, u32 argb)
+u32
+nvc_encode(u32 fmt, u32 argb)
 {
     u32 a = argb >> 24, r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
     switch (fmt) {
-        case NVC_S_Y8: return b;
-        case NVC_S_X1R5G5B5_Z: case NVC_S_X1R5G5B5: return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
-        case NVC_S_R5G6B5: return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
-        case NVC_S_Y16: return argb & 0xFFFF;
-        case NVC_S_X8R8G8B8_Z: case NVC_S_X8R8G8B8: return argb & 0xFFFFFF;
-        case 8: case 9: return (a >> 1) << 24 | (argb & 0xFFFFFF);
-        default: return argb;
+        case NVC_S_Y8:
+            return b;
+        case NVC_S_X1R5G5B5_Z:
+        case NVC_S_X1R5G5B5:
+            return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+        case NVC_S_R5G6B5:
+            return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        case NVC_S_Y16:
+            return argb & 0xFFFF;
+        case NVC_S_X8R8G8B8_Z:
+        case NVC_S_X8R8G8B8:
+            return argb & 0xFFFFFF;
+        case 8:
+        case 9:
+            return (a >> 1) << 24 | (argb & 0xFFFFFF);
+        default:
+            return argb;
     }
 }
 
-u32 nvc_decode(u32 fmt, u32 raw)
+u32
+nvc_decode(u32 fmt, u32 raw)
 {
     switch (fmt) {
-        case NVC_S_Y8: return 0xFF000000u | raw * 0x010101u;
-        case NVC_S_X1R5G5B5_Z: case NVC_S_X1R5G5B5:
+        case NVC_S_Y8:
+            return 0xFF000000u | raw * 0x010101u;
+        case NVC_S_X1R5G5B5_Z:
+        case NVC_S_X1R5G5B5:
             return 0xFF000000u | expand5((raw >> 10) & 31) << 16 | expand5((raw >> 5) & 31) << 8 | expand5(raw & 31);
         case NVC_S_R5G6B5:
             return 0xFF000000u | expand5((raw >> 11) & 31) << 16 | expand6((raw >> 5) & 63) << 8 | expand5(raw & 31);
-        case NVC_S_Y16: return 0xFF000000u | (raw >> 8) * 0x010101u;
-        case NVC_S_X8R8G8B8_Z: case NVC_S_X8R8G8B8: return 0xFF000000u | (raw & 0xFFFFFF);
-        case 8: case 9: return ((raw >> 24) & 0x7F) << 25 | (raw & 0xFFFFFF);
-        default: return raw;
+        case NVC_S_Y16:
+            return 0xFF000000u | (raw >> 8) * 0x010101u;
+        case NVC_S_X8R8G8B8_Z:
+        case NVC_S_X8R8G8B8:
+            return 0xFF000000u | (raw & 0xFFFFFF);
+        case 8:
+        case 9:
+            return ((raw >> 24) & 0x7F) << 25 | (raw & 0xFFFFFF);
+        default:
+            return raw;
     }
 }
 
-static u32 read_pixel(nvc *n, const nvc_target *t, u32 x, u32 y)
+static u32
+read_pixel(nvc *n, const nvc_target *t, u32 x, u32 y)
 {
     volatile u8 *p = n->vram.cpu + t->offset + y * t->pitch + x * t->bpp;
     switch (t->bpp) {
-        case 1: return p[0];
-        case 2: return *(volatile u16 *) p;
-        default: return *(volatile u32 *) p;
+        case 1:
+            return p[0];
+        case 2:
+            return *(volatile u16 *) p;
+        default:
+            return *(volatile u32 *) p;
     }
 }
 
-static void write_pixel(nvc *n, const nvc_target *t, u32 x, u32 y, u32 v)
+static void
+write_pixel(nvc *n, const nvc_target *t, u32 x, u32 y, u32 v)
 {
     volatile u8 *p = n->vram.cpu + t->offset + y * t->pitch + x * t->bpp;
     switch (t->bpp) {
-        case 1: p[0] = (u8) v; break;
-        case 2: *(volatile u16 *) p = (u16) v; break;
-        default: *(volatile u32 *) p = v; break;
+        case 1:
+            p[0] = (u8) v;
+            break;
+        case 2:
+            *(volatile u16 *) p = (u16) v;
+            break;
+        default:
+            *(volatile u32 *) p = v;
+            break;
     }
 }
 
-void nvc_target_init(nvc *n, nvc_target *t, u32 fmt, u32 w, u32 h, u32 fill)
+void
+nvc_target_init(nvc *n, nvc_target *t, u32 fmt, u32 w, u32 h, u32 fill)
 {
     u32 x, y;
     t->fmt       = fmt;
@@ -842,36 +956,40 @@ void nvc_target_init(nvc *n, nvc_target *t, u32 fmt, u32 w, u32 h, u32 fill)
         nvc_target_skip_top_byte(t);
 }
 
-void nvc_target_skip_top_byte(nvc_target *t)
+void
+nvc_target_skip_top_byte(nvc_target *t)
 {
     t->compare &= 0x00FFFFFFu;
     t->note = "top byte not compared: model choice";
 }
 
-u32 nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y)
+u32
+nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y)
 {
     return read_pixel(n, t, x, y) & nvc_fmt_mask(t->fmt);
 }
 
-void nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw)
+void
+nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw)
 {
     raw &= nvc_fmt_mask(t->fmt);
     write_pixel(n, t, x, y, raw);
     t->ref[y * t->w + x] = raw;
 }
 
-void nvc_target_pattern(nvc *n, nvc_target *t)
+void
+nvc_target_pattern(nvc *n, nvc_target *t)
 {
     static const u32 colors[8] = { 0xFF202020u, 0xFF4080C0u, 0xFF80C040u, 0xFFC04080u,
                                    0xFF6060E0u, 0xFFE06060u, 0xFF60E060u, 0xFFA0A0A0u };
-    u32 x, y;
+    u32              x, y;
     for (y = 0; y < t->h; y++)
         for (x = 0; x < t->w; x++)
-            nvc_target_set(n, t, x, y, t->fmt == NVC_S_Y8 ? ((x / 4 + y / 4) & 7) * 0x21 + 0x10
-                                                       : nvc_encode(t->fmt, colors[(x / 4 + y / 4) & 7]));
+            nvc_target_set(n, t, x, y, t->fmt == NVC_S_Y8 ? ((x / 4 + y / 4) & 7) * 0x21 + 0x10 : nvc_encode(t->fmt, colors[(x / 4 + y / 4) & 7]));
 }
 
-u32 nvc_morton(u32 x, u32 y, u32 lw, u32 lh)
+u32
+nvc_morton(u32 x, u32 y, u32 lw, u32 lh)
 {
     u32 index = 0, bit = 0, i;
     for (i = 0; i < 11; i++) {
@@ -885,7 +1003,8 @@ u32 nvc_morton(u32 x, u32 y, u32 lw, u32 lh)
 
 /* ---- cases ---- */
 
-void nvc_case_begin(nvc *n, const char *fmt, ...)
+void
+nvc_case_begin(nvc *n, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -907,7 +1026,7 @@ void nvc_case_begin(nvc *n, const char *fmt, ...)
        PFIFO splits into cases. NV3's PIO classes have no NOP. A clip object the RM refuses is the 19h cases' own
        result, not this case's. */
     if (!n->skipping && !n->dead && n->chip >= 4) {
-        u32 h = nvc_object_get(n, 0x19, CLIP_INDEX);
+        u32 h           = nvc_object_get(n, 0x19, CLIP_INDEX);
         n->case_refused = 0;
         if (h) {
             nvc_use(n, 7, h);
@@ -919,13 +1038,15 @@ void nvc_case_begin(nvc *n, const char *fmt, ...)
         plat_sync(n->log);
 }
 
-static void put16(u8 *p, u32 v)
+static void
+put16(u8 *p, u32 v)
 {
     p[0] = (u8) v;
     p[1] = (u8) (v >> 8);
 }
 
-static void put32(u8 *p, u32 v)
+static void
+put32(u8 *p, u32 v)
 {
     put16(p, v);
     put16(p + 2, v >> 16);
@@ -933,7 +1054,8 @@ static void put32(u8 *p, u32 v)
 
 /* Three panels, each pixel doubled: the pixels read back, the reference and the difference (red differs, green
    matches, grey undefined). */
-static void write_bmp(nvc *n, const nvc_target *t)
+static void
+write_bmp(nvc *n, const nvc_target *t)
 {
     static u8 row[3 * 2 * NVC_MAX_W * 3 + 16 + 4];
     char      name[160];
@@ -968,7 +1090,7 @@ static void write_bmp(nvc *n, const nvc_target *t)
         for (x = 0; x < t->w * 2; x++) {
             u32 px = x / 2, k = py * t->w + px;
             u32 got = nvc_decode(t->fmt, t->got[k]), ref = nvc_decode(t->fmt, t->ref[k]);
-            u32 m   = t->compare;
+            u32 m    = t->compare;
             u32 diff = !t->care[k] ? 0x808080 : ((t->got[k] & m) == (t->ref[k] & m) ? 0x00C000 : 0xFF0000);
             u32 cols[3];
             cols[0] = got;
@@ -986,7 +1108,8 @@ static void write_bmp(nvc *n, const nvc_target *t)
     plat_close(f);
 }
 
-static int component_diff(u32 a, u32 b)
+static int
+component_diff(u32 a, u32 b)
 {
     int d = 0, s;
     for (s = 0; s < 32; s += 8) {
@@ -999,7 +1122,8 @@ static int component_diff(u32 a, u32 b)
     return d;
 }
 
-void nvc_log_block(nvc *n, const nvc_target *t, u32 x, u32 y, u32 w, u32 h, const char *what)
+void
+nvc_log_block(nvc *n, const nvc_target *t, u32 x, u32 y, u32 w, u32 h, const char *what)
 {
     char     line[200];
     unsigned at;
@@ -1015,7 +1139,8 @@ void nvc_log_block(nvc *n, const nvc_target *t, u32 x, u32 y, u32 w, u32 h, cons
     }
 }
 
-void nvc_case_end(nvc *n, nvc_target *t)
+void
+nvc_case_end(nvc *n, nvc_target *t)
 {
     u32         differ = 0, cared = 0, first = 0xFFFFFFFFu;
     const char *verdict;
@@ -1080,7 +1205,8 @@ void nvc_case_end(nvc *n, nvc_target *t)
         plat_sync(n->log);
 }
 
-int nvc_check(nvc *n, int ok, const char *fmt, ...)
+int
+nvc_check(nvc *n, int ok, const char *fmt, ...)
 {
     char    what[160];
     va_list ap;
@@ -1095,7 +1221,8 @@ int nvc_check(nvc *n, int ok, const char *fmt, ...)
     return ok;
 }
 
-void nvc_case_skip(nvc *n, const char *why)
+void
+nvc_case_skip(nvc *n, const char *why)
 {
     if (n->skipping)
         return;
@@ -1112,12 +1239,14 @@ void nvc_case_skip(nvc *n, const char *why)
 
 /* ---- surfaces ---- */
 
-u32 nvc_surf2d_class(const nvc *n)
+u32
+nvc_surf2d_class(const nvc *n)
 {
     return n->chip >= 0x10 ? 0x62 : 0x42;
 }
 
-int nvc_surf2d(nvc *n, unsigned subc, u32 fmt, u32 pitch, u32 dst_offset, u32 src_offset)
+int
+nvc_surf2d(nvc *n, unsigned subc, u32 fmt, u32 pitch, u32 dst_offset, u32 src_offset)
 {
     u32 h = nvc_object_get(n, nvc_surf2d_class(n), 0);
     if (!h)
@@ -1137,7 +1266,8 @@ int nvc_surf2d(nvc *n, unsigned subc, u32 fmt, u32 pitch, u32 dst_offset, u32 sr
 static int    sel_argc;
 static char **sel_argv;
 
-int nvc_selected(const char *suite)
+int
+nvc_selected(const char *suite)
 {
     int i;
     if (sel_argc <= 0)
@@ -1150,7 +1280,8 @@ int nvc_selected(const char *suite)
 
 /* The RM's verdict on every graphics class number, by allocation alone: a short first pass for runs where the
    drawing cases cannot all be reached. It runs only when named. */
-static void s_rm(nvc *n, int phase)
+static void
+s_rm(nvc *n, int phase)
 {
     static const u8 classes[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x17, 0x18, 0x19, 0x1C, 0x1D, 0x1E, 0x1F, 0x21,
                                   0x36, 0x37, 0x38, 0x39, 0x42, 0x43, 0x44, 0x48, 0x4A, 0x4B, 0x52, 0x53, 0x54,
@@ -1180,15 +1311,20 @@ static void s_rm(nvc *n, int phase)
     }
 }
 
-static const nvc_suite nvc_suites_rm[] = { { "rm", s_rm }, { 0, 0 } };
+static const nvc_suite nvc_suites_rm[] = {
+    { "rm", s_rm },
+    { 0,    0    }
+};
 
-static int named(const char *suite)
+static int
+named(const char *suite)
 {
     return sel_argc > 0 && nvc_selected(suite);
 }
 
 /* Suites that run only when named: the RM census, and the PGRAPH and PFIFO error suites, which stop channels. */
-static int named_only(const nvc_suite *s)
+static int
+named_only(const nvc_suite *s)
 {
     const nvc_suite *p;
     if (s->run == s_rm)
@@ -1199,7 +1335,8 @@ static int named_only(const nvc_suite *s)
     return 0;
 }
 
-static void run_suites(nvc *n, const nvc_suite *s, int phase)
+static void
+run_suites(nvc *n, const nvc_suite *s, int phase)
 {
     for (; s->name; s++) {
         if (named_only(s) ? !named(s->name) : !nvc_selected(s->name))
@@ -1217,15 +1354,17 @@ static void run_suites(nvc *n, const nvc_suite *s, int phase)
     }
 }
 
-int nvc_run(nvc *n, int argc, char **argv)
+int
+nvc_run(nvc *n, int argc, char **argv)
 {
     /* The two-channel list is last: its final case frees the client. */
-    static const nvc_suite *const lists[] = { nvc_suites_rm,     nvc_suites_2d,   nvc_suites_3d,
+    static const nvc_suite *const lists[] = { nvc_suites_rm, nvc_suites_2d, nvc_suites_3d,
                                               nvc_suites_pgraph, nvc_suites_chan, 0 };
     return nvc_run_lists(n, argc, argv, lists);
 }
 
-int nvc_run_lists(nvc *n, int argc, char **argv, const nvc_suite *const *lists)
+int
+nvc_run_lists(nvc *n, int argc, char **argv, const nvc_suite *const *lists)
 {
     unsigned i;
     int      phase;
@@ -1250,12 +1389,14 @@ int nvc_run_lists(nvc *n, int argc, char **argv, const nvc_suite *const *lists)
 
 /* ---- front-end arguments ---- */
 
-static u32 parse_hex(const char *s)
+static u32
+parse_hex(const char *s)
 {
     u32 v = 0;
     for (; *s; s++) {
         u32 d = *s >= '0' && *s <= '9' ? (u32) (*s - '0') : *s >= 'a' && *s <= 'f' ? (u32) (*s - 'a' + 10)
-              : *s >= 'A' && *s <= 'F' ? (u32) (*s - 'A' + 10) : 16;
+            : *s >= 'A' && *s <= 'F'                                               ? (u32) (*s - 'A' + 10)
+                                                                                   : 16;
         if (d > 15)
             break;
         v = v * 16 + d;
@@ -1263,7 +1404,8 @@ static u32 parse_hex(const char *s)
     return v;
 }
 
-static u32 parse_dec(const char *s)
+static u32
+parse_dec(const char *s)
 {
     u32 v = 0;
     for (; *s >= '0' && *s <= '9'; s++)
@@ -1271,7 +1413,8 @@ static u32 parse_dec(const char *s)
     return v;
 }
 
-int nvc_args(nvc *n, int argc, char **argv)
+int
+nvc_args(nvc *n, int argc, char **argv)
 {
     static char outdir[128], logname[160];
     int         i, rest = 0;

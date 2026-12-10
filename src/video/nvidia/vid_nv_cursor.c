@@ -42,8 +42,7 @@ nv_has_cursor(const nv_t *d)
 static uint32_t
 nv_cursor_crtc_address(const svga_t *svga)
 {
-    return (((uint32_t) svga->crtc[0x2f] << 24) | ((uint32_t) (svga->crtc[0x30] & 0x7f) << 17) |
-            ((uint32_t) (svga->crtc[0x31] & 0xfc) << 9)) & svga->vram_mask;
+    return (((uint32_t) svga->crtc[0x2f] << 24) | ((uint32_t) (svga->crtc[0x30] & 0x7f) << 17) | ((uint32_t) (svga->crtc[0x31] & 0xfc) << 9)) & svga->vram_mask;
 }
 
 static void nv_cursor_ramin_update(nv_t *d, uint32_t offset);
@@ -58,9 +57,9 @@ nv_cursor_crtc_update(nv_t *d)
 
     if (svga->crtc[0x30] & 0x80) {
         cursor->cur_xsize = cursor->cur_ysize = 32;
-        cursor->pitch    = 64;
-        cursor->addr     = nv_cursor_crtc_address(svga);
-        d->cursor.in_ramin = 0;
+        cursor->pitch                         = 64;
+        cursor->addr                          = nv_cursor_crtc_address(svga);
+        d->cursor.in_ramin                    = 0;
     } else
         nv_cursor_ramin_update(d, nv_cursor_crtc_address(svga));
     cursor->ena = svga->crtc[0x31] & 1;
@@ -102,44 +101,40 @@ nv_cursor_ramin_update(nv_t *d, uint32_t offset)
 static int
 nv10_cursor_alike(const hwcursor_t *a, const hwcursor_t *b)
 {
-    return a->x == b->x && a->cur_xsize == b->cur_xsize && a->cur_ysize == b->cur_ysize && a->v_acc == b->v_acc &&
-           a->addr == b->addr && a->pitch == b->pitch;
+    return a->x == b->x && a->cur_xsize == b->cur_xsize && a->cur_ysize == b->cur_ysize && a->v_acc == b->v_acc && a->addr == b->addr && a->pitch == b->pitch;
 }
 
 void
 nv10_cursor_update(nv_t *d)
 {
-    svga_t *svga = &d->svga;
-    hwcursor_t *cursor = &svga->hwcursor;
-    const uint32_t config = d->cursor_config;
-    const int was_enabled = cursor->ena;
-    const int x = d->cursor_position & 0xfff;
-    const int y = (d->cursor_position >> 16) & 0xfff;
+    svga_t        *svga        = &d->svga;
+    hwcursor_t    *cursor      = &svga->hwcursor;
+    const uint32_t config      = d->cursor_config;
+    const int      was_enabled = cursor->ena;
+    const int      x           = d->cursor_position & 0xfff;
+    const int      y           = (d->cursor_position >> 16) & 0xfff;
 
     cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
     if (d->chip->cursor_ramin) {
         // The RIVA 128's: CR30-31 give the offset.
-        nv_cursor_ramin_update(d, ((uint32_t) (svga->crtc[0x30] & 0x7f) << 16) |
-                                      ((uint32_t) (svga->crtc[0x31] & 0xf8) << 8));
+        nv_cursor_ramin_update(d, ((uint32_t) (svga->crtc[0x30] & 0x7f) << 16) | ((uint32_t) (svga->crtc[0x31] & 0xf8) << 8));
         cursor->ena = svga->crtc[0x31] & 1;
     } else if (d->chip->cursor_crtc)
         nv_cursor_crtc_update(d);
     else {
         // A chip without the 32-bit cursor shows none when it is asked for one.
-        const int bpp32 = (config & NV10_CURSOR_BPP32) && d->chip->cursor_argb;
+        const int bpp32   = (config & NV10_CURSOR_BPP32) && d->chip->cursor_argb;
         cursor->cur_xsize = (config & NV10_CURSOR_WIDTH_64) ? 64 : 32;
         cursor->cur_ysize = (config & NV10_CURSOR_HEIGHT_64) ? 64 : 32;
-        cursor->pitch = cursor->cur_xsize * (bpp32 ? 4 : 2);
-        cursor->addr = d->cursor_offset;
-        cursor->ena = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) &&
-                      (config & NV10_CURSOR_VRAM) && (bpp32 || !(config & NV10_CURSOR_BPP32));
+        cursor->pitch     = cursor->cur_xsize * (bpp32 ? 4 : 2);
+        cursor->addr      = d->cursor_offset;
+        cursor->ena       = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) && (config & NV10_CURSOR_VRAM) && (bpp32 || !(config & NV10_CURSOR_BPP32));
     }
     // A double-scanned mode's cursor shows each row on two lines from twice the position's line, whose unit is the
     // mode's line: CR31 bit 1 on the TNT and later, or CURSOR_CONFIG bit 4 on the GeForce (71.89 sets only CR31's on
     // an NV10, nouveau both); v_acc keeps the shift.
-    cursor->v_acc = (d->chip->cursor_crtc || d->chip->cursor) &&
-                    ((svga->crtc[0x31] & 2) || (d->chip->cursor && (config & NV10_CURSOR_DOUBLE_SCAN)));
-    cursor->y = (y - ((y & 0x800) ? 0x1000 : 0)) * (1 << cursor->v_acc);
+    cursor->v_acc = (d->chip->cursor_crtc || d->chip->cursor) && ((svga->crtc[0x31] & 2) || (d->chip->cursor && (config & NV10_CURSOR_DOUBLE_SCAN)));
+    cursor->y     = (y - ((y & 0x800) ? 0x1000 : 0)) * (1 << cursor->v_acc);
     cursor->cur_ysize <<= cursor->v_acc;
     cursor->yoff = MAX(0, -cursor->y);
     if (cursor->ena || was_enabled)
@@ -157,9 +152,9 @@ nv10_cursor_row(const hwcursor_t *cursor, int line)
 void
 nv10_cursor_draw(svga_t *svga, int displine)
 {
-    const nv_t *d = svga->priv;
-    const hwcursor_t *latch = &svga->hwcursor_latch;
-    bitmap_t *target = svga->monitor->target_buffer;
+    const nv_t       *d      = svga->priv;
+    const hwcursor_t *latch  = &svga->hwcursor_latch;
+    bitmap_t         *target = svga->monitor->target_buffer;
     // The shared cursor hook subtracts the hidden rows from the output line.
     const int target_y = (displine + latch->yoff) & 2047;
     if (target_y >= target->h)
@@ -168,7 +163,7 @@ nv10_cursor_draw(svga_t *svga, int displine)
     gfx3d_cursor_t cursor = d->cursor.composite;
     if (!nv10_cursor_alike(latch, &d->cursor.described))
         nv10_cursor_describe(d, latch, &cursor);
-    cursor.x_shift = nv_pixel_shift(d);
+    cursor.x_shift   = nv_pixel_shift(d);
     const int origin = nv_scanout_origin(svga);
     nv_gfx3d_compose_cursor(d, &cursor, nv10_cursor_row(latch, latch->cur_ysize - svga->hwcursor_on),
                             target->line[target_y] + origin, MAX(0, -origin) >> cursor.x_shift,
@@ -183,11 +178,20 @@ nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value)
     if (addr == NV10_PCRTC_GPIO && d->chip->pcrtc_gpio == NV_PCRTC_GPIO_ALIAS)
         addr = NV10_CURSOR_CONFIG;
     switch (addr) {
-        case NV10_CURSOR_OFFSET: *value = d->cursor_offset; return 1;
-        case NV10_CURSOR_CONFIG: *value = d->cursor_config; return 1;
-        case NV10_CURSOR_POSITION: *value = d->cursor_position; return 1;
-        case NV10_CURSYNC: *value = d->cursor_sync; return 1;
-        default: return 0;
+        case NV10_CURSOR_OFFSET:
+            *value = d->cursor_offset;
+            return 1;
+        case NV10_CURSOR_CONFIG:
+            *value = d->cursor_config;
+            return 1;
+        case NV10_CURSOR_POSITION:
+            *value = d->cursor_position;
+            return 1;
+        case NV10_CURSYNC:
+            *value = d->cursor_sync;
+            return 1;
+        default:
+            return 0;
     }
 }
 
@@ -209,18 +213,22 @@ nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value)
             d->cursor_config = value;
             nv10_cursor_update(d);
             return 1;
-        case NV10_CURSOR_POSITION: {
-            const uint32_t position = d->cursor_position;
-            d->cursor_position      = value & 0x0fff0fff;
-            nv10_cursor_update(d);
-            // The instance memory cursor's host learns of a move as of a display change.
-            if (d->chip->cursor_ramin && position != d->cursor_position)
-                nv_vga_recalctimings(d);
-            return 1;
-        }
+        case NV10_CURSOR_POSITION:
+            {
+                const uint32_t position = d->cursor_position;
+                d->cursor_position      = value & 0x0fff0fff;
+                nv10_cursor_update(d);
+                // The instance memory cursor's host learns of a move as of a display change.
+                if (d->chip->cursor_ramin && position != d->cursor_position)
+                    nv_vga_recalctimings(d);
+                return 1;
+            }
         // Storage: the svga core latches the cursor at each frame's start, so updates apply between frames whatever
         // bit 25 says, as with it set.
-        case NV10_CURSYNC: d->cursor_sync = value; return 1;
-        default: return 0;
+        case NV10_CURSYNC:
+            d->cursor_sync = value;
+            return 1;
+        default:
+            return 0;
     }
 }

@@ -39,14 +39,14 @@ nv_ptimer_update(nv_t *d)
 {
     const uint64_t now = tsc;
     if (now > d->ptimer_tsc) {
-        const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
-        const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
+        const double   elapsed     = (double) (now - d->ptimer_tsc) / cpuclock;
+        const double   accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
         const uint64_t whole_ticks = (uint64_t) accumulated;
         if (nv4_ptimer_running(d) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
             d->ptimer_intr = 1;
             nv_pmc_update_irq(d);
         }
-        d->ptimer_ticks = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
+        d->ptimer_ticks    = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
         d->ptimer_fraction = accumulated - whole_ticks;
     }
     d->ptimer_tsc = now;
@@ -56,8 +56,7 @@ void
 nv_ptimer_schedule(nv_t *d)
 {
     const double frequency = nv4_ptimer_frequency(d);
-    if (!frequency || !nv4_ptimer_running(d) || d->ptimer_intr ||
-        (d->chip->ptimer_wake_on_enable && !(d->ptimer_intr_enable & 1))) {
+    if (!frequency || !nv4_ptimer_running(d) || d->ptimer_intr || (d->chip->ptimer_wake_on_enable && !(d->ptimer_intr_enable & 1))) {
         timer_disable(&d->ptimer_event);
         return;
     }
@@ -98,17 +97,22 @@ nv_ptimer_read(nv_t *d, uint32_t addr, int completes)
             if (d->chip->ptimer_wake_on_enable)
                 nv_ptimer_update(d);
             return d->ptimer_intr;
-        case NV3_PTIMER_INTR_ENABLE: return d->ptimer_intr_enable;
-        case NV3_PTIMER_CLOCK_DIV: return d->ptimer_div;
-        case NV3_PTIMER_CLOCK_MUL: return d->ptimer_mul;
+        case NV3_PTIMER_INTR_ENABLE:
+            return d->ptimer_intr_enable;
+        case NV3_PTIMER_CLOCK_DIV:
+            return d->ptimer_div;
+        case NV3_PTIMER_CLOCK_MUL:
+            return d->ptimer_mul;
         case NV3_PTIMER_TIME_LOW:
             nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks << 5);
         case NV3_PTIMER_TIME_HIGH:
             nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks >> 27);
-        case NV3_PTIMER_ALARM: return d->ptimer_alarm;
-        default: return 0;
+        case NV3_PTIMER_ALARM:
+            return d->ptimer_alarm;
+        default:
+            return 0;
     }
 }
 
@@ -155,7 +159,8 @@ nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
             d->ptimer_alarm = value & ~31u;
             nv_ptimer_schedule(d);
             break;
-        default: break;
+        default:
+            break;
     }
 }
 

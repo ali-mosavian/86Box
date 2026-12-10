@@ -40,13 +40,13 @@ const uint32_t nv4_vga_aliases[][2] = {
     { 0x6013b0, 0x6013df },
     { 0x0c03c0, 0x0c03cf },
     { 0x6813c6, 0x6813c9 },
-    { 0, 0 }
+    { 0,        0        }
 };
 
 uint16_t
 nv_vga_alias(const nv_t *d, uint32_t addr)
 {
-    for (const uint32_t (*range)[2] = d->chip->vga_aliases; range && (*range)[1]; range++)
+    for (const uint32_t(*range)[2] = d->chip->vga_aliases; range && (*range)[1]; range++)
         if (addr >= (*range)[0] && addr <= (*range)[1])
             return addr & 0xfff;
     return 0;
@@ -97,8 +97,7 @@ nv_vga_extend_timing(svga_t *s)
     const uint32_t end_mask = (s->hblank_end_val & 0x40) ? 0x7f : 0x3f;
     if ((s->hblankstart & end_mask) == ((uint32_t) s->hblank_end_val & end_mask))
         s->hblank_end_val = (int) (((s->hblankstart + end_mask + 1) & 0x7f) | 0x80);
-    else if (!(s->hblank_end_val & 0x40) &&
-             s->hblankstart + (((uint32_t) s->hblank_end_val - s->hblankstart) & 0x7f) < (uint32_t) s->htotal)
+    else if (!(s->hblank_end_val & 0x40) && s->hblankstart + (((uint32_t) s->hblank_end_val - s->hblankstart) & 0x7f) < (uint32_t) s->htotal)
         s->hblank_end_val |= 0x80;
     if (s->split == 0x400)
         s->split = 0xffffff;
@@ -137,13 +136,11 @@ nv_vga_scanout_bandwidth(nv_t *d, double pixel_clock)
     const svga_t *s = &d->svga;
 
     d->scanout_bandwidth = 0;
-    if (!(s->crtc[0x28] & 3) || s->scrblank || !(s->crtc[0x17] & 0x80) || !s->attr_palette_enable || s->htotal <= 0 ||
-        s->hdisp_time <= 0 || s->vtotal <= 0 || s->dispend <= 0)
+    if (!(s->crtc[0x28] & 3) || s->scrblank || !(s->crtc[0x17] & 0x80) || !s->attr_palette_enable || s->htotal <= 0 || s->hdisp_time <= 0 || s->vtotal <= 0 || s->dispend <= 0)
         return;
     const uint64_t hactive = s->hdisp_time < s->htotal ? s->hdisp_time : s->htotal;
     const uint64_t vactive = s->dispend < s->vtotal ? s->dispend : s->vtotal;
-    d->scanout_bandwidth   = (uint32_t) ((uint64_t) pixel_clock * ((s->bpp + 7) / 8) * hactive * vactive /
-                                       ((uint64_t) s->htotal * s->vtotal));
+    d->scanout_bandwidth   = (uint32_t) ((uint64_t) pixel_clock * ((s->bpp + 7) / 8) * hactive * vactive / ((uint64_t) s->htotal * s->vtotal));
 }
 
 /* The AR13 the attribute controller pans by: what was written in VGA scanout, nothing with CR28 selecting an extended
@@ -261,8 +258,8 @@ nv_vga_render_off(svga_t *s)
         s->firstline_draw = s->displine;
     s->lastline_draw = s->displine;
     const int origin = nv_scanout_origin(s);
-    const int x = MAX(origin, 0);
-    const int width = s->hdisp + origin - x;
+    const int x      = MAX(origin, 0);
+    const int width  = s->hdisp + origin - x;
     if (width > 0)
         memset(&s->monitor->target_buffer->line[line][x], 0, (size_t) width * sizeof(uint32_t));
 }
@@ -281,8 +278,8 @@ nv_vga_character_width(const svga_t *s)
 static void
 nv_vga_update_palette(nv_t *d)
 {
-    svga_t *s = &d->svga;
-    s->lut_map = 0;
+    svga_t *s           = &d->svga;
+    s->lut_map          = 0;
     d->direct_color_bpp = 0;
     if ((s->crtc[0x28] & 3) < 2 || !(d->ramdac_general & NV10_PRAMDAC_PALETTE))
         return;
@@ -296,12 +293,10 @@ static uint32_t
 nv_vga_palette_color(svga_t *s, uint16_t color, uint8_t bpp)
 {
     const unsigned green_bits = bpp == 15 ? 5 : 6;
-    const unsigned red = (color >> (5 + green_bits)) & 0x1f;
-    const unsigned green = (color >> 5) & ((1u << green_bits) - 1);
-    const unsigned blue = color & 0x1f;
-    return svga_lookup_lut_ram(s, makecol32((red << 3) | (red >> 2),
-                                            (green << (8 - green_bits)) | (green >> (2 * green_bits - 8)),
-                                            (blue << 3) | (blue >> 2)));
+    const unsigned red        = (color >> (5 + green_bits)) & 0x1f;
+    const unsigned green      = (color >> 5) & ((1u << green_bits) - 1);
+    const unsigned blue       = color & 0x1f;
+    return svga_lookup_lut_ram(s, makecol32((red << 3) | (red >> 2), (green << (8 - green_bits)) | (green >> (2 * green_bits - 8)), (blue << 3) | (blue >> 2)));
 }
 
 /* Works out the colours for the depth and returns the pixel's. Out of line, so the per-pixel path below stays a few
@@ -342,11 +337,11 @@ nv_vga_recalc(svga_t *s)
 {
     nv_t *d = s->priv;
     nv_pcrtc_start_changed(d);
-    const unsigned bank_shift = s->chain4 || d->chip->vga_bank_planar_32k ? 15 : 13;
-    s->read_bank = (uint32_t) s->crtc[0x1e] << bank_shift;
-    s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
+    const unsigned bank_shift   = s->chain4 || d->chip->vga_bank_planar_32k ? 15 : 13;
+    s->read_bank                = (uint32_t) s->crtc[0x1e] << bank_shift;
+    s->write_bank               = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
-    d->scanout_remap = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
+    d->scanout_remap            = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
     // The window and scanout agree: the video BIOS's VBE modes draw through the window into a tile region a driver
     // left on (71.84's full-screen DOS box) and are scanned out through it.
     s->translate_address = d->scanout_remap ? nv10_window_address : NULL;
@@ -364,16 +359,16 @@ nv_vga_recalc(svga_t *s)
         s->scrollcache = s->half_pixel = 0;
     if (pixel_format) {
         const int rgb555 = nv_pramdac_rgb555(d);
-        s->lowres = 0;
-        s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16) : 32;
-        s->render = pixel_format == 1 ? svga_render_8bpp_highres :
-                    pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
-                    svga_render_32bpp_highres;
+        s->lowres        = 0;
+        s->bpp           = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16)
+                                                                     : 32;
+        s->render        = pixel_format == 1 ? svga_render_8bpp_highres : pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres)
+                                                                                            : svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
         // Eight pixels a character clock, whatever SR01 bit 3 says: ASUS's TNT2 and GeForce2 BIOSes set it in their
         // 320- and 400-wide modes, with a VPLL at half the 640-wide modes' rate already.
         if (!s->scrblank && (s->crtc[0x17] & 0x80) && s->dots_per_clock != 8) {
-            s->hdisp = s->hdisp / s->dots_per_clock * 8;
+            s->hdisp          = s->hdisp / s->dots_per_clock * 8;
             s->dots_per_clock = 8;
         }
     }
@@ -383,7 +378,7 @@ nv_vga_recalc(svga_t *s)
         const unsigned dots = pixel_format ? 8 : nv_vga_character_width(s);
         s->hdisp *= dots;
         s->dots_per_clock = dots;
-        s->render = nv_vga_render_off;
+        s->render         = nv_vga_render_off;
     }
     if (d->chip->crtc_timing_extensions) {
         nv_vga_extend_timing(s);
@@ -401,17 +396,16 @@ nv_vga_recalc(svga_t *s)
 uint8_t
 nv4_rma_in(nv_t *d, uint16_t port)
 {
-    svga_t *s = &d->svga;
+    svga_t        *s      = &d->svga;
     const unsigned window = s->crtc[0x38] & 0xf;
-    const unsigned lane = port & 3;
+    const unsigned lane   = port & 3;
     if (window == 1)
         return 0x2b16d065u >> (lane * 8);
     if (window == 3)
         return d->rma_address >> (lane * 8);
     if (window == 5) {
         const uint32_t address = (d->rma_address & ~3u) + lane;
-        const uint8_t value = address < NV4_APERTURE_SIZE ? nv_mmio_read_register(d, address) :
-                              s->vram[nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE)];
+        const uint8_t  value   = address < NV4_APERTURE_SIZE ? nv_mmio_read_register(d, address) : s->vram[nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE)];
         if (d->trace_bus)
             always_log("NV MMIO R RMA off=%08x size=1 value=%02x\n", address, value);
         return value;
@@ -422,10 +416,10 @@ nv4_rma_in(nv_t *d, uint16_t port)
 void
 nv4_rma_out(nv_t *d, uint16_t port, uint8_t value)
 {
-    svga_t *s = &d->svga;
+    svga_t        *s      = &d->svga;
     const unsigned window = s->crtc[0x38] & 0xf;
-    const unsigned lane = port & 3;
-    const unsigned shift = lane * 8;
+    const unsigned lane   = port & 3;
+    const unsigned shift  = lane * 8;
     if (window == 3)
         d->rma_address = (d->rma_address & ~(0xffu << shift)) | ((uint32_t) value << shift);
     else if (window == 7) {
@@ -456,7 +450,7 @@ nv_vga_crtc_write(svga_t *s, uint8_t value)
         return;
     if ((s->crtcreg == 7) && (s->crtc[0x11] & 0x80))
         value = (s->crtc[7] & ~0x10) | (value & 0x10);
-    const uint8_t old    = s->crtc[s->crtcreg];
+    const uint8_t old   = s->crtc[s->crtcreg];
     s->crtc[s->crtcreg] = value;
     if ((old == value) || ((s->crtcreg >= 0xe) && (s->crtcreg <= 0x10)))
         return;
@@ -501,16 +495,19 @@ static int
 nv_vga_extended_writable(const nv_t *d)
 {
     switch (d->chip->crtc_lock) {
-        case NV_CRTC_LOCK_SR06: return d->crtc_unlocked;
-        case NV_CRTC_LOCK_CR1F: return d->crtc_unlocked == 3;
-        default: return 1;
+        case NV_CRTC_LOCK_SR06:
+            return d->crtc_unlocked;
+        case NV_CRTC_LOCK_CR1F:
+            return d->crtc_unlocked == 3;
+        default:
+            return 1;
     }
 }
 
 uint8_t
 nv_vga_in(uint16_t port, void *priv)
 {
-    nv_t *d = priv;
+    nv_t   *d = priv;
     svga_t *s = &d->svga;
     if (port >= 0x3d0 && port <= 0x3d3)
         return d->chip->crtc_lock == NV_CRTC_LOCK_SR06 && !d->crtc_unlocked ? 0xff : d->chip->rma_in(d, port);
@@ -530,7 +527,8 @@ nv_vga_in(uint16_t port, void *priv)
             return 0;
         if (s->crtcreg >= 0x19 && nv_vga_extended_in(d, s->crtcreg, &value))
             return value;
-        void *ddc_gpio = s->crtcreg == 0x3e ? d->ddc_gpio : s->crtcreg == 0x36 ? d->secondary_ddc_gpio : NULL;
+        void *ddc_gpio = s->crtcreg == 0x3e ? d->ddc_gpio : s->crtcreg == 0x36 ? d->secondary_ddc_gpio
+                                                                               : NULL;
         if (ddc_gpio)
             return (i2c_gpio_get_scl(ddc_gpio) << 2) | (i2c_gpio_get_sda(ddc_gpio) << 3);
         return s->crtc[s->crtcreg];
@@ -543,7 +541,7 @@ nv_vga_in(uint16_t port, void *priv)
 void
 nv_vga_out(uint16_t port, uint8_t value, void *priv)
 {
-    nv_t *d = priv;
+    nv_t   *d = priv;
     svga_t *s = &d->svga;
     // Every port write; an attribute write adds the index and the flip-flop it meets (FF=0: this byte is an index).
     if (d->trace && port == 0x3c0)
@@ -568,7 +566,8 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
         s->crtcreg = value;
     else if (port == 0x3d5) {
         if (s->crtcreg == 0x1f && d->chip->crtc_lock == NV_CRTC_LOCK_CR1F) {
-            d->crtc_unlocked = value == 0x57 ? 3 : value == 0x75 ? 1 : 0;
+            d->crtc_unlocked = value == 0x57 ? 3 : value == 0x75 ? 1
+                                                                 : 0;
             return;
         }
         if (s->crtcreg >= 0x19 && !nv_vga_extended_writable(d))
@@ -587,12 +586,12 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
                 nv10_cursor_crtc_write(d, s->crtcreg);
                 return;
             }
-            if (((d->chip->cursor_ramin || d->chip->cursor_crtc) && (s->crtcreg == 0x30 || s->crtcreg == 0x31)) ||
-                (d->chip->cursor_crtc && s->crtcreg == 0x2f)) {
+            if (((d->chip->cursor_ramin || d->chip->cursor_crtc) && (s->crtcreg == 0x30 || s->crtcreg == 0x31)) || (d->chip->cursor_crtc && s->crtcreg == 0x2f)) {
                 nv10_cursor_update(d);
                 return;
             }
-            void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio : NULL;
+            void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio
+                                                                                   : NULL;
             if (ddc_gpio)
                 i2c_gpio_set(ddc_gpio, !!(value & 0x20), !!(value & 0x10));
             else if (s->crtcreg != 0x38 && s->crtcreg != 0x3e)

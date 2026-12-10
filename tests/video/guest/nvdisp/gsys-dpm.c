@@ -15,7 +15,8 @@
 const char gsys_name[]  = "gsys-dpm";
 const int  gsys_program = 2;
 
-static void bars(HDC dc)
+static void
+bars(HDC dc)
 {
     static const int order[] = { GSYS_WHITE, GSYS_YELLOW, GSYS_CYAN, GSYS_GREEN, GSYS_MAGENTA, GSYS_RED, GSYS_BLUE };
     int              i;
@@ -27,13 +28,15 @@ static void bars(HDC dc)
     }
 }
 
-static void monitor(int level)
+static void
+monitor(int level)
 {
     LRESULT r = SendMessageA(gsys_wnd, WM_SYSCOMMAND, SC_MONITORPOWER, (LPARAM) level);
     gsys_log("SC_MONITORPOWER %d: %ld", level, (long) r);
 }
 
-static void blank(int step, int level, const char *what)
+static void
+blank(int step, int level, const char *what)
 {
     gsys_step(step, GSYS_BLANK, what);
     monitor(level);
@@ -42,13 +45,15 @@ static void blank(int step, int level, const char *what)
     gsys_repaint();
 }
 
-static void log_mode(const char *what, const DEVMODEA *m)
+static void
+log_mode(const char *what, const DEVMODEA *m)
 {
     gsys_log("%s: %lux%lu, %lu bits, %lu Hz, flags %08lX", what, m->dmPelsWidth, m->dmPelsHeight, m->dmBitsPerPel,
              m->dmDisplayFrequency, m->dmDisplayFlags);
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
     DEVMODEA now, m, found;
     DWORD    i, modes = 0, interlaced = 0;
@@ -83,11 +88,11 @@ int gsys_main(int argc, char **argv)
     m = now;
     m.dmFields |= DM_DISPLAYFLAGS;
     m.dmDisplayFlags = DM_INTERLACED;
-    r = ChangeDisplaySettingsA(&m, CDS_TEST);
+    r                = ChangeDisplaySettingsA(&m, CDS_TEST);
     gsys_log("current mode with DM_INTERLACED, CDS_TEST: %ld", (long) r);
     if (interlaced) {
         found.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
-        r = ChangeDisplaySettingsA(&found, CDS_FULLSCREEN);
+        r              = ChangeDisplaySettingsA(&found, CDS_FULLSCREEN);
         log_mode("set interlaced mode", &found);
         gsys_log("ChangeDisplaySettings: %ld", (long) r);
         if (r == DISP_CHANGE_SUCCESSFUL) {

@@ -25,7 +25,7 @@ nv_pfb_init(nv_t *d)
     if (!d->chip->tiling)
         return 1;
     const unsigned blocks = d->chip->vram_size / NV10_TILE_BLOCK;
-    d->fb_map.blocks = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
+    d->fb_map.blocks      = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
     if (!d->fb_map.blocks)
         return 0;
     d->graph_map.blocks = d->fb_map.blocks + blocks;
@@ -53,10 +53,10 @@ nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length)
     if (!d->graph_map.active)
         return length;
     // A block whose entry swaps its parts is contiguous only within a part (gfx3d.h gfx3d_memory_t).
-    const uint32_t swap = d->graph_map.blocks[*address >> NV10_TILE_BLOCK_SHIFT] & (NV10_TILE_BLOCK - 1);
-    const unsigned part = swap ? swap & -swap : NV10_TILE_BLOCK;
+    const uint32_t swap       = d->graph_map.blocks[*address >> NV10_TILE_BLOCK_SHIFT] & (NV10_TILE_BLOCK - 1);
+    const unsigned part       = swap ? swap & -swap : NV10_TILE_BLOCK;
     const unsigned contiguous = part - (*address & (part - 1));
-    *address = nv10_pfb_map_address(&d->graph_map, *address);
+    *address                  = nv10_pfb_map_address(&d->graph_map, *address);
     return MIN(length, contiguous);
 }
 
@@ -81,10 +81,14 @@ nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset)
 {
     const nv10_tile_t *tile = &tiles[offset >> 4];
     switch (offset & 15) {
-        case 0: return tile->base;
-        case 4: return tile->limit;
-        case 8: return tile->pitch;
-        default: return nv10_tile_status(tile);
+        case 0:
+            return tile->base;
+        case 4:
+            return tile->limit;
+        case 8:
+            return tile->pitch;
+        default:
+            return nv10_tile_status(tile);
     }
 }
 
@@ -92,12 +96,22 @@ static int
 nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
 {
     nv10_tile_t *tile = &tiles[offset >> 4];
-    uint32_t *field;
+    uint32_t    *field;
     switch (offset & 15) {
-        case 0: field = &tile->base; value &= NV10_TILE_ENABLE | NV10_TILE_ADDRESS; break;
-        case 4: field = &tile->limit; value &= NV10_TILE_ADDRESS; break;
-        case 8: field = &tile->pitch; value &= 0xff00u; break;
-        default: return 0;
+        case 0:
+            field = &tile->base;
+            value &= NV10_TILE_ENABLE | NV10_TILE_ADDRESS;
+            break;
+        case 4:
+            field = &tile->limit;
+            value &= NV10_TILE_ADDRESS;
+            break;
+        case 8:
+            field = &tile->pitch;
+            value &= 0xff00u;
+            break;
+        default:
+            return 0;
     }
     if (value == *field)
         return 0;
@@ -120,39 +134,38 @@ nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *m
     // Blocks outside every tile region map to themselves.
     nv10_untile_map(d, map);
     // CFG0 selects the partition width and the number of column bits.
-    const unsigned config = d->fb_config[0];
-    const unsigned partition = (config >> 4) & 3;
+    const unsigned config         = d->fb_config[0];
+    const unsigned partition      = (config >> 4) & 3;
     const unsigned partition_bits = partition == 2 ? 0 : partition + 1;
-    const unsigned bank_shift = 2 + partition_bits + MIN((config >> 24) & 15, 9);
+    const unsigned bank_shift     = 2 + partition_bits + MIN((config >> 24) & 15, 9);
     if (partition == 3 || bank_shift < 8)
         return;
 
-    const unsigned row_bits = bank_shift - 8;
+    const unsigned row_bits  = bank_shift - 8;
     const uint32_t vram_mask = d->svga.vram_mask;
     // envytools nvhw/tile.c, checked on hardware: chips after NV10 swap the 16-byte halves of each 32-byte unit of
     // the blocks whose region offset has bit 8 set when 2 + partition bits + TYPE (CFG0 bit 0, DDR) exceeds 4, that
     // is on 128-bit DDR memory. The swap rides in the entry's low bits, as gfx3d's paged memory takes it.
     const uint32_t swap = d->chip->tile_ddr_swap && 2 + partition_bits + (config & 1) > 4 ? NV10_TILE_DDR_SWAP : 0;
     for (unsigned i = NV10_TILE_COUNT; i > 0; i--) {
-        const nv10_tile_t *tile = &tiles[i - 1];
-        const uint32_t status = nv10_tile_status(tile);
-        const uint32_t base = tile->base & NV10_TILE_ADDRESS;
+        const nv10_tile_t *tile   = &tiles[i - 1];
+        const uint32_t     status = nv10_tile_status(tile);
+        const uint32_t     base   = tile->base & NV10_TILE_ADDRESS;
         if (!(status & NV10_TILE_ENABLE) || base > tile->limit || base > vram_mask)
             continue;
         map->active = 1;
 
-        const uint32_t limit = MIN(tile->limit | 0x3fff, vram_mask);
+        const uint32_t limit       = MIN(tile->limit | 0x3fff, vram_mask);
         const unsigned pitch_shift = ((status >> 4) & 7) + 8;
         // NV10 arranges each bank as 256-byte rows and swaps adjacent
         // banks on alternating groups of rows.
         for (uint32_t addr = base; addr <= limit; addr += NV10_TILE_BLOCK) {
-            const uint32_t offset = addr - base;
-            const uint32_t row = (offset / tile->pitch) >> row_bits;
-            const uint32_t column = (offset % tile->pitch) >> 8;
-            const uint32_t bank = (row * (tile->pitch >> 8) + column) ^ (row & 1);
-            const uint32_t bank_row = (offset >> pitch_shift) & ((1u << row_bits) - 1);
-            map->blocks[addr / NV10_TILE_BLOCK] = ((base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask) |
-                                                  ((offset & NV10_TILE_BLOCK) ? swap : 0);
+            const uint32_t offset               = addr - base;
+            const uint32_t row                  = (offset / tile->pitch) >> row_bits;
+            const uint32_t column               = (offset % tile->pitch) >> 8;
+            const uint32_t bank                 = (row * (tile->pitch >> 8) + column) ^ (row & 1);
+            const uint32_t bank_row             = (offset >> pitch_shift) & ((1u << row_bits) - 1);
+            map->blocks[addr / NV10_TILE_BLOCK] = ((base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask) | ((offset & NV10_TILE_BLOCK) ? swap : 0);
         }
     }
 }
@@ -174,8 +187,8 @@ nv_pfb_reset(nv_t *d)
 {
     memset(d->fb_tile, 0, sizeof(d->fb_tile));
     d->fb_config[1] = 0;
-    d->fb_refctrl = 0;
-    d->fb_wr_prot = 0;
+    d->fb_refctrl   = 0;
+    d->fb_wr_prot   = 0;
     if (d->fb_map.blocks)
         nv10_update_fb_map(d);
 }
@@ -192,8 +205,8 @@ nv10_pfb_update_graph_map(nv_t *d)
 
     // Separate raster bands can run in parallel only when no blocks alias.
     const uint32_t size = d->svga.vram_mask + 1;
-    uint8_t *seen = calloc(size / NV10_TILE_BLOCK, 1);
-    map->aliases = 1;
+    uint8_t       *seen = calloc(size / NV10_TILE_BLOCK, 1);
+    map->aliases        = 1;
     if (!seen)
         return;
     map->aliases = 0;
@@ -240,8 +253,7 @@ nv10_pfb_aperture_tiled(const nv_t *d)
 int
 nv10_pfb_graph_map_matches(const nv_t *d)
 {
-    return d->fb_map.active == d->graph_map.active &&
-           (!d->fb_map.active || !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile)));
+    return d->fb_map.active == d->graph_map.active && (!d->fb_map.active || !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile)));
 }
 
 /* PGRAPH's tile regions are gone: its blocks map to themselves. */
@@ -262,9 +274,12 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16)
         return nv10_pfb_tile_read(d->fb_tile, tile_offset);
     switch (addr) {
-        case NV3_PFB_BOOT_0: return d->fb_boot;
-        case NV3_PFB_CONFIG_0: return d->fb_config[0];
-        case NV3_PFB_CONFIG_1: return d->fb_config[1];
+        case NV3_PFB_BOOT_0:
+            return d->fb_boot;
+        case NV3_PFB_CONFIG_0:
+            return d->fb_config[0];
+        case NV3_PFB_CONFIG_1:
+            return d->fb_config[1];
         case NV10_PFB_CSTATUS:
             if (d->chip->pfb_cstatus)
                 return d->chip->vram_size;
@@ -277,7 +292,8 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
             if (d->chip->pfb_wr_prot)
                 return d->fb_wr_prot;
             break;
-        default: break;
+        default:
+            break;
     }
     // envytools nv3_pfb.xml: NV4's and NV5's scramble table is write-only.
     if (d->chip->pfb_scramble && addr - NV4_PFB_SCRAMBLE < 0x20)
@@ -308,7 +324,9 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
                 }
             }
             break;
-        case NV3_PFB_CONFIG_1: d->fb_config[1] = value; break;
+        case NV3_PFB_CONFIG_1:
+            d->fb_config[1] = value;
+            break;
         case NV10_PFB_CSTATUS:
             if (!d->chip->pfb_cstatus)
                 d->pfb[(addr & 0xfff) >> 2] = value;
@@ -325,7 +343,9 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
             else
                 d->pfb[(addr & 0xfff) >> 2] = value;
             break;
-        default: d->pfb[(addr & 0xfff) >> 2] = value; break;
+        default:
+            d->pfb[(addr & 0xfff) >> 2] = value;
+            break;
     }
 }
 

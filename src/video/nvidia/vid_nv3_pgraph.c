@@ -368,9 +368,9 @@ nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes, uint32_t
     const uint64_t available_clock = scanout_cycles < memory_clock ? memory_clock - scanout_cycles : memory_clock;
     const uint64_t memory_cycles   = (vram_bytes + 15) / 16;
     // A pixel a core clock, which is MPLL's: the BIOSes program no other (ELSA's 100.2 MHz, Creative's CT6730 95 MHz).
-    const uint64_t core_clock      = (uint64_t) nv_pramdac_core_clock(d);
-    const uint64_t engine_ns       = core_clock ? (engine_cycles * 1000000000 + core_clock - 1) / core_clock : 0;
-    const uint64_t memory_ns       = available_clock ? (memory_cycles * 1000000000 + available_clock - 1) / available_clock : 0;
+    const uint64_t core_clock = (uint64_t) nv_pramdac_core_clock(d);
+    const uint64_t engine_ns  = core_clock ? (engine_cycles * 1000000000 + core_clock - 1) / core_clock : 0;
+    const uint64_t memory_ns  = available_clock ? (memory_cycles * 1000000000 + available_clock - 1) / available_clock : 0;
 
     if (!engine_ns && !memory_ns)
         return;

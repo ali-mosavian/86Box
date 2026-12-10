@@ -93,12 +93,12 @@ static nv_t *
 new_chip(const nv_chip_t *chip)
 {
     static monitor_t monitor;
-    nv_t *d = calloc(1, sizeof(nv_t));
-    d->chip = chip;
-    d->svga.vram = calloc(1, VRAM);
-    d->svga.vram_mask = VRAM - 1;
+    nv_t            *d  = calloc(1, sizeof(nv_t));
+    d->chip             = chip;
+    d->svga.vram        = calloc(1, VRAM);
+    d->svga.vram_mask   = VRAM - 1;
     d->svga.changedvram = calloc(1, VRAM >> 12);
-    d->svga.monitor = &monitor;
+    d->svga.monitor     = &monitor;
     return d;
 }
 
@@ -132,7 +132,7 @@ target_state(gfx3d_state_t *st)
 {
     gfx3d_state_reset(st);
     st->color_buffer.pitch = st->depth_buffer.pitch = 128;
-    st->depth_buffer.offset = 65536;
+    st->depth_buffer.offset                         = 65536;
     st->clip_right = st->clip_bottom = 64;
     st->depth_test = st->depth_write = 1;
 }
@@ -142,8 +142,8 @@ triangle(float size)
 {
     nv10_celsius_primitive_t p;
     memset(&p, 0, sizeof(p));
-    p.kind = NV10_CELSIUS_TRIANGLE;
-    p.count = 1;
+    p.kind           = NV10_CELSIUS_TRIANGLE;
+    p.count          = 1;
     p.vertex[0][1].x = size;
     p.vertex[0][2].y = size;
     for (unsigned i = 0; i < 3; i++)
@@ -155,15 +155,15 @@ triangle(float size)
 static void
 test_charge_at_once(void)
 {
-    nv_t *d = open_chip();
-    gfx3d_state_t st;
+    nv_t                   *d = open_chip();
+    gfx3d_state_t           st;
     const nv_gfx3d_texels_t texels = { .apart = 1 };
     target_state(&st);
     const nv10_celsius_primitive_t p = triangle(32.0f);
-    nv_test_dma_active = 0;
-    charges = 0;
+    nv_test_dma_active               = 0;
+    charges                          = 0;
     charged_cycles = charged_bytes = 0;
-    const uint64_t fragments = nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
+    const uint64_t fragments       = nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     CHECK(fragments > 400 && fragments < 600, "a 32-pixel triangle covers %llu", (unsigned long long) fragments);
     CHECK(charges == 1 && charged_cycles == (fragments + 3) / 4 && charged_bytes == fragments * (2 + 2 * 2),
           "charged %u times, %llu cycles, %llu bytes", charges, (unsigned long long) charged_cycles,
@@ -176,15 +176,15 @@ test_charge_at_once(void)
 static void
 test_batch(void)
 {
-    nv_t *d = open_chip();
-    gfx3d_state_t st;
+    nv_t                   *d = open_chip();
+    gfx3d_state_t           st;
     const nv_gfx3d_texels_t texels = { .apart = 1 };
     target_state(&st);
     const nv10_celsius_primitive_t p = triangle(16.0f);
-    nv_test_dma_active = 1;
-    charges = 0;
+    nv_test_dma_active               = 1;
+    charges                          = 0;
     charged_cycles = charged_bytes = 0;
-    uint64_t fragments = 0;
+    uint64_t fragments             = 0;
     for (unsigned i = 0; i < 3; i++)
         fragments += nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     CHECK(charges == 0 && nv_gfx3d_batching(d), "batched draws charge nothing yet");
@@ -197,7 +197,7 @@ test_batch(void)
 
     /* a texture over the color rows draws at once, and the draws before it charge at the next synchronization */
     const nv_gfx3d_texels_t aliased = { .apart = 1, .count = 1, .range = { { 0, 64 } } };
-    charges = 0;
+    charges                         = 0;
     nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &aliased, &p);
     CHECK(charges == 1, "a draw reading what it writes charges at once");
@@ -205,7 +205,7 @@ test_batch(void)
     CHECK(charges == 2, "PGRAPH synchronizing charges the batch before it");
 
     /* 512 draws complete a batch, which a pushbuffer read anywhere then charges */
-    charges = 0;
+    charges                              = 0;
     const nv10_celsius_primitive_t small = triangle(2.0f);
     for (unsigned i = 0; i < 512; i++)
         nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &small);
@@ -214,11 +214,11 @@ test_batch(void)
 
     /* a line completes the batch and charges its own time at once */
     nv10_celsius_primitive_t line = triangle(0.0f);
-    line.kind = NV10_CELSIUS_LINE;
-    line.size[0] = 1.0f;
-    line.vertex[0][1].x = 30.0f;
-    line.vertex[0][1].y = 5.0f;
-    charges = 0;
+    line.kind                     = NV10_CELSIUS_LINE;
+    line.size[0]                  = 1.0f;
+    line.vertex[0][1].x           = 30.0f;
+    line.vertex[0][1].y           = 5.0f;
+    charges                       = 0;
     nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &line);
     CHECK(charges == 1, "the line charges at once");
@@ -245,13 +245,13 @@ map_color_blocks(nv_t *d, uint32_t to)
 static void
 test_batch_tiled(void)
 {
-    nv_t *d = open_chip();
-    gfx3d_state_t st;
+    nv_t                   *d = open_chip();
+    gfx3d_state_t           st;
     const nv_gfx3d_texels_t texels = { .apart = 1 };
     target_state(&st);
     const nv10_celsius_primitive_t p = triangle(16.0f);
-    d->graph_map.blocks = calloc(VRAM / NV10_TILE_BLOCK, sizeof(*d->graph_map.blocks));
-    nv_test_dma_active = 1;
+    d->graph_map.blocks              = calloc(VRAM / NV10_TILE_BLOCK, sizeof(*d->graph_map.blocks));
+    nv_test_dma_active               = 1;
     for (unsigned pass = 0; pass < 2; pass++) {
         const uint32_t to = pass ? 0xc0000 : 0x80000, other = pass ? 0x80000 : 0xc0000;
         map_color_blocks(d, to);
@@ -264,7 +264,7 @@ test_batch_tiled(void)
         nv_gfx3d_read_pushbuffer(d, to + 128 * 4, 4);
         CHECK(charges == 1, "map %u: a read of the mapped rows charges the batch (%u)", pass, charges);
     }
-    nv_test_dma_active = 0;
+    nv_test_dma_active  = 0;
     d->graph_map.active = 0;
     nv_gfx3d_tiling_changed(d);
     free(d->graph_map.blocks);
@@ -277,7 +277,7 @@ test_batch_tiled(void)
 static void
 test_reopen(void)
 {
-    nv_t *d = new_chip(&nv15_pipes);
+    nv_t *d             = new_chip(&nv15_pipes);
     d->graph_map.blocks = calloc(VRAM / NV10_TILE_BLOCK, sizeof(*d->graph_map.blocks));
     for (uint32_t block = 0; block < VRAM / NV10_TILE_BLOCK; block++)
         d->graph_map.blocks[block] = block << NV10_TILE_BLOCK_SHIFT;
@@ -295,15 +295,15 @@ test_reopen(void)
 static uint64_t
 charged_for(const nv_chip_t *chip, unsigned textures, uint64_t *fragments)
 {
-    nv_t *d = open_chip_with(chip);
-    gfx3d_state_t st;
+    nv_t                   *d = open_chip_with(chip);
+    gfx3d_state_t           st;
     const nv_gfx3d_texels_t texels = { .apart = 1 };
     target_state(&st);
-    st.textures = textures;
+    st.textures                      = textures;
     const nv10_celsius_primitive_t p = triangle(32.0f);
-    nv_test_dma_active = 0;
-    charged_cycles = 0;
-    *fragments = nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
+    nv_test_dma_active               = 0;
+    charged_cycles                   = 0;
+    *fragments                       = nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     close_chip(d);
     return charged_cycles;
 }
@@ -315,15 +315,17 @@ static void
 test_charge_pipes(void)
 {
     static const nv_chip_t tnt_pipes = { .graph_busy = 1, .graph_pipes = 2, .graph_tmus_per_pipe = 1 };
-    uint64_t fragments;
-    const uint64_t tnt_one = charged_for(&tnt_pipes, 1, &fragments);
-    const uint64_t tnt_two = charged_for(&tnt_pipes, 2, &fragments);
+    uint64_t               fragments;
+    const uint64_t         tnt_one = charged_for(&tnt_pipes, 1, &fragments);
+    const uint64_t         tnt_two = charged_for(&tnt_pipes, 2, &fragments);
     CHECK(tnt_one == (fragments + 1) / 2 && tnt_two == fragments, "TNT: %llu fragments, %llu clocks with one texture, "
-          "%llu with two", (unsigned long long) fragments, (unsigned long long) tnt_one, (unsigned long long) tnt_two);
+                                                                  "%llu with two",
+          (unsigned long long) fragments, (unsigned long long) tnt_one, (unsigned long long) tnt_two);
     const uint64_t nv15_one = charged_for(&nv15_pipes, 1, &fragments);
     const uint64_t nv15_two = charged_for(&nv15_pipes, 2, &fragments);
     CHECK(nv15_one == (fragments + 3) / 4 && nv15_two == nv15_one, "GeForce2 GTS: %llu fragments, %llu clocks with one "
-          "texture, %llu with two", (unsigned long long) fragments, (unsigned long long) nv15_one,
+                                                                   "texture, %llu with two",
+          (unsigned long long) fragments, (unsigned long long) nv15_one,
           (unsigned long long) nv15_two);
 }
 
@@ -334,17 +336,17 @@ test_charge_pipes(void)
 static void
 test_texels_over_the_bus(void)
 {
-    static uint8_t              bytes[4096];
-    static const gfx3d_memory_t texture = { bytes, sizeof(bytes) }, small = { bytes, 512 };
-    const nv10_celsius_primitive_t tri = triangle(32.0f);
+    static uint8_t                 bytes[4096];
+    static const gfx3d_memory_t    texture = { bytes, sizeof(bytes) }, small = { bytes, 512 };
+    const nv10_celsius_primitive_t tri   = triangle(32.0f);
     nv10_celsius_primitive_t       point = triangle(0.0f), line = triangle(0.0f);
-    point.kind = NV10_CELSIUS_POINT;
-    point.size[0] = 4.0f;
+    point.kind           = NV10_CELSIUS_POINT;
+    point.size[0]        = 4.0f;
     point.vertex[0][0].x = point.vertex[0][0].y = 16.0f;
-    line.kind = NV10_CELSIUS_LINE;
-    line.size[0] = 2.0f;
-    line.vertex[0][1].x = 6.0f;
-    line.vertex[0][1].y = 8.0f;
+    line.kind                                   = NV10_CELSIUS_LINE;
+    line.size[0]                                = 2.0f;
+    line.vertex[0][1].x                         = 6.0f;
+    line.vertex[0][1].y                         = 8.0f;
     const struct {
         const nv10_celsius_primitive_t *primitive;
         const gfx3d_memory_t           *memory, *fetched;
@@ -366,12 +368,12 @@ test_texels_over_the_bus(void)
         nv_t         *d = open_chip();
         gfx3d_state_t st;
         target_state(&st);
-        st.textures = 1;
+        st.textures          = 1;
         st.texture[0].format = GFX3D_FMT_RGB565;
         st.texture[0].memory = cases[c].memory;
         nv_gfx3d_texture_from(d, 0, cases[c].fetched, cases[c].target);
         nv_test_bus_transfers = 0;
-        nv_test_bus_bytes = 0;
+        nv_test_bus_bytes     = 0;
         nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 1), &st, &texels, cases[c].primitive);
         CHECK(nv_test_bus_bytes == cases[c].bytes && nv_test_bus_transfers == (cases[c].bytes ? 1u : 0u),
               "%s: %u transfers, %llu bytes", cases[c].what, nv_test_bus_transfers,

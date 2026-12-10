@@ -15,7 +15,10 @@ typedef unsigned char  u8;
 typedef unsigned short u16;
 typedef unsigned long  u32;
 
-enum { PX = 3, PY = 2, LINE = 1024, ROWS = 480 };
+enum { PX   = 3,
+       PY   = 2,
+       LINE = 1024,
+       ROWS = 480 };
 
 /* The entry at 100h: a 16-bit stack pointer and frame for the 32-bit addressing gcc -m16 emits, then DOS exit with
    main's return code. */
@@ -27,7 +30,8 @@ __asm__(".globl _start\n"
         "  movb $0x4c, %ah\n"
         "  int $0x21\n");
 
-static u16 int10(u16 ax, u16 bx, u16 cx, u16 dx, u16 di, u16 *bx_out, u16 *cx_out, u16 *dx_out)
+static u16
+int10(u16 ax, u16 bx, u16 cx, u16 dx, u16 di, u16 *bx_out, u16 *cx_out, u16 *dx_out)
 {
     __asm__ volatile("int $0x10" : "+a"(ax), "+b"(bx), "+c"(cx), "+d"(dx), "+D"(di) : : "si", "memory", "cc");
     if (bx_out)
@@ -40,18 +44,20 @@ static u16 int10(u16 ax, u16 bx, u16 cx, u16 dx, u16 di, u16 *bx_out, u16 *cx_ou
 }
 
 /* An INT 21h call; AX, or 0 with *failed set when the carry flag comes back set. */
-static u16 dos(u16 ax, u16 bx, u16 cx, u16 dx, int *failed)
+static u16
+dos(u16 ax, u16 bx, u16 cx, u16 dx, int *failed)
 {
     u8 carry;
     __asm__ volatile("int $0x21\n\tsetc %4" : "+a"(ax), "+b"(bx), "+c"(cx), "+d"(dx), "=qm"(carry) : : "si", "di",
-                     "memory", "cc");
+                                                                                                       "memory", "cc");
     *failed = carry;
     return ax;
 }
 
 static u16 log_file;
 
-static void log_text(const char *s)
+static void
+log_text(const char *s)
 {
     int failed;
     u16 n = 0;
@@ -63,7 +69,8 @@ static void log_text(const char *s)
     }
 }
 
-static void log_hex(const char *what, u16 v)
+static void
+log_hex(const char *what, u16 v)
 {
     static const char digits[] = "0123456789ABCDEF";
     char              t[8];
@@ -77,7 +84,8 @@ static void log_hex(const char *what, u16 v)
 }
 
 /* GSYS-VBE.LOG in the directory of the command tail (PSP 80h). */
-static void open_log(void)
+static void
+open_log(void)
 {
     static char path[160];
     const u8   *tail;
@@ -90,14 +98,15 @@ static void open_log(void)
         path[n++] = (char) tail[1 + i++];
     for (i = 0; "GSYS-VBE.LOG"[i]; i++)
         path[n++] = "GSYS-VBE.LOG"[i];
-    path[n] = 0;
+    path[n]  = 0;
     log_file = dos(0x3C00, 0, 0, (u16) (u32) path, &failed);
     if (failed)
         log_file = 0;
 }
 
 /* `n` bytes (n even, at most 65534) of colour from A000h:off. */
-static void vfill(u16 off, u8 colour, u16 n)
+static void
+vfill(u16 off, u8 colour, u16 n)
 {
     __asm__ volatile("pushw %%es\n\t"
                      "mov %3, %%es\n\t"
@@ -112,7 +121,8 @@ static void vfill(u16 off, u8 colour, u16 n)
 static u16 granules; /* window granules in 64 KiB */
 static u16 bank = 0xFFFF;
 
-static void set_bank(u16 b)
+static void
+set_bank(u16 b)
 {
     if (b != bank)
         int10(0x4F05, 0, 0, (u16) (b * granules), 0, 0, 0, 0);
@@ -120,7 +130,8 @@ static void set_bank(u16 b)
 }
 
 /* A box of the 1024-pixel virtual screen; rows never cross a 64 KiB bank. */
-static void box(u16 x, u16 y, u16 w, u16 h, u8 colour)
+static void
+box(u16 x, u16 y, u16 w, u16 h, u8 colour)
 {
     u16 r;
     for (r = 0; r < h; r++) {
@@ -131,13 +142,22 @@ static void box(u16 x, u16 y, u16 w, u16 h, u8 colour)
 }
 
 /* The marker colours of gsys.h, as 6-bit DAC values. */
-static const u8 dac[8][3] = { { 0, 0, 0 },   { 63, 0, 0 },   { 0, 63, 0 },  { 0, 0, 63 },
-                              { 63, 63, 0 }, { 0, 63, 63 }, { 63, 0, 63 }, { 63, 63, 63 } };
+static const u8 dac[8][3] = {
+    { 0,  0,  0  },
+    { 63, 0,  0  },
+    { 0,  63, 0  },
+    { 0,  0,  63 },
+    { 63, 63, 0  },
+    { 0,  63, 63 },
+    { 63, 0,  63 },
+    { 63, 63, 63 }
+};
 
-int vbe_main(void)
+int
+vbe_main(void)
 {
-    static u8 info[512];
-    u16       ax, bx, cx, dx, i;
+    static u8   info[512];
+    u16         ax, bx, cx, dx, i;
     extern char __bss_start[], _end[];
     for (char *p = __bss_start; p < _end; p++)
         *p = 0;
@@ -154,7 +174,7 @@ int vbe_main(void)
     if (ax != 0x004F || !(info[4] | info[5] << 8))
         goto text;
     granules = (u16) (64 / (info[4] | info[5] << 8));
-    ax = int10(0x4F02, 0x0101, 0, 0, 0, 0, 0, 0);
+    ax       = int10(0x4F02, 0x0101, 0, 0, 0, 0, 0, 0);
     log_hex("\r\n4F02 101h AX=", ax);
     if (ax != 0x004F)
         goto text;
@@ -173,13 +193,13 @@ int vbe_main(void)
         vfill(32768, 0, 32766);
         vfill(65534, 0, 2);
     }
-    box(0, 0, LINE, PY, 1);           /* the lines the pan hides */
-    box(0, PY, PX, ROWS, 1);          /* and the columns */
-    box(PX, PY, 16, 16, 6);           /* the marker: magenta, program 7, step 3, action 1 */
+    box(0, 0, LINE, PY, 1);  /* the lines the pan hides */
+    box(0, PY, PX, ROWS, 1); /* and the columns */
+    box(PX, PY, 16, 16, 6);  /* the marker: magenta, program 7, step 3, action 1 */
     box(PX + 16, PY, 16, 16, 7);
     box(PX + 32, PY, 16, 16, 3);
     box(PX + 48, PY, 16, 16, 1);
-    box(PX + 639, PY, 1, ROWS, 7);    /* the last visible column, white */
+    box(PX + 639, PY, 1, ROWS, 7); /* the last visible column, white */
     ax = int10(0x4F07, 0, PX, PY, 0, 0, 0, 0);
     log_hex("\r\n4F07 set 3,2 AX=", ax);
     ax = int10(0x4F07, 1, 0, 0, 0, &bx, &cx, &dx);

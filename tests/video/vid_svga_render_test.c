@@ -61,33 +61,33 @@ setup(int bpp, int pan, int guard)
         vram[i] = (uint8_t) (i * 37 + (i >> 8) * 101);
     memset(&svga, 0, sizeof(svga));
     memset(&bitmap, 0, sizeof(bitmap));
-    bitmap.w       = WIDTH;
-    bitmap.h       = 2;
-    bitmap.dat     = &store[BEFORE + BITMAP_GUARD];
-    bitmap.line[0] = bitmap.dat;
-    bitmap.line[1] = bitmap.dat + WIDTH;
-    bitmap.guard   = guard;
-    monitor.target_buffer = &bitmap;
-    svga.monitor          = &monitor;
-    svga.vram             = vram;
-    svga.changedvram      = changed;
+    bitmap.w               = WIDTH;
+    bitmap.h               = 2;
+    bitmap.dat             = &store[BEFORE + BITMAP_GUARD];
+    bitmap.line[0]         = bitmap.dat;
+    bitmap.line[1]         = bitmap.dat + WIDTH;
+    bitmap.guard           = guard;
+    monitor.target_buffer  = &bitmap;
+    svga.monitor           = &monitor;
+    svga.vram              = vram;
+    svga.changedvram       = changed;
     svga.vram_display_mask = sizeof(vram) - 1;
-    svga.fullchange       = 1;
-    svga.force_old_addr   = 1; /* linear addresses, no remap */
-    svga.map8             = svga.pallook;
+    svga.fullchange        = 1;
+    svga.force_old_addr    = 1; /* linear addresses, no remap */
+    svga.map8              = svga.pallook;
     for (unsigned i = 0; i < 256; i++)
         svga.pallook[i] = 0x10000u * i + 0x100u * (255 - i) + (i ^ 0x5a);
-    svga.dac_mask    = 0xff;
-    svga.plane_mask  = 0x0f;
-    svga.bpp         = bpp;
-    svga.hdisp       = 640;
-    svga.scrollcache = pan;
-    svga.x_add       = -pan;
-    svga.crtc[0x17]  = 0xe3;
-    svga.crtc[0x14]  = 0x40;
-    svga.gdcreg[5]   = 0x40;
+    svga.dac_mask       = 0xff;
+    svga.plane_mask     = 0x0f;
+    svga.bpp            = bpp;
+    svga.hdisp          = 640;
+    svga.scrollcache    = pan;
+    svga.x_add          = -pan;
+    svga.crtc[0x17]     = 0xe3;
+    svga.crtc[0x14]     = 0x40;
+    svga.gdcreg[5]      = 0x40;
     svga.attrregs[0x10] = 0x41;
-    svga.seqregs[1]  = 0x01;
+    svga.seqregs[1]     = 0x01;
 }
 
 /* The band's pixels the line did not reach, and the sentinels before it, are as they were. */
@@ -139,9 +139,9 @@ static const struct {
     const char *name;
     void (*run)(void);
 } tests[] = {
-    { "8 bpp line 0 left of its buffer", test_8bpp },
-    { "32 bpp line 0 left of its buffer", test_32bpp },
-    { "8 bpp line 0 without a band", test_8bpp_no_band },
+    { "8 bpp line 0 left of its buffer",  test_8bpp         },
+    { "32 bpp line 0 left of its buffer", test_32bpp        },
+    { "8 bpp line 0 without a band",      test_8bpp_no_band },
 };
 
 int

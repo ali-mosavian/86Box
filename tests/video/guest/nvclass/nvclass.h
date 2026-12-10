@@ -21,24 +21,24 @@ typedef unsigned long long u64;
 
 /* Platform layer, one per OS. */
 typedef struct nvc_file nvc_file;
-nvc_file *plat_create(const char *name);
-void      plat_write(nvc_file *f, const void *data, u32 size);
-void      plat_sync(nvc_file *f);  /* commits what was written to the disk */
-void      plat_close(nvc_file *f); /* also commits */
-void      plat_console(const char *text);
-u32       plat_ms(void);
-void      plat_pause(void);
+nvc_file               *plat_create(const char *name);
+void                    plat_write(nvc_file *f, const void *data, u32 size);
+void                    plat_sync(nvc_file *f);  /* commits what was written to the disk */
+void                    plat_close(nvc_file *f); /* also commits */
+void                    plat_console(const char *text);
+u32                     plat_ms(void);
+void                    plat_pause(void);
 /* `pages` fresh pages of memory with page `hole` reserved only (none when hole >= pages); 0 on failure. Windows. */
 volatile u8 *plat_pages(u32 pages, u32 hole);
 
 /* Formatting and memory, without a C library. */
-int  nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap);
-int  nvc_fmt(char *out, unsigned size, const char *fmt, ...);
-void nvc_fill(void *p, int value, u32 size);
-void nvc_copy(void *dst, const void *src, u32 size);
-int  nvc_streq(const char *a, const char *b);
+int   nvc_vfmt(char *out, unsigned size, const char *fmt, va_list ap);
+int   nvc_fmt(char *out, unsigned size, const char *fmt, ...);
+void  nvc_fill(void *p, int value, u32 size);
+void  nvc_copy(void *dst, const void *src, u32 size);
+int   nvc_streq(const char *a, const char *b);
 float nvc_sqrt(float x);
-u32  nvc_fbits(float f);
+u32   nvc_fbits(float f);
 
 /* RM status meaning "the front end could not make the call" (no RM status available). */
 #define NVC_NO_CALL 0xFFFFFFFFu
@@ -77,8 +77,8 @@ typedef struct nvc_mem {
     volatile u8 *cpu;
     u32          size;
     u32          handle;
-    u32          cls;     /* class of the DMA object (02h, 03h or 3Dh) */
-    int          vram;    /* the memory is local video memory */
+    u32          cls;  /* class of the DMA object (02h, 03h or 3Dh) */
+    int          vram; /* the memory is local video memory */
 } nvc_mem;
 
 /* The objects one channel keeps. A boot that runs every suite with no reopen makes about 155 (NV15, XP 6.50); with
@@ -89,11 +89,11 @@ typedef struct nvc_object {
     u32 cls;
     u32 index;
     u32 handle;
-    u32 status;           /* RM status of the allocation */
-    u32 generation;       /* channel generation it belongs to */
+    u32 status;     /* RM status of the allocation */
+    u32 generation; /* channel generation it belongs to */
     int notify_bound;
-    u32 user;             /* what the scripts already set up on it */
-    int in_case;          /* allocated in a case: freed when the case ends (else when the suite ends) */
+    u32 user;    /* what the scripts already set up on it */
+    int in_case; /* allocated in a case: freed when the case ends (else when the suite ends) */
 } nvc_object;
 
 /* What the core keeps per channel; the channel not selected waits here. */
@@ -108,20 +108,20 @@ typedef struct nvc_chan {
 struct nvc {
     const nvc_rm *rm;
     void         *fe;
-    u32           chip;    /* 0x03, 0x04, 0x05, 0x10, 0x15 */
-    u32           pci_id;  /* vendor | device << 16 */
+    u32           chip;   /* 0x03, 0x04, 0x05, 0x10, 0x15 */
+    u32           pci_id; /* vendor | device << 16 */
     char          driver[96];
     char          frontend[64];
 
-    nvc_mem vram;          /* local video memory for targets and images */
-    nvc_mem sys;           /* system memory for images, textures and copies (may be absent) */
-    nvc_mem notify;        /* notifier memory, at least 64 bytes */
+    nvc_mem vram;   /* local video memory for targets and images */
+    nvc_mem sys;    /* system memory for images, textures and copies (may be absent) */
+    nvc_mem notify; /* notifier memory, at least 64 bytes */
 
-    u32 timeout_ms;        /* guest time one sync may take before the channel counts as stuck */
-    u32 generation;        /* bumped by every reopen */
-    int dead;              /* the channel stopped and no fresh one could be opened */
+    u32 timeout_ms; /* guest time one sync may take before the channel counts as stuck */
+    u32 generation; /* bumped by every reopen */
+    int dead;       /* the channel stopped and no fresh one could be opened */
 
-    nvc_file  *log;
+    nvc_file   *log;
     const char *outdir;
     char        case_id[80];
     int         case_methods; /* worst sync result in the case: 0 ok, >0 RM or PGRAPH status, -1 stuck */
@@ -132,11 +132,11 @@ struct nvc {
     u32         case_mark;    /* cases begun on NV4 and later, the number each one's NOP carries */
     int         case_lost;    /* the current case lost its channel: the rest of its methods are dropped, since their
                                  handles name objects of the old channel and would trap in the fresh one */
-    int         in_case;      /* between a case's begin and its result */
-    int         unsynced;     /* methods went out in this channel since its last notifier came back */
-    u32         subc_handle[8];
-    nvc_object  objects[NVC_MAX_OBJECTS];
-    unsigned    object_count;
+    int        in_case;       /* between a case's begin and its result */
+    int        unsynced;      /* methods went out in this channel since its last notifier came back */
+    u32        subc_handle[8];
+    nvc_object objects[NVC_MAX_OBJECTS];
+    unsigned   object_count;
 
     /* Two channels: the selected one (its objects are the fields above), the other one's objects, and the selected
        channel's push buffer where the front end has one (NV4 and later). */
@@ -154,67 +154,67 @@ void nvc_log(nvc *n, const char *fmt, ...);
 /* Objects and methods. */
 /* Allocates once per case: the objects a case allocates are freed when it ends, those allocated outside a case
    when the suite ends. 0 when the RM refuses. */
-u32  nvc_object_get(nvc *n, u32 cls, u32 index);
-u32  nvc_object_try(nvc *n, u32 cls, u32 index); /* the same, for an object the case can do without */
-u32  nvc_object_status(nvc *n, u32 cls, u32 index);
-void nvc_object_free(nvc *n, u32 cls);        /* frees every object of the class in this channel */
-int  nvc_rm_replays(const nvc *n, u32 cls, u32 method); /* the RM may replay the trapped method for good */
+u32         nvc_object_get(nvc *n, u32 cls, u32 index);
+u32         nvc_object_try(nvc *n, u32 cls, u32 index); /* the same, for an object the case can do without */
+u32         nvc_object_status(nvc *n, u32 cls, u32 index);
+void        nvc_object_free(nvc *n, u32 cls);                  /* frees every object of the class in this channel */
+int         nvc_rm_replays(const nvc *n, u32 cls, u32 method); /* the RM may replay the trapped method for good */
 nvc_object *nvc_object_rec(nvc *n, u32 handle);
-void nvc_bind(nvc *n, unsigned subc, u32 handle);
-void nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data);
-void nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count);
-void nvc_mf(nvc *n, unsigned subc, u32 mthd, float value);
+void        nvc_bind(nvc *n, unsigned subc, u32 handle);
+void        nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data);
+void        nvc_mv(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count);
+void        nvc_mf(nvc *n, unsigned subc, u32 mthd, float value);
 /* Binds `handle` to `subc` and its notifier DMA (method 180h) if not yet done. */
 void nvc_use(nvc *n, unsigned subc, u32 handle);
 /* Arms a notify on `subc`, sends a NOP and waits for the notifier. Logs the step and returns its result: 0 done,
    the notifier status the RM or PGRAPH wrote, or -1 when nothing arrived (the channel is stuck). */
-int  nvc_sync(nvc *n, unsigned subc, const char *step);
+int nvc_sync(nvc *n, unsigned subc, const char *step);
 /* nvc_sync with NOTIFY `value`: 0 writes the notifier, 1 also raises the notify interrupt (WRITE_AND_AWAKEN). */
-int  nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step);
+int nvc_sync_notify(nvc *n, unsigned subc, u32 value, const char *step);
 /* After a method the chip refuses: arms a notify, sends a NOP and logs what came back, which is the RM's choice (an
    error status in the notifier, the channel stopped, or the notify as usual), without holding it against the case.
    A stopped channel is replaced and the rest of the case's methods dropped. 0 when the channel went on, -1 when it
    stopped. */
-int  nvc_sync_error(nvc *n, unsigned subc, const char *step);
+int nvc_sync_error(nvc *n, unsigned subc, const char *step);
 /* Gives up a channel a case left unusable: a fresh one, as after a stall. */
 void nvc_give_up_channel(nvc *n);
 /* Queues raw push-buffer words, headers the caller builds (NV4 and later). -1 without a push buffer (NV3) or once the
    case lost its channel. */
-int  nvc_raw(nvc *n, const u32 *words, unsigned count);
+int nvc_raw(nvc *n, const u32 *words, unsigned count);
 /* Sends one method alone and syncs, for per-method results of stubbed classes. */
-int  nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data);
+int nvc_probe(nvc *n, unsigned subc, u32 mthd, u32 data);
 /* Hands the queued methods to the chip without waiting. 0, or -1 when nothing was sent. */
-int  nvc_kick(nvc *n);
+int nvc_kick(nvc *n);
 
 /* Two channels of one client. nvc_channel makes `chan` (0 or 1) the one objects and methods go to, opening
    channel 1 on first use; each channel keeps its own objects. 0 on success, -1 when the front end has one channel
    or the RM refuses. Cases leave channel 0 selected. */
-int  nvc_channel(nvc *n, unsigned chan);
+int nvc_channel(nvc *n, unsigned chan);
 /* Frees channel `chan` (not the selected one) with its objects; the next nvc_channel to it opens a fresh one. */
-u32  nvc_channel_close(nvc *n, unsigned chan);
+u32 nvc_channel_close(nvc *n, unsigned chan);
 /* Selects a fresh channel 1: one that holds no objects yet, and every context DMA the client made before it. 0, or
    -1 when the front end has one channel or the RM refuses (channel 0 is then selected). */
-int  nvc_fresh_channel(nvc *n);
+int nvc_fresh_channel(nvc *n);
 /* Frees the client, as the end of the process does. Nothing reaches the RM after it, so it ends the run. */
-u32  nvc_release(nvc *n);
+u32 nvc_release(nvc *n);
 /* The CPU's time stamp counter, which runs on while the RM holds the CPU with interrupts off. */
-u64  nvc_cycles(void);
+u64 nvc_cycles(void);
 
 /* Targets: a rectangle of pixels in test VRAM with a CPU reference copy. */
 #define NVC_MAX_W 64
 #define NVC_MAX_H 64
 
 typedef struct nvc_target {
-    u32 fmt;          /* surface format, 62h:0300h numbering (1 Y8 ... 0Bh Y32) */
-    u32 bpp;
-    u32 w, h, pitch;
-    u32 offset;       /* in the VRAM DMA object */
-    u32 ref[NVC_MAX_W * NVC_MAX_H];  /* expected raw pixel values */
-    u32 got[NVC_MAX_W * NVC_MAX_H];
-    u8  care[NVC_MAX_W * NVC_MAX_H]; /* 1: must match; 0: not defined by the docs */
-    u32 tolerance;    /* allowed difference per 8-bit component; 0 compares raw values */
-    u32 compare;      /* the bits of each pixel compared: the format's bits, less those no source defines */
-    const char *note; /* why the reference is approximate, logged with the result */
+    u32         fmt; /* surface format, 62h:0300h numbering (1 Y8 ... 0Bh Y32) */
+    u32         bpp;
+    u32         w, h, pitch;
+    u32         offset;                     /* in the VRAM DMA object */
+    u32         ref[NVC_MAX_W * NVC_MAX_H]; /* expected raw pixel values */
+    u32         got[NVC_MAX_W * NVC_MAX_H];
+    u8          care[NVC_MAX_W * NVC_MAX_H]; /* 1: must match; 0: not defined by the docs */
+    u32         tolerance;                   /* allowed difference per 8-bit component; 0 compares raw values */
+    u32         compare;                     /* the bits of each pixel compared: the format's bits, less those no source defines */
+    const char *note;                        /* why the reference is approximate, logged with the result */
 } nvc_target;
 
 /* Surface format helpers. */
@@ -232,12 +232,12 @@ void nvc_target_skip_top_byte(nvc_target *t);
 /* Sets one pixel of a target in VRAM and in the reference. */
 void nvc_target_set(nvc *n, nvc_target *t, u32 x, u32 y, u32 raw);
 /* One pixel of a target as VRAM holds it now (synced first). */
-u32  nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y);
+u32 nvc_target_get(nvc *n, const nvc_target *t, u32 x, u32 y);
 /* Fills a target with a pattern of distinct colors, in VRAM and in the reference. */
 void nvc_target_pattern(nvc *n, nvc_target *t);
 /* The index of texel (x, y) of a 2^lw x 2^lh swizzled surface: x and y bits interleaved from bit 0, x first, the
    larger size's bits alone once the smaller runs out. */
-u32  nvc_morton(u32 x, u32 y, u32 lw, u32 lh);
+u32 nvc_morton(u32 x, u32 y, u32 lw, u32 lh);
 /* Reserves raw bytes in test VRAM (images, palettes, textures) and returns their offset. */
 u32  nvc_vram_alloc(nvc *n, u32 size, u32 align);
 void nvc_vram_write(nvc *n, u32 offset, const void *data, u32 size);
@@ -252,14 +252,14 @@ void nvc_case_end(nvc *n, nvc_target *t);
 void nvc_case_skip(nvc *n, const char *why);
 /* A check besides the pixels (an event, a notifier record): logs it, and a failure gives the case the verdict
    CHECK-FAILED. Returns `ok`. */
-int  nvc_check(nvc *n, int ok, const char *fmt, ...);
+int nvc_check(nvc *n, int ok, const char *fmt, ...);
 
 /* The run: front ends call this after opening the channel and the context DMAs. Every suite runs twice: phase 0
    holds the cases NVIDIA's drivers send on that chip, phase 1 the rest (classes and methods no traced driver uses).
    A channel that stops in phase 1 then costs only phase-1 cases. */
 typedef struct nvc_suite {
     const char *name;
-    void      (*run)(nvc *n, int phase);
+    void (*run)(nvc *n, int phase);
 } nvc_suite;
 
 extern const nvc_suite nvc_suites_2d[];
@@ -271,26 +271,26 @@ extern const nvc_suite nvc_suites_pgraph[];
    synced; `t` gets its reference. -1 when the RM refuses the class (the case is then skipped). */
 int nvc_celsius_flat(nvc *n, u32 cls, nvc_target *t);
 
-int  nvc_run(nvc *n, int argc, char **argv);
+int nvc_run(nvc *n, int argc, char **argv);
 /* nvc_run with other suite lists (NULL-terminated): phase 0 of every list, then phase 1. */
-int  nvc_run_lists(nvc *n, int argc, char **argv, const nvc_suite *const *lists);
-int  nvc_selected(const char *suite);
+int nvc_run_lists(nvc *n, int argc, char **argv, const nvc_suite *const *lists);
+int nvc_selected(const char *suite);
 
 /* CPU reference (nvclass_ref.c). */
 typedef struct nvc_pipe {
-    u32 op;             /* OPERATION 0-5 */
-    u32 rop;            /* ROP3 */
-    int pattern;        /* a pattern is bound */
-    u32 pat_shape;      /* 0 8x8, 1 64x1, 2 1x64 */
-    u32 pat_select;     /* 1 monochrome, 2 color */
+    u32 op;         /* OPERATION 0-5 */
+    u32 rop;        /* ROP3 */
+    int pattern;    /* a pattern is bound */
+    u32 pat_shape;  /* 0 8x8, 1 64x1, 2 1x64 */
+    u32 pat_select; /* 1 monochrome, 2 color */
     u32 pat_bits[2];
-    u32 pat_color[2];   /* A8R8G8B8 */
-    u32 pat_cells[64];  /* X8R8G8B8 */
-    u32 beta;           /* 8-bit factor */
-    u32 beta4;          /* B, G, R, A bytes */
-    int key;            /* a chroma key is bound and active */
+    u32 pat_color[2];  /* A8R8G8B8 */
+    u32 pat_cells[64]; /* X8R8G8B8 */
+    u32 beta;          /* 8-bit factor */
+    u32 beta4;         /* B, G, R, A bytes */
+    int key;           /* a chroma key is bound and active */
     u32 key_argb;
-    int clip;           /* a user clip is bound */
+    int clip; /* a user clip is bound */
     int cx0, cy0, cx1, cy1;
 } nvc_pipe;
 
@@ -325,15 +325,15 @@ enum {
 
 /* Surface format numbers (62h:0300h). */
 enum {
-    NVC_S_Y8 = 1,
+    NVC_S_Y8         = 1,
     NVC_S_X1R5G5B5_Z = 2,
-    NVC_S_X1R5G5B5 = 3,
-    NVC_S_R5G6B5 = 4,
-    NVC_S_Y16 = 5,
+    NVC_S_X1R5G5B5   = 3,
+    NVC_S_R5G6B5     = 4,
+    NVC_S_Y16        = 5,
     NVC_S_X8R8G8B8_Z = 6,
-    NVC_S_X8R8G8B8 = 7,
-    NVC_S_A8R8G8B8 = 0xA,
-    NVC_S_Y32 = 0xB
+    NVC_S_X8R8G8B8   = 7,
+    NVC_S_A8R8G8B8   = 0xA,
+    NVC_S_Y32        = 0xB
 };
 
 /* The chip's 2D surface pair class and context classes. */
@@ -363,8 +363,8 @@ void nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, uns
 /* Raw words: a header the caller built and its data. */
 void nvc_push_words(nvc_push *p, const u32 *words, unsigned count);
 /* Writes PUT; wraps to the start once past half the buffer. 0, or -1 when the channel stopped consuming. */
-int  nvc_push_kick(nvc_push *p);
+int nvc_push_kick(nvc_push *p);
 /* Writes PUT as any byte offset and waits for GET to reach it; returns GET. The channel is stalled after it. */
-u32  nvc_push_put(nvc_push *p, u32 put);
+u32 nvc_push_put(nvc_push *p, u32 put);
 
 #endif

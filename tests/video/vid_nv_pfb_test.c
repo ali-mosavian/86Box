@@ -201,7 +201,7 @@ test_ddr_swap(void)
         { &chip_nv15, 9u << 24 | 0x11, 1 }, /* 128-bit DDR */
         { &chip_nv15, 9u << 24 | 0x10, 0 }, /* 128-bit SDR */
         { &chip_nv15, 9u << 24 | 0x01, 0 }, /* 64-bit DDR */
-        { &chip, 9u << 24 | 0x11, 0 },      /* NV10 */
+        { &chip,      9u << 24 | 0x11, 0 }, /* NV10 */
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         tile_first_rows(cases[i].chip, cases[i].config);

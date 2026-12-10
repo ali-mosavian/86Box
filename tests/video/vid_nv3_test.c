@@ -65,8 +65,14 @@ test_card_probe_reads(void)
 static void
 test_card_bus_timing(void)
 {
-    static const struct { nv3_rig_board_t board; const char *name; int agp; } boards[] = {
-        { NV3_RIG_RIVA128, "RIVA 128", 0 }, { NV3_RIG_RIVA128ZX, "RIVA 128ZX", 0 }, { NV3_RIG_CT6730, "CT6730", 1 }
+    static const struct {
+        nv3_rig_board_t board;
+        const char     *name;
+        int             agp;
+    } boards[] = {
+        { NV3_RIG_RIVA128,   "RIVA 128",   0 },
+        { NV3_RIG_RIVA128ZX, "RIVA 128ZX", 0 },
+        { NV3_RIG_CT6730,    "CT6730",     1 }
     };
 
     for (size_t i = 0; i < sizeof(boards) / sizeof(boards[0]); i++) {
@@ -82,16 +88,17 @@ test_card_bus_timing(void)
 static void
 test_card_bus_wait(void)
 {
-    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
-                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
-    static const uint32_t offset[] = { PGRAPH_INVALID_EN, 0x100000 }; /* a BAR0 register, BAR1 video memory */
-    nv3_rig_t            *r        = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+    static const nv3_rig_bus_t bus      = { .read_b = 11, .read_w = 13, .read_l = 17, .write_b = 3, .write_w = 5, .write_l = 7 };
+    static const uint32_t      offset[] = { PGRAPH_INVALID_EN, 0x100000 }; /* a BAR0 register, BAR1 video memory */
+    nv3_rig_t                 *r        = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
 
     nv3_rig_set_bus(r, &bus);
     for (unsigned bar = 0; bar < 2; bar++)
         for (unsigned size = 1; size <= 4; size *= 2) {
-            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
-            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w
+                                                                        : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w
+                                                                         : bus.write_b;
             const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
             const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
             CHECK(read_clocks == read_timing && write_clocks == write_timing,
@@ -670,7 +677,7 @@ test_ramdac_rma_follows_lock(void)
     lock(r, 0x99);
     const unsigned probe = nv3_rig_in(r, 0x3d0) | (unsigned) nv3_rig_in(r, 0x3d1) << 8;
     CHECK(probe == 0xffff, "3D0h reads %04x while locked", probe);
-    if (probe == 0xffff) {                             /* the BIOS's two branches, as it takes them */
+    if (probe == 0xffff) { /* the BIOS's two branches, as it takes them */
         nv3_rig_out(r, 0x3c4, 0x06);
         nv3_rig_out(r, 0x3c5, 0x57);
     } else {
@@ -980,11 +987,11 @@ test_pfifo_dma_pusher_bus_time(void)
         uint32_t        target, agp_command;
         uint64_t        ns;
     } cases[] = {
-        { "AGP 2x",     NV3_RIG_CT6730,  3, 0x00000102, (3 + (252 + 7) / 8) * 15       },
-        { "AGP 1x",     NV3_RIG_CT6730,  3, 0x00000101, (3 + 252 / 4) * 15             },
-        { "AGP off",    NV3_RIG_CT6730,  3, 0x00000002, (8 * 3 + 252 / 4) * 15         },
-        { "PCI target", NV3_RIG_CT6730,  2, 0x00000102, (8 * 3 + 252 / 4) * 15         },
-        { "PCI board",  NV3_RIG_RIVA128, 2, 0,          (8 * 3 + 252 / 4) * 30         },
+        { "AGP 2x",     NV3_RIG_CT6730,  3, 0x00000102, (3 + (252 + 7) / 8) * 15 },
+        { "AGP 1x",     NV3_RIG_CT6730,  3, 0x00000101, (3 + 252 / 4) * 15       },
+        { "AGP off",    NV3_RIG_CT6730,  3, 0x00000002, (8 * 3 + 252 / 4) * 15   },
+        { "PCI target", NV3_RIG_CT6730,  2, 0x00000102, (8 * 3 + 252 / 4) * 15   },
+        { "PCI board",  NV3_RIG_RIVA128, 2, 0,          (8 * 3 + 252 / 4) * 30   },
     };
     uint32_t words[63];
 
@@ -1421,9 +1428,9 @@ fill_ns(nv3_rig_board_t board, uint32_t size, uint32_t mpll)
 static void
 test_pgraph_core_clock(void)
 {
-    const uint64_t elsa = fill_ns(NV3_RIG_RIVA128, MB4, 0x0001c40e);
+    const uint64_t elsa   = fill_ns(NV3_RIG_RIVA128, MB4, 0x0001c40e);
     const uint64_t ct6730 = fill_ns(NV3_RIG_CT6730, MB8, 0x0001920b);
-    const double ratio = (double) ct6730 / (double) elsa;
+    const double   ratio  = (double) ct6730 / (double) elsa;
     CHECK(ratio > 1.050 && ratio < 1.060, "CT6730 %llu ns against ELSA %llu ns: %.4f, not 100.2/95",
           (unsigned long long) ct6730, (unsigned long long) elsa, ratio);
 }
@@ -2566,8 +2573,7 @@ test_ramdac_overlay(void)
     for (unsigned x = 0; x < 16; x++)
         line[x] = x == 4 ? 0x123456 : 0x0101fe;
     nv3_rig_overlay_line(r, 3, line, 16);
-    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff &&
-              line[10] == 0x0101fe,
+    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff && line[10] == 0x0101fe,
           "line %06x %06x %06x %06x %06x", line[1], line[2], line[4], line[6], line[10]);
     nv3_rig_vblank(r, 0, 0);
     CHECK(rd(r, 0x680224) == 0x00010001 && (rd(r, 0x680100) & 1) && (rd(r, 0x100) & 0x10000) && nv3_rig_irq(r),
@@ -2596,7 +2602,7 @@ static const test_t card_tests[] = {
     { "reset",                        test_card_reset                             },
     { "real mode access",             test_card_real_mode_access                  },
     { "real mode access high half",   test_card_real_mode_access_high_half_first  },
-    { "instance memory",             test_card_instance_memory                   },
+    { "instance memory",              test_card_instance_memory                   },
     { "PBUS mirror",                  test_card_pbus_mirror                       },
     { "PBUS registers",               test_card_pbus_registers                    },
     { "byte writes clear their bits", test_card_byte_writes_clear_only_their_bits },
@@ -2605,20 +2611,20 @@ static const test_t card_tests[] = {
 };
 
 static const test_t ramdac_tests[] = {
-    { "lock",             test_ramdac_lock             },
-    { "direct palette",   test_ramdac_direct_palette   },
-    { "start and offset", test_ramdac_start_and_offset },
-    { "extended timing",  test_ramdac_extended_timing  },
-    { "CRTC banks",       test_ramdac_crtc_banks       },
-    { "planar banks",     test_ramdac_planar_banks     },
-    { "line compare 3FFh", test_ramdac_line_compare_off },
-    { "horizontal blank", test_ramdac_horizontal_blank },
+    { "lock",                 test_ramdac_lock             },
+    { "direct palette",       test_ramdac_direct_palette   },
+    { "start and offset",     test_ramdac_start_and_offset },
+    { "extended timing",      test_ramdac_extended_timing  },
+    { "CRTC banks",           test_ramdac_crtc_banks       },
+    { "planar banks",         test_ramdac_planar_banks     },
+    { "line compare 3FFh",    test_ramdac_line_compare_off },
+    { "horizontal blank",     test_ramdac_horizontal_blank },
     { "RMA follows the lock", test_ramdac_rma_follows_lock },
-    { "DDC EDID",         test_ramdac_ddc_edid         },
-    { "pixel clock",      test_ramdac_pixel_clock      },
-    { "cursor",           test_ramdac_cursor           },
-    { "overlay",          test_ramdac_overlay          },
-    { NULL,               NULL                         }
+    { "DDC EDID",             test_ramdac_ddc_edid         },
+    { "pixel clock",          test_ramdac_pixel_clock      },
+    { "cursor",               test_ramdac_cursor           },
+    { "overlay",              test_ramdac_overlay          },
+    { NULL,                   NULL                         }
 };
 
 static const test_t pfifo_tests[] = {

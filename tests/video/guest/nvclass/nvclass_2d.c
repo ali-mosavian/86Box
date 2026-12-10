@@ -10,7 +10,12 @@
 #define SRC  3 /* NV1-style source surface */
 #define AUX  4 /* swizzled surface, M2MF */
 
-enum { W_CLIP = 1, W_PAT = 2, W_ROP = 4, W_BETA = 8, W_BETA4 = 16, W_KEY = 32 };
+enum { W_CLIP  = 1,
+       W_PAT   = 2,
+       W_ROP   = 4,
+       W_BETA  = 8,
+       W_BETA4 = 16,
+       W_KEY   = 32 };
 
 typedef struct cls_info {
     u8  cls;
@@ -20,10 +25,10 @@ typedef struct cls_info {
 
 static const cls_info classes[] = {
     /* cls  nv1 clip   pat    rop    beta   beta4  surf   key    src */
-    { 0x5C, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x5D, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x5E, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x4A, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
+    { 0x5C, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x5D, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x5E, 0, 0x184, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x4A, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
     { 0x5F, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x184, 0 },
     { 0x9F, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x184, 0 },
     { 0x61, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x184, 0 },
@@ -31,23 +36,24 @@ static const cls_info classes[] = {
     { 0x8A, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x184, 0 },
     { 0x60, 0, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x1A0, 0x188, 0 },
     { 0x64, 0, 0x18C, 0x190, 0x194, 0x198, 0x19C, 0x1A0, 0x188, 0 },
-    { 0x76, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0x184, 0 },
-    { 0x66, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0x184, 0 },
-    { 0x77, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x63, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x89, 0, 0,     0x188, 0x18C, 0x190, 0x194, 0x198, 0,     0 },
-    { 0x1C, 1, 0x184, 0x188, 0x18C, 0x190, 0,     0x194, 0,     0 },
-    { 0x1D, 1, 0x184, 0x188, 0x18C, 0x190, 0,     0x194, 0,     0 },
-    { 0x1E, 1, 0x184, 0x188, 0x18C, 0x190, 0,     0x194, 0,     0 },
-    { 0x1F, 1, 0x188, 0x18C, 0x190, 0x194, 0,     0x19C, 0x184, 0x198 },
-    { 0x21, 1, 0x188, 0x18C, 0x190, 0x194, 0,     0x198, 0x184, 0 },
-    { 0x36, 1, 0,     0x188, 0x18C, 0x190, 0,     0x194, 0x184, 0 },
-    { 0x37, 1, 0,     0x188, 0x18C, 0x190, 0,     0x194, 0,     0 },
-    { 0x4B, 1, 0,     0x184, 0x188, 0x18C, 0,     0x190, 0,     0 },
+    { 0x76, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x184, 0 },
+    { 0x66, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0x184, 0 },
+    { 0x77, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x63, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x89, 0, 0, 0x188, 0x18C, 0x190, 0x194, 0x198, 0, 0 },
+    { 0x1C, 1, 0x184, 0x188, 0x18C, 0x190, 0, 0x194, 0, 0 },
+    { 0x1D, 1, 0x184, 0x188, 0x18C, 0x190, 0, 0x194, 0, 0 },
+    { 0x1E, 1, 0x184, 0x188, 0x18C, 0x190, 0, 0x194, 0, 0 },
+    { 0x1F, 1, 0x188, 0x18C, 0x190, 0x194, 0, 0x19C, 0x184, 0x198 },
+    { 0x21, 1, 0x188, 0x18C, 0x190, 0x194, 0, 0x198, 0x184, 0 },
+    { 0x36, 1, 0, 0x188, 0x18C, 0x190, 0, 0x194, 0x184, 0 },
+    { 0x37, 1, 0, 0x188, 0x18C, 0x190, 0, 0x194, 0, 0 },
+    { 0x4B, 1, 0, 0x184, 0x188, 0x18C, 0, 0x190, 0, 0 },
     { 0 }
 };
 
-static const cls_info *info(u32 cls)
+static const cls_info *
+info(u32 cls)
 {
     const cls_info *c;
     for (c = classes; c->cls; c++)
@@ -61,20 +67,23 @@ static int copy_and;
 
 /* The plain copy: SRCCOPY (3), or SRCCOPY_AND (0) on the NV1-style classes, which take operations 0-2 only (NV4's
    RMs after 3.68 stop the channel on 3), and under copy_and; it copies an opaque source the same. */
-static u32 copy_op(const cls_info *ci)
+static u32
+copy_op(const cls_info *ci)
 {
     return ci->nv1 || copy_and ? 0 : 3;
 }
 
 /* NV1/NV3-style classes are what NVIDIA's drivers use on the RIVA 128 and nothing uses them later. */
-static int nv1_phase(const nvc *n)
+static int
+nv1_phase(const nvc *n)
 {
     return n->chip == 3 ? 0 : 1;
 }
 
 /* ---- context objects ---- */
 
-static void ctx_rop(nvc *n, nvc_pipe *p, u32 rop)
+static void
+ctx_rop(nvc *n, nvc_pipe *p, u32 rop)
 {
     u32 h = nvc_object_get(n, 0x43, 0);
     if (!h)
@@ -87,7 +96,8 @@ static void ctx_rop(nvc *n, nvc_pipe *p, u32 rop)
 /* Monochrome 8x8 checker pattern, LE bit order. 44h takes its colours in the format NVIDIA's drivers use at the
    surface's depth (A16R5G6B5 or X16A1R5G5B5 at 16 bits, A8R8G8B8 otherwise); 18h takes A8R8G8B8, which PGRAPH widens
    every NV1 colour to. */
-static void ctx_pattern(nvc *n, nvc_pipe *p, u32 cls, u32 sfmt, u32 c0, u32 c1)
+static void
+ctx_pattern(nvc *n, nvc_pipe *p, u32 cls, u32 sfmt, u32 c0, u32 c1)
 {
     u32 h = nvc_object_get(n, cls, 0), fmt = 3, w0 = c0, w1 = c1;
     if (!h)
@@ -120,7 +130,8 @@ static void ctx_pattern(nvc *n, nvc_pipe *p, u32 cls, u32 sfmt, u32 c0, u32 c1)
     p->pat_color[1] = c1;
 }
 
-static void ctx_clip(nvc *n, nvc_pipe *p, int x, int y, int w, int h)
+static void
+ctx_clip(nvc *n, nvc_pipe *p, int x, int y, int w, int h)
 {
     u32 o = nvc_object_get(n, 0x19, 0);
     if (!o)
@@ -138,12 +149,14 @@ static void ctx_clip(nvc *n, nvc_pipe *p, int x, int y, int w, int h)
 /* The TNT2's PGRAPH takes only 57h as an NV1-style class's colour key: binding 17h is a data error, after which
    3.68, 71.84 and 72.14 set the key bit themselves and 6.50 goes on without it (trace: 400100h acknowledged, no
    word A write), so the class draws unkeyed. */
-static int nv1_key_set(const nvc *n)
+static int
+nv1_key_set(const nvc *n)
 {
     return n->chip != 5 || !nvc_streq(n->driver, "6.50");
 }
 
-static void ctx_key(nvc *n, nvc_pipe *p, u32 cls, u32 argb)
+static void
+ctx_key(nvc *n, nvc_pipe *p, u32 cls, u32 argb)
 {
     u32 h = nvc_object_get(n, cls, 0);
     if (!h)
@@ -155,7 +168,8 @@ static void ctx_key(nvc *n, nvc_pipe *p, u32 cls, u32 argb)
     p->key_argb = argb;
 }
 
-static void ctx_beta4(nvc *n, nvc_pipe *p, u32 v)
+static void
+ctx_beta4(nvc *n, nvc_pipe *p, u32 v)
 {
     u32 h = nvc_object_get(n, 0x72, 0);
     if (!h)
@@ -165,7 +179,8 @@ static void ctx_beta4(nvc *n, nvc_pipe *p, u32 v)
     p->beta4 = v;
 }
 
-static void ctx_beta(nvc *n, nvc_pipe *p, u32 v)
+static void
+ctx_beta(nvc *n, nvc_pipe *p, u32 v)
 {
     u32 h = nvc_object_get(n, 0x12, 0);
     if (!h)
@@ -176,13 +191,18 @@ static void ctx_beta(nvc *n, nvc_pipe *p, u32 v)
 }
 
 /* NV1-style single surfaces: 58h destination, 59h source. FORMAT values for X1R5G5B5, X8R8G8B8 and Y8. */
-static u32 nv1_surface_format(u32 fmt)
+static u32
+nv1_surface_format(u32 fmt)
 {
     switch (fmt) {
-        case NVC_S_Y8: return 0x01010000u;
-        case NVC_S_X1R5G5B5: return 0x01000000u;
-        case NVC_S_Y16: return 0x01010001u;
-        default: return 0x00000001u;
+        case NVC_S_Y8:
+            return 0x01010000u;
+        case NVC_S_X1R5G5B5:
+            return 0x01000000u;
+        case NVC_S_Y16:
+            return 0x01010001u;
+        default:
+            return 0x00000001u;
     }
 }
 
@@ -194,7 +214,8 @@ static struct {
     u32 fmt, pitch, offset;
 } nv1_src;
 
-static void nv1_surface(nvc *n, unsigned subchannel, u32 h, u32 fmt, u32 pitch, u32 offset)
+static void
+nv1_surface(nvc *n, unsigned subchannel, u32 h, u32 fmt, u32 pitch, u32 offset)
 {
     nvc_use(n, subchannel, h);
     if (n->chip >= 4)
@@ -205,7 +226,8 @@ static void nv1_surface(nvc *n, unsigned subchannel, u32 h, u32 fmt, u32 pitch, 
 }
 
 /* The destination surface (58h); for a class that reads one, the source surface's place for draw_object. */
-static int nv1_surfaces(nvc *n, u32 fmt, u32 pitch, u32 dst, u32 src)
+static int
+nv1_surfaces(nvc *n, u32 fmt, u32 pitch, u32 dst, u32 src)
 {
     u32 d = nvc_object_get(n, 0x58, 0);
     if (!d)
@@ -217,7 +239,8 @@ static int nv1_surfaces(nvc *n, u32 fmt, u32 pitch, u32 dst, u32 src)
     return 0;
 }
 
-static u32 nv1_source(nvc *n)
+static u32
+nv1_source(nvc *n)
 {
     u32 s;
     nvc_object_free(n, 0x58);
@@ -227,7 +250,8 @@ static u32 nv1_source(nvc *n)
     return s;
 }
 
-static int surfaces(nvc *n, const cls_info *ci, const nvc_target *t, u32 src_offset)
+static int
+surfaces(nvc *n, const cls_info *ci, const nvc_target *t, u32 src_offset)
 {
     if (ci && ci->nv1)
         return nv1_surfaces(n, t->fmt, t->pitch, t->offset, src_offset);
@@ -235,7 +259,8 @@ static int surfaces(nvc *n, const cls_info *ci, const nvc_target *t, u32 src_off
 }
 
 /* The drawing object of `cls` with the inputs in `want` bound; one object per input set, bound once. */
-static u32 draw_object(nvc *n, u32 cls, unsigned want)
+static u32
+draw_object(nvc *n, u32 cls, unsigned want)
 {
     const cls_info *ci = info(cls);
     u32             h  = nvc_object_get(n, cls, want);
@@ -274,7 +299,8 @@ static u32 draw_object(nvc *n, u32 cls, unsigned want)
 }
 
 /* Sets up the inputs an operation needs and returns them as a W_ mask. */
-static unsigned op_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, u32 sfmt, u32 op, u32 rop)
+static unsigned
+op_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, u32 sfmt, u32 op, u32 rop)
 {
     unsigned want = 0;
     p->op         = op;
@@ -299,7 +325,8 @@ static unsigned op_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, u32 sfmt, u32
 static u32 bind_op;
 static int bind_key;
 
-static unsigned bind_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, nvc_target *t)
+static unsigned
+bind_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, nvc_target *t)
 {
     unsigned want;
     if (!bind_op) {
@@ -325,7 +352,8 @@ static unsigned bind_inputs(nvc *n, nvc_pipe *p, const cls_info *ci, nvc_target 
     return want;
 }
 
-static u32 bind_sent_op(const cls_info *ci)
+static u32
+bind_sent_op(const cls_info *ci)
 {
     return bind_op ? bind_op : copy_op(ci);
 }
@@ -334,33 +362,38 @@ static u32 bind_sent_op(const cls_info *ci)
    draw colours every target format holds exactly, so dithering and truncating agree (no source gives the dither). */
 static u32 conversion = 1;
 
-static const char *conv_suffix(void)
+static const char *
+conv_suffix(void)
 {
     return conversion ? "" : "-dither";
 }
 
-static const char *bind_suffix(void)
+static const char *
+bind_suffix(void)
 {
     if (!bind_op)
         return copy_and ? "-op0" : "";
     if (bind_key)
         return "-binds-key";
-    return bind_op == 1 ? "-binds-op1" : bind_op == 2 ? "-binds-op2" : "-binds-op4";
+    return bind_op == 1 ? "-binds-op1" : bind_op == 2 ? "-binds-op2"
+                                                      : "-binds-op4";
 }
 
 /* ---- solid shapes ---- */
 
-static const u32 solid_color[5] = { 0, 0x07E0, 0x001F, 0x00FFFF00, 0xABCD1234u }; /* 4: X16Y16, NV1-style only */
-static const u32 solid_kind[4]  = { 0, NVC_K_X16R5G6B5, NVC_K_X17R5G5B5, NVC_K_X8R8G8B8 };
+static const u32 solid_color[5]    = { 0, 0x07E0, 0x001F, 0x00FFFF00, 0xABCD1234u }; /* 4: X16Y16, NV1-style only */
+static const u32 solid_kind[4]     = { 0, NVC_K_X16R5G6B5, NVC_K_X17R5G5B5, NVC_K_X8R8G8B8 };
 static const u32 nv1_solid_kind[5] = { 0, NVC_K_X24Y8, NVC_K_X17R5G5B5, NVC_K_X8R8G8B8, NVC_K_X16Y16 };
 
-static u32 solid_argb(const cls_info *ci, u32 cf, u32 color)
+static u32
+solid_argb(const cls_info *ci, u32 cf, u32 color)
 {
     return nvc_color_argb(ci->nv1 ? nv1_solid_kind[cf] : solid_kind[cf], color);
 }
 
 /* Y8, Y16 and Y32 surfaces take the color word's low bits unchanged (drivers clear depth buffers with Y32 fills). */
-static void ref_solid_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 argb, u32 color)
+static void
+ref_solid_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w, int h, u32 argb, u32 color)
 {
     int i, j;
     if (t->fmt == NVC_S_Y8 || t->fmt == NVC_S_Y16 || t->fmt == NVC_S_Y32) {
@@ -372,13 +405,14 @@ static void ref_solid_rect(nvc_target *t, const nvc_pipe *p, int x, int y, int w
     nvc_ref_rect(t, p, x, y, w, h, argb);
 }
 
-static void case_rect(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int clip)
+static void
+case_rect(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int clip)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    unsigned        want;
-    u32             color = cls == 0x1E && cf == 1 ? 0x0000005Au : solid_color[cf];
+    nvc_pipe          p;
+    unsigned          want;
+    u32               color = cls == 0x1E && cf == 1 ? 0x0000005Au : solid_color[cf];
     nvc_case_begin(n, "%02X-rect-s%X-c%u-op%u-r%02X%s", cls, sfmt, cf, op, rop, clip ? "-clip" : "");
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -412,7 +446,8 @@ static void case_rect(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int cl
     nvc_case_end(n, &t);
 }
 
-static void suite_rect(nvc *n, u32 cls, int phase)
+static void
+suite_rect(nvc *n, u32 cls, int phase)
 {
     static const u32 rops[] = { 0xF0, 0x5A, 0x66, 0xCA, 0x88 };
     const cls_info  *ci     = info(cls);
@@ -454,15 +489,21 @@ static void suite_rect(nvc *n, u32 cls, int phase)
 }
 
 /* Lines: x-major and y-major segments of odd length (no ties), both directions, 16- and 32-bit forms, polylines. */
-static const int line_xy[][4] = { { 2, 3, 21, 10 }, { 5, 2, 9, 25 }, { 28, 28, 9, 21 }, { 30, 4, 23, 27 } };
+static const int line_xy[][4] = {
+    { 2,  3,  21, 10 },
+    { 5,  2,  9,  25 },
+    { 28, 28, 9,  21 },
+    { 30, 4,  23, 27 }
+};
 
-static void case_line(nvc *n, u32 cls, u32 sfmt, int form)
+static void
+case_line(nvc *n, u32 cls, u32 sfmt, int form)
 {
     static const char *const names[] = { "xy", "line32", "polyline", "polyline32", "cpolyline" };
     const cls_info          *ci      = info(cls);
-    static nvc_target t;
+    static nvc_target        t;
     nvc_pipe                 p;
-    u32                      color   = 0x00FF00FFu, argb = 0xFFFF00FFu, i;
+    u32                      color = 0x00FF00FFu, argb = 0xFFFF00FFu, i;
     unsigned                 want;
     nvc_case_begin(n, "%02X-line-%s-s%X%s", cls, names[form], sfmt, bind_suffix());
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
@@ -493,35 +534,41 @@ static void case_line(nvc *n, u32 cls, u32 sfmt, int form)
                 nvc_ref_line(&t, &p, line_xy[i][0], line_xy[i][1], line_xy[i][2], line_xy[i][3], argb);
             }
             break;
-        default: {
-            /* A first segment, then a polyline continuing from its second endpoint. */
-            static const int poly[][2] = { { 21, 10 }, { 3, 29 }, { 26, 27 } };
-            nvc_m(n, OBJ, 0x400, 3u << 16 | 2);
-            nvc_m(n, OBJ, 0x404, 10u << 16 | 21);
-            nvc_ref_line(&t, &p, 2, 3, 21, 10, argb);
-            for (i = 1; i < 3; i++) {
-                u32 c = color, ca = argb;
-                if (form == 4) {
-                    c  = i == 1 ? 0x0000FFFFu : 0x00FFFF00u;
-                    ca = 0xFF000000u | c;
-                    nvc_m(n, OBJ, 0x600 + 8 * (i - 1), c);
-                    nvc_m(n, OBJ, 0x604 + 8 * (i - 1), (u32) poly[i][1] << 16 | (u32) poly[i][0]);
-                } else if (form == 3) {
-                    nvc_m(n, OBJ, 0x580 + 8 * (i - 1), (u32) poly[i][0]);
-                    nvc_m(n, OBJ, 0x584 + 8 * (i - 1), (u32) poly[i][1]);
-                } else {
-                    nvc_m(n, OBJ, 0x500 + 4 * (i - 1), (u32) poly[i][1] << 16 | (u32) poly[i][0]);
+        default:
+            {
+                /* A first segment, then a polyline continuing from its second endpoint. */
+                static const int poly[][2] = {
+                    { 21, 10 },
+                    { 3,  29 },
+                    { 26, 27 }
+                };
+                nvc_m(n, OBJ, 0x400, 3u << 16 | 2);
+                nvc_m(n, OBJ, 0x404, 10u << 16 | 21);
+                nvc_ref_line(&t, &p, 2, 3, 21, 10, argb);
+                for (i = 1; i < 3; i++) {
+                    u32 c = color, ca = argb;
+                    if (form == 4) {
+                        c  = i == 1 ? 0x0000FFFFu : 0x00FFFF00u;
+                        ca = 0xFF000000u | c;
+                        nvc_m(n, OBJ, 0x600 + 8 * (i - 1), c);
+                        nvc_m(n, OBJ, 0x604 + 8 * (i - 1), (u32) poly[i][1] << 16 | (u32) poly[i][0]);
+                    } else if (form == 3) {
+                        nvc_m(n, OBJ, 0x580 + 8 * (i - 1), (u32) poly[i][0]);
+                        nvc_m(n, OBJ, 0x584 + 8 * (i - 1), (u32) poly[i][1]);
+                    } else {
+                        nvc_m(n, OBJ, 0x500 + 4 * (i - 1), (u32) poly[i][1] << 16 | (u32) poly[i][0]);
+                    }
+                    nvc_ref_line(&t, &p, poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1], ca);
                 }
-                nvc_ref_line(&t, &p, poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1], ca);
+                break;
             }
-            break;
-        }
     }
     nvc_sync(n, OBJ, "lines");
     nvc_case_end(n, &t);
 }
 
-static void suite_line(nvc *n, u32 cls, int phase)
+static void
+suite_line(nvc *n, u32 cls, int phase)
 {
     const cls_info *ci        = info(cls);
     int             cls_phase = ci->nv1 ? nv1_phase(n) : 0;
@@ -541,11 +588,12 @@ static void suite_line(nvc *n, u32 cls, int phase)
 static const int tri_a[6] = { 4, 3, 27, 9, 10, 28 };
 static const int tri_b[6] = { 27, 9, 29, 29, 10, 28 };
 
-static void case_triangle(nvc *n, u32 cls, u32 sfmt, int form)
+static void
+case_triangle(nvc *n, u32 cls, u32 sfmt, int form)
 {
     static const char *const names[] = { "xy", "mesh", "tri32", "mesh32", "ctri", "cmesh" };
     const cls_info          *ci      = info(cls);
-    static nvc_target t;
+    static nvc_target        t;
     nvc_pipe                 p;
     u32                      color = 0x0000FF00u, argb = 0xFF00FF00u, c2 = 0x000000FFu, i;
     unsigned                 want;
@@ -604,7 +652,8 @@ static void case_triangle(nvc *n, u32 cls, u32 sfmt, int form)
     nvc_case_end(n, &t);
 }
 
-static void suite_triangle(nvc *n, u32 cls, int phase)
+static void
+suite_triangle(nvc *n, u32 cls, int phase)
 {
     const cls_info *ci        = info(cls);
     int             cls_phase = ci->nv1 ? nv1_phase(n) : 0;
@@ -622,14 +671,15 @@ static void suite_triangle(nvc *n, u32 cls, int phase)
 
 /* ---- blits ---- */
 
-static void case_blit(nvc *n, u32 cls, u32 sfmt, u32 op, u32 rop, int key)
+static void
+case_blit(nvc *n, u32 cls, u32 sfmt, u32 op, u32 rop, int key)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    unsigned        want;
-    static u32      src[32 * 32];
-    int             x, y;
+    nvc_pipe          p;
+    unsigned          want;
+    static u32        src[32 * 32];
+    int               x, y;
     nvc_case_begin(n, "%02X-blit-s%X-op%u-r%02X%s", cls, sfmt, op, rop, key ? "-key" : "");
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -662,7 +712,8 @@ static void case_blit(nvc *n, u32 cls, u32 sfmt, u32 op, u32 rop, int key)
     nvc_case_end(n, &t);
 }
 
-static void suite_blit(nvc *n, u32 cls, int phase)
+static void
+suite_blit(nvc *n, u32 cls, int phase)
 {
     const cls_info *ci        = info(cls);
     int             cls_phase = ci->nv1 ? nv1_phase(n) : 0;
@@ -692,7 +743,8 @@ static const u32 image_colors[8] = { 0xFF000000u, 0xFFFFFFFFu, 0xFFFF0000u, 0xFF
                                      0xFF0000FFu, 0xFFFFFF00u, 0xFF00FFFFu, 0xFFFF00FFu };
 
 /* Pixel (x, y) of the test image; every fifth pixel has alpha 0 for SRCCOPY_AND. */
-static u32 image_argb(int x, int y)
+static u32
+image_argb(int x, int y)
 {
     u32 c = image_colors[(x + 3 * y) & 7];
     if ((x + y) % 5 == 0)
@@ -703,28 +755,36 @@ static u32 image_argb(int x, int y)
 /* IFC color formats 1-5: R5G6B5, A1R5G5B5, X1R5G5B5, A8R8G8B8, X8R8G8B8. Class 21h value 1 is Y8. */
 static const u32 ifc_kind[6] = { 0, NVC_K_R5G6B5, NVC_K_A1R5G5B5, NVC_K_X1R5G5B5, NVC_K_A8R8G8B8, NVC_K_X8R8G8B8 };
 
-static u32 ifc_bits(u32 cls, u32 cf)
+static u32
+ifc_bits(u32 cls, u32 cf)
 {
     if (cls == 0x21 && cf == 1)
         return 8;
     return cf >= 4 ? 32 : 16;
 }
 
-static u32 pack_pixel(u32 kind, u32 argb)
+static u32
+pack_pixel(u32 kind, u32 argb)
 {
     u32 r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF, a = argb >> 24;
     switch (kind) {
-        case NVC_K_R5G6B5: return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
-        case NVC_K_A1R5G5B5: return (a ? 0x8000u : 0) | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
-        case NVC_K_X1R5G5B5: return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
-        case NVC_K_Y8: return b;
-        default: return argb;
+        case NVC_K_R5G6B5:
+            return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        case NVC_K_A1R5G5B5:
+            return (a ? 0x8000u : 0) | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+        case NVC_K_X1R5G5B5:
+            return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+        case NVC_K_Y8:
+            return b;
+        default:
+            return argb;
     }
 }
 
 /* Packs a w x h image into words (16-bit pixels two per word, low half first; Y8 four per word) and returns the
    word count. Each pixel's A8R8G8B8 value as the class sees it goes to `seen`. */
-static u32 build_image(u32 *words, u32 *seen, int w, int h, u32 kind, u32 bits)
+static u32
+build_image(u32 *words, u32 *seen, int w, int h, u32 kind, u32 bits)
 {
     u32 count = 0, acc = 0, filled = 0;
     int x, y;
@@ -744,15 +804,16 @@ static u32 build_image(u32 *words, u32 *seen, int w, int h, u32 kind, u32 bits)
     return count;
 }
 
-static void case_ifc(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int key)
+static void
+case_ifc(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int key)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    unsigned        want;
-    static u32      words[256], seen[16 * 8];
-    u32             count, bits = ifc_bits(cls, cf), kind = (cls == 0x21 && cf == 1) ? NVC_K_Y8 : ifc_kind[cf];
-    int             w_in = 12, h_in = 6, w_out = 11, x, y;
+    nvc_pipe          p;
+    unsigned          want;
+    static u32        words[256], seen[16 * 8];
+    u32               count, bits = ifc_bits(cls, cf), kind = (cls == 0x21 && cf == 1) ? NVC_K_Y8 : ifc_kind[cf];
+    int               w_in = 12, h_in = 6, w_out = 11, x, y;
     nvc_case_begin(n, "%02X-ifc-s%X-c%u-op%u%s%s", cls, sfmt, cf, op, key ? "-key" : "", conv_suffix());
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -802,11 +863,12 @@ static void case_ifc(nvc *n, u32 cls, u32 sfmt, u32 cf, u32 op, u32 rop, int key
 }
 
 /* Four Y8 pixels per X8R8G8B8 word on a Y8 surface (what Detonator 30.82 sends for its 8-bit desktop). */
-static void case_ifc_y8(nvc *n, u32 cls)
+static void
+case_ifc_y8(nvc *n, u32 cls)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    u32             i, x, y;
+    u32               i, x, y;
     nvc_case_begin(n, "%02X-ifc-y8-packed", cls);
     nvc_target_init(n, &t, NVC_S_Y8, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -832,7 +894,8 @@ static void case_ifc_y8(nvc *n, u32 cls)
     nvc_case_end(n, &t);
 }
 
-static void suite_ifc(nvc *n, u32 cls, int phase)
+static void
+suite_ifc(nvc *n, u32 cls, int phase)
 {
     const cls_info *ci        = info(cls);
     int             cls_phase = ci->nv1 ? nv1_phase(n) : 0;
@@ -862,22 +925,23 @@ static void suite_ifc(nvc *n, u32 cls, int phase)
 
 /* Indexed upload: 8-bit indices into a palette in VRAM of colour format `cf` (3E8h, as IFC's): 1 R5G6B5, or 4
    A8R8G8B8, whose every fifth entry has alpha 0. */
-static void case_iifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
+static void
+case_iifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    static u32      palette[256];
-    u32             kind = ifc_kind[cf], bytes = cf >= 4 ? 4 : 2, lut, i, x, y, word = 0;
-    static u8       entries[256 * 4];
-    unsigned        want;
+    nvc_pipe          p;
+    static u32        palette[256];
+    u32               kind = ifc_kind[cf], bytes = cf >= 4 ? 4 : 2, lut, i, x, y, word = 0;
+    static u8         entries[256 * 4];
+    unsigned          want;
     nvc_case_begin(n, "%02X-iifc-s%X%s%s%s", cls, sfmt, cf == 4 ? "-c4" : "", bind_suffix(), conv_suffix());
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
     want = bind_inputs(n, &p, ci, &t);
     for (i = 0; i < 256; i++) {
-        u32 c = image_colors[i & 7] ^ (i & 0x80 ? 0x00FFFFFFu : 0), b;
+        u32 c      = image_colors[i & 7] ^ (i & 0x80 ? 0x00FFFFFFu : 0), b;
         palette[i] = pack_pixel(kind, i % 5 ? c : c & 0x00FFFFFFu);
         for (b = 0; b < bytes; b++)
             entries[i * bytes + b] = (u8) (palette[i] >> (8 * b));
@@ -914,15 +978,16 @@ static void case_iifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
 }
 
 /* Stretched image from CPU: 2x horizontally, 1x vertically, from an integer 12.4 point. */
-static void case_sifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
+static void
+case_sifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    static u32      words[128], seen[8 * 6];
-    u32             count, i, kind = ifc_kind[cf];
-    int             x, y;
-    unsigned        want;
+    nvc_pipe          p;
+    static u32        words[128], seen[8 * 6];
+    u32               count, i, kind = ifc_kind[cf];
+    int               x, y;
+    unsigned          want;
     nvc_case_begin(n, "%02X-sifc-s%X-c%u%s%s", cls, sfmt, cf, bind_suffix(), conv_suffix());
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -958,15 +1023,17 @@ static void case_sifc(nvc *n, u32 cls, u32 sfmt, u32 cf)
 static const u32 sifm_kind[10] = { 0, NVC_K_A1R5G5B5, NVC_K_X1R5G5B5, NVC_K_A8R8G8B8, NVC_K_X8R8G8B8, 0, 0,
                                    NVC_K_R5G6B5, NVC_K_Y8, 0 };
 
-static void case_sifm(nvc *n, u32 cls, u32 sfmt, u32 cf, int scale, int from_sys)
+static void
+case_sifm(nvc *n, u32 cls, u32 sfmt, u32 cf, int scale, int from_sys)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    u32             kind = sifm_kind[cf], bpp = (cf == 3 || cf == 4) ? 4 : cf == 8 ? 1 : 2;
-    u32             pitch = 64, img, x, y;
-    u8              image[64 * 16];
-    unsigned        want;
+    nvc_pipe          p;
+    u32               kind = sifm_kind[cf], bpp = (cf == 3 || cf == 4) ? 4 : cf == 8 ? 1
+                                                                                     : 2;
+    u32               pitch = 64, img, x, y;
+    u8                image[64 * 16];
+    unsigned          want;
     nvc_case_begin(n, "%02X-sifm-s%X-c%u-x%d%s%s%s", cls, sfmt, cf, scale, from_sys ? "-sys" : "", bind_suffix(),
                    conv_suffix());
     if (from_sys && !n->sys.size) {
@@ -1024,7 +1091,8 @@ static void case_sifm(nvc *n, u32 cls, u32 sfmt, u32 cf, int scale, int from_sys
 
 /* Pixel `x` of a bitmap word in bit order `order` (304h): 2 LE, bit 0 first; 1 CGA6, each byte's bit 7 first
    (envytools' pgraph_expand_mono), the order of Windows' glyphs. */
-static u32 gdi_bit(u32 word, u32 x, u32 order)
+static u32
+gdi_bit(u32 word, u32 x, u32 order)
 {
     return (word >> (order == 1 ? x ^ 7 : x)) & 1;
 }
@@ -1037,7 +1105,8 @@ typedef struct text_glyph {
 } text_glyph;
 
 /* Whether pixel (x, y) of glyph `code` is set. */
-static int text_bit(u32 code, u32 x, u32 y)
+static int
+text_bit(u32 code, u32 x, u32 y)
 {
     return (x * 3 + y * 5 + code * 2) % 7 < 3;
 }
@@ -1048,8 +1117,9 @@ static int text_bit(u32 code, u32 x, u32 y)
    3.41 and Windows 2000 3.75 display drivers' NV4_DrawFastGlyphs writes and draws with FONT_F (shift 7, the width
    rounded up to 8, GDI's glyph bits after the word). Writes the glyphs and plots their set bits in `argb` inside the
    object clip [clip[0], clip[2]) x [clip[1], clip[3]). */
-static void text_font(nvc *n, nvc_target *t, const nvc_pipe *p, u32 font, u32 shift, const text_glyph *glyphs,
-                      u32 count, u32 order, const int clip[4], u32 argb)
+static void
+text_font(nvc *n, nvc_target *t, const nvc_pipe *p, u32 font, u32 shift, const text_glyph *glyphs,
+          u32 count, u32 order, const int clip[4], u32 argb)
 {
     u8  slot[128];
     u32 g, x, y, k;
@@ -1074,23 +1144,32 @@ static void text_font(nvc *n, nvc_target *t, const nvc_pipe *p, u32 font, u32 sh
 
 /* `fmt` is FORMAT (300h): 3 X8R8G8B8, or 2 X17R5G5B5, in which 4Bh's COLOR0 is widened to 8-bit components
    (envytools' nv04_pgraph_set_bitmap_color_0_nv01) and must still draw as sent. `order` is the bitmap order. */
-static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
+static void
+case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
 {
     static const char *const names[] = { "A", "B", "C", "D", "E", "F", "G" };
     const cls_info          *ci      = info(cls);
     int                      nv3     = cls == 0x4B;
-    static nvc_target t;
+    static nvc_target        t;
     nvc_pipe                 p;
     u32                      c1 = fmt == 2 ? 0x7C00u : 0x00FF0000u, c0 = fmt == 2 ? 0x001Fu : 0x000000FFu;
     u32                      a1 = 0xFFFF0000u, a0 = 0xFF0000FFu, i, x, y, font = 0;
     static const u32         bitmap[6] = { 0x0F0F00FFu, 0x80000001u, 0x12345678u, 0xFFFF0000u, 0x55AA55AAu, 0x01020408u };
     /* Text: F's 128-byte glyphs (shift 7, as the drivers send) with 8-bit indices, one at a negative X, and G's
        256-byte glyphs with a 16-bit index, one at a negative Y; the clip cuts glyphs at every edge. */
-    static const text_glyph  text_f[4] = { { 0x41, 8, 6, 3, 2 }, { 0xC3, 16, 5, 14, 4 }, { 0x07, 24, 4, 30, 27 },
-                                           { 0x41, 8, 6, -4, 12 } };
-    static const text_glyph  text_g[3] = { { 0x101, 16, 6, 5, 8 }, { 0x41, 8, 6, 30, 3 }, { 0x2A, 24, 5, 20, -2 } };
-    static const int         text_clip[4] = { 2, 1, 44, 30 };
-    unsigned                 want;
+    static const text_glyph text_f[4] = {
+        { 0x41, 8,  6, 3,  2  },
+        { 0xC3, 16, 5, 14, 4  },
+        { 0x07, 24, 4, 30, 27 },
+        { 0x41, 8,  6, -4, 12 }
+    };
+    static const text_glyph text_g[3] = {
+        { 0x101, 16, 6, 5,  8  },
+        { 0x41,  8,  6, 30, 3  },
+        { 0x2A,  24, 5, 20, -2 }
+    };
+    static const int text_clip[4] = { 2, 1, 44, 30 };
+    unsigned         want;
     nvc_case_begin(n, "%02X-gdi-%s-s%X%s%s%s", cls, names[group], sfmt, fmt == 2 ? "-f2" : "", order == 1 ? "-cga6" : "",
                    bind_suffix());
     nvc_target_init(n, &t, sfmt, 48, 32, 0);
@@ -1157,22 +1236,23 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
                     if (gdi_bit(bitmap[y], x, order))
                         nvc_ref_plot(&t, &p, 8 + (int) x, 5 + (int) y, a1);
             break;
-        case 4: { /* opaque bitmap, 32 wide in, 24 wide out */
-            u32 base = nv3 ? 0x13E4 : 0xBE4;
-            nvc_m(n, OBJ, base, 0);
-            nvc_m(n, OBJ, base + 4, 32u << 16 | 48);
-            nvc_m(n, OBJ, base + 8, c0);
-            nvc_m(n, OBJ, base + 12, c1);
-            nvc_m(n, OBJ, base + 16, 6u << 16 | 32);
-            nvc_m(n, OBJ, base + 20, 6u << 16 | 24);
-            nvc_m(n, OBJ, base + 24, 9u << 16 | 10);
-            for (i = 0; i < 6; i++)
-                nvc_m(n, OBJ, base + 28 + 4 * i, bitmap[i]);
-            for (y = 0; y < 6; y++)
-                for (x = 0; x < 24; x++)
-                    nvc_ref_plot(&t, &p, 10 + (int) x, 9 + (int) y, gdi_bit(bitmap[y], x, order) ? a1 : a0);
-            break;
-        }
+        case 4:
+            { /* opaque bitmap, 32 wide in, 24 wide out */
+                u32 base = nv3 ? 0x13E4 : 0xBE4;
+                nvc_m(n, OBJ, base, 0);
+                nvc_m(n, OBJ, base + 4, 32u << 16 | 48);
+                nvc_m(n, OBJ, base + 8, c0);
+                nvc_m(n, OBJ, base + 12, c1);
+                nvc_m(n, OBJ, base + 16, 6u << 16 | 32);
+                nvc_m(n, OBJ, base + 20, 6u << 16 | 24);
+                nvc_m(n, OBJ, base + 24, 9u << 16 | 10);
+                for (i = 0; i < 6; i++)
+                    nvc_m(n, OBJ, base + 28 + 4 * i, bitmap[i]);
+                for (y = 0; y < 6; y++)
+                    for (x = 0; x < 24; x++)
+                        nvc_ref_plot(&t, &p, 10 + (int) x, 9 + (int) y, gdi_bit(bitmap[y], x, order) ? a1 : a0);
+                break;
+            }
         case 5: /* text: index [7:0], X [19:8] and Y [31:20] signed, a word per character */
             nvc_m(n, OBJ, 0x184, n->vram.handle);
             nvc_m(n, OBJ, 0xFF4, (u32) text_clip[1] << 16 | (u32) text_clip[0]);
@@ -1180,8 +1260,7 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
             nvc_m(n, OBJ, 0xFFC, c1);
             nvc_m(n, OBJ, 0xFF0, font | 7u << 28);
             for (i = 0; i < 4; i++)
-                nvc_m(n, OBJ, 0x1000 + 4 * i, text_f[i].code | ((u32) text_f[i].x & 0xFFF) << 8 |
-                                                  ((u32) text_f[i].y & 0xFFF) << 20);
+                nvc_m(n, OBJ, 0x1000 + 4 * i, text_f[i].code | ((u32) text_f[i].x & 0xFFF) << 8 | ((u32) text_f[i].y & 0xFFF) << 20);
             break;
         case 6: /* text: a point (X [15:0], Y [31:16]) and an index [15:0] per character */
             nvc_m(n, OBJ, 0x184, n->vram.handle);
@@ -1199,7 +1278,8 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
     nvc_case_end(n, &t);
 }
 
-static void suite_gdi(nvc *n, u32 cls, int phase)
+static void
+suite_gdi(nvc *n, u32 cls, int phase)
 {
     int cls_phase = cls == 0x4B ? nv1_phase(n) : 0, g;
     for (g = 0; g < 7; g++) {
@@ -1222,17 +1302,18 @@ static void suite_gdi(nvc *n, u32 cls, int phase)
 /* ---- texture from CPU into a swizzled surface ---- */
 
 /* An 8x8 R5G6B5 swizzled texture is read back as 64 texels in Morton order (target 64x1). */
-static void case_tfc(nvc *n, u32 cls, u32 swz)
+static void
+case_tfc(nvc *n, u32 cls, u32 swz)
 {
     static nvc_target t;
-    u32        h, s, x, y, words[32];
+    u32               h, s, x, y, words[32];
     nvc_case_begin(n, "%02X-tfc-into-%02X%s", cls, swz, conv_suffix());
     nvc_target_init(n, &t, NVC_S_R5G6B5, 64, 1, 0x5555);
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x += 2) {
-            u32 a = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
-            u32 b = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
-            words[(y * 8 + x) / 2] = a | b << 16;
+            u32 a                             = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
+            u32 b                             = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
+            words[(y * 8 + x) / 2]            = a | b << 16;
             t.ref[nvc_morton(x, y, 3, 3)]     = a;
             t.ref[nvc_morton(x + 1, y, 3, 3)] = b;
         }
@@ -1264,11 +1345,12 @@ static void case_tfc(nvc *n, u32 cls, u32 swz)
 
 /* ---- memory to memory ---- */
 
-static void case_m2mf(nvc *n, int from_sys)
+static void
+case_m2mf(nvc *n, int from_sys)
 {
     static nvc_target t;
-    u32        h, src, x, y;
-    u8         bytes[24 * 12];
+    u32               h, src, x, y;
+    u8                bytes[24 * 12];
     nvc_case_begin(n, "39-m2mf-%s-to-vram", from_sys ? "sys" : "vram");
     if (from_sys && !n->sys.size) {
         nvc_case_skip(n, "no system memory DMA object");
@@ -1311,10 +1393,11 @@ static void case_m2mf(nvc *n, int from_sys)
 /* ---- DVD subpicture ---- */
 
 /* YUY2 test image: pixel pairs as V8YB8U8YA8 words. Target is the output buffer, one 32-bit word per pair. */
-static u32 yuy2_word(u32 px, u32 y)
+static u32
+yuy2_word(u32 px, u32 y)
 {
     u32 y0 = (px * 2 * 9 + y * 17 + 16) & 0xFF, y1 = (px * 2 * 9 + 9 + y * 17 + 16) & 0xFF;
-    u32 u  = (px * 23 + y * 5 + 64) & 0xFF, v = (px * 11 + y * 31 + 128) & 0xFF;
+    u32 u = (px * 23 + y * 5 + 64) & 0xFF, v = (px * 11 + y * 31 + 128) & 0xFF;
     return v << 24 | y1 << 16 | u << 8 | y0;
 }
 
@@ -1322,43 +1405,48 @@ static u32 yuy2_word(u32 px, u32 y)
    pixel's Y at its step DU from IMAGEIN_POINT 0, its pair's U and V at half the first pixel's, the rows at y × DV,
    each bilinear, rounded half up, columns first. vppPreScale sends such steps: DU when the source is wider than the
    window allows, DV of about ½ to bob one field into a frame. The steps here are 1.0 or ½, the positions in halves. */
-static u32 half_lerp(u32 a, u32 b, u32 half)
+static u32
+half_lerp(u32 a, u32 b, u32 half)
 {
     return half ? (a + b + 1) >> 1 : a;
 }
 
 /* Byte `shift` of luma pixel p (chroma 0) or of pair p's U (8) or V (24), at half-unit position p2 / 2, row y2 / 2. */
-static u32 yuy2_byte(u32 p, u32 y, u32 shift)
+static u32
+yuy2_byte(u32 p, u32 y, u32 shift)
 {
     return (yuy2_word(shift ? p : p >> 1, y) >> (shift ? shift : (p & 1) * 16)) & 0xFF;
 }
 
-static u32 yuy2_at(u32 p2, u32 y2, u32 shift)
+static u32
+yuy2_at(u32 p2, u32 y2, u32 shift)
 {
     u32 p = p2 >> 1, r = y2 >> 1;
     return half_lerp(half_lerp(yuy2_byte(p, r, shift), yuy2_byte(p + 1, r, shift), p2 & 1),
                      half_lerp(yuy2_byte(p, r + 1, shift), yuy2_byte(p + 1, r + 1, shift), p2 & 1), y2 & 1);
 }
 
-static u32 yuy2_scaled(u32 x, u32 y, u32 du, u32 dv)
+static u32
+yuy2_scaled(u32 x, u32 y, u32 du, u32 dv)
 {
     u32 sx = du / 0x80000, c0 = 2 * x * sx, y2 = y * (dv / 0x80000);
-    return yuy2_at(x * sx, y2, 24) << 24 | yuy2_at(c0 + sx, y2, 0) << 16 | yuy2_at(x * sx, y2, 8) << 8 |
-           yuy2_at(c0, y2, 0);
+    return yuy2_at(x * sx, y2, 24) << 24 | yuy2_at(c0 + sx, y2, 0) << 16 | yuy2_at(x * sx, y2, 8) << 8 | yuy2_at(c0, y2, 0);
 }
 
 /* The RMs give a channel one DVD subpicture object: 71.84 refuses 88h (02010106h) while a 38h lives, 3.68 a second
    38h (status 5). A case of one class frees the other's object first. */
-static u32 dvd_object(nvc *n, u32 cls)
+static u32
+dvd_object(nvc *n, u32 cls)
 {
     nvc_object_free(n, cls == 0x38 ? 0x88 : 0x38);
     return nvc_object_get(n, cls, 0);
 }
 
-static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32 dv)
+static void
+case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32 dv)
 {
     static nvc_target t;
-    u32        h, in, ovl, x, y, in_pitch = 64, w = 16, rows = 8;
+    u32               h, in, ovl, x, y, in_pitch = 64, w = 16, rows = 8;
     nvc_case_begin(n, "%02X-dvd-ovl%u-a%02X-du%05X-dv%05X", cls, ovl_format, ovl_alpha, du, dv);
     nvc_target_init(n, &t, NVC_S_Y32, w / 2, rows, 0x80108010u);
     in  = nvc_vram_alloc(n, in_pitch * rows, 256);
@@ -1417,7 +1505,8 @@ static void case_dvd(nvc *n, u32 cls, u32 ovl_format, u32 ovl_alpha, u32 du, u32
     nvc_case_end(n, &t);
 }
 
-static void suite_dvd(nvc *n, u32 cls, int phase)
+static void
+suite_dvd(nvc *n, u32 cls, int phase)
 {
     u32 f;
     /* NVIDIA's drivers send overlay format 3 with DU_DX 1.0 on 38h and bind 88h only. */
@@ -1444,7 +1533,8 @@ static int sw_step(nvc *n, u32 mthd, u32 data);
 
 /* 67h's methods all run in the RM, whose notifier for it is at least 90h bytes (class046SetNotifyCtxDma), more than
    the front ends' 20h: its probe binds the software-method notifier and checks each step through it. */
-static void case_probe(nvc *n, u32 cls, const u32 *mthds, const u32 *data, unsigned count)
+static void
+case_probe(nvc *n, u32 cls, const u32 *mthds, const u32 *data, unsigned count)
 {
     const int sw = cls == 0x67;
     u32       h;
@@ -1475,7 +1565,8 @@ static void case_probe(nvc *n, u32 cls, const u32 *mthds, const u32 *data, unsig
 
 /* ---- suites ---- */
 
-static void s_context(nvc *n, int phase)
+static void
+s_context(nvc *n, int phase)
 {
     static const u32 ctx[] = { 0x19, 0x43, 0x44, 0x57, 0x72 };
     unsigned         i;
@@ -1490,7 +1581,8 @@ static void s_context(nvc *n, int phase)
             continue;
         }
         nvc_use(n, CTX, h);
-        nvc_m(n, CTX, 0x300, ctx[i] == 0x44 ? 3 : ctx[i] == 0x57 ? 3 : 0);
+        nvc_m(n, CTX, 0x300, ctx[i] == 0x44 ? 3 : ctx[i] == 0x57 ? 3
+                                                                 : 0);
         nvc_sync(n, CTX, "set");
         nvc_case_end(n, 0);
     }
@@ -1509,11 +1601,12 @@ static void s_context(nvc *n, int phase)
 }
 
 /* Color pattern (44h SELECT 2) under ROP F0h (P). */
-static void s_pattern(nvc *n, int phase)
+static void
+s_pattern(nvc *n, int phase)
 {
     static nvc_target t;
-    nvc_pipe   p;
-    u32        h, i, sf;
+    nvc_pipe          p;
+    u32               h, i, sf;
     if (phase)
         return;
     for (sf = 0; sf < 2; sf++) {
@@ -1551,27 +1644,51 @@ static void s_pattern(nvc *n, int phase)
     }
 }
 
-static void s_5e(nvc *n, int phase) { suite_rect(n, 0x5E, phase); }
-static void s_5c(nvc *n, int phase) { suite_line(n, 0x5C, phase); }
-static void s_5d(nvc *n, int phase) { suite_triangle(n, 0x5D, phase); }
-static void s_5f(nvc *n, int phase) { suite_blit(n, 0x5F, phase); }
-static void s_9f(nvc *n, int phase)
+static void
+s_5e(nvc *n, int phase)
+{
+    suite_rect(n, 0x5E, phase);
+}
+static void
+s_5c(nvc *n, int phase)
+{
+    suite_line(n, 0x5C, phase);
+}
+static void
+s_5d(nvc *n, int phase)
+{
+    suite_triangle(n, 0x5D, phase);
+}
+static void
+s_5f(nvc *n, int phase)
+{
+    suite_blit(n, 0x5F, phase);
+}
+static void
+s_9f(nvc *n, int phase)
 {
     if (n->chip >= 0x15 || phase == 1)
         suite_blit(n, 0x9F, phase);
 }
-static void s_61(nvc *n, int phase) { suite_ifc(n, 0x61, phase); }
-static void s_65(nvc *n, int phase)
+static void
+s_61(nvc *n, int phase)
+{
+    suite_ifc(n, 0x61, phase);
+}
+static void
+s_65(nvc *n, int phase)
 {
     if (n->chip >= 5 || phase == 1)
         suite_ifc(n, 0x65, phase);
 }
-static void s_8a(nvc *n, int phase)
+static void
+s_8a(nvc *n, int phase)
 {
     if (n->chip >= 0x10 || phase == 1)
         suite_ifc(n, 0x8A, phase);
 }
-static void s_iifc(nvc *n, int phase)
+static void
+s_iifc(nvc *n, int phase)
 {
     if (phase)
         return;
@@ -1582,7 +1699,8 @@ static void s_iifc(nvc *n, int phase)
         case_iifc(n, 0x64, NVC_S_X8R8G8B8, 1);
     }
 }
-static void s_sifc(nvc *n, int phase)
+static void
+s_sifc(nvc *n, int phase)
 {
     u32 cf;
     if (phase == 0 && n->chip >= 5)
@@ -1594,7 +1712,8 @@ static void s_sifc(nvc *n, int phase)
         case_sifc(n, 0x76, NVC_S_X8R8G8B8, 4);
     }
 }
-static void s_sifm(nvc *n, int phase)
+static void
+s_sifm(nvc *n, int phase)
 {
     static const u32 fmts[] = { 7, 1, 2, 3, 4 };
     unsigned         i;
@@ -1615,34 +1734,70 @@ static void s_sifm(nvc *n, int phase)
         case_sifm(n, 0x89, NVC_S_Y8, 8, 1, 0);
     }
 }
-static void s_4a(nvc *n, int phase) { suite_gdi(n, 0x4A, phase); }
-static void s_4b(nvc *n, int phase) { suite_gdi(n, 0x4B, phase); }
-static void s_tfc(nvc *n, int phase)
+static void
+s_4a(nvc *n, int phase)
+{
+    suite_gdi(n, 0x4A, phase);
+}
+static void
+s_4b(nvc *n, int phase)
+{
+    suite_gdi(n, 0x4B, phase);
+}
+static void
+s_tfc(nvc *n, int phase)
 {
     if (phase == 0 && n->chip >= 0x10)
         case_tfc(n, 0x7B, 0x52);
     if (phase == 1)
         case_tfc(n, 0x7B, 0x9E);
 }
-static void s_m2mf(nvc *n, int phase)
+static void
+s_m2mf(nvc *n, int phase)
 {
     if (phase)
         return;
     case_m2mf(n, 0);
     case_m2mf(n, 1);
 }
-static void s_38(nvc *n, int phase) { suite_dvd(n, 0x38, phase); }
-static void s_88(nvc *n, int phase)
+static void
+s_38(nvc *n, int phase)
+{
+    suite_dvd(n, 0x38, phase);
+}
+static void
+s_88(nvc *n, int phase)
 {
     if (n->chip >= 0x10 || phase == 1)
         suite_dvd(n, 0x88, phase);
 }
-static void s_1e(nvc *n, int phase) { suite_rect(n, 0x1E, phase); }
-static void s_1c(nvc *n, int phase) { suite_line(n, 0x1C, phase); }
-static void s_1d(nvc *n, int phase) { suite_triangle(n, 0x1D, phase); }
-static void s_1f(nvc *n, int phase) { suite_blit(n, 0x1F, phase); }
-static void s_21(nvc *n, int phase) { suite_ifc(n, 0x21, phase); }
-static void s_36(nvc *n, int phase)
+static void
+s_1e(nvc *n, int phase)
+{
+    suite_rect(n, 0x1E, phase);
+}
+static void
+s_1c(nvc *n, int phase)
+{
+    suite_line(n, 0x1C, phase);
+}
+static void
+s_1d(nvc *n, int phase)
+{
+    suite_triangle(n, 0x1D, phase);
+}
+static void
+s_1f(nvc *n, int phase)
+{
+    suite_blit(n, 0x1F, phase);
+}
+static void
+s_21(nvc *n, int phase)
+{
+    suite_ifc(n, 0x21, phase);
+}
+static void
+s_36(nvc *n, int phase)
 {
     u32 cf;
     if (phase != nv1_phase(n))
@@ -1650,7 +1805,8 @@ static void s_36(nvc *n, int phase)
     for (cf = 2; cf <= 5; cf++)
         case_sifc(n, 0x36, cf >= 4 ? NVC_S_X8R8G8B8 : NVC_S_X1R5G5B5, cf);
 }
-static void s_37(nvc *n, int phase)
+static void
+s_37(nvc *n, int phase)
 {
     u32 cf;
     if (phase != nv1_phase(n))
@@ -1658,7 +1814,8 @@ static void s_37(nvc *n, int phase)
     for (cf = 1; cf <= 4; cf++)
         case_sifm(n, 0x37, cf >= 3 ? NVC_S_X8R8G8B8 : NVC_S_X1R5G5B5, cf, 1, 0);
 }
-static void s_12(nvc *n, int phase)
+static void
+s_12(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -1676,7 +1833,8 @@ static void s_12(nvc *n, int phase)
         nvc_case_end(n, 0);
     }
 }
-static void s_ops(nvc *n, int phase)
+static void
+s_ops(nvc *n, int phase)
 {
     /* NV1-style operation objects (10h clip, 11h blend, 13h ROP, 15h chroma): the chapter documents no methods, so
        each takes the bind, NOP, its notifier and the former patchcord method. 67h, the RM's LUT, cursor and DAC class,
@@ -1691,22 +1849,32 @@ static void s_ops(nvc *n, int phase)
     for (i = 0; i < 5; i++)
         case_probe(n, cls[i], m, d, cls[i] == 0x67 ? 1 : 3);
 }
-static void s_alias(nvc *n, int phase)
+static void
+s_alias(nvc *n, int phase)
 {
     /* 79h, 82h, 85h and 87h: the numbers PGRAPH gives 7Bh, 62h, 56h and 89h when DEBUG_3 bit 16 is set (envytools).
        Each takes the bind, NOP, notifier and its first state method. */
-    static const u32 cls[] = { 0x79, 0x82, 0x85, 0x87 };
-    static const u32 m[4][3] = { { 0x180, 0x300, 0x308 }, { 0x180, 0x300, 0x304 }, { 0x180, 0x290, 0x300 },
-                                 { 0x180, 0x300, 0x308 } };
-    static const u32 d[4][3] = { { 0, 1, 0x00080008u }, { 0, NVC_S_R5G6B5, 0x00400040u }, { 0, 0x00100001u, 0 },
-                                 { 0, 7, 0 } };
-    unsigned         i;
+    static const u32 cls[]   = { 0x79, 0x82, 0x85, 0x87 };
+    static const u32 m[4][3] = {
+        { 0x180, 0x300, 0x308 },
+        { 0x180, 0x300, 0x304 },
+        { 0x180, 0x290, 0x300 },
+        { 0x180, 0x300, 0x308 }
+    };
+    static const u32 d[4][3] = {
+        { 0, 1,            0x00080008u },
+        { 0, NVC_S_R5G6B5, 0x00400040u },
+        { 0, 0x00100001u,  0           },
+        { 0, 7,            0           }
+    };
+    unsigned i;
     if (phase != 1)
         return;
     for (i = 0; i < 4; i++)
         case_probe(n, cls[i], m[i], d[i], 3);
 }
-static void s_17(nvc *n, int phase)
+static void
+s_17(nvc *n, int phase)
 {
     nvc_pipe p;
     u32      h;
@@ -1735,7 +1903,8 @@ static void s_17(nvc *n, int phase)
    increment [15:8]; LINE_LENGTH_IN counts the bytes moved (vppConvert sends the width with 0102h), so byte x of a line
    goes from OFFSET_IN + x × in to OFFSET_OUT + x × out and the bytes between stay (vppConvert fills Y, U and V of one
    buffer in three passes). */
-static void case_m2mf_format(nvc *n, u32 format, u32 out_phase, const char *what)
+static void
+case_m2mf_format(nvc *n, u32 format, u32 out_phase, const char *what)
 {
     static nvc_target t;
     static u8         bytes[32 * 6];
@@ -1774,14 +1943,15 @@ static void case_m2mf_format(nvc *n, u32 format, u32 out_phase, const char *what
 /* XP's 8-bit desktop: bltSlowStoVBlt sets 57h's COLOR to the key ORed with FF00h at one byte per pixel (FFFF0000h at
    two, FF000000h at four), so a Y8 key carries its alpha in [15:8] (X16A8Y8). The source pixels equal to the key
    leave the destination alone. */
-static void case_blit_key8(nvc *n, u32 cls)
+static void
+case_blit_key8(nvc *n, u32 cls)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    static u32      src[32 * 32];
-    nvc_pipe        p;
-    u32             key, h;
-    int             x, y;
+    static u32        src[32 * 32];
+    nvc_pipe          p;
+    u32               key, h;
+    int               x, y;
     nvc_case_begin(n, "%02X-blit-s1-key", cls);
     nvc_target_init(n, &t, NVC_S_Y8, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -1812,7 +1982,8 @@ static void case_blit_key8(nvc *n, u32 cls)
 }
 
 /* A 16x8 source in 4x4 blocks of the eight image colors. */
-static u32 block_argb(u32 u, u32 v)
+static u32
+block_argb(u32 u, u32 v)
 {
     return image_colors[(u / 4 + 4 * (v / 4)) & 7];
 }
@@ -1822,16 +1993,17 @@ static u32 block_argb(u32 u, u32 v)
    edge; DX_DU is (dstW << 20) / srcW + 1, the clip is the destination rectangle and the rows go to 400h packed end to
    end. Where the point one past the edge puts the first column is open (it may shift the image by a pixel), so
    columns or rows whose neighbour in the source lies in another block are not compared. */
-static void case_sifc_mirror(nvc *n, u32 cls, u32 sfmt, u32 fx)
+static void
+case_sifc_mirror(nvc *n, u32 cls, u32 sfmt, u32 fx)
 {
     static const char *const names[7] = { "", "", "lr", "", "ud", "", "lrud" };
     const cls_info          *ci       = info(cls);
-    static nvc_target t;
+    static nvc_target        t;
     static u32               words[128];
     nvc_pipe                 p;
-    u32 cf = sfmt == NVC_S_R5G6B5 ? 1 : 5, kind = cf == 1 ? NVC_K_R5G6B5 : NVC_K_X8R8G8B8, bits = cf == 1 ? 16 : 32;
-    u32 w = 16, h = 8, x0 = 6, y0 = 5, px = x0, py = y0, dxdu = (w << 20) / w + 1, dydv = (h << 20) / h + 1;
-    u32 count = 0, acc = 0, filled = 0, m[7], u, v, i;
+    u32                      cf = sfmt == NVC_S_R5G6B5 ? 1 : 5, kind = cf == 1 ? NVC_K_R5G6B5 : NVC_K_X8R8G8B8, bits = cf == 1 ? 16 : 32;
+    u32                      w = 16, h = 8, x0 = 6, y0 = 5, px = x0, py = y0, dxdu = (w << 20) / w + 1, dydv = (h << 20) / h + 1;
+    u32                      count = 0, acc = 0, filled = 0, m[7], u, v, i;
     nvc_case_begin(n, "%02X-sifc-mirror-%s-s%X", cls, names[fx], sfmt);
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -1886,9 +2058,12 @@ static void case_sifc_mirror(nvc *n, u32 cls, u32 sfmt, u32 fx)
 
 /* DVD input images, V8YB8U8YA8 (YUY2) pixel pairs: luma in two bands split at column 12 (the prescale), a gentle
    ramp (the subpicture) or bands of four rows (the deinterlace); flat chroma but for the ramp. */
-enum { DVD_COLUMNS, DVD_RAMP, DVD_ROWS };
+enum { DVD_COLUMNS,
+       DVD_RAMP,
+       DVD_ROWS };
 
-static u32 dvd_pair(int mode, u32 px, u32 y)
+static u32
+dvd_pair(int mode, u32 px, u32 y)
 {
     u32 y0, y1, u = 0x70, v = 0x90;
     switch (mode) {
@@ -1902,7 +2077,9 @@ static u32 dvd_pair(int mode, u32 px, u32 y)
             u  = 0x28 + 2 * y;
             v  = 0x38 + px;
             break;
-        default: y0 = y1 = 0x30 + 0x30 * (y / 4); break;
+        default:
+            y0 = y1 = 0x30 + 0x30 * (y / 4);
+            break;
     }
     return v << 24 | y1 << 16 | u << 8 | y0;
 }
@@ -1912,7 +2089,8 @@ typedef struct dvd_args {
     u32 ovl, ovl_w, ovl_h, ovl_du, ovl_dv, ovl_format, ovl_pitch, ovl_point;
 } dvd_args;
 
-static void dvd_image(nvc *n, u32 offset, int mode, u32 pairs, u32 rows)
+static void
+dvd_image(nvc *n, u32 offset, int mode, u32 pairs, u32 rows)
 {
     u32 x, y, word;
     for (y = 0; y < rows; y++)
@@ -1926,7 +2104,8 @@ static void dvd_image(nvc *n, u32 offset, int mode, u32 pairs, u32 rows)
 static u32 dvd_out_point;
 
 /* One draw in the order of vppPreScale and vppSubPictureEx: 300h-33Ch in one run; IMAGEOUT is the whole target. */
-static void dvd_draw(nvc *n, u32 h, const nvc_target *t, const dvd_args *a)
+static void
+dvd_draw(nvc *n, u32 h, const nvc_target *t, const dvd_args *a)
 {
     u32 m[16];
     nvc_use(n, OBJ, h);
@@ -1954,7 +2133,8 @@ static void dvd_draw(nvc *n, u32 h, const nvc_target *t, const dvd_args *a)
 }
 
 /* The overlay of vppPreScale: the image again, format 3 (TRANSPARENT), same steps. */
-static void dvd_overlay_self(dvd_args *a)
+static void
+dvd_overlay_self(dvd_args *a)
 {
     a->ovl        = a->in;
     a->ovl_w      = a->in_w;
@@ -1969,7 +2149,8 @@ static void dvd_overlay_self(dvd_args *a)
 /* vppPreScale's horizontal prescale (a source wider than the window allows): DU = ((srcW - 1) << 20) / (dstW - 1),
    24 to 16 pixels, IMAGEIN_POINT -1/2, -1/2. The luma bands make every filter agree but at the two pairs over the
    band edge. */
-static void case_dvd_prescale(nvc *n, u32 cls)
+static void
+case_dvd_prescale(nvc *n, u32 cls)
 {
     static nvc_target t;
     dvd_args          a;
@@ -2005,7 +2186,8 @@ static void case_dvd_prescale(nvc *n, u32 cls)
 /* vppSubPictureEx: image and subpicture at DU = DV = 1.0, OVERLAY_FORMAT the subpicture's format with its pitch, the
    points 0. Format 1 is A8V8U8Y8 (nvAlphaBlendCombination), 2 A4V6YB6A4U6YA6. Alpha 0 shows the image; full alpha
    the subpicture, which for format 2 may be 15/16 of it, so its tolerance takes that. */
-static void case_dvd_subpicture(nvc *n, u32 cls, u32 format, u32 alpha)
+static void
+case_dvd_subpicture(nvc *n, u32 cls, u32 format, u32 alpha)
 {
     static nvc_target t;
     dvd_args          a;
@@ -2045,7 +2227,8 @@ static void case_dvd_subpicture(nvc *n, u32 cls, u32 format, u32 alpha)
 /* vppPreScale's deinterlace: one field to a frame, DV = ((H - 2) << 19) / (dstH - 1), IMAGEIN_POINT y -1/4 (even
    field) or +1/4 (odd), x -1/2. Rows are compared where every reading (a centre or corner origin, nearest or
    bilinear rows) takes them from one band: the input rows within one row of v = point + y × DV. */
-static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
+static void
+case_dvd_bob(nvc *n, u32 cls, u32 in_point)
 {
     static nvc_target t;
     dvd_args          a;
@@ -2070,8 +2253,9 @@ static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
         /* v in 1/2^20 rows (the point's y is in 1/16 rows at [31:16]), biased by 4 rows to keep it positive */
         u32 v  = (in_point & 0xFFFF0000u) + (4u << 20) + y * a.dv;
         u32 lo = (v - (1u << 20)) >> 20, hi = (v + (1u << 20)) >> 20;
-        lo     = lo < 4 ? 0 : lo - 4;
-        hi     = hi < 4 ? 0 : hi - 4 > 15 ? 15 : hi - 4;
+        lo = lo < 4 ? 0 : lo - 4;
+        hi = hi < 4 ? 0 : hi - 4 > 15 ? 15
+                                      : hi - 4;
         for (x = 0; x < 8; x++) {
             if (lo / 4 != hi / 4)
                 t.care[y * t.w + x] = 0;
@@ -2088,15 +2272,20 @@ static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
    group F with the clip and color of group C (7ECh, 7F0h, 7F4h) and one word per character at 1000h: index [7:0] |
    x [19:8] | y [31:20]. Group G (17F0h-1804h, envytools' rnndb as in Mesa's nv01_2d.xml.h) has its own clip and color
    and a point (x [15:0], y [31:16]) and index pair per character; no traced driver sends it. */
-static const text_glyph text_glyphs[3] = { { 0, 8, 10, 3, 4 }, { 1, 16, 12, 14, 6 }, { 2, 24, 8, 8, 21 } };
+static const text_glyph text_glyphs[3] = {
+    { 0, 8,  10, 3,  4  },
+    { 1, 16, 12, 14, 6  },
+    { 2, 24, 8,  8,  21 }
+};
 
-static void case_text(nvc *n, u32 sfmt, int group_g)
+static void
+case_text(nvc *n, u32 sfmt, int group_g)
 {
-    static const int whole[4] = { 0, 0, 48, 32 };
-    const cls_info  *ci       = info(0x4A);
+    static const int  whole[4] = { 0, 0, 48, 32 };
+    const cls_info   *ci       = info(0x4A);
     static nvc_target t;
-    nvc_pipe         p;
-    u32              font, g;
+    nvc_pipe          p;
+    u32               font, g;
     nvc_case_begin(n, "4A-text-%s-s%X", group_g ? "G" : "F", sfmt);
     nvc_target_init(n, &t, sfmt, 48, 32, 0);
     nvc_target_pattern(n, &t);
@@ -2133,12 +2322,13 @@ static void case_text(nvc *n, u32 sfmt, int group_g)
 }
 
 /* BLEND_AND (operation 2) with the NV1 beta (12h) at 1/4 and 3/4: a result that follows the factor, not a fixed 1/2. */
-static void case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
+static void
+case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
-    nvc_pipe        p;
-    u32             color = 0x00FFFF00u;
+    nvc_pipe          p;
+    u32               color = 0x00FFFF00u;
     nvc_case_begin(n, "%02X-rect-s%X-op2-beta%02X", cls, sfmt, beta >> 23 & 0xFF);
     nvc_target_init(n, &t, sfmt, 32, 32, 0);
     nvc_target_pattern(n, &t);
@@ -2171,12 +2361,14 @@ static void case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
    sw_method arms NOTIFY (104h), sends one method and returns the status the RM wrote for it (notifyMethodComplete:
    the method's own result), or -1 when none came; sw_method_in reads the record from `notes`, the notifier DMA the
    object has bound. */
-static nvc_mem *sw_notes(nvc *n)
+static nvc_mem *
+sw_notes(nvc *n)
 {
     return n->sys.size ? &n->sys : &n->vram;
 }
 
-static int sw_method_in(nvc *n, nvc_mem *notes, u32 mthd, u32 data)
+static int
+sw_method_in(nvc *n, nvc_mem *notes, u32 mthd, u32 data)
 {
     volatile u8 *note = notes->cpu;
     u32          start;
@@ -2199,14 +2391,16 @@ static int sw_method_in(nvc *n, nvc_mem *notes, u32 mthd, u32 data)
     return -1;
 }
 
-static int sw_method(nvc *n, u32 mthd, u32 data)
+static int
+sw_method(nvc *n, u32 mthd, u32 data)
 {
     return sw_method_in(n, sw_notes(n), mthd, data);
 }
 
 /* Records a software-method result in the case: a status as a method error; no notifier as stuck, after a clip set
    with the front end's notifier tells whether the channel still runs. */
-static void sw_result(nvc *n, int r)
+static void
+sw_result(nvc *n, int r)
 {
     if (n->skipping)
         return;
@@ -2219,7 +2413,8 @@ static void sw_result(nvc *n, int r)
     }
 }
 
-static int sw_step(nvc *n, u32 mthd, u32 data)
+static int
+sw_step(nvc *n, u32 mthd, u32 data)
 {
     int r = sw_method(n, mthd, data);
     if (n->skipping)
@@ -2235,7 +2430,8 @@ static int sw_step(nvc *n, u32 mthd, u32 data)
 }
 
 /* Binds an RM class at OBJ with the notifier memory's DMA, whose first 100h bytes it keeps. */
-static u32 sw_object(nvc *n, u32 cls)
+static u32
+sw_object(nvc *n, u32 cls)
 {
     u32         h = nvc_object_get(n, cls, 0);
     nvc_object *o;
@@ -2254,7 +2450,8 @@ static u32 sw_object(nvc *n, u32 cls)
 }
 
 /* 67h's NOP with a notifier the RM accepts: the RM completes it. */
-static void case_lut_cursor_notify(nvc *n)
+static void
+case_lut_cursor_notify(nvc *n)
 {
     nvc_case_begin(n, "67-notify");
     if (!sw_object(n, 0x67)) {
@@ -2268,7 +2465,8 @@ static void case_lut_cursor_notify(nvc *n)
 /* Kicks overlay buffer 0 (FORMAT, 47Ch) until the RM takes it or `ms` pass: class07aMethod_NV10 answers 800h while
    videoHwOwnsBuffer_NV10 holds, that is while the buffer's copy bit or PvideoStopActive is set, and only the PVIDEO
    interrupt clears them (videoGetEventStatus_NV10, videoServiceEvent_NV10). */
-static int overlay_kick(nvc *n, u32 format, u32 ms, const char *what)
+static int
+overlay_kick(nvc *n, u32 format, u32 ms, const char *what)
 {
     u32 start = plat_ms(), tries = 0;
     int r;
@@ -2294,7 +2492,8 @@ static int overlay_kick(nvc *n, u32 format, u32 ms, const char *what)
    Returns -1 when a GET_OFFSET got no notifier, else 0 with the buffer's methods sent (case_methods says how). */
 static const u32 overlay_format = 1u << 16 | 64; /* YUY2 (nouveau's FORMAT_COLOR_LE_CR8YB8CB8YA8), pitch 64 */
 
-static int overlay_buffer(nvc *n)
+static int
+overlay_buffer(nvc *n)
 {
     static const u32 mthd[9] = { 0x454, 0x458, 0x460, 0x464, 0x468, 0x46C, 0x470, 0x474, 0x478 };
     u32              data[9], img, i, grey = 0x80808080u;
@@ -2304,9 +2503,9 @@ static int overlay_buffer(nvc *n)
     /* class07AGetOffset fills notifier 0 only when 180h took the DMA: no notifier here means none will come */
     if (sw_step(n, 0x2FC, 0))
         return -1;
-    data[0] = 0x00001000u; /* LUMINANCE */
-    data[1] = 0x00001000u; /* CHROMINANCE */
-    data[2] = img;          /* OFFSET */
+    data[0] = 0x00001000u;    /* LUMINANCE */
+    data[1] = 0x00001000u;    /* CHROMINANCE */
+    data[2] = img;            /* OFFSET */
     data[3] = 16u << 16 | 32; /* SIZE_IN */
     data[4] = 0;              /* POINT_IN */
     data[5] = 0x100000;       /* DS_DX */
@@ -2325,7 +2524,8 @@ static int overlay_buffer(nvc *n)
 
 /* One overlay stop and the client gets the overlay back: videoStopOverlay_NV10 sets PvideoStopActive when a buffer is
    in use and writes STOP; videoServiceEvent_NV10 clears it on the PVIDEO interrupt that follows. */
-static void case_overlay_stop_once(nvc *n)
+static void
+case_overlay_stop_once(nvc *n)
 {
     const u32 format = overlay_format;
     nvc_case_begin(n, "7A-stop-once");
@@ -2360,7 +2560,8 @@ static void case_overlay_stop_once(nvc *n)
    equal, so k frames take at least k - 1 refreshes. The time of k frames is compared with that of the same number
    of NOPs; at a refresh of at most 120 Hz the loop takes (k - 1) × 1000 / 120 ms longer. The verdict pixel is 1
    when it did. */
-static void case_flip_wait(nvc *n)
+static void
+case_flip_wait(nvc *n)
 {
     static nvc_target t;
     u32               h, i, k = 30, start, plain, flip, need = (k - 1) * 1000 / 120;
@@ -2394,8 +2595,8 @@ static void case_flip_wait(nvc *n)
     if (!n->skipping)
         nvc_log(n, "  %u flips %u ms, %u NOPs %u ms: want at least %u ms more", k, flip, 4 * k, plain, need);
     *(volatile u32 *) (n->vram.cpu + t.offset) = flip >= plain + need;
-    t.ref[0] = 1;
-    t.note   = "pixel 1: the flip loop waited for vertical blanks";
+    t.ref[0]                                   = 1;
+    t.note                                     = "pixel 1: the flip loop waited for vertical blanks";
     nvc_case_end(n, &t);
 }
 
@@ -2406,7 +2607,8 @@ static void case_flip_wait(nvc *n)
 
 /* The RMs that acknowledge a PGRAPH data error and let the channel go on: 3.68, 5.32 and 6.50; the 71.x RMs stop
    the channel. The error cases run on those three alone. */
-static int acks_data_errors(const nvc *n)
+static int
+acks_data_errors(const nvc *n)
 {
     return nvc_streq(n->driver, "3.68") || nvc_streq(n->driver, "5.32") || nvc_streq(n->driver, "6.50");
 }
@@ -2414,7 +2616,8 @@ static int acks_data_errors(const nvc *n)
 /* The 67h rows follow 29.57's handlers. Older RMs answer some of their cases otherwise (the 2D matrix runs): 3.68
    SET_IMAGE with 0800h; 3.68 and 5.32 SET_DAC's second word with 2000h. Their handlers are unnamed in the decompiles,
    so those cases skip there. `old` 1: on 3.68; 2: on 3.68 and 5.32. */
-static int rm_answers_otherwise(nvc *n, unsigned old)
+static int
+rm_answers_otherwise(nvc *n, unsigned old)
 {
     if (!old || (!nvc_streq(n->driver, "3.68") && !(old == 2 && nvc_streq(n->driver, "5.32"))))
         return 0;
@@ -2424,7 +2627,8 @@ static int rm_answers_otherwise(nvc *n, unsigned old)
 
 /* A sync after a method PGRAPH answers with a data or state error: the RM's notifier status is logged, not judged
    (the case judges the pixels); a channel that stopped still fails the case. */
-static void sync_data_error(nvc *n, unsigned subc, const char *step)
+static void
+sync_data_error(nvc *n, unsigned subc, const char *step)
 {
     int r = nvc_sync(n, subc, step);
     if (r > 0 && n->case_methods == r) {
@@ -2436,7 +2640,8 @@ static void sync_data_error(nvc *n, unsigned subc, const char *step)
 /* C2D036-C2D038: 44h's colour pattern from its Y8 array (400h, four cells a word), R5G6B5 (500h) or X1R5G5B5 (600h,
    two cells a word), each cell widened to X8R8G8B8 (nvidia-nv15-2d.md, patterns; envytools hwtest
    pgraph_class_ctx.cc), drawn under ROP F0h. */
-static void case_color_pattern(nvc *n, unsigned array, u32 sfmt)
+static void
+case_color_pattern(nvc *n, unsigned array, u32 sfmt)
 {
     static const char *const names[3] = { "y8", "r5g6b5", "x1r5g5b5" };
     static const u32         kinds[3] = { NVC_K_Y8, NVC_K_R5G6B5, NVC_K_X1R5G5B5 };
@@ -2483,7 +2688,8 @@ static void case_color_pattern(nvc *n, unsigned array, u32 sfmt)
 /* C2D049, C2D050: 42h/62h FORMAT 0Ch and 0Dh are valid and select no format, so a rectangle draws nothing; a FORMAT
    past 0Dh (17h) is a data error whose low four bits still select the format, 7 (X8R8G8B8): envytools hwtest
    MthdSurf2DFormat and nv04_pgraph_set_surf_format (nvidia-nv15-2d.md, model choices). */
-static void case_surface_format(nvc *n, u32 format)
+static void
+case_surface_format(nvc *n, u32 format)
 {
     static nvc_target t;
     u32               color = 0x00FFFF00u;
@@ -2515,7 +2721,8 @@ static void case_surface_format(nvc *n, u32 format)
 /* C2D190: a raw Y32 rectangle is not cut at the pitch: Linux 72.14's fence counter fills a rectangle wider than its
    surface, whose pixels run on into the next rows (nvidia-nv15-2d.md, model choices). 12 pixels from x = 10 on a
    16-pixel pitch. */
-static void case_rect_y32_past_pitch(nvc *n)
+static void
+case_rect_y32_past_pitch(nvc *n)
 {
     static nvc_target t;
     u32               x, y, color = 0x00123456u;
@@ -2544,7 +2751,8 @@ static void case_rect_y32_past_pitch(nvc *n)
    which every RM here sets, binding 52h there is a data error whose outcome is the RM's. SIZE takes even widths alone
    (envytools' MthdSifmSrcSize), so the source is 6 x 3 and the output its left 5 x 3. The target is the 64 texels
    read back in Morton order. */
-static void case_swizzled_sifm(nvc *n)
+static void
+case_swizzled_sifm(nvc *n)
 {
     static nvc_target t;
     u32               s, h, img, x, y, pitch = 16;
@@ -2589,9 +2797,10 @@ static void case_swizzled_sifm(nvc *n)
 
 /* C2D121, C2D253, C2D266: SIFC (36h, 76h, 66h) COLOR_FORMAT 5 (X8R8G8B8) into a Y8 surface takes each word as four
    Y8 pixels, as Detonator 30.82's 8-bit desktop sends them (case_ifc_y8 for the IFCs), at 1:1 from (4,4). */
-static void case_sifc_y8(nvc *n, u32 cls)
+static void
+case_sifc_y8(nvc *n, u32 cls)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
     u32               i, x, y;
     nvc_case_begin(n, "%02X-sifc-y8-packed", cls);
@@ -2628,21 +2837,24 @@ static void case_sifc_y8(nvc *n, u32 cls)
    pair's chroma, to RGB by BT.601 in integers, R = (298 (Y - 16) + 409 (V - 128) + 128) >> 8, G with -100 (U - 128)
    - 208 (V - 128), B with 516 (U - 128), clamped (Microsoft's "YUV video subtypes" conversion; no NVIDIA source gives
    the coefficients, so the case allows 3 per component), 1:1 from a 16 x 8 image. */
-static u32 yuv_component(int sum)
+static u32
+yuv_component(int sum)
 {
-    return sum < 0 ? 0 : (sum >> 8) > 255 ? 255 : (u32) (sum >> 8);
+    return sum < 0 ? 0 : (sum >> 8) > 255 ? 255
+                                          : (u32) (sum >> 8);
 }
 
-static u32 yuv_argb(int yy, int u, int v)
+static u32
+yuv_argb(int yy, int u, int v)
 {
     int c = 298 * (yy - 16) + 128, d = u - 128, e = v - 128;
-    return 0xFF000000u | yuv_component(c + 409 * e) << 16 | yuv_component(c - 100 * d - 208 * e) << 8 |
-           yuv_component(c + 516 * d);
+    return 0xFF000000u | yuv_component(c + 409 * e) << 16 | yuv_component(c - 100 * d - 208 * e) << 8 | yuv_component(c + 516 * d);
 }
 
-static void case_sifm_yuv(nvc *n, u32 cls, u32 cf)
+static void
+case_sifm_yuv(nvc *n, u32 cls, u32 cf)
 {
-    const cls_info *ci = info(cls);
+    const cls_info   *ci = info(cls);
     static nvc_target t;
     nvc_pipe          p;
     u32               img, x, y, pitch = 64;
@@ -2689,18 +2901,19 @@ static void case_sifm_yuv(nvc *n, u32 cls, u32 cf)
    R5G6B5 texels into a 32-bit surface widen by channels as image pixels do (nvidia-nv15-2d.md, model choices;
    envytools' nv04_pgraph_formats gives 7Bh IFC's format pair). The 8 x 8 upload lands in a 16 x 16 surface there, the
    texels past the first 64 left as they were. */
-static void case_tfc_surface(nvc *n, u32 sfmt)
+static void
+case_tfc_surface(nvc *n, u32 sfmt)
 {
     static nvc_target t;
     const int         wide = sfmt != NVC_S_Y8;
-    const u32         lg = wide ? 4 : 3;
+    const u32         lg   = wide ? 4 : 3;
     u32               h, s, x, y, words[32];
     nvc_case_begin(n, wide ? "7B-tfc-texel-size-convert" : "7B-tfc-y8-into-52");
     nvc_target_init(n, &t, sfmt, 64, wide ? 4 : 1, wide ? 0x55555555u : 0x55);
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x += 2) {
-            u32 a = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
-            u32 b = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
+            u32 a                  = pack_pixel(NVC_K_R5G6B5, image_argb((int) x, (int) y));
+            u32 b                  = pack_pixel(NVC_K_R5G6B5, image_argb((int) x + 1, (int) y));
             words[(y * 8 + x) / 2] = a | b << 16;
             if (wide) {
                 t.ref[nvc_morton(x, y, lg, lg)]     = nvc_color_argb(NVC_K_R5G6B5, a) & t.compare;
@@ -2740,7 +2953,8 @@ static void case_tfc_surface(nvc *n, u32 sfmt)
 
 /* C2D313: 9Fh's 10Ch is taken without effect (envytools hwtest pgraph_class_blit.cc gives it no state; no NVIDIA
    driver sends it). */
-static void case_9f_010c(nvc *n)
+static void
+case_9f_010c(nvc *n)
 {
     u32 h;
     nvc_case_begin(n, "9F-mthd-010C");
@@ -2759,7 +2973,8 @@ static void case_9f_010c(nvc *n)
    address as one of equal pitches (nvidia-nv15-2d.md, blits): from the end, the destination starting above the
    source. No pixel reads one the blit wrote, so the destination takes the source as it was: source row j, bytes 64j
    on, is the target's row j / 2 from pixel 16 (j odd) or 0. No source gives the hardware's draw. */
-static void case_blit_overlap_pitch(nvc *n, u32 cls)
+static void
+case_blit_overlap_pitch(nvc *n, u32 cls)
 {
     static nvc_target t;
     u32               x, y;
@@ -2791,7 +3006,8 @@ static void case_blit_overlap_pitch(nvc *n, u32 cls)
    (nvidia-nv15-2d.md, DVD; envytools' MthdSifmXy stores the point with its clip status). The 8 x 8 output's pixels 0-5
    take the input's pixels 2-7, its pairs 1-3, as the input steps from the point (the model's sampling); nothing lands
    before a row's first pair. */
-static void case_dvd_negative_out(nvc *n, u32 cls)
+static void
+case_dvd_negative_out(nvc *n, u32 cls)
 {
     static nvc_target t, out;
     dvd_args          a;
@@ -2805,8 +3021,8 @@ static void case_dvd_negative_out(nvc *n, u32 cls)
         nvc_case_skip(n, "class refused");
         return;
     }
-    out   = t;
-    out.w = 4;
+    out    = t;
+    out.w  = 4;
     a.in_w = 8;
     a.in_h = 8;
     a.du = a.dv = 0x100000;
@@ -2826,7 +3042,8 @@ static void case_dvd_negative_out(nvc *n, u32 cls)
    well, which the RM acknowledges; 4000h for a DMA fault on the NV10 family (OFFSET_OUT past the DMA's limit). On the
    TNT and TNT2 the fault is a PGRAPH error (NSOURCE DMA_W_PROTECTION, rnndb's nv4_pgraph.xml) with no record, so the
    case runs where the RM lets the channel go on after an error. */
-static void case_m2mf_record(nvc *n, int fault)
+static void
+case_m2mf_record(nvc *n, int fault)
 {
     static nvc_target t;
     volatile u8      *rec = n->notify.cpu + 0x10;
@@ -2883,7 +3100,8 @@ static void case_m2mf_record(nvc *n, int fault)
 
 /* M2M012: a transfer without its input and output DMA is a state error and copies nothing (envytools hwtest
    MthdM2mfTrigger). A second M2MF object, its 184h and 188h never sent. */
-static void case_m2mf_no_dma(nvc *n)
+static void
+case_m2mf_no_dma(nvc *n)
 {
     static nvc_target t;
     u32               h, words[8];
@@ -2910,7 +3128,8 @@ static void case_m2mf_no_dma(nvc *n)
 
 /* C2D331: OPERATION 6 and 7 are data errors, stored; a rectangle then leaves the destination as it is (envytools
    hwtest MthdOperation; nvidia-nv15-2d.md, model choices). */
-static void case_rect_bad_op(nvc *n, u32 op)
+static void
+case_rect_bad_op(nvc *n, u32 op)
 {
     static nvc_target t;
     nvc_case_begin(n, "5E-rect-op%u-error", op);
@@ -2941,7 +3160,8 @@ static void case_rect_bad_op(nvc *n, u32 op)
 /* Methods below 200h on 3.68, 5.32 and 6.50 write no record (their notifyMethodComplete), so there they go unarmed and
    a GET_OFFSET (2FCh) after them confirms the RM got that far; 29.57 and the 71.x RMs record every method but 104h
    and 180h. */
-static int sw_any(nvc *n, u32 mthd, u32 data)
+static int
+sw_any(nvc *n, u32 mthd, u32 data)
 {
     if (mthd >= 0x200 || n->driver[0] == '7')
         return sw_step(n, mthd, data);
@@ -2954,7 +3174,8 @@ static int sw_any(nvc *n, u32 mthd, u32 data)
    writes into notifier 1 (NV07A_NOTIFIERS_SET_OVERLAY(0)) from the PVIDEO interrupt after the buffer is shown, then
    SET_POINT_OUT_NOW (500h), LUMINANCE (504h) and CHROMINANCE (508h) of both buffers (class07ASetOverlayPointOutNow,
    class07ASetOverlayValues). */
-static void case_overlay_key_now(nvc *n)
+static void
+case_overlay_key_now(nvc *n)
 {
     volatile u8 *rec;
     nvc_case_begin(n, "7A-key-and-now");
@@ -2989,7 +3210,8 @@ static void case_overlay_key_now(nvc *n)
    only while a buffer's State is set, which no 7Ah method sets (class 47h's stop does); 6.50's two handlers are the
    same, and its trace shows the record in the DMA the 180h named. 180h goes unarmed; on those RMs the notifier DMA
    is put back before the stop. */
-static void case_overlay_notify_busy(nvc *n)
+static void
+case_overlay_notify_busy(nvc *n)
 {
     nvc_mem *other, *record;
     int      taken = n->driver[0] != '7';
@@ -3019,7 +3241,8 @@ static void case_overlay_notify_busy(nvc *n)
 
 /* VID052: FORMAT bit 0 (planar) on a kick: no source shows the overlay it draws (not modelled: nothing shown), so the
    case asserts only that the RM takes the kick and logs its status. */
-static void case_overlay_planar(nvc *n)
+static void
+case_overlay_planar(nvc *n)
 {
     nvc_case_begin(n, "7A-planar");
     if (!sw_object(n, 0x7A)) {
@@ -3039,7 +3262,8 @@ static void case_overlay_planar(nvc *n)
 #define SW_CURSOR 0xC0000000u /* step data: the cursor image's offset */
 #define SW_LUT    0xC0000001u /* step data: the palette's offset */
 
-static void case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned count, unsigned old)
+static void
+case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned count, unsigned old)
 {
     u32 cursor, lut, word, i;
     nvc_case_begin(n, "67-%s", name);
@@ -3062,31 +3286,78 @@ static void case_67(nvc *n, const char *name, const u32 (*steps)[2], unsigned co
             nvc_vram_write(n, cursor + 4 * i, &word, 4);
     }
     for (i = 0; i < count && !n->case_methods; i++)
-        sw_any(n, steps[i][0], steps[i][1] == SW_CURSOR ? cursor : steps[i][1] == SW_LUT ? lut : steps[i][1]);
+        sw_any(n, steps[i][0], steps[i][1] == SW_CURSOR ? cursor : steps[i][1] == SW_LUT ? lut
+                                                                                         : steps[i][1]);
     nvc_case_end(n, 0);
 }
 
-static void s_mx67(nvc *n, int phase)
+static void
+s_mx67(nvc *n, int phase)
 {
     if (phase != 1 || n->chip < 0x10)
         return;
     {
-        const u32 binds[6][2] = { { 0x184, n->vram.handle }, { 0x188, n->vram.handle }, { 0x18C, n->vram.handle },
-                                  { 0x190, n->vram.handle }, { 0x194, n->vram.handle }, { 0x198, n->vram.handle } };
-        const u32 get[1][2] = { { 0x2FC, 0 } };
-        const u32 point[1][2] = { { 0x330, 100u << 16 | 100 } };
-        const u32 ctl[1][2] = { { 0x334, sw_notes(n)->handle } };
-        const u32 cur[3][2] = { { 0x194, n->vram.handle }, { 0x320, SW_CURSOR }, { 0x324, 1u << 16 | 32u << 8 | 32 } };
-        const u32 lu[3][2] = { { 0x18C, n->vram.handle }, { 0x310, SW_LUT }, { 0x314, 0 } };
-        const u32 img[3][2] = { { 0x184, n->vram.handle }, { 0x300, 0 }, { 0x304, 0x10000800u } };
-        const u32 stop_cur[1][2] = { { 0x118, 0 } }, stop_lut[1][2] = { { 0x110, 0 } };
-        const u32 stop_img[1][2] = { { 0x108, 0 } }, stop_dac[1][2] = { { 0x120, 0 } };
-        const u32 dac[8][2] = { { 0x340, 0x02580320u }, { 0x344, 0x01200320u }, { 0x348, 0x00580358u },
-                                { 0x34C, 0x002B0258u }, { 0x350, 0x00030259u }, { 0x354, 0x02830440u },
-                                { 0x358, 0x000020CBu }, { 0x35C, 0x10010004u } };
-        const u32 dac_pan[9][2] = { { 0x340, 0x02580320u }, { 0x344, 0x01200320u }, { 0x348, 0x00580358u },
-                                    { 0x34C, 0x002B0258u }, { 0x350, 0x00030259u }, { 0x354, 0x02830440u },
-                                    { 0x358, 0x000020CBu }, { 0x35C, 0x10010004u }, { 0x220, 0 } };
+        const u32 binds[6][2] = {
+            { 0x184, n->vram.handle },
+            { 0x188, n->vram.handle },
+            { 0x18C, n->vram.handle },
+            { 0x190, n->vram.handle },
+            { 0x194, n->vram.handle },
+            { 0x198, n->vram.handle }
+        };
+        const u32 get[1][2] = {
+            { 0x2FC, 0 }
+        };
+        const u32 point[1][2] = {
+            { 0x330, 100u << 16 | 100 }
+        };
+        const u32 ctl[1][2] = {
+            { 0x334, sw_notes(n)->handle }
+        };
+        const u32 cur[3][2] = {
+            { 0x194, n->vram.handle           },
+            { 0x320, SW_CURSOR                },
+            { 0x324, 1u << 16 | 32u << 8 | 32 }
+        };
+        const u32 lu[3][2] = {
+            { 0x18C, n->vram.handle },
+            { 0x310, SW_LUT         },
+            { 0x314, 0              }
+        };
+        const u32 img[3][2] = {
+            { 0x184, n->vram.handle },
+            { 0x300, 0              },
+            { 0x304, 0x10000800u    }
+        };
+        const u32 stop_cur[1][2] = {
+            { 0x118, 0 }
+        },
+                  stop_lut[1][2] = { { 0x110, 0 } };
+        const u32 stop_img[1][2] = {
+            { 0x108, 0 }
+        },
+                  stop_dac[1][2] = { { 0x120, 0 } };
+        const u32 dac[8][2]      = {
+            { 0x340, 0x02580320u },
+            { 0x344, 0x01200320u },
+            { 0x348, 0x00580358u },
+            { 0x34C, 0x002B0258u },
+            { 0x350, 0x00030259u },
+            { 0x354, 0x02830440u },
+            { 0x358, 0x000020CBu },
+            { 0x35C, 0x10010004u }
+        };
+        const u32 dac_pan[9][2] = {
+            { 0x340, 0x02580320u },
+            { 0x344, 0x01200320u },
+            { 0x348, 0x00580358u },
+            { 0x34C, 0x002B0258u },
+            { 0x350, 0x00030259u },
+            { 0x354, 0x02830440u },
+            { 0x358, 0x000020CBu },
+            { 0x35C, 0x10010004u },
+            { 0x220, 0           }
+        };
         case_67(n, "dma-binds", binds, 6, 0);
         case_67(n, "get-offset", get, 1, 0);
         case_67(n, "cursor-point", point, 1, 0);
@@ -3114,7 +3385,8 @@ static void s_mx67(nvc *n, int phase)
 
 /* C2D068, C2D072: 5Ah and 5Bh take a DMA into slot 2 or 3 (envytools hwtest MthdDmaSurf); the RMs give one of the two
    per channel. */
-static void case_surf3d_dma(nvc *n, u32 cls)
+static void
+case_surf3d_dma(nvc *n, u32 cls)
 {
     u32 h;
     nvc_case_begin(n, "%02X-dma", cls);
@@ -3132,7 +3404,8 @@ static void case_surf3d_dma(nvc *n, u32 cls)
 
 /* C2D080: 58h FORMAT 5 is a data error and selects no format, so a 1Eh rectangle draws nothing (envytools hwtest
    MthdSurfFormat, NV3 kind). */
-static void case_nv1_format_error(nvc *n)
+static void
+case_nv1_format_error(nvc *n)
 {
     static nvc_target t;
     nvc_case_begin(n, "58-format-error");
@@ -3157,7 +3430,8 @@ static void case_nv1_format_error(nvc *n)
 /* C2D325, CMN033: SRCCOPY_AND (operation 0) drops the source pixels of alpha 0 of an image and of a blit from an
    A8R8G8B8 surface (envytools' class list: 64h, "source copy with 0-alpha discard"); IFC's own op-0 cases are in
    its suites. Every source here has alpha-0 pixels. */
-static void s_and0(nvc *n, int phase)
+static void
+s_and0(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -3175,7 +3449,8 @@ static void s_and0(nvc *n, int phase)
         case_iifc(n, 0x64, NVC_S_X8R8G8B8, 4);
     copy_and = 0;
 }
-static void s_mxnv1(nvc *n, int phase)
+static void
+s_mxnv1(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -3198,7 +3473,8 @@ static void s_mxnv1(nvc *n, int phase)
 
 /* C2D064-C2D067: 59h, the NV1-style source surface, alone (the RMs grant it without 58h): DMA, FORMAT, PITCH and
    OFFSET, then a NOP with a notify. */
-static void case_59_alone(nvc *n)
+static void
+case_59_alone(nvc *n)
 {
     u32 h;
     nvc_case_begin(n, "59-alone");
@@ -3224,7 +3500,8 @@ static void case_59_alone(nvc *n)
 
 /* C2D069, C2D070, C2D073, C2D074: 5Ah (colour) or 5Bh (zeta) alone: FORMAT and a valid PITCH, synced; then, where the
    RM acknowledges a data error, a PITCH with bits outside 12:4 (envytools hwtest MthdSurfPitch). */
-static void case_surf3d_format_pitch(nvc *n, u32 cls)
+static void
+case_surf3d_format_pitch(nvc *n, u32 cls)
 {
     u32 h;
     nvc_case_begin(n, "%02X-format-pitch", cls);
@@ -3254,7 +3531,8 @@ static void case_surf3d_format_pitch(nvc *n, u32 cls)
 
 /* PFI049: on the TNT 7Ah is the RM's own class (3.68 grants it; 71.84, 6.50 and 72.14 refuse it), so the puller
    hands its methods to the RM (CACHE_ERROR, PULL0 bit 8) and the RM runs them: GET_OFFSET (2FCh) fills notifier 0. */
-static void case_7a_sw_tnt(nvc *n)
+static void
+case_7a_sw_tnt(nvc *n)
 {
     nvc_case_begin(n, "7A-sw-tnt");
     if (!sw_object(n, 0x7A)) {
@@ -3265,7 +3543,8 @@ static void case_7a_sw_tnt(nvc *n)
     nvc_case_end(n, 0);
 }
 
-static void s_surf_alone(nvc *n, int phase)
+static void
+s_surf_alone(nvc *n, int phase)
 {
     if (phase)
         return;
@@ -3275,7 +3554,8 @@ static void s_surf_alone(nvc *n, int phase)
     nvc_channel_close(n, 1);
 }
 
-static void s_nvc2d(nvc *n, int phase)
+static void
+s_nvc2d(nvc *n, int phase)
 {
     if (phase == 0)
         case_ifc_y8(n, 0x61); /* C2D225 */
@@ -3285,7 +3565,8 @@ static void s_nvc2d(nvc *n, int phase)
 
 /* ---- suites ---- */
 
-static void s_mx2d(nvc *n, int phase)
+static void
+s_mx2d(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -3330,21 +3611,35 @@ static void s_mx2d(nvc *n, int phase)
 
 /* C2D140, C2D163, C2D173, C2D200, C2D210, C2D243, C2D255, C2D268, C2D283, C2D292: each class's case drawn with the
    inputs of operations 1 (pattern, ROP, clip), 2 (beta), 4 (BETA4) and, where the class takes one, a colour key. */
-static void bind_case(nvc *n, u32 cls)
+static void
+bind_case(nvc *n, u32 cls)
 {
     switch (cls) {
-        case 0x4A: case_gdi(n, cls, NVC_S_R5G6B5, 0, 3, 2); break;
-        case 0x5C: case_line(n, cls, NVC_S_R5G6B5, 0); break;
-        case 0x5D: case_triangle(n, cls, NVC_S_R5G6B5, 0); break;
+        case 0x4A:
+            case_gdi(n, cls, NVC_S_R5G6B5, 0, 3, 2);
+            break;
+        case 0x5C:
+            case_line(n, cls, NVC_S_R5G6B5, 0);
+            break;
+        case 0x5D:
+            case_triangle(n, cls, NVC_S_R5G6B5, 0);
+            break;
         case 0x60:
-        case 0x64: case_iifc(n, cls, NVC_S_R5G6B5, 1); break;
+        case 0x64:
+            case_iifc(n, cls, NVC_S_R5G6B5, 1);
+            break;
         case 0x76:
-        case 0x66: case_sifc(n, cls, NVC_S_R5G6B5, 1); break;
-        default: case_sifm(n, cls, NVC_S_R5G6B5, 7, 1, 0); break;
+        case 0x66:
+            case_sifc(n, cls, NVC_S_R5G6B5, 1);
+            break;
+        default:
+            case_sifm(n, cls, NVC_S_R5G6B5, 7, 1, 0);
+            break;
     }
 }
 
-static void s_mxbind(nvc *n, int phase)
+static void
+s_mxbind(nvc *n, int phase)
 {
     static const u32 cls[10] = { 0x4A, 0x5C, 0x5D, 0x60, 0x64, 0x76, 0x66, 0x77, 0x63, 0x89 };
     static const u32 ops[3]  = { 1, 2, 4 };
@@ -3370,7 +3665,8 @@ static void s_mxbind(nvc *n, int phase)
     }
 }
 
-static void s_mx7a(nvc *n, int phase)
+static void
+s_mx7a(nvc *n, int phase)
 {
     if (phase != 1 || n->chip < 0x10)
         return;
@@ -3379,7 +3675,8 @@ static void s_mx7a(nvc *n, int phase)
     case_overlay_planar(n);
 }
 
-static void s_mxerr(nvc *n, int phase)
+static void
+s_mxerr(nvc *n, int phase)
 {
     if (phase != 1 || !acks_data_errors(n))
         return;
@@ -3389,7 +3686,8 @@ static void s_mxerr(nvc *n, int phase)
     case_m2mf_no_dma(n);
 }
 
-static void s_mxhold(nvc *n, int phase)
+static void
+s_mxhold(nvc *n, int phase)
 {
     if (phase != 1)
         return;
@@ -3404,7 +3702,8 @@ static void s_mxhold(nvc *n, int phase)
     case_m2mf_record(n, 1);
 }
 
-static void s_m2mf_format(nvc *n, int phase)
+static void
+s_m2mf_format(nvc *n, int phase)
 {
     if (phase == 0) {
         case_m2mf_format(n, 0x0201, 0, "luma-into-yuy2");
@@ -3415,7 +3714,8 @@ static void s_m2mf_format(nvc *n, int phase)
     if (phase == (n->chip >= 0x10))
         case_m2mf_format(n, 0x0202, 1, "chroma-copy");
 }
-static void s_key8(nvc *n, int phase)
+static void
+s_key8(nvc *n, int phase)
 {
     if (phase)
         return;
@@ -3423,7 +3723,8 @@ static void s_key8(nvc *n, int phase)
     if (n->chip >= 0x15)
         case_blit_key8(n, 0x9F);
 }
-static void s_sifc_mirror(nvc *n, int phase)
+static void
+s_sifc_mirror(nvc *n, int phase)
 {
     u32 cls = n->chip >= 5 ? 0x66 : 0x76;
     if (phase == 0) {
@@ -3437,7 +3738,8 @@ static void s_sifc_mirror(nvc *n, int phase)
         case_sifc_mirror(n, 0x76, NVC_S_R5G6B5, 6);
     }
 }
-static void s_dvd_drv(nvc *n, int phase)
+static void
+s_dvd_drv(nvc *n, int phase)
 {
     /* NVIDIA's drivers draw with 38h on every chip and bind 88h only. */
     u32 cls = phase ? 0x88 : 0x38;
@@ -3451,7 +3753,8 @@ static void s_dvd_drv(nvc *n, int phase)
     case_dvd_bob(n, cls, 0xFFFCFFF8u);
     case_dvd_bob(n, cls, 0x0004FFF8u);
 }
-static void s_text(nvc *n, int phase)
+static void
+s_text(nvc *n, int phase)
 {
     /* phase 0: phase 1 runs the 1Eh suite first, whose 58h keeps 62h out of the channel */
     if (phase == 0) {
@@ -3460,7 +3763,8 @@ static void s_text(nvc *n, int phase)
         case_text(n, NVC_S_R5G6B5, 1);
     }
 }
-static void s_beta12(nvc *n, int phase)
+static void
+s_beta12(nvc *n, int phase)
 {
     static const u32 betas[2] = { 0x20000000u, 0x60000000u };
     unsigned         i;
@@ -3474,71 +3778,74 @@ static void s_beta12(nvc *n, int phase)
     /* C2D017: a negative BETA_1D31 stores 0 (envytools hwtest MthdBeta), so BLEND_AND leaves the destination */
     case_rect_beta(n, 0x1E, NVC_S_X8R8G8B8, 0xC0000000u);
 }
-static void s_67_notify(nvc *n, int phase)
+static void
+s_67_notify(nvc *n, int phase)
 {
     if (phase == 1 && n->chip >= 0x10)
         case_lut_cursor_notify(n);
 }
-static void s_9f_flip(nvc *n, int phase)
+static void
+s_9f_flip(nvc *n, int phase)
 {
     if (phase == 0 && n->chip >= 0x15)
         case_flip_wait(n);
 }
-static void s_7a_stop(nvc *n, int phase)
+static void
+s_7a_stop(nvc *n, int phase)
 {
     if (phase == 1 && n->chip >= 0x10)
         case_overlay_stop_once(n);
 }
 
 const nvc_suite nvc_suites_2d[] = {
-    { "context", s_context },
-    { "5E", s_5e },
-    { "44", s_pattern },
-    { "5C", s_5c },
-    { "5D", s_5d },
-    { "5F", s_5f },
-    { "9F", s_9f },
-    { "61", s_61 },
-    { "65", s_65 },
-    { "8A", s_8a },
-    { "60", s_iifc },
-    { "66", s_sifc },
-    { "77", s_sifm },
-    { "4A", s_4a },
-    { "7B", s_tfc },
-    { "39", s_m2mf },
-    { "38", s_38 },
-    { "88", s_88 },
-    { "4B", s_4b },
-    { "12", s_12 },
-    { "17", s_17 },
-    { "1E", s_1e },
-    { "1C", s_1c },
-    { "1D", s_1d },
-    { "1F", s_1f },
-    { "21", s_21 },
-    { "36", s_36 },
-    { "37", s_37 },
-    { "ops", s_ops },
-    { "alias", s_alias },
-    { "39fmt", s_m2mf_format },
-    { "5Fkey8", s_key8 },
+    { "context",     s_context     },
+    { "5E",          s_5e          },
+    { "44",          s_pattern     },
+    { "5C",          s_5c          },
+    { "5D",          s_5d          },
+    { "5F",          s_5f          },
+    { "9F",          s_9f          },
+    { "61",          s_61          },
+    { "65",          s_65          },
+    { "8A",          s_8a          },
+    { "60",          s_iifc        },
+    { "66",          s_sifc        },
+    { "77",          s_sifm        },
+    { "4A",          s_4a          },
+    { "7B",          s_tfc         },
+    { "39",          s_m2mf        },
+    { "38",          s_38          },
+    { "88",          s_88          },
+    { "4B",          s_4b          },
+    { "12",          s_12          },
+    { "17",          s_17          },
+    { "1E",          s_1e          },
+    { "1C",          s_1c          },
+    { "1D",          s_1d          },
+    { "1F",          s_1f          },
+    { "21",          s_21          },
+    { "36",          s_36          },
+    { "37",          s_37          },
+    { "ops",         s_ops         },
+    { "alias",       s_alias       },
+    { "39fmt",       s_m2mf_format },
+    { "5Fkey8",      s_key8        },
     { "sifc-mirror", s_sifc_mirror },
-    { "dvd-drv", s_dvd_drv },
-    { "4Atext", s_text },
-    { "12beta", s_beta12 },
-    { "67notify", s_67_notify },
-    { "9Fflip", s_9f_flip },
-    { "7Astop", s_7a_stop },
-    { "mx2d", s_mx2d },
-    { "mxbind", s_mxbind },
-    { "mx7a", s_mx7a },
-    { "mx67", s_mx67 },
-    { "mxerr", s_mxerr },
-    { "mxhold", s_mxhold },
-    { "mxnv1", s_mxnv1 },
-    { "and0", s_and0 },
-    { "surf-alone", s_surf_alone },
-    { "nvc2d", s_nvc2d },
-    { 0, 0 }
+    { "dvd-drv",     s_dvd_drv     },
+    { "4Atext",      s_text        },
+    { "12beta",      s_beta12      },
+    { "67notify",    s_67_notify   },
+    { "9Fflip",      s_9f_flip     },
+    { "7Astop",      s_7a_stop     },
+    { "mx2d",        s_mx2d        },
+    { "mxbind",      s_mxbind      },
+    { "mx7a",        s_mx7a        },
+    { "mx67",        s_mx67        },
+    { "mxerr",       s_mxerr       },
+    { "mxhold",      s_mxhold      },
+    { "mxnv1",       s_mxnv1       },
+    { "and0",        s_and0        },
+    { "surf-alone",  s_surf_alone  },
+    { "nvc2d",       s_nvc2d       },
+    { 0,             0             }
 };

@@ -15,14 +15,16 @@ typedef unsigned long size_t;
 
 /* ---- system calls ---- */
 
-static long sys3(long nr, long a, long b, long c)
+static long
+sys3(long nr, long a, long b, long c)
 {
     long r;
     __asm__ volatile("int $0x80" : "=a"(r) : "a"(nr), "b"(a), "c"(b), "d"(c) : "memory");
     return r;
 }
 
-static long sys6(long nr, long a, long b, long c, long d, long e, long f)
+static long
+sys6(long nr, long a, long b, long c, long d, long e, long f)
 {
     long r;
     /* EBP holds the sixth argument; EBP and EBX are saved around the call. */
@@ -44,21 +46,31 @@ static long sys6(long nr, long a, long b, long c, long d, long e, long f)
     return r;
 }
 
-enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6, SYS_GETTIMEOFDAY = 78, SYS_IOPL = 110,
-       SYS_FSYNC = 118, SYS_MLOCK = 150, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_MMAP2 = 192 };
+enum { SYS_EXIT         = 1,
+       SYS_WRITE        = 4,
+       SYS_OPEN         = 5,
+       SYS_CLOSE        = 6,
+       SYS_GETTIMEOFDAY = 78,
+       SYS_IOPL         = 110,
+       SYS_FSYNC        = 118,
+       SYS_MLOCK        = 150,
+       SYS_PREAD64      = 180,
+       SYS_PWRITE64     = 181,
+       SYS_MMAP2        = 192 };
 
-#define O_WRONLY 1
-#define O_RDWR   2
-#define O_CREAT  0100
-#define O_TRUNC  01000
-#define O_SYNC   010000
-#define PROT_RW  3
-#define MAP_SHARED 1
-#define MAP_PRIVATE 2
+#define O_WRONLY      1
+#define O_RDWR        2
+#define O_CREAT       0100
+#define O_TRUNC       01000
+#define O_SYNC        010000
+#define PROT_RW       3
+#define MAP_SHARED    1
+#define MAP_PRIVATE   2
 #define MAP_ANONYMOUS 0x20
 
 /* `length` bytes of `path` from `offset` (a multiple of 4 KiB). */
-static volatile u8 *map(const char *path, u32 offset, u32 length)
+static volatile u8 *
+map(const char *path, u32 offset, u32 length)
 {
     long fd = sys3(SYS_OPEN, (long) path, O_RDWR | O_SYNC, 0);
     if (fd < 0)
@@ -68,7 +80,8 @@ static volatile u8 *map(const char *path, u32 offset, u32 length)
 }
 
 /* gcc may emit these for structure copies. */
-void *memset(void *d, int c, size_t n)
+void *
+memset(void *d, int c, size_t n)
 {
     u8 *p = d;
     while (n--)
@@ -76,9 +89,10 @@ void *memset(void *d, int c, size_t n)
     return d;
 }
 
-void *memcpy(void *d, const void *s, size_t n)
+void *
+memcpy(void *d, const void *s, size_t n)
 {
-    u8 *p = d;
+    u8       *p = d;
     const u8 *q = s;
     while (n--)
         *p++ = *q++;
@@ -89,32 +103,37 @@ void *memcpy(void *d, const void *s, size_t n)
 
 static long log_fd = -1;
 
-u8 plat_inb(u16 port)
+u8
+plat_inb(u16 port)
 {
     u8 v;
     __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
     return v;
 }
 
-void plat_outb(u16 port, u8 value)
+void
+plat_outb(u16 port, u8 value)
 {
     __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
 
-u32 plat_inl(u16 port)
+u32
+plat_inl(u16 port)
 {
     u32 v;
     __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
     return v;
 }
 
-void plat_outl(u16 port, u32 value)
+void
+plat_outl(u16 port, u32 value)
 {
     __asm__ volatile("outl %0, %1" : : "a"(value), "Nd"(port));
 }
 
 /* The legacy VGA window A0000h-BFFFFh through /dev/mem (the first megabyte stays open under STRICT_DEVMEM). */
-volatile u8 *plat_vga_window(void)
+volatile u8 *
+plat_vga_window(void)
 {
     static volatile u8 *window;
     if (!window) {
@@ -127,10 +146,19 @@ volatile u8 *plat_vga_window(void)
     return window;
 }
 
-void plat_cli(void) { __asm__ volatile("cli" ::: "memory"); }
-void plat_sti(void) { __asm__ volatile("sti" ::: "memory"); }
+void
+plat_cli(void)
+{
+    __asm__ volatile("cli" ::: "memory");
+}
+void
+plat_sti(void)
+{
+    __asm__ volatile("sti" ::: "memory");
+}
 
-static unsigned length(const char *s)
+static unsigned
+length(const char *s)
 {
     unsigned n = 0;
     while (s[n])
@@ -138,7 +166,8 @@ static unsigned length(const char *s)
     return n;
 }
 
-void plat_log(const char *text)
+void
+plat_log(const char *text)
 {
     unsigned n = length(text);
     if (log_fd >= 0) {
@@ -158,10 +187,11 @@ void plat_log(const char *text)
    bytes at an aligned offset is one configuration cycle of that size. */
 static long cfg_fd = -1;
 
-static void open_config(const char *res0)
+static void
+open_config(const char *res0)
 {
     static char path[256];
-    unsigned n = length(res0);
+    unsigned    n = length(res0);
     while (n && res0[n - 1] != '/')
         n--;
     if (n + 7 > sizeof(path))
@@ -171,7 +201,8 @@ static void open_config(const char *res0)
     cfg_fd = sys3(SYS_OPEN, (long) path, O_RDWR, 0);
 }
 
-u32 plat_cfg_rd(u32 off, unsigned size)
+u32
+plat_cfg_rd(u32 off, unsigned size)
 {
     u32 v = 0;
     if (cfg_fd < 0 || sys6(SYS_PREAD64, cfg_fd, (long) &v, size, off, 0, 0) != (long) size)
@@ -179,26 +210,28 @@ u32 plat_cfg_rd(u32 off, unsigned size)
     return v;
 }
 
-int plat_cfg_wr(u32 off, u32 value, unsigned size)
+int
+plat_cfg_wr(u32 off, u32 value, unsigned size)
 {
     return cfg_fd >= 0 && sys6(SYS_PWRITE64, cfg_fd, (long) &value, size, off, 0, 0) == (long) size;
 }
 
 /* A page of anonymous memory, locked, and its physical address from /proc/self/pagemap (bit 63 present, bits 54:0
    the page frame; Linux 2.6.25 and later). The page stays until the program exits. */
-volatile u32 *plat_dma_page(u32 *phys)
+volatile u32 *
+plat_dma_page(u32 *phys)
 {
     long r = sys6(SYS_MMAP2, 0, 4096, PROT_RW, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (r < 0 && r > -4096)
         return 0;
     volatile u32 *p = (volatile u32 *) r;
-    p[0] = 0;
+    p[0]            = 0;
     sys3(SYS_MLOCK, r, 4096, 0);
     long fd = sys3(SYS_OPEN, (long) "/proc/self/pagemap", 0, 0);
     if (fd < 0)
         return 0;
-    u32 entry[2] = { 0, 0 };
-    long got = sys6(SYS_PREAD64, fd, (long) entry, 8, (long) (((unsigned long) r >> 12) * 8), 0, 0);
+    u32  entry[2] = { 0, 0 };
+    long got      = sys6(SYS_PREAD64, fd, (long) entry, 8, (long) (((unsigned long) r >> 12) * 8), 0, 0);
     sys3(SYS_CLOSE, fd, 0, 0);
     if (got != 8 || !(entry[1] & 0x80000000u) || (entry[1] & 0x7fffffu) || entry[0] >= 0x100000u)
         return 0;
@@ -206,7 +239,8 @@ volatile u32 *plat_dma_page(u32 *phys)
     return p;
 }
 
-u32 plat_ms(void)
+u32
+plat_ms(void)
 {
     long tv[2];
     sys3(SYS_GETTIMEOFDAY, (long) tv, 0, 0);
@@ -215,12 +249,13 @@ u32 plat_ms(void)
 
 /* ---- formatting ---- */
 
-static char *put_num(char *o, char *end, u32 v, unsigned base, int upper, int width, int zero, int negative)
+static char *
+put_num(char *o, char *end, u32 v, unsigned base, int upper, int width, int zero, int negative)
 {
     char digits[12];
-    int n = 0;
+    int  n = 0;
     do {
-        u32 d = v % base;
+        u32 d       = v % base;
         digits[n++] = (char) (d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
         v /= base;
     } while (v);
@@ -233,10 +268,11 @@ static char *put_num(char *o, char *end, u32 v, unsigned base, int upper, int wi
     return o;
 }
 
-void nvr_logf(const char *fmt, ...)
+void
+nvr_logf(const char *fmt, ...)
 {
-    char line[512];
-    char *o = line, *end = line + sizeof(line) - 1;
+    char    line[512];
+    char   *o = line, *end = line + sizeof(line) - 1;
     va_list ap;
     va_start(ap, fmt);
     for (const char *f = fmt; *f && o < end; f++) {
@@ -253,22 +289,34 @@ void nvr_logf(const char *fmt, ...)
         while (*f >= '0' && *f <= '9')
             width = width * 10 + (*f++ - '0');
         switch (*f) {
-            case 's': {
-                const char *s = va_arg(ap, const char *);
-                while (s && *s && o < end)
-                    *o++ = *s++;
+            case 's':
+                {
+                    const char *s = va_arg(ap, const char *);
+                    while (s && *s && o < end)
+                        *o++ = *s++;
+                    break;
+                }
+            case 'c':
+                *o++ = (char) va_arg(ap, int);
                 break;
-            }
-            case 'c': *o++ = (char) va_arg(ap, int); break;
-            case 'd': {
-                int v = va_arg(ap, int);
-                o = put_num(o, end, (u32) (v < 0 ? -v : v), 10, 0, width, zero, v < 0);
+            case 'd':
+                {
+                    int v = va_arg(ap, int);
+                    o     = put_num(o, end, (u32) (v < 0 ? -v : v), 10, 0, width, zero, v < 0);
+                    break;
+                }
+            case 'u':
+                o = put_num(o, end, va_arg(ap, u32), 10, 0, width, zero, 0);
                 break;
-            }
-            case 'u': o = put_num(o, end, va_arg(ap, u32), 10, 0, width, zero, 0); break;
-            case 'x': o = put_num(o, end, va_arg(ap, u32), 16, 0, width, zero, 0); break;
-            case 'X': o = put_num(o, end, va_arg(ap, u32), 16, 1, width, zero, 0); break;
-            default: *o++ = *f; break;
+            case 'x':
+                o = put_num(o, end, va_arg(ap, u32), 16, 0, width, zero, 0);
+                break;
+            case 'X':
+                o = put_num(o, end, va_arg(ap, u32), 16, 1, width, zero, 0);
+                break;
+            default:
+                *o++ = *f;
+                break;
         }
     }
     va_end(ap);
@@ -278,7 +326,8 @@ void nvr_logf(const char *fmt, ...)
 
 /* ---- entry ---- */
 
-static int same(const char *a, const char *b)
+static int
+same(const char *a, const char *b)
 {
     while (*a && *a == *b)
         a++, b++;
@@ -287,7 +336,8 @@ static int same(const char *a, const char *b)
 
 /* nouveau's decoding of BOOT_0 (nvkm/engine/device/base.c): NV10 and later carry the chipset in bits 28:20; NV4 and
    NV5 read 20004000h under mask FF00FFF0h, NV5 with bits 23:20 set; the RIVA 128 has architecture 3 in bits 19:16. */
-static u32 chipset_of(u32 boot0)
+static u32
+chipset_of(u32 boot0)
 {
     if (boot0 & 0x1f000000u)
         return (boot0 >> 20) & 0x1ff;
@@ -298,12 +348,13 @@ static u32 chipset_of(u32 boot0)
     return 0;
 }
 
-static int run(int argc, char **argv)
+static int
+run(int argc, char **argv)
 {
-    static nvr board;
-    nvr *n = &board;
+    static nvr  board;
+    nvr        *n    = &board;
     const char *res0 = 0, *res1 = 0, *out = 0;
-    int cursor = -1;
+    int         cursor = -1;
     for (int i = 1; i < argc; i++) {
         if (same(argv[i], "-o") && i + 1 < argc)
             out = argv[++i];
@@ -330,7 +381,7 @@ static int run(int argc, char **argv)
         nvr_logf("FATAL cannot map BAR0 %s", res0);
         return 1;
     }
-    n->boot0 = rd32(n, 0);
+    n->boot0   = rd32(n, 0);
     n->chipset = chipset_of(n->boot0);
     /* NV10 and later give the installed size in 10020Ch (MEM_AMOUNT); the others are mapped as far as the BAR
        allows, from 32 MiB down. The RIVA 128's video memory is not sized (vram 0); its real mode cases reach 1 MiB
@@ -366,11 +417,12 @@ static int run(int argc, char **argv)
     return 0;
 }
 
-__attribute__((noreturn, used)) static void start_c(long *stack)
+__attribute__((noreturn, used)) static void
+start_c(long *stack)
 {
-    int argc = (int) stack[0];
+    int    argc = (int) stack[0];
     char **argv = (char **) (stack + 1);
-    int rc = run(argc, argv);
+    int    rc   = run(argc, argv);
     sys3(SYS_EXIT, rc, 0, 0);
     for (;;)
         ;

@@ -21,11 +21,11 @@ nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last, void
         nv_pgraph_settle(d);
     if (held->settle != settle)
         held->begin = held->end = 0;
-    held->settle = settle;
-    held->channel = nv_pgraph_channel(d);
+    held->settle     = settle;
+    held->channel    = nv_pgraph_channel(d);
     held->subchannel = subchannel;
-    held->first = first;
-    held->last = last;
+    held->first      = first;
+    held->last       = last;
 }
 
 /* The held data writes PGRAPH addresses [begin, end). */
@@ -33,17 +33,16 @@ void
 nv_pgraph_hold_bytes(nv_t *d, uint32_t begin, uint32_t end)
 {
     d->graph.held.begin = begin;
-    d->graph.held.end = end;
+    d->graph.held.end   = end;
 }
 
 /* Whether method `entry` on `channel` adds to the held data, if any. */
 int
 nv_pgraph_held_continues(const nv_t *d, unsigned channel, uint32_t entry)
 {
-    const nv_held_stream_t *held = &d->graph.held;
-    const unsigned method = entry & 0x1ffc;
-    return !held->settle || (channel == held->channel && ((entry >> 13) & 7) == held->subchannel &&
-                             method >= held->first && method <= held->last);
+    const nv_held_stream_t *held   = &d->graph.held;
+    const unsigned          method = entry & 0x1ffc;
+    return !held->settle || (channel == held->channel && ((entry >> 13) & 7) == held->subchannel && method >= held->first && method <= held->last);
 }
 
 /* Draws the streamed data a class module holds; nv_pgraph_settle calls it when one does. */
@@ -51,7 +50,7 @@ void
 nv_pgraph_draw_held(nv_t *d)
 {
     void (*settle)(nv_t *d) = d->graph.held.settle;
-    d->graph.held.settle = NULL;
+    d->graph.held.settle    = NULL;
     settle(d);
 }
 

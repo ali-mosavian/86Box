@@ -27,8 +27,7 @@ nv4_fifo_slice_over(const nv_t *d)
 {
     const nv_fifo_t *fifo   = &d->fifo;
     const unsigned   active = fifo->push1 & d->channel_mask;
-    if (!d->chip->fifo_timeslices || !(fifo->push1 & 0x100) ||
-        !(fifo->pending & fifo->channel_mode & ~(1u << active)))
+    if (!d->chip->fifo_timeslices || !(fifo->push1 & 0x100) || !(fifo->pending & fifo->channel_mode & ~(1u << active)))
         return 0;
     const double slice = (double) (fifo->dma_timeslice & 0x1ffff) * 32e-9 * cpuclock;
     return (double) (tsc - fifo->slice_start) >= slice;
@@ -37,7 +36,7 @@ nv4_fifo_slice_over(const nv_t *d)
 static void
 nv4_fifo_cache_advance(nv_fifo_t *fifo)
 {
-    fifo->get = (fifo->get + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+    fifo->get        = (fifo->get + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
     fifo->cache_full = 0;
 }
 
@@ -48,13 +47,13 @@ nv4_fifo_cache_advance(nv_fifo_t *fifo)
 static int
 nv4_fifo_deliver(nv_t *d, nv_puller_t *p, unsigned channel, uint32_t entry, uint32_t data, int gated)
 {
-    nv_fifo_t *fifo = &d->fifo;
-    const unsigned method = entry & 0x1ffc;
-    const unsigned subch_shift = ((entry >> 13) & 7) * 4;
-    uint32_t context = 0;
+    nv_fifo_t     *fifo         = &d->fifo;
+    const unsigned method       = entry & 0x1ffc;
+    const unsigned subch_shift  = ((entry >> 13) & 7) * 4;
+    uint32_t       context      = 0;
     const unsigned bound_engine = (p->engines >> subch_shift) & 0xf;
-    unsigned engine = bound_engine;
-    const int has_handle = method == 0 || (method >= NV4_GRAPH_CONTEXTS && method < NV4_GRAPH_CONTEXTS_END);
+    unsigned       engine       = bound_engine;
+    const int      has_handle   = method == 0 || (method >= NV4_GRAPH_CONTEXTS && method < NV4_GRAPH_CONTEXTS_END);
     if (has_handle)
         context = nv_ramht_lookup(d, fifo->ramht, channel, data);
     if (method == 0 && context)
@@ -64,7 +63,7 @@ nv4_fifo_deliver(nv_t *d, nv_puller_t *p, unsigned channel, uint32_t entry, uint
     if (!missing && engine) {
         if (engine != 1 || !nv_pgraph_method(d, channel, entry, has_handle ? context & 0xffff : data, gated))
             return 0;
-        p->pull1 = engine;
+        p->pull1   = engine;
         p->engines = (p->engines & ~(0xfu << subch_shift)) | (engine << subch_shift);
         return 1;
     }
@@ -83,8 +82,7 @@ static int
 nv4_fifo_pull(nv_t *d)
 {
     nv_fifo_t *fifo = &d->fifo;
-    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->pull.pull0 & 1) ||
-        (fifo->intr & NV4_PFIFO_CACHE_ERROR) || nv4_fifo_cache_empty(fifo))
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->pull.pull0 & 1) || (fifo->intr & NV4_PFIFO_CACHE_ERROR) || nv4_fifo_cache_empty(fifo))
         return 0;
 
     const uint32_t entry = fifo->cache[fifo->get].method;
@@ -103,9 +101,7 @@ static int
 nv4_fifo_pull_cache0(nv_t *d)
 {
     nv_fifo_t *fifo = &d->fifo;
-    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->cache0.pull.pull0 & 1) ||
-        (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->cache0.put == fifo->cache0.get ||
-        !nv4_fifo_deliver(d, &fifo->cache0.pull, fifo->cache0.chid, fifo->cache0.method, fifo->cache0.data, 0))
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->cache0.pull.pull0 & 1) || (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->cache0.put == fifo->cache0.get || !nv4_fifo_deliver(d, &fifo->cache0.pull, fifo->cache0.chid, fifo->cache0.method, fifo->cache0.data, 0))
         return 0;
     fifo->cache0.get = fifo->cache0.put;
     return 1;
@@ -136,14 +132,14 @@ nv4_fifo_puller_knows(const nv_t *d, unsigned method)
 static int
 nv4_fifo_enqueue(nv_t *d, uint32_t method, uint32_t data)
 {
-    nv_fifo_t *fifo = &d->fifo;
+    nv_fifo_t     *fifo = &d->fifo;
     const uint32_t next = (fifo->put + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
     if (fifo->cache_full || next == fifo->get)
         return 0;
 
     fifo->cache[fifo->put].method = method;
-    fifo->cache[fifo->put].data = data;
-    fifo->put = next;
+    fifo->cache[fifo->put].data   = data;
+    fifo->put                     = next;
     if (d->trace_bus)
         always_log("NV PFIFO W ch=%u subch=%u method=%04x value=%08x\n",
                    fifo->push1 & d->channel_mask, (method >> 13) & 7, method & 0x1ffc, data);
@@ -171,7 +167,7 @@ nv4_fifo_load_dma_object(nv_t *d)
 static void
 nv4_fifo_pump(nv_t *d)
 {
-    nv_fifo_t *fifo = &d->fifo;
+    nv_fifo_t     *fifo    = &d->fifo;
     const unsigned channel = fifo->push1 & d->channel_mask;
     if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE))
         return;
@@ -184,8 +180,7 @@ nv4_fifo_pump(nv_t *d)
         else
             fifo->dma_ctl |= NV4_PFIFO_DMA_CTL_VALID;
     }
-    if (!(d->pci[4] & PCI_COMMAND_L_BM) || !(fifo->push0 & 1) || !(fifo->push1 & 0x100) ||
-        !(fifo->channel_mode & (1u << channel)) || (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
+    if (!(d->pci[4] & PCI_COMMAND_L_BM) || !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) || (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
         return;
 
     const uint32_t flags = nv4_fifo_load_dma_object(d);
@@ -208,23 +203,23 @@ nv4_fifo_pump(nv_t *d)
         }
 
         const uint32_t offset = get + adjust;
-        const uint32_t entry = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
-        const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, entry) : 0;
-        fifo->dma_tlb_pte = pte;
+        const uint32_t entry  = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
+        const uint32_t pte    = entry < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, entry) : 0;
+        fifo->dma_tlb_pte     = pte;
         // A linear object's one PTE needs no present bit: nouveau's and xf86-video-nv's leave it clear.
         if (!(flags & 0x2000) && !(pte & 1)) {
             nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_PTE);
             return;
         }
 
-        const uint32_t base = pte & 0xfffff000u;
+        const uint32_t base         = pte & 0xfffff000u;
         const uint32_t displacement = (flags & 0x2000) ? offset : offset & 0xfff;
         if (base > end || displacement > end - base || end - base - displacement < 3) {
             nv4_fifo_fault(d, 6, NV4_PFIFO_DMA_ERROR);
             return;
         }
         const uint32_t addr = base + displacement;
-        uint32_t word;
+        uint32_t       word;
         if (local) {
             nv_gfx3d_read_pushbuffer(d, addr, sizeof(word));
             word = nv_pfb_vram_readl(d, addr);
@@ -232,10 +227,7 @@ nv4_fifo_pump(nv_t *d)
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
             const uint8_t *data = nv_dma_system_ptr(d, addr, sizeof(word));
             if (data) {
-                word = (uint32_t) data[0] |
-                       ((uint32_t) data[1] << 8) |
-                       ((uint32_t) data[2] << 16) |
-                       ((uint32_t) data[3] << 24);
+                word = (uint32_t) data[0] | ((uint32_t) data[1] << 8) | ((uint32_t) data[2] << 16) | ((uint32_t) data[3] << 24);
             } else {
                 nv_gfx3d_flush(d);
                 nv_gfx3d_finish(d);
@@ -254,7 +246,7 @@ nv4_fifo_pump(nv_t *d)
             if (!nv4_fifo_enqueue(d, method, word))
                 return;
             const uint32_t next = (method & 1) ? method : (method & 0xe000) | ((method + 4) & 0x1ffc);
-            fifo->dma_state = next | ((count - 1) << 18);
+            fifo->dma_state     = next | ((count - 1) << 18);
         } else if ((word & 0xe0000003) == NV4_PFIFO_CMD_JUMP) {
             fifo->dma_get = word & 0x1ffffffc;
             continue;
@@ -287,9 +279,9 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
 {
     nv_fifo_t *fifo = &d->fifo;
     nv_pgraph_settle(d);
-    const int reference = d->chip->fifo_reference;
-    const unsigned offset = reference ? 4 : 0;
-    const uint32_t old = nv4_ramfc_offset(fifo, fifo->push1 & d->channel_mask);
+    const int      reference = d->chip->fifo_reference;
+    const unsigned offset    = reference ? 4 : 0;
+    const uint32_t old       = nv4_ramfc_offset(fifo, fifo->push1 & d->channel_mask);
     if (fifo->push1 & 0x100) {
         nv4_ramfc_writel(d, old, fifo->dma_put);
         nv4_ramfc_writel(d, old + 4, fifo->dma_get);
@@ -303,20 +295,20 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
     nv4_ramfc_writel(d, old + 0x18 + offset, fifo->pull.pull1);
 
     const uint32_t next = nv4_ramfc_offset(fifo, channel);
-    fifo->dma_put = nv_ramin_readl(d, next) & ~3u;
-    fifo->dma_get = nv_ramin_readl(d, next + 4) & ~3u;
+    fifo->dma_put       = nv_ramin_readl(d, next) & ~3u;
+    fifo->dma_get       = nv_ramin_readl(d, next + 4) & ~3u;
     if (reference)
         fifo->ref = nv_ramin_readl(d, next + 8);
     fifo->dma_instance = nv_ramin_readl(d, next + 8 + offset) & 0xffff;
     fifo->dma_ctl &= ~NV4_PFIFO_DMA_CTL_VALID;
-    fifo->dma_state = nv_ramin_readl(d, next + 0xc + offset);
-    fifo->dma_fetch = nv_ramin_readl(d, next + 0x10 + offset);
+    fifo->dma_state    = nv_ramin_readl(d, next + 0xc + offset);
+    fifo->dma_fetch    = nv_ramin_readl(d, next + 0x10 + offset);
     fifo->pull.engines = nv_ramin_readl(d, next + 0x14 + offset);
-    fifo->pull.pull1 = nv_ramin_readl(d, next + 0x18 + offset);
-    const int dma = (fifo->channel_mode >> channel) & 1;
-    fifo->push1 = (dma << 8) | channel;
-    fifo->dma_push = dma;
-    fifo->slice_start = tsc;
+    fifo->pull.pull1   = nv_ramin_readl(d, next + 0x18 + offset);
+    const int dma      = (fifo->channel_mode >> channel) & 1;
+    fifo->push1        = (dma << 8) | channel;
+    fifo->dma_push     = dma;
+    fifo->slice_start  = tsc;
     if (d->trace)
         pclog("NV4 RAMFC SWITCH channel=%u get=%08x put=%08x instance=%04x\n",
               channel, fifo->dma_get, fifo->dma_put, fifo->dma_instance);
@@ -356,11 +348,9 @@ nv10_fifo_inline_method(nv_t *d)
 static unsigned
 nv10_fifo_inline_budget(nv_t *d)
 {
-    const nv_fifo_t *fifo = &d->fifo;
-    const unsigned count = (fifo->dma_state >> 18) & 0x7ff;
-    if (!count || !(fifo->dma_state & 1) ||
-        (fifo->dma_state & 0x1ffc) < NV10_3D_VTXBUF_DATA || fifo->dma_put <= fifo->dma_get ||
-        nv_pgraph_notify_armed(d) || nv4_fifo_cache_empty(fifo) || !nv10_fifo_inline_method(d))
+    const nv_fifo_t *fifo  = &d->fifo;
+    const unsigned   count = (fifo->dma_state >> 18) & 0x7ff;
+    if (!count || !(fifo->dma_state & 1) || (fifo->dma_state & 0x1ffc) < NV10_3D_VTXBUF_DATA || fifo->dma_put <= fifo->dma_get || nv_pgraph_notify_armed(d) || nv4_fifo_cache_empty(fifo) || !nv10_fifo_inline_method(d))
         return 0;
 
     // Celsius inline methods only write VRAM. Refill within a verified system RAM span after draining them.
@@ -368,7 +358,7 @@ nv10_fifo_inline_budget(nv_t *d)
     uint32_t address;
     if (!nv_dma_load(d, fifo->dma_instance, &dma) || !dma.target)
         return 0;
-    const unsigned span = nv_dma_span(d, &dma, fifo->dma_get, 0, &address);
+    const unsigned span   = nv_dma_span(d, &dma, fifo->dma_get, 0, &address);
     const unsigned length = MIN(span, MIN(count * 4, fifo->dma_put - fifo->dma_get)) & ~3u;
     return length && nv_dma_system_ptr(d, address, length) ? length / 4 : 0;
 }
@@ -411,9 +401,7 @@ nv_pfifo_service(nv_t *d)
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
         fifo->pending &= ~(1u << active);
 
-    if (nv_pmc_enabled(d, NV4_PFIFO_ENABLE) && (fifo->caches & 1) && (fifo->push0 & 1) &&
-        nv4_fifo_cache_empty(fifo) && !(fifo->intr & NV4_PFIFO_CACHE_ERROR) &&
-        (!(fifo->push1 & 0x100) || fifo->dma_get == fifo->dma_put || nv4_fifo_slice_over(d))) {
+    if (nv_pmc_enabled(d, NV4_PFIFO_ENABLE) && (fifo->caches & 1) && (fifo->push0 & 1) && nv4_fifo_cache_empty(fifo) && !(fifo->intr & NV4_PFIFO_CACHE_ERROR) && (!(fifo->push1 & 0x100) || fifo->dma_get == fifo->dma_put || nv4_fifo_slice_over(d))) {
         uint32_t pending = fifo->pending & fifo->channel_mode;
         if (fifo->push1 & 0x100)
             pending &= ~(1u << active);
@@ -453,8 +441,7 @@ nv4_fifo_pio_owner(const nv_t *d, unsigned channel)
 static int
 nv4_fifo_switch_allowed(const nv_fifo_t *fifo)
 {
-    return (fifo->caches & 1) && nv4_fifo_cache_empty(fifo) && nv_runout_empty(&fifo->runout) &&
-           !((fifo->push1 & 0x100) && fifo->dma_get != fifo->dma_put);
+    return (fifo->caches & 1) && nv4_fifo_cache_empty(fifo) && nv_runout_empty(&fifo->runout) && !((fifo->push1 & 0x100) && fifo->dma_get != fifo->dma_put);
 }
 
 /* CACHE1 entries its owner can still write. */
@@ -468,8 +455,7 @@ static unsigned
 nv4_fifo_pio_free(const nv_t *d, unsigned channel)
 {
     const nv_fifo_t *fifo = &d->fifo;
-    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) || (fifo->channel_mode & (1u << channel)) ||
-        (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->runout.ran_out)
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) || (fifo->channel_mode & (1u << channel)) || (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->runout.ran_out)
         return 0;
     if (nv4_fifo_pio_owner(d, channel))
         return nv4_fifo_room(fifo) * 4;
@@ -529,61 +515,107 @@ nv_pfifo_read(nv_t *d, uint32_t addr, int completes)
         return addr & 4 ? fifo->cache[index].data : fifo->cache[index].method;
     }
     switch (addr) {
-        case NV4_PFIFO_DELAY: return fifo->wait_retry;
-        case NV4_PFIFO_DMA_TIMESLICE: return fifo->dma_timeslice;
-        case NV4_PFIFO_PIO_TIMESLICE: return fifo->pio_timeslice;
-        case NV4_PFIFO_TIMESLICE: return fifo->timeslice;
+        case NV4_PFIFO_DELAY:
+            return fifo->wait_retry;
+        case NV4_PFIFO_DMA_TIMESLICE:
+            return fifo->dma_timeslice;
+        case NV4_PFIFO_PIO_TIMESLICE:
+            return fifo->pio_timeslice;
+        case NV4_PFIFO_TIMESLICE:
+            return fifo->timeslice;
         // CACHE_ERROR0 or CACHE_ERROR1: the cache whose puller holds the error
         case NV4_PFIFO_DEBUG_0:
             if (!d->chip->fifo_error_status || !(fifo->intr & NV4_PFIFO_CACHE_ERROR))
                 return 0;
             return fifo->cache0.pull.pull0 & 0x110 ? 1 : 0x10;
-        case NV4_PFIFO_INTR: return fifo->intr;
-        case NV4_PFIFO_INTR_ENABLE: return fifo->intr_enable;
-        case NV4_PFIFO_RAMHT: return fifo->ramht;
-        case NV4_PFIFO_RAMFC: return fifo->ramfc;
-        case NV4_PFIFO_RAMRO: return fifo->runout.base >> 8 | (uint32_t) fifo->runout.large << 16;
-        case NV4_PFIFO_RUNOUT_STATUS: return nv_runout_status(&fifo->runout);
-        case NV4_PFIFO_RUNOUT_PUT: return fifo->runout.put;
-        case NV4_PFIFO_RUNOUT_GET: return fifo->runout.get;
-        case NV4_PFIFO_CACHES: return fifo->caches;
-        case NV4_PFIFO_CHANNEL_MODE: return fifo->channel_mode;
-        case NV4_PFIFO_CHANNEL_DMA_PENDING: return fifo->pending;
-        case NV4_PFIFO_CACHE0_PUSH0: return fifo->cache0.push0;
-        case NV4_PFIFO_CACHE0_PUSH1: return fifo->cache0.chid;
-        case NV4_PFIFO_CACHE0_PUT: return fifo->cache0.put;
-        case NV4_PFIFO_CACHE0_STATUS: return fifo->cache0.put == fifo->cache0.get ? 0x10 : 0x100;
-        case NV4_PFIFO_CACHE0_PULL0: return fifo->cache0.pull.pull0;
-        case NV4_PFIFO_CACHE0_PULL1: return fifo->cache0.pull.pull1;
-        case NV4_PFIFO_CACHE0_HASH: return fifo->cache0.pull.hash;
-        case NV4_PFIFO_CACHE0_GET: return fifo->cache0.get;
-        case NV4_PFIFO_CACHE0_ENGINE: return fifo->cache0.pull.engines;
-        case NV4_PFIFO_CACHE0_METHOD: return fifo->cache0.method;
-        case NV4_PFIFO_CACHE0_DATA: return fifo->cache0.data;
-        case NV4_PFIFO_CACHE1_PUSH0: return fifo->push0;
-        case NV4_PFIFO_CACHE1_PUSH1: return fifo->push1;
-        case NV4_PFIFO_CACHE1_PUT: return fifo->put << 2;
+        case NV4_PFIFO_INTR:
+            return fifo->intr;
+        case NV4_PFIFO_INTR_ENABLE:
+            return fifo->intr_enable;
+        case NV4_PFIFO_RAMHT:
+            return fifo->ramht;
+        case NV4_PFIFO_RAMFC:
+            return fifo->ramfc;
+        case NV4_PFIFO_RAMRO:
+            return fifo->runout.base >> 8 | (uint32_t) fifo->runout.large << 16;
+        case NV4_PFIFO_RUNOUT_STATUS:
+            return nv_runout_status(&fifo->runout);
+        case NV4_PFIFO_RUNOUT_PUT:
+            return fifo->runout.put;
+        case NV4_PFIFO_RUNOUT_GET:
+            return fifo->runout.get;
+        case NV4_PFIFO_CACHES:
+            return fifo->caches;
+        case NV4_PFIFO_CHANNEL_MODE:
+            return fifo->channel_mode;
+        case NV4_PFIFO_CHANNEL_DMA_PENDING:
+            return fifo->pending;
+        case NV4_PFIFO_CACHE0_PUSH0:
+            return fifo->cache0.push0;
+        case NV4_PFIFO_CACHE0_PUSH1:
+            return fifo->cache0.chid;
+        case NV4_PFIFO_CACHE0_PUT:
+            return fifo->cache0.put;
+        case NV4_PFIFO_CACHE0_STATUS:
+            return fifo->cache0.put == fifo->cache0.get ? 0x10 : 0x100;
+        case NV4_PFIFO_CACHE0_PULL0:
+            return fifo->cache0.pull.pull0;
+        case NV4_PFIFO_CACHE0_PULL1:
+            return fifo->cache0.pull.pull1;
+        case NV4_PFIFO_CACHE0_HASH:
+            return fifo->cache0.pull.hash;
+        case NV4_PFIFO_CACHE0_GET:
+            return fifo->cache0.get;
+        case NV4_PFIFO_CACHE0_ENGINE:
+            return fifo->cache0.pull.engines;
+        case NV4_PFIFO_CACHE0_METHOD:
+            return fifo->cache0.method;
+        case NV4_PFIFO_CACHE0_DATA:
+            return fifo->cache0.data;
+        case NV4_PFIFO_CACHE1_PUSH0:
+            return fifo->push0;
+        case NV4_PFIFO_CACHE1_PUSH1:
+            return fifo->push1;
+        case NV4_PFIFO_CACHE1_PUT:
+            return fifo->put << 2;
         case NV4_PFIFO_CACHE1_STATUS:
             if (nv4_fifo_cache_empty(fifo))
                 return 0x10;
             return fifo->cache_full ? 0x100 : 0;
-        case NV4_PFIFO_CACHE1_STATUS1: return fifo->runout.ran_out;
-        case NV4_PFIFO_CACHE1_DMA_PUSH: return fifo->dma_push | (fifo->dma_get == fifo->dma_put ? 0x100 : 0);
-        case NV4_PFIFO_CACHE1_DMA_FETCH: return fifo->dma_fetch;
-        case NV4_PFIFO_CACHE1_DMA_STATE: return fifo->dma_state;
-        case NV4_PFIFO_CACHE1_DMA_INSTANCE: return fifo->dma_instance;
-        case NV4_PFIFO_CACHE1_DMA_CTL: return fifo->dma_ctl;
-        case NV4_PFIFO_CACHE1_DMA_LIMIT: return fifo->dma_limit;
-        case NV4_PFIFO_CACHE1_DMA_TLB_PTE: return fifo->dma_tlb_pte;
-        case NV4_PFIFO_CACHE1_DMA_PUT: return fifo->dma_put;
-        case NV4_PFIFO_CACHE1_DMA_GET: return fifo->dma_get;
-        case NV10_PFIFO_CACHE1_REF: return fifo->ref;
-        case NV4_PFIFO_CACHE1_PULL0: return fifo->pull.pull0;
-        case NV4_PFIFO_CACHE1_PULL1: return fifo->pull.pull1;
-        case NV4_PFIFO_CACHE1_HASH: return fifo->pull.hash;
-        case NV4_PFIFO_CACHE1_GET: return fifo->get << 2;
-        case NV4_PFIFO_CACHE1_ENGINE: return fifo->pull.engines;
-        default: return 0;
+        case NV4_PFIFO_CACHE1_STATUS1:
+            return fifo->runout.ran_out;
+        case NV4_PFIFO_CACHE1_DMA_PUSH:
+            return fifo->dma_push | (fifo->dma_get == fifo->dma_put ? 0x100 : 0);
+        case NV4_PFIFO_CACHE1_DMA_FETCH:
+            return fifo->dma_fetch;
+        case NV4_PFIFO_CACHE1_DMA_STATE:
+            return fifo->dma_state;
+        case NV4_PFIFO_CACHE1_DMA_INSTANCE:
+            return fifo->dma_instance;
+        case NV4_PFIFO_CACHE1_DMA_CTL:
+            return fifo->dma_ctl;
+        case NV4_PFIFO_CACHE1_DMA_LIMIT:
+            return fifo->dma_limit;
+        case NV4_PFIFO_CACHE1_DMA_TLB_PTE:
+            return fifo->dma_tlb_pte;
+        case NV4_PFIFO_CACHE1_DMA_PUT:
+            return fifo->dma_put;
+        case NV4_PFIFO_CACHE1_DMA_GET:
+            return fifo->dma_get;
+        case NV10_PFIFO_CACHE1_REF:
+            return fifo->ref;
+        case NV4_PFIFO_CACHE1_PULL0:
+            return fifo->pull.pull0;
+        case NV4_PFIFO_CACHE1_PULL1:
+            return fifo->pull.pull1;
+        case NV4_PFIFO_CACHE1_HASH:
+            return fifo->pull.hash;
+        case NV4_PFIFO_CACHE1_GET:
+            return fifo->get << 2;
+        case NV4_PFIFO_CACHE1_ENGINE:
+            return fifo->pull.engines;
+        default:
+            return 0;
     }
 }
 
@@ -604,8 +636,8 @@ nv4_fifo_hash_write(nv_puller_t *p, uint32_t value)
 void
 nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    nv_fifo_t *fifo = &d->fifo;
-    const int timeslices = d->chip->fifo_timeslices;
+    nv_fifo_t *fifo       = &d->fifo;
+    const int  timeslices = d->chip->fifo_timeslices;
     if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
         const unsigned index = nv4_fifo_cache_index(addr);
         // Software can replace a cached method and its data before restarting the puller.
@@ -633,39 +665,85 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
             if (timeslices)
                 fifo->timeslice = value & 0x3ffff;
             return;
-        case NV4_PFIFO_INTR: fifo->intr &= ~value; break;
-        case NV4_PFIFO_INTR_ENABLE: fifo->intr_enable = value & 0x11111; break;
-        case NV4_PFIFO_RAMHT: fifo->ramht = value & 0x030301f0; break;
-        case NV4_PFIFO_RAMFC: fifo->ramfc = value & d->chip->fifo_ramfc_mask; break;
+        case NV4_PFIFO_INTR:
+            fifo->intr &= ~value;
+            break;
+        case NV4_PFIFO_INTR_ENABLE:
+            fifo->intr_enable = value & 0x11111;
+            break;
+        case NV4_PFIFO_RAMHT:
+            fifo->ramht = value & 0x030301f0;
+            break;
+        case NV4_PFIFO_RAMFC:
+            fifo->ramfc = value & d->chip->fifo_ramfc_mask;
+            break;
         case NV4_PFIFO_RAMRO:
             fifo->runout.base  = (value & 0x1fe) << 8;
             fifo->runout.large = (value >> 16) & 1;
             break;
-        case NV4_PFIFO_RUNOUT_PUT: nv_runout_set_put(&fifo->runout, value); break;
-        case NV4_PFIFO_RUNOUT_GET: nv_runout_set_get(&fifo->runout, value); break;
-        case NV4_PFIFO_CACHES: fifo->caches = value & 1; break;
-        case NV4_PFIFO_CHANNEL_MODE: fifo->channel_mode = value & (UINT32_MAX >> (31 - d->channel_mask)); break;
-        case NV4_PFIFO_CHANNEL_DMA_PENDING: fifo->pending = value & (UINT32_MAX >> (31 - d->channel_mask)); break;
+        case NV4_PFIFO_RUNOUT_PUT:
+            nv_runout_set_put(&fifo->runout, value);
+            break;
+        case NV4_PFIFO_RUNOUT_GET:
+            nv_runout_set_get(&fifo->runout, value);
+            break;
+        case NV4_PFIFO_CACHES:
+            fifo->caches = value & 1;
+            break;
+        case NV4_PFIFO_CHANNEL_MODE:
+            fifo->channel_mode = value & (UINT32_MAX >> (31 - d->channel_mask));
+            break;
+        case NV4_PFIFO_CHANNEL_DMA_PENDING:
+            fifo->pending = value & (UINT32_MAX >> (31 - d->channel_mask));
+            break;
         // CACHE0's one entry: PUT and GET are 0 or 4; the rest as CACHE1's
-        case NV4_PFIFO_CACHE0_PUSH0: fifo->cache0.push0 = value & 1; break;
-        case NV4_PFIFO_CACHE0_PUSH1: fifo->cache0.chid = value & d->channel_mask; break;
-        case NV4_PFIFO_CACHE0_PUT: fifo->cache0.put = value & 4; break;
-        case NV4_PFIFO_CACHE0_PULL0: nv4_fifo_pull0_write(&fifo->cache0.pull, value); break;
-        case NV4_PFIFO_CACHE0_PULL1: fifo->cache0.pull.pull1 = value & 1; break;
-        case NV4_PFIFO_CACHE0_HASH: nv4_fifo_hash_write(&fifo->cache0.pull, value); break;
-        case NV4_PFIFO_CACHE0_GET: fifo->cache0.get = value & 4; break;
-        case NV4_PFIFO_CACHE0_ENGINE: fifo->cache0.pull.engines = value & 0x11111111; break;
-        case NV4_PFIFO_CACHE0_METHOD: fifo->cache0.method = value & 0xfffc; break;
-        case NV4_PFIFO_CACHE0_DATA: fifo->cache0.data = value; break;
-        case NV4_PFIFO_CACHE1_PUSH0: fifo->push0 = value & 1; break;
-        case NV4_PFIFO_CACHE1_PUSH1: fifo->push1 = value & (0x100 | d->channel_mask); break;
+        case NV4_PFIFO_CACHE0_PUSH0:
+            fifo->cache0.push0 = value & 1;
+            break;
+        case NV4_PFIFO_CACHE0_PUSH1:
+            fifo->cache0.chid = value & d->channel_mask;
+            break;
+        case NV4_PFIFO_CACHE0_PUT:
+            fifo->cache0.put = value & 4;
+            break;
+        case NV4_PFIFO_CACHE0_PULL0:
+            nv4_fifo_pull0_write(&fifo->cache0.pull, value);
+            break;
+        case NV4_PFIFO_CACHE0_PULL1:
+            fifo->cache0.pull.pull1 = value & 1;
+            break;
+        case NV4_PFIFO_CACHE0_HASH:
+            nv4_fifo_hash_write(&fifo->cache0.pull, value);
+            break;
+        case NV4_PFIFO_CACHE0_GET:
+            fifo->cache0.get = value & 4;
+            break;
+        case NV4_PFIFO_CACHE0_ENGINE:
+            fifo->cache0.pull.engines = value & 0x11111111;
+            break;
+        case NV4_PFIFO_CACHE0_METHOD:
+            fifo->cache0.method = value & 0xfffc;
+            break;
+        case NV4_PFIFO_CACHE0_DATA:
+            fifo->cache0.data = value;
+            break;
+        case NV4_PFIFO_CACHE1_PUSH0:
+            fifo->push0 = value & 1;
+            break;
+        case NV4_PFIFO_CACHE1_PUSH1:
+            fifo->push1 = value & (0x100 | d->channel_mask);
+            break;
         case NV4_PFIFO_CACHE1_PUT:
-            fifo->put = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1);
-            fifo->cache_full = 0;
+            fifo->put            = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+            fifo->cache_full     = 0;
             fifo->runout.ran_out = 0;
             break;
-        case NV4_PFIFO_CACHE1_DMA_PUSH: fifo->dma_push = value & 0x1001; break;
-        case NV4_PFIFO_CACHE1_DMA_FETCH: fifo->dma_fetch = value & 0xfe0f8; break;
+        case NV4_PFIFO_CACHE1_DMA_PUSH:
+            fifo->dma_push = value & 0x1001;
+            break;
+        case NV4_PFIFO_CACHE1_DMA_FETCH:
+            fifo->dma_fetch = value & 0xfe0f8;
+            break;
         case NV4_PFIFO_CACHE1_DMA_STATE:
             fifo->dma_state = value & (d->chip->fifo_non_increasing ? 0xfffcfffd : 0xfffcfffc);
             break;
@@ -674,30 +752,49 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
                 fifo->dma_ctl &= ~NV4_PFIFO_DMA_CTL_VALID;
             fifo->dma_instance = value & 0xffff;
             break;
-        case NV4_PFIFO_CACHE1_DMA_CTL: fifo->dma_ctl = value; break;
-        case NV4_PFIFO_CACHE1_DMA_LIMIT: fifo->dma_limit = value; break;
-        case NV4_PFIFO_CACHE1_DMA_TLB_PTE: fifo->dma_tlb_pte = value; break;
-        case NV4_PFIFO_CACHE1_DMA_PUT: fifo->dma_put = value & ~3u; break;
-        case NV4_PFIFO_CACHE1_DMA_GET: fifo->dma_get = value & ~3u; break;
+        case NV4_PFIFO_CACHE1_DMA_CTL:
+            fifo->dma_ctl = value;
+            break;
+        case NV4_PFIFO_CACHE1_DMA_LIMIT:
+            fifo->dma_limit = value;
+            break;
+        case NV4_PFIFO_CACHE1_DMA_TLB_PTE:
+            fifo->dma_tlb_pte = value;
+            break;
+        case NV4_PFIFO_CACHE1_DMA_PUT:
+            fifo->dma_put = value & ~3u;
+            break;
+        case NV4_PFIFO_CACHE1_DMA_GET:
+            fifo->dma_get = value & ~3u;
+            break;
         case NV10_PFIFO_CACHE1_REF:
             if (d->chip->fifo_reference)
                 fifo->ref = value;
             break;
-        case NV4_PFIFO_CACHE1_PULL0: nv4_fifo_pull0_write(&fifo->pull, value); break;
-        case NV4_PFIFO_CACHE1_PULL1: fifo->pull.pull1 = value & 1; break;
-        case NV4_PFIFO_CACHE1_HASH: nv4_fifo_hash_write(&fifo->pull, value); break;
-        case NV4_PFIFO_CACHE1_GET: {
-            const unsigned mask = NV4_PFIFO_CACHE_ENTRIES - 1;
-            const unsigned get = (value >> 2) & mask;
-            // A driver can restore the preceding GET after the DMA pusher refills the cache.
-            if (get != fifo->get)
-                fifo->cache_full = d->chip->fifo_restore_full && get == fifo->put &&
-                                   ((get + 1) & mask) == fifo->get;
-            fifo->get = get;
+        case NV4_PFIFO_CACHE1_PULL0:
+            nv4_fifo_pull0_write(&fifo->pull, value);
             break;
-        }
-        case NV4_PFIFO_CACHE1_ENGINE: fifo->pull.engines = value & 0x11111111; break;
-        default: return;
+        case NV4_PFIFO_CACHE1_PULL1:
+            fifo->pull.pull1 = value & 1;
+            break;
+        case NV4_PFIFO_CACHE1_HASH:
+            nv4_fifo_hash_write(&fifo->pull, value);
+            break;
+        case NV4_PFIFO_CACHE1_GET:
+            {
+                const unsigned mask = NV4_PFIFO_CACHE_ENTRIES - 1;
+                const unsigned get  = (value >> 2) & mask;
+                // A driver can restore the preceding GET after the DMA pusher refills the cache.
+                if (get != fifo->get)
+                    fifo->cache_full = d->chip->fifo_restore_full && get == fifo->put && ((get + 1) & mask) == fifo->get;
+                fifo->get = get;
+                break;
+            }
+        case NV4_PFIFO_CACHE1_ENGINE:
+            fifo->pull.engines = value & 0x11111111;
+            break;
+        default:
+            return;
     }
     nv_pfifo_service(d);
 }
@@ -706,9 +803,9 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
 uint32_t
 nv_pfifo_user_read(nv_t *d, uint32_t addr, int completes)
 {
-    const nv_fifo_t *fifo = &d->fifo;
-    const unsigned channel = (addr - NV4_PFIFO_USER_BASE) >> 16;
-    const unsigned method = addr & 0x1fff;
+    const nv_fifo_t *fifo    = &d->fifo;
+    const unsigned   channel = (addr - NV4_PFIFO_USER_BASE) >> 16;
+    const unsigned   method  = addr & 0x1fff;
     if (channel > d->channel_mask)
         return 0;
     if (method == NV4_PFIFO_USER_FREE)
@@ -733,8 +830,7 @@ nv4_fifo_pushbuffer_target(nv_t *d, unsigned channel)
     const nv_fifo_t *fifo     = &d->fifo;
     const int        active   = channel == (fifo->push1 & d->channel_mask) && (fifo->push1 & 0x100);
     const uint32_t   instance = active ? fifo->dma_instance
-                                       : nv_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8 +
-                                                           (d->chip->fifo_reference ? 4 : 0)) & 0xffff;
+                                       : nv_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8 + (d->chip->fifo_reference ? 4 : 0)) & 0xffff;
     return (nv_ramin_readl(d, instance << 4) >> 16) & 3;
 }
 
@@ -752,7 +848,7 @@ nv4_fifo_kick(nv_t *d, unsigned target, uint32_t bytes)
 void
 nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    nv_fifo_t *fifo = &d->fifo;
+    nv_fifo_t     *fifo    = &d->fifo;
     const unsigned channel = (addr - NV4_PFIFO_USER_BASE) >> 16;
     if (channel > d->channel_mask)
         return;
@@ -776,4 +872,4 @@ const nv_register_block_t nv_pfifo_registers = { 0x002000, 0x003fff, nv_pfifo_re
 
 /* Room for 32 channels; a chip with fewer ignores the rest. */
 const nv_register_block_t nv_pfifo_user_registers = { NV4_PFIFO_USER_BASE, NV4_PFIFO_USER_END, nv_pfifo_user_read,
-                                                       nv_pfifo_user_write };
+                                                      nv_pfifo_user_write };

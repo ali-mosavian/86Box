@@ -387,7 +387,8 @@ main(int argc, char **argv)
 {
     states         = argc > 1 && !strcmp(argv[1], "states");
     const int d3d0 = argc > 1 && !strcmp(argv[1], "d3d0");
-    const int ran  = states ? run_2d() + run_d3d0() : d3d0 ? run_d3d0() : run_2d();
+    const int ran  = states ? run_2d() + run_d3d0() : d3d0 ? run_d3d0()
+                                                           : run_2d();
 
     if (failures)
         fprintf(stderr, "%d of %d vectors failed\n", failures, ran);

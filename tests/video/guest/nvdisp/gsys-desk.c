@@ -25,13 +25,21 @@
 const char gsys_name[]  = "gsys-desk";
 const int  gsys_program = 7;
 
-static const GUID iid_ddraw4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
+static const GUID iid_ddraw4 = {
+    0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 }
+};
 
-enum { W = GSYS_YUV_W, H = GSYS_YUV_H, X0 = 64, Y0 = 64, HD_W = 1280, HD_H = 720 };
+enum { W    = GSYS_YUV_W,
+       H    = GSYS_YUV_H,
+       X0   = 64,
+       Y0   = 64,
+       HD_W = 1280,
+       HD_H = 720 };
 
 /* YV12: the Y plane at the surface's pitch, then the V plane and the U plane at half the pitch, each 2x2 block of
    the picture one chroma sample (the mean of its four texels). */
-static void fill_yv12(const DDSURFACEDESC2 *d)
+static void
+fill_yv12(const DDSURFACEDESC2 *d)
 {
     BYTE *v = (BYTE *) d->lpSurface + d->lPitch * H, *u = v + (d->lPitch / 2) * (H / 2);
     int   x, y;
@@ -56,7 +64,8 @@ static void fill_yv12(const DDSURFACEDESC2 *d)
 }
 
 /* YUY2 at HD size: each texel of the picture repeated, Y0 U Y1 V per pixel pair. */
-static void fill_yuy2_hd(const DDSURFACEDESC2 *d)
+static void
+fill_yuy2_hd(const DDSURFACEDESC2 *d)
 {
     int x, y;
     for (y = 0; y < HD_H; y++) {
@@ -74,12 +83,14 @@ static void fill_yuy2_hd(const DDSURFACEDESC2 *d)
 }
 
 /* Steps 1 and 5: an overlay of the FOURCC, filled, shown at the destination for the step's screenshot, then hidden. */
-static void overlay(DWORD fourcc, int w, int h, RECT dst, void (*fill)(const DDSURFACEDESC2 *), int step,
-                    const char *what)
+static void
+overlay(DWORD fourcc, int w, int h, RECT dst, void (*fill)(const DDSURFACEDESC2 *), int step,
+        const char *what)
 {
-    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
-    IDirectDraw         *dd1 = NULL;
-    IDirectDraw4        *dd  = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, LPDIRECTDRAW *, IUnknown *);
+    IDirectDraw         *dd1     = NULL;
+    IDirectDraw4        *dd      = NULL;
     IDirectDrawSurface4 *primary = NULL, *ovl = NULL;
     DDSURFACEDESC2       d;
     RECT                 src = { 0, 0, w, h };
@@ -142,14 +153,16 @@ out:
 
 /* The display adapter's PCI IDs from DirectDraw; whether it is a RIVA 128 or 128ZX, the chips with NVIDIA and
    SGS-Thomson's joint vendor ID 12D2h (every later chip has 10DEh). */
-static int riva128(void)
+static int
+riva128(void)
 {
-    HRESULT(WINAPI * create)(GUID *, LPDIRECTDRAW *, IUnknown *);
+    HRESULT(WINAPI * create)
+    (GUID *, LPDIRECTDRAW *, IUnknown *);
     IDirectDraw       *dd1 = NULL;
     IDirectDraw4      *dd  = NULL;
     DDDEVICEIDENTIFIER id;
     int                r = 0;
-    create = (HRESULT(WINAPI *)(GUID *, LPDIRECTDRAW *, IUnknown *)) gsys_proc("ddraw.dll", "DirectDrawCreate");
+    create               = (HRESULT(WINAPI *)(GUID *, LPDIRECTDRAW *, IUnknown *)) gsys_proc("ddraw.dll", "DirectDrawCreate");
     if (!create || FAILED(create(NULL, &dd1, NULL)))
         return 0;
     if (SUCCEEDED(IDirectDraw_QueryInterface(dd1, &iid_ddraw4, (void **) &dd))) {
@@ -165,7 +178,8 @@ static int riva128(void)
 }
 
 /* Step 2: a frame 8 pixels in from each edge, so the screenshot shows the whole 1600x1200 picture. */
-static void paint_frame(HDC dc)
+static void
+paint_frame(HDC dc)
 {
     RECT   outer = { 8, 24, gsys_w - 8, gsys_h - 8 }, inner = { 16, 32, gsys_w - 16, gsys_h - 16 };
     HBRUSH w = CreateSolidBrush(RGB(255, 255, 255)), g = CreateSolidBrush(RGB(128, 128, 128));
@@ -176,7 +190,8 @@ static void paint_frame(HDC dc)
 }
 
 /* Step 3: gsys-vbe.com from this program's directory, its log next to ours; waits for it to end. */
-static void dos_box(const char *out)
+static void
+dos_box(const char *out)
 {
     STARTUPINFOA        si;
     PROCESS_INFORMATION pi;
@@ -203,7 +218,8 @@ static void dos_box(const char *out)
     CloseHandle(pi.hProcess);
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
     const char *out = "";
     int         i, nv3;

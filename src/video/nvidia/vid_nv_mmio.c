@@ -139,7 +139,7 @@ uint32_t
 nv_mmio_read(nv_t *d, uint32_t addr, unsigned size)
 {
     const uint32_t aligned = addr & ~3u;
-    const uint32_t value = nv4_mmio_read_value(d, aligned, (addr & 3) + size == 4);
+    const uint32_t value   = nv4_mmio_read_value(d, aligned, (addr & 3) + size == 4);
     if (d->trace && !(addr & 3) && d->trace_reads < 256) {
         pclog("NV4 REG READ %08x %08x\n", addr, value);
         d->trace_reads++;
@@ -154,8 +154,7 @@ nv_mmio_bytewise(const nv_t *d, uint32_t addr)
 {
     const nv_register_block_t *block = nv4_mmio_block(d, addr);
 
-    return addr - d->chip->prom_base < d->chip->prom_window || block == &nv_ramin_registers ||
-           (block && block->bytes) || nv_vga_alias(d, addr);
+    return addr - d->chip->prom_base < d->chip->prom_window || block == &nv_ramin_registers || (block && block->bytes) || nv_vga_alias(d, addr);
 }
 
 uint8_t

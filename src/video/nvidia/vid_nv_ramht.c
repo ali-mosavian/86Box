@@ -24,18 +24,17 @@ nv_ramin_readl(nv_t *d, uint32_t offset)
 uint32_t
 nv_ramht_lookup(nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle)
 {
-    const unsigned bits = 9 + ((ramht >> 16) & 3);
-    const unsigned mask = (1u << bits) - 1;
-    const unsigned base = (ramht & 0x1f0) << 8;
+    const unsigned bits   = 9 + ((ramht >> 16) & 3);
+    const unsigned mask   = (1u << bits) - 1;
+    const unsigned base   = (ramht & 0x1f0) << 8;
     const unsigned search = 16u << ((ramht >> 24) & 3);
-    unsigned index = channel << (bits - 4);
+    unsigned       index  = channel << (bits - 4);
     for (uint32_t chunk = handle; chunk; chunk >>= bits)
         index ^= chunk & mask;
     for (unsigned n = 0; n < search; n++) {
-        const unsigned entry = base + ((index + n) & mask) * 8;
+        const unsigned entry   = base + ((index + n) & mask) * 8;
         const uint32_t context = nv_ramin_readl(d, entry + 4);
-        if ((context & 0x80000000u) && ((context >> 24) & d->channel_mask) == channel &&
-            nv_ramin_readl(d, entry) == handle)
+        if ((context & 0x80000000u) && ((context >> 24) & d->channel_mask) == channel && nv_ramin_readl(d, entry) == handle)
             return context;
     }
     return 0;

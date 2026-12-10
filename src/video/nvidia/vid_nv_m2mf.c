@@ -24,26 +24,26 @@ nv_m2mf_increments_valid(uint32_t format)
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, uint32_t data)
 {
-    const nv_m2mf_state_t *m2mf = &d->graph.m2mf;
-    const uint32_t *object = nv_pgraph_object(d, subchannel);
-    const unsigned  notify = data & 1;
+    const nv_m2mf_state_t *m2mf   = &d->graph.m2mf;
+    const uint32_t        *object = nv_pgraph_object(d, subchannel);
+    const unsigned         notify = data & 1;
     if (!(object[1] >> 16) || !(object[2] & 0xffff) || !(object[2] >> 16)) {
         nv_pgraph_state_error(d);
         return 1;
     }
     if (!nv_m2mf_increments_valid(m2mf->format))
         return 1;
-    const uint32_t instances = object[2];
-    const nv_2d_copy_t copy = {
-        .input     = instances & 0xffff,
-        .output    = instances >> 16,
-        .offset    = { m2mf->offset[0], m2mf->offset[1] },
-        .pitch     = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
-        .increment = { m2mf->format & 7, (m2mf->format >> 8) & 7 },
-        .width     = m2mf->width,
-        .rows      = m2mf->rows & 0x7ff,
+    const uint32_t     instances = object[2];
+    const nv_2d_copy_t copy      = {
+             .input     = instances & 0xffff,
+             .output    = instances >> 16,
+             .offset    = { m2mf->offset[0],          m2mf->offset[1]          },
+             .pitch     = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
+             .increment = { m2mf->format & 7,         (m2mf->format >> 8) & 7  },
+             .width     = m2mf->width,
+             .rows      = m2mf->rows & 0x7ff,
     };
-    unsigned fault;
+    unsigned  fault;
     const int copied = nv_2d_copy(d, &copy, &fault);
     if (!copied && !fault)
         return 0;
@@ -64,17 +64,25 @@ nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
     const nv_m2mf_state_t *copy = &d->graph.m2mf;
     if (addr < NV4_PGRAPH_DMA_START_0) {
         switch ((addr - d->chip->graph_dma_pitch) >> 2) {
-            case 0: return copy->pitch[0] | (copy->pitch[1] << 16);
-            case 1: return copy->dvd_format;
-            default: return copy->sifm_mode;
+            case 0:
+                return copy->pitch[0] | (copy->pitch[1] << 16);
+            case 1:
+                return copy->dvd_format;
+            default:
+                return copy->sifm_mode;
         }
     }
     switch (addr) {
-        case NV4_PGRAPH_DMA_START_0: return copy->offset[0];
-        case NV4_PGRAPH_DMA_START_1: return copy->offset[1];
-        case NV4_PGRAPH_DMA_LENGTH: return copy->width;
-        case NV4_PGRAPH_DMA_MISC: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
-        default: return 0;
+        case NV4_PGRAPH_DMA_START_0:
+            return copy->offset[0];
+        case NV4_PGRAPH_DMA_START_1:
+            return copy->offset[1];
+        case NV4_PGRAPH_DMA_LENGTH:
+            return copy->width;
+        case NV4_PGRAPH_DMA_MISC:
+            return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
+        default:
+            return 0;
     }
 }
 
@@ -94,18 +102,27 @@ nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
                 copy->dvd_format = value & 0x33f;
                 nv4_d3d_load_copy(d, NV4_D3D_DVD_FORMAT, copy->dvd_format);
                 return;
-            default: copy->sifm_mode = value & 0x01030000; return;
+            default:
+                copy->sifm_mode = value & 0x01030000;
+                return;
         }
     }
     switch (addr) {
-        case NV4_PGRAPH_DMA_START_0: copy->offset[0] = value; return;
-        case NV4_PGRAPH_DMA_START_1: copy->offset[1] = value; return;
-        case NV4_PGRAPH_DMA_LENGTH: copy->width = value & 0x3fffff; return;
+        case NV4_PGRAPH_DMA_START_0:
+            copy->offset[0] = value;
+            return;
+        case NV4_PGRAPH_DMA_START_1:
+            copy->offset[1] = value;
+            return;
+        case NV4_PGRAPH_DMA_LENGTH:
+            copy->width = value & 0x3fffff;
+            return;
         case NV4_PGRAPH_DMA_MISC:
-            copy->rows = value & 0xffff;
+            copy->rows   = value & 0xffff;
             copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
             return;
-        default: return;
+        default:
+            return;
     }
 }
 
@@ -138,18 +155,28 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 {
     nv_m2mf_state_t *copy = &d->graph.m2mf;
     switch (method) {
-        case NV4_M2MF_DMA_BUFFER_IN: nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data); return 1;
+        case NV4_M2MF_DMA_BUFFER_IN:
+            nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data);
+            return 1;
         case NV4_M2MF_DMA_BUFFER_OUT:
             nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data);
             if (!(nv_pgraph_object(d, subchannel)[2] & 0xffff))
                 nv_pgraph_state_error(d);
             return 1;
-        case NV4_M2MF_OFFSET_IN: copy->offset[0] = data; return 1;
-        case NV4_M2MF_OFFSET_OUT: copy->offset[1] = data; return 1;
+        case NV4_M2MF_OFFSET_IN:
+            copy->offset[0] = data;
+            return 1;
+        case NV4_M2MF_OFFSET_OUT:
+            copy->offset[1] = data;
+            return 1;
         // The pitches are signed: NVIDIA's Linux 71.86 reads OpenGL's back buffer bottom-up with PITCH_IN -1280.
         // envytools' MthdM2mfPitch makes a value past 7FFFh a data error; the model raises none for it.
-        case NV4_M2MF_PITCH_IN: copy->pitch[0] = data & 0xffff; return 1;
-        case NV4_M2MF_PITCH_OUT: copy->pitch[1] = data & 0xffff; return 1;
+        case NV4_M2MF_PITCH_IN:
+            copy->pitch[0] = data & 0xffff;
+            return 1;
+        case NV4_M2MF_PITCH_OUT:
+            copy->pitch[1] = data & 0xffff;
+            return 1;
         case NV4_M2MF_LINE_LENGTH_IN:
             if (data >= 0x400000)
                 nv_pgraph_data_error(d);
@@ -165,8 +192,10 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
                 nv_pgraph_data_error(d);
             copy->format = data & 0x707;
             return 1;
-        case NV4_M2MF_BUF_NOTIFY: return nv4_graph_m2mf_transfer(d, subchannel, data);
-        default: return 0;
+        case NV4_M2MF_BUF_NOTIFY:
+            return nv4_graph_m2mf_transfer(d, subchannel, data);
+        default:
+            return 0;
     }
 }
 

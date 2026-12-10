@@ -48,17 +48,17 @@ nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned 
 
     *target = (nv4_triangle_target_t) {
         .color_offset = color.base + color.offset,
-        .color_pitch = color.pitch,
+        .color_pitch  = color.pitch,
         .depth_offset = depth.base + depth.offset,
-        .depth_pitch = depth.pitch,
+        .depth_pitch  = depth.pitch,
         .color_format = (nv_surface_formats(d) >> 8) & 15,
-        .swizzled = color.swizzled,
-        .log2_width = color.log_width,
-        .log2_height = color.log_height,
-        .left = clip[0],
-        .top = clip[1],
-        .right = clip[2],
-        .bottom = clip[3],
+        .swizzled     = color.swizzled,
+        .log2_width   = color.log_width,
+        .log2_height  = color.log_height,
+        .left         = clip[0],
+        .top          = clip[1],
+        .right        = clip[2],
+        .bottom       = clip[3],
     };
     const int width = color.swizzled ? 1 << color.log_width : (int) (target->color_pitch / color_bytes);
     if (target->left < 0)
@@ -74,9 +74,7 @@ nv_target_surfaces(const nv_t *d, unsigned type, unsigned color_bytes, unsigned 
 
     if (!nv_target_rows(d, &color, color_bytes, target))
         return 0;
-    if (depth_bytes && (!(nv_pgraph_valid(d) & 8) ||
-                        (!depth.swizzled && target->depth_pitch < target->right * depth_bytes) ||
-                        !nv_target_rows(d, &depth, depth_bytes, target)))
+    if (depth_bytes && (!(nv_pgraph_valid(d) & 8) || (!depth.swizzled && target->depth_pitch < target->right * depth_bytes) || !nv_target_rows(d, &depth, depth_bytes, target)))
         return 0;
     return 1;
 }
@@ -95,9 +93,8 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                   uint32_t offset, nv4_triangle_target_t *target)
 {
     const unsigned instance = nv_target_instance(d, subchannel, binding);
-    nv_dma_t dma;
-    if (!binding || !nv_dma_load(d, instance, &dma) ||
-        !nv_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
+    nv_dma_t       dma;
+    if (!binding || !nv_dma_load(d, instance, &dma) || !nv_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
         return 0;
 
     const uint64_t available = (uint64_t) dma.limit + 1 - offset;
@@ -105,8 +102,8 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
         if (!target->dma_textures)
             return 0;
         target->texture_offset[unit] = offset;
-        target->texture_bytes[unit] = MIN(available, UINT32_MAX);
-        target->texture_dma[unit] = instance;
+        target->texture_bytes[unit]  = MIN(available, UINT32_MAX);
+        target->texture_dma[unit]    = instance;
         return 1;
     }
     target->texture_bytes[unit] = d->svga.vram_mask + 1 - target->texture_offset[unit];
@@ -121,6 +118,5 @@ int
 nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t offset, uint8_t *dest, unsigned bytes)
 {
     nv_dma_t dma;
-    return binding && nv_dma_load(d, nv_target_instance(d, subchannel, binding), &dma) &&
-           nv_dma_read(d, &dma, offset, dest, bytes);
+    return binding && nv_dma_load(d, nv_target_instance(d, subchannel, binding), &dma) && nv_dma_read(d, &dma, offset, dest, bytes);
 }

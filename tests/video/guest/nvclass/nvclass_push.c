@@ -6,7 +6,8 @@
 #define GET  (0x44 / 4)
 #define JUMP 0x20000000u
 
-void nvc_push_init(nvc_push *p, volatile u32 *buf, u32 bytes, volatile u32 *control, u32 timeout_ms)
+void
+nvc_push_init(nvc_push *p, volatile u32 *buf, u32 bytes, volatile u32 *control, u32 timeout_ms)
 {
     p->buf        = buf;
     p->words      = bytes / 4;
@@ -17,7 +18,8 @@ void nvc_push_init(nvc_push *p, volatile u32 *buf, u32 bytes, volatile u32 *cont
 }
 
 /* Waits until the channel has fetched everything up to PUT. */
-static int drained(nvc_push *p)
+static int
+drained(nvc_push *p)
 {
     u32 start = plat_ms(), put = p->cur * 4;
     while (p->control[GET] != put) {
@@ -28,7 +30,8 @@ static int drained(nvc_push *p)
     return 1;
 }
 
-int nvc_push_kick(nvc_push *p)
+int
+nvc_push_kick(nvc_push *p)
 {
     volatile u32 sink;
     if (p->stalled)
@@ -51,7 +54,8 @@ int nvc_push_kick(nvc_push *p)
 
 /* Writes PUT as byte offset `put`, wherever the words written end, and waits up to the timeout for GET to reach it.
    Returns GET. The channel takes nothing more: the caller gives it up. */
-u32 nvc_push_put(nvc_push *p, u32 put)
+u32
+nvc_push_put(nvc_push *p, u32 put)
 {
     volatile u32 sink;
     u32          start = plat_ms();
@@ -65,7 +69,8 @@ u32 nvc_push_put(nvc_push *p, u32 put)
     return p->control[GET];
 }
 
-void nvc_push_words(nvc_push *p, const u32 *words, unsigned count)
+void
+nvc_push_words(nvc_push *p, const u32 *words, unsigned count)
 {
     unsigned i;
     if (p->stalled || count + 2 > p->words / 2)
@@ -76,7 +81,8 @@ void nvc_push_words(nvc_push *p, const u32 *words, unsigned count)
         p->buf[p->cur++] = words[i];
 }
 
-void nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, unsigned count)
+void
+nvc_push_methods(nvc_push *p, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     unsigned i;
     while (count && !p->stalled) {

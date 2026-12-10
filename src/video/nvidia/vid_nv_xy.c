@@ -128,7 +128,9 @@ nv_xy_compare(nv_t *d, unsigned axis, unsigned index, int doubled)
 {
     nv_xy_state_t *xy    = &d->graph.xy;
     const int32_t  value = doubled ? (int32_t) ((uint32_t) xy->vertex[index][axis] << 1) : xy->vertex[index][axis];
-    xy->xy_d[axis]       = (xy->xy_d[axis] & ~0x30000000u) | (value < 0 ? 1u : value > 0 ? 2u : 0) << 28;
+    xy->xy_d[axis]       = (xy->xy_d[axis] & ~0x30000000u) | (value < 0 ? 1u : value > 0 ? 2u
+                                                                                         : 0)
+            << 28;
 }
 
 /* How nv_xy_add keeps the sum's status: not at all, from the sum as the vertex holds it, or as it wrapped
@@ -302,7 +304,7 @@ nv_xy_set_size(nv_t *d, const nv_class_t *cls, unsigned sizes, uint32_t size)
         xy->vertex[3][0] = width;
         xy->vertex[3][1] = -height;
         xy->vertex[7][1] = height;
-        xy->joint = (sizes & NV_XY_SIZE_OUT) != 0;
+        xy->joint        = (sizes & NV_XY_SIZE_OUT) != 0;
         if (!xy->joint)
             xy->misc24[0] = width;
         nv_pgraph_set_vertex_valid(d, 0, 0x8008);
@@ -325,7 +327,7 @@ nv_xy_set_size(nv_t *d, const nv_class_t *cls, unsigned sizes, uint32_t size)
 void
 nv_xy_set_step(nv_t *d, unsigned axis, uint32_t step)
 {
-    nv_xy_state_t *xy     = &d->graph.xy;
+    nv_xy_state_t *xy   = &d->graph.xy;
     xy->vertex[5][axis] = (int32_t) step;
     xy->xy_b[0] &= ~1u;
     xy->xy_b[1] &= ~1u;
@@ -391,8 +393,7 @@ nv_xy_set_data(nv_t *d, const nv_class_t *cls, unsigned which, uint32_t word, un
 {
     nv_xy_state_t *xy = &d->graph.xy;
     xy->misc32[which] = word;
-    if ((how & NV_XY_DATA_DRAWS) && !(nv_xy_class(d, cls) & NV_XY_SIFC) &&
-        !((how & NV_XY_DATA_BITMAP) && (xy->xy_c & 0x1000)))
+    if ((how & NV_XY_DATA_DRAWS) && !(nv_xy_class(d, cls) & NV_XY_SIFC) && !((how & NV_XY_DATA_BITMAP) && (xy->xy_c & 0x1000)))
         xy->xy_c &= ~0x10u;
 }
 
@@ -433,9 +434,7 @@ nv_xy_cursor(const nv_t *d, unsigned form)
               .point   = ((uint32_t) xy->vertex[4][0] >> shift & 0xffff) | ((uint32_t) xy->vertex[4][1] >> shift & 0xffff) << 16,
               .in_size = width | height << 16,
     };
-    cursor.out_size = xy->joint || (form & NV_XY_STRETCHED) ?
-                          cursor.in_size :
-                          ((uint32_t) xy->vertex[5][0] & 0xffff) | ((uint32_t) xy->vertex[5][1] & 0xffff) << 16;
+    cursor.out_size = xy->joint || (form & NV_XY_STRETCHED) ? cursor.in_size : ((uint32_t) xy->vertex[5][0] & 0xffff) | ((uint32_t) xy->vertex[5][1] & 0xffff) << 16;
     nv_xy_progress(d, width, height, width, &cursor.column, &cursor.row);
     return cursor;
 }
@@ -469,12 +468,18 @@ nv_xy_register_read(nv_t *d, uint32_t addr, int completes)
         return xy->clip[(addr - NV3_XY_CLIP) >> 3][((addr - NV3_XY_CLIP) >> 2) & 1];
     switch (addr) {
         case NV3_X_MISC:
-        case NV3_Y_MISC: return xy->xy_d[(addr >> 2) & 1];
-        case NV3_MISC32_0: return xy->misc32[0];
-        case NV3_MISC24_0: return xy->misc24[0];
-        case NV3_XY_MISC_0: return xy->xy_a;
-        case NV3_XY_MISC_3: return xy->xy_c;
-        default: return xy->xy_b[(addr >> 2) & 1];
+        case NV3_Y_MISC:
+            return xy->xy_d[(addr >> 2) & 1];
+        case NV3_MISC32_0:
+            return xy->misc32[0];
+        case NV3_MISC24_0:
+            return xy->misc24[0];
+        case NV3_XY_MISC_0:
+            return xy->xy_a;
+        case NV3_XY_MISC_3:
+            return xy->xy_c;
+        default:
+            return xy->xy_b[(addr >> 2) & 1];
     }
 }
 
@@ -489,7 +494,7 @@ nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     if (addr >= NV4_PGRAPH_MISC32_1) {
         const unsigned index = 1 + ((addr - NV4_PGRAPH_MISC32_1) >> 2);
-        xy->misc32[index] = value;
+        xy->misc32[index]    = value;
         nv4_d3d_load_copy(d, NV4_D3D_MISC32_0 + index, value);
         return;
     }
@@ -503,7 +508,9 @@ nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     switch (addr) {
         case NV3_X_MISC:
-        case NV3_Y_MISC: xy->xy_d[(addr >> 2) & 1] = value & 0x300000ff; return;
+        case NV3_Y_MISC:
+            xy->xy_d[(addr >> 2) & 1] = value & 0x300000ff;
+            return;
         case NV3_MISC32_0:
             xy->misc32[0] = value;
             nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
@@ -513,9 +520,15 @@ nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_xy_set_misc24(d, 0, value);
             nv4_d3d_load_copy(d, NV4_D3D_MISC24_0, xy->misc24[0]);
             return;
-        case NV3_XY_MISC_0: xy->xy_a = value & d->chip->graph_xy_a_mask; return;
-        case NV3_XY_MISC_3: xy->xy_c = value & 0x7f7f1111; return;
-        default: xy->xy_b[(addr >> 2) & 1] = value & 0x00111031; return;
+        case NV3_XY_MISC_0:
+            xy->xy_a = value & d->chip->graph_xy_a_mask;
+            return;
+        case NV3_XY_MISC_3:
+            xy->xy_c = value & 0x7f7f1111;
+            return;
+        default:
+            xy->xy_b[(addr >> 2) & 1] = value & 0x00111031;
+            return;
     }
 }
 
@@ -544,13 +557,13 @@ void
 nv_xy_volatile_reset(nv_t *d)
 {
     nv_xy_state_t *xy = &d->graph.xy;
-    xy->xy_a = 0;
-    xy->xy_b[0] = 0;
+    xy->xy_a          = 0;
+    xy->xy_b[0]       = 0;
     xy->xy_b[1] &= 1;
     xy->xy_c &= ~0x11u;
     xy->misc32[0] = 0;
     for (unsigned axis = 0; axis < 2; axis++) {
-        xy->xy_d[axis] = 0;
+        xy->xy_d[axis]    = 0;
         xy->clip[axis][0] = xy->clip[axis][1] = 0x55555555;
     }
 }

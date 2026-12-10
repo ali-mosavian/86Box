@@ -100,11 +100,11 @@ typedef struct {
    words. */
 typedef struct {
     nv4_texture_state_t texture[2];
-    uint32_t key, blend, control, fog;
-    uint32_t combine_alpha[2], combine_color[2], combine_constant;
-    uint32_t stencil_func, stencil_operation;
-    nv10_combiner_t combiner;
-    uint32_t        d3d0;
+    uint32_t            key, blend, control, fog;
+    uint32_t            combine_alpha[2], combine_color[2], combine_constant;
+    uint32_t            stencil_func, stencil_operation;
+    nv10_combiner_t     combiner;
+    uint32_t            d3d0;
 } nv4_triangle_state_t;
 
 /* The TNT and TNT2's Direct3D registers, which classes 54h, 55h and 48h write and the resource managers save and
@@ -141,13 +141,13 @@ typedef struct {
 typedef struct {
     uint32_t color_offset, color_pitch, depth_offset, depth_pitch;
     uint32_t color_format, depth_bits;
-    int swizzled; /* both surfaces 2^log2_width x 2^log2_height pixels in Morton order, not in rows */
+    int      swizzled; /* both surfaces 2^log2_width x 2^log2_height pixels in Morton order, not in rows */
     unsigned log2_width, log2_height;
     uint32_t texture_offset[2], texture_bytes[2];
     uint16_t texture_dma[2];
-    int dma_textures; /* DMA objects outside VRAM's linear map may hold its textures */
-    int multitexture;
-    int left, top, right, bottom;
+    int      dma_textures; /* DMA objects outside VRAM's linear map may hold its textures */
+    int      multitexture;
+    int      left, top, right, bottom;
 } nv4_triangle_target_t;
 
 /* Points a gfx3d state's color and depth buffers at a target's surfaces, and its clip at the target's. */
@@ -156,15 +156,15 @@ nv_target_buffers(const nv4_triangle_target_t *target, gfx3d_state_t *st)
 {
     gfx3d_buffer_t *buffers[2] = { &st->color_buffer, &st->depth_buffer };
     for (unsigned i = 0; i < 2; i++) {
-        buffers[i]->offset = i ? target->depth_offset : target->color_offset;
-        buffers[i]->pitch = i ? target->depth_pitch : target->color_pitch;
-        buffers[i]->layout = target->swizzled ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_ROWS;
-        buffers[i]->log2_width = target->log2_width;
+        buffers[i]->offset      = i ? target->depth_offset : target->color_offset;
+        buffers[i]->pitch       = i ? target->depth_pitch : target->color_pitch;
+        buffers[i]->layout      = target->swizzled ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_ROWS;
+        buffers[i]->log2_width  = target->log2_width;
         buffers[i]->log2_height = target->log2_height;
     }
-    st->clip_left = target->left;
-    st->clip_top = target->top;
-    st->clip_right = target->right;
+    st->clip_left   = target->left;
+    st->clip_top    = target->top;
+    st->clip_right  = target->right;
     st->clip_bottom = target->bottom;
 }
 
@@ -177,20 +177,33 @@ nv_target_color_format(unsigned format, gfx3d_format_t *color, uint32_t *kept)
 {
     *kept = 0;
     switch (format) {
-        case NV4_PGRAPH_SURF_FORMAT_Y8: *color = GFX3D_FMT_B8; return 1;
-        case NV4_PGRAPH_SURF_FORMAT_Y16: *color = GFX3D_FMT_G8B8; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_Y8:
+            *color = GFX3D_FMT_B8;
+            return 1;
+        case NV4_PGRAPH_SURF_FORMAT_Y16:
+            *color = GFX3D_FMT_G8B8;
+            return 1;
         case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
-        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: *color = GFX3D_FMT_XRGB1555; return 1;
-        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: *color = GFX3D_FMT_RGB565; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5:
+            *color = GFX3D_FMT_XRGB1555;
+            return 1;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5:
+            *color = GFX3D_FMT_RGB565;
+            return 1;
         case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: *color = GFX3D_FMT_XRGB8888; return 1;
-        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: *color = GFX3D_FMT_ARGB8888; return 1;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8:
+            *color = GFX3D_FMT_XRGB8888;
+            return 1;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8:
+            *color = GFX3D_FMT_ARGB8888;
+            return 1;
         case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_Z1A7R8G8B8:
         case NV4_PGRAPH_SURF_FORMAT_X1A7R8G8B8_X1A7R8G8B8:
             *color = GFX3D_FMT_XRGB8888;
-            *kept = 0xff000000;
+            *kept  = 0xff000000;
             return 1;
-        default: return 0;
+        default:
+            return 0;
     }
 }
 
@@ -199,7 +212,7 @@ static inline unsigned
 nv_target_pixel_bytes(unsigned format)
 {
     gfx3d_format_t color;
-    uint32_t kept;
+    uint32_t       kept;
     return nv_target_color_format(format, &color, &kept) ? gfx3d_bytes_per_pixel(color) : 4;
 }
 
@@ -217,11 +230,11 @@ nv_target_zeta_bytes(unsigned format)
 static inline void
 nv_texture_key(gfx3d_texture_t *texture, uint32_t raw)
 {
-    gfx3d_texel_key_t *key = &texture->key[0];
+    gfx3d_texel_key_t   *key    = &texture->key[0];
     const gfx3d_format_t format = texture->key_color ? GFX3D_FMT_ARGB8888 : texture->format;
-    const unsigned bytes = gfx3d_bytes_per_pixel(format);
-    key->func = bytes < 4 && (raw >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
-    key->key = gfx3d_unpack_color(format, raw, NULL);
+    const unsigned       bytes  = gfx3d_bytes_per_pixel(format);
+    key->func                   = bytes < 4 && (raw >> (8 * bytes)) ? GFX3D_CMP_NEVER : GFX3D_CMP_EQUAL;
+    key->key                    = gfx3d_unpack_color(format, raw, NULL);
 }
 
 /* Cylindrical wrap (D3DRS_WRAPn) of a primitive's texture coordinates on unit `unit`, `axes` bit 0 for s and bit 1
@@ -260,45 +273,52 @@ typedef struct {
     uint32_t color_key; /* TEX_COLOR_KEY, 2ACh-2B0h */
 } nv10_celsius_texture_t;
 
-enum { NV10_CELSIUS_VERTEX_SPECULAR = 1 << 0, NV10_CELSIUS_SEPARATE_SPECULAR = 1 << 1,
-       NV10_CELSIUS_LOCAL_VIEWER = 1 << 16 }; /* LIGHT_MODEL */
-enum { NV10_CELSIUS_POINT_PARAMETERS_ENABLE = 1 << 0, NV10_CELSIUS_LINE_SMOOTH_ENABLE = 1 << 2,
-       NV10_CELSIUS_POLYGON_SMOOTH_ENABLE = 1 << 3, NV10_CELSIUS_VERTEX_WEIGHT_ENABLE = 1 << 4,
-       NV10_CELSIUS_STENCIL_ENABLE = 1 << 5, NV10_CELSIUS_OFFSET_POINT_ENABLE = 1 << 6,
-       NV10_CELSIUS_OFFSET_LINE_ENABLE = 1 << 7, NV10_CELSIUS_OFFSET_FILL_ENABLE = 1 << 8,
-       NV10_CELSIUS_TEXTURE_KEY_KILL = 3 };
-enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3, NV15_CELSIUS_LOGIC_OP_SHIFT = 12,
+enum { NV10_CELSIUS_VERTEX_SPECULAR   = 1 << 0,
+       NV10_CELSIUS_SEPARATE_SPECULAR = 1 << 1,
+       NV10_CELSIUS_LOCAL_VIEWER      = 1 << 16 }; /* LIGHT_MODEL */
+enum { NV10_CELSIUS_POINT_PARAMETERS_ENABLE = 1 << 0,
+       NV10_CELSIUS_LINE_SMOOTH_ENABLE      = 1 << 2,
+       NV10_CELSIUS_POLYGON_SMOOTH_ENABLE   = 1 << 3,
+       NV10_CELSIUS_VERTEX_WEIGHT_ENABLE    = 1 << 4,
+       NV10_CELSIUS_STENCIL_ENABLE          = 1 << 5,
+       NV10_CELSIUS_OFFSET_POINT_ENABLE     = 1 << 6,
+       NV10_CELSIUS_OFFSET_LINE_ENABLE      = 1 << 7,
+       NV10_CELSIUS_OFFSET_FILL_ENABLE      = 1 << 8,
+       NV10_CELSIUS_TEXTURE_KEY_KILL        = 3 };
+enum { NV10_CELSIUS_BLEND_ADD       = 2,
+       NV10_CELSIUS_BLEND_ENABLE    = 1 << 3,
+       NV15_CELSIUS_LOGIC_OP_SHIFT  = 12,
        NV15_CELSIUS_LOGIC_OP_ENABLE = 1 << 16 };
 enum { NV10_CELSIUS_CONFIG_W_BUFFER = 1 << 16 }; /* CONFIG, 290h: CONFIG_A bit 23, 54h CONTROL's Z_PERSPECTIVE_ENABLE */
 
 /* The Celsius state that transforms, lights and draws a primitive. */
 typedef struct {
-    uint32_t projection[16], viewport_translate[4], tl_mode;
-    uint32_t inverse_modelview[2][16], modelview[2][16];
-    uint32_t lighting, light_model, color_material, normalize, lights;
-    uint32_t scene_ambient[3], material_factor[4], shininess[6];
-    uint32_t light_range_scale;
-    uint32_t distant_eye[3];
-    uint32_t eye_position[4];
-    uint32_t xf_constant[3][4]; /* transform rows 35h-37h: reflection and sphere map constants, 36h Z the fog's */
-    uint32_t weight_base[4];    /* transform row 3Ah: k of vertex weighting */
-    uint32_t secondary_base[3]; /* light row 2Ch: the unlit secondary colour, X the point size offset */
-    uint32_t point_parameter[8];
-    nv10_celsius_light_t light[8];
-    uint32_t color_mask, shade_model, provoking_vertex;
-    uint32_t alpha_enable, alpha_func, alpha_ref;
-    uint32_t depth_enable, depth_func, depth_write;
-    uint32_t config; /* CONFIG, 290h */
-    uint32_t cull_enable, cull_face, front_face;
-    uint32_t blend, blend_color, dither;
-    uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
-    uint32_t depth_range[2], raster_enables;
-    uint32_t bypass_offset_e; /* XF mode A bit 29 (400F40h): bypass offsets by transform row 0Eh, not 0Dh */
-    uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, point_size, specular;
-    uint32_t texgen_mode[2][4], texgen_coeff[2][16];
-    uint32_t texture_matrix_enable[2], texture_matrix[2][16];
+    uint32_t               projection[16], viewport_translate[4], tl_mode;
+    uint32_t               inverse_modelview[2][16], modelview[2][16];
+    uint32_t               lighting, light_model, color_material, normalize, lights;
+    uint32_t               scene_ambient[3], material_factor[4], shininess[6];
+    uint32_t               light_range_scale;
+    uint32_t               distant_eye[3];
+    uint32_t               eye_position[4];
+    uint32_t               xf_constant[3][4]; /* transform rows 35h-37h: reflection and sphere map constants, 36h Z the fog's */
+    uint32_t               weight_base[4];    /* transform row 3Ah: k of vertex weighting */
+    uint32_t               secondary_base[3]; /* light row 2Ch: the unlit secondary colour, X the point size offset */
+    uint32_t               point_parameter[8];
+    nv10_celsius_light_t   light[8];
+    uint32_t               color_mask, shade_model, provoking_vertex;
+    uint32_t               alpha_enable, alpha_func, alpha_ref;
+    uint32_t               depth_enable, depth_func, depth_write;
+    uint32_t               config; /* CONFIG, 290h */
+    uint32_t               cull_enable, cull_face, front_face;
+    uint32_t               blend, blend_color, dither;
+    uint32_t               fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
+    uint32_t               depth_range[2], raster_enables;
+    uint32_t               bypass_offset_e; /* XF mode A bit 29 (400F40h): bypass offsets by transform row 0Eh, not 0Dh */
+    uint32_t               stencil[7], polygon_offset[2], polygon_mode[2], line_width, point_size, specular;
+    uint32_t               texgen_mode[2][4], texgen_coeff[2][16];
+    uint32_t               texture_matrix_enable[2], texture_matrix[2][16];
     nv10_celsius_texture_t texture[2];
-    nv10_combiner_t combiner;
+    nv10_combiner_t        combiner;
 } nv10_celsius_raster_t;
 
 /* How Celsius vertices reach the window of a draw. */
@@ -323,11 +343,11 @@ enum {
    to draw, a triangle in a LINE or POINT polygon mode as up to three lines or points. Point i's vertex is
    vertex[i][0], line i's vertex[i][0] and vertex[i][1]. */
 typedef struct {
-    unsigned       kind;  /* NV10_CELSIUS_* */
-    unsigned       count; /* points, lines or triangles to draw */
-    int32_t        depth_bias;       /* its polygon offset, as gfx3d_state_t has it */
+    unsigned       kind;       /* NV10_CELSIUS_* */
+    unsigned       count;      /* points, lines or triangles to draw */
+    int32_t        depth_bias; /* its polygon offset, as gfx3d_state_t has it */
     float          depth_slope_bias;
-    float          depth_slope;      /* an outline's: its polygon's depth step (gfx3d_depth_slope_of) */
+    float          depth_slope;                  /* an outline's: its polygon's depth step (gfx3d_depth_slope_of) */
     float          size[NV10_CELSIUS_TRIANGLES]; /* point i's size or line i's width, in pixels */
     gfx3d_vertex_t vertex[NV10_CELSIUS_TRIANGLES][3];
 } nv10_celsius_primitive_t;

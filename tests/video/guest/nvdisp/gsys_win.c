@@ -11,18 +11,25 @@ int  gsys_w, gsys_h;
 static HANDLE   log_file = INVALID_HANDLE_VALUE;
 static COLORREF background;
 static void (*painter)(HDC dc);
-static HCURSOR  pointer;
-static int      marker[3]; /* program, step, action */
-static int      painting = 1;
+static HCURSOR      pointer;
+static int          marker[3]; /* program, step, action */
+static int          painting = 1;
 static volatile int key_seen;
 
 static const COLORREF colours[8] = {
-    RGB(0, 0, 0), RGB(255, 0, 0), RGB(0, 255, 0), RGB(0, 0, 255),
-    RGB(255, 255, 0), RGB(0, 255, 255), RGB(255, 0, 255), RGB(255, 255, 255),
+    RGB(0, 0, 0),
+    RGB(255, 0, 0),
+    RGB(0, 255, 0),
+    RGB(0, 0, 255),
+    RGB(255, 255, 0),
+    RGB(0, 255, 255),
+    RGB(255, 0, 255),
+    RGB(255, 255, 255),
 };
 
 /* The compiler may emit these for structure copies and initialisers. */
-void *memset(void *d, int c, unsigned n)
+void *
+memset(void *d, int c, unsigned n)
 {
     unsigned char *p = d;
     while (n--)
@@ -30,7 +37,8 @@ void *memset(void *d, int c, unsigned n)
     return d;
 }
 
-void *memcpy(void *d, const void *s, unsigned n)
+void *
+memcpy(void *d, const void *s, unsigned n)
 {
     unsigned char       *p = d;
     const unsigned char *q = s;
@@ -39,12 +47,14 @@ void *memcpy(void *d, const void *s, unsigned n)
     return d;
 }
 
-COLORREF gsys_colour(int index)
+COLORREF
+gsys_colour(int index)
 {
     return colours[index & 7];
 }
 
-void gsys_log(const char *fmt, ...)
+void
+gsys_log(const char *fmt, ...)
 {
     char    line[1100];
     int     len;
@@ -62,20 +72,23 @@ void gsys_log(const char *fmt, ...)
     }
 }
 
-void *gsys_proc(const char *dll, const char *name)
+void *
+gsys_proc(const char *dll, const char *name)
 {
     HMODULE m = LoadLibraryA(dll);
     return m ? (void *) GetProcAddress(m, name) : NULL;
 }
 
-void gsys_log_mode(const char *what, const DEVMODEA *m)
+void
+gsys_log_mode(const char *what, const DEVMODEA *m)
 {
     gsys_log("%s: %lux%lu, %lu bits, %lu Hz, flags %08lX", what, m->dmPelsWidth, m->dmPelsHeight, m->dmBitsPerPel,
              m->dmDisplayFrequency, m->dmDisplayFlags);
 }
 
 /* The first listed mode of that size and depth, or 0. */
-static int listed(DWORD w, DWORD h, DWORD bpp, DEVMODEA *found)
+static int
+listed(DWORD w, DWORD h, DWORD bpp, DEVMODEA *found)
 {
     DEVMODEA m;
     DWORD    i;
@@ -91,7 +104,8 @@ static int listed(DWORD w, DWORD h, DWORD bpp, DEVMODEA *found)
     }
 }
 
-int gsys_set_mode(DWORD w, DWORD h, DWORD bpp)
+int
+gsys_set_mode(DWORD w, DWORD h, DWORD bpp)
 {
     DEVMODEA m;
     LONG     r;
@@ -109,41 +123,47 @@ int gsys_set_mode(DWORD w, DWORD h, DWORD bpp)
     return 1;
 }
 
-void gsys_set_background(COLORREF c)
+void
+gsys_set_background(COLORREF c)
 {
     background = c;
 }
 
-void gsys_set_painter(void (*paint)(HDC dc))
+void
+gsys_set_painter(void (*paint)(HDC dc))
 {
     painter = paint;
 }
 
-void gsys_set_cursor(HCURSOR c)
+void
+gsys_set_cursor(HCURSOR c)
 {
     pointer = c;
     SetCursor(c);
 }
 
-HCURSOR gsys_pointer(const char *left, const char *right)
+HCURSOR
+gsys_pointer(const char *left, const char *right)
 {
     static BYTE and_mask[32 * 4], xor_mask[32 * 4];
     int         row, b;
     for (row = 0; row < 32; row++)
         for (b = 0; b < 4; b++) {
-            const char kind = (b < 2 ? left : right)[row];
+            const char kind       = (b < 2 ? left : right)[row];
             and_mask[row * 4 + b] = (kind == 'i' || kind == '.') ? 0xff : 0x00;
             xor_mask[row * 4 + b] = (kind == 'i' || kind == 'w') ? 0xff : 0x00;
         }
     return CreateCursor(GetModuleHandleA(NULL), 0, 0, 32, 32, and_mask, xor_mask);
 }
 
-void gsys_set_painting(int on)
+void
+gsys_set_painting(int on)
 {
     painting = on;
 }
 
-static void paint_squares(HDC dc, const int *digits)
+static void
+paint_squares(HDC dc, const int *digits)
 {
     int i;
     for (i = 0; i < 4; i++) {
@@ -154,13 +174,15 @@ static void paint_squares(HDC dc, const int *digits)
     }
 }
 
-void gsys_paint_marker(HDC dc, int step, int action)
+void
+gsys_paint_marker(HDC dc, int step, int action)
 {
     const int digits[3] = { gsys_program, step, action };
     paint_squares(dc, digits);
 }
 
-static void paint(HDC dc)
+static void
+paint(HDC dc)
 {
     RECT   r = { 0, 0, gsys_w, gsys_h };
     HBRUSH b = CreateSolidBrush(background);
@@ -171,17 +193,19 @@ static void paint(HDC dc)
     paint_squares(dc, marker);
 }
 
-static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+static LRESULT CALLBACK
+wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
-        case WM_PAINT: {
-            PAINTSTRUCT ps;
-            HDC         dc = BeginPaint(w, &ps);
-            if (painting)
-                paint(dc);
-            EndPaint(w, &ps);
-            return 0;
-        }
+        case WM_PAINT:
+            {
+                PAINTSTRUCT ps;
+                HDC         dc = BeginPaint(w, &ps);
+                if (painting)
+                    paint(dc);
+                EndPaint(w, &ps);
+                return 0;
+            }
         case WM_ERASEBKGND:
             return 1;
         case WM_SETCURSOR:
@@ -202,7 +226,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcA(w, msg, wp, lp);
 }
 
-void gsys_pump(DWORD ms)
+void
+gsys_pump(DWORD ms)
 {
     DWORD start = GetTickCount();
     do {
@@ -215,7 +240,8 @@ void gsys_pump(DWORD ms)
     } while (GetTickCount() - start < ms);
 }
 
-void gsys_resize(void)
+void
+gsys_resize(void)
 {
     gsys_w = GetSystemMetrics(SM_CXSCREEN);
     gsys_h = GetSystemMetrics(SM_CYSCREEN);
@@ -223,7 +249,8 @@ void gsys_resize(void)
     gsys_repaint();
 }
 
-void gsys_repaint(void)
+void
+gsys_repaint(void)
 {
     InvalidateRect(gsys_wnd, NULL, FALSE);
     UpdateWindow(gsys_wnd);
@@ -231,7 +258,8 @@ void gsys_repaint(void)
 }
 
 /* F9 from the host: the window's own key message, or the key's state for when another window has the focus. */
-void gsys_wait_key(void)
+void
+gsys_wait_key(void)
 {
     key_seen = 0;
     GetAsyncKeyState(VK_F9);
@@ -245,7 +273,8 @@ void gsys_wait_key(void)
     gsys_pump(50);
 }
 
-void gsys_step(int step, int action, const char *what)
+void
+gsys_step(int step, int action, const char *what)
 {
     marker[0] = gsys_program;
     marker[1] = step;
@@ -256,7 +285,8 @@ void gsys_step(int step, int action, const char *what)
 }
 
 /* -o DIR: the log goes to DIR<name>.log. */
-static void open_log(int argc, char **argv)
+static void
+open_log(int argc, char **argv)
 {
     char path[MAX_PATH];
     int  i;
@@ -269,7 +299,8 @@ static void open_log(int argc, char **argv)
     log_file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
-static int split(char *s, char **argv, int max)
+static int
+split(char *s, char **argv, int max)
 {
     int argc = 0;
     while (*s && argc < max) {
@@ -292,7 +323,8 @@ static int split(char *s, char **argv, int max)
     return argc;
 }
 
-static LONG WINAPI fault(EXCEPTION_POINTERS *e)
+static LONG WINAPI
+fault(EXCEPTION_POINTERS *e)
 {
     gsys_log("EXCEPTION %08lX at %08lX", e->ExceptionRecord->ExceptionCode,
              (DWORD) (UINT_PTR) e->ExceptionRecord->ExceptionAddress);
@@ -300,7 +332,8 @@ static LONG WINAPI fault(EXCEPTION_POINTERS *e)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-void _start(void)
+void
+_start(void)
 {
     static char  line[512];
     static char *argv[16];

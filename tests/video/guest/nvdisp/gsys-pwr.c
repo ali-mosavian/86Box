@@ -19,15 +19,16 @@
 const char gsys_name[]  = "gsys-pwr";
 const int  gsys_program = 4;
 
-static void privilege(void)
+static void
+privilege(void)
 {
-    BOOL(WINAPI * open)(HANDLE, DWORD, PHANDLE) =
-        (BOOL(WINAPI *)(HANDLE, DWORD, PHANDLE)) gsys_proc("advapi32.dll", "OpenProcessToken");
-    BOOL(WINAPI * lookup)(LPCSTR, LPCSTR, PLUID) =
-        (BOOL(WINAPI *)(LPCSTR, LPCSTR, PLUID)) gsys_proc("advapi32.dll", "LookupPrivilegeValueA");
-    BOOL(WINAPI * adjust)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD) =
-        (BOOL(WINAPI *)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD))
-            gsys_proc("advapi32.dll", "AdjustTokenPrivileges");
+    BOOL(WINAPI * open)
+    (HANDLE, DWORD, PHANDLE) = (BOOL(WINAPI *)(HANDLE, DWORD, PHANDLE)) gsys_proc("advapi32.dll", "OpenProcessToken");
+    BOOL(WINAPI * lookup)
+    (LPCSTR, LPCSTR, PLUID) = (BOOL(WINAPI *)(LPCSTR, LPCSTR, PLUID)) gsys_proc("advapi32.dll", "LookupPrivilegeValueA");
+    BOOL(WINAPI * adjust)
+    (HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD) = (BOOL(WINAPI *)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD))
+        gsys_proc("advapi32.dll", "AdjustTokenPrivileges");
     HANDLE           token;
     TOKEN_PRIVILEGES tp;
     if (!open || !lookup || !adjust || !open(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
@@ -41,12 +42,13 @@ static void privilege(void)
     CloseHandle(token);
 }
 
-static void no_password_on_resume(void)
+static void
+no_password_on_resume(void)
 {
-    BOOLEAN(WINAPI * get)(PGLOBAL_POWER_POLICY) =
-        (BOOLEAN(WINAPI *)(PGLOBAL_POWER_POLICY)) gsys_proc("powrprof.dll", "ReadGlobalPwrPolicy");
-    BOOLEAN(WINAPI * set)(PGLOBAL_POWER_POLICY) =
-        (BOOLEAN(WINAPI *)(PGLOBAL_POWER_POLICY)) gsys_proc("powrprof.dll", "WriteGlobalPwrPolicy");
+    BOOLEAN(WINAPI * get)
+    (PGLOBAL_POWER_POLICY) = (BOOLEAN(WINAPI *)(PGLOBAL_POWER_POLICY)) gsys_proc("powrprof.dll", "ReadGlobalPwrPolicy");
+    BOOLEAN(WINAPI * set)
+    (PGLOBAL_POWER_POLICY) = (BOOLEAN(WINAPI *)(PGLOBAL_POWER_POLICY)) gsys_proc("powrprof.dll", "WriteGlobalPwrPolicy");
     GLOBAL_POWER_POLICY policy;
     if (!get || !set || !get(&policy)) {
         gsys_log("global power policy: none");
@@ -59,10 +61,11 @@ static void no_password_on_resume(void)
     }
 }
 
-static void log_capabilities(void)
+static void
+log_capabilities(void)
 {
-    BOOLEAN(WINAPI * caps)(PSYSTEM_POWER_CAPABILITIES) =
-        (BOOLEAN(WINAPI *)(PSYSTEM_POWER_CAPABILITIES)) gsys_proc("powrprof.dll", "GetPwrCapabilities");
+    BOOLEAN(WINAPI * caps)
+    (PSYSTEM_POWER_CAPABILITIES) = (BOOLEAN(WINAPI *)(PSYSTEM_POWER_CAPABILITIES)) gsys_proc("powrprof.dll", "GetPwrCapabilities");
     SYSTEM_POWER_CAPABILITIES c;
     SYSTEM_POWER_STATUS       s;
     if (caps && caps(&c))
@@ -75,12 +78,13 @@ static void log_capabilities(void)
         gsys_log("AC line %d, battery flag %d", s.ACLineStatus, s.BatteryFlag);
 }
 
-int gsys_main(int argc, char **argv)
+int
+gsys_main(int argc, char **argv)
 {
-    BOOLEAN(WINAPI * suspend)(BOOLEAN, BOOLEAN, BOOLEAN) =
-        (BOOLEAN(WINAPI *)(BOOLEAN, BOOLEAN, BOOLEAN)) gsys_proc("powrprof.dll", "SetSuspendState");
-    BOOL(WINAPI * system_state)(BOOL, BOOL) =
-        (BOOL(WINAPI *)(BOOL, BOOL)) gsys_proc("kernel32.dll", "SetSystemPowerState");
+    BOOLEAN(WINAPI * suspend)
+    (BOOLEAN, BOOLEAN, BOOLEAN) = (BOOLEAN(WINAPI *)(BOOLEAN, BOOLEAN, BOOLEAN)) gsys_proc("powrprof.dll", "SetSuspendState");
+    BOOL(WINAPI * system_state)
+    (BOOL, BOOL) = (BOOL(WINAPI *)(BOOL, BOOL)) gsys_proc("kernel32.dll", "SetSystemPowerState");
     DWORD start;
     BOOL  ok = FALSE;
     (void) argc;

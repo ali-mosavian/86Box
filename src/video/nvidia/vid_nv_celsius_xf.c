@@ -36,7 +36,8 @@ nv10_xf_transform(const uint32_t *matrix, const float position[4], float result[
 static float
 nv10_xf_clamp(float value, float low, float high)
 {
-    return value < low ? low : high < value ? high : value;
+    return value < low ? low : high < value ? high
+                                            : value;
 }
 
 /* LT's reciprocal square root (envytools' LT model): 0 and negative values give +inf, +inf gives 0. */
@@ -65,7 +66,8 @@ nv10_lt_mul(float a, float b)
 static float
 nv10_lt_byte(float x)
 {
-    return x < 0.0f ? 0.0f : x < 1.0f ? x * 255.0f : 255.0f;
+    return x < 0.0f ? 0.0f : x < 1.0f ? x * 255.0f
+                                      : 255.0f;
 }
 
 /* The position a vertex was submitted with: object space in T&L, the window in bypass. */
@@ -124,8 +126,7 @@ nv10_xf_normal(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *
     for (unsigned m = 0; m < 2; m++)
         for (unsigned row = 0; row < 3; row++)
             for (unsigned col = 0; col < 3; col++)
-                normals[m][row] += nv10_xf_float(state->inverse_modelview[m][row * 4 + col]) *
-                                   nv10_xf_float(vertex->normal[col]);
+                normals[m][row] += nv10_xf_float(state->inverse_modelview[m][row * 4 + col]) * nv10_xf_float(vertex->normal[col]);
     nv10_xf_blend(state, vertex, normals[0], normals[1], normal);
     if (state->normalize) {
         const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
@@ -158,10 +159,11 @@ static float
 nv10_xf_fog_value(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *vertex, const float position[4])
 {
     const unsigned source = state->fog_source;
-    const float k0 = nv10_xf_float(state->fog_coeff[0]);
-    const float fog = nv10_xf_float(vertex->fog);
+    const float    k0     = nv10_xf_float(state->fog_coeff[0]);
+    const float    fog    = nv10_xf_float(vertex->fog);
     if (state->tl_mode & 1) {
-        const float s = source == 1 ? position[2] : source == 2 ? 1.0f / position[3] : fog;
+        const float     s = source == 1 ? position[2] : source == 2 ? 1.0f / position[3]
+                                                                    : fog;
         const uint32_t *b = source == 1 || source == 2 ? state->scene_ambient : state->distant_eye;
         return k0 * s + (nv10_xf_float(b[0]) + nv10_xf_float(b[1]) + nv10_xf_float(b[2]));
     }
@@ -193,7 +195,7 @@ nv10_xf_fog(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *ver
     if (!state->fog_enable)
         return 1.0f;
     const float v = nv10_xf_fog_value(state, vertex, position);
-    float factor;
+    float       factor;
     switch (state->fog_mode) {
         case NV10_3D_FOG_MODE_LINEAR:
             factor = v - 1.0f;
@@ -229,11 +231,11 @@ nv10_xf_point_size(const nv10_celsius_raster_t *state, const nv10_celsius_vertex
         float           eye[4], view[3];
         nv10_xf_eye(state, vertex, eye);
         const float d     = nv10_xf_view(state, eye, view);
-        float       scale = nv10_lt_rsqrt(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) +
-                      nv10_xf_float(p[6]);
-        scale = scale < 0.0f ? 0.0f : scale < 1.0f ? scale : 1.0f;
-        size  = scale * nv10_xf_float(p[3]) + nv10_xf_float(state->secondary_base[0]) + nv10_xf_float(p[7]);
-        size  = isfinite(size) ? nv10_xf_clamp(floorf(size * 8.0f), 0.0f, 511.0f) / 8.0f : 0.0f;
+        float       scale = nv10_lt_rsqrt(nv10_xf_float(p[0]) + nv10_xf_float(p[1]) * d + nv10_xf_float(p[2]) * d * d) + nv10_xf_float(p[6]);
+        scale             = scale < 0.0f ? 0.0f : scale < 1.0f ? scale
+                                                               : 1.0f;
+        size              = scale * nv10_xf_float(p[3]) + nv10_xf_float(state->secondary_base[0]) + nv10_xf_float(p[7]);
+        size              = isfinite(size) ? nv10_xf_clamp(floorf(size * 8.0f), 0.0f, 511.0f) / 8.0f : 0.0f;
     }
     return 1.0f < size ? size : 1.0f;
 }
@@ -259,7 +261,7 @@ static float
 nv10_xf_specular(const nv10_celsius_raster_t *state, const nv10_celsius_light_t *light, unsigned mode,
                  const float normal[3], const float direction[3], const float view[3])
 {
-    const uint32_t *k = state->shininess;
+    const uint32_t *k     = state->shininess;
     const int       local = (state->light_model & NV10_CELSIUS_LOCAL_VIEWER) != 0;
     float           x = 0.0f, h = 0.0f;
     if (mode == 1 && !local) {
@@ -311,13 +313,13 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         secondary[c] = nv10_xf_float(state->secondary_base[c]);
     if (!state->lighting || (state->tl_mode & 1)) {
         const int pass = (state->tl_mode & 1) || (state->light_model & 3) == 3;
-        attr->r = input[0] * 255.0f;
-        attr->g = input[1] * 255.0f;
-        attr->b = input[2] * 255.0f;
-        attr->a = input[3] * 255.0f;
-        attr->sr = pass ? (vertex->secondary & 255) : nv10_lt_byte(secondary[0]);
-        attr->sg = pass ? ((vertex->secondary >> 8) & 255) : nv10_lt_byte(secondary[1]);
-        attr->sb = pass ? ((vertex->secondary >> 16) & 255) : nv10_lt_byte(secondary[2]);
+        attr->r        = input[0] * 255.0f;
+        attr->g        = input[1] * 255.0f;
+        attr->b        = input[2] * 255.0f;
+        attr->a        = input[3] * 255.0f;
+        attr->sr       = pass ? (vertex->secondary & 255) : nv10_lt_byte(secondary[0]);
+        attr->sg       = pass ? ((vertex->secondary >> 8) & 255) : nv10_lt_byte(secondary[1]);
+        attr->sb       = pass ? ((vertex->secondary >> 16) & 255) : nv10_lt_byte(secondary[2]);
         return;
     }
 
@@ -352,8 +354,8 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         if (!mode)
             continue;
         const nv10_celsius_light_t *light = &state->light[index];
-        float direction[3];
-        float attenuation = 1.0f;
+        float                       direction[3];
+        float                       attenuation = 1.0f;
         for (unsigned c = 0; c < 3; c++)
             direction[c] = nv10_xf_float(light->direction[c]);
         if (mode & 2) { /* positional, and spot */
@@ -363,14 +365,12 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
                 distance_squared += direction[c] * direction[c];
             }
             const float distance = sqrtf(distance_squared);
-            if (!isfinite(distance) ||
-                distance * nv10_xf_float(state->light_range_scale) + nv10_xf_float(light->local_range) < 0.0f)
+            if (!isfinite(distance) || distance * nv10_xf_float(state->light_range_scale) + nv10_xf_float(light->local_range) < 0.0f)
                 continue;
             if (distance > 0)
                 for (unsigned c = 0; c < 3; c++)
                     direction[c] /= distance;
-            attenuation = nv10_xf_float(light->half_vector[0]) + nv10_xf_float(light->half_vector[1]) * distance +
-                          nv10_xf_float(light->half_vector[2]) * distance_squared;
+            attenuation = nv10_xf_float(light->half_vector[0]) + nv10_xf_float(light->half_vector[1]) * distance + nv10_xf_float(light->half_vector[2]) * distance_squared;
             if (!(state->light_model & 4))
                 attenuation = attenuation != 0.0f ? 1.0f / attenuation : 0.0f;
             if (mode == 3)
@@ -379,18 +379,15 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         float diffuse = 0;
         for (unsigned c = 0; c < 3; c++)
             diffuse += normal[c] * direction[c];
-        const float specular = diffuse < 0.0f ? 0.0f :
-                               nv10_lt_mul(attenuation, nv10_xf_specular(state, light, mode, normal, direction, view));
-        diffuse = 0.0f < diffuse ? diffuse : 0.0f;
+        const float specular = diffuse < 0.0f ? 0.0f : nv10_lt_mul(attenuation, nv10_xf_specular(state, light, mode, normal, direction, view));
+        diffuse              = 0.0f < diffuse ? diffuse : 0.0f;
         for (unsigned c = 0; c < 3; c++) {
-            const float ambient = nv10_xf_float(light->ambient[c]);
+            const float ambient    = nv10_xf_float(light->ambient[c]);
             const float reflection = diffuse * nv10_xf_float(light->diffuse[c]);
-            rgb[c] += attenuation * ((state->color_material & 2 ? ambient * input[c] : ambient) +
-                                     (state->color_material & 4 ? reflection * input[c] : reflection));
+            rgb[c] += attenuation * ((state->color_material & 2 ? ambient * input[c] : ambient) + (state->color_material & 4 ? reflection * input[c] : reflection));
             float highlight = nv10_lt_mul(specular, nv10_xf_float(light->specular[c]));
             if (state->color_material & 8)
-                highlight = nv10_lt_mul(highlight, state->light_model & NV10_CELSIUS_VERTEX_SPECULAR ?
-                                                       input_secondary[c] : input[c]);
+                highlight = nv10_lt_mul(highlight, state->light_model & NV10_CELSIUS_VERTEX_SPECULAR ? input_secondary[c] : input[c]);
             if (state->light_model & NV10_CELSIUS_SEPARATE_SPECULAR)
                 secondary[c] += highlight;
             else
@@ -398,10 +395,10 @@ nv10_xf_color(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *v
         }
     }
 
-    attr->r = nv10_lt_byte(rgb[0]);
-    attr->g = nv10_lt_byte(rgb[1]);
-    attr->b = nv10_lt_byte(rgb[2]);
-    attr->a = nv10_lt_byte(state->color_material & 4 ? input[3] : nv10_xf_float(state->material_factor[3]));
+    attr->r  = nv10_lt_byte(rgb[0]);
+    attr->g  = nv10_lt_byte(rgb[1]);
+    attr->b  = nv10_lt_byte(rgb[2]);
+    attr->a  = nv10_lt_byte(state->color_material & 4 ? input[3] : nv10_xf_float(state->material_factor[3]));
     attr->sr = nv10_lt_byte(secondary[0]);
     attr->sg = nv10_lt_byte(secondary[1]);
     attr->sb = nv10_lt_byte(secondary[2]);
@@ -442,13 +439,14 @@ nv10_xf_texgen(const nv10_celsius_raster_t *state, const nv10_celsius_vertex_t *
         const uint32_t *plane = &state->texgen_coeff[unit][j * 4];
         switch (mode[j]) {
             case NV10_3D_TEX_GEN_MODE_EYE_LINEAR:
-            case NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR: {
-                const float *source = mode[j] == NV10_3D_TEX_GEN_MODE_EYE_LINEAR ? eye : object;
-                coord[j]            = 0.0f;
-                for (unsigned c = 0; c < 4; c++)
-                    coord[j] += source[c] * nv10_xf_float(plane[c]);
-                break;
-            }
+            case NV10_3D_TEX_GEN_MODE_OBJECT_LINEAR:
+                {
+                    const float *source = mode[j] == NV10_3D_TEX_GEN_MODE_EYE_LINEAR ? eye : object;
+                    coord[j]            = 0.0f;
+                    for (unsigned c = 0; c < 4; c++)
+                        coord[j] += source[c] * nv10_xf_float(plane[c]);
+                    break;
+                }
             case NV10_3D_TEX_GEN_MODE_SPHERE_MAP:
                 if (j < 2)
                     coord[j] = sphere[j];
@@ -502,7 +500,7 @@ static nv10_xf_vertex_t
 nv10_xf_interpolate(const nv10_xf_vertex_t *first, const nv10_xf_vertex_t *second, float amount)
 {
 #define NV10_XF_LERP(field) result.field = first->field + (second->field - first->field) * amount
-    nv10_xf_vertex_t result = *first;
+    nv10_xf_vertex_t result              = *first;
     for (unsigned i = 0; i < 4; i++)
         NV10_XF_LERP(position[i]);
     NV10_XF_LERP(attr.r);
@@ -538,27 +536,27 @@ nv10_xf_clip_triangle(const float limits[4], const nv10_xf_vertex_t input[3], nv
     nv10_xf_vertex_t scratch[7];
     memcpy(scratch, input, 3 * sizeof(*input));
     nv10_xf_vertex_t *source = scratch;
-    nv10_xf_vertex_t *dest = output;
-    unsigned count = 3;
+    nv10_xf_vertex_t *dest   = output;
+    unsigned          count  = 3;
     for (unsigned plane = 0; plane < 4 && count; plane++) {
-        unsigned next_count = 0;
-        const nv10_xf_vertex_t *previous = &source[count - 1];
-        float previous_distance = nv10_xf_plane(limits, previous, plane);
+        unsigned                next_count        = 0;
+        const nv10_xf_vertex_t *previous          = &source[count - 1];
+        float                   previous_distance = nv10_xf_plane(limits, previous, plane);
         for (unsigned i = 0; i < count; i++) {
-            const nv10_xf_vertex_t *current = &source[i];
-            const float current_distance = nv10_xf_plane(limits, current, plane);
+            const nv10_xf_vertex_t *current          = &source[i];
+            const float             current_distance = nv10_xf_plane(limits, current, plane);
             if ((previous_distance < 0 && current_distance > 0) || (previous_distance > 0 && current_distance < 0))
                 dest[next_count++] = nv10_xf_interpolate(previous, current,
                                                          previous_distance / (previous_distance - current_distance));
             if (current_distance >= 0)
                 dest[next_count++] = *current;
-            previous = current;
+            previous          = current;
             previous_distance = current_distance;
         }
-        count = next_count;
+        count                  = next_count;
         nv10_xf_vertex_t *swap = source;
-        source = dest;
-        dest = swap;
+        source                 = dest;
+        dest                   = swap;
     }
     unsigned visible = 0;
     for (unsigned i = 0; i < count; i++) {
@@ -574,16 +572,16 @@ nv10_xf_clip_line(const float limits[4], nv10_xf_vertex_t input[2])
 {
     float start = 0.0f, end = 1.0f;
     for (unsigned plane = 0; plane < 4; plane++) {
-        const float first = nv10_xf_plane(limits, &input[0], plane);
+        const float first  = nv10_xf_plane(limits, &input[0], plane);
         const float second = nv10_xf_plane(limits, &input[1], plane);
         if (first < 0 && second < 0)
             return 0;
         if (first < 0) {
             const float at = first / (first - second);
-            start = start < at ? at : start;
+            start          = start < at ? at : start;
         } else if (second < 0) {
             const float at = first / (first - second);
-            end = at < end ? at : end;
+            end            = at < end ? at : end;
         }
     }
     if (start >= end)
@@ -610,33 +608,34 @@ nv10_xf_finite(const gfx3d_vertex_t *vertex)
 static void
 nv10_xf_pack(const nv10_celsius_window_t *window, const gfx3d_vertex_t *vertex, float *f)
 {
-    const gfx3d_attr_t *a = &vertex->attr;
-    const float head[12] = { vertex->x, vertex->y, a->z, 1.0f, a->r, a->g, a->b, a->a, a->sr, a->sg, a->sb, a->fog };
+    const gfx3d_attr_t *a        = &vertex->attr;
+    const float         head[12] = { vertex->x, vertex->y, a->z, 1.0f, a->r, a->g, a->b, a->a, a->sr, a->sg, a->sb, a->fog };
     memcpy(f, head, sizeof(head));
     for (unsigned unit = 0; unit < 2; unit++) {
         const gfx3d_coord_t *coord = &a->tex[unit];
-        const float k = window->cube[unit] ? 1.0f : coord->w;
-        float *u = &f[12 + 5 * unit];
-        u[0] = coord->s * k;
-        u[1] = coord->t * k;
-        u[2] = coord->w;
-        u[3] = coord->s;
-        u[4] = coord->t;
+        const float          k     = window->cube[unit] ? 1.0f : coord->w;
+        float               *u     = &f[12 + 5 * unit];
+        u[0]                       = coord->s * k;
+        u[1]                       = coord->t * k;
+        u[2]                       = coord->w;
+        u[3]                       = coord->s;
+        u[4]                       = coord->t;
     }
 }
 
 static gfx3d_vertex_t
 nv10_xf_unpack(const nv10_celsius_window_t *window, const float *f)
 {
-    gfx3d_vertex_t vertex = { f[0], f[1], { .z = f[2], .r = f[4], .g = f[5], .b = f[6], .a = f[7], .sr = f[8],
-                                            .sg = f[9], .sb = f[10], .fog = f[11] } };
+    gfx3d_vertex_t vertex = {
+        f[0], f[1], { .z = f[2], .r = f[4], .g = f[5], .b = f[6], .a = f[7], .sr = f[8], .sg = f[9], .sb = f[10], .fog = f[11] }
+    };
     for (unsigned unit = 0; unit < 2; unit++) {
-        const float *u = &f[12 + 5 * unit];
+        const float   *u     = &f[12 + 5 * unit];
         gfx3d_coord_t *coord = &vertex.attr.tex[unit];
-        const float k = window->cube[unit] ? 1.0f : u[2];
-        coord->w = u[2];
-        coord->s = k != 0.0f ? u[0] / k : u[3];
-        coord->t = k != 0.0f ? u[1] / k : u[4];
+        const float    k     = window->cube[unit] ? 1.0f : u[2];
+        coord->w             = u[2];
+        coord->s             = k != 0.0f ? u[0] / k : u[3];
+        coord->t             = k != 0.0f ? u[1] / k : u[4];
     }
     return vertex;
 }
@@ -649,8 +648,12 @@ static uint32_t
 nv10_xf_depth_planes(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
                      gfx3d_clip_plane_t planes[2], const float *f)
 {
-    planes[0] = (gfx3d_clip_plane_t) { { 0.0f, 0.0f, 1.0f, -nv10_xf_float(state->depth_range[0]) / window->depth_max } };
-    planes[1] = (gfx3d_clip_plane_t) { { 0.0f, 0.0f, -1.0f, nv10_xf_float(state->depth_range[1]) / window->depth_max } };
+    planes[0] = (gfx3d_clip_plane_t) {
+        { 0.0f, 0.0f, 1.0f, -nv10_xf_float(state->depth_range[0]) / window->depth_max }
+    };
+    planes[1] = (gfx3d_clip_plane_t) {
+        { 0.0f, 0.0f, -1.0f, nv10_xf_float(state->depth_range[1]) / window->depth_max }
+    };
     return gfx3d_clip_outcode(planes, 2, f);
 }
 
@@ -661,8 +664,8 @@ nv10_xf_depth_clip(const nv10_celsius_raster_t *state, const nv10_celsius_window
                    unsigned count)
 {
     gfx3d_clip_plane_t planes[2];
-    float in[7 * NV10_XF_FLOATS], out[9 * NV10_XF_FLOATS];
-    uint32_t outside = 0;
+    float              in[7 * NV10_XF_FLOATS], out[9 * NV10_XF_FLOATS];
+    uint32_t           outside = 0;
     for (unsigned i = 0; i < count; i++) {
         nv10_xf_pack(window, &polygon[i], &in[i * NV10_XF_FLOATS]);
         outside |= nv10_xf_depth_planes(state, window, planes, &in[i * NV10_XF_FLOATS]);
@@ -680,8 +683,8 @@ static int
 nv10_xf_depth_clip_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, gfx3d_vertex_t line[2])
 {
     gfx3d_clip_plane_t planes[2];
-    float ends[2][NV10_XF_FLOATS];
-    uint32_t outside = 0;
+    float              ends[2][NV10_XF_FLOATS];
+    uint32_t           outside = 0;
     for (unsigned i = 0; i < 2; i++) {
         nv10_xf_pack(window, &line[i], ends[i]);
         outside |= nv10_xf_depth_planes(state, window, planes, ends[i]);
@@ -704,7 +707,7 @@ static gfx3d_vertex_t
 nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window, const nv10_xf_vertex_t *vertex)
 {
     const float *p = vertex->position;
-    float x, y, z, w;
+    float        x, y, z, w;
     if (!(state->tl_mode & 1)) {
         w = 1.0f / p[3];
         x = p[0] * w + nv10_xf_float(state->viewport_translate[0]);
@@ -718,8 +721,8 @@ nv10_xf_window(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *
         w = p[3] * nv10_xf_float(scale[3]);
     }
     gfx3d_vertex_t out = { x + 2048.0f, y + 2048.0f, vertex->attr };
-    out.attr.z = z / window->depth_max;
-    out.attr.w = w;
+    out.attr.z         = z / window->depth_max;
+    out.attr.w         = w;
     for (unsigned unit = 0; unit < 2; unit++) {
         gfx3d_coord_t *coord = &out.attr.tex[unit];
         if (window->cube[unit]) {
@@ -751,9 +754,7 @@ nv10_xf_front(const nv10_celsius_raster_t *state, float area)
 static int
 nv10_xf_cull(const nv10_celsius_raster_t *state, int front)
 {
-    return state->cull_enable &&
-           (state->cull_face == NV10_3D_CULL_FACE_FRONT_AND_BACK ||
-            (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK));
+    return state->cull_enable && (state->cull_face == NV10_3D_CULL_FACE_FRONT_AND_BACK || (front ? state->cull_face == NV10_3D_CULL_FACE_FRONT : state->cull_face == NV10_3D_CULL_FACE_BACK));
 }
 
 /* Whether the cull state discards a triangle. */
@@ -785,8 +786,7 @@ nv10_xf_add_point(const nv10_celsius_raster_t *state, const nv10_celsius_window_
     const gfx3d_vertex_t point = nv10_xf_window(state, window, vertex);
     const float          size  = nv10_xf_point_size(state, source);
     const float          half  = size * 0.5f;
-    if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) ||
-        !isfinite(point.y - half) || !isfinite(point.y + half))
+    if (!nv10_xf_finite(&point) || !isfinite(point.x - half) || !isfinite(point.x + half) || !isfinite(point.y - half) || !isfinite(point.y + half))
         return;
     float              packed[NV10_XF_FLOATS];
     gfx3d_clip_plane_t planes[2];
@@ -809,8 +809,8 @@ nv10_xf_add_line(const nv10_celsius_raster_t *state, const nv10_celsius_window_t
     if (!visible && !nv10_xf_clip_line(limits, line))
         return;
     gfx3d_vertex_t *ends = out->vertex[out->count];
-    ends[0] = nv10_xf_window(state, window, &line[0]);
-    ends[1] = nv10_xf_window(state, window, &line[1]);
+    ends[0]              = nv10_xf_window(state, window, &line[0]);
+    ends[1]              = nv10_xf_window(state, window, &line[1]);
     if (nv10_xf_finite(&ends[0]) && nv10_xf_finite(&ends[1]) && nv10_xf_depth_clip_line(state, window, ends))
         out->size[out->count++] = 1.0f < state->line_width / 8.0f ? state->line_width / 8.0f : 1.0f;
 }
@@ -823,9 +823,9 @@ static void
 nv10_xf_polygon_offset(const nv10_celsius_raster_t *state, unsigned enable, nv10_celsius_primitive_t *out)
 {
     const float factor = nv10_xf_float(state->polygon_offset[0]), units = nv10_xf_float(state->polygon_offset[1]);
-    const int   on = (state->raster_enables & enable) != 0;
+    const int   on        = (state->raster_enables & enable) != 0;
     out->depth_slope_bias = on && isfinite(factor) ? factor : 0.0f;
-    out->depth_bias = on && isfinite(units) ? (int32_t) lrintf(fmaxf(-16777216.0f, fminf(16777216.0f, units))) : 0;
+    out->depth_bias       = on && isfinite(units) ? (int32_t) lrintf(fmaxf(-16777216.0f, fminf(16777216.0f, units))) : 0;
 }
 
 /* Draws a triangle facing `front` in POLYGON_MODE LINE or POINT (038Ch front, 0390h back) after culling: the edge
@@ -858,14 +858,14 @@ int
 nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
                        const nv10_celsius_vertex_t *vertices, unsigned count, nv10_celsius_primitive_t *out)
 {
-    const int transform = !(state->tl_mode & 1);
+    const int        transform = !(state->tl_mode & 1);
     nv10_xf_vertex_t input[3];
-    unsigned visible = 0;
+    unsigned         visible = 0;
     memset(out, 0, sizeof(*out));
     for (unsigned i = 0; i < count; i++) {
         const nv10_celsius_vertex_t *vertex = &vertices[i];
-        nv10_xf_vertex_t *result = &input[i];
-        float position[4];
+        nv10_xf_vertex_t            *result = &input[i];
+        float                        position[4];
         memset(result, 0, sizeof(*result));
         nv10_xf_position(vertex, position);
         result->attr.fog = nv10_xf_fog(state, vertex, position);
@@ -878,15 +878,14 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         memcpy(result->position, position, sizeof(position));
         for (unsigned unit = 0; unit < 2; unit++)
             nv10_xf_texture(state, window, vertex, unit, &result->attr.tex[unit]);
-        const nv10_celsius_vertex_t *lit = state->shade_model == NV10_3D_SHADE_MODEL_FLAT ?
-                                           &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
+        const nv10_celsius_vertex_t *lit = state->shade_model == NV10_3D_SHADE_MODEL_FLAT ? &vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
         nv10_xf_color(state, lit, &result->attr);
     }
 
     // TEX_FORMAT bits 27 and 31 wrap s and t cylindrically (D3DRS_WRAPn), before clipping cuts the primitive.
     for (unsigned unit = 0; unit < 2 && count > 1; unit++) {
-        const uint32_t format = state->texture[unit].format;
-        const unsigned axes = ((format >> 27) & 1) | ((format >> 30) & 2);
+        const uint32_t      format  = state->texture[unit].format;
+        const unsigned      axes    = ((format >> 27) & 1) | ((format >> 30) & 2);
         gfx3d_attr_t *const attr[3] = { &input[0].attr, &input[1].attr, &input[2].attr };
         nv_texture_cylindrical(attr, count, unit, axes);
     }
@@ -897,8 +896,8 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
         nv10_xf_add_point(state, window, &input[0], &vertices[0], out);
         return 1;
     }
-    const float x = nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
-    const float y = nv10_xf_float(state->viewport_translate[1]) + 2048.0f;
+    const float x         = nv10_xf_float(state->viewport_translate[0]) + 2048.0f;
+    const float y         = nv10_xf_float(state->viewport_translate[1]) + 2048.0f;
     const float limits[4] = { x - window->clip[0], x - window->clip[2], y - window->clip[1], y - window->clip[3] };
     if (count == 2) {
         out->kind = NV10_CELSIUS_LINE;
@@ -907,12 +906,12 @@ nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_wi
     }
     out->kind = NV10_CELSIUS_TRIANGLE;
     nv10_xf_polygon_offset(state, NV10_CELSIUS_OFFSET_FILL_ENABLE, out);
-    nv10_xf_vertex_t clipped[7];
-    const nv10_xf_vertex_t *corners = input;
-    unsigned corner_count = 3;
+    nv10_xf_vertex_t        clipped[7];
+    const nv10_xf_vertex_t *corners      = input;
+    unsigned                corner_count = 3;
     if (visible != 3) {
         corner_count = nv10_xf_clip_triangle(limits, input, clipped);
-        corners = clipped;
+        corners      = clipped;
     }
     gfx3d_vertex_t polygon[9];
     for (unsigned i = 0; i < corner_count; i++) {

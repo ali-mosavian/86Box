@@ -12,11 +12,11 @@ void
 nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data)
 {
     const uint32_t instance = (data & 0xffff) << 4;
-    uint32_t *context = nv_pgraph_context(d, subchannel);
-    context[0] = nv_ramin_readl(d, instance) & d->chip->graph_ctx_class_mask;
-    context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
-    context[2] = nv_ramin_readl(d, instance + 8);
-    context[3] = data & 0xffff;
+    uint32_t      *context  = nv_pgraph_context(d, subchannel);
+    context[0]              = nv_ramin_readl(d, instance) & d->chip->graph_ctx_class_mask;
+    context[1]              = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
+    context[2]              = nv_ramin_readl(d, instance + 8);
+    context[3]              = data & 0xffff;
     if (d->chip->graph_ctx_words > 4)
         context[4] = nv_ramin_readl(d, instance + 12);
 }
@@ -25,8 +25,8 @@ nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data)
 static void
 nv_bind_cache(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint32_t value)
 {
-    uint32_t *context = nv_pgraph_object(d, subchannel);
-    context[field] = (context[field] & ~mask) | value;
+    uint32_t *context                       = nv_pgraph_object(d, subchannel);
+    context[field]                          = (context[field] & ~mask) | value;
     nv_pgraph_context(d, subchannel)[field] = context[field];
 }
 
@@ -37,7 +37,7 @@ nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint
 {
     nv_bind_cache(d, subchannel, field, mask, value);
     const uint32_t *context = nv_pgraph_object(d, subchannel);
-    const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
+    const uint32_t  address = ((context[3] & 0xffff) << 4) + field * 4;
     nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
 }
 
@@ -100,7 +100,7 @@ nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint
 {
     const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     const int      wrong     = dma_class != expected && dma_class != NV3_DMA_IN_MEMORY_CLASS
-                            && dma_class != NV1_NULL_CLASS;
+        && dma_class != NV1_NULL_CLASS;
     if (dma_class == NV1_NULL_CLASS)
         instance = 0;
 
@@ -109,9 +109,15 @@ nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint
             nv_bind_store(d, subchannel, wrong, (d->graph.notify & NV10_NOTIFY_WARNING_ARMED) != 0, 1, 0xffff0000u,
                           instance << 16);
             break;
-        case NV_BIND_DMA_A: nv_bind_checked(d, subchannel, wrong, 2, 0xffff, instance); break;
-        case NV_BIND_DMA_B: nv_bind_checked(d, subchannel, wrong, 2, 0xffff0000u, instance << 16); break;
-        default: nv_bind_checked(d, subchannel, wrong, 2, UINT32_MAX, instance); break;
+        case NV_BIND_DMA_A:
+            nv_bind_checked(d, subchannel, wrong, 2, 0xffff, instance);
+            break;
+        case NV_BIND_DMA_B:
+            nv_bind_checked(d, subchannel, wrong, 2, 0xffff0000u, instance << 16);
+            break;
+        default:
+            nv_bind_checked(d, subchannel, wrong, 2, UINT32_MAX, instance);
+            break;
     }
 }
 
@@ -163,8 +169,8 @@ void
 nv_bind_surface_3d(nv_t *d, unsigned subchannel, int nv10, uint32_t instance)
 {
     const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int      wrong = surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_3D_CLASS
-                    && !(nv10 && surface_class == NV10_SURFACE_3D_CLASS);
+    const int      wrong         = surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_3D_CLASS
+        && !(nv10 && surface_class == NV10_SURFACE_3D_CLASS);
     if (d->chip->graph_surface3d_53_only) {
         const uint32_t bound = surface_class == NV4_SURFACE_3D_CLASS ? 0x02000000u : 0;
         if (wrong && (d->graph.debug[3] & NV4_PGRAPH_DEBUG_3_DMA_CHECK)) {
@@ -187,11 +193,11 @@ nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instan
     const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     const unsigned pair_class    = d->graph.debug[3] & NV10_PGRAPH_DEBUG_3_ALT_CLASSES ? NV10_SURFACE_2D_ALT_CLASS
                                                                                        : NV10_SURFACE_2D_CLASS;
-    const int      swizzling = nv_bind_swizzled(d, surface_class);
-    const int      pair = surface_class == pair_class && !(nv_pgraph_class(d, surface_class)->rules & NV_CLASS_ABSENT);
-    const int      wrong = (surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_2D_CLASS && !pair
-                            && !swizzling)
-                    || (swizzling && !swizzled);
+    const int      swizzling     = nv_bind_swizzled(d, surface_class);
+    const int      pair          = surface_class == pair_class && !(nv_pgraph_class(d, surface_class)->rules & NV_CLASS_ABSENT);
+    const int      wrong         = (surface_class != NV1_NULL_CLASS && surface_class != NV4_SURFACE_2D_CLASS && !pair
+                       && !swizzling)
+        || (swizzling && !swizzled);
     nv_bind_checked(d, subchannel, wrong, 0, 0x02004000u,
                     (surface_class != NV1_NULL_CLASS ? 0x02000000u : 0) | (swizzling ? 0x4000u : 0));
 }
@@ -203,15 +209,15 @@ nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instan
 void
 nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance)
 {
-    static const uint8_t classes[] = { NV4_CHROMA_CLASS,        NV4_PATTERN_CLASS,       NV3_ROP_CLASS,
-                                       NV1_BETA_CLASS,          NV4_BETA4_CLASS,         NV1_CLIP_CLASS,
-                                       NV1_PATTERN_CLASS,       NV3_SURFACE_DST_CLASS,   NV3_SURFACE_SRC_CLASS,
-                                       0,                       NV3_SURFACE_COLOR_CLASS, NV3_SURFACE_ZETA_CLASS };
-    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13,
-                                      1u << 27, 1u << 25, 1u << 26, 1u << 12, 1u << 25, 1u << 26 };
-    const unsigned object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const unsigned expected = slot == NV1_2D_CHROMA ? d->chip->graph_nv1_chroma : classes[slot];
-    const uint32_t swizzle = slot == NV3_2D_DST || slot == NV3_3D_COLOR ? 0x4000u : 0;
+    static const uint8_t  classes[]    = { NV4_CHROMA_CLASS, NV4_PATTERN_CLASS, NV3_ROP_CLASS,
+                                           NV1_BETA_CLASS, NV4_BETA4_CLASS, NV1_CLIP_CLASS,
+                                           NV1_PATTERN_CLASS, NV3_SURFACE_DST_CLASS, NV3_SURFACE_SRC_CLASS,
+                                           0, NV3_SURFACE_COLOR_CLASS, NV3_SURFACE_ZETA_CLASS };
+    static const uint32_t masks[]      = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13,
+                                           1u << 27, 1u << 25, 1u << 26, 1u << 12, 1u << 25, 1u << 26 };
+    const unsigned        object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
+    const unsigned        expected     = slot == NV1_2D_CHROMA ? d->chip->graph_nv1_chroma : classes[slot];
+    const uint32_t        swizzle      = slot == NV3_2D_DST || slot == NV3_3D_COLOR ? 0x4000u : 0;
     nv_bind_checked(d, subchannel, object_class != NV1_NULL_CLASS && object_class != expected, 0, masks[slot] | swizzle,
                     (object_class != NV1_NULL_CLASS ? masks[slot] : 0)
                         | (nv_bind_swizzled(d, object_class) ? swizzle : 0));

@@ -21,7 +21,14 @@ enum {
 };
 
 /* The eight marker colours, by index. */
-enum { GSYS_BLACK, GSYS_RED, GSYS_GREEN, GSYS_BLUE, GSYS_YELLOW, GSYS_CYAN, GSYS_MAGENTA, GSYS_WHITE };
+enum { GSYS_BLACK,
+       GSYS_RED,
+       GSYS_GREEN,
+       GSYS_BLUE,
+       GSYS_YELLOW,
+       GSYS_CYAN,
+       GSYS_MAGENTA,
+       GSYS_WHITE };
 
 extern HWND gsys_wnd;
 extern int  gsys_w, gsys_h; /* the screen */
@@ -63,7 +70,8 @@ void gsys_log_mode(const char *what, const DEVMODEA *m);
 int gsys_set_mode(DWORD w, DWORD h, DWORD bpp);
 
 /* The overlay test picture (gsys_yuv.c), W x H = 128 x 96: Y, U and V of the texel at (x, y). */
-enum { GSYS_YUV_W = 128, GSYS_YUV_H = 96 };
+enum { GSYS_YUV_W = 128,
+       GSYS_YUV_H = 96 };
 void gsys_yuv_texel(int x, int y, BYTE yuv[3]);
 
 #endif

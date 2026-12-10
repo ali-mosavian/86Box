@@ -32,13 +32,13 @@ nv_gdi_set_bit(nv_t *d, unsigned bit)
 static void
 nv_gdi_settle(nv_t *d)
 {
-    nv_gdi_state_t *gdi = &d->graph.gdi;
+    nv_gdi_state_t     *gdi  = &d->graph.gdi;
     const nv_2d_mono_t *mono = &gdi->held;
     if (!gdi->held_words)
         return;
     const unsigned bit = nv_gdi_bit(d);
     const uint64_t end = MIN((uint64_t) (bit / 32 + gdi->held_words) * 32, (uint64_t) mono->stride * mono->height);
-    gdi->held_words = 0;
+    gdi->held_words    = 0;
     if (end <= bit)
         return;
     nv_2d_mono(d, mono, gdi->words, bit, end);
@@ -49,19 +49,19 @@ nv_gdi_settle(nv_t *d)
 static void
 nv_gdi_hold(nv_t *d, uint32_t data)
 {
-    nv_gdi_state_t *gdi = &d->graph.gdi;
-    const nv_2d_mono_t *mono = &gdi->held;
-    const uint64_t bits = (uint64_t) mono->stride * mono->height;
-    unsigned bit = nv_gdi_bit(d);
-    const unsigned first_word = bit / 32;
+    nv_gdi_state_t     *gdi        = &d->graph.gdi;
+    const nv_2d_mono_t *mono       = &gdi->held;
+    const uint64_t      bits       = (uint64_t) mono->stride * mono->height;
+    unsigned            bit        = nv_gdi_bit(d);
+    const unsigned      first_word = bit / 32;
     if (bit >= bits) {
         // Words past the bitmap draw nothing.
         gdi->held_words = 0;
         return;
     }
     gdi->words[gdi->held_words++] = data;
-    const uint64_t received = MIN((uint64_t) (first_word + gdi->held_words) * 32, bits);
-    uint64_t end = received;
+    const uint64_t received       = MIN((uint64_t) (first_word + gdi->held_words) * 32, bits);
+    uint64_t       end            = received;
     if (received < bits && gdi->held_words < NV_GDI_HELD_WORDS)
         end = received / mono->stride * mono->stride;
     if (end > bit) {
@@ -92,35 +92,34 @@ nv4_graph_gdi_mono(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t
         nv_gdi_hold(d, data);
         return 1;
     }
-    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
-    const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
-    const unsigned bit_order = context_b & 3;
-    const unsigned format = (context_b >> 8) & 0x3f;
+    const uint32_t  context_a = nv_pgraph_object(d, subchannel)[0];
+    const uint32_t  context_b = nv_pgraph_object(d, subchannel)[1];
+    const unsigned  bit_order = context_b & 3;
+    const unsigned  format    = (context_b >> 8) & 0x3f;
     nv_2d_surface_t surface;
-    const uint32_t valid = nv_surface_2d_target(d, context_a, &surface);
-    if (!nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, format) || !surface.bytes ||
-        (bit_order != 1 && bit_order != 2))
+    const uint32_t  valid = nv_surface_2d_target(d, context_a, &surface);
+    if (!nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, format) || !surface.bytes || (bit_order != 1 && bit_order != 2))
         return 1;
 
     const nv_2d_cursor_t cursor = nv_xy_cursor(d, 0);
     const uint32_t       color0 = nv_ctx_bitmap_color0(d);
     // an NV1-style class's COLOR0 was widened (nv_ctx_bitmap_color0_method)
-    const unsigned       format0 = cls->rules & NV_CLASS_NV1_STYLE ? nv_ctx_nv1_format(format) : format;
-    const uint32_t       color1 = nv_xy_misc32(d, 1);
-    const unsigned       width  = cursor.in_size & 0xffff;
-    nv_2d_mono_t *mono = &gdi->held;
-    *mono = (nv_2d_mono_t) {
-        .colors     = { nv_2d_solid_color(format0, &surface, color0), nv_2d_solid_color(format, &surface, color1) },
-        .argb       = { nv_2d_solid_argb(format0, color0), nv_2d_solid_argb(format, color1) },
-        .opaque     = opaque,
-        .msb_first  = bit_order == 1,
-        .width      = width,
-        .height     = cursor.in_size >> 16,
-        .stride     = sized ? (width + 7) & ~7u : width,
-        .out_width  = cursor.out_size & 0xffff,
-        .out_height = cursor.out_size >> 16,
-        .x          = (int16_t) cursor.point,
-        .y          = (int16_t) (cursor.point >> 16),
+    const unsigned format0 = cls->rules & NV_CLASS_NV1_STYLE ? nv_ctx_nv1_format(format) : format;
+    const uint32_t color1  = nv_xy_misc32(d, 1);
+    const unsigned width   = cursor.in_size & 0xffff;
+    nv_2d_mono_t  *mono    = &gdi->held;
+    *mono                  = (nv_2d_mono_t) {
+                         .colors     = { nv_2d_solid_color(format0, &surface, color0), nv_2d_solid_color(format, &surface, color1) },
+                         .argb       = { nv_2d_solid_argb(format0, color0), nv_2d_solid_argb(format, color1) },
+                         .opaque     = opaque,
+                         .msb_first  = bit_order == 1,
+                         .width      = width,
+                         .height     = cursor.in_size >> 16,
+                         .stride     = sized ? (width + 7) & ~7u : width,
+                         .out_width  = cursor.out_size & 0xffff,
+                         .out_height = cursor.out_size >> 16,
+                         .x          = (int16_t) cursor.point,
+                         .y          = (int16_t) (cursor.point >> 16),
     };
     nv_ctx_object_clip(d, &mono->clip);
     nv_ctx_combine(d, context_a, &mono->combine);
@@ -138,7 +137,7 @@ nv_gdi_font(nv_t *d, uint32_t data)
 {
     static const uint16_t lengths[16] = { 0x18, 0x28, 0x48, 0x8, 0x10, 0x20, 0x40, 0x80,
                                           0x100, 0x200, 0x140, 0x200, 0x100, 0x200, 0x140, 0x280 };
-    const unsigned size = data >> 28;
+    const unsigned        size        = data >> 28;
     if (size < 3 || size > 9)
         nv_pgraph_data_error(d);
     nv_m2mf_set_dma(d, NV_M2MF_OFFSET_0, data);
@@ -157,43 +156,42 @@ nv_gdi_font(nv_t *d, uint32_t data)
 static int
 nv_gdi_character(nv_t *d, unsigned subchannel, uint32_t code, int x, int y)
 {
-    const uint32_t *object = nv_pgraph_object(d, subchannel);
-    const unsigned bit_order = object[1] & 3;
-    const unsigned format = (object[1] >> 8) & 0x3f;
-    const uint32_t font = nv_m2mf_dma(d, NV_M2MF_OFFSET_0);
-    const uint64_t at = (uint64_t) (font & 0x0fffffff) + ((uint64_t) (code & 0xffff) << (font >> 28));
+    const uint32_t *object    = nv_pgraph_object(d, subchannel);
+    const unsigned  bit_order = object[1] & 3;
+    const unsigned  format    = (object[1] >> 8) & 0x3f;
+    const uint32_t  font      = nv_m2mf_dma(d, NV_M2MF_OFFSET_0);
+    const uint64_t  at        = (uint64_t) (font & 0x0fffffff) + ((uint64_t) (code & 0xffff) << (font >> 28));
     nv_2d_surface_t surface;
-    const uint32_t valid = nv_surface_2d_target(d, object[0], &surface);
+    const uint32_t  valid = nv_surface_2d_target(d, object[0], &surface);
     nv_m2mf_set_dma(d, NV_M2MF_MISC, (nv_m2mf_dma(d, NV_M2MF_MISC) & 0xffff0000u) | (code & 0xffff));
-    if (!nv_ctx_can_draw(d, object[0], nv_surface_2d_bound_mask(d), valid, format) ||
-        !(nv_pgraph_vertex_valid(d) & (1u << 22)) || !surface.bytes || (bit_order != 1 && bit_order != 2))
+    if (!nv_ctx_can_draw(d, object[0], nv_surface_2d_bound_mask(d), valid, format) || !(nv_pgraph_vertex_valid(d) & (1u << 22)) || !surface.bytes || (bit_order != 1 && bit_order != 2))
         return 1;
 
     nv_dma_t dma;
     uint8_t  header[4];
     if (!nv_dma_load(d, object[2] & 0xffff, &dma) || !nv_dma_read(d, &dma, at, header, sizeof(header)))
         return 0;
-    const unsigned width = header[0] | header[1] << 8;
+    const unsigned width  = header[0] | header[1] << 8;
     const unsigned height = header[2] | header[3] << 8;
-    const uint32_t bits = width * height;
-    uint32_t *words = calloc((bits + 31) / 32 + 1, 4);
+    const uint32_t bits   = width * height;
+    uint32_t      *words  = calloc((bits + 31) / 32 + 1, 4);
     if (!words || !nv_dma_read(d, &dma, at + 4, (uint8_t *) words, (bits + 7) / 8)) {
         free(words);
         return 0;
     }
     const uint32_t color1 = nv_xy_misc32(d, 1);
-    nv_2d_mono_t mono = {
-        .colors     = { 0, nv_2d_solid_color(format, &surface, color1) },
-        .argb       = { 0, nv_2d_solid_argb(format, color1) },
-        .msb_first  = bit_order == 1,
-        .width      = width,
-        .height     = height,
-        .stride     = width,
-        .out_width  = width,
-        .out_height = height,
-        .x          = x,
-        .y          = y,
-        .surface    = surface,
+    nv_2d_mono_t   mono   = {
+            .colors     = { 0, nv_2d_solid_color(format, &surface, color1) },
+            .argb       = { 0, nv_2d_solid_argb(format, color1) },
+            .msb_first  = bit_order == 1,
+            .width      = width,
+            .height     = height,
+            .stride     = width,
+            .out_width  = width,
+            .out_height = height,
+            .x          = x,
+            .y          = y,
+            .surface    = surface,
     };
     nv_ctx_object_clip(d, &mono.clip);
     nv_ctx_combine(d, object[0], &mono.combine);
@@ -297,7 +295,7 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             return 1;
         const int32_t *from = nv_xy_vertex(d, 0);
         const int32_t *to   = nv_xy_vertex(d, 1);
-        nv_2d_rect_t clip;
+        nv_2d_rect_t   clip;
         nv_ctx_object_clip(d, &clip);
         const nv_2d_rect_t rect = {
             MAX(from[0], clip.left),
@@ -349,7 +347,7 @@ const nv_class_t nv_gdi_class = {
     .id               = NV4_GDI_CLASS,
     .format           = NV_FORMAT_GDI,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_FORMATS_2D,
-    .gpu_safe         = { 0, 0x7e8 },
+    .gpu_safe         = { 0,     0x7e8 },
     .surface2d_method = 0x198,
     .context          = { 0x188, 0x194 },
     .context_slots    = nv4_context_slots_gdi,
@@ -363,7 +361,7 @@ const nv_class_t nv3_gdi_4b_class = {
     .id               = NV3_GDI_CLASS,
     .format           = NV_FORMAT_GDI,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0xbe8 },
+    .gpu_safe         = { 0,     0xbe8 },
     .context          = { 0x184, 0x190 },
     .context_slots    = nv3_context_slots_gdi,
     .operation_method = 0x2fc,

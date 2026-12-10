@@ -2,6 +2,7 @@
    overlay code that composed each pixel itself; see vid_nv_scanout_test.c. The A1R5G5B5 cursors' digests were
    recorded again when a pixel with A = 0 came to XOR its colour onto the line, and the overlays' whose rows moved
    when POINT_IN Y became signed 12.4. */
+// clang-format off
 static const nv_scanout_vector_t nv_scanout_vectors[] = {
     { 0, 0x89b7c68c, { 0x4001101, 494, 0x3d550, 0xff30ff8, 7, 574, 56, 583 }, 0xd0b474963a24bcc2ull },
     { 0, 0x9806c369, { 0x4011101, 715, 0x1b980, 0x1a401b2, 18, 470, 43, 36 }, 0xb7abce441b9ed879ull },
@@ -2004,3 +2005,4 @@ static const nv_scanout_vector_t nv_scanout_vectors[] = {
     { 1, 0x6e6c43b6, { 0x2d4c0, 888, 0xfffff, 0xff953024, 4096, 2492, 0x11900a5, 0, 0x690d3, 0x100000, 0xd700a9, 0x12c025c, 0x11cbbc, 0xadd271, 21, 20, 104, 476, 128 }, 0x042bc040026da7c8ull },
     { 1, 0x8d7a3b7c, { 0x73c80, 812, 0xfffff, 4096, 4096, 1436, 0x12001ec, 0x19f6725, 0x24042a, 0x417b8e, 0xdd0135, 0x650229, 0xc4fc, 0xd4e5ac, 31, 19, 739, 337, 172 }, 0x3f2aa96da0c9782aull },
 };
+// clang-format on

@@ -15,12 +15,18 @@ static unsigned
 nv_image_pixels(unsigned format)
 {
     switch (format) {
-        case NV_COLOR_Y8: return NV_2D_PIXELS_Y8;
-        case NV_COLOR_A1R5G5B5: return NV_2D_PIXELS_A1R5G5B5;
-        case NV_COLOR_X1R5G5B5: return NV_2D_PIXELS_X1R5G5B5;
-        case NV_COLOR_R5G6B5: return NV_2D_PIXELS_R5G6B5;
-        case NV_COLOR_X8R8G8B8: return NV_2D_PIXELS_X8R8G8B8;
-        default: return NV_2D_PIXELS_A8R8G8B8;
+        case NV_COLOR_Y8:
+            return NV_2D_PIXELS_Y8;
+        case NV_COLOR_A1R5G5B5:
+            return NV_2D_PIXELS_A1R5G5B5;
+        case NV_COLOR_X1R5G5B5:
+            return NV_2D_PIXELS_X1R5G5B5;
+        case NV_COLOR_R5G6B5:
+            return NV_2D_PIXELS_R5G6B5;
+        case NV_COLOR_X8R8G8B8:
+            return NV_2D_PIXELS_X8R8G8B8;
+        default:
+            return NV_2D_PIXELS_A8R8G8B8;
     }
 }
 
@@ -34,15 +40,15 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
     if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
 
-    const uint32_t palette = nv_m2mf_dma(d, NV_M2MF_OFFSET_0);
-    const unsigned bits = nv_m2mf_dma(d, NV_M2MF_DVD_FORMAT) & 1 ? 4 : 8;
-    const unsigned pixels = 32 / bits;
-    const unsigned index_mask = (1u << bits) - 1;
+    const uint32_t palette     = nv_m2mf_dma(d, NV_M2MF_OFFSET_0);
+    const unsigned bits        = nv_m2mf_dma(d, NV_M2MF_DVD_FORMAT) & 1 ? 4 : 8;
+    const unsigned pixels      = 32 / bits;
+    const unsigned index_mask  = (1u << bits) - 1;
     const unsigned entry_bytes = nv_2d_pixel_bytes(nv_image_pixels(format));
     for (unsigned i = 0; i < pixels; i++) {
         // I4 consumes the high nibble of each little-endian byte first.
-        const unsigned shift = bits == 4 ? (i * 4) ^ 4 : i * 8;
-        const unsigned index = (data >> shift) & index_mask;
+        const unsigned shift  = bits == 4 ? (i * 4) ^ 4 : i * 8;
+        const unsigned index  = (data >> shift) & index_mask;
         const uint64_t offset = (uint64_t) palette + index * entry_bytes;
         if (!nv_dma_read(d, &dma, offset, entries + i * entry_bytes, entry_bytes))
             return 0;
@@ -86,7 +92,7 @@ static void
 nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const uint8_t *pixels, unsigned count)
 {
     nv_image_state_t *state = &d->graph.image;
-    const unsigned bytes = nv_2d_pixel_bytes(image->pixels);
+    const unsigned    bytes = nv_2d_pixel_bytes(image->pixels);
     if (!state->held) {
         state->held_image = *image;
         nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle);
@@ -117,7 +123,7 @@ nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *str
                         unsigned count)
 {
     nv_image_state_t *state = &d->graph.image;
-    const unsigned bytes = nv_2d_pixel_bytes(stretch->image.pixels);
+    const unsigned    bytes = nv_2d_pixel_bytes(stretch->image.pixels);
     if (!state->held) {
         state->held_stretch = *stretch;
         nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle_stretched);
@@ -142,7 +148,7 @@ nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *str
 static int
 nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    const int indexed = cls->rules & NV_CLASS_INDEXED;
+    const int      indexed  = cls->rules & NV_CLASS_INDEXED;
     const unsigned geometry = indexed ? NV4_IIFC_POINT : NV4_IFC_POINT;
     if (indexed && method == NV4_IIFC_INDEX_FORMAT) {
         // INDEX_FORMAT: above 1 is a data error, and bit 0 is taken all the same
@@ -171,14 +177,14 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
                 return 0;
             break;
     }
-    const int paired = (cls->rules & NV_CLASS_PAIRED) != 0;
-    const unsigned half = paired && (method & 4);
-    const uint32_t low = nv_xy_misc32(d, 0);
+    const int      paired = (cls->rules & NV_CLASS_PAIRED) != 0;
+    const unsigned half   = paired && (method & 4);
+    const uint32_t low    = nv_xy_misc32(d, 0);
     nv_xy_set_data(d, cls, half, data, !paired || half ? NV_XY_DATA_DRAWS : 0);
-    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
-    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const uint32_t  context_a = nv_pgraph_object(d, subchannel)[0];
+    const unsigned  format    = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
-    const uint32_t valid = nv_surface_2d_target(d, context_a, &surface);
+    const uint32_t  valid = nv_surface_2d_target(d, context_a, &surface);
     // X8R8G8B8 words into a Y8 surface carry four 8-bit pixels (Detonator 30.82's 8 bpp desktop)
     const int raw_y8 = !indexed && surface.luma && surface.bytes == 1 && format == NV_COLOR_X8R8G8B8;
     // a surface without a format is state the draw lacks, as nv_ctx_can_draw's
@@ -186,7 +192,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         return 1;
 
     nv_2d_image_t image;
-    uint8_t pixels[8 * 4];
+    uint8_t       pixels[8 * 4];
     if (indexed) {
         const int count = nv4_graph_upload_indexed(d, subchannel, format, data, pixels);
         if (!count) {
@@ -215,16 +221,23 @@ static int
 nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     switch (method) {
-        case NV4_SIFC_SIZE_IN: nv_xy_set_size(d, cls, NV_XY_SIZE_IN, data); return 1;
-        case NV4_SIFC_DX_DU:
-        case NV4_SIFC_DY_DV: {
-            const unsigned axis = method == NV4_SIFC_DY_DV;
-            nv_xy_set_step(d, axis, data);
-            nv_pgraph_set_vertex_valid(d, 0, 0x20u << (8 * axis));
+        case NV4_SIFC_SIZE_IN:
+            nv_xy_set_size(d, cls, NV_XY_SIZE_IN, data);
             return 1;
-        }
-        case NV4_SIFC_CLIP_POINT: nv_ctx_set_clip(d, cls, 1, 0, data); return 1;
-        case NV4_SIFC_CLIP_SIZE: nv_ctx_set_clip(d, cls, 1, 2, data); return 1;
+        case NV4_SIFC_DX_DU:
+        case NV4_SIFC_DY_DV:
+            {
+                const unsigned axis = method == NV4_SIFC_DY_DV;
+                nv_xy_set_step(d, axis, data);
+                nv_pgraph_set_vertex_valid(d, 0, 0x20u << (8 * axis));
+                return 1;
+            }
+        case NV4_SIFC_CLIP_POINT:
+            nv_ctx_set_clip(d, cls, 1, 0, data);
+            return 1;
+        case NV4_SIFC_CLIP_SIZE:
+            nv_ctx_set_clip(d, cls, 1, 2, data);
+            return 1;
         case NV4_SIFC_POINT12D4:
             nv_xy_set_stretched_point(d, cls, data);
             nv_pgraph_set_vertex_valid(d, 0x80000u, 0x9018u);
@@ -236,15 +249,15 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     }
 
     nv_xy_set_data(d, cls, 0, data, NV_XY_DATA_DRAWS);
-    const int32_t *steps = nv_xy_vertex(d, 5);
-    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
-    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const int32_t  *steps     = nv_xy_vertex(d, 5);
+    const uint32_t  context_a = nv_pgraph_object(d, subchannel)[0];
+    const unsigned  format    = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     nv_2d_surface_t surface;
-    const uint32_t valid = nv_surface_2d_target(d, context_a, &surface);
+    const uint32_t  valid = nv_surface_2d_target(d, context_a, &surface);
     // X8R8G8B8 words into a Y8 surface carry four 8-bit pixels, as for class 61 (Detonator 30.82's 8 bpp desktop)
-    const int raw_y8 = surface.luma && surface.bytes == 1 && format == NV_COLOR_X8R8G8B8;
-    const unsigned bytes = surface.bytes;
-    const unsigned pitch = surface.pitch;
+    const int      raw_y8 = surface.luma && surface.bytes == 1 && format == NV_COLOR_X8R8G8B8;
+    const unsigned bytes  = surface.bytes;
+    const unsigned pitch  = surface.pitch;
     if (!nv_ctx_can_draw(d, context_a, nv_surface_2d_bound_mask(d), valid, format) || !bytes)
         return 1;
     if (!pitch && !surface.swizzled)
@@ -252,7 +265,7 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
 
     nv_2d_rect_t clip;
     nv_ctx_object_clip(d, &clip);
-    const uint32_t base = surface.base;
+    const uint32_t base   = surface.base;
     const uint32_t offset = surface.offset;
     if (base > d->svga.vram_mask)
         return 0;
@@ -260,13 +273,13 @@ nv_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     if (offset > limit)
         return 0;
     nv_2d_stretch_t stretch = {
-        .clip  = {
-            .left   = MAX(0, clip.left),
-            .top    = MAX(0, clip.top),
-            .right  = MIN(nv_2d_surface_width(&surface), clip.right),
-            .bottom = MIN(surface.swizzled ? 1 << surface.log_height : (int) ((limit - offset) / pitch + 1),
-                          clip.bottom),
-        },
+        .clip = {
+                 .left   = MAX(0, clip.left),
+                 .top    = MAX(0, clip.top),
+                 .right  = MIN(nv_2d_surface_width(&surface), clip.right),
+                 .bottom = MIN(surface.swizzled ? 1 << surface.log_height : (int) ((limit - offset) / pitch + 1),
+                 clip.bottom),
+                 },
         .dx_du = steps[0],
         .dy_dv = steps[1],
     };
@@ -285,8 +298,8 @@ const nv_class_t nv1_sifc_class = {
     .id               = NV3_SIFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x194 },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv1_context_slots_sifc,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_OCLIP | NV_XY_SIFC,
@@ -300,9 +313,9 @@ const nv_class_t nv_iifc_class = {
     .id               = NV4_INDEX_CLASS,
     .format           = NV_FORMAT_INDEXED,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_2D | NV_CLASS_SWIZZLED,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x1a0,
-    .context          = { 0x188, 0x19c },
+    .context          = { 0x188, 0x19c  },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x3e4,
     .xy               = NV_XY_RENDER,
@@ -315,9 +328,9 @@ const nv_class_t nv5_iifc64_class = {
     .id                = NV5_INDEX_CLASS,
     .format            = NV_FORMAT_INDEXED,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
-    .gpu_safe          = { 0, 0x1ffc },
+    .gpu_safe          = { 0,     0x1ffc },
     .surface2d_method  = 0x1a0,
-    .context           = { 0x188, 0x19c },
+    .context           = { 0x188, 0x19c  },
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x3e0,
     .operation_method  = 0x3e4,
@@ -329,9 +342,9 @@ const nv_class_t nv_ifc_class = {
     .id               = NV4_IFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x19c,
-    .context          = { 0x184, 0x198 },
+    .context          = { 0x184, 0x198  },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER,
@@ -345,8 +358,8 @@ const nv_class_t nv1_ifc_class = {
     .id               = NV1_IFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x198 },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x198  },
     .context_slots    = nv1_context_slots_ifc,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER,
@@ -358,9 +371,9 @@ const nv_class_t nv5_ifc65_class = {
     .id                = NV5_IFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC,
-    .gpu_safe          = { 0, 0x1ffc },
+    .gpu_safe          = { 0,     0x1ffc },
     .surface2d_method  = 0x19c,
-    .context           = { 0x184, 0x198 },
+    .context           = { 0x184, 0x198  },
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
@@ -372,9 +385,9 @@ const nv_class_t nv10_ifc8a_class = {
     .id                = NV10_IFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE | NV_CLASS_PAIRED,
-    .gpu_safe          = { 0, 0x1ffc },
+    .gpu_safe          = { 0,     0x1ffc },
     .surface2d_method  = 0x19c,
-    .context           = { 0x184, 0x198 },
+    .context           = { 0x184, 0x198  },
     .context_slots     = nv10_context_slots_ifc,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
@@ -388,9 +401,9 @@ const nv_class_t nv5_sifc66_class = {
     .id                = NV5_SIFC_CLASS,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA,
-    .gpu_safe          = { 0, 0x1ffc },
+    .gpu_safe          = { 0,     0x1ffc },
     .surface2d_method  = 0x198,
-    .context           = { 0x184, 0x194 },
+    .context           = { 0x184, 0x194  },
     .context_slots     = nv10_context_slots_image,
     .conversion_method = 0x2f8,
     .operation_method  = 0x2fc,
@@ -403,9 +416,9 @@ const nv_class_t nv_sifc76_class = {
     .id               = NV4_SIFC_CLASS,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x198,
-    .context          = { 0x184, 0x194 },
+    .context          = { 0x184, 0x194  },
     .context_slots    = nv10_context_slots_image,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_OCLIP | NV_XY_SIFC,

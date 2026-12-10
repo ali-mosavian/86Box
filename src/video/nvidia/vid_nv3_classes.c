@@ -23,11 +23,11 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
-#define NV3_VALID_COLOR   (1u << 16)
-#define NV3_VALID_OCLIP   (1u << 20)
-#define NV3_VALID_FIRST   (1u << 21)
-#define NV3_STATUS_M2MF   (1u << 4)
-#define NV3_STATUS_DMA    (1u << 16)
+#define NV3_VALID_COLOR (1u << 16)
+#define NV3_VALID_OCLIP (1u << 20)
+#define NV3_VALID_FIRST (1u << 21)
+#define NV3_STATUS_M2MF (1u << 4)
+#define NV3_STATUS_DMA  (1u << 16)
 
 /* How the pipeline holds colours. */
 typedef enum {
@@ -958,7 +958,7 @@ static void
 nv3_set_size_in(nv_t *d, uint32_t size, int out)
 {
     *nv3_reg(d, NV3_VTX_X + 4 * 3) = size & 0xffff;
-    *nv3_reg(d, NV3_VTX_Y + 4 * 3) = (uint32_t) -(int32_t) (size >> 16);
+    *nv3_reg(d, NV3_VTX_Y + 4 * 3) = (uint32_t) - (int32_t) (size >> 16);
     *nv3_reg(d, NV3_VTX_Y + 4 * 7) = size >> 16;
     if (out)
         nv3_set_size_out(d, size);
@@ -1535,8 +1535,9 @@ nv3_vtxid(const nv_t *d)
 static void
 nv3_bump_vtxid(nv_t *d, unsigned slots)
 {
-    unsigned id = nv3_vtxid(d) + 1;
-    id          = slots == 2 ? id & 1 : id == slots ? 0 : id & 15;
+    unsigned id                = nv3_vtxid(d) + 1;
+    id                         = slots == 2 ? id & 1 : id == slots ? 0
+                                                                   : id & 15;
     *nv3_reg(d, NV3_XY_MISC_0) = (nv3_get(d, NV3_XY_MISC_0) & 0x0fffffffu) | (id << 28);
 }
 
@@ -2102,7 +2103,7 @@ nv3_scaled_from_memory(nv_t *d)
                 uint8_t texel[4] = { 0 };
                 seen[at]         = 1;
                 nv3_dma_read(d, &dma, t.offset[0] + (uint32_t) sv * t.pitch + (uint32_t) su * bytes,
-                                   texel, bytes);
+                             texel, bytes);
                 values[at] = (uint32_t) texel[0] | ((uint32_t) texel[1] << 8) | ((uint32_t) texel[2] << 16) | ((uint32_t) texel[3] << 24);
             }
             if (yuv) {
@@ -2264,10 +2265,10 @@ nv3_memory_to_memory(nv_t *d)
             return;
         }
     }
-    nv_2d_copier_t *copier  = nv_2d_copier_open(from_vram ? NV_DMA_TARGET_VRAM : target,
-                                                from_vram ? target : NV_DMA_TARGET_VRAM);
-    uint32_t       *sources = malloc(MAX(length, 1) * sizeof(*sources));
-    int             faulted = !copier || !sources;
+    nv_2d_copier_t *copier = nv_2d_copier_open(from_vram ? NV_DMA_TARGET_VRAM : target,
+                                               from_vram ? target : NV_DMA_TARGET_VRAM);
+    uint32_t *sources = malloc(MAX(length, 1) * sizeof(*sources));
+    int       faulted = !copier || !sources;
     for (uint32_t l = 0; l < lines && !faulted; l++) {
         // A line's sources all translate before any byte is written: a fault on either side stops the copy there.
         for (uint32_t i = 0; i < length && !faulted; i++)

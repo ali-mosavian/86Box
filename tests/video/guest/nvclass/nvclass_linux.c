@@ -9,14 +9,16 @@ typedef unsigned long size_t;
 
 /* ---- system calls ---- */
 
-static long sys3(long nr, long a, long b, long c)
+static long
+sys3(long nr, long a, long b, long c)
 {
     long r;
     __asm__ volatile("int $0x80" : "=a"(r) : "a"(nr), "b"(a), "c"(b), "d"(c) : "memory");
     return r;
 }
 
-static long sys6(long nr, long a, long b, long c, long d, long e, long f)
+static long
+sys6(long nr, long a, long b, long c, long d, long e, long f)
 {
     long r;
     /* EBP holds the sixth argument; EBP and EBX are saved around the call. */
@@ -38,31 +40,48 @@ static long sys6(long nr, long a, long b, long c, long d, long e, long f)
     return r;
 }
 
-enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6, SYS_IOCTL = 54, SYS_GETTIMEOFDAY = 78,
-       SYS_FSYNC = 118, SYS_SCHED_YIELD = 158, SYS_MMAP2 = 192 };
+enum { SYS_EXIT         = 1,
+       SYS_WRITE        = 4,
+       SYS_OPEN         = 5,
+       SYS_CLOSE        = 6,
+       SYS_IOCTL        = 54,
+       SYS_GETTIMEOFDAY = 78,
+       SYS_FSYNC        = 118,
+       SYS_SCHED_YIELD  = 158,
+       SYS_MMAP2        = 192 };
 
-#define O_WRONLY 1
-#define O_RDWR   2
-#define O_CREAT  0100
-#define O_TRUNC  01000
-#define PROT_NONE 0
-#define PROT_RW  3
-#define MAP_SHARED 1
-#define MAP_PRIVATE 2
-#define MAP_FIXED 0x10
+#define O_WRONLY      1
+#define O_RDWR        2
+#define O_CREAT       0100
+#define O_TRUNC       01000
+#define PROT_NONE     0
+#define PROT_RW       3
+#define MAP_SHARED    1
+#define MAP_PRIVATE   2
+#define MAP_FIXED     0x10
 #define MAP_ANONYMOUS 0x20
 
-static long sys_open(const char *path, long flags, long mode) { return sys3(SYS_OPEN, (long) path, flags, mode); }
-static long sys_ioctl(long fd, u32 cmd, void *arg) { return sys3(SYS_IOCTL, fd, (long) cmd, (long) arg); }
+static long
+sys_open(const char *path, long flags, long mode)
+{
+    return sys3(SYS_OPEN, (long) path, flags, mode);
+}
+static long
+sys_ioctl(long fd, u32 cmd, void *arg)
+{
+    return sys3(SYS_IOCTL, fd, (long) cmd, (long) arg);
+}
 
-static volatile void *sys_mmap(long fd, u32 offset, u32 length)
+static volatile void *
+sys_mmap(long fd, u32 offset, u32 length)
 {
     long r = sys6(SYS_MMAP2, 0, (long) ((length + 4095) & ~4095u), PROT_RW, MAP_SHARED, fd, (long) (offset >> 12));
     return (r < 0 && r > -4096) ? 0 : (volatile void *) r;
 }
 
 /* Replaces one page at `at` with an anonymous inaccessible mapping: reserved, with no page behind it. */
-static int sys_reserve_page(volatile void *at)
+static int
+sys_reserve_page(volatile void *at)
 {
     long r = sys6(SYS_MMAP2, (long) at, 4096, PROT_NONE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
     return r == (long) at ? 0 : -1;
@@ -77,7 +96,8 @@ struct nvc_file {
 
 static nvc_file files[4];
 
-nvc_file *plat_create(const char *name)
+nvc_file *
+plat_create(const char *name)
 {
     unsigned i;
     for (i = 0; i < 4; i++)
@@ -92,19 +112,22 @@ nvc_file *plat_create(const char *name)
     return 0;
 }
 
-void plat_write(nvc_file *f, const void *data, u32 size)
+void
+plat_write(nvc_file *f, const void *data, u32 size)
 {
     if (f)
         sys3(SYS_WRITE, f->fd, (long) data, (long) size);
 }
 
-void plat_sync(nvc_file *f)
+void
+plat_sync(nvc_file *f)
 {
     if (f)
         sys3(SYS_FSYNC, f->fd, 0, 0);
 }
 
-void plat_close(nvc_file *f)
+void
+plat_close(nvc_file *f)
 {
     if (!f)
         return;
@@ -113,7 +136,8 @@ void plat_close(nvc_file *f)
     f->used = 0;
 }
 
-void plat_console(const char *text)
+void
+plat_console(const char *text)
 {
     u32 len = 0;
     while (text[len])
@@ -121,25 +145,31 @@ void plat_console(const char *text)
     sys3(SYS_WRITE, 1, (long) text, (long) len);
 }
 
-u32 plat_ms(void)
+u32
+plat_ms(void)
 {
-    struct { long sec, usec; } tv;
+    struct {
+        long sec, usec;
+    } tv;
     sys3(SYS_GETTIMEOFDAY, (long) &tv, 0, 0);
     return (u32) tv.sec * 1000u + (u32) tv.usec / 1000u;
 }
 
-void plat_pause(void)
+void
+plat_pause(void)
 {
     sys3(SYS_SCHED_YIELD, 0, 0, 0);
 }
 
-void *memset(void *d, int c, size_t n)
+void *
+memset(void *d, int c, size_t n)
 {
     nvc_fill(d, c, (u32) n);
     return d;
 }
 
-void *memcpy(void *d, const void *s, size_t n)
+void *
+memcpy(void *d, const void *s, size_t n)
 {
     nvc_copy(d, s, (u32) n);
     return d;
@@ -149,21 +179,30 @@ void *memcpy(void *d, const void *s, size_t n)
 
 #define IOWR(nr, size) (0xC0000000u | (u32) (size) << 16 | 0x4600u | (nr))
 
-enum { NR_ALLOC_ROOT = 0x22, NR_ALLOC_DEVICE = 0x23, NR_CTXDMA_PTR = 0x24, NR_CHANNEL_DMA = 0x26, NR_MEMORY = 0x27,
-       NR_FREE = 0x29, NR_ALLOC = 0x2B, NR_SUBDEVICE = 0x2D, NR_MAP = 0x4E, NR_CTXDMA = 0x54, NR_BIND = 0x59,
-       NR_CARD_INFO = 0xC8 };
+enum { NR_ALLOC_ROOT   = 0x22,
+       NR_ALLOC_DEVICE = 0x23,
+       NR_CTXDMA_PTR   = 0x24,
+       NR_CHANNEL_DMA  = 0x26,
+       NR_MEMORY       = 0x27,
+       NR_FREE         = 0x29,
+       NR_ALLOC        = 0x2B,
+       NR_SUBDEVICE    = 0x2D,
+       NR_MAP          = 0x4E,
+       NR_CTXDMA       = 0x54,
+       NR_BIND         = 0x59,
+       NR_CARD_INFO    = 0xC8 };
 
-#define H_DEVICE 0x4E0D0001u
-#define H_SUB    0x4E0D0007u
-#define H_FB     0x4E0D0002u
-#define H_PUSH   0x4E0D0003u
-#define H_NOTIFY 0x4E0D0004u
-#define H_VRAM   0x4E0D0005u
-#define H_SYS    0x4E0D0006u
-#define H_MEM    0x4E0D0010u /* H_MEM to H_MEM + 3 the front end's memory, the cases' context DMAs' after it */
-#define H_CHAN   0x4E0D0100u
-#define H_PUSH1  0x4E0D0008u /* channel 1's push buffer, on memory H_MEM + 3 */
-#define H_CHAN1  0x4E0D0200u
+#define H_DEVICE    0x4E0D0001u
+#define H_SUB       0x4E0D0007u
+#define H_FB        0x4E0D0002u
+#define H_PUSH      0x4E0D0003u
+#define H_NOTIFY    0x4E0D0004u
+#define H_VRAM      0x4E0D0005u
+#define H_SYS       0x4E0D0006u
+#define H_MEM       0x4E0D0010u /* H_MEM to H_MEM + 3 the front end's memory, the cases' context DMAs' after it */
+#define H_CHAN      0x4E0D0100u
+#define H_PUSH1     0x4E0D0008u /* channel 1's push buffer, on memory H_MEM + 3 */
+#define H_CHAN1     0x4E0D0200u
 
 #define PUSH_BYTES  (256u * 1024)
 #define PUSH1_BYTES (1024u * 1024) /* room to keep a large kick in flight (the two-channel FIFO case) */
@@ -182,7 +221,8 @@ static int       v96; /* 96.43 interface */
 static u32       client, reg_address;
 static chan_slot chans[2], *cur = &chans[0];
 
-static u32 rm(long fd, u32 nr, u32 *block, u32 size, unsigned status_word)
+static u32
+rm(long fd, u32 nr, u32 *block, u32 size, unsigned status_word)
 {
     block[status_word] = NVC_NO_CALL;
     if (sys_ioctl(fd, IOWR(nr, size), block) < 0)
@@ -190,14 +230,16 @@ static u32 rm(long fd, u32 nr, u32 *block, u32 size, unsigned status_word)
     return block[status_word];
 }
 
-static u32 rm_free(u32 parent, u32 handle)
+static u32
+rm_free(u32 parent, u32 handle)
 {
     u32 b[4] = { client, parent, handle, 0 };
     return rm(ctl, NR_FREE, b, 0x10, 3);
 }
 
 /* System memory (class 3Eh) mapped into this process; `cpu` gets the mapping. */
-static u32 sysmem(u32 handle, u32 bytes, volatile u8 **cpu)
+static u32
+sysmem(u32 handle, u32 bytes, volatile u8 **cpu)
 {
     u32 b[12], status;
     nvc_fill(b, 0, sizeof(b));
@@ -217,13 +259,15 @@ static u32 sysmem(u32 handle, u32 bytes, volatile u8 **cpu)
 }
 
 /* NVOS39: a context DMA on a memory handle. */
-static u32 ctxdma(u32 handle, u32 flags, u32 memory, u32 offset, u32 limit)
+static u32
+ctxdma(u32 handle, u32 flags, u32 memory, u32 offset, u32 limit)
 {
     u32 b[12] = { client, handle, 0x02, flags, 0, memory, offset, 0, limit, 0, 0, 0 };
     return rm(ctl, NR_CTXDMA, b, 0x30, 10);
 }
 
-static u32 open_channel(nvc *n, chan_slot *c)
+static u32
+open_channel(nvc *n, chan_slot *c)
 {
     static const u32 classes[] = { 0x206E, 0x6E, 0x6C };
     unsigned         i;
@@ -240,7 +284,7 @@ static u32 open_channel(nvc *n, chan_slot *c)
             u32 b[8]      = { client, H_DEVICE, c->handle, classes[i], (u32) params, 0, 0, 0 };
             status        = rm(ctl, NR_ALLOC, b, 0x20, 6);
             if (!status) {
-                u32 m[12] = { client, H_DEVICE, c->handle, 0, 0, 0, 0x1000, 0, 0, 0, 0, 0 };
+                u32 m[12]   = { client, H_DEVICE, c->handle, 0, 0, 0, 0x1000, 0, 0, 0, 0, 0 };
                 u32 bind[4] = { client, c->handle, c->push_handle, 0 };
                 status      = rm(ctl, NR_MAP, m, 0x30, 10);
                 if (!status)
@@ -263,26 +307,30 @@ static u32 open_channel(nvc *n, chan_slot *c)
     return status ? status : NVC_NO_CALL;
 }
 
-static u32 fe_alloc(nvc *n, u32 handle, u32 cls)
+static u32
+fe_alloc(nvc *n, u32 handle, u32 cls)
 {
     u32 b[8] = { client, cur->handle, handle, cls, 0, 0, 0, 0 };
     (void) n;
     return rm(ctl, NR_ALLOC, b, 0x20, 6);
 }
 
-static u32 fe_free(nvc *n, u32 handle)
+static u32
+fe_free(nvc *n, u32 handle)
 {
     (void) n;
     return rm_free(cur->handle, handle);
 }
 
-static void fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
+static void
+fe_methods(nvc *n, unsigned subc, u32 mthd, const u32 *data, unsigned count)
 {
     (void) n;
     nvc_push_methods(&cur->push, subc, mthd, data, count);
 }
 
-static int fe_kick(nvc *n)
+static int
+fe_kick(nvc *n)
 {
     (void) n;
     return nvc_push_kick(&cur->push);
@@ -290,7 +338,8 @@ static int fe_kick(nvc *n)
 
 /* Freeing the stuck channel makes the RM drop what it still holds of it, so a fresh channel runs. On XP the free
    can take the guest down; the boot then ends inside this case and the next one resumes after it. */
-static int fe_reopen(nvc *n)
+static int
+fe_reopen(nvc *n)
 {
     u32 status;
     nvc_log(n, "  freeing channel %08X", cur->handle);
@@ -303,7 +352,8 @@ static int fe_reopen(nvc *n)
 
 /* Channel 1 gets its push buffer and context DMA on first use, in the same client: the RM binds the client's
    other context DMAs to it when it opens. */
-static int fe_select(nvc *n, unsigned chan)
+static int
+fe_select(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     if (!c->open) {
@@ -328,7 +378,8 @@ static int fe_select(nvc *n, unsigned chan)
     return 0;
 }
 
-static u32 fe_close(nvc *n, unsigned chan)
+static u32
+fe_close(nvc *n, unsigned chan)
 {
     chan_slot *c = &chans[chan & 1];
     u32        status;
@@ -344,7 +395,8 @@ static u32 fe_close(nvc *n, unsigned chan)
 /* The case that frees the client: the exit path then only logs its status, as the last line. */
 static u32 released = NVC_NO_CALL;
 
-static u32 fe_release(nvc *n)
+static u32
+fe_release(nvc *n)
 {
     (void) n;
     released = rm_free(0, client);
@@ -358,7 +410,8 @@ static u32 fe_release(nvc *n)
    (nv_find_nv_mapping, nv_find_dma_mapping), and refuses the object at the first page not present or not its own,
    with status FFFFFFFFh (its internal -1, passed through). So the pages are class 3Eh memory mapped here, and the
    reserved page is an anonymous mapping without access over one of them. 96.43 has no such call here. */
-static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
+static u32
+fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
 {
     static u32   mem_handle = H_MEM + 4;
     volatile u8 *mem;
@@ -389,13 +442,14 @@ static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 lim
 }
 
 static const nvc_rm rm_ops = { "linux-nvidiactl", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen,
-                               fe_select,         fe_close, fe_release, fe_ctxdma };
+                               fe_select, fe_close, fe_release, fe_ctxdma };
 
-static int run(int argc, char **argv)
+static int
+run(int argc, char **argv)
 {
-    static nvc n;
-    static u32 card[8 * 40 / 4];
-    u32        b[12], status, fb_address = 0, fb_size = 0, test_off;
+    static nvc   n;
+    static u32   card[8 * 40 / 4];
+    u32          b[12], status, fb_address = 0, fb_size = 0, test_off;
     volatile u8 *cpu, *fb;
 
     argc = nvc_args(&n, argc, argv);
@@ -488,7 +542,7 @@ static int run(int argc, char **argv)
     chans[0].push.buf    = (volatile u32 *) cpu;
     chans[0].push_bytes  = PUSH_BYTES;
     chans[0].push_handle = H_PUSH;
-    status   = ctxdma(H_PUSH, 0, H_MEM, 0, PUSH_BYTES - 1);
+    status               = ctxdma(H_PUSH, 0, H_MEM, 0, PUSH_BYTES - 1);
     nvc_log(&n, "push buffer context DMA: RM status %08X", status);
     if (status)
         goto out;
@@ -531,7 +585,8 @@ done:
 }
 
 /* Entry: argc and argv on the initial stack. */
-void __attribute__((used)) start_c(long *sp)
+void __attribute__((used))
+start_c(long *sp)
 {
     int    argc = (int) sp[0];
     char **argv = (char **) (sp + 1);

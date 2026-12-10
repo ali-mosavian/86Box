@@ -203,8 +203,7 @@ static int
 nv_trace_check_header(nv_trace_t *trace, nv_trace_stream_t *stream)
 {
     uint64_t version, board, vram;
-    if (!nv_trace_get_varint(stream, &version) || !nv_trace_get_varint(stream, &board) ||
-        !nv_trace_get_varint(stream, &vram))
+    if (!nv_trace_get_varint(stream, &version) || !nv_trace_get_varint(stream, &board) || !nv_trace_get_varint(stream, &vram))
         return 0;
     if (version != NV_TRACE_VERSION || board != trace->device.board || vram != trace->device.vram_size) {
         always_log("NV TRACE recording is version %llu for board %llx with %llu bytes; this device is %x with %u\n",
@@ -231,8 +230,7 @@ nv_trace_open(const nv_trace_device_t *device)
     trace->replaying  = replay != NULL;
     trace->dma_digest = 0xcbf29ce484222325ull;
     const char *mode  = trace->replaying ? "rb" : "wb1";
-    if (!nv_trace_stream_open(&trace->host, prefix, "host", mode) ||
-        !nv_trace_stream_open(&trace->dma, prefix, "device", mode)) {
+    if (!nv_trace_stream_open(&trace->host, prefix, "host", mode) || !nv_trace_stream_open(&trace->dma, prefix, "device", mode)) {
         nv_trace_close(trace);
         return NULL;
     }
@@ -254,7 +252,7 @@ nv_trace_open(const nv_trace_device_t *device)
         for (const char *at = getenv("NV_TRACE_FRAMES_AT"); at && *at && trace->frames_at_count < NV_TRACE_FRAMES_AT;) {
             char *end;
             trace->frames_at[trace->frames_at_count++] = strtoull(at, &end, 10);
-            at = *end ? end + 1 : end;
+            at                                         = *end ? end + 1 : end;
         }
     } else {
         nv_trace_header(trace, &trace->host);
@@ -320,9 +318,7 @@ nv_trace_digest(nv_trace_t *trace, int force)
     }
     uint8_t  kind;
     uint64_t when, recorded_vram, recorded_dma;
-    if (!nv_trace_get_byte(&trace->dma, &kind) || kind != NV_TRACE_DIGEST || !nv_trace_get_varint(&trace->dma, &when) ||
-        !nv_trace_get(&trace->dma, &recorded_vram, sizeof(recorded_vram)) ||
-        !nv_trace_get(&trace->dma, &recorded_dma, sizeof(recorded_dma))) {
+    if (!nv_trace_get_byte(&trace->dma, &kind) || kind != NV_TRACE_DIGEST || !nv_trace_get_varint(&trace->dma, &when) || !nv_trace_get(&trace->dma, &recorded_vram, sizeof(recorded_vram)) || !nv_trace_get(&trace->dma, &recorded_dma, sizeof(recorded_dma))) {
         always_log("NV TRACE FAIL: digest %llu at event %llu has no matching record\n",
                    (unsigned long long) trace->digests, (unsigned long long) trace->events);
         trace->failed = 1;
@@ -378,7 +374,8 @@ nv_trace_host_record(nv_trace_t *trace, uint8_t kind)
 static unsigned
 nv_trace_size_code(unsigned size)
 {
-    return size == 4 ? 2 : size == 2 ? 1 : 0;
+    return size == 4 ? 2 : size == 2 ? 1
+                                     : 0;
 }
 
 int
@@ -428,9 +425,7 @@ nv_trace_replay_dma(nv_trace_t *trace, uint32_t addr, void *data, unsigned lengt
     uint64_t recorded_addr, recorded_length;
     if (trace->rebaseline)
         nv_trace_skip_digest(trace);
-    if (trace->failed || !nv_trace_get_byte(&trace->dma, &kind) || kind != NV_TRACE_DMA_READ ||
-        !nv_trace_get_varint(&trace->dma, &recorded_addr) || !nv_trace_get_varint(&trace->dma, &recorded_length) ||
-        recorded_addr != addr || recorded_length != length || !nv_trace_get(&trace->dma, data, length)) {
+    if (trace->failed || !nv_trace_get_byte(&trace->dma, &kind) || kind != NV_TRACE_DMA_READ || !nv_trace_get_varint(&trace->dma, &recorded_addr) || !nv_trace_get_varint(&trace->dma, &recorded_length) || recorded_addr != addr || recorded_length != length || !nv_trace_get(&trace->dma, data, length)) {
         if (!trace->failed)
             always_log("NV TRACE FAIL: DMA read %08x+%u at event %llu does not match the recording\n", addr, length,
                        (unsigned long long) trace->events);
@@ -488,8 +483,7 @@ nv_trace_replay(nv_trace_t *trace)
             trace->device.event(trace->device.priv, id);
             continue;
         }
-        if (kind != NV_TRACE_ACCESS || !nv_trace_get_byte(&trace->host, &flags) ||
-            !nv_trace_get_varint(&trace->host, &addr) || !nv_trace_get_varint(&trace->host, &value))
+        if (kind != NV_TRACE_ACCESS || !nv_trace_get_byte(&trace->host, &flags) || !nv_trace_get_varint(&trace->host, &addr) || !nv_trace_get_varint(&trace->host, &value))
             break;
         const nv_trace_space_t space = flags & 7;
         const unsigned         size  = sizes[(flags >> 4) & 3];
@@ -510,7 +504,7 @@ nv_trace_replay(nv_trace_t *trace)
         nv_trace_flush_stream(&trace->rebaselined);
         gzclose(trace->rebaselined.file);
         trace->rebaselined.file = NULL;
-        trace->rebaseline = 0;
+        trace->rebaseline       = 0;
     }
     char differ[128] = "";
     if (trace->frames)

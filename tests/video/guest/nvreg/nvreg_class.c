@@ -15,14 +15,14 @@
 #define H_OBJ   0x00000c01u
 
 /* NSOURCE bits (nvidia-nv15-pgraph.md) and PGRAPH INTR's MISSING_HW */
-#define NS_DATA_ERROR  0x002u
-#define NS_PROTECTION  0x004u
-#define NS_STATE       0x800u
-#define INTR_MISSING   0x010u
+#define NS_DATA_ERROR 0x002u
+#define NS_PROTECTION 0x004u
+#define NS_STATE      0x800u
+#define INTR_MISSING  0x010u
 
 typedef struct step {
     u32 mthd, data;
-    int wait;               /* wait_graph's answer */
+    int wait; /* wait_graph's answer */
     u32 intr, nsource, access;
 } step;
 
@@ -30,12 +30,13 @@ typedef struct step {
    nouveau's nv04 DMA objects), one object of class `cls` bound on subchannel 0, then `count` methods. After each the
    PGRAPH INTR, NSOURCE and FIFO access are kept; an interrupt is cleared and FIFO access turned back on, as an RM
    does. A step of a PGRAPH register (400000h on) writes it instead. `regs` are read after the last method into `got`. */
-static void run_steps(nvr *n, u32 debug3, u32 cls, step *s, unsigned count, const u32 *regs, u32 *got, unsigned nregs)
+static void
+run_steps(nvr *n, u32 debug3, u32 cls, step *s, unsigned count, const u32 *regs, u32 *got, unsigned nregs)
 {
     const u32 objects[3][5] = {
-        { I_DMA, 0x0000303du, n->bar1_size - 1, 3, 3 },
+        { I_DMA,   0x0000303du, n->bar1_size - 1,    3, 3 },
         { I_DMA20, 0x0200303du, n->bar1_size - 0x21, 3, 3 },
-        { I_OBJ, cls, 0, 0, 0 },
+        { I_OBJ,   cls,         0,                   0, 0 },
     };
     chan_open(n);
     graph_channel(n, debug3);
@@ -46,7 +47,7 @@ static void run_steps(nvr *n, u32 debug3, u32 cls, step *s, unsigned count, cons
     ramht_put(n, H_DMA20, I_DMA20);
     ramht_put(n, H_OBJ, I_OBJ);
     wr32(n, USER(0, 0), H_OBJ);
-    const int bind = wait_graph(n);
+    const int bind      = wait_graph(n);
     const u32 bind_intr = rd32(n, 0x400100);
     nvr_logf("  class %02x DEBUG_3 %08x: bind wait %d INTR %08x", cls, debug3, bind, bind_intr);
     for (unsigned i = 0; i < count; i++) {
@@ -81,22 +82,37 @@ static void run_steps(nvr *n, u32 debug3, u32 cls, step *s, unsigned count, cons
    MISSING_HW and FIFO access off. MthdNotify (pgraph_mthd_misc.cc) raises a state error for NOTIFY without a notifier
    DMA, which STATE_CHECK (DEBUG_3 bit 28 on the TNT) makes an interrupt: the control channel without 180h shows the
    check is live, so no interrupt after 180h and 104h means the DMA was taken. */
-static void case_op_classes(nvr *n)
+static void
+case_op_classes(nvr *n)
 {
-    static const u32 ops[8][2] = { { 0x10, 2 }, { 0x11, 3 }, { 0x13, 3 }, { 0x15, 2 },
-                                   { 0x64, 2 }, { 0x65, 2 }, { 0x66, 3 }, { 0x67, 3 } };
-    static const char *src = "envytools hwtest/pgraph_class_op.cc, pgraph_mthd.h MthdMissing, pgraph_mthd_misc.cc "
-                             "MthdNotify";
-    const u32 debug3 = 0x0004ff31u | 1u << 28;
+    static const u32 ops[8][2] = {
+        { 0x10, 2 },
+        { 0x11, 3 },
+        { 0x13, 3 },
+        { 0x15, 2 },
+        { 0x64, 2 },
+        { 0x65, 2 },
+        { 0x66, 3 },
+        { 0x67, 3 }
+    };
+    static const char *src    = "envytools hwtest/pgraph_class_op.cc, pgraph_mthd.h MthdMissing, pgraph_mthd_misc.cc "
+                                "MthdNotify";
+    const u32          debug3 = 0x0004ff31u | 1u << 28;
     if (n->chipset != 4) {
         skip(n, "greg-op-classes", "the patchcord operation classes are the TNT's alone (NV5 has none)");
         return;
     }
     for (unsigned c = 0; c < 8; c++) {
-        const u32 cls = ops[c][0];
-        step s[4] = { { 0x100, 0, 0, 0, 0, 0 }, { 0x180, H_DMA, 0, 0, 0, 0 }, { 0x104, 0, 0, 0, 0, 0 },
-                      { 0x100, 0, 0, 0, 0, 0 } };
-        step ctl[1] = { { 0x104, 0, 0, 0, 0, 0 } };
+        const u32 cls  = ops[c][0];
+        step      s[4] = {
+            { 0x100, 0,     0, 0, 0, 0 },
+            { 0x180, H_DMA, 0, 0, 0, 0 },
+            { 0x104, 0,     0, 0, 0, 0 },
+            { 0x100, 0,     0, 0, 0, 0 }
+        };
+        step ctl[1] = {
+            { 0x104, 0, 0, 0, 0, 0 }
+        };
         nvr_logf("CASE greg-op-%02x-notify", cls);
         nvr_logf("  source: %s", src);
         run_steps(n, debug3, cls, s, 4, 0, 0, 0);
@@ -106,20 +122,22 @@ static void case_op_classes(nvr *n)
             const int live  = (ctl[0].nsource & NS_STATE) != 0;
             n->info++;
             nvr_logf("RESULT greg-op-%02x-notify-done INFO PGRAPH INTR after the NOP that ends the notification "
-                     "(the notifier write is not in envytools' test) got %08x", cls, s[3].intr);
+                     "(the notifier write is not in envytools' test) got %08x",
+                     cls, s[3].intr);
             if (taken && live)
                 n->pass++;
             else
                 n->fail++;
             nvr_logf("RESULT greg-op-%02x-notify %s NOP, DMA_NOTIFY and NOTIFY without an interrupt, NOTIFY without "
                      "the DMA a state error: expected INTR 0 0 0, NSOURCE bit 11 got INTR %08x %08x %08x, NSOURCE "
-                     "%08x", cls, taken && live ? "PASS" : "FAIL", s[0].intr, s[1].intr, s[2].intr, ctl[0].nsource);
+                     "%08x",
+                     cls, taken && live ? "PASS" : "FAIL", s[0].intr, s[1].intr, s[2].intr, ctl[0].nsource);
         }
         nvr_logf("CASE greg-op-%02x-missing", cls);
         nvr_logf("  source: %s", src);
         {
             step m[3];
-            int ok = 1;
+            int  ok = 1;
             for (unsigned i = 0; i < ops[c][1]; i++) {
                 m[i].mthd = 0x200 + 4 * i;
                 m[i].data = 0;
@@ -131,7 +149,8 @@ static void case_op_classes(nvr *n)
             else
                 n->fail++;
             nvr_logf("RESULT greg-op-%02x-missing %s 200h-%03xh: INTR bit 4 and FIFO access off: expected INTR "
-                     "00000010 access 0 got INTR %08x %08x %08x access %x %x %x", cls, ok ? "PASS" : "FAIL",
+                     "00000010 access 0 got INTR %08x %08x %08x access %x %x %x",
+                     cls, ok ? "PASS" : "FAIL",
                      0x200 + 4 * (ops[c][1] - 1), m[0].intr, m[1].intr, ops[c][1] > 2 ? m[2].intr : 0,
                      m[0].access & 1, m[1].access & 1, ops[c][1] > 2 ? m[2].access & 1 : 0);
         }
@@ -145,20 +164,26 @@ static void case_op_classes(nvr *n)
    bit 2); MthdSurfSwzFormat stores the log2 sizes in BSWIZZLE5 (4006A0h), allows a height exponent of 0 on 9Eh and,
    before NV20, a format code of 0 in SURF_FORMAT's slot 5 (400724h bits 23:20); MthdSurfOffset takes a 64-byte
    aligned offset into BOFFSET5 (400654h) and gives any other a data error (DEBUG_3 bit 20 makes it an interrupt). */
-static void case_swz_9e(nvr *n)
+static void
+case_swz_9e(nvr *n)
 {
-    static const char *src = "envytools hwtest/pgraph_class_surf.cc SurfSwz, MthdDmaSurf, MthdSurfSwzFormat, "
-                             "MthdSurfOffset";
-    const u32 debug3 = 0xf40e0830u | 1u << 20;
+    static const char *src    = "envytools hwtest/pgraph_class_surf.cc SurfSwz, MthdDmaSurf, MthdSurfSwzFormat, "
+                                "MthdSurfOffset";
+    const u32          debug3 = 0xf40e0830u | 1u << 20;
     if (n->chipset <= 0x10) {
         skip(n, "greg-swz-9e", "class 9Eh is NV15's (envytools nv04_pgraph_is_nv15p)");
         return;
     }
     {
-        step s[2] = { { 0x184, H_DMA, 0, 0, 0, 0 }, { 0x184, H_DMA20, 0, 0, 0, 0 } };
+        step s[2] = {
+            { 0x184, H_DMA,   0, 0, 0, 0 },
+            { 0x184, H_DMA20, 0, 0, 0, 0 }
+        };
         const u32 regs[2] = { 0x40066c, 0x400698 };
-        u32 got[2], limit = ((n->bar1_size - 1) & 0x07fffff0u) | 0xf;
-        step first[1] = { { 0x184, H_DMA, 0, 0, 0, 0 } };
+        u32       got[2], limit = ((n->bar1_size - 1) & 0x07fffff0u) | 0xf;
+        step      first[1] = {
+            { 0x184, H_DMA, 0, 0, 0, 0 }
+        };
         begin("greg-swz-9e-dma", src);
         run_steps(n, debug3, 0x9e, first, 1, regs, got, 2);
         run_steps(n, debug3, 0x9e, s, 2, 0, 0, 0);
@@ -173,10 +198,13 @@ static void case_swz_9e(nvr *n)
     }
     {
         /* slot 5's format preset to 5 shows the method writes 0 there */
-        step s[3] = { { 0x400724, 0x00500000u, 0, 0, 0, 0 }, { 0x184, H_DMA, 0, 0, 0, 0 },
-                      { 0x300, 0x00040003u, 0, 0, 0, 0 } };
+        step s[3] = {
+            { 0x400724, 0x00500000u, 0, 0, 0, 0 },
+            { 0x184,    H_DMA,       0, 0, 0, 0 },
+            { 0x300,    0x00040003u, 0, 0, 0, 0 }
+        };
         const u32 regs[2] = { 0x4006a0, 0x400724 };
-        u32 got[2];
+        u32       got[2];
         begin("greg-swz-9e-format", src);
         run_steps(n, debug3, 0x9e, s, 3, regs, got, 2);
         const int ok = !s[2].intr && got[0] == 0x00040000u && ((got[1] >> 20) & 0xf) == 0;
@@ -185,14 +213,22 @@ static void case_swz_9e(nvr *n)
         else
             n->fail++;
         nvr_logf("RESULT greg-swz-9e-format %s FORMAT R5G6B5, 16x1: no interrupt, BSWIZZLE5 00040000, SURF_FORMAT "
-                 "slot 5 0: got INTR %08x BSWIZZLE5 %08x SURF_FORMAT %08x", ok ? "PASS" : "FAIL", s[2].intr, got[0],
+                 "slot 5 0: got INTR %08x BSWIZZLE5 %08x SURF_FORMAT %08x",
+                 ok ? "PASS" : "FAIL", s[2].intr, got[0],
                  got[1]);
     }
     {
-        step s[3] = { { 0x184, H_DMA, 0, 0, 0, 0 }, { 0x304, 0x40, 0, 0, 0, 0 }, { 0x304, 0x20, 0, 0, 0, 0 } };
+        step s[3] = {
+            { 0x184, H_DMA, 0, 0, 0, 0 },
+            { 0x304, 0x40,  0, 0, 0, 0 },
+            { 0x304, 0x20,  0, 0, 0, 0 }
+        };
         const u32 regs[1] = { 0x400654 };
-        u32 got[1];
-        step ok_only[2] = { { 0x184, H_DMA, 0, 0, 0, 0 }, { 0x304, 0x40, 0, 0, 0, 0 } };
+        u32       got[1];
+        step      ok_only[2] = {
+            { 0x184, H_DMA, 0, 0, 0, 0 },
+            { 0x304, 0x40,  0, 0, 0, 0 }
+        };
         begin("greg-swz-9e-offset", src);
         run_steps(n, debug3, 0x9e, ok_only, 2, regs, got, 1);
         run_steps(n, debug3, 0x9e, s, 3, 0, 0, 0);
@@ -202,7 +238,8 @@ static void case_swz_9e(nvr *n)
         else
             n->fail++;
         nvr_logf("RESULT greg-swz-9e-offset %s OFFSET 40h taken into BOFFSET5, 20h a data error: expected 00000040 "
-                 "NSOURCE 2 got INTR %08x BOFFSET5 %08x NSOURCE %08x", ok ? "PASS" : "FAIL", ok_only[1].intr, got[0],
+                 "NSOURCE 2 got INTR %08x BOFFSET5 %08x NSOURCE %08x",
+                 ok ? "PASS" : "FAIL", ok_only[1].intr, got[0],
                  s[2].nsource);
     }
 }
@@ -214,18 +251,29 @@ static void case_swz_9e(nvr *n)
    value is taken without an interrupt and 0, which every one of these formats refuses (MthdSurf2DFormat,
    MthdSifmFormat, the TFC's format), is a data error under DEBUG_3 bit 20. The same ID without bit 16 is logged:
    envytools gives it no class behaviour. */
-static void case_alt_classes(nvr *n)
+static void
+case_alt_classes(nvr *n)
 {
-    static const u32 alt[4][3] = { { 0x82, 0x62, 4 }, { 0x67, 0x63, 7 }, { 0x87, 0x89, 7 }, { 0x79, 0x7b, 1 } };
-    static const char *src = "envytools nvhw/pgraph_class.c; hwtest pgraph_class_surf.cc, pgraph_class_sifm.cc";
-    const u32 debug3 = 0xf40e0830u | 1u << 20;
+    static const u32 alt[4][3] = {
+        { 0x82, 0x62, 4 },
+        { 0x67, 0x63, 7 },
+        { 0x87, 0x89, 7 },
+        { 0x79, 0x7b, 1 }
+    };
+    static const char *src    = "envytools nvhw/pgraph_class.c; hwtest pgraph_class_surf.cc, pgraph_class_sifm.cc";
+    const u32          debug3 = 0xf40e0830u | 1u << 20;
     if (!is_celsius(n)) {
         skip(n, "greg-alt-classes", "the alternative class IDs are the NV10 family's");
         return;
     }
     for (unsigned i = 0; i < 4; i++) {
-        step on[2]  = { { 0x300, alt[i][2], 0, 0, 0, 0 }, { 0x300, 0, 0, 0, 0, 0 } };
-        step off[1] = { { 0x300, alt[i][2], 0, 0, 0, 0 } };
+        step on[2] = {
+            { 0x300, alt[i][2], 0, 0, 0, 0 },
+            { 0x300, 0,         0, 0, 0, 0 }
+        };
+        step off[1] = {
+            { 0x300, alt[i][2], 0, 0, 0, 0 }
+        };
         nvr_logf("CASE greg-alt-%02x", alt[i][0]);
         nvr_logf("  source: %s", src);
         run_steps(n, debug3 | 1u << 16, alt[i][0], on, 2, 0, 0, 0);
@@ -236,15 +284,18 @@ static void case_alt_classes(nvr *n)
         else
             n->fail++;
         nvr_logf("RESULT greg-alt-%02x %s class %02xh as %02xh with DEBUG_3 bit 16: format %u taken, 0 a data error: "
-                 "expected INTR 0, NSOURCE bit 1 got INTR %08x, NSOURCE %08x", alt[i][0], ok ? "PASS" : "FAIL",
+                 "expected INTR 0, NSOURCE bit 1 got INTR %08x, NSOURCE %08x",
+                 alt[i][0], ok ? "PASS" : "FAIL",
                  alt[i][0], alt[i][1], alt[i][2], on[0].intr, on[1].nsource);
         n->info++;
         nvr_logf("RESULT greg-alt-%02x-off INFO the same ID without DEBUG_3 bit 16 (no source): INTR NSOURCE after "
-                 "format %u got %08x %08x", alt[i][0], alt[i][2], off[0].intr, off[0].nsource);
+                 "format %u got %08x %08x",
+                 alt[i][0], alt[i][2], off[0].intr, off[0].nsource);
     }
 }
 
-void nvr_run_class(nvr *n)
+void
+nvr_run_class(nvr *n)
 {
     if (!n->bar1 || n->chipset < 4) {
         skip(n, "greg-class", "a PIO channel needs the NV4 family's PRAMIN and BAR1");

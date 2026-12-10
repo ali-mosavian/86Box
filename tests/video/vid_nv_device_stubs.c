@@ -42,15 +42,15 @@ unsigned nv_test_lut_lookups;
 int      nv_test_core_bpp;
 int      nv_test_video_bus = -1;
 
-uint64_t  tsc;
-uint64_t  TIMER_USEC = 1000ull << 32;
-double    cpuclock   = 1000000000.0;
-double    pci_timing;
-double    agp_timing;
-int       monitor_index_global;
+uint64_t    tsc;
+uint64_t    TIMER_USEC = 1000ull << 32;
+double      cpuclock   = 1000000000.0;
+double      pci_timing;
+double      agp_timing;
+int         monitor_index_global;
 cpu_state_t cpu_state; /* only its cycles: what the card's bus accesses charged */
-uint32_t *video_15to32;
-uint32_t *video_16to32;
+uint32_t   *video_15to32;
+uint32_t   *video_16to32;
 
 static pc_timer_t *timers[NV_TEST_TIMERS];
 static unsigned    timer_count;
@@ -523,8 +523,8 @@ nv_test_recompute(svga_t *svga)
 {
     svga->memaddr_latch = ((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d];
     svga->rowoffset     = svga->crtc[0x13];
-    svga->hdisp_time = 0;
-    svga->htotal = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
+    svga->hdisp_time    = 0;
+    svga->htotal        = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
     /* the width as svga_recalctimings leaves it: character clocks of 8 pixels in a graphics mode, 9 in a text mode
        (8 with SR01 bit 0), twice that with the half dot clock (SR01 bit 3), or, with the screen off (SR01 bit 5) or
        the CRTC stopped (CR17 bit 7 clear), character clocks */
@@ -537,14 +537,14 @@ nv_test_recompute(svga_t *svga)
         svga->hdisp *= svga->dots_per_clock;
     }
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
-    svga->interlace = 0; /* as svga_recalctimings, which leaves it to the card */
+    svga->interlace                                                     = 0; /* as svga_recalctimings, which leaves it to the card */
     /* the horizontal blank and the line compare, as svga_recalctimings computes them */
     svga->hblankstart     = svga->crtc[2];
     svga->hblank_end_val  = (svga->crtc[3] & 0x1f) | ((svga->crtc[5] & 0x80) ? 0x20 : 0x00);
     svga->hblank_end_mask = 0x3f;
-    svga->split = (svga->crtc[0x18] | ((svga->crtc[7] & 0x10) << 4) | ((svga->crtc[9] & 0x40) << 3)) + 1;
-    svga->clock                                                         = cpuclock * (double) (1ull << 32) / ((svga->miscout & 4) ? 28322000.0 : 25175000.0);
-    nv_test_core_bpp = svga->bpp; /* svga_recalctimings picks the renderer before the card's extensions */
+    svga->split           = (svga->crtc[0x18] | ((svga->crtc[7] & 0x10) << 4) | ((svga->crtc[9] & 0x40) << 3)) + 1;
+    svga->clock           = cpuclock * (double) (1ull << 32) / ((svga->miscout & 4) ? 28322000.0 : 25175000.0);
+    nv_test_core_bpp      = svga->bpp; /* svga_recalctimings picks the renderer before the card's extensions */
     if (svga->recalctimings_ex)
         svga->recalctimings_ex(svga);
 }

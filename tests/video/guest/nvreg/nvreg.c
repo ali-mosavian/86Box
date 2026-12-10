@@ -8,7 +8,8 @@
    the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance memory, nvr_cursor). Everything a case changes is put back before the next one. */
 #include "nvreg.h"
 
-void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
+void
+verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32 got)
 {
     if (ok)
         n->pass++;
@@ -17,43 +18,50 @@ void verdict(nvr *n, const char *id, int ok, const char *what, u32 expected, u32
     nvr_logf("RESULT %s %s %s expected %08x got %08x", id, ok ? "PASS" : "FAIL", what, expected, got);
 }
 
-void begin(const char *id, const char *source)
+void
+begin(const char *id, const char *source)
 {
     nvr_logf("CASE %s", id);
     nvr_logf("  source: %s", source);
 }
 
-void skip(nvr *n, const char *id, const char *why)
+void
+skip(nvr *n, const char *id, const char *why)
 {
     n->skip++;
     nvr_logf("RESULT %s SKIP %s", id, why);
 }
 
-u8 crtc_rd(u8 index)
+u8
+crtc_rd(u8 index)
 {
     plat_outb(0x3d4, index);
     return plat_inb(0x3d5);
 }
 
-void crtc_wr(u8 index, u8 value)
+void
+crtc_wr(u8 index, u8 value)
 {
     plat_outb(0x3d4, index);
     plat_outb(0x3d5, value);
 }
 
-u8 seq_rd(u8 index)
+u8
+seq_rd(u8 index)
 {
     plat_outb(0x3c4, index);
     return plat_inb(0x3c5);
 }
 
-void seq_wr(u8 index, u8 value)
+void
+seq_wr(u8 index, u8 value)
 {
     plat_outb(0x3c4, index);
     plat_outb(0x3c5, value);
 }
 
-void check(nvr *n, const char *id, int ok, const char *what)
+void
+check(nvr *n, const char *id, int ok, const char *what)
 {
     if (ok)
         n->pass++;
@@ -62,7 +70,8 @@ void check(nvr *n, const char *id, int ok, const char *what)
     nvr_logf("RESULT %s %s %s", id, ok ? "PASS" : "FAIL", what);
 }
 
-void rb_check(nvr *n, const char *id, const char *source, u32 off, u32 value, u32 mask, u32 expect)
+void
+rb_check(nvr *n, const char *id, const char *source, u32 off, u32 value, u32 mask, u32 expect)
 {
     begin(id, source);
     const u32 saved = rd32(n, off);
@@ -73,13 +82,15 @@ void rb_check(nvr *n, const char *id, const char *source, u32 off, u32 value, u3
     verdict(n, id, (got & mask) == expect, "readback", expect, got & mask);
 }
 
-void info(nvr *n, const char *id, const char *what, u32 got)
+void
+info(nvr *n, const char *id, const char *what, u32 got)
 {
     n->info++;
     nvr_logf("RESULT %s INFO %s: %08x", id, what, got);
 }
 
-u32 poll32(nvr *n, u32 off, u32 mask, u32 want, u32 reads)
+u32
+poll32(nvr *n, u32 off, u32 mask, u32 want, u32 reads)
 {
     u32 v = rd32(n, off);
     while ((v & mask) != want && reads--)
@@ -90,7 +101,8 @@ u32 poll32(nvr *n, u32 off, u32 mask, u32 want, u32 reads)
 /* Waits until `frames` vertical retraces have begun (input status 1, 3DAh bit 3), so that a screenshot the job takes
    after the program exits shows a frame scanned out after the change. Each wait is bounded by a count of port reads,
    not a time: a display that never retraces is logged. */
-void wait_retraces(unsigned frames)
+void
+wait_retraces(unsigned frames)
 {
     enum { SPINS = 5000000 };
     for (unsigned f = 0; f < frames; f++) {
@@ -111,17 +123,18 @@ void wait_retraces(unsigned frames)
 /* envytools docs/hw/bus/pmc.rst: INTR_LINE_HOST "provides a way to peek at the status of the output interrupt line.
    On NV1:GF100, 0 if the output line is active, 1 if inactive". INTR_EN bit 1 lets INTR bit 31 (the software
    interrupt, read-write) drive the line, bit 0 bits 30:0. The CPU's interrupts are off while the line is driven. */
-static void case_intr_line(nvr *n)
+static void
+case_intr_line(nvr *n)
 {
     static const char *src = "envytools pmc.rst INTR_LINE_HOST: 0 while INTA is active, 1 while inactive (NV1:GF100)";
-    const u32 en = rd32(n, 0x140), soft = rd32(n, 0x100) & 0x80000000u;
+    const u32          en = rd32(n, 0x140), soft = rd32(n, 0x100) & 0x80000000u;
 
     begin("greg-pmc-intr-ln-masked", src);
     plat_cli();
     wr32(n, 0x140, 0);
     wr32(n, 0x100, 0x80000000u);
     const u32 pending = rd32(n, 0x100);
-    const u32 masked = rd32(n, 0x160);
+    const u32 masked  = rd32(n, 0x160);
     wr32(n, 0x140, 2);
     const u32 driven = rd32(n, 0x160);
     wr32(n, 0x100, 0);
@@ -149,7 +162,8 @@ static void case_intr_line(nvr *n)
    set the VGA window writes RAMIN, and after POST PRAMIN 0 holds the ROM. The RIVA 128 ROMs do not do this. The
    copy is compared with PROM, read with the shadow off as NVIDIA's drivers and nouveau read it; POST patches a few
    bytes of its running image (far pointers, checksum), so up to 1% may differ. */
-static void case_rom_copy(nvr *n)
+static void
+case_rom_copy(nvr *n)
 {
     static const char *id = "greg-pramin-rom-copy";
     begin(id, "board ROM POST: CR1C bit 7 set, ROM copied to A000:0, cleared, 1850h bit 0 set (static disassembly)");
@@ -168,8 +182,8 @@ static void case_rom_copy(nvr *n)
         skip(n, id, "PROM holds no ROM image");
         return;
     }
-    const u32 len = blocks * 512 > 0x10000 ? 0x10000 : blocks * 512;
-    u32 differ = 0, first = 0xffffffffu;
+    const u32 len    = blocks * 512 > 0x10000 ? 0x10000 : blocks * 512;
+    u32       differ = 0, first = 0xffffffffu;
     for (u32 i = 0; i < len; i++)
         if (rd8(n, 0x300000 + i) != rd8(n, NV_PRAMIN + i)) {
             if (first == 0xffffffffu)
@@ -179,7 +193,7 @@ static void case_rom_copy(nvr *n)
     wr32(n, 0x1850, shadow);
     nvr_logf("  1850h %08x; ROM %u bytes; PRAMIN 0: %02x %02x %02x %02x; %u bytes differ, the first at %x", shadow, len,
              rd8(n, NV_PRAMIN), rd8(n, NV_PRAMIN + 1), rd8(n, NV_PRAMIN + 2), rd8(n, NV_PRAMIN + 3), differ, first);
-    const u32 sig = rd8(n, NV_PRAMIN) | (u32) rd8(n, NV_PRAMIN + 1) << 8 | (u32) rd8(n, NV_PRAMIN + 2) << 16;
+    const u32 sig  = rd8(n, NV_PRAMIN) | (u32) rd8(n, NV_PRAMIN + 1) << 8 | (u32) rd8(n, NV_PRAMIN + 2) << 16;
     const u32 want = 0xaa55u | blocks << 16;
     verdict(n, id, sig == want && differ * 100 <= len, "PRAMIN 0 signature and size byte (and <= 1% bytes off PROM)",
             want, sig);
@@ -190,14 +204,15 @@ static void case_rom_copy(nvr *n)
 /* envytools rnndb memory/nv10_pfb.xml, PRAMIN_WR_PROT (NV10:NV40): "If set, all writes to VRAM from address
    VRAM_SIZE-(MASK+1)*0x10000 until the end of VRAM other than via PRAMIN are ignored." Bit 0 ENABLE, bits 7:4
    MASK. MASK 1 protects the top 128 KiB, which PRAMIN 0-1FFFFh falls in whatever its block order. */
-static void case_wr_prot(nvr *n)
+static void
+case_wr_prot(nvr *n)
 {
     static const char *src = "envytools rnndb nv10_pfb.xml PRAMIN_WR_PROT: non-PRAMIN writes from size-(MASK+1)*64K ignored";
     if (n->chipset < 0x10 || !n->bar1) {
         skip(n, "greg-pfb-wr-prot", "PRAMIN_WR_PROT is listed for NV10 to NV40 only");
         return;
     }
-    const u32 size = n->vram;
+    const u32 size   = n->vram;
     const u32 inside = size - 0x18000, below = size - 0x20000 - 0x10, ramin = 0x18000;
     const u32 saved = rd32(n, 0x100214);
     const u32 v_in = vrd32(n, inside), v_below = vrd32(n, below), v_ramin = ramin_rd(n, ramin);
@@ -235,24 +250,26 @@ static void case_wr_prot(nvr *n)
    translated address. CFG0 (hwtest get_mc_config): WIDTH 20h = 32-bit (0 partition bits), 0 = 64-bit (1), 10h =
    128-bit (2); COLBITS 27:24 capped at 9; burst bit = TYPE (bit 0, DDR). Chips after NV10 swap the 16-byte halves
    of each 32-byte unit of a block with address bit 8 set when 2 + partition bits + burst bit > 4: 128-bit DDR. */
-static u32 tile_translate(u32 o, u32 pitch, u32 cfg0, u32 chipset, int swizzle_allowed)
+static u32
+tile_translate(u32 o, u32 pitch, u32 cfg0, u32 chipset, int swizzle_allowed)
 {
-    const u32 width = (cfg0 >> 4) & 3;
-    const u32 partbits = width == 2 ? 0 : width == 0 ? 1 : 2;
-    u32 colbits = (cfg0 >> 24) & 0xf;
+    const u32 width    = (cfg0 >> 4) & 3;
+    const u32 partbits = width == 2 ? 0 : width == 0 ? 1
+                                                     : 2;
+    u32       colbits  = (cfg0 >> 24) & 0xf;
     if (colbits > 9)
         colbits = 9;
     const u32 bankshift = 2 + partbits + colbits;
-    u32 p = pitch >> 8, shift = 0;
+    u32       p = pitch >> 8, shift = 0;
     while (!(p & 1))
         p >>= 1, shift++;
-    u32 x = o % pitch, y = o / pitch;
+    u32       x = o % pitch, y = o / pitch;
     const u32 ix = x & 0xff;
     x >>= 8;
     y >>= bankshift - 8;
-    const u32 iy = (o >> (shift + 8)) & ((1u << (bankshift - 8)) - 1);
-    u32 iaddr = ix | iy << 8;
-    u32 baddr = y * (pitch >> 8) + x;
+    const u32 iy    = (o >> (shift + 8)) & ((1u << (bankshift - 8)) - 1);
+    u32       iaddr = ix | iy << 8;
+    u32       baddr = y * (pitch >> 8) + x;
     if (y & 1)
         baddr ^= 1;
     if (swizzle_allowed && chipset > 0x10 && 2 + partbits + (cfg0 & 1) > 4 && (o & 0x100))
@@ -268,14 +285,15 @@ static u32 tile_translate(u32 o, u32 pitch, u32 cfg0, u32 chipset, int swizzle_a
 #define TILE_SIZE 0xf0000u
 static u32 tile_save[TILE_SIZE / 4];
 
-static void tile_pass(nvr *n, u32 cfg0, const char *cfgname)
+static void
+tile_pass(nvr *n, u32 cfg0, const char *cfgname)
 {
     static const u32 pitches[] = { 0x200, 0x600, 0x800, 0xa00 };
     for (unsigned k = 0; k < sizeof(pitches) / sizeof(pitches[0]); k++) {
-        const u32 pitch = pitches[k];
-        char id[64];
+        const u32   pitch = pitches[k];
+        char        id[64];
         const char *hex = "0123456789abcdef";
-        unsigned l = 0;
+        unsigned    l   = 0;
         for (const char *s = "greg-pfb-tile-"; *s; s++)
             id[l++] = *s;
         for (const char *s = cfgname; *s; s++)
@@ -285,16 +303,16 @@ static void tile_pass(nvr *n, u32 cfg0, const char *cfgname)
         id[l++] = hex[(pitch >> 8) & 15];
         id[l++] = '0';
         id[l++] = '0';
-        id[l] = 0;
+        id[l]   = 0;
         begin(id, "envytools nvhw/tile.c (PFB_NV10), checked on hardware by hwtest nv10_tile.cc test_format");
         wr32(n, 0x100244, TILE_BASE + TILE_SIZE - 1);
         wr32(n, 0x100248, pitch);
         wr32(n, 0x100240, TILE_BASE | 0x80000000u);
         u32 bad = 0, bad_swizzled = 0, as_unswizzled = 0, swizzled = 0, first = 0xffffffffu, first_got = 0;
         for (u32 o = 0; o < TILE_SIZE; o += 4) {
-            const u32 phys = tile_translate(o, pitch, cfg0, n->chipset, 1);
+            const u32 phys  = tile_translate(o, pitch, cfg0, n->chipset, 1);
             const u32 plain = tile_translate(o, pitch, cfg0, n->chipset, 0);
-            const u32 got = vrd32(n, TILE_BASE + o);
+            const u32 got   = vrd32(n, TILE_BASE + o);
             if (phys != plain)
                 swizzled++;
             if (got != (0xc0000000u | (TILE_BASE + phys))) {
@@ -304,7 +322,7 @@ static void tile_pass(nvr *n, u32 cfg0, const char *cfgname)
                 if (got == (0xc0000000u | (TILE_BASE + plain)))
                     as_unswizzled++;
                 if (first == 0xffffffffu) {
-                    first = o;
+                    first     = o;
                     first_got = got;
                 }
             }
@@ -318,7 +336,8 @@ static void tile_pass(nvr *n, u32 cfg0, const char *cfgname)
     }
 }
 
-static void case_tiling(nvr *n)
+static void
+case_tiling(nvr *n)
 {
     if (n->chipset < 0x10 || !n->bar1 || n->bar1_size < TILE_BASE + TILE_SIZE) {
         skip(n, "greg-pfb-tile", "PFB tile regions are NV10 and later");
@@ -394,17 +413,18 @@ static void case_tiling(nvr *n)
    checks bit 25 or nothing is not stated anywhere: those draws are INFO. The channel: PIO channel 0, RAMHT at
    10000h (nouveau's NV04 layout), a VRAM DMA object (3Dh), a 42h surface pair at 400000h (X8R8G8B8, pitch 100h),
    and a 4Ah GDI rectangle (word A operation SRCCOPY, word B 0E02h) filling 4x2 at (2,1). */
-#define H_VRAM 0x00001001u
-#define H_SURF 0x00001002u
-#define H_GDI  0x00001003u
-#define I_VRAM 0x12000u
-#define I_SURF 0x12010u
-#define I_GDI  0x12020u
+#define H_VRAM     0x00001001u
+#define H_SURF     0x00001002u
+#define H_GDI      0x00001003u
+#define I_VRAM     0x12000u
+#define I_SURF     0x12010u
+#define I_GDI      0x12020u
 #define SURF_BASE  0x400000u
 #define SURF_PITCH 0x100u
 static u32 ramin_save[0x3000 / 4];
 
-void ramht_put(nvr *n, u32 handle, u32 instance)
+void
+ramht_put(nvr *n, u32 handle, u32 instance)
 {
     u32 h = 0;
     for (u32 c = handle; c; c >>= 9)
@@ -413,7 +433,8 @@ void ramht_put(nvr *n, u32 handle, u32 instance)
     ramin_wr(n, RAMHT + h * 8 + 4, 0x80000000u | (1u << 16) | (instance >> 4));
 }
 
-int wait_graph(nvr *n)
+int
+wait_graph(nvr *n)
 {
     const u32 t0 = plat_ms();
     for (;;) {
@@ -426,21 +447,23 @@ int wait_graph(nvr *n)
     }
 }
 
-void graph_reset(nvr *n)
+void
+graph_reset(nvr *n)
 {
     const u32 en = rd32(n, 0x200);
     wr32(n, 0x200, en & ~0x1100u);
     wr32(n, 0x200, en | 0x1100u);
 }
 
-static u32 chan_ramin[0x3000 / 4];
+static u32       chan_ramin[0x3000 / 4];
 static const u32 chan_reg_list[] = { 0x140, 0x2140, 0x2210, 0x2214, 0x2218, 0x400080, 0x400084, 0x400088, 0x40008c,
                                      0x400140 };
-static u32 chan_regs[sizeof(chan_reg_list) / sizeof(chan_reg_list[0])], chan_pmc;
+static u32       chan_regs[sizeof(chan_reg_list) / sizeof(chan_reg_list[0])], chan_pmc;
 
 /* PFIFO for PIO channel 0 (nouveau nv04_fifo): the caches, pusher and puller go off before GET and then PUT are
    zeroed, so no stale CACHE1 entry is pulled whatever the reset left. */
-static void fifo_channel(nvr *n)
+static void
+fifo_channel(nvr *n)
 {
     wr32(n, 0x2500, 0);
     wr32(n, 0x3200, 0);
@@ -459,7 +482,8 @@ static void fifo_channel(nvr *n)
     wr32(n, 0x2500, 1);
 }
 
-void chan_open(nvr *n)
+void
+chan_open(nvr *n)
 {
     chan_pmc = rd32(n, 0x200);
     for (unsigned i = 0; i < sizeof(chan_reg_list) / sizeof(chan_reg_list[0]); i++)
@@ -472,7 +496,8 @@ void chan_open(nvr *n)
     fifo_channel(n);
 }
 
-void chan_close(nvr *n)
+void
+chan_close(nvr *n)
 {
     wr32(n, 0x2500, 0);
     wr32(n, 0x3200, 0);
@@ -493,7 +518,8 @@ void chan_close(nvr *n)
 
 /* nouveau nv04_gr_init and nv10_gr_init: DEBUG_0-2, CTX_CONTROL with the channel valid, CTX_USER channel 0, FIFO
    access on. The TNT keeps CTX_CONTROL and CTX_USER at 400170h/400174h, the NV10 family at 400144h/400148h. */
-void graph_channel(nvr *n, u32 debug3)
+void
+graph_channel(nvr *n, u32 debug3)
 {
     wr32(n, 0x400100, 0xffffffffu);
     wr32(n, 0x400140, 0);
@@ -516,7 +542,8 @@ void graph_channel(nvr *n, u32 debug3)
 }
 
 /* expect_patch: PATCH_EXCEPTION wanted (1) or not (0); expect_draw: 1, 0, or -1 when the source leaves it open. */
-static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expect_patch, int expect_draw)
+static void
+patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expect_patch, int expect_draw)
 {
     begin(id, "envytools rnndb nv4_pgraph.xml: PATCH_VALID, IGNORE_PATCHVALID (NV5-), NSOURCE PATCH_EXCEPTION");
     graph_reset(n);
@@ -528,8 +555,8 @@ static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expec
         ramin_wr(n, RAMHT + o, 0);
     const u32 objects[3][5] = {
         { I_VRAM, 0x0000303d, n->bar1_size - 1, 3, 3 },
-        { I_SURF, 0x00000042, 0, 0, 0 },
-        { I_GDI, word_a, 0x00000e02, 0, 0 },
+        { I_SURF, 0x00000042, 0,                0, 0 },
+        { I_GDI,  word_a,     0x00000e02,       0, 0 },
     };
     for (unsigned i = 0; i < 3; i++)
         for (unsigned w = 0; w < 4; w++)
@@ -563,7 +590,7 @@ static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expec
     nvr_logf("  DEBUG_3 %08x (read %08x) word A %08x: surface wait %d, draw wait %d; PGRAPH INTR %08x NSTATUS %08x "
              "NSOURCE %08x STATUS %08x; PFIFO INTR %08x; pixel (2,1) %08x, (0,0) %08x",
              debug3, rd32(n, 0x40008c), word_a, surf, done, intr, nstatus, nsource, status, fifo, pixel, outside);
-    const int patch = (nsource & 0x400) != 0;
+    const int patch          = (nsource & 0x400) != 0;
     const u32 expect_nsource = expect_patch ? 0x400 : 0;
     if (expect_draw < 0) {
         verdict(n, id, patch == expect_patch, "NSOURCE bit 10 PATCH_EXCEPTION", expect_nsource, nsource & 0x400);
@@ -582,7 +609,8 @@ static void patch_case(nvr *n, const char *id, u32 debug3, u32 word_a, int expec
              nsource, pixel, outside);
 }
 
-static void case_patch(nvr *n)
+static void
+case_patch(nvr *n)
 {
     if ((n->chipset != 4 && n->chipset != 5) || !n->bar1 || n->bar1_size <= SURF_BASE + 4 * SURF_PITCH) {
         skip(n, "greg-pgraph-patch", "PATCH_VALID as a draw check: TNT and TNT2");
@@ -616,7 +644,8 @@ static void case_patch(nvr *n)
    NVIDIA's drivers need is that they keep what is written: the RIVA 128 resource manager (Win9x 3.37 nv3rm) clears
    1084h bits 4:3 by read-modify-write, and the XP resource manager (29.57 nv4_mini, RMVideoResetDevice) sets 1084h
    bit 28 the same way. The case sets the driver's bits, reads them back and puts the register back. */
-static void case_pbus(nvr *n)
+static void
+case_pbus(nvr *n)
 {
     static const char *id = "greg-pbus-1084-rmw";
     begin(id, "nv3rm 3.37 (1084h bits 4:3) and nv4_mini 29.57 RMVideoResetDevice (bit 28): read-modify-write of 1084h");
@@ -643,7 +672,8 @@ static void case_pbus(nvr *n)
    what the reset clears; NVIDIA's drivers pulse bit 0 before every context restore (45.23: 1 then 0) and nouveau
    writes FFFFFFFFh then 0 at init. The case writes the three registers with FIFO access off, pulses DEBUG_0 as 45.23
    does and reads them back: checked on NV4 and NV5, logged (INFO) on NV10 and NV15. */
-static void case_debug0(nvr *n)
+static void
+case_debug0(nvr *n)
 {
     static const char *id = "greg-pgraph-debug0-reset";
     begin(id, "envytools hwtest pgraph_state.cc Nv4DebugARegister; NV10 family: no source (INFO)");
@@ -653,8 +683,8 @@ static void case_debug0(nvr *n)
     }
     static const u32 regs[3] = { 0x400508, 0x400524, 0x400640 };
     static const u32 vals[3] = { 0x00030000u, 0x12345678u, 0x00100000u };
-    const u32 access = rd32(n, 0x400720), debug0 = rd32(n, 0x400080);
-    u32 saved[3], before[3], after[3];
+    const u32        access = rd32(n, 0x400720), debug0 = rd32(n, 0x400080);
+    u32              saved[3], before[3], after[3];
     wr32(n, 0x400720, 0);
     for (unsigned i = 0; i < 3; i++) {
         saved[i] = rd32(n, regs[i]);
@@ -702,13 +732,14 @@ static void case_debug0(nvr *n)
    dma-pusher.rst: "On NV4, the DMA object has to be located in PCI or AGP memory") the same start must raise
    DMA_PUSHER (PFIFO INTR bit 12) with error 6, MEM_FAULT (DMA_STATE bits 31:29), suspend the pusher (DMA_PUSH bit
    12) and leave GET at 0. */
-#define PB_A    0x420000u
-#define PB_B    0x421000u
-#define PB_C    0x422000u
-#define I_PB    0x12030u
+#define PB_A 0x420000u
+#define PB_B 0x421000u
+#define PB_C 0x422000u
+#define I_PB 0x12030u
 static u32 pb_save[3 * 1024];
 
-static u32 pb_wait(nvr *n, u32 put)
+static u32
+pb_wait(nvr *n, u32 put)
 {
     wr32(n, 0x3240, put);
     const u32 t0 = plat_ms();
@@ -718,7 +749,8 @@ static u32 pb_wait(nvr *n, u32 put)
 }
 
 /* The pusher, PFIFO and the pushbuffer object as they were before the case, its three pages too. */
-static void pb_restore(nvr *n, u32 pmc, const u32 *obj)
+static void
+pb_restore(nvr *n, u32 pmc, const u32 *obj)
 {
     wr32(n, 0x2500, 0);
     wr32(n, 0x3220, 0);
@@ -734,16 +766,16 @@ static void pb_restore(nvr *n, u32 pmc, const u32 *obj)
         vwr32(n, PB_A + o, pb_save[o / 4]);
 }
 
-static void case_dma_tlb(nvr *n)
+static void
+case_dma_tlb(nvr *n)
 {
     static const char *src = "envytools rnndb nv4_pfifo.xml DMA_TLB_TAG/PTE; 323Ch as NVIDIA's RMs save and clear it";
     if (n->chipset < 4 || !n->bar1 || n->bar1_size < PB_C + 0x1000) {
-        skip(n, "greg-pfifo-dma-tlb", n->chipset < 4 ? "F3 is NV4 to NV15 (the RIVA 128 has its own TLB)"
-                                                     : "BAR1 does not reach the pushbuffer pages");
+        skip(n, "greg-pfifo-dma-tlb", n->chipset < 4 ? "F3 is NV4 to NV15 (the RIVA 128 has its own TLB)" : "BAR1 does not reach the pushbuffer pages");
         return;
     }
     const u32 pmc = rd32(n, 0x200);
-    u32 obj[4];
+    u32       obj[4];
     for (unsigned w = 0; w < 4; w++)
         obj[w] = ramin_rd(n, I_PB + 4 * w);
     for (u32 o = 0; o < 3 * 0x1000; o += 4)
@@ -828,9 +860,11 @@ static void case_dma_tlb(nvr *n)
     n->info += 4;
     nvr_logf("RESULT greg-pfifo-dma-tlb-tag INFO 3238h after page 0 %08x, after page 1 %08x", tag1, tag4);
     nvr_logf("RESULT greg-pfifo-dma-tlb-stale INFO after page 0's PTE changed under the cached entry: page %c",
-             (d2 >> 28) == 0xa ? 'A' : (d2 >> 28) == 0xc ? 'C' : '?');
+             (d2 >> 28) == 0xa ? 'A' : (d2 >> 28) == 0xc ? 'C'
+                                                         : '?');
     nvr_logf("RESULT greg-pfifo-dma-tlb-cleared INFO after software cleared 323Ch: page %c",
-             (d4 >> 28) == 0xa ? 'A' : (d4 >> 28) == 0xc ? 'C' : '?');
+             (d4 >> 28) == 0xa ? 'A' : (d4 >> 28) == 0xc ? 'C'
+                                                         : '?');
     nvr_logf("RESULT greg-pfifo-dma-tlb-tag-write INFO 3238h after writing 12345000h: %08x", tag_rb);
 }
 
@@ -844,27 +878,39 @@ static void case_dma_tlb(nvr *n)
    99h). Reads use CR38 values with bit 0 set, as the BIOS's do. The scratch dwords are PGRAPH's two pattern bitmaps
    (400610h, 400614h: plain 32-bit storage on NV1 and NV3, envytools hwtest pgraph_state.cc; the RIVA 128 has no
    PRAMIN at 700000h, mmio.rst) and video memory 1 MiB on, unused with no driver bound; each is put back. */
-enum { RMA_SIG, RMA_ADDR, RMA_DATA, RMA_PART, RMA_DATA_INC, RMA_PART_INC };
+enum { RMA_SIG,
+       RMA_ADDR,
+       RMA_DATA,
+       RMA_PART,
+       RMA_DATA_INC,
+       RMA_PART_INC };
 
 #define RMA_SIGNATURE 0x2b16d065u
 #define RMA_SCRATCH   0x400610u
 #define VRAM_SCRATCH  0x100000u
 
-static void rma_select(unsigned reg, int write) { crtc_wr(0x38, (u8) (reg << 1 | (write ? 1 : 0))); }
+static void
+rma_select(unsigned reg, int write)
+{
+    crtc_wr(0x38, (u8) (reg << 1 | (write ? 1 : 0)));
+}
 
-static u32 rma_in32(void)
+static u32
+rma_in32(void)
 {
     return plat_inb(0x3d0) | (u32) plat_inb(0x3d1) << 8 | (u32) plat_inb(0x3d2) << 16 | (u32) plat_inb(0x3d3) << 24;
 }
 
-static void rma_out32(u32 v)
+static void
+rma_out32(u32 v)
 {
     for (unsigned i = 0; i < 4; i++)
         plat_outb((u16) (0x3d0 + i), (u8) (v >> (8 * i)));
 }
 
 /* DATA at `addr` as the BIOS reads it: the high half first. */
-static u32 rma_read_bios(u32 addr)
+static u32
+rma_read_bios(u32 addr)
 {
     rma_select(RMA_ADDR, 1);
     rma_out32(addr);
@@ -874,7 +920,8 @@ static u32 rma_read_bios(u32 addr)
 }
 
 /* DATA_PARTIAL and DATA_INC on the scratch registers, skipped where they hold nothing. */
-static void rma_scratch_cases(nvr *n)
+static void
+rma_scratch_cases(nvr *n)
 {
     const u32 keep0 = rd32(n, RMA_SCRATCH), keep1 = rd32(n, RMA_SCRATCH + 4);
     begin("greg-nv3-rma-partial", "envytools prma.rst DATA_PARTIAL (8/16-bit accesses); the BIOS writes bytes with it");
@@ -912,7 +959,8 @@ static void rma_scratch_cases(nvr *n)
     wr32(n, RMA_SCRATCH + 4, keep1);
 }
 
-static void case_rma(nvr *n)
+static void
+case_rma(nvr *n)
 {
     static const char *src = "envytools prma.rst (SIG, ADDR, DATA, DATA_PARTIAL, *_INC on NV3) and nv3 pcrtc.rst (CR38)";
     if (n->chipset != 3) {
@@ -942,17 +990,17 @@ static void case_rma(nvr *n)
 
     begin("greg-nv3-rma-read", "ELSA BIOS C000:3663h-3736h: ADDR (CR38 3), DATA (CR38 5) from 3D2h before 3D0h");
     static const u32 regs[3] = { 0x000000, 0x100000, 0x101000 }; /* BOOT_0, PFB_BOOT_0, the straps */
-    int same = 1;
-    u32 want = 0, got = 0;
+    int              same    = 1;
+    u32              want = 0, got = 0;
     for (unsigned i = 0; i < 3; i++) {
-        const u32 bios = rma_read_bios(regs[i]);
+        const u32 bios    = rma_read_bios(regs[i]);
         const u32 ordered = rma_in32();
-        const u32 direct = rd32(n, regs[i]);
+        const u32 direct  = rd32(n, regs[i]);
         nvr_logf("  %06x: BAR0 %08x, DATA high half first %08x, low byte first %08x", regs[i], direct, bios, ordered);
         if (same && (bios != direct || ordered != direct)) {
             same = 0;
             want = direct;
-            got = bios != direct ? bios : ordered;
+            got  = bios != direct ? bios : ordered;
         }
     }
     verdict(n, "greg-nv3-rma-read", same, "DATA against BAR0", want, got);
@@ -993,7 +1041,8 @@ static void case_rma(nvr *n)
    access to the VGA memory area. A byte written through it must read back through the legacy window at the same
    address (/dev/mem), and the other way round. The address is 7F00h into the window GR06 maps (past an 80x25 text
    screen), put back after. */
-static void case_prmfb(nvr *n)
+static void
+case_prmfb(nvr *n)
 {
     static const char *id = "greg-nv3-prmfb";
     begin(id, "envytools rnndb nv_vga.xml PRMFB (A0000h, NV3-), nv1-vram.rst: host access to the VGA memory area");
@@ -1007,16 +1056,17 @@ static void case_prmfb(nvr *n)
     }
     static const u32 bases[4] = { 0, 0, 0x10000, 0x18000 };
     plat_outb(0x3ce, 6);
-    const u8 gr06 = plat_inb(0x3cf);
-    const u32 off = bases[(gr06 >> 2) & 3] + 0x7f00;
-    const u8 keep = n->vga[off];
+    const u8  gr06 = plat_inb(0x3cf);
+    const u32 off  = bases[(gr06 >> 2) & 3] + 0x7f00;
+    const u8  keep = n->vga[off];
     wr8(n, 0xa0000 + off, 0x5a);
     const u8 legacy = n->vga[off];
-    n->vga[off] = 0xa5;
-    const u8 bar0 = rd8(n, 0xa0000 + off);
-    n->vga[off] = keep;
+    n->vga[off]     = 0xa5;
+    const u8 bar0   = rd8(n, 0xa0000 + off);
+    n->vga[off]     = keep;
     nvr_logf("  GR06 %02x, window offset %05x: 5Ah through BAR0 reads %02x at A0000h + offset; A5h there reads %02x "
-             "through BAR0", gr06, off, legacy, bar0);
+             "through BAR0",
+             gr06, off, legacy, bar0);
     verdict(n, id, legacy == 0x5a && bar0 == 0xa5, "the legacy window and BAR0's PRMFB", 0x5aa5,
             (u32) legacy << 8 | bar0);
 }
@@ -1025,7 +1075,8 @@ static void case_prmfb(nvr *n)
    680504h-68050Fh a byte at a time (DATA_PARTIAL; NV4_TRACE of POST), and the drivers read the whole values back, so
    a register takes a byte lane alone (inferred). The case writes lane 2 of 1084h, which keeps every bit
    (greg-pbus-1084-rmw), then lanes 2-3 as a word, and puts it back. */
-static void case_lanes(nvr *n)
+static void
+case_lanes(nvr *n)
 {
     static const char *id = "greg-nv3-bar0-lanes";
     begin(id, "ELSA BIOS POST writes 100000h, 1084h, 680504h-68050Fh by bytes; the drivers read them whole (inferred)");
@@ -1047,7 +1098,8 @@ static void case_lanes(nvr *n)
 
 /* N3M012: the RIVA 128's PMC_ENABLE from reset is 11111111h, every engine on (NT4 nv3_mini stateMc). Read before
    any case writes the board; the BIOS's POST may have written it since, and then the value is logged (INFO). */
-static void case_nv3_enable_boot(nvr *n)
+static void
+case_nv3_enable_boot(nvr *n)
 {
     static const char *id = "greg-nv3-pmc-enable-boot";
     if (n->chipset != 3)
@@ -1060,7 +1112,8 @@ static void case_nv3_enable_boot(nvr *n)
         info(n, id, "PMC_ENABLE before any case, not the reset value (POST wrote it)", enable);
 }
 
-void nvr_run_registers(nvr *n)
+void
+nvr_run_registers(nvr *n)
 {
     case_nv3_enable_boot(n); /* first: PMC_ENABLE as no case has written it */
     case_rom_copy(n);        /* then PRAMIN as POST left it */
@@ -1092,7 +1145,8 @@ void nvr_run_registers(nvr *n)
    bit 7 and keeps the image in video memory. With the fbdev driver's mode up, this shows a 32x32 opaque red image
    (A1R5G5B5 FC00h) at (64,64) from the address the driver programmed, for the host to find in a screenshot, or
    hides it; either way it returns after two vertical retraces, so the job's screenshot is not a race. */
-void nvr_cursor(nvr *n, int on)
+void
+nvr_cursor(nvr *n, int on)
 {
     static const char *id = "greg-cursor-image";
     begin(id, "riva_hw.c/nv_hw.c NV_ARCH_04: CR30 bit 7 clear, image in instance memory at CR31 bits 7:2 << 11");
@@ -1101,8 +1155,8 @@ void nvr_cursor(nvr *n, int on)
         return;
     }
     crtc_wr(0x1f, 0x57);
-    const u8 cr2f = crtc_rd(0x2f), cr30 = crtc_rd(0x30), cr31 = crtc_rd(0x31);
-    const u32 addr = (u32) cr2f << 24 | (u32) (cr30 & 0x7f) << 17 | (u32) (cr31 & 0xfc) << 9;
+    const u8  cr2f = crtc_rd(0x2f), cr30 = crtc_rd(0x30), cr31 = crtc_rd(0x31);
+    const u32 addr  = (u32) cr2f << 24 | (u32) (cr30 & 0x7f) << 17 | (u32) (cr31 & 0xfc) << 9;
     const int ramin = !(cr30 & 0x80);
     nvr_logf("  CR2F %02x CR30 %02x CR31 %02x: the image at %s %x; 680300h %08x", cr2f, cr30, cr31,
              ramin ? "instance memory" : "VRAM", addr, rd32(n, 0x680300));

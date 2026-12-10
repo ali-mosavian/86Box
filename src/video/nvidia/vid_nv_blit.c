@@ -21,7 +21,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         return 0;
     nv_xy_take_size(d, cls, 0, data);
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
-    nv_2d_blit_t blit = { .pixel = NULL, .as_copied = 0 };
+    nv_2d_blit_t   blit      = { .pixel = NULL, .as_copied = 0 };
     nv_ctx_combine(d, context_a, &blit.combine);
     // The source is surface 1, with its DMA object and pitch.
     const uint32_t valid = nv_surface_2d_target(d, context_a, &blit.destination) | 0x202;
@@ -39,14 +39,14 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     nv_2d_rect_t clip;
     nv_ctx_clip(d, &clip);
     const nv_2d_surface_t *surfaces[2] = { &blit.destination, &blit.source };
-    const int clip_min[2] = { clip.left, clip.top };
-    const int clip_max[2] = { clip.right, clip.bottom };
-    int coords[2][2], lengths[2];
+    const int              clip_min[2] = { clip.left, clip.top };
+    const int              clip_max[2] = { clip.right, clip.bottom };
+    int                    coords[2][2], lengths[2];
     for (unsigned axis = 0; axis < 2; axis++) {
         int first = 0;
-        int end = (uint16_t) (data >> (axis * 16));
+        int end   = (uint16_t) (data >> (axis * 16));
         for (unsigned surface = 0; surface < 2; surface++) {
-            const int coord = nv_xy_vertex(d, !surface)[axis];
+            const int coord       = nv_xy_vertex(d, !surface)[axis];
             coords[surface][axis] = coord;
             if (coord < -first)
                 first = -coord;
@@ -72,21 +72,21 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         coords[1][axis] += first;
     }
 
-    blit.x = coords[0][0];
-    blit.y = coords[0][1];
+    blit.x        = coords[0][0];
+    blit.y        = coords[0][1];
     blit.source_x = coords[1][0];
     blit.source_y = coords[1][1];
-    blit.width = lengths[0];
-    blit.height = lengths[1];
+    blit.width    = lengths[0];
+    blit.height   = lengths[1];
     return nv_2d_blit(d, &blit);
 }
 
 const nv_class_t nv_blit_class = {
     .id               = NV4_BLIT_CLASS,
     .rules            = NV_CLASS_NOTIFY_DMA,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x19c,
-    .context          = { 0x184, 0x198 },
+    .context          = { 0x184, 0x198  },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_BLIT,
@@ -99,8 +99,8 @@ const nv_class_t nv_blit_class = {
 const nv_class_t nv1_blit_class = {
     .id               = NV1_BLIT_CLASS,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_NV1_STYLE,
-    .gpu_safe         = { 0, 0x1ffc },
-    .context          = { 0x184, 0x19c },
+    .gpu_safe         = { 0,     0x1ffc },
+    .context          = { 0x184, 0x19c  },
     .context_slots    = nv1_context_slots_blit,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_BLIT,
@@ -111,9 +111,9 @@ const nv_class_t nv15_blit_class = {
     .id               = NV15_BLIT_CLASS,
     .flip_base        = 8,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FLIP_HEAD | NV_CLASS_WAIT_IDLE,
-    .gpu_safe         = { 0, 0x1ffc },
+    .gpu_safe         = { 0,     0x1ffc },
     .surface2d_method = 0x19c,
-    .context          = { 0x184, 0x198 },
+    .context          = { 0x184, 0x198  },
     .context_slots    = nv10_context_slots_ifc,
     .operation_method = 0x2fc,
     .xy               = NV_XY_RENDER | NV_XY_BLIT,

@@ -53,7 +53,7 @@ nv4_bar_settle(nv_t *d, uint32_t offset, int fifo_write)
 static uint8_t
 nv4_bar0_readb(uint32_t addr, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d      = priv;
     const uint32_t offset = addr - d->bar[0];
     nv4_bar_settle(d, offset, 0);
     const uint8_t value = nv_mmio_read_register(d, offset);
@@ -66,7 +66,7 @@ nv4_bar0_readb(uint32_t addr, void *priv)
 static uint32_t
 nv4_bar0_readl(uint32_t addr, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d      = priv;
     const uint32_t offset = addr - d->bar[0];
     nv4_bar_settle(d, offset, 0);
     // The byte-addressed mirrors and unaligned accesses retain lane semantics.
@@ -85,7 +85,7 @@ nv4_bar0_readl(uint32_t addr, void *priv)
 static void
 nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d      = priv;
     const uint32_t offset = addr - d->bar[0];
     if (d->trace_bus)
         always_log("NV MMIO W BAR0 off=%08x size=1 value=%02x\n", offset, value);
@@ -101,7 +101,7 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
 static void
 nv4_bar0_writel(uint32_t addr, uint32_t value, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d      = priv;
     const uint32_t offset = addr - d->bar[0];
     if (d->trace)
         pclog("NV4 BAR0 WRITE %08x %08x\n", offset, value);
@@ -224,9 +224,9 @@ nv_bar1_write(nv_t *d, uint32_t bar_offset, uint8_t value)
 static uint8_t
 nv4_bar1_readb(uint32_t addr, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d          = priv;
     const uint32_t bar_offset = addr - d->bar[1];
-    const uint8_t value = nv_bar1_read(d, bar_offset);
+    const uint8_t  value      = nv_bar1_read(d, bar_offset);
     if (d->trace_bus)
         always_log("NV MMIO R BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 0, bar_offset, 1, value);
@@ -236,7 +236,7 @@ nv4_bar1_readb(uint32_t addr, void *priv)
 static void
 nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
 {
-    nv_t *d = priv;
+    nv_t          *d          = priv;
     const uint32_t bar_offset = addr - d->bar[1];
     if (d->trace_bus)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
@@ -340,7 +340,7 @@ enum {
 static uint8_t
 nv4_port_in(uint16_t port, void *priv)
 {
-    nv_t *d = priv;
+    nv_t         *d     = priv;
     const uint8_t value = nv_vga_in(port, d);
     nv_trace_access(d->inputs, NV_TRACE_PORT, 0, port, 1, value);
     return value;
@@ -357,7 +357,7 @@ nv4_port_out(uint16_t port, uint8_t value, void *priv)
 static uint8_t
 nv4_config_read(int func, int addr, int len, void *priv)
 {
-    nv_t *d = priv;
+    nv_t         *d     = priv;
     const uint8_t value = nv_pci_read(func, addr, len, d);
     nv_trace_access(d->inputs, NV_TRACE_PCI, 0, ((uint32_t) func << 8) | addr, 1, value);
     return value;
@@ -374,7 +374,7 @@ nv4_config_write(int func, int addr, int len, uint8_t value, void *priv)
 static uint8_t
 nv4_vga_readb(uint32_t addr, void *priv)
 {
-    svga_t *s = priv;
+    svga_t       *s     = priv;
     const uint8_t value = s->read(addr, s);
     nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 0, addr, 1, value);
     return value;
@@ -383,7 +383,7 @@ nv4_vga_readb(uint32_t addr, void *priv)
 static uint16_t
 nv4_vga_readw(uint32_t addr, void *priv)
 {
-    svga_t *s = priv;
+    svga_t        *s     = priv;
     const uint16_t value = s->readw(addr, s);
     nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 0, addr, 2, value);
     return value;
@@ -392,7 +392,7 @@ nv4_vga_readw(uint32_t addr, void *priv)
 static uint32_t
 nv4_vga_readl(uint32_t addr, void *priv)
 {
-    svga_t *s = priv;
+    svga_t        *s     = priv;
     const uint32_t value = s->readl(addr, s);
     nv_trace_access(((nv_t *) s->priv)->inputs, NV_TRACE_VGA, 0, addr, 4, value);
     return value;
@@ -477,9 +477,12 @@ nv_device_update_vga_window(nv_t *d)
     const int ramin = nv_vga_ramin_window(d);
     mem_mapping_set_handler(&s->mapping, trace ? nv4_vga_readb : s->read, trace ? nv4_vga_readw : s->readw,
                             trace ? nv4_vga_readl : s->readl,
-                            ramin ? nv4_vga_ramin_writeb : trace ? nv4_vga_writeb : s->write,
-                            ramin ? nv4_vga_ramin_writew : trace ? nv4_vga_writew : s->writew,
-                            ramin ? nv4_vga_ramin_writel : trace ? nv4_vga_writel : s->writel);
+                            ramin ? nv4_vga_ramin_writeb : trace ? nv4_vga_writeb
+                                                                 : s->write,
+                            ramin ? nv4_vga_ramin_writew : trace ? nv4_vga_writew
+                                                                 : s->writew,
+                            ramin ? nv4_vga_ramin_writel : trace ? nv4_vga_writel
+                                                                 : s->writel);
 }
 
 static void
@@ -518,17 +521,22 @@ nv4_vblank_event(svga_t *s)
 static uint32_t
 nv4_replay_read(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size)
 {
-    nv_t *d = priv;
+    nv_t   *d = priv;
     svga_t *s = &d->svga;
     switch (space) {
         case NV_TRACE_BAR0:
             if (d->chip->bar0_lanes)
                 return nv_bar0_read_lanes(d, d->bar[0] + addr, size);
             return size == 4 ? nv4_bar0_readl(d->bar[0] + addr, d) : nv4_bar0_readb(d->bar[0] + addr, d);
-        case NV_TRACE_BAR1: return nv4_bar1_readb(d->bar[1] + addr, d);
-        case NV_TRACE_PORT: return nv_vga_in(addr, d);
-        case NV_TRACE_PCI: return nv_pci_read(addr >> 8, addr & 0xff, 1, d);
-        case NV_TRACE_VGA: return size == 4 ? s->readl(addr, s) : size == 2 ? s->readw(addr, s) : s->read(addr, s);
+        case NV_TRACE_BAR1:
+            return nv4_bar1_readb(d->bar[1] + addr, d);
+        case NV_TRACE_PORT:
+            return nv_vga_in(addr, d);
+        case NV_TRACE_PCI:
+            return nv_pci_read(addr >> 8, addr & 0xff, 1, d);
+        case NV_TRACE_VGA:
+            return size == 4 ? s->readl(addr, s) : size == 2 ? s->readw(addr, s)
+                                                             : s->read(addr, s);
     }
     return 0;
 }
@@ -536,7 +544,7 @@ nv4_replay_read(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size
 static void
 nv4_replay_write(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size, uint32_t value)
 {
-    nv_t *d = priv;
+    nv_t   *d = priv;
     svga_t *s = &d->svga;
     switch (space) {
         case NV_TRACE_BAR0:
@@ -547,9 +555,15 @@ nv4_replay_write(void *priv, nv_trace_space_t space, uint32_t addr, unsigned siz
             else
                 nv4_bar0_writeb(d->bar[0] + addr, value, d);
             break;
-        case NV_TRACE_BAR1: nv4_bar1_writeb(d->bar[1] + addr, value, d); break;
-        case NV_TRACE_PORT: nv_vga_out(addr, value, d); break;
-        case NV_TRACE_PCI: nv_pci_write(addr >> 8, addr & 0xff, 1, value, d); break;
+        case NV_TRACE_BAR1:
+            nv4_bar1_writeb(d->bar[1] + addr, value, d);
+            break;
+        case NV_TRACE_PORT:
+            nv_vga_out(addr, value, d);
+            break;
+        case NV_TRACE_PCI:
+            nv_pci_write(addr >> 8, addr & 0xff, 1, value, d);
+            break;
         case NV_TRACE_VGA:
             if (nv_vga_ramin_window(d))
                 nv_vga_ramin_write(d, addr, value, size);
@@ -582,7 +596,9 @@ nv4_replay_event(void *priv, unsigned id)
             timer_disable(&d->graph_event);
             d->chip->engines->graph_timer(d);
             break;
-        case NV4_EVENT_VBLANK: nv_pcrtc_vblank(&d->svga); break;
+        case NV4_EVENT_VBLANK:
+            nv_pcrtc_vblank(&d->svga);
+            break;
     }
 }
 
@@ -604,7 +620,7 @@ void
 nv_device_update_mappings(nv_t *d)
 {
     const int powered = !d->pci[NV10_PCI_PM_CONTROL];
-    const int memory = powered && (d->pci[4] & PCI_COMMAND_MEM);
+    const int memory  = powered && (d->pci[4] & PCI_COMMAND_MEM);
     // VGA_ENABLE (54h) bit 0 clear: no legacy VGA memory or ports; the BAR0 aliases of the VGA registers still work.
     const int vga = !d->chip->pci_vga_enable || (d->pci[NV4_PCI_VGA_ENABLE] & 1);
     if (memory && vga)
@@ -612,9 +628,9 @@ nv_device_update_mappings(nv_t *d)
     else
         mem_mapping_disable(&d->svga.mapping);
     // BAR0 decodes in D3 too: NVIDIA's drivers leave D3 by writing D0 to PMCSR's mirror at 1864h.
-    mem_mapping_t *maps[] = { &d->mmio, &d->linear };
-    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->chip->bar1_size };
-    const int decodes[] = { d->pci[4] & PCI_COMMAND_MEM, memory };
+    mem_mapping_t *maps[]    = { &d->mmio, &d->linear };
+    const uint32_t sizes[]   = { NV4_APERTURE_SIZE, d->chip->bar1_size };
+    const int      decodes[] = { d->pci[4] & PCI_COMMAND_MEM, memory };
     for (unsigned i = 0; i < 2; i++) {
         if (decodes[i] && d->bar[i])
             mem_mapping_set_addr(maps[i], d->bar[i], sizes[i]);
@@ -622,9 +638,7 @@ nv_device_update_mappings(nv_t *d)
             mem_mapping_disable(maps[i]);
     }
 
-    const uint32_t rom_base = ((uint32_t) d->pci[0x33] << 24) |
-                              ((uint32_t) d->pci[0x32] << 16) |
-                              ((uint32_t) d->pci[0x31] << 8);
+    const uint32_t rom_base = ((uint32_t) d->pci[0x33] << 24) | ((uint32_t) d->pci[0x32] << 16) | ((uint32_t) d->pci[0x31] << 8);
     if (memory && (d->pci[0x30] & 1) && rom_base)
         mem_mapping_set_addr(&d->rom.mapping, rom_base, d->chip->rom_size);
     else
@@ -650,13 +664,13 @@ static void
 nv_device_power_on(nv_t *d)
 {
     const nv_chip_t *chip = d->chip;
-    d->ptimer_tsc = tsc;
-    d->ptimer_div = chip->ptimer_divider;
-    d->ptimer_mul = chip->ptimer_multiplier;
-    d->pmc_enable = chip->pmc_enable_reset;
-    d->strap = chip->strap;
-    d->fb_boot = chip->pfb_boot;
-    d->fb_config[0] = chip->pfb_config_reset;
+    d->ptimer_tsc         = tsc;
+    d->ptimer_div         = chip->ptimer_divider;
+    d->ptimer_mul         = chip->ptimer_multiplier;
+    d->pmc_enable         = chip->pmc_enable_reset;
+    d->strap              = chip->strap;
+    d->fb_boot            = chip->pfb_boot;
+    d->fb_config[0]       = chip->pfb_config_reset;
     // CR1F's power-on state is not documented: the model starts unlocked. SR06 starts locked.
     d->crtc_unlocked = chip->crtc_lock == NV_CRTC_LOCK_CR1F ? 3 : 0;
     for (unsigned i = 0; i < 4; i++)
@@ -699,7 +713,8 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     if (chip->engines->init)
         chip->engines->init(d);
     if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
-                 MEM_MAPPING_EXTERNAL) < 0) {
+                 MEM_MAPPING_EXTERNAL)
+        < 0) {
         nv_pfb_close(d);
         free(d);
         return NULL;
@@ -707,14 +722,14 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
 
     // NV4_TRACE, or the RIVA 128's old name for it.
     const char *trace = getenv("NV4_TRACE") ? getenv("NV4_TRACE") : getenv("NV3_TRACE");
-    d->trace_errors = trace != NULL;
-    d->trace = trace && strcmp(trace, "errors");
-    d->trace_bus = getenv("BOX_VIDEO_TRACE") != NULL;
+    d->trace_errors   = trace != NULL;
+    d->trace          = trace && strcmp(trace, "errors");
+    d->trace_bus      = getenv("BOX_VIDEO_TRACE") != NULL;
     nv_device_power_on(d);
 
     if (chip->ddc) {
         d->ddc_gpio = i2c_gpio_init("ddc_nv4");
-        d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
+        d->ddc      = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     }
     if (chip->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
@@ -738,10 +753,10 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         chip->pvideo->reset(d);
     d->software_3d = !nv_device_option(info, "gpu", 1);
     nv_gfx3d_init(d);
-    d->svga.conv_16to32 = nv_vga_direct_color;
+    d->svga.conv_16to32    = nv_vga_direct_color;
     d->svga.vsync_callback = nv_vga_vsync;
     d->svga.line_callback  = nv_vga_line;
-    d->svga.vblank_start = nv4_vblank_event;
+    d->svga.vblank_start   = nv4_vblank_event;
     timer_add(&d->dma_event, nv4_dma_timer, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_timer, d, 0);
     timer_add(&d->graph_event, nv4_graph_timer, d, 0);
@@ -794,7 +809,7 @@ nv_device_dump_vram(nv_t *d)
 void
 nv_device_reset(void *priv)
 {
-    nv_t *d = priv;
+    nv_t               *d       = priv;
     const nv_engines_t *engines = d->chip->engines;
     nv_pgraph_settle(d);
     nv_gfx3d_flush(d);
@@ -813,15 +828,15 @@ nv_device_reset(void *priv)
     memset(d->pfb, 0, sizeof(d->pfb));
     memset(d->kept, 0, sizeof(d->kept));
     d->pbus_intr = d->pbus_intr_enable = d->pmc_soft_intr = 0;
-    d->crtc_unlocked = 0;
-    d->ar13 = 0;
+    d->crtc_unlocked                                      = 0;
+    d->ar13                                               = 0;
     d->pramdac_video_intr = d->pramdac_video_intr_enable = 0;
     memset(d->nv3.prm, 0, sizeof(d->nv3.prm));
     memset(d->pmedia, 0, sizeof(d->pmedia));
     d->ramdac_general = d->ramdac_test_control = d->fp_tg_control = d->fp_debug_0 = 0;
     d->pmc_intr_enable = d->ptimer_alarm = d->ptimer_intr = d->ptimer_intr_enable = 0;
-    d->ptimer_ticks = 0;
-    d->ptimer_fraction = 0.0;
+    d->ptimer_ticks                                                               = 0;
+    d->ptimer_fraction                                                            = 0.0;
     d->pcrtc_intr = d->pcrtc_intr_enable = d->pcrtc_start = d->pcrtc_config = d->pcrtc_gpio = 0;
     d->cursor_offset = d->cursor_config = d->cursor_position = d->cursor_sync = 0;
     if (engines->fifo_reset)
@@ -882,6 +897,6 @@ nv_device_speed_changed(void *priv)
 void
 nv_device_force_redraw(void *priv)
 {
-    nv_t *d = priv;
+    nv_t *d            = priv;
     d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }

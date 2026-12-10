@@ -31,7 +31,7 @@ typedef enum {
 } nv_trace_space_t;
 
 typedef struct {
-    void *priv;
+    void    *priv;
     uint32_t board;
     uint32_t (*read)(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size);
     void (*write)(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size, uint32_t value);
@@ -42,7 +42,7 @@ typedef struct {
     /* Writes the frames a digest shows as images whose paths start with `prefix`. */
     void (*frame)(void *priv, const char *prefix);
     const uint8_t *vram;
-    uint32_t vram_size;
+    uint32_t       vram_size;
 } nv_trace_device_t;
 
 typedef struct nv_trace nv_trace_t;

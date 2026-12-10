@@ -10,12 +10,13 @@
 /* nouveau nvkm/engine/device/base.c decodes BOOT_0 (nvreg_linux.c chipset_of); the PCI device IDs of pci.ids give the
    family each board must decode to: 0018h/0019h RIVA 128 (03h), 0020h TNT (04h), 0028h-002Fh TNT2 (05h),
    0100h-0103h GeForce 256 (10h), 0150h-0153h GeForce2 GTS (15h). */
-static void case_boot0(nvr *n)
+static void
+case_boot0(nvr *n)
 {
     static const char *id = "greg-pmc-boot0";
     begin(id, "nouveau device/base.c BOOT_0 decoding against the board's PCI device ID (pci.ids)");
-    const u32 dev = plat_cfg_rd(2, 2);
-    u32 want = 0;
+    const u32 dev  = plat_cfg_rd(2, 2);
+    u32       want = 0;
     if (dev == 0x18 || dev == 0x19)
         want = 3;
     else if (dev == 0x20)
@@ -34,17 +35,19 @@ static void case_boot0(nvr *n)
 
 /* PLL output in Hz: crystal * N / M >> P, coefficients M 7:0, N 15:8, P 18:16 (envytools pramdac, xf86-video-nv
    nv_hw.c). The product fits 32 bits for an 8-bit N. */
-static u32 pll_hz(nvr *n, u32 reg, u32 crystal)
+static u32
+pll_hz(nvr *n, u32 reg, u32 crystal)
 {
     const u32 c = rd32(n, reg), m = c & 0xff, nn = (c >> 8) & 0xff, p = (c >> 16) & 7;
     return m ? (crystal / m * nn) >> p : 0;
 }
 
 /* TIME advance per millisecond of guest time, over at least `ms` of PTIMER reads (the reads are the activity). */
-static u32 time_per_ms(nvr *n, u32 ms)
+static u32
+time_per_ms(nvr *n, u32 ms)
 {
     const u32 t0 = plat_ms(), l0 = rd32(n, 0x9400);
-    u32 t1 = t0;
+    u32       t1 = t0;
     while (t1 - t0 < ms)
         (void) rd32(n, 0x9400), t1 = plat_ms();
     const u32 l1 = rd32(n, 0x9400);
@@ -52,10 +55,11 @@ static u32 time_per_ms(nvr *n, u32 ms)
 }
 
 /* Reads INTR (9100h) until bit 0 sets or `ms` pass; returns the last value. */
-static u32 alarm_wait(nvr *n, u32 ms)
+static u32
+alarm_wait(nvr *n, u32 ms)
 {
     const u32 t0 = plat_ms();
-    u32 v = rd32(n, 0x9100);
+    u32       v  = rd32(n, 0x9100);
     while (!(v & 1) && plat_ms() - t0 < ms)
         v = rd32(n, 0x9100);
     return v;
@@ -68,11 +72,12 @@ static u32 alarm_wait(nvr *n, u32 ms)
    initTmr); the crystal is 14.318 MHz with strap bit 6 set, else 13.5 MHz (xf86-video-nv nv_setup.c). PMC_ENABLE
    bit 16 gates the alarm latch on NV4 and later while TIME keeps counting (nvidia-nv15-bus.md "Engine enables").
    PMC INTR_EN bit 0 drives INTA (160h reads 0) from a pending engine interrupt (envytools pmc.rst). */
-static void case_ptimer(nvr *n)
+static void
+case_ptimer(nvr *n)
 {
     static const char *src = "nvidia-nv15-bus.md PTIMER; envytools ptimer.xml; 29.57 initTmr/tmrService; NT4 nv3_mini";
-    const u32 div = rd32(n, 0x9200), mul = rd32(n, 0x9210), en = rd32(n, 0x9140), alarm = rd32(n, 0x9420);
-    const u32 pmc_en = rd32(n, 0x140), pmc = rd32(n, 0x200);
+    const u32          div = rd32(n, 0x9200), mul = rd32(n, 0x9210), en = rd32(n, 0x9140), alarm = rd32(n, 0x9420);
+    const u32          pmc_en = rd32(n, 0x140), pmc = rd32(n, 0x200);
     nvr_logf("  PTIMER as found: DIV %08x MUL %08x INTR_EN %08x ALARM %08x INTR %08x", div, mul, en, alarm,
              rd32(n, 0x9100));
 
@@ -108,7 +113,7 @@ static void case_ptimer(nvr *n)
     begin("greg-ptimer-clock-mul", src);
     verdict(n, "greg-ptimer-clock-mul", mul_rb == 1, "CLOCK_MUL after writing ABCD0001h", 1, mul_rb);
 
-    const u32 straps = rd32(n, 0x101000);
+    const u32 straps  = rd32(n, 0x101000);
     const u32 crystal = (straps & 0x40) ? 14318180u : 13500000u;
     const u32 nvclk = pll_hz(n, 0x680500, crystal), mclk = pll_hz(n, 0x680504, crystal);
     const u32 got = time_per_ms(n, 40);
@@ -148,7 +153,7 @@ static void case_ptimer(nvr *n)
     wr32(n, 0x9400, 0xfffff000u);
     wr32(n, 0x9420, 0x00001000u);
     const u32 alarm_rb = rd32(n, 0x9420);
-    const u32 intr = alarm_wait(n, 100);
+    const u32 intr     = alarm_wait(n, 100);
     const u32 at = rd32(n, 0x9400), pmc_intr = rd32(n, 0x100);
     nvr_logf("  ALARM %08x (read %08x): INTR %08x with TIME_LOW %08x, PMC INTR %08x", 0x1000, alarm_rb, intr, at,
              pmc_intr);
@@ -186,7 +191,7 @@ static void case_ptimer(nvr *n)
         const u32 t0 = rd32(n, 0x9400);
         wr32(n, 0x9420, t0 + 0x4000);
         wr32(n, 0x200, pmc & ~0x10000u);
-        u32 t = rd32(n, 0x9400);
+        u32       t     = rd32(n, 0x9400);
         const u32 start = plat_ms();
         while (t - t0 < 0x10000 && plat_ms() - start < 100)
             t = rd32(n, 0x9400);
@@ -214,10 +219,11 @@ static void case_ptimer(nvr *n)
    bits clear. 1104h/1144h (GPIO, nouveau gpio/nv10.c) are not modelled: logged. PMEDIA (envytools pmc.xml, PMC bit
    4): INTR 200100h is write-1-to-clear and INTR_EN 200140h keeps the bits NVIDIA's 45.23 media port code enables
    (0, 4, 8, 12). */
-static void case_pbus_pmedia(nvr *n)
+static void
+case_pbus_pmedia(nvr *n)
 {
     static const char *src = "envytools pbus.xml INTR/INTR_EN; 71.86 nv-kernel PBUS code (bits 4, 8)";
-    const u32 en = rd32(n, 0x1140);
+    const u32          en  = rd32(n, 0x1140);
     wr32(n, 0x1140, 0xffffffffu);
     const u32 all = rd32(n, 0x1140);
     wr32(n, 0x1140, en);
@@ -243,7 +249,7 @@ static void case_pbus_pmedia(nvr *n)
     }
 
     static const char *msrc = "envytools pmc.xml PMEDIA (PMC bit 4); 45.23 media port code INTR/INTR_EN";
-    const u32 men = rd32(n, 0x200140);
+    const u32          men  = rd32(n, 0x200140);
     wr32(n, 0x200140, 0x1111);
     const u32 men_rb = rd32(n, 0x200140);
     wr32(n, 0x200100, 0xffffffffu);
@@ -261,13 +267,14 @@ static void case_pbus_pmedia(nvr *n)
 /* envytools pmc.xml: ENABLE (200h) is read-write; clearing an engine's bit holds it in reset. What the reset leaves
    in each register is not documented (29.57 mcPowerChipSoftReset and NT4 nv3_mini stateMc only toggle the bits), so
    the state after a toggle is logged. Bit 20 (PFB) is not toggled: the board's memory sits behind it. */
-static void case_pmc_enable(nvr *n)
+static void
+case_pmc_enable(nvr *n)
 {
     static const char *id = "greg-pmc-enable-readback";
     begin(id, "envytools pmc.xml ENABLE: read-write engine bits");
     const u32 pmc = rd32(n, 0x200);
     wr32(n, 0x200, pmc & ~0x10u);
-    const u32 off = rd32(n, 0x200);
+    const u32 off    = rd32(n, 0x200);
     const u32 pmedia = rd32(n, 0x200140);
     wr32(n, 0x200, pmc | 0x10u);
     const u32 on = rd32(n, 0x200);
@@ -275,8 +282,9 @@ static void case_pmc_enable(nvr *n)
     nvr_logf("  ENABLE %08x; bit 4 cleared %08x, set %08x; PMEDIA INTR_EN while held %08x", pmc, off, on, pmedia);
     verdict(n, id, !(off & 0x10) && (on & 0x10), "ENABLE bit 4 (PMEDIA) cleared then set", 0x10, on & 0x10);
     /* PGRAPH state across its reset: INTR_EN */
-    const u32 ien = rd32(n, 0x400140);
-    const u32 ien_mask = n->chipset == 3 ? 0x11111111u : is_tnt(n) ? 0x11311u : 0x1113711u;
+    const u32 ien      = rd32(n, 0x400140);
+    const u32 ien_mask = n->chipset == 3 ? 0x11111111u : is_tnt(n) ? 0x11311u
+                                                                   : 0x1113711u;
     wr32(n, 0x400140, ien_mask);
     wr32(n, 0x200, pmc & ~0x1000u);
     const u32 held = rd32(n, 0x400140);
@@ -286,7 +294,8 @@ static void case_pmc_enable(nvr *n)
     const u32 after = rd32(n, 0x400140);
     wr32(n, 0x400140, ien);
     nvr_logf("  PGRAPH INTR_EN %08x; with ENABLE bit 12 clear: reads %08x, after writing 1 %08x; after the bit is set "
-             "again %08x", ien_mask, held, held_write, after);
+             "again %08x",
+             ien_mask, held, held_write, after);
     info(n, "greg-pmc-enable-pgraph-reset", "PGRAPH INTR_EN after an ENABLE bit 12 toggle (reset values undocumented)",
          after);
     info(n, "greg-pmc-enable-pgraph-held", "PGRAPH INTR_EN write while ENABLE bit 12 is clear", held_write);
@@ -298,10 +307,11 @@ static void case_pmc_enable(nvr *n)
    decodes BAR0 (PCI 2.2; nvidia-nv15-bus.md "Header and NVIDIA registers"); BAR sizes by writing all ones (BAR0 16
    MiB; BAR1 16 MiB on NV3/NV4, 32 MiB on NV5, 128 MiB on NV10/NV15; the ROM BAR 32 KiB on NV3/NV4, 64 KiB later).
    40h is a writable alias of the subsystem ID at 2Ch (envytools pci.xml SUBSYSTEM_ID_WR). */
-static void case_pci(nvr *n)
+static void
+case_pci(nvr *n)
 {
     static const char *src = "PCI 2.2 header; nvidia-nv15-bus.md Header and NVIDIA registers; envytools pci.xml";
-    const u32 cmd = plat_cfg_rd(4, 2);
+    const u32          cmd = plat_cfg_rd(4, 2);
     if (cmd == 0xffffffffu) {
         skip(n, "greg-pci", "no configuration space access");
         return;
@@ -338,7 +348,7 @@ static void case_pci(nvr *n)
 
     /* BAR sizing with decode off, as the kernel does it */
     static const u32 bar_reg[3] = { 0x10, 0x14, 0x30 };
-    u32 size[3];
+    u32              size[3];
     plat_cfg_wr(4, cmd & ~3u, 2);
     for (unsigned i = 0; i < 3; i++) {
         const u32 old = plat_cfg_rd(bar_reg[i], 4);
@@ -347,8 +357,9 @@ static void case_pci(nvr *n)
         plat_cfg_wr(bar_reg[i], old, 4);
     }
     plat_cfg_wr(4, cmd, 2);
-    const u32 bar1_want = n->chipset <= 4 ? 0xff000008u : n->chipset == 5 ? 0xfe000008u : 0xf8000008u;
-    const u32 rom_want = n->chipset <= 4 ? 0xffff8000u : 0xffff0000u;
+    const u32 bar1_want = n->chipset <= 4 ? 0xff000008u : n->chipset == 5 ? 0xfe000008u
+                                                                          : 0xf8000008u;
+    const u32 rom_want  = n->chipset <= 4 ? 0xffff8000u : 0xffff0000u;
     nvr_logf("  sized: BAR0 %08x BAR1 %08x ROM %08x; BOOT_0 after %08x", size[0], size[1], size[2], rd32(n, 0));
     begin("greg-pci-bar0-size", src);
     verdict(n, "greg-pci-bar0-size", size[0] == 0xff000000u, "BAR0 after writing FFFFFFFFh (16 MiB, memory)",
@@ -370,7 +381,7 @@ static void case_pci(nvr *n)
     verdict(n, "greg-pci-subsystem-alias", sub_new == 0x5a5a1234u, "2Ch after writing 40h", 0x5a5a1234u, sub_new);
 
     const u32 status = plat_cfg_rd(6, 2);
-    u32 caps = 0;
+    u32       caps   = 0;
     if (status & 0x10)
         for (u32 p = plat_cfg_rd(0x34, 1) & 0xfc, k = 0; p && k < 8; p = plat_cfg_rd(p + 1, 1) & 0xfc, k++)
             caps = caps << 8 | plat_cfg_rd(p, 1);
@@ -384,7 +395,8 @@ static void case_pci(nvr *n)
    the 64 KiB block; instance memory is reached at BAR1 C00000h. NV4 and later (envytools prma.rst): CR38 selects
    what ports 3D0h-3D3h reach, 1 the signature 2B16D065h, 3 the address, 5 a read and 7 a write of BAR0 (address
    bit 24 clear) or VRAM. */
-static void case_pramin(nvr *n)
+static void
+case_pramin(nvr *n)
 {
     if (n->chipset == 3) {
         begin("greg-prom-nv3", "NT4 nv3_mini NVIsPresent: PROM 110000h holds the 32 KiB ROM, repeated");
@@ -407,8 +419,8 @@ static void case_pramin(nvr *n)
                 "RAMIN word through BAR1 C00000h (VRAM at the same offset untouched)", 0x5aa5c33cu, got);
         return;
     }
-    static const char *src = "envytools prma.rst: CR38 1 signature, 3 address, 5 read, 7 write over ports 3D0h-3D3h";
-    const u8 lock = crtc_rd(0x1f), cr38 = (crtc_wr(0x1f, 0x57), crtc_rd(0x38));
+    static const char *src  = "envytools prma.rst: CR38 1 signature, 3 address, 5 read, 7 write over ports 3D0h-3D3h";
+    const u8           lock = crtc_rd(0x1f), cr38 = (crtc_wr(0x1f, 0x57), crtc_rd(0x38));
     crtc_wr(0x38, 1);
     const u32 sig = plat_inl(0x3d0);
     crtc_wr(0x38, 3);
@@ -424,7 +436,9 @@ static void case_pramin(nvr *n)
     wr32(n, 0x400140, ien);
     crtc_wr(0x38, cr38);
     /* 45.23's RestoreLock: a read of 0 means 99h, 1 means 75h, 3 means 57h, others pass through */
-    crtc_wr(0x1f, lock == 0 ? 0x99 : lock == 1 ? 0x75 : lock == 3 ? 0x57 : lock);
+    crtc_wr(0x1f, lock == 0 ? 0x99 : lock == 1 ? 0x75
+                : lock == 3                    ? 0x57
+                                               : lock);
     nvr_logf("  CR38 %02x: signature %08x, BOOT_0 %08x (BAR0 %08x); write to 400140h: %08x -> %08x", cr38, sig, boot,
              n->boot0, ien, written);
     begin("greg-rma-signature", src);
@@ -440,7 +454,8 @@ static void case_pramin(nvr *n)
 /* PBUS016, nvidia-nv15-bus.md "PBUS: bus interface": BAR0 1800h-18FFh reads PCI configuration space and its writes
    go through. Each dword is read both ways; then 40h, the subsystem ID alias (envytools pci.xml SUBSYSTEM_ID_WR,
    greg-pci-subsystem-alias), written through 1840h must show at 2Ch in both. */
-static void case_nv3_pci_mirror(nvr *n)
+static void
+case_nv3_pci_mirror(nvr *n)
 {
     static const char *id = "greg-nv3-pci-mirror";
     begin(id, "nvidia-nv15-bus.md PBUS: 1800h-18FFh mirror configuration space; envytools pci.xml SUBSYSTEM_ID_WR");
@@ -457,7 +472,8 @@ static void case_nv3_pci_mirror(nvr *n)
     const u32 sub_cfg = plat_cfg_rd(0x2c, 4), sub_mirror = rd32(n, 0x182c);
     wr32(n, 0x1840, sub);
     nvr_logf("  %u of 64 dwords differ; 2Ch %08x; after 5A5A1234h to 1840h: configuration %08x, 182Ch %08x; put back "
-             "%08x", differ, sub, sub_cfg, sub_mirror, plat_cfg_rd(0x2c, 4));
+             "%08x",
+             differ, sub, sub_cfg, sub_mirror, plat_cfg_rd(0x2c, 4));
     verdict(n, id, differ == 0 && sub_cfg == 0x5a5a1234u && sub_mirror == 0x5a5a1234u,
             "dwords that differ (0), then 2Ch after a write to 1840h", 0x5a5a1234u, differ ? differ : sub_cfg);
 }
@@ -466,7 +482,8 @@ static void case_nv3_pci_mirror(nvr *n)
    16-byte blocks counted from the top, each keeping its byte order. The size is PFB_BOOT_0's RAM_AMOUNT
    (nvidia-nv3.md: the ELSA BIOS writes 2 for 4 MB; riva_hw.c reads 1 as 2 MB, 0 and 3 as 8 MB). A word and a byte
    written through BAR1 C00000h must show at their VRAM addresses through BAR1 0. */
-static void case_nv3_ramin_rule(nvr *n)
+static void
+case_nv3_ramin_rule(nvr *n)
 {
     static const char *id = "greg-nv3-ramin-rule";
     begin(id, "nvidia-nv15-bus.md PRAMIN and the VRAM address rule; nvidia-nv3.md PFB_BOOT_0");
@@ -475,15 +492,15 @@ static void case_nv3_ramin_rule(nvr *n)
         return;
     }
     static const u32 sizes[4] = { 8u << 20, 2u << 20, 4u << 20, 8u << 20 };
-    const u32 boot = rd32(n, 0x100000), size = sizes[boot & 3], mask = size - 16;
-    const u32 o = 0x7f24, keep = ramin3_rd(n, o);
+    const u32        boot = rd32(n, 0x100000), size = sizes[boot & 3], mask = size - 16;
+    const u32        o = 0x7f24, keep = ramin3_rd(n, o);
     ramin3_wr(n, o, 0xc35a7e81u);
     const u32 word = vrd32(n, o ^ mask);
     ramin3_wr(n, o, keep);
-    const u32 b = 0x19;
-    const u8 keep_byte = n->bar1[NV3_BAR1_RAMIN + b];
+    const u32 b                 = 0x19;
+    const u8  keep_byte         = n->bar1[NV3_BAR1_RAMIN + b];
     n->bar1[NV3_BAR1_RAMIN + b] = 0x6c;
-    const u8 byte = n->bar1[b ^ mask];
+    const u8 byte               = n->bar1[b ^ mask];
     n->bar1[NV3_BAR1_RAMIN + b] = keep_byte;
     nvr_logf("  PFB_BOOT_0 %08x: %u MiB; RAMIN %x -> VRAM %x reads %08x; RAMIN %x -> VRAM %x reads %02x", boot,
              size >> 20, o, o ^ mask, word, b, b ^ mask, byte);
@@ -493,10 +510,11 @@ static void case_nv3_ramin_rule(nvr *n)
 
 /* N3M003: PRM (4000h-4FFFh). nvidia-nv3.md: envytools lists it as UNK004000 and nv3_mini reaches none of it; the
    model keeps what is written. Each word takes a pattern and is read back, then put back; PMC INTR must not move. */
-static void case_nv3_prm(nvr *n)
+static void
+case_nv3_prm(nvr *n)
 {
     static const char *id = "greg-nv3-prm";
-    static u32 keep[0x1000 / 4];
+    static u32         keep[0x1000 / 4];
     begin(id, "nvidia-nv3.md PRM: kept as written (envytools UNK004000; no driver reaches it)");
     const u32 intr = rd32(n, 0x100);
     for (u32 i = 0; i < 0x400; i++)
@@ -520,11 +538,14 @@ static void case_nv3_prm(nvr *n)
 
 /* nvidia-nv15-bus.md "PEXTDEV: straps" and the chip docs: the boards' straps (RIVA 128 52h, TNT 5BFh, TNT2 D783h,
    GeForce 256 and GeForce2 GTS 0), the PCI or AGP bus type, crystal and memory width envytools pstraps.xml decodes. */
-static void case_straps(nvr *n)
+static void
+case_straps(nvr *n)
 {
-    static const char *src = "nvidia-nv15-bus.md PEXTDEV: straps; envytools pstraps.rst";
-    const u32 want = n->chipset == 3 ? 0x52 : n->chipset == 4 ? 0x5bf : n->chipset == 5 ? 0xd783 : 0;
-    const u32 got = rd32(n, 0x101000);
+    static const char *src  = "nvidia-nv15-bus.md PEXTDEV: straps; envytools pstraps.rst";
+    const u32          want = n->chipset == 3 ? 0x52 : n->chipset == 4 ? 0x5bf
+                 : n->chipset == 5                                     ? 0xd783
+                                                                       : 0;
+    const u32          got  = rd32(n, 0x101000);
     begin("greg-pextdev-straps", src);
     verdict(n, "greg-pextdev-straps", (got & 0x7fffffffu) == want,
             "STRAPS (101000h) bits 30:0 of the emulated board (bit 31: POST froze them)", want, got);
@@ -551,11 +572,12 @@ static void case_straps(nvr *n)
    what is written, and the values POST left (the ROM's memory table) read back. NV4's and NV5's SCRAMBLE table
    (100400h-10041Ch) is write-only (envytools nv3_pfb.xml): POST writes it and it reads 0. The NV10 family's PFB
    BOOT_0 is read-only and reads 1Ch (nvidia-nv15-bus.md). */
-static void case_pfb(nvr *n)
+static void
+case_pfb(nvr *n)
 {
-    static const char *src = "6.50 nvHalMcPower_NV04/NV10 save and restore; envytools nv3_pfb.xml and nv10_pfb.xml";
-    static const u32 regs[] = { 0x100080, 0x100200, 0x100204, 0x100220, 0x100224, 0x100228, 0x1002c0, 0x1002c4,
-                                0x100300 };
+    static const char *src    = "6.50 nvHalMcPower_NV04/NV10 save and restore; envytools nv3_pfb.xml and nv10_pfb.xml";
+    static const u32   regs[] = { 0x100080, 0x100200, 0x100204, 0x100220, 0x100224, 0x100228, 0x1002c0, 0x1002c4,
+                                  0x100300 };
     for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i += 3)
         nvr_logf("  %06x %08x  %06x %08x  %06x %08x", regs[i], rd32(n, regs[i]), regs[i + 1], rd32(n, regs[i + 1]),
                  regs[i + 2], rd32(n, regs[i + 2]));
@@ -600,7 +622,8 @@ static void case_pfb(nvr *n)
     }
 }
 
-void nvr_run_bus(nvr *n)
+void
+nvr_run_bus(nvr *n)
 {
     case_boot0(n);
     case_ptimer(n);

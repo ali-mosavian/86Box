@@ -32,7 +32,8 @@ static u64 clock_cycles;
 static u32 clock_ms;
 
 /* Leaves channel 0 selected and marks the case skipped. */
-static void skip(nvc *n, const char *why)
+static void
+skip(nvc *n, const char *why)
 {
     nvc_channel(n, 0);
     nvc_case_skip(n, why);
@@ -46,14 +47,15 @@ static void skip(nvc *n, const char *why)
 typedef struct split_case {
     const char *id;
     u32         cls, alt, surf, op;
-    void      (*a_begin)(nvc *n, nvc_target *t, const nvc_pipe *p);
-    void      (*b_draw)(nvc *n, nvc_target *t, const nvc_pipe *p);
-    void      (*a_end)(nvc *n, nvc_target *t, const nvc_pipe *p);
+    void (*a_begin)(nvc *n, nvc_target *t, const nvc_pipe *p);
+    void (*b_draw)(nvc *n, nvc_target *t, const nvc_pipe *p);
+    void (*a_end)(nvc *n, nvc_target *t, const nvc_pipe *p);
 } split_case;
 
 /* The drawing object of the case's class in the selected channel on a 2D surface pair over `t`, with SRCCOPY (3).
    0 when the RM refuses the class. */
-static u32 draw_object(nvc *n, const split_case *s, u32 cls, const nvc_target *t)
+static u32
+draw_object(nvc *n, const split_case *s, u32 cls, const nvc_target *t)
 {
     u32 h;
     if (nvc_surf2d(n, SURF, t->fmt, t->pitch, t->offset, t->offset))
@@ -68,7 +70,8 @@ static u32 draw_object(nvc *n, const split_case *s, u32 cls, const nvc_target *t
 }
 
 /* The case's class: `cls`, else `alt` when the RM refuses `cls` and the case has one. */
-static u32 split_class(nvc *n, const split_case *s)
+static u32
+split_class(nvc *n, const split_case *s)
 {
     if (s->alt && !nvc_object_try(n, s->cls, CHAN_INDEX))
         return s->alt;
@@ -77,7 +80,8 @@ static u32 split_class(nvc *n, const split_case *s)
 
 /* 5Eh: COLOR (304h) in A, B's rectangle in its own colour, then A's POINT and SIZE. The colour is SOURCE_COLOR
    (40050Ch), which the RM saves per channel. */
-static void rect_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+rect_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     (void) t;
     (void) p;
@@ -85,7 +89,8 @@ static void rect_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_m(n, OBJ, 0x304, 0x00FF0000u);
 }
 
-static void rect_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+rect_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x300, 3);
     nvc_m(n, OBJ, 0x304, 0x000000FFu);
@@ -94,7 +99,8 @@ static void rect_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_ref_rect(t, p, 18, 18, 10, 10, 0xFF0000FFu);
 }
 
-static void rect_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+rect_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x400, 3u << 16 | 2);
     nvc_m(n, OBJ, 0x404, 10u << 16 | 14);
@@ -105,7 +111,8 @@ static void rect_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
    (vertex RAM, saved per channel). */
 #define LINE_COLOR 0x00FF00FFu
 
-static void line_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+line_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x300, 3);
     nvc_m(n, OBJ, 0x304, LINE_COLOR);
@@ -114,7 +121,8 @@ static void line_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_ref_line(t, p, 2, 3, 21, 10, 0xFF000000u | LINE_COLOR);
 }
 
-static void line_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+line_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x300, 3);
     nvc_m(n, OBJ, 0x304, LINE_COLOR);
@@ -123,7 +131,8 @@ static void line_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_ref_line(t, p, 25, 16, 30, 28, 0xFF000000u | LINE_COLOR);
 }
 
-static void line_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+line_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x500, 29u << 16 | 3);
     nvc_ref_line(t, p, 21, 10, 3, 29, 0xFF000000u | LINE_COLOR);
@@ -134,13 +143,15 @@ static void line_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 static const u32 ifc_colors[8] = { 0xFF000000u, 0xFFFFFFFFu, 0xFFFF0000u, 0xFF00FF00u,
                                    0xFF0000FFu, 0xFFFFFF00u, 0xFF00FFFFu, 0xFFFF00FFu };
 
-static u32 ifc_pixel(int x, int y, int seed)
+static u32
+ifc_pixel(int x, int y, int seed)
 {
     return ifc_colors[(x + 3 * y + seed) & 7];
 }
 
 /* Rows [y0, y1) of a w-wide image at (dx, dy), data words from method 400h + 4 * y0 * w on. */
-static void ifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int y0, int y1, int seed)
+static void
+ifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int y0, int y1, int seed)
 {
     int x, y;
     for (y = y0; y < y1; y++)
@@ -150,7 +161,8 @@ static void ifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, i
         }
 }
 
-static void ifc_header(nvc *n, int dx, int dy, int w, int h)
+static void
+ifc_header(nvc *n, int dx, int dy, int w, int h)
 {
     nvc_m(n, OBJ, 0x300, 5);
     nvc_m(n, OBJ, 0x304, (u32) dy << 16 | (u32) dx);
@@ -158,26 +170,30 @@ static void ifc_header(nvc *n, int dx, int dy, int w, int h)
     nvc_m(n, OBJ, 0x30C, (u32) h << 16 | (u32) w);
 }
 
-static void ifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+ifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     ifc_header(n, 3, 4, 8, 6);
     ifc_rows(n, t, p, 3, 4, 8, 0, 3, 0);
 }
 
-static void ifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+ifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     ifc_header(n, 20, 22, 6, 4);
     ifc_rows(n, t, p, 20, 22, 6, 0, 4, 5);
 }
 
-static void ifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+ifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     ifc_rows(n, t, p, 3, 4, 8, 3, 6, 0);
 }
 
 /* 4Ah: COLOR1_A (3FCh) in A, B's group A rectangle in its own colour, then A's rectangle. Point and size words
    hold Y and H in the low half. */
-static void gdi_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     (void) t;
     (void) p;
@@ -186,7 +202,8 @@ static void gdi_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_m(n, OBJ, 0x3FC, 0x00FF0000u);
 }
 
-static void gdi_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x300, 3);
     nvc_m(n, OBJ, 0x304, 2);
@@ -196,7 +213,8 @@ static void gdi_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_ref_rect(t, p, 18, 18, 10, 10, 0xFF0000FFu);
 }
 
-static void gdi_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x400, 2u << 16 | 3);
     nvc_m(n, OBJ, 0x404, 14u << 16 | 10);
@@ -223,8 +241,9 @@ static const u32 gdi_bits[6] = { 0x0F0F00FFu, 0x80000001u, 0x12345678u, 0xFFFF00
 
 /* Rows [y0, y1) of a bitmap at (x, y) from method `data` on, `w` pixels of each drawn; clear bits draw `c0` unless
    it is 0. */
-static void gdi_rows(nvc *n, nvc_target *t, const nvc_pipe *p, u32 data, int x, int y, int w, int y0, int y1,
-                     u32 c1, u32 c0)
+static void
+gdi_rows(nvc *n, nvc_target *t, const nvc_pipe *p, u32 data, int x, int y, int w, int y0, int y1,
+         u32 c1, u32 c0)
 {
     int i, j;
     for (i = y0; i < y1; i++) {
@@ -235,14 +254,16 @@ static void gdi_rows(nvc *n, nvc_target *t, const nvc_pipe *p, u32 data, int x, 
     }
 }
 
-static void gdi_format(nvc *n)
+static void
+gdi_format(nvc *n)
 {
     nvc_m(n, OBJ, 0x300, 3);
     nvc_m(n, OBJ, 0x304, 2);
 }
 
 /* Group C: CLIP (7ECh, 7F0h), COLOR1_C (7F4h), SIZE_C (7F8h), POINT_C (7FCh), the bits from 800h. */
-static void gdi_c_header(nvc *n, u32 clip_y, u32 color, int x, int y, int h)
+static void
+gdi_c_header(nvc *n, u32 clip_y, u32 color, int x, int y, int h)
 {
     gdi_format(n);
     nvc_m(n, OBJ, 0x7EC, clip_y << 16);
@@ -252,26 +273,30 @@ static void gdi_c_header(nvc *n, u32 clip_y, u32 color, int x, int y, int h)
     nvc_m(n, OBJ, 0x7FC, (u32) y << 16 | (u32) x);
 }
 
-static void gdi_c_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_c_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_c_header(n, 0, 0x00FF0000u, 0, 3, 6);
     gdi_rows(n, t, p, 0x800, 0, 3, 32, 0, 3, 0xFFFF0000u, 0);
 }
 
-static void gdi_c_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_c_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_c_header(n, 16, 0x000000FFu, 0, 20, 4);
     gdi_rows(n, t, p, 0x800, 0, 20, 32, 0, 4, 0xFF0000FFu, 0);
 }
 
-static void gdi_c_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_c_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_rows(n, t, p, 0x800, 0, 3, 32, 3, 6, 0xFFFF0000u, 0);
 }
 
 /* Group E: CLIP (BE4h, BE8h), COLOR0_E (BECh), COLOR1_E (BF0h), SIZE_IN_E (BF4h), SIZE_OUT_E (BF8h), POINT_E (BFCh),
    the bits from C00h. */
-static void gdi_e_header(nvc *n, u32 color0, u32 color1, int x, int y, int w_out, int h)
+static void
+gdi_e_header(nvc *n, u32 color0, u32 color1, int x, int y, int w_out, int h)
 {
     gdi_format(n);
     nvc_m(n, OBJ, 0xBE4, 0);
@@ -283,19 +308,22 @@ static void gdi_e_header(nvc *n, u32 color0, u32 color1, int x, int y, int w_out
     nvc_m(n, OBJ, 0xBFC, (u32) y << 16 | (u32) x);
 }
 
-static void gdi_e_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_e_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_e_header(n, 0x000000FFu, 0x00FF0000u, 2, 3, 24, 6);
     gdi_rows(n, t, p, 0xC00, 2, 3, 24, 0, 3, 0xFFFF0000u, 0xFF0000FFu);
 }
 
-static void gdi_e_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_e_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_e_header(n, 0x00FFFF00u, 0x0000FF00u, 6, 22, 16, 4);
     gdi_rows(n, t, p, 0xC00, 6, 22, 16, 0, 4, 0xFF00FF00u, 0xFFFFFF00u);
 }
 
-static void gdi_e_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+gdi_e_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     gdi_rows(n, t, p, 0xC00, 2, 3, 24, 3, 6, 0xFFFF0000u, 0xFF0000FFu);
 }
@@ -304,7 +332,8 @@ static void gdi_e_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
    pixels another one wrote. */
 static u32 blit_src[32 * 32];
 
-static void blit_copy(nvc_target *t, const nvc_pipe *p, int sx, int sy, int dx, int dy, int w, int h)
+static void
+blit_copy(nvc_target *t, const nvc_pipe *p, int sx, int sy, int dx, int dy, int w, int h)
 {
     int x, y;
     for (y = 0; y < h; y++)
@@ -312,7 +341,8 @@ static void blit_copy(nvc_target *t, const nvc_pipe *p, int sx, int sy, int dx, 
             nvc_ref_plot(t, p, dx + x, dy + y, nvc_decode(t->fmt, blit_src[(sy + y) * 32 + sx + x]));
 }
 
-static void blit_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+blit_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     (void) p;
     nvc_copy(blit_src, t->ref, sizeof(blit_src));
@@ -320,7 +350,8 @@ static void blit_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_m(n, OBJ, 0x304, 3u << 16 | 15); /* to (15, 3) */
 }
 
-static void blit_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+blit_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x300, 20u << 16 | 2);
     nvc_m(n, OBJ, 0x304, 22u << 16 | 20);
@@ -328,7 +359,8 @@ static void blit_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
     blit_copy(t, p, 2, 20, 20, 22, 8, 6);
 }
 
-static void blit_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+blit_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x308, 8u << 16 | 10);
     blit_copy(t, p, 1, 2, 15, 3, 10, 8);
@@ -336,7 +368,8 @@ static void blit_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 
 /* 66h (76h on the TNT): X8R8G8B8 (format 5) at twice the width, from 310h CLIP_POINT, 314h CLIP_SIZE and the 12.4
    point at 318h; A's first three rows, B's image, A's last three. */
-static void sifc_header(nvc *n, u32 cls, int w, int h, u32 dx_du, u32 clip, int x, int y)
+static void
+sifc_header(nvc *n, u32 cls, int w, int h, u32 dx_du, u32 clip, int x, int y)
 {
     if (cls == 0x66)
         nvc_m(n, OBJ, 0x2F8, 1);
@@ -350,8 +383,9 @@ static void sifc_header(nvc *n, u32 cls, int w, int h, u32 dx_du, u32 clip, int 
 }
 
 /* Rows [y0, y1) of a w-wide image drawn `scale` times as wide at (dx, dy), data words from 400h + 4 * y0 * w on. */
-static void sifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int scale, int y0, int y1,
-                      int seed)
+static void
+sifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int scale, int y0, int y1,
+          int seed)
 {
     int x, y, k;
     for (y = y0; y < y1; y++)
@@ -364,19 +398,22 @@ static void sifc_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int dx, int dy, 
 
 static u32 sifc_class;
 
-static void sifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     sifc_header(n, sifc_class, 8, 6, 0x00200000u, 0, 3, 4);
     sifc_rows(n, t, p, 3, 4, 8, 2, 0, 3, 0);
 }
 
-static void sifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     sifc_header(n, sifc_class, 6, 4, 0x00100000u, 16u << 16 | 16, 20, 22);
     sifc_rows(n, t, p, 20, 22, 6, 1, 0, 4, 5);
 }
 
-static void sifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     sifc_rows(n, t, p, 3, 4, 8, 2, 3, 6, 0);
 }
@@ -385,7 +422,8 @@ static void sifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
    X8R8G8B8 images (format 4) in VRAM, one pixel a step, point sampling from the corner (404h ORIGIN 2). */
 #define SIFM_PITCH 64
 
-static u32 sifm_image(nvc *n, int seed)
+static u32
+sifm_image(nvc *n, int seed)
 {
     static u32 image[16 * 16];
     u32        offset;
@@ -398,7 +436,8 @@ static u32 sifm_image(nvc *n, int seed)
     return offset;
 }
 
-static void sifm_setup(nvc *n, u32 image, u32 clip_point, int x, int y, int w, int h)
+static void
+sifm_setup(nvc *n, u32 image, u32 clip_point, int x, int y, int w, int h)
 {
     nvc_m(n, OBJ, 0x184, n->vram.handle);
     nvc_m(n, OBJ, 0x300, 4);
@@ -413,7 +452,8 @@ static void sifm_setup(nvc *n, u32 image, u32 clip_point, int x, int y, int w, i
     nvc_m(n, OBJ, 0x408, image);
 }
 
-static void sifm_ref(nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int h, int seed)
+static void
+sifm_ref(nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, int h, int seed)
 {
     int x, y;
     for (y = 0; y < h; y++)
@@ -421,21 +461,24 @@ static void sifm_ref(nvc_target *t, const nvc_pipe *p, int dx, int dy, int w, in
             nvc_ref_plot(t, p, dx + x, dy + y, ifc_pixel(x, y, seed));
 }
 
-static void sifm_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifm_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     (void) t;
     (void) p;
     sifm_setup(n, sifm_image(n, 0), 0, 2, 4, 16, 8);
 }
 
-static void sifm_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifm_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     sifm_setup(n, sifm_image(n, 5), 16u << 16 | 16, 18, 20, 12, 10);
     nvc_m(n, OBJ, 0x40C, 0);
     sifm_ref(t, p, 18, 20, 12, 10, 5);
 }
 
-static void sifm_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+sifm_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     nvc_m(n, OBJ, 0x40C, 0);
     sifm_ref(t, p, 2, 4, 16, 8, 0);
@@ -448,7 +491,8 @@ static void sifm_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 static u32 iifc_class;
 static u16 iifc_palette[2][256];
 
-static void iifc_header(nvc *n, u32 lut, u32 index_format, int x, int y, int w, int h)
+static void
+iifc_header(nvc *n, u32 lut, u32 index_format, int x, int y, int w, int h)
 {
     nvc_m(n, OBJ, 0x184, n->vram.handle);
     if (iifc_class == 0x64)
@@ -461,7 +505,8 @@ static void iifc_header(nvc *n, u32 lut, u32 index_format, int x, int y, int w, 
     nvc_m(n, OBJ, 0x3FC, (u32) h << 16 | (u32) w);
 }
 
-static u32 iifc_lut(nvc *n, unsigned which)
+static u32
+iifc_lut(nvc *n, unsigned which)
 {
     u32 lut, i;
     for (i = 0; i < 256; i++)
@@ -472,7 +517,8 @@ static u32 iifc_lut(nvc *n, unsigned which)
 }
 
 /* Rows [y0, y1) of A's 16-wide 8-bit image at (3, 4). */
-static void iifc_a_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int y0, int y1)
+static void
+iifc_a_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int y0, int y1)
 {
     int x, y;
     for (y = y0; y < y1; y++)
@@ -487,13 +533,15 @@ static void iifc_a_rows(nvc *n, nvc_target *t, const nvc_pipe *p, int y0, int y1
         }
 }
 
-static void iifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+iifc_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     iifc_header(n, iifc_lut(n, 0), 0, 3, 4, 16, 6);
     iifc_a_rows(n, t, p, 0, 3);
 }
 
-static void iifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+iifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     int x, y;
     iifc_header(n, iifc_lut(n, 1), 1, 8, 22, 16, 4);
@@ -509,7 +557,8 @@ static void iifc_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
         }
 }
 
-static void iifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+iifc_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     iifc_a_rows(n, t, p, 3, 6);
 }
@@ -521,12 +570,14 @@ static const int mesh_first[6] = { 2, 2, 8, 2, 2, 8 };
 static const int mesh_a[6]     = { 10, 12, 28, 12, 14, 18 };
 static const int mesh_b[6]     = { 18, 22, 30, 22, 18, 30 };
 
-static void mesh_point(nvc *n, u32 method, const int *xy, unsigned i)
+static void
+mesh_point(nvc *n, u32 method, const int *xy, unsigned i)
 {
     nvc_m(n, OBJ, method, (u32) xy[2 * i + 1] << 16 | (u32) xy[2 * i]);
 }
 
-static void mesh_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+mesh_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     unsigned i;
     nvc_m(n, OBJ, 0x300, 3);
@@ -537,7 +588,8 @@ static void mesh_a_begin(nvc *n, nvc_target *t, const nvc_pipe *p)
     mesh_point(n, 0x310, mesh_a, 0);
 }
 
-static void mesh_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+mesh_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     unsigned i;
     nvc_m(n, OBJ, 0x300, 3);
@@ -547,7 +599,8 @@ static void mesh_b_draw(nvc *n, nvc_target *t, const nvc_pipe *p)
     nvc_ref_triangle(t, p, mesh_b, 0xFF0000FFu);
 }
 
-static void mesh_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
+static void
+mesh_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 {
     mesh_point(n, 0x400, mesh_a, 1);
     mesh_point(n, 0x404, mesh_a, 2);
@@ -555,23 +608,24 @@ static void mesh_a_end(nvc *n, nvc_target *t, const nvc_pipe *p)
 }
 
 static const split_case splits[] = {
-    { "5E-chan-split-color", 0x5E, 0, 0x198, 0, rect_a_begin, rect_b_draw, rect_a_end },
-    { "5C-chan-split-polyline", 0x5C, 0, 0x198, 0, line_a_begin, line_b_draw, line_a_end },
-    { "61-chan-split-ifc-rows", 0x61, 0, 0x19C, 0, ifc_a_begin, ifc_b_draw, ifc_a_end },
-    { "4A-chan-split-color1a", 0x4A, 0, 0x198, 0, gdi_a_begin, gdi_b_draw, gdi_a_end },
-    { "4A-chan-split-bitmap-c", 0x4A, 0, 0x198, 0, gdi_c_a_begin, gdi_c_b_draw, gdi_c_a_end },
-    { "4A-chan-split-bitmap-e", 0x4A, 0, 0x198, 0, gdi_e_a_begin, gdi_e_b_draw, gdi_e_a_end },
-    { "5F-chan-split-points", 0x5F, 0, 0x19C, 0, blit_a_begin, blit_b_draw, blit_a_end },
-    { "66-chan-split-sifc", 0x66, 0x76, 0x198, 0, sifc_a_begin, sifc_b_draw, sifc_a_end },
-    { "77-chan-split-sifm", 0x77, 0, 0x198, 0x304, sifm_a_begin, sifm_b_draw, sifm_a_end },
-    { "64-chan-split-palette", 0x64, 0x60, 0x1A0, 0x3E4, iifc_a_begin, iifc_b_draw, iifc_a_end },
-    { "5D-chan-split-mesh", 0x5D, 0, 0x198, 0, mesh_a_begin, mesh_b_draw, mesh_a_end },
+    { "5E-chan-split-color",    0x5E, 0,    0x198, 0,     rect_a_begin,  rect_b_draw,  rect_a_end  },
+    { "5C-chan-split-polyline", 0x5C, 0,    0x198, 0,     line_a_begin,  line_b_draw,  line_a_end  },
+    { "61-chan-split-ifc-rows", 0x61, 0,    0x19C, 0,     ifc_a_begin,   ifc_b_draw,   ifc_a_end   },
+    { "4A-chan-split-color1a",  0x4A, 0,    0x198, 0,     gdi_a_begin,   gdi_b_draw,   gdi_a_end   },
+    { "4A-chan-split-bitmap-c", 0x4A, 0,    0x198, 0,     gdi_c_a_begin, gdi_c_b_draw, gdi_c_a_end },
+    { "4A-chan-split-bitmap-e", 0x4A, 0,    0x198, 0,     gdi_e_a_begin, gdi_e_b_draw, gdi_e_a_end },
+    { "5F-chan-split-points",   0x5F, 0,    0x19C, 0,     blit_a_begin,  blit_b_draw,  blit_a_end  },
+    { "66-chan-split-sifc",     0x66, 0x76, 0x198, 0,     sifc_a_begin,  sifc_b_draw,  sifc_a_end  },
+    { "77-chan-split-sifm",     0x77, 0,    0x198, 0x304, sifm_a_begin,  sifm_b_draw,  sifm_a_end  },
+    { "64-chan-split-palette",  0x64, 0x60, 0x1A0, 0x3E4, iifc_a_begin,  iifc_b_draw,  iifc_a_end  },
+    { "5D-chan-split-mesh",     0x5D, 0,    0x198, 0,     mesh_a_begin,  mesh_b_draw,  mesh_a_end  },
 };
 
 /* PFIFO takes a channel's commands in order and moves to another pending channel once the one in CACHE1 has none
    left. So with A synced last (A holds CACHE1), A's first part is taken before B's drawing even with both kicked:
    B's methods then reach PGRAPH with A's context loaded, and the RM switches contexts both ways. */
-static void split(nvc *n, const split_case *s)
+static void
+split(nvc *n, const split_case *s)
 {
     static nvc_target t;
     nvc_pipe          p;
@@ -616,7 +670,8 @@ static void split(nvc *n, const split_case *s)
    no logic op method: its saved context was cleared when its first Celsius object was made, so the RM loads the
    logic op off and the triangle is plain green. Without channel A's turn, PGRAPH would still hold B's live state
    for a fresh channel of the same ID; that order is not tested. */
-static void fresh_logic_op(nvc *n)
+static void
+fresh_logic_op(nvc *n)
 {
     static nvc_target t;
     u32               h;
@@ -652,7 +707,8 @@ static void fresh_logic_op(nvc *n)
 
 /* ---- F1: freeing a client while its channel's commands wait for CACHE1 ---- */
 
-static double as_double(u64 v)
+static double
+as_double(u64 v)
 {
     return (double) (u32) (v >> 32) * 4294967296.0 + (double) (u32) v;
 }
@@ -663,7 +719,8 @@ static double as_double(u64 v)
    once (the driver's loop expects it); a free that takes a second or more is STUCK. The guest clock times it; the
    time stamp counter, which runs on where the RM holds the CPU with interrupts off, is logged with it and scaled by
    the guest clock since the suite began. The case frees the client, so it ends the run. */
-static void free_client_pending(nvc *n)
+static void
+free_client_pending(nvc *n)
 {
     struct nvc_push *b;
     u32              clip, room, i, get, put, status, ms0, ms1, took = 0, ticks;
@@ -726,7 +783,8 @@ static void free_client_pending(nvc *n)
    Dvd::mthds: the vertex RAM, MISC24, MISC32, surface 4, DMA_PITCH, DVD_FORMAT and DMA_OFFSET; see
    nvidia-nv15-2d.md). 4x4 YUY2 images of one pair word each, steps 1.0, the overlay TRANSPARENT (3), into the target's
    pairs 0-1 (A) and 4-5 (B), one 32-bit word a pair. */
-static void dvd_methods(nvc *n, const nvc_target *t, u32 in, u32 x)
+static void
+dvd_methods(nvc *n, const nvc_target *t, u32 in, u32 x)
 {
     u32 m[15];
     nvc_m(n, OBJ, 0x184, n->vram.handle);
@@ -751,7 +809,8 @@ static void dvd_methods(nvc *n, const nvc_target *t, u32 in, u32 x)
 }
 
 /* A 4x4 picture of `word` at 64-byte pitch, and its reference at pairs `pair` and `pair` + 1. */
-static u32 dvd_picture(nvc *n, nvc_target *t, u32 word, int pair)
+static u32
+dvd_picture(nvc *n, nvc_target *t, u32 word, int pair)
 {
     u32 in = nvc_vram_alloc(n, 64 * 4, 256), x, y;
     for (y = 0; y < 4; y++)
@@ -763,7 +822,8 @@ static u32 dvd_picture(nvc *n, nvc_target *t, u32 word, int pair)
     return in;
 }
 
-static void dvd_split(nvc *n)
+static void
+dvd_split(nvc *n)
 {
     static nvc_target t;
     u32               h, in_a, in_b;
@@ -802,7 +862,8 @@ static void dvd_split(nvc *n)
     nvc_case_end(n, &t);
 }
 
-static void s_dvd_chan(nvc *n, int phase)
+static void
+s_dvd_chan(nvc *n, int phase)
 {
     if (n->chip >= 4 && phase == 0)
         dvd_split(n);
@@ -810,7 +871,8 @@ static void s_dvd_chan(nvc *n, int phase)
 
 /* ---- suite ---- */
 
-static void s_chan(nvc *n, int phase)
+static void
+s_chan(nvc *n, int phase)
 {
     unsigned i;
     if (n->chip < 4)
@@ -830,7 +892,7 @@ static void s_chan(nvc *n, int phase)
 }
 
 const nvc_suite nvc_suites_chan[] = {
-    { "chan", s_chan },
+    { "chan",     s_chan     },
     { "dvd-chan", s_dvd_chan },
-    { 0, 0 }
+    { 0,          0          }
 };

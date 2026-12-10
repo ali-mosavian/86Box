@@ -116,14 +116,22 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         return;
     }
     switch (addr) {
-        case PCI_REG_COMMAND_L: value &= d->chip->pci_command_mask; break;
-        case PCI_REG_BAR0_BYTE3: d->bar[0] = (uint32_t) value << 24; break;
+        case PCI_REG_COMMAND_L:
+            value &= d->chip->pci_command_mask;
+            break;
+        case PCI_REG_BAR0_BYTE3:
+            d->bar[0] = (uint32_t) value << 24;
+            break;
         case PCI_REG_BAR1_BYTE3:
             value &= (uint8_t) (~(d->chip->bar1_size - 1u) >> 24);
             d->bar[1] = (uint32_t) value << 24;
             break;
-        case PCI_REG_ROM_BAR_BYTE0: value &= 1; break;
-        case PCI_REG_ROM_BAR_BYTE1: value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8); break;
+        case PCI_REG_ROM_BAR_BYTE0:
+            value &= 1;
+            break;
+        case PCI_REG_ROM_BAR_BYTE1:
+            value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8);
+            break;
         case NV4_PCI_ROM_SHADOW:
             if (!d->chip->pci_rom_shadow)
                 return;
@@ -148,7 +156,8 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         case PCI_REG_ROM_BAR_BYTE3:
         case PCI_REG_INT_LINE:
             break;
-        default: return;
+        default:
+            return;
     }
     d->pci[addr] = value;
     nv_device_update_mappings(d);

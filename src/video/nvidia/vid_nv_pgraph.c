@@ -56,7 +56,11 @@ nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
    bit 16 set, the second ID of each pair is the class, else the first. The ID not selected takes no methods, as a
    class the chip lacks: envytools gives it no class behaviour, and its method tests send the selected ID (inferred). */
 static const uint8_t nv10_alt_classes[][2] = {
-    { 0x56, 0x85 }, { 0x62, 0x82 }, { 0x63, 0x67 }, { 0x89, 0x87 }, { 0x7b, 0x79 }
+    { 0x56, 0x85 },
+    { 0x62, 0x82 },
+    { 0x63, 0x67 },
+    { 0x89, 0x87 },
+    { 0x7b, 0x79 }
 };
 
 /* The class ID whose class an object of class `id` is: the first of an alternative pair for the second. */
@@ -125,8 +129,7 @@ nv_pgraph_trapped(nv_t *d, unsigned id, unsigned subchannel, unsigned method)
 static int
 nv4_graph_trap_address(const nv_t *d, unsigned channel, uint32_t entry)
 {
-    return (channel << d->chip->graph_trap_channel_shift) |
-           (((entry >> 13) & 7) << d->chip->graph_trap_subchannel_shift) | (entry & 0x1ffc);
+    return (channel << d->chip->graph_trap_channel_shift) | (((entry >> 13) & 7) << d->chip->graph_trap_subchannel_shift) | (entry & 0x1ffc);
 }
 
 /* An error, as envytools' nv04_pgraph_blowup: NSOURCE takes `source` and NSTATUS its kind, the chip's error interrupt
@@ -139,17 +142,12 @@ nv_pgraph_error(nv_t *d, uint32_t source)
         pclog("NV4 PGRAPH ERROR nsource=%08x addr=%08x data=%08x\n", source, graph->trap_addr, graph->trap_data);
     graph->source |= source;
     // NSTATUS by NSOURCE, as envytools' nv04_pgraph_blowup sets it.
-    graph->status |= ((source & (NV4_PGRAPH_DOUBLE_NOTIFY | NV4_PGRAPH_NOTIFY_IN_USE) ? NV4_PGRAPH_STATE_IN_USE : 0) |
-                      (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION | NV4_PGRAPH_FORMAT_EXCEPTION |
-                                 NV4_PGRAPH_METHOD_CNT) ?
-                       NV4_PGRAPH_INVALID_STATE : 0) |
-                      (source & NV4_PGRAPH_DATA_ERROR ? NV4_PGRAPH_BAD_ARGUMENT : 0) |
+    graph->status |= ((source & (NV4_PGRAPH_DOUBLE_NOTIFY | NV4_PGRAPH_NOTIFY_IN_USE) ? NV4_PGRAPH_STATE_IN_USE : 0) | (source & (NV4_PGRAPH_STATE_INVALID | NV4_PGRAPH_PATCH_EXCEPTION | NV4_PGRAPH_FORMAT_EXCEPTION | NV4_PGRAPH_METHOD_CNT) ? NV4_PGRAPH_INVALID_STATE : 0) | (source & NV4_PGRAPH_DATA_ERROR ? NV4_PGRAPH_BAD_ARGUMENT : 0) |
                       // LIMIT_COLOR's as nouveau logs it on NV25, NV31 and G71 blits
                       (source & (NV4_PGRAPH_ILLEGAL_METHOD | NV4_PGRAPH_LIMIT_COLOR) ? NV4_PGRAPH_PROTECTION_FAULT : 0) |
                       // INVALID_STATE on the NV10 family, whose NSTATUS sits higher
-                      (source & NV4_PGRAPH_PROTECTION_ERROR ?
-                       (d->chip->graph_nstatus_shift ? NV4_PGRAPH_INVALID_STATE : NV4_PGRAPH_PROTECTION_FAULT) : 0))
-                     << d->chip->graph_nstatus_shift;
+                      (source & NV4_PGRAPH_PROTECTION_ERROR ? (d->chip->graph_nstatus_shift ? NV4_PGRAPH_INVALID_STATE : NV4_PGRAPH_PROTECTION_FAULT) : 0))
+        << d->chip->graph_nstatus_shift;
     graph->intr |= d->chip->graph_error_intr;
     graph->access = 0;
 }
@@ -209,8 +207,7 @@ nv_pgraph_notify(nv_t *d, unsigned subchannel, uint32_t data)
         nv_pgraph_state_error(d);
     if (graph->source & NV4_PGRAPH_DATA_ERROR)
         return;
-    graph->notify = (graph->notify & ~(NV4_NOTIFY_ARMED | NV4_NOTIFY_AWAKEN)) | (value < 2 ? NV4_NOTIFY_ARMED : 0) |
-                    (value & 1 ? NV4_NOTIFY_AWAKEN : 0);
+    graph->notify = (graph->notify & ~(NV4_NOTIFY_ARMED | NV4_NOTIFY_AWAKEN)) | (value < 2 ? NV4_NOTIFY_ARMED : 0) | (value & 1 ? NV4_NOTIFY_AWAKEN : 0);
 }
 
 /* A Celsius warning (envytools' MthdTest::warn): the method is taken without effect, and NOTIFY bits 30:28 keep the
@@ -244,8 +241,7 @@ nv_pgraph_warning_method(nv_t *d, unsigned subchannel, uint32_t data)
         nv_pgraph_state_error(d);
     if (!valid)
         return;
-    graph->notify = (graph->notify & ~(NV10_NOTIFY_WARNING_ARMED | NV10_NOTIFY_WARNING_AWAKEN | NV10_NOTIFY_WARNING)) |
-                    ((data & 3) ? NV10_NOTIFY_WARNING_ARMED : 0) | ((data & 3) == 2 ? NV10_NOTIFY_WARNING_AWAKEN : 0);
+    graph->notify = (graph->notify & ~(NV10_NOTIFY_WARNING_ARMED | NV10_NOTIFY_WARNING_AWAKEN | NV10_NOTIFY_WARNING)) | ((data & 3) ? NV10_NOTIFY_WARNING_ARMED : 0) | ((data & 3) == 2 ? NV10_NOTIFY_WARNING_AWAKEN : 0);
 }
 
 /* Whether the object on `subchannel`, of class `class_id` (`cls`), may run a 3D method (envytools'
@@ -261,13 +257,13 @@ nv10_state3d_owned(nv_t *d, unsigned channel, unsigned subchannel, unsigned clas
     if (!mask || !(graph->debug[3] & NV10_PGRAPH_DEBUG_3_STATE3D_CHECK))
         return 1;
     const unsigned id   = nv_pgraph_class_id(d, class_id);
-    const uint32_t flag = (id == 0x48 && (mask & 0x10000000u)) ? 0x10000000u :
-                          (id == 0x54 || id == 0x94)          ? 0x20000000u :
-                          (id == 0x55 || id == 0x95)          ? 0x40000000u : 0;
+    const uint32_t flag = (id == 0x48 && (mask & 0x10000000u)) ? 0x10000000u : (id == 0x54 || id == 0x94) ? 0x20000000u
+        : (id == 0x55 || id == 0x95)                                                                      ? 0x40000000u
+                                                                                                          : 0;
     if (!flag && !(cls->rules & NV_CLASS_CELSIUS))
         return 1;
     const uint32_t state3d = graph->state3d;
-    int owned = (state3d & 0x01000000u) && (state3d & 0xffff) == (nv_pgraph_object(d, subchannel)[3] & 0xffff);
+    int            owned   = (state3d & 0x01000000u) && (state3d & 0xffff) == (nv_pgraph_object(d, subchannel)[3] & 0xffff);
     if (flag && !(graph->debug[3] & NV10_PGRAPH_DEBUG_3_STATE3D_INSTANCE))
         owned = (state3d & flag) != 0;
     if ((mask & 0x02000000u) && (graph->debug[3] & NV15_PGRAPH_DEBUG_3_STATE3D_CHANNEL))
@@ -301,11 +297,10 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
             pclog("NV4 PGRAPH CONTEXT SWITCH addr=%08x data=%08x\n", graph->trap_addr, data);
         return 0;
     }
-    const unsigned method = entry & 0x1ffc;
-    const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != NV3_GRAPH_NOTIFY &&
-                                method != NV4_GRAPH_DMA_NOTIFY;
-    nv_notifier_t notifier;
-    int handled;
+    const unsigned method          = entry & 0x1ffc;
+    const int      complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != NV3_GRAPH_NOTIFY && method != NV4_GRAPH_DMA_NOTIFY;
+    nv_notifier_t  notifier;
+    int            handled;
     if (complete_notify) {
         nv_gfx3d_flush(d);
         // PGRAPH writes the record once it is idle. A notifier DMA object that cannot take it, or none (NOTIFY's
@@ -314,22 +309,18 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
             return 0;
         nv_dma_notifier_address(d, nv_pgraph_object(d, subchannel)[1] >> 16, 0, &notifier);
     }
-    const int notify_method = method == NV3_GRAPH_NOTIFY || method == NV4_GRAPH_NOP;
-    const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
-    const nv_class_t *cls = nv_pgraph_class(d, class_id);
-    const int celsius = cls->rules & NV_CLASS_CELSIUS;
-    const int array_read = celsius &&
-                           ((method >= NV10_3D_VTXBUF_ELEMENT_U16 && method < NV10_3D_VTXBUF_ELEMENT_U16_END) ||
-                            (method >= NV10_3D_VTXBUF_ELEMENT_U32 && method < NV10_3D_VTXBUF_ELEMENT_U32_END) ||
-                            (method >= NV10_3D_VTXBUF_BATCH && method < NV10_3D_VTXBUF_BATCH_END));
+    const int         notify_method = method == NV3_GRAPH_NOTIFY || method == NV4_GRAPH_NOP;
+    const unsigned    class_id      = nv_pgraph_object(d, subchannel)[0] & 0xff;
+    const nv_class_t *cls           = nv_pgraph_class(d, class_id);
+    const int         celsius       = cls->rules & NV_CLASS_CELSIUS;
+    const int         array_read    = celsius && ((method >= NV10_3D_VTXBUF_ELEMENT_U16 && method < NV10_3D_VTXBUF_ELEMENT_U16_END) || (method >= NV10_3D_VTXBUF_ELEMENT_U32 && method < NV10_3D_VTXBUF_ELEMENT_U32_END) || (method >= NV10_3D_VTXBUF_BATCH && method < NV10_3D_VTXBUF_BATCH_END));
     if (nv_gfx3d_active(d) && (method < NV4_GRAPH_CONTEXTS_END || !celsius || array_read)) {
         if (!complete_notify && !notify_method)
             nv_gfx3d_flush(d);
         const int bind = method == 0;
         // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
         // Celsius vertex and state DMA binds only read a descriptor through the RAMIN barrier.
-        const int gpu_safe = bind || notify_method || array_read ||
-                             (method >= cls->gpu_safe[0] && method <= cls->gpu_safe[1]);
+        const int gpu_safe = bind || notify_method || array_read || (method >= cls->gpu_safe[0] && method <= cls->gpu_safe[1]);
         if (!nv_gfx3d_deferred(d) || !gpu_safe)
             nv_gfx3d_release(d);
     }
@@ -342,8 +333,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
     const int missing = kind == NV_METHOD_MISSING || (method && nv_pgraph_trapped(d, class_id, subchannel, method));
     // A 3D method of an object not owning STATE3D waits, but for the binds at 180h-1FFh; the driver hands STATE3D over
     // and turns FIFO access back on (envytools' MthdTest::mutate). The object's own bind is not checked.
-    if (method && ((method & 0x1f80) != 0x180 || kind == NV_METHOD_ILLEGAL || missing) &&
-        !nv10_state3d_owned(d, channel, subchannel, class_id, cls)) {
+    if (method && ((method & 0x1f80) != 0x180 || kind == NV_METHOD_ILLEGAL || missing) && !nv10_state3d_owned(d, channel, subchannel, class_id, cls)) {
         graph->intr |= NV10_PGRAPH_STATE3D_INTR;
         graph->access = 0;
         return 0;
@@ -372,8 +362,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
     } else if (method == NV4_GRAPH_NOP) {
         // Nop has no work. It still completes an armed notifier. Class 0 is a class the chip lacks like any other
         // (envytools' test_invalid_class), which takes NOP too.
-    } else if ((cls->flip_base && method >= NV15_GRAPH_FLIP_SET_READ && method <= NV15_GRAPH_FLIP_WAIT) ||
-               ((cls->rules & NV_CLASS_FLIP_HEAD) && method == NV15_GRAPH_FLIP_CRTC_INCR_READ)) {
+    } else if ((cls->flip_base && method >= NV15_GRAPH_FLIP_SET_READ && method <= NV15_GRAPH_FLIP_WAIT) || ((cls->rules & NV_CLASS_FLIP_HEAD) && method == NV15_GRAPH_FLIP_CRTC_INCR_READ)) {
         if (!nv_surface_flip_method(d, cls->flip_base, method, data))
             return 0;
     } else if (method == NV4_GRAPH_DMA_NOTIFY && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
@@ -390,8 +379,9 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
         nv10_bind_context(d, subchannel, cls->context_slots[(method - cls->context[0]) >> 2], data);
     } else if (method == cls->conversion_method || method == cls->operation_method) {
         nv10_bind_operation(d, subchannel,
-                            method != cls->operation_method       ? 0 :
-                            (cls->rules & NV_CLASS_NV1_STYLE) ? 3 : 6, data);
+                            method != cls->operation_method ? 0 : (cls->rules & NV_CLASS_NV1_STYLE) ? 3
+                                                                                                    : 6,
+                            data);
     } else if ((handled = cls->method ? cls->method(d, cls, channel, subchannel, method, data) : 0) < 0) {
         return 0;
     } else if (!handled && !nv_ctx_2d_format(d, cls, subchannel, method, data)) {
@@ -415,7 +405,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int g
         nv_gfx3d_flush(d);
         if (timer_is_enabled(&d->graph_event)) {
             graph->deferred_notifier = notifier;
-            graph->notify_deferred = 1;
+            graph->notify_deferred   = 1;
         } else
             nv4_graph_complete_notify(d, &notifier);
     }
@@ -429,9 +419,9 @@ nv10_pgraph_run_stage(nv_t *d)
     nv_graph_t *graph = &d->graph;
     if (!(graph->fifo_stage_method & NV10_PGRAPH_FIFO_STAGE_VALID))
         return 0;
-    const unsigned channel = (graph->fifo_stage_method >> 20) & d->channel_mask;
+    const unsigned channel    = (graph->fifo_stage_method >> 20) & d->channel_mask;
     const unsigned subchannel = (graph->fifo_stage_method >> 16) & 7;
-    const uint32_t entry = (subchannel << 13) | (graph->fifo_stage_method & 0x1ffc);
+    const uint32_t entry      = (subchannel << 13) | (graph->fifo_stage_method & 0x1ffc);
     // Stage 2 already contains a resolved method and bypasses the PFIFO puller.
     if (nv_pgraph_method(d, channel, entry, graph->fifo_stage_data, 1))
         graph->fifo_stage_method &= ~NV10_PGRAPH_FIFO_STAGE_VALID;
@@ -449,8 +439,7 @@ int
 nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
 {
     const unsigned subchannel = (entry >> 13) & 7;
-    return (entry & 0x1ffc) >= NV10_3D_VTXBUF_DATA &&
-           (nv_pgraph_class(d, nv_pgraph_object(d, subchannel)[0] & 0xff)->rules & NV_CLASS_CELSIUS);
+    return (entry & 0x1ffc) >= NV10_3D_VTXBUF_DATA && (nv_pgraph_class(d, nv_pgraph_object(d, subchannel)[0] & 0xff)->rules & NV_CLASS_CELSIUS);
 }
 
 /* PGRAPH's state at reset: zero, but the surfaces' limits. */
@@ -493,10 +482,10 @@ static void
 nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_register_read_fn read, nv_register_write_fn write)
 {
     nv_register_block_t *block = &d->graph_blocks[d->graph_block_count++];
-    block->first = first;
-    block->last = last;
-    block->read = read;
-    block->write = write;
+    block->first               = first;
+    block->last                = last;
+    block->read                = read;
+    block->write               = write;
 }
 
 /* Classes the model lacks: NOP, NOTIFY and method 0 only. */
@@ -545,7 +534,7 @@ nv_pgraph_init(nv_t *d)
         d->classes[(*cls)->id] = *cls;
 
     const uint16_t dma_pitch = d->chip->graph_dma_pitch;
-    const uint16_t status = d->chip->graph_status;
+    const uint16_t status    = d->chip->graph_status;
     nv4_graph_add_block(d, 0x400, 0x504, nv_xy_register_read, nv_xy_register_write);
     nv4_graph_add_block(d, 0x50c, 0x530, nv_xy_register_read, nv_xy_register_write);
     nv4_graph_add_block(d, 0x53c, 0x548, nv_ctx_register_read, nv_ctx_register_write);
@@ -701,8 +690,7 @@ nv_pgraph_volatile_reset(nv_t *d, int requested)
     const nv_chip_t *chip  = d->chip;
     nv_graph_t      *graph = &d->graph;
     const int        reset = requested && (graph->debug[chip->graph_volatile_debug] & chip->graph_volatile_enable);
-    graph->debug[1] = (graph->debug[1] & ~NV4_PGRAPH_DEBUG_1_VOLATILE_RESET) |
-                      (reset ? NV4_PGRAPH_DEBUG_1_VOLATILE_RESET : 0);
+    graph->debug[1]        = (graph->debug[1] & ~NV4_PGRAPH_DEBUG_1_VOLATILE_RESET) | (reset ? NV4_PGRAPH_DEBUG_1_VOLATILE_RESET : 0);
     if (!reset)
         return 0;
     nv_pgraph_settle(d);
@@ -717,11 +705,11 @@ nv_pgraph_volatile_reset(nv_t *d, int requested)
 static uint32_t *
 nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 {
-    nv_graph_t *graph = &d->graph;
-    const nv_chip_t *chip = d->chip;
-    const unsigned current = chip->graph_ctx_current;
-    const unsigned cache = chip->graph_ctx_cache;
-    *mask = UINT32_MAX;
+    nv_graph_t      *graph   = &d->graph;
+    const nv_chip_t *chip    = d->chip;
+    const unsigned   current = chip->graph_ctx_current;
+    const unsigned   cache   = chip->graph_ctx_cache;
+    *mask                    = UINT32_MAX;
     if (addr == chip->graph_ctx_control) {
         *mask = 0x11010103;
         return &graph->ctx_control;
@@ -738,8 +726,8 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
     }
     if (addr >= cache && addr < NV4_PGRAPH_CTX_CACHE_END) {
         static const uint32_t masks[5] = { 0, 0xffff3f03, UINT32_MAX, 0xffff, UINT32_MAX };
-        const unsigned field = (addr - cache) >> 5;
-        *mask = field ? masks[field] : chip->graph_ctx_cache_a_mask;
+        const unsigned        field    = (addr - cache) >> 5;
+        *mask                          = field ? masks[field] : chip->graph_ctx_cache_a_mask;
         return &graph->context[(addr >> 2) & 7][field];
     }
     return nv_graph_saved_word(d, addr, mask);
@@ -749,12 +737,12 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 static uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
-    const nv_graph_t *graph = &d->graph;
-    const int stage = d->chip->graph_fifo_stage;
+    const nv_graph_t          *graph = &d->graph;
+    const int                  stage = d->chip->graph_fifo_stage;
     const nv_register_block_t *block = nv4_graph_block(d, addr);
     if (block)
         return block->read(d, addr, completes);
-    uint32_t mask;
+    uint32_t        mask;
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
         return *context;
@@ -767,21 +755,36 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case NV3_DEBUG_1:
         case NV3_DEBUG_2:
         case NV3_DEBUG_3:
-        case NV10_PGRAPH_DEBUG_4: return graph->debug[(addr - NV3_DEBUG_0) >> 2];
-        case NV3_INTR: return graph->intr;
-        case NV4_PGRAPH_NSTATUS: return graph->status;
-        case NV4_PGRAPH_NSOURCE: return graph->source;
-        case NV3_INTR_ENABLE: return graph->intr_enable;
-        case NV3_VALID: return graph->vertex_valid;
-        case NV4_PGRAPH_STATUS: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
-        case NV4_PGRAPH_TRAPPED_ADDR: return graph->trap_addr;
-        case NV4_PGRAPH_TRAPPED_DATA: return graph->trap_data;
-        case NV10_PGRAPH_TRAPPED_DATA_HIGH: return stage ? graph->trap_data_high : 0;
-        case NV4_PGRAPH_FIFO_ACCESS: return graph->access;
-        case NV10_PGRAPH_FFINTFC_ST2: return stage ? graph->fifo_stage_method : 0;
-        case NV10_PGRAPH_FFINTFC_ST2_DL: return stage ? graph->fifo_stage_data : 0;
-        case NV10_PGRAPH_STATE3D: return graph->state3d;
-        default: return 0;
+        case NV10_PGRAPH_DEBUG_4:
+            return graph->debug[(addr - NV3_DEBUG_0) >> 2];
+        case NV3_INTR:
+            return graph->intr;
+        case NV4_PGRAPH_NSTATUS:
+            return graph->status;
+        case NV4_PGRAPH_NSOURCE:
+            return graph->source;
+        case NV3_INTR_ENABLE:
+            return graph->intr_enable;
+        case NV3_VALID:
+            return graph->vertex_valid;
+        case NV4_PGRAPH_STATUS:
+            return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
+        case NV4_PGRAPH_TRAPPED_ADDR:
+            return graph->trap_addr;
+        case NV4_PGRAPH_TRAPPED_DATA:
+            return graph->trap_data;
+        case NV10_PGRAPH_TRAPPED_DATA_HIGH:
+            return stage ? graph->trap_data_high : 0;
+        case NV4_PGRAPH_FIFO_ACCESS:
+            return graph->access;
+        case NV10_PGRAPH_FFINTFC_ST2:
+            return stage ? graph->fifo_stage_method : 0;
+        case NV10_PGRAPH_FFINTFC_ST2_DL:
+            return stage ? graph->fifo_stage_data : 0;
+        case NV10_PGRAPH_STATE3D:
+            return graph->state3d;
+        default:
+            return 0;
     }
 }
 
@@ -808,8 +811,8 @@ nv_pgraph_write_debug(nv_t *d, unsigned index, uint32_t value)
 static void
 nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    nv_graph_t *graph = &d->graph;
-    const nv_chip_t *chip = d->chip;
+    nv_graph_t                *graph = &d->graph;
+    const nv_chip_t           *chip  = d->chip;
     const nv_register_block_t *block = nv4_graph_block(d, addr);
     if (block) {
         block->write(d, addr, value);
@@ -818,7 +821,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
     // envytools' CtxCacheRegister: the cache ignores writes while FIFO access is set.
     if (addr >= chip->graph_ctx_cache && addr < NV4_PGRAPH_CTX_CACHE_END && graph->access)
         return;
-    uint32_t mask;
+    uint32_t  mask;
     uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context) {
         *context = value & mask;
@@ -858,14 +861,20 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
                 graph->source = 0;
             }
             break;
-        case NV3_INTR_ENABLE: graph->intr_enable = value & chip->graph_intr_mask; break;
-        case NV3_VALID: graph->vertex_valid = value & 0xf07fffff; return;
+        case NV3_INTR_ENABLE:
+            graph->intr_enable = value & chip->graph_intr_mask;
+            break;
+        case NV3_VALID:
+            graph->vertex_valid = value & 0xf07fffff;
+            return;
         case NV15_PGRAPH_FLIP_INCREMENT:
             if (!chip->graph_flip || !(value & 3))
                 return;
             nv_surface_flip_increment(d, value);
             break;
-        case NV4_PGRAPH_FIFO_ACCESS: graph->access = value & 1; break;
+        case NV4_PGRAPH_FIFO_ACCESS:
+            graph->access = value & 1;
+            break;
         case NV10_PGRAPH_FFINTFC_ST2:
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_method = value & 0x3ff71ffc;
@@ -880,7 +889,8 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             if ((graph->state3d & 0x10000000) && !(chip->graph_state3d_mask & 0x20000000))
                 graph->state3d |= 0x70000000;
             return;
-        default: return;
+        default:
+            return;
     }
     nv_pfifo_service(d);
 }
@@ -940,21 +950,21 @@ nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes, uint64_t 
 {
     if (!d->chip->graph_busy || !core_cycles || !count)
         return;
-    const double core = nv_pramdac_core_clock(d);
+    const double core   = nv_pramdac_core_clock(d);
     const double memory = nv_pramdac_memory_clock(d) * 16;
     if (!core || !memory)
         return;
 
     // The SDR profile transfers up to 16 bytes per memory clock.
-    const double scanout = nv_pramdac_pixel_clock(d) * ((d->svga.bpp + 7) / 8);
+    const double scanout   = nv_pramdac_pixel_clock(d) * ((d->svga.bpp + 7) / 8);
     const double available = scanout < memory ? memory - scanout : memory;
-    const double core_us = (double) core_cycles * 1000000.0 / core;
+    const double core_us   = (double) core_cycles * 1000000.0 / core;
     const double memory_us = (double) bytes * 1000000.0 / available;
     // Each relative timer delay is a signed 32:32 count of guest CPU cycles.
     const uint64_t delay = (uint64_t) MIN(MAX(core_us, memory_us) * TIMER_USEC, (double) (1ull << 62)) + 1;
     // The pieces in one delay while their sum stays a positive delay.
     const uint64_t together = MIN(count, (1ull << 62) / delay);
-    uint64_t pieces = together ? together : 1;
+    uint64_t       pieces   = together ? together : 1;
     for (uint64_t charged = 0; charged < count; charged += pieces) {
         pieces = MIN(pieces, count - charged);
         if (timer_is_enabled(&d->graph_event))

@@ -48,26 +48,26 @@ typedef struct {
     uint32_t        straps;
     uint16_t        pci_status;
     uint32_t        agp_capability, agp_status;
-    uint32_t        ctx_control; /* PGRAPH_CTX_CONTROL */
-    uint32_t        surface2d;   /* an object's first word: its 2D surface is bound */
+    uint32_t        ctx_control;                       /* PGRAPH_CTX_CONTROL */
+    uint32_t        surface2d;                         /* an object's first word: its 2D surface is bound */
     uint32_t        context_methods, operation_method; /* DEBUG_3 bits under which PGRAPH runs them; 0: never */
-    uint32_t        error_intr, error_status; /* PGRAPH_INTR and NSTATUS of an illegal method */
+    uint32_t        error_intr, error_status;          /* PGRAPH_INTR and NSTATUS of an illegal method */
 } tnt_board_t;
 
 static const tnt_board_t boards[] = {
     /* Creative's TNT: TSMC, revision 04h; straps and AGP 1.0 from the TNT datasheet (see vid_nv4.c) */
-    { "tnt", NV3_RIG_TNT, 0x20044000, 4, 0x17, 0x1f, 0x5bf, 0x0230, 0x00100002, 0x04000203, 0x400170, 0x01000000,
-      0, 0, 1, 0x4000 },
+    { "tnt",        NV3_RIG_TNT,        0x20044000, 4,    0x17, 0x1f, 0x5bf,  0x0230, 0x00100002, 0x04000203, 0x400170, 0x01000000,
+     0,                                                                                                                                         0,          1,          0x4000     },
     /* ASUS's TNT2 Ultra: revision 11h; straps and AGP 2.0 from the TNT2 datasheet, STATUS from a TNT2 Ultra's lspci
        (see vid_nv5.c) */
-    { "tnt2", NV3_RIG_TNT2, 0x20114000, 5, 0x14, 0x24, 0xd783, 0x02b0, 0x00200002, 0x1f000207, 0x400170,
-      0x01000000, 0x20000000, 0x40000000, 1, 0x4000 },
+    { "tnt2",       NV3_RIG_TNT2,       0x20114000, 5,    0x14, 0x24, 0xd783, 0x02b0, 0x00200002, 0x1f000207, 0x400170,
+     0x01000000,                                                                                                                    0x20000000, 0x40000000, 1,          0x4000     },
     /* ASUS's GeForce 256: revision 10h, AGP 2.0 with fast writes (see vid_nv10.c and nvidia-nv10.md) */
-    { "geforce256", NV3_RIG_GEFORCE256, 0x01000010, 0x10, 0x1c, 0x1c, 0, 0x02b0, 0x00200002, 0x1f000017,
-      0x400144, 0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 },
+    { "geforce256", NV3_RIG_GEFORCE256, 0x01000010, 0x10, 0x1c, 0x1c, 0,      0x02b0, 0x00200002, 0x1f000017,
+     0x400144,                                                                                                          0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 },
     /* ASUS's GeForce2 GTS: revision A3h, the GeForce 256's PGRAPH layout (see vid_nv15.c and nvidia-nv15-bus.md) */
-    { "geforce2", NV3_RIG_GEFORCE2, 0x015000a3, 0x15, 0x1c, 0x1c, 0, 0x02b0, 0x00200002, 0x1f000017,
-      0x400144, 0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 }
+    { "geforce2",   NV3_RIG_GEFORCE2,   0x015000a3, 0x15, 0x1c, 0x1c, 0,      0x02b0, 0x00200002, 0x1f000017,
+     0x400144,                                                                                                          0x02000000, 0x20000000, 0x40000000, 0x00100000, 0x04000000 }
 };
 
 static const tnt_board_t *tnt = &boards[0];
@@ -94,22 +94,22 @@ test_card_bus_timing(void)
     nv3_rig_destroy(r);
 }
 
-
 /* A host access to BAR0 or BAR1 waits for the bus once, for its size, at the timings 86Box works out from the
    board's, as svga charges 86Box's other cards: a dword through BAR1 is one access, not four bytes. */
 static void
 test_card_bus_wait(void)
 {
-    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
-                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
-    static const uint32_t offset[] = { 0x700100, 0x100000 }; /* BAR0 instance memory, BAR1 video memory */
-    nv3_rig_t            *r        = tnt_rig();
+    static const nv3_rig_bus_t bus      = { .read_b = 11, .read_w = 13, .read_l = 17, .write_b = 3, .write_w = 5, .write_l = 7 };
+    static const uint32_t      offset[] = { 0x700100, 0x100000 }; /* BAR0 instance memory, BAR1 video memory */
+    nv3_rig_t                 *r        = tnt_rig();
 
     nv3_rig_set_bus(r, &bus);
     for (unsigned bar = 0; bar < 2; bar++)
         for (unsigned size = 1; size <= 4; size *= 2) {
-            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
-            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w
+                                                                        : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w
+                                                                         : bus.write_b;
             const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
             const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
             CHECK(read_clocks == read_timing && write_clocks == write_timing,
@@ -349,11 +349,19 @@ test_card_pbus_pmedia_interrupts(void)
 static void
 test_card_pfb_registers(void)
 {
-    static const uint32_t tnt_regs[][2]     = { { 0x100080, 0x00020002 }, { 0x100300, 0x00000000 } };
-    static const uint32_t celsius_regs[][2] = { { 0x100080, 0x00020002 }, { 0x100220, 0x33070a0a },
-                                                { 0x100224, 0x02211150 }, { 0x100228, 0x000009ff },
-                                                { 0x1002c0, 0x00000131 }, { 0x1002c4, 0x00000002 },
-                                                { 0x1002d0, 0x00000001 } };
+    static const uint32_t tnt_regs[][2] = {
+        { 0x100080, 0x00020002 },
+        { 0x100300, 0x00000000 }
+    };
+    static const uint32_t celsius_regs[][2] = {
+        { 0x100080, 0x00020002 },
+        { 0x100220, 0x33070a0a },
+        { 0x100224, 0x02211150 },
+        { 0x100228, 0x000009ff },
+        { 0x1002c0, 0x00000131 },
+        { 0x1002c4, 0x00000002 },
+        { 0x1002d0, 0x00000001 }
+    };
     nv3_rig_t     *r       = tnt_rig();
     const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
     const unsigned count   = celsius ? 7 : 2;
@@ -471,8 +479,8 @@ static void
 test_card_pgraph_debug(void)
 {
     static const uint32_t masks[][5] = {
-        { 0x1337f000, 0x72113101, 0x11d7fff1, 0x11ffff33, 0 },          /* TNT */
-        { 0x1337f000, 0xf2ffb701, 0x11d7fff1, 0xfbffff73, 0 },          /* TNT2 */
+        { 0x1337f000, 0x72113101, 0x11d7fff1, 0x11ffff33, 0          }, /* TNT */
+        { 0x1337f000, 0xf2ffb701, 0x11d7fff1, 0xfbffff73, 0          }, /* TNT2 */
         { 0,          0xfe11f701, 0xffffffff, 0xfffffc70, 0x00ffffff }, /* GeForce 256 */
         { 0,          0xfe11f701, 0xffffffff, 0xffffff78, 0x00ffffff }  /* GeForce2 GTS */
     };
@@ -500,8 +508,7 @@ test_card_pgraph_debug(void)
         wr(r, 0x400684, 0x3fff);
         wr(r, 0x400508, 0xf);
         wr(r, 0x400080, 0x10);
-        CHECK(!rd(r, 0x400640) && !rd(r, 0x400658) && !rd(r, 0x400670) && rd(r, 0x400684) == limit &&
-                  rd(r, 0x400508) == 0xf,
+        CHECK(!rd(r, 0x400640) && !rd(r, 0x400658) && !rd(r, 0x400670) && rd(r, 0x400684) == limit && rd(r, 0x400508) == 0xf,
               "DEBUG_0 bit 4: offset %08x base %08x pitch %08x limit %08x valid %08x", rd(r, 0x400640),
               rd(r, 0x400658), rd(r, 0x400670), rd(r, 0x400684), rd(r, 0x400508));
         wr(r, 0x400670, 0x100);
@@ -521,13 +528,13 @@ test_card_pgraph_debug(void)
 static void
 test_card_pgraph_state_registers(void)
 {
-    static const uint32_t cache_a[] = { 0x0303f0ff, 0x7f73f0ff, 0x7f33f0ff, 0x7fb3f0ff };
+    static const uint32_t cache_a[]  = { 0x0303f0ff, 0x7f73f0ff, 0x7f33f0ff, 0x7fb3f0ff };
     static const uint32_t dma_unit[] = { 0x0000ffff, 0xfff33000, 0xffffffff, 0xfffff002, 0xfffff000,
                                          0xffffffff, 0xffffffff, 0x01ffffff, 0x000007ff };
-    const int      celsius = tnt->board >= NV3_RIG_GEFORCE256;
-    const int      nv15    = tnt->board == NV3_RIG_GEFORCE2;
-    const uint32_t cache   = celsius ? 0x400160 : 0x400180;
-    nv3_rig_t     *r       = tnt_rig();
+    const int             celsius    = tnt->board >= NV3_RIG_GEFORCE256;
+    const int             nv15       = tnt->board == NV3_RIG_GEFORCE2;
+    const uint32_t        cache      = celsius ? 0x400160 : 0x400180;
+    nv3_rig_t            *r          = tnt_rig();
 
     wr(r, PMC_ENABLE, 0xffffffff);
     wr(r, 0x400720, 0);
@@ -563,14 +570,14 @@ test_card_pgraph_state_registers(void)
             uint32_t reg, mask;
         } words[] = {
             { 0x400148, nv15 ? 0x9f00e000 : 0x1f00e000 }, /* CTX_USER */
-            { 0x400610, 0xfffffff0 },
-            { 0x400614, 0xc7fffff0 },
-            { 0x400730, 0x01171ffc }, /* FIFO_MTHD[0] */
-            { 0x40073c, 0x01171ffc },
-            { 0x400740, 0xffffffff }, /* FIFO_DATA[0] */
-            { 0x40075c, 0xffffffff }, /* FIFO_DATA[3] high */
-            { 0x400760, 0x00000077 }, /* FFINTFC_FIFO_PTR */
-            { 0x40076c, 0xffffffff }, /* FFINTFC_ST2_DH */
+            { 0x400610, 0xfffffff0                     },
+            { 0x400614, 0xc7fffff0                     },
+            { 0x400730, 0x01171ffc                     }, /* FIFO_MTHD[0] */
+            { 0x40073c, 0x01171ffc                     },
+            { 0x400740, 0xffffffff                     }, /* FIFO_DATA[0] */
+            { 0x40075c, 0xffffffff                     }, /* FIFO_DATA[3] high */
+            { 0x400760, 0x00000077                     }, /* FFINTFC_FIFO_PTR */
+            { 0x40076c, 0xffffffff                     }, /* FFINTFC_ST2_DH */
             { 0x40077c, nv15 ? 0x631fffff : 0x7100ffff }, /* STATE3D */
         };
         for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
@@ -593,12 +600,12 @@ test_card_reset(void)
     nv3_rig_t *r = tnt_rig();
 
     wr(r, PMC_ENABLE, 0xffffffff);
-    wr(r, 0x680600, 0x00101100);  /* PRAMDAC_GENERAL_CONTROL: 8-bit DAC, RGB565 */
-    wr(r, 0x600804, 2);           /* PCRTC_CONFIG */
-    wr(r, 0x400720, 0);           /* PGRAPH_FIFO: method access off */
-    wr(r, 0x002500, 1);           /* PFIFO_CACHES */
-    crtc_write(r, 0x28, 0x03);    /* 32 bpp extended scanout */
-    crtc_write(r, 0x1a, 0xc4);    /* syncs off */
+    wr(r, 0x680600, 0x00101100); /* PRAMDAC_GENERAL_CONTROL: 8-bit DAC, RGB565 */
+    wr(r, 0x600804, 2);          /* PCRTC_CONFIG */
+    wr(r, 0x400720, 0);          /* PGRAPH_FIFO: method access off */
+    wr(r, 0x002500, 1);          /* PFIFO_CACHES */
+    crtc_write(r, 0x28, 0x03);   /* 32 bpp extended scanout */
+    crtc_write(r, 0x1a, 0xc4);   /* syncs off */
     nv3_rig_reset(r);
     CHECK(rd(r, PMC_ENABLE) == 0 && rd(r, 0x680600) == 0 && rd(r, 0x600804) == 0,
           "PMC_ENABLE %08x, GENERAL_CONTROL %08x, PCRTC_CONFIG %08x", rd(r, PMC_ENABLE), rd(r, 0x680600),
@@ -613,9 +620,9 @@ test_card_reset(void)
 
 /* PFIFO */
 
-#define NV4_PFIFO_CACHES        0x002500u
-#define NV4_PFIFO_CACHE1_PUSH0  0x003200u
-#define NV4_PFIFO_CACHE1_PUSH1  0x003204u
+#define NV4_PFIFO_CACHES         0x002500u
+#define NV4_PFIFO_CACHE1_PUSH0   0x003200u
+#define NV4_PFIFO_CACHE1_PUSH1   0x003204u
 #define NV4_PFIFO_CACHE1_DMA_CTL 0x003230u
 
 /* XP's in-box resource manager (nv4_mini.sys 5.6.7.3) loads channel 15 as a PIO channel by hand with the caches
@@ -703,8 +710,7 @@ test_pfifo_invalid_method(void)
         dma_channel(r, 0x0002303d, 0x00001002, words, 4);
         wr(r, 0x800040, 16);
         nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
-        CHECK(!!(rd(r, 0x2100) & 0x1000) == invalid && rd(r, 0x3228) >> 29 == (invalid ? 2u : 0u) &&
-                  rd(r, 0x3244) == (invalid ? 12u : 16u) && !rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270),
+        CHECK(!!(rd(r, 0x2100) & 0x1000) == invalid && rd(r, 0x3228) >> 29 == (invalid ? 2u : 0u) && rd(r, 0x3244) == (invalid ? 12u : 16u) && !rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270),
               "method %02xh: PFIFO_INTR %08x, DMA_STATE %08x, DMA_GET %x, PGRAPH_INTR %08x, CACHE1 PUT %03x GET %03x",
               methods[i], rd(r, 0x2100), rd(r, 0x3228), rd(r, 0x3244), rd(r, 0x400100), rd(r, 0x3210),
               rd(r, 0x3270));
@@ -775,9 +781,9 @@ test_pfifo_pushbuffer_bus_time(void)
         uint32_t    flags, agp_command, rates; /* rates: the AGP_STATUS rates the case needs */
         uint64_t    ns;
     } cases[] = {
-        { "AGP 4x",     0x0003303d, 0x00000104, 4, (3 + 256 / 16) * 15     },
-        { "AGP 2x",     0x0003303d, 0x00000102, 2, (3 + 256 / 8) * 15      },
-        { "AGP 1x",     0x0003303d, 0x00000101, 1, (3 + 256 / 4) * 15      },
+        { "AGP 4x",     0x0003303d, 0x00000104, 4, (3 + 256 / 16) * 15    },
+        { "AGP 2x",     0x0003303d, 0x00000102, 2, (3 + 256 / 8) * 15     },
+        { "AGP 1x",     0x0003303d, 0x00000101, 1, (3 + 256 / 4) * 15     },
         { "AGP off",    0x0003303d, 0x00000002, 0, (8 * 3 + 256 / 4) * 15 },
         { "PCI target", 0x0002303d, 0x00000102, 0, (8 * 3 + 256 / 4) * 15 },
     };
@@ -811,7 +817,7 @@ static void
 test_pfifo_pushbuffer_bus_shared(void)
 {
     for (unsigned idle = 0; idle < 2; idle++) {
-        nv3_rig_t     *r  = tnt_rig();
+        nv3_rig_t     *r = tnt_rig();
         uint32_t       words[PUSH_WORDS];
         const uint64_t ns = idle ? (3 + 128 / 8) * 15 : (3 + 2 * 128 / 8) * 15;
 
@@ -838,17 +844,17 @@ test_pfifo_pushbuffer_bus_shared(void)
    (03020100h: 2K entries), a DMA object over the first 64 KB of video memory, a class 42 surface pair and the
    drawing object, their instances at PRAMIN 14xxxh. */
 
-#define NV4_RAMHT        0x10000u
-#define NV4_USER         0x800000u
-#define H_SURFACE        0x1001u
-#define H_VRAM           0x1002u
-#define H_DRAW           0x1003u
-#define SURFACE_PITCH    256u
+#define NV4_RAMHT     0x10000u
+#define NV4_USER      0x800000u
+#define H_SURFACE     0x1001u
+#define H_VRAM        0x1002u
+#define H_DRAW        0x1003u
+#define SURFACE_PITCH 256u
 
 static void
 nv4_ramht(nv3_rig_t *r, uint32_t handle, uint32_t instance)
 {
-    const unsigned bits = 11;
+    const unsigned bits  = 11;
     unsigned       index = 0;
 
     for (uint32_t chunk = handle; chunk; chunk >>= bits)
@@ -869,11 +875,11 @@ nv4_method(nv3_rig_t *r, unsigned subchannel, uint32_t method, uint32_t data)
    bit 4 rises and the channel owning CACHE1 stays refused (CACHE1_STATUS1 bit 0, nv4ref.h) until the ring drains. A
    full ring drops the write and raises bit 8. Before, RUNOUT_STATUS always read 10h and the write was lost. */
 
-#define NV4_RAMRO_AT         0x11200u
-#define NV4_RUNOUT_STATUS    0x002400u
-#define NV4_RUNOUT_PUT       0x002410u
-#define NV4_RUNOUT_GET       0x002420u
-#define NV4_CACHE1_STATUS1   0x003218u
+#define NV4_RAMRO_AT       0x11200u
+#define NV4_RUNOUT_STATUS  0x002400u
+#define NV4_RUNOUT_PUT     0x002410u
+#define NV4_RUNOUT_GET     0x002420u
+#define NV4_CACHE1_STATUS1 0x003218u
 
 static int
 ramro_entry(nv3_rig_t *r, unsigned slot, uint32_t word, uint32_t data)
@@ -988,8 +994,8 @@ ts_words(uint32_t *w)
 static uint32_t
 ts_setup(nv3_rig_t *r, int other)
 {
-    uint8_t *system = nv3_rig_system(r);
-    uint32_t w[512];
+    uint8_t       *system = nv3_rig_system(r);
+    uint32_t       w[512];
     const unsigned n = ts_words(w);
 
     for (unsigned i = 0; i < n * 4; i++)
@@ -1055,14 +1061,13 @@ test_pfifo_timeslice_one_channel(void)
 {
     if (tnt->board != NV3_RIG_GEFORCE2)
         return;
-    nv3_rig_t     *r   = tnt_rig();
-    const uint32_t put = ts_setup(r, 0);
+    nv3_rig_t     *r    = tnt_rig();
+    const uint32_t put  = ts_setup(r, 0);
     const uint32_t held = rd(r, 0x3244);
 
     wr(r, 0x40071c, 2);
     nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
-    CHECK((rd(r, 0x3204) & 0x11f) == 0x100 && rd(r, 0x3244) > held && rd(r, 0x3244) < put &&
-              rd(r, 0x400704) == 0x130,
+    CHECK((rd(r, 0x3204) & 0x11f) == 0x100 && rd(r, 0x3244) > held && rd(r, 0x3244) < put && rd(r, 0x400704) == 0x130,
           "channel 0 fetched on to the next FLIP_WAIT: PUSH1 %03x, GET %x (held at %x, PUT %x), trapped %08x",
           rd(r, 0x3204), rd(r, 0x3244), held, put, rd(r, 0x400704));
     CHECK(!rd(r, NV4_PRAMIN + TS_RAMFC + 4), "no switch: channel 0's RAMFC GET %x", rd(r, NV4_PRAMIN + TS_RAMFC + 4));
@@ -1178,7 +1183,7 @@ test_2d_y8_color_key(void)
         uint8_t  stored[4];
     } cases[] = {
         { 0x0000ff02, { 0, 1, 0xee, 3 } }, /* key 2 */
-        { 0x00000000, { 0, 1, 2, 3 } },    /* no key */
+        { 0x00000000, { 0, 1, 2, 3 }    }, /* no key */
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -1320,8 +1325,7 @@ test_2d_stretched_image(void)
     nv4_method(r, 1, 0x400, 0x07e0f800);
     nv4_method(r, 1, 0x404, 0xffff001f);
     const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
-    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 2) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f &&
-              vram16_at(r, row + SURFACE_PITCH + 2) == 0xffff,
+    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 2) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f && vram16_at(r, row + SURFACE_PITCH + 2) == 0xffff,
           "pixels %04x %04x / %04x %04x, CACHE1 PUT %03x GET %03x", vram16_at(r, row), vram16_at(r, row + 2),
           vram16_at(r, row + SURFACE_PITCH), vram16_at(r, row + SURFACE_PITCH + 2), rd(r, 0x3210), rd(r, 0x3270));
     nv3_rig_destroy(r);
@@ -1340,14 +1344,14 @@ test_2d_stretched_image_mirrored(void)
         const char *what;
     } cases[] = {
         { 0xfff00000, 0x00100000, 0x00400050, { { 0x07e0, 0xf800 }, { 0xffff, 0x001f } }, "left to right" },
-        { 0x00100000, 0xfff00000, 0x00600030, { { 0x001f, 0xffff }, { 0xf800, 0x07e0 } }, "up and down" },
-        { 0xfff00000, 0xfff00000, 0x00600050, { { 0xffff, 0x001f }, { 0x07e0, 0xf800 } }, "both" },
-        { 0, 0x00100000, 0x00400030, { { 0x1234, 0x1234 }, { 0x1234, 0x1234 } }, "step 0" },
+        { 0x00100000, 0xfff00000, 0x00600030, { { 0x001f, 0xffff }, { 0xf800, 0x07e0 } }, "up and down"   },
+        { 0xfff00000, 0xfff00000, 0x00600050, { { 0xffff, 0x001f }, { 0x07e0, 0xf800 } }, "both"          },
+        { 0,          0x00100000, 0x00400030, { { 0x1234, 0x1234 }, { 0x1234, 0x1234 } }, "step 0"        },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
-        nv3_rig_t     *r   = nv4_2d_setup(4, 0x01018076, 0);
-        const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
+        nv3_rig_t     *r     = nv4_2d_setup(4, 0x01018076, 0);
+        const uint32_t row   = 4 * SURFACE_PITCH + 3 * 2;
         unsigned       wrong = 0;
 
         for (unsigned y = 0; y < 2; y++)
@@ -1380,8 +1384,8 @@ test_2d_stretched_image_mirrored(void)
 static void
 test_2d_stretched_image_driver_steps(void)
 {
-    nv3_rig_t     *r   = nv4_2d_setup(4, 0x01018076, 0);
-    const uint32_t row = 4 * SURFACE_PITCH + 3 * 2;
+    nv3_rig_t            *r          = nv4_2d_setup(4, 0x01018076, 0);
+    const uint32_t        row        = 4 * SURFACE_PITCH + 3 * 2;
     static const uint16_t want[3][5] = {
         { 0xf800, 0x07e0, 0x001f, 0xffff, 0x1234 },
         { 0x0821, 0x1042, 0x2084, 0x4108, 0x1234 },
@@ -1431,7 +1435,7 @@ test_2d_stretched_image_y8(void)
     nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
     nv4_method(r, 1, 0x400, 0x44332211);
     const uint8_t *vram = nv3_rig_vram(r);
-    const uint32_t row = 4 * SURFACE_PITCH + 3;
+    const uint32_t row  = 4 * SURFACE_PITCH + 3;
     CHECK(vram[row] == 0x11 && vram[row + 1] == 0x22 && vram[row + 2] == 0x33 && vram[row + 3] == 0x44,
           "pixels %02x %02x %02x %02x, CACHE1 PUT %03x GET %03x", vram[row], vram[row + 1], vram[row + 2], vram[row + 3],
           rd(r, 0x3210), rd(r, 0x3270));
@@ -1471,9 +1475,7 @@ test_2d_scaled_yuv(void)
         nv4_method(r, 1, 0x408, 0x8000);
         nv4_method(r, 1, 0x40c, 0);
         const uint32_t row = SURFACE_PITCH + 8;
-        CHECK((vram32(r, row) & 0xffffff) == 0xffffff && (vram32(r, row + 8) & 0xffffff) == 0xffffff &&
-                  (vram32(r, row + 20) & 0xfe0000) == 0xfe0000 && (vram32(r, row + 20) & 0x00fcfc) == 0 &&
-                  (vram32(r, row + 28) & 0xfe0000) == 0xfe0000 && vram32(r, row + 32) == 0 && vram32(r, row - 4) == 0,
+        CHECK((vram32(r, row) & 0xffffff) == 0xffffff && (vram32(r, row + 8) & 0xffffff) == 0xffffff && (vram32(r, row + 20) & 0xfe0000) == 0xfe0000 && (vram32(r, row + 20) & 0x00fcfc) == 0 && (vram32(r, row + 28) & 0xfe0000) == 0xfe0000 && vram32(r, row + 32) == 0 && vram32(r, row - 4) == 0,
               "format %u: %08x %08x %08x %08x, CACHE1 PUT %03x GET %03x", sources[i].color_format, vram32(r, row),
               vram32(r, row + 8), vram32(r, row + 20), vram32(r, row + 28), rd(r, 0x3210), rd(r, 0x3270));
         nv3_rig_destroy(r);
@@ -1495,7 +1497,7 @@ test_2d_scaled_63(void)
     put32(r, 0x8000, 0x00123456);
     put32(r, 0x8004, 0x00abcdef);
     nv4_method(r, 1, 0x2fc, 0);
-    nv4_method(r, 1, 0x300, 4);           /* X8R8G8B8 */
+    nv4_method(r, 1, 0x300, 4); /* X8R8G8B8 */
     nv4_method(r, 1, 0x308, 0);
     nv4_method(r, 1, 0x30c, 0x00400040);
     nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
@@ -1524,7 +1526,9 @@ test_2d_dvd_transparent(void)
     static const struct {
         uint32_t dv_dy, point, overlay_format;
     } draws[] = {
-        { 0x055550, 0x00000000, 3 }, { 0x06db6d, 0xfff8fff8, 3 }, { 0x06db6d, 0xfffcfff8, 3 }
+        { 0x055550, 0x00000000, 3 },
+        { 0x06db6d, 0xfff8fff8, 3 },
+        { 0x06db6d, 0xfffcfff8, 3 }
     };
     static const uint8_t classes[] = { 0x38, 0x88 };
 
@@ -1534,7 +1538,7 @@ test_2d_dvd_transparent(void)
         if (classes[c] == 0x88 && tnt->board < NV3_RIG_GEFORCE256)
             continue; /* NV10's class */
         for (unsigned i = 0; i < sizeof(draws) / sizeof(draws[0]); i++) {
-            nv3_rig_t *r = nv4_2d_setup(6, 0x01000000 | classes[c], 0);
+            nv3_rig_t *r     = nv4_2d_setup(6, 0x01000000 | classes[c], 0);
             unsigned   wrong = 0;
 
             for (unsigned at = 0; at < 4 * 0x20; at += 4) /* 4x4 at 4000h, the rest of each row as far as the pitch */
@@ -1615,7 +1619,7 @@ test_2d_dvd_negative_point(void)
         nv4_method(r, 1, 0x338, 0x4000);
         nv4_method(r, 1, 0x33c, 0);
         for (unsigned at = 0; at < 5 * pitch; at += 4) {
-            const uint32_t addr = 0x6000 - pitch + at;
+            const uint32_t addr     = 0x6000 - pitch + at;
             const uint32_t expected = (addr == 0x6000 || addr == 0x6000 + pitch) ? 0xf051a551 : 0x11223344;
             wrong += vram32(r, addr) != expected;
         }
@@ -1639,9 +1643,9 @@ test_2d_dvd_columns_scaled(void)
         uint32_t du, out_format, point;
         unsigned width; /* output pixels */
     } draws[] = {
-        { 0x80000, 1, 0, 14 },
-        { 0x100000, 2, 0, 8 },
-        { 0x100000, 1, 0x10, 6 },
+        { 0x80000,  1, 0,    14 },
+        { 0x100000, 2, 0,    8  },
+        { 0x100000, 1, 0x10, 6  },
     };
 
     for (unsigned i = 0; i < sizeof(draws) / sizeof(draws[0]); i++) {
@@ -1680,8 +1684,8 @@ test_2d_dvd_columns_scaled(void)
             const unsigned c0 = 2 * (draws[i].point >> 4) + 2 * k * step2, c1 = c0 + step2;
             const unsigned y0 = 0x10 + 0x10 * c0, y1 = 0x10 + 0x10 * c1, u = 0x40 + 4 * c0, v = 0x80 + 2 * c0;
             expected[k] = 2 * k >= draws[i].width ? 0x11223344
-                          : draws[i].out_format == 2 ? y1 << 24 | v << 16 | y0 << 8 | u
-                                                     : v << 24 | y1 << 16 | u << 8 | y0;
+                : draws[i].out_format == 2        ? y1 << 24 | v << 16 | y0 << 8 | u
+                                                  : v << 24 | y1 << 16 | u << 8 | y0;
         }
         for (unsigned y = 0; y < 2; y++)
             for (unsigned k = 0; k < 8; k++)
@@ -1702,7 +1706,7 @@ test_2d_dvd_columns_scaled(void)
 static void
 test_2d_dvd_rows_scaled(void)
 {
-    static const uint32_t points[] = { 0, 0xfffc0000, 0x00040000 }; /* y 0, -1/4, +1/4 row (12.4) */
+    static const uint32_t points[]  = { 0, 0xfffc0000, 0x00040000 }; /* y 0, -1/4, +1/4 row (12.4) */
     static const uint8_t  classes[] = { 0x38, 0x88 };
 
     for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
@@ -1718,8 +1722,7 @@ test_2d_dvd_rows_scaled(void)
             for (unsigned row = 0; row < 4; row++) /* 4x4, V8YB8U8YA8 */
                 for (unsigned k = 0; k < 2; k++)
                     put32(r, 0x4000 + row * 0x20 + 4 * k,
-                          (0x80u + 0x10 * row) << 24 | (0x10u + 0x40 * row) << 16 | (0x40u + 0x20 * row) << 8 |
-                              (0x10u + 0x40 * row));
+                          (0x80u + 0x10 * row) << 24 | (0x10u + 0x40 * row) << 16 | (0x40u + 0x20 * row) << 8 | (0x10u + 0x40 * row));
             for (unsigned at = 0; at < 9 * pitch; at += 4)
                 put32(r, 0x6000 + at, 0x11223344);
             nv4_method(r, 1, 0x184, H_VRAM);
@@ -1742,17 +1745,19 @@ test_2d_dvd_rows_scaled(void)
             nv4_method(r, 1, 0x338, 0x4000);
             nv4_method(r, 1, 0x33c, 0);
             for (unsigned y = 0; y < 8; y++) {
-                const int      at = (int16_t) (points[i] >> 16) + 8 * (int) y;
-                const uint32_t p  = at < 0 ? 0 : at > 48 ? 48 : (uint32_t) at;
+                const int      at   = (int16_t) (points[i] >> 16) + 8 * (int) y;
+                const uint32_t p    = at < 0 ? 0 : at > 48 ? 48
+                                                           : (uint32_t) at;
                 const uint32_t luma = 0x10 + 4 * p;
-                expected[y] = (0x80 + p) << 24 | luma << 16 | (0x40 + 2 * p) << 8 | luma;
+                expected[y]         = (0x80 + p) << 24 | luma << 16 | (0x40 + 2 * p) << 8 | luma;
                 for (unsigned x = 0; x < pitch / 4; x++)
                     wrong += vram32(r, 0x6000 + y * pitch + 4 * x) != (x < 2 ? expected[y] : 0x11223344);
             }
             for (unsigned x = 0; x < pitch / 4; x++)
                 wrong += vram32(r, 0x6000 + 8 * pitch + 4 * x) != 0x11223344;
             CHECK(!wrong, "class %02x point %08x: %u words wrong; rows 0-3 %08x %08x %08x %08x, expected %08x %08x %08x "
-                  "%08x", classes[c], points[i], wrong, vram32(r, 0x6000), vram32(r, 0x6000 + pitch),
+                          "%08x",
+                  classes[c], points[i], wrong, vram32(r, 0x6000), vram32(r, 0x6000 + pitch),
                   vram32(r, 0x6000 + 2 * pitch), vram32(r, 0x6000 + 3 * pitch), expected[0], expected[1], expected[2],
                   expected[3]);
             nv3_rig_destroy(r);
@@ -1897,7 +1902,7 @@ test_2d_indexed_argb_palette_into_565(void)
     nv3_rig_t *r = nv4_2d_setup(4, 0x01018060, 0x0d00);
 
     wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
-    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    nv4_method(r, 1, 0, H_DRAW);         /* bound again, with it */
     const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
     uint8_t       *vram      = nv3_rig_vram(r);
     for (unsigned i = 0; i < 16; i++)
@@ -1908,8 +1913,7 @@ test_2d_indexed_argb_palette_into_565(void)
     nv4_method(r, 1, 0x3f8, 0x00010004);
     nv4_method(r, 1, 0x3fc, 0x00010004);
     nv4_method(r, 1, 0x400, 0x03020100);
-    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 2) == 0xf800 &&
-              vram16_at(r, SURFACE_PITCH + 4) == 0x07e0 && vram16_at(r, SURFACE_PITCH + 6) == 0x001f,
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 2) == 0xf800 && vram16_at(r, SURFACE_PITCH + 4) == 0x07e0 && vram16_at(r, SURFACE_PITCH + 6) == 0x001f,
           "pixels %04x %04x %04x %04x", vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 2),
           vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
     nv3_rig_destroy(r);
@@ -1929,7 +1933,7 @@ test_2d_nv5_images(void)
     } classes[] = {
         { 0x01018064, 0x0d00, 0x3e0, 4 }, /* 60h's indexed image, A8R8G8B8 palette into R5G6B5 */
         { 0x01018065, 0x0e00, 0x2f8, 6 }, /* 61h's image, X8R8G8B8 into X8R8G8B8 */
-        { 0x01018066, 0, 0x2f8, 4 },      /* 76h's stretched image, R5G6B5 into R5G6B5 */
+        { 0x01018066, 0,      0x2f8, 4 }, /* 76h's stretched image, R5G6B5 into R5G6B5 */
     };
 
     if (tnt->board < NV3_RIG_TNT2)
@@ -2120,9 +2124,9 @@ test_2d_pattern_transparent(void)
     nv4_method(r, 2, 0, H_CTX_ROP);
     nv4_method(r, 2, 0x300, 0xcc);
     nv4_method(r, 3, 0, H_CTX_PATTERN);
-    nv4_method(r, 3, 0x300, 3);          /* A8R8G8B8 */
+    nv4_method(r, 3, 0x300, 3); /* A8R8G8B8 */
     nv4_method(r, 3, 0x304, 2);
-    nv4_method(r, 3, 0x308, 1);          /* 64x1 */
+    nv4_method(r, 3, 0x308, 1); /* 64x1 */
     nv4_method(r, 3, 0x30c, 1);
     nv4_method(r, 3, 0x310, 0x00000000); /* alpha 0 */
     nv4_method(r, 3, 0x314, 0xff008000);
@@ -2202,7 +2206,7 @@ test_2d_pattern_y8_transparent(void)
 static void
 test_2d_pattern_y8(void)
 {
-    nv3_rig_t *r = nv4_2d_setup(1, 0x0100805c, 0x0e00);
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x0100805c, 0x0e00);
     const uint8_t *vram = nv3_rig_vram(r);
 
     nv4_ramht(r, H_CTX_ROP, 0x14800);
@@ -2268,28 +2272,28 @@ test_2d_nv3_gdi(void)
     wr(r, NV4_PRAMIN + 0x14800, 0x43);
     nv4_method(r, 2, 0, H_CTX_ROP);
     nv4_method(r, 2, 0x300, 0xcc);
-    nv4_method(r, 1, 0x3fc, 0xf800);      /* A: a rectangle at x 2, y 1, 2x1 */
+    nv4_method(r, 1, 0x3fc, 0xf800); /* A: a rectangle at x 2, y 1, 2x1 */
     nv4_method(r, 1, 0x500, 0x00020001);
     nv4_method(r, 1, 0x504, 0x00020001);
-    nv4_method(r, 1, 0x7f4, 0x00020000);  /* B: 0,2 to 4,4 inside 1,2 to 64,64 */
+    nv4_method(r, 1, 0x7f4, 0x00020000); /* B: 0,2 to 4,4 inside 1,2 to 64,64 */
     nv4_method(r, 1, 0x7f8, 0x00400040);
     nv4_method(r, 1, 0x7fc, 0x07e0);
     nv4_method(r, 1, 0x800, 0x00020001);
     nv4_method(r, 1, 0x804, 0x00040003);
-    nv4_method(r, 1, 0xbec, 0);           /* C: the set bits of 8x1 at 0,5 */
+    nv4_method(r, 1, 0xbec, 0); /* C: the set bits of 8x1 at 0,5 */
     nv4_method(r, 1, 0xbf0, 0x00400040);
     nv4_method(r, 1, 0xbf4, 0x001f);
     nv4_method(r, 1, 0xbf8, 0x00010008);
     nv4_method(r, 1, 0xbfc, 0x00050000);
     nv4_method(r, 1, 0xc00, 0x05);
-    nv4_method(r, 1, 0xfe8, 0);           /* D: 8 bits a row in, 3x2 out at 0,6 */
+    nv4_method(r, 1, 0xfe8, 0); /* D: 8 bits a row in, 3x2 out at 0,6 */
     nv4_method(r, 1, 0xfec, 0x00400040);
     nv4_method(r, 1, 0xff0, 0x8410);
     nv4_method(r, 1, 0xff4, 0x00020008);
     nv4_method(r, 1, 0xff8, 0x00020003);
     nv4_method(r, 1, 0xffc, 0x00060000);
     nv4_method(r, 1, 0x1000, 0xfff2);
-    nv4_method(r, 1, 0x13e4, 0);          /* E: both colours, 8 bits a row in, 3x1 out at 0,8 */
+    nv4_method(r, 1, 0x13e4, 0); /* E: both colours, 8 bits a row in, 3x1 out at 0,8 */
     nv4_method(r, 1, 0x13e8, 0x00400040);
     nv4_method(r, 1, 0x13ec, 0x1111);
     nv4_method(r, 1, 0x13f0, 0x2222);
@@ -2297,21 +2301,15 @@ test_2d_nv3_gdi(void)
     nv4_method(r, 1, 0x13f8, 0x00010003);
     nv4_method(r, 1, 0x13fc, 0x00080000);
     nv4_method(r, 1, 0x1400, 0xf2);
-    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0xf800 &&
-              !vram16_at(r, SURFACE_PITCH + 2) && !vram16_at(r, SURFACE_PITCH + 8),
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0xf800 && !vram16_at(r, SURFACE_PITCH + 2) && !vram16_at(r, SURFACE_PITCH + 8),
           "A %04x %04x", vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
-    CHECK(vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 && vram16_at(r, 3 * SURFACE_PITCH + 4) == 0x07e0 &&
-              !vram16_at(r, 2 * SURFACE_PITCH) && !vram16_at(r, 2 * SURFACE_PITCH + 6),
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 && vram16_at(r, 3 * SURFACE_PITCH + 4) == 0x07e0 && !vram16_at(r, 2 * SURFACE_PITCH) && !vram16_at(r, 2 * SURFACE_PITCH + 6),
           "B %04x %04x", vram16_at(r, 2 * SURFACE_PITCH + 2), vram16_at(r, 3 * SURFACE_PITCH + 4));
-    CHECK(vram16_at(r, 5 * SURFACE_PITCH) == 0x001f && !vram16_at(r, 5 * SURFACE_PITCH + 2) &&
-              vram16_at(r, 5 * SURFACE_PITCH + 4) == 0x001f,
+    CHECK(vram16_at(r, 5 * SURFACE_PITCH) == 0x001f && !vram16_at(r, 5 * SURFACE_PITCH + 2) && vram16_at(r, 5 * SURFACE_PITCH + 4) == 0x001f,
           "C %04x %04x", vram16_at(r, 5 * SURFACE_PITCH), vram16_at(r, 5 * SURFACE_PITCH + 4));
-    CHECK(!vram16_at(r, 6 * SURFACE_PITCH) && vram16_at(r, 6 * SURFACE_PITCH + 2) == 0x8410 &&
-              !vram16_at(r, 6 * SURFACE_PITCH + 8) && vram16_at(r, 7 * SURFACE_PITCH + 4) == 0x8410 &&
-              !vram16_at(r, 7 * SURFACE_PITCH + 6),
+    CHECK(!vram16_at(r, 6 * SURFACE_PITCH) && vram16_at(r, 6 * SURFACE_PITCH + 2) == 0x8410 && !vram16_at(r, 6 * SURFACE_PITCH + 8) && vram16_at(r, 7 * SURFACE_PITCH + 4) == 0x8410 && !vram16_at(r, 7 * SURFACE_PITCH + 6),
           "D %04x %04x", vram16_at(r, 6 * SURFACE_PITCH + 2), vram16_at(r, 7 * SURFACE_PITCH + 4));
-    CHECK(vram16_at(r, 8 * SURFACE_PITCH) == 0x1111 && vram16_at(r, 8 * SURFACE_PITCH + 2) == 0x2222 &&
-              vram16_at(r, 8 * SURFACE_PITCH + 4) == 0x1111 && !vram16_at(r, 8 * SURFACE_PITCH + 6),
+    CHECK(vram16_at(r, 8 * SURFACE_PITCH) == 0x1111 && vram16_at(r, 8 * SURFACE_PITCH + 2) == 0x2222 && vram16_at(r, 8 * SURFACE_PITCH + 4) == 0x1111 && !vram16_at(r, 8 * SURFACE_PITCH + 6),
           "E %04x %04x %04x", vram16_at(r, 8 * SURFACE_PITCH), vram16_at(r, 8 * SURFACE_PITCH + 2),
           vram16_at(r, 8 * SURFACE_PITCH + 4));
     CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
@@ -2337,8 +2335,7 @@ test_2d_nv3_gdi(void)
     const uint8_t *vram = nv3_rig_vram(r);
     CHECK(vram[SURFACE_PITCH + 2] == 0x5a && vram[SURFACE_PITCH + 3] == 0x5a && !vram[SURFACE_PITCH + 4],
           "Y8 rectangle %02x %02x", vram[SURFACE_PITCH + 2], vram[SURFACE_PITCH + 3]);
-    CHECK(vram[8 * SURFACE_PITCH] == 0x11 && vram[8 * SURFACE_PITCH + 1] == 0x22 && vram[8 * SURFACE_PITCH + 2] == 0x11 &&
-              !vram[8 * SURFACE_PITCH + 3],
+    CHECK(vram[8 * SURFACE_PITCH] == 0x11 && vram[8 * SURFACE_PITCH + 1] == 0x22 && vram[8 * SURFACE_PITCH + 2] == 0x11 && !vram[8 * SURFACE_PITCH + 3],
           "Y8 bitmap %02x %02x %02x", vram[8 * SURFACE_PITCH], vram[8 * SURFACE_PITCH + 1], vram[8 * SURFACE_PITCH + 2]);
     nv3_rig_destroy(r);
 
@@ -2418,7 +2415,7 @@ test_2d_line_y8(void)
 static void
 test_2d_polyline(void)
 {
-    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x0101805c, 0x0e00);
     const uint8_t *vram = nv3_rig_vram(r);
 
     nv4_method(r, 1, 0x304, 0x000000ab);
@@ -2444,7 +2441,7 @@ test_2d_polyline(void)
 static void
 test_2d_polyline32(void)
 {
-    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+    nv3_rig_t     *r    = nv4_2d_setup(1, 0x0101805c, 0x0e00);
     const uint8_t *vram = nv3_rig_vram(r);
 
     nv4_method(r, 1, 0x304, 0x000000ab);
@@ -2476,7 +2473,7 @@ static const rm_range_t rm_2d_ranges[] = {
     { 0x400500, 0x400584 },
     { 0x400600, 0x40060c },
     { 0x401000, 0x40100c },
-    { 0, 8 },
+    { 0,        8        },
 };
 
 #define RM_2D_WORDS (64 + 34 + 4 + 4 + 3)
@@ -2555,8 +2552,7 @@ test_2d_line_state_across_switch(void)
     wr(r, 0x400608, 0);
     rm_2d_load(r, saved);
     nv4_method(r, 1, 0x500, 0x001d0003); /* on to (3, 29) */
-    CHECK((vram32(r, 10 * SURFACE_PITCH + 21 * 4) & 0xffffff) == 0xff0000 &&
-              (vram32(r, 28 * SURFACE_PITCH + 4 * 4) & 0xffffff) == 0xff0000,
+    CHECK((vram32(r, 10 * SURFACE_PITCH + 21 * 4) & 0xffffff) == 0xff0000 && (vram32(r, 28 * SURFACE_PITCH + 4 * 4) & 0xffffff) == 0xff0000,
           "the polyline from (21, 10): %08x .. %08x", vram32(r, 10 * SURFACE_PITCH + 21 * 4),
           vram32(r, 28 * SURFACE_PITCH + 4 * 4));
     CHECK(rd(r, 0x400600) == 0x00123456 && rd(r, 0x400608) == 0x3f800000, "MONO_COLOR0 %08x, BETA_AND %08x",
@@ -2600,15 +2596,29 @@ static void
 dvd_setup(nv3_rig_t *r, uint32_t out, uint32_t in, int draw)
 {
     static const uint32_t methods[] = {
-        0, 0x00040004, 0x00010020, 0, 0x100000, 0x100000, 0x00040004, 0x00010020, 0, 0, 0x100000, 0x100000,
-        0x00040004, 0x00030020, 0,
+        0,
+        0x00040004,
+        0x00010020,
+        0,
+        0x100000,
+        0x100000,
+        0x00040004,
+        0x00010020,
+        0,
+        0,
+        0x100000,
+        0x100000,
+        0x00040004,
+        0x00030020,
+        0,
     };
 
     nv4_method(r, 1, 0x184, H_VRAM);
     nv4_method(r, 1, 0x188, H_VRAM);
     nv4_method(r, 1, 0x18c, H_VRAM);
     for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
-        nv4_method(r, 1, 0x300 + 4 * i, i == 3 ? out : i == 8 || i == 14 ? in : methods[i]);
+        nv4_method(r, 1, 0x300 + 4 * i, i == 3 ? out : i == 8 || i == 14 ? in
+                                                                         : methods[i]);
     if (draw)
         nv4_method(r, 1, 0x33c, 0);
 }
@@ -2625,8 +2635,11 @@ test_2d_dvd_across_switch(void)
     const struct {
         uint32_t first, last;
     } ranges[] = {
-        { 0x400570, 0x400584 }, { 0x400640, 0x400680 }, { 0x400724, 0x400724 }, { dma_pitch, dma_pitch + 4 },
-        { 0x401000, 0x401004 },
+        { 0x400570,  0x400584      },
+        { 0x400640,  0x400680      },
+        { 0x400724,  0x400724      },
+        { dma_pitch, dma_pitch + 4 },
+        { 0x401000,  0x401004      },
     };
     nv3_rig_t *r = nv4_2d_setup(6, 0x01000038, 0);
     uint32_t   saved[RM_2D_WORDS], dvd[32];
@@ -2750,8 +2763,7 @@ test_2d_gdi_bitmap_sizes(void)
     nv4_method(r, 1, 0xbf8, 0x00030006);
     nv4_method(r, 1, 0xbfc, 0x00020002);
     nv4_method(r, 1, 0x800, 0x00ff81ff);
-    CHECK(row_is(r, 2, 2, 6, 0xffffff) && row_is(r, 8, 2, 2, 0) && row_is(r, 2, 3, 1, 0xffffff) &&
-              row_is(r, 3, 3, 7, 0) && row_is(r, 2, 4, 6, 0xffffff) && row_is(r, 8, 4, 2, 0),
+    CHECK(row_is(r, 2, 2, 6, 0xffffff) && row_is(r, 8, 2, 2, 0) && row_is(r, 2, 3, 1, 0xffffff) && row_is(r, 3, 3, 7, 0) && row_is(r, 2, 4, 6, 0xffffff) && row_is(r, 8, 4, 2, 0),
           "E's sizes: rows %08x %08x %08x %08x, %08x %08x", vram32(r, 2 * SURFACE_PITCH + 8),
           vram32(r, 2 * SURFACE_PITCH + 32), vram32(r, 3 * SURFACE_PITCH + 8), vram32(r, 3 * SURFACE_PITCH + 12),
           vram32(r, 4 * SURFACE_PITCH + 8), vram32(r, 4 * SURFACE_PITCH + 32));
@@ -2760,8 +2772,7 @@ test_2d_gdi_bitmap_sizes(void)
     nv4_method(r, 1, 0x7f8, 0x00020004);
     nv4_method(r, 1, 0x7fc, 0x000a0002);
     nv4_method(r, 1, 0x800, 0x00000096);
-    CHECK(row_is(r, 2, 10, 1, 0xffffff) && row_is(r, 3, 10, 2, 0) && row_is(r, 5, 10, 1, 0xffffff) &&
-              row_is(r, 2, 11, 1, 0) && row_is(r, 3, 11, 2, 0xffffff) && row_is(r, 5, 11, 1, 0),
+    CHECK(row_is(r, 2, 10, 1, 0xffffff) && row_is(r, 3, 10, 2, 0) && row_is(r, 5, 10, 1, 0xffffff) && row_is(r, 2, 11, 1, 0) && row_is(r, 3, 11, 2, 0xffffff) && row_is(r, 5, 11, 1, 0),
           "SIZE_C: rows %08x %08x %08x %08x, %08x %08x %08x %08x", vram32(r, 10 * SURFACE_PITCH + 8),
           vram32(r, 10 * SURFACE_PITCH + 12), vram32(r, 10 * SURFACE_PITCH + 16), vram32(r, 10 * SURFACE_PITCH + 20),
           vram32(r, 11 * SURFACE_PITCH + 8), vram32(r, 11 * SURFACE_PITCH + 12), vram32(r, 11 * SURFACE_PITCH + 16),
@@ -2824,9 +2835,7 @@ test_2d_stretched_image_across_switch(void)
     const uint32_t row = 40 * SURFACE_PITCH + 40 * 2;
     CHECK(vram16_at(r, 24 * SURFACE_PITCH + 40) == 0x001f, "the other image %04x",
           vram16_at(r, 24 * SURFACE_PITCH + 40));
-    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 6) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f &&
-              vram16_at(r, row + SURFACE_PITCH + 2) == 0x001f && vram16_at(r, row + SURFACE_PITCH + 4) == 0xffff &&
-              vram16_at(r, row + SURFACE_PITCH + 6) == 0xffff,
+    CHECK(vram16_at(r, row) == 0xf800 && vram16_at(r, row + 6) == 0x07e0 && vram16_at(r, row + SURFACE_PITCH) == 0x001f && vram16_at(r, row + SURFACE_PITCH + 2) == 0x001f && vram16_at(r, row + SURFACE_PITCH + 4) == 0xffff && vram16_at(r, row + SURFACE_PITCH + 6) == 0xffff,
           "pixels %04x %04x / %04x %04x %04x %04x", vram16_at(r, row), vram16_at(r, row + 6),
           vram16_at(r, row + SURFACE_PITCH), vram16_at(r, row + SURFACE_PITCH + 2),
           vram16_at(r, row + SURFACE_PITCH + 4), vram16_at(r, row + SURFACE_PITCH + 6));
@@ -2876,8 +2885,7 @@ test_2d_scaled_image_across_switch(void)
     rm_2d_load(r, saved);
     nv4_method(r, 1, 0x40c, 0);
     CHECK(row_is(r, 20, 20, 4, 0x0000ff), "the other image %08x", vram32(r, 20 * SURFACE_PITCH + 80));
-    CHECK(row_is(r, 2, 1, 2, 0xff0000) && row_is(r, 4, 1, 2, 0x00ff00) && row_is(r, 2, 2, 2, 0x0000ff) &&
-              row_is(r, 4, 2, 2, 0xffffff),
+    CHECK(row_is(r, 2, 1, 2, 0xff0000) && row_is(r, 4, 1, 2, 0x00ff00) && row_is(r, 2, 2, 2, 0x0000ff) && row_is(r, 4, 2, 2, 0xffffff),
           "pixels %08x %08x %08x %08x / %08x %08x %08x %08x, CACHE1 PUT %03x GET %03x", vram32(r, SURFACE_PITCH + 8),
           vram32(r, SURFACE_PITCH + 12), vram32(r, SURFACE_PITCH + 16), vram32(r, SURFACE_PITCH + 20),
           vram32(r, 2 * SURFACE_PITCH + 8), vram32(r, 2 * SURFACE_PITCH + 12), vram32(r, 2 * SURFACE_PITCH + 16),
@@ -2905,7 +2913,7 @@ test_2d_indexed_image_across_switch(void)
         put32(r, 0x8000 + 4 * i, palette[i]);
     for (unsigned i = 0; i < 16; i++)
         put32(r, 0x9000 + 4 * i, 0x00ffff00);
-    nv4_method(r, 1, 0x3ec, 0);          /* 8-bit indices */
+    nv4_method(r, 1, 0x3ec, 0); /* 8-bit indices */
     nv4_method(r, 1, 0x3f0, 0x8000);
     nv4_method(r, 1, 0x3f4, 0x00010000); /* 4x2 at (0, 1) */
     nv4_method(r, 1, 0x3f8, 0x00020004);
@@ -2923,8 +2931,7 @@ test_2d_indexed_image_across_switch(void)
     nv4_method(r, 1, 0x404, 0x00010203);
     CHECK(vram16_at(r, 10 * SURFACE_PITCH) == 0xffe0 && vram16_at(r, 10 * SURFACE_PITCH + 14) == 0xffe0,
           "the other image %04x .. %04x", vram16_at(r, 10 * SURFACE_PITCH), vram16_at(r, 10 * SURFACE_PITCH + 14));
-    CHECK(vram16_at(r, 2 * SURFACE_PITCH) == 0x001f && vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 &&
-              vram16_at(r, 2 * SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, 2 * SURFACE_PITCH + 6) == 0xffff,
+    CHECK(vram16_at(r, 2 * SURFACE_PITCH) == 0x001f && vram16_at(r, 2 * SURFACE_PITCH + 2) == 0x07e0 && vram16_at(r, 2 * SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, 2 * SURFACE_PITCH + 6) == 0xffff,
           "second row %04x %04x %04x %04x", vram16_at(r, 2 * SURFACE_PITCH), vram16_at(r, 2 * SURFACE_PITCH + 2),
           vram16_at(r, 2 * SURFACE_PITCH + 4), vram16_at(r, 2 * SURFACE_PITCH + 6));
     nv3_rig_destroy(r);
@@ -3048,8 +3055,7 @@ test_2d_xy_vertex_statuses(void)
     wr(r, 0x400520, 0x100);
     nv4_method(r, 1, 0x400, 0x00140005); /* (5, 20): below, at the minimum */
     nv4_method(r, 1, 0x404, 0x012c0064); /* (100, 300): at the maximum, above */
-    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x42 && rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 &&
-              rd(r, 0x400520) == 0,
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x42 && rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 && rd(r, 0x400520) == 0,
           "line: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400518),
           rd(r, 0x40051c), rd(r, 0x400520));
     /* The line runs on to row 299, past the surface's limit from row 256: LIMIT_COLOR, which the RMs acknowledge. */
@@ -3057,8 +3063,7 @@ test_2d_xy_vertex_statuses(void)
     wr(r, 0x400720, 1);
     nv4_method(r, 1, 0x480, 0x40005);    /* X out of range; its 18 bits, 5, below */
     nv4_method(r, 1, 0x484, 0xffff0000); /* Y out of range, below */
-    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x41 && rd(r, 0x400500) == 0x10 && rd(r, 0x400504) == 0x10 &&
-              rd(r, 0x400514) >> 28 == 1,
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x41 && rd(r, 0x400500) == 0x10 && rd(r, 0x400504) == 0x10 && rd(r, 0x400514) >> 28 == 1,
           "LINE32's first point: CLIPX_0 %x, CLIPY_0 %x, XY_D %x %x, XY_A %08x", rd(r, 0x400524), rd(r, 0x40052c),
           rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514));
     nv4_method(r, 1, 0x488, 50);
@@ -3077,9 +3082,7 @@ test_2d_xy_vertex_statuses(void)
     nv4_method(r, 1, 0x400, 0x00140005);
     wr(r, 0x40051c, 0);
     nv4_method(r, 1, 0x404, 0x00b4005f); /* 95x180: (100, 200) */
-    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x82 && rd(r, 0x400500) == 0x100000ff &&
-              rd(r, 0x400504) == 0x10000000 && rd(r, 0x40051c) == 1 && rd(r, 0x400514) >> 28 == 0 &&
-              (rd(r, 0x400508) & 0x303) == 0x303,
+    CHECK(rd(r, 0x400524) == 0x81 && rd(r, 0x40052c) == 0x82 && rd(r, 0x400500) == 0x100000ff && rd(r, 0x400504) == 0x10000000 && rd(r, 0x40051c) == 1 && rd(r, 0x400514) >> 28 == 0 && (rd(r, 0x400508) & 0x303) == 0x303,
           "rectangle: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_B[1] %x, XY_A %08x, VALID %08x", rd(r, 0x400524),
           rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x40051c), rd(r, 0x400514), rd(r, 0x400508));
     wr(r, 0x400400, 0x7fffffff);
@@ -3103,9 +3106,7 @@ test_2d_xy_vertex_statuses(void)
     nv4_method(r, 1, 0x304, 0x0028001e); /* (30, 40) */
     CHECK(rd(r, 0x400514) >> 28 == 2, "blit's POINT_OUT: XY_A %08x", rd(r, 0x400514));
     nv4_method(r, 1, 0x308, 0x00050006); /* 6x5: a carry out of -1 + 6 */
-    CHECK(rd(r, 0x400524) == 0x0101 && rd(r, 0x40052c) == 0x0101 && rd(r, 0x400500) == 0x20000004 &&
-              rd(r, 0x400504) == 0 && rd(r, 0x400514) >> 28 == 0 && (rd(r, 0x400508) & 0xf0f) == 0xf0f &&
-              (int) rd(r, 0x400408) == 5 && rd(r, 0x40040c) == 36,
+    CHECK(rd(r, 0x400524) == 0x0101 && rd(r, 0x40052c) == 0x0101 && rd(r, 0x400500) == 0x20000004 && rd(r, 0x400504) == 0 && rd(r, 0x400514) >> 28 == 0 && (rd(r, 0x400508) & 0xf0f) == 0xf0f && (int) rd(r, 0x400408) == 5 && rd(r, 0x40040c) == 36,
           "blit: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, VALID %08x, vertices 2 and 3's X %d %d",
           rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514), rd(r, 0x400508),
           (int) rd(r, 0x400408), (int) rd(r, 0x40040c));
@@ -3118,8 +3119,7 @@ test_2d_xy_vertex_statuses(void)
     wr(r, 0x400488, (uint32_t) -1);
     nv4_method(r, 1, 0x400, 0x0005012c); /* (5, 300) */
     nv4_method(r, 1, 0x404, 0x002d000a); /* 45x10: (50, 310) */
-    CHECK(rd(r, 0x400524) == 0x80 && rd(r, 0x40052c) == 0x44 && rd(r, 0x400500) == 0 &&
-              rd(r, 0x400504) == 0x10000000 && rd(r, 0x400408) == 0x20 && (rd(r, 0x400508) & 0x80303) == 0x80303,
+    CHECK(rd(r, 0x400524) == 0x80 && rd(r, 0x40052c) == 0x44 && rd(r, 0x400500) == 0 && rd(r, 0x400504) == 0x10000000 && rd(r, 0x400408) == 0x20 && (rd(r, 0x400508) & 0x80303) == 0x80303,
           "GDI A: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, vertex 2's X %x, VALID %08x", rd(r, 0x400524),
           rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400408), rd(r, 0x400508));
     nv3_rig_destroy(r);
@@ -3140,8 +3140,7 @@ test_2d_xy_image_sizes(void)
     wr(r, 0x400520, 0x100);
     wr(r, 0x400514, 0x10000000);
     nv4_method(r, 1, 0x30c, 0x00020003);
-    CHECK(rd(r, 0x400500) == 0x20000000 && rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) == 0 &&
-              rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 && rd(r, 0x400520) == 0,
+    CHECK(rd(r, 0x400500) == 0x20000000 && rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) == 0 && rd(r, 0x400518) == 0 && rd(r, 0x40051c) == 1 && rd(r, 0x400520) == 0,
           "SIZE_IN: XY_D %08x %08x, XY_A %08x, XY_B %x %x, XY_C %x", rd(r, 0x400500), rd(r, 0x400504),
           rd(r, 0x400514), rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520));
     nv4_method(r, 1, 0x308, 0x00000004);
@@ -3150,8 +3149,7 @@ test_2d_xy_image_sizes(void)
     nv4_method(r, 1, 0x30c, 0x00000003);
     CHECK(rd(r, 0x400514) == 0x00100000, "SIZE_IN 3x0: XY_A %08x", rd(r, 0x400514));
     nv4_method(r, 1, 0x304, 0x00320000); /* (0, 50): left of the user clip, inside it vertically */
-    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0 && rd(r, 0x400514) >> 28 == 1 &&
-              (rd(r, 0x400508) & 0x1010) == 0x1010,
+    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0 && rd(r, 0x400514) >> 28 == 1 && (rd(r, 0x400508) & 0x1010) == 0x1010,
           "POINT: CLIPX_0 %x, CLIPY_0 %x, XY_A %08x, VALID %08x", rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400514),
           rd(r, 0x400508));
     nv3_rig_destroy(r);
@@ -3187,8 +3185,7 @@ test_2d_xy_image_sizes(void)
     wr(r, 0x400514, 0x10000000);
     wr(r, 0x400520, 0x100);
     nv4_method(r, 1, 0x318, 0x03200000); /* (0.0, 50.0) */
-    CHECK(rd(r, 0x400524) == 0x2 && rd(r, 0x40052c) == 0x8 && rd(r, 0x400500) == 0x20000000 &&
-              rd(r, 0x400504) == 0x10000000 && rd(r, 0x400514) == 0 && rd(r, 0x400520) == 0,
+    CHECK(rd(r, 0x400524) == 0x2 && rd(r, 0x40052c) == 0x8 && rd(r, 0x400500) == 0x20000000 && rd(r, 0x400504) == 0x10000000 && rd(r, 0x400514) == 0 && rd(r, 0x400520) == 0,
           "POINT12D4: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c),
           rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514), rd(r, 0x400520));
     nv3_rig_destroy(r);
@@ -3211,8 +3208,7 @@ test_2d_xy_clip_statuses(void)
     wr(r, 0x400518, 0x00111031);
     wr(r, 0x400520, 0x100);
     nv4_method(r, 1, 0x300, 0x0014ffff); /* (-1, 20) */
-    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0x2 && rd(r, 0x400518) == 0x30 && rd(r, 0x40051c) == 1 &&
-              rd(r, 0x400520) == 0,
+    CHECK(rd(r, 0x400524) == 0x1 && rd(r, 0x40052c) == 0x2 && rd(r, 0x400518) == 0x30 && rd(r, 0x40051c) == 1 && rd(r, 0x400520) == 0,
           "clip point: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x, XY_C %x", rd(r, 0x400524), rd(r, 0x40052c),
           rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520));
     wr(r, 0x400518, 0x00111031);
@@ -3257,9 +3253,7 @@ test_2d_xy_clip_statuses(void)
     wr(r, 0x40056c, 50);
     nv4_method(r, 1, 0x310, 0xfffdffff); /* (-1, -3) */
     nv4_method(r, 1, 0x314, 0x00140010); /* 16x20: X 15, a carry */
-    CHECK(rd(r, 0x400524) == 0x01 && rd(r, 0x40052c) == 0x01 && rd(r, 0x400500) == 0x20000002 &&
-              rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) >> 28 == 0 && (int) rd(r, 0x400404) == 15 &&
-              rd(r, 0x400484) == 20,
+    CHECK(rd(r, 0x400524) == 0x01 && rd(r, 0x40052c) == 0x01 && rd(r, 0x400500) == 0x20000002 && rd(r, 0x400504) == 0x20000000 && rd(r, 0x400514) >> 28 == 0 && (int) rd(r, 0x400404) == 15 && rd(r, 0x400484) == 20,
           "SIFM OUT_POINT and OUT_SIZE: CLIPX_0 %x, CLIPY_0 %x, XY_D %08x %08x, XY_A %08x, vertex 1 (%d, %d)",
           rd(r, 0x400524), rd(r, 0x40052c), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400514),
           (int) rd(r, 0x400404), (int) rd(r, 0x400484));
@@ -3278,8 +3272,7 @@ test_2d_xy_clip_statuses(void)
         wr(r, 0x400524, 0xf0);
         wr(r, 0x40052c, 0xf0);
         nv4_method(r, 2, 0x2f8, 0x0028001e); /* 30 to 70 */
-        CHECK(rd(r, 0x400524) == (geforce ? 0xf0u : 0x50u) && rd(r, 0x40052c) == (geforce ? 0xf0u : 0x00u) &&
-                  rd(r, 0x400518) == 0x20 && rd(r, 0x40051c) == 1,
+        CHECK(rd(r, 0x400524) == (geforce ? 0xf0u : 0x50u) && rd(r, 0x40052c) == (geforce ? 0xf0u : 0x00u) && rd(r, 0x400518) == 0x20 && rd(r, 0x40051c) == 1,
               "CLIP_HORIZONTAL: CLIPX_0 %x, CLIPY_0 %x, XY_B %x %x", rd(r, 0x400524), rd(r, 0x40052c),
               rd(r, 0x400518), rd(r, 0x40051c));
         nv4_method(r, 2, 0x2fc, 0x0010012c); /* 300 to 316 */
@@ -3352,19 +3345,15 @@ volatile_check(nv3_rig_t *r, int reset, const char *when)
 
     for (uint32_t addr = 0x400524; addr <= 0x400530; addr += 4)
         clips &= rd(r, addr) == (reset ? 0x55555555 : 0);
-    CHECK(rd(r, 0x400514) == (reset ? 0 : 0x10000000) && rd(r, 0x400518) == (reset ? 0 : 0x00111031) &&
-              rd(r, 0x40051c) == (reset ? 1 : 0x00111031) && rd(r, 0x400520) == (reset ? 0x7f7f1100 : 0x7f7f1111) &&
-              rd(r, 0x400500) == (reset ? 0 : 0x300000ff) && rd(r, 0x400504) == (reset ? 0 : 0x300000ff) && clips,
+    CHECK(rd(r, 0x400514) == (reset ? 0 : 0x10000000) && rd(r, 0x400518) == (reset ? 0 : 0x00111031) && rd(r, 0x40051c) == (reset ? 1 : 0x00111031) && rd(r, 0x400520) == (reset ? 0x7f7f1100 : 0x7f7f1111) && rd(r, 0x400500) == (reset ? 0 : 0x300000ff) && rd(r, 0x400504) == (reset ? 0 : 0x300000ff) && clips,
           "%s: XY_A %08x, XY_B %08x %08x, XY_C %08x, XY_D %08x %08x, CLIPX_0 %08x", when, rd(r, 0x400514),
           rd(r, 0x400518), rd(r, 0x40051c), rd(r, 0x400520), rd(r, 0x400500), rd(r, 0x400504), rd(r, 0x400524));
     CHECK(rd(r, 0x40050c) == (reset ? 0 : 0x12345678) && rd(r, 0x400508) == valid && rd(r, 0x400578) == valid2,
           "%s: MISC32_0 %08x, VALID %08x (want %08x), VALID2 %08x (want %08x)", when, rd(r, 0x40050c),
           rd(r, 0x400508), valid, rd(r, 0x400578), valid2);
-    CHECK(rd(r, 0x400560) == (clip ? 0 : 5) && rd(r, 0x400564) == (clip ? 0 : 6) &&
-              rd(r, 0x400568) == (clip ? 0xffff : 70) && rd(r, 0x40056c) == (clip ? 0xffff : 80),
+    CHECK(rd(r, 0x400560) == (clip ? 0 : 5) && rd(r, 0x400564) == (clip ? 0 : 6) && rd(r, 0x400568) == (clip ? 0xffff : 70) && rd(r, 0x40056c) == (clip ? 0xffff : 80),
           "%s: object clip %x %x %x %x", when, rd(r, 0x400560), rd(r, 0x400564), rd(r, 0x400568), rd(r, 0x40056c));
-    CHECK(rd(r, 0x400400) == 0x1234 && rd(r, 0x40057c) == 0xabcd && rd(r, 0x400510) == 0x55 &&
-              (rd(r, 0x400084) & 1) == (uint32_t) reset,
+    CHECK(rd(r, 0x400400) == 0x1234 && rd(r, 0x40057c) == 0xabcd && rd(r, 0x400510) == 0x55 && (rd(r, 0x400084) & 1) == (uint32_t) reset,
           "%s: vertex 0's X %x, MISC32_1 %x, MISC24_0 %x, DEBUG_1 %08x", when, rd(r, 0x400400), rd(r, 0x40057c),
           rd(r, 0x400510), rd(r, 0x400084));
 }
@@ -3466,9 +3455,7 @@ test_2d_solid_shape_forms(void)
     nv4_method(r, 1, 0x60c, 0x00050009);
     CHECK(!rd(r, 0x400100) && rd(r, 0x3210) == rd(r, 0x3270), "CPOLYLINE: INTR %08x PUT %03x GET %03x",
           rd(r, 0x400100), rd(r, 0x3210), rd(r, 0x3270));
-    CHECK(vram[1 * SURFACE_PITCH + 2] == 0xab && vram[2 * SURFACE_PITCH + 5] == 0xcd &&
-              vram[4 * SURFACE_PITCH + 5] == 0xcd && vram[5 * SURFACE_PITCH + 6] == 0xef &&
-              vram[5 * SURFACE_PITCH + 8] == 0xef,
+    CHECK(vram[1 * SURFACE_PITCH + 2] == 0xab && vram[2 * SURFACE_PITCH + 5] == 0xcd && vram[4 * SURFACE_PITCH + 5] == 0xcd && vram[5 * SURFACE_PITCH + 6] == 0xef && vram[5 * SURFACE_PITCH + 8] == 0xef,
           "CPOLYLINE %02x, %02x .. %02x, %02x .. %02x", vram[1 * SURFACE_PITCH + 2], vram[2 * SURFACE_PITCH + 5],
           vram[4 * SURFACE_PITCH + 5], vram[5 * SURFACE_PITCH + 6], vram[5 * SURFACE_PITCH + 8]);
     nv3_rig_destroy(r);
@@ -3583,13 +3570,11 @@ test_card_power_state(void)
             wr(r, 0x1864, 3);
         else
             nv3_rig_config_write(r, 0x64, 3, 1);
-        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 3 && nv3_rig_decodes(r, 0) && !nv3_rig_decodes(r, 1) &&
-                  !nv3_rig_decodes(r, 2),
+        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 3 && nv3_rig_decodes(r, 0) && !nv3_rig_decodes(r, 1) && !nv3_rig_decodes(r, 2),
               "D3 through %s: PMCSR %02x, BAR0 %d BAR1 %d VGA %d", way ? "1864h" : "64h",
               nv3_rig_config_read(r, 0x64, 1), nv3_rig_decodes(r, 0), nv3_rig_decodes(r, 1), nv3_rig_decodes(r, 2));
         wr(r, 0x1864, 0);
-        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 0 && nv3_rig_decodes(r, 0) && nv3_rig_decodes(r, 1) &&
-                  nv3_rig_decodes(r, 2),
+        CHECK((nv3_rig_config_read(r, 0x64, 1) & 3) == 0 && nv3_rig_decodes(r, 0) && nv3_rig_decodes(r, 1) && nv3_rig_decodes(r, 2),
               "D0 through 1864h: PMCSR %02x, BAR0 %d BAR1 %d VGA %d", nv3_rig_config_read(r, 0x64, 1),
               nv3_rig_decodes(r, 0), nv3_rig_decodes(r, 1), nv3_rig_decodes(r, 2));
         nv3_rig_destroy(r);
@@ -3655,8 +3640,8 @@ test_card_fifo_stage(void)
     nv3_rig_t     *r       = tnt_rig();
 
     wr(r, PMC_ENABLE, 0xffffffff);
-    wr(r, 0x400720, 0);           /* FIFO access off */
-    wr(r, method, 0xfbffffff);    /* all but the NV10 family's valid bit 26, which would run the method */
+    wr(r, 0x400720, 0);        /* FIFO access off */
+    wr(r, method, 0xfbffffff); /* all but the NV10 family's valid bit 26, which would run the method */
     wr(r, method + 4, 0xffffffff);
     CHECK(rd(r, method) == mask && rd(r, method + 4) == 0xffffffff, "%06x and %06x: all ones read back %08x %08x",
           method, method + 4, rd(r, method), rd(r, method + 4));
@@ -3738,7 +3723,11 @@ nv4_d3d_vertex(nv3_rig_t *r, unsigned vertex, uint32_t words, float x, float y, 
 static void
 nv4_d3d_triangle(nv3_rig_t *r, uint32_t control, uint32_t words, uint32_t draw)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const float corners[3][2] = {
+        { 8,  8  },
+        { 40, 8  },
+        { 8,  40 }
+    };
 
     nv4_method(r, 1, control, 0x00100000);
     for (unsigned v = 0; v < 3; v++)
@@ -3762,7 +3751,8 @@ test_3d_state3d_check(void)
     wr(r, 0x40008c, rd(r, 0x40008c) | 1u << 27);
     nv4_method(r, 1, 0x184, H_VRAM);
     CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h 184h, not the owner: CACHE1 PUT %03x GET %03x, "
-          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+                                                              "INTR %08x",
+          rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
     nv4_method(r, 1, 0x314, 0x00100000);
     CHECK(rd(r, 0x3210) != rd(r, 0x3270) && (rd(r, 0x400100) & 0x2000) && !rd(r, 0x400720),
           "54h CONTROL, not the owner: CACHE1 PUT %03x GET %03x, INTR %08x, access %u", rd(r, 0x3210), rd(r, 0x3270),
@@ -3772,7 +3762,8 @@ test_3d_state3d_check(void)
     wr(r, 0x400720, 1);
     nv3_rig_run_to(r, nv3_rig_now(r) + 100000);
     CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h CONTROL with D5: CACHE1 PUT %03x GET %03x, "
-          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+                                                              "INTR %08x",
+          rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
     /* A bind the object traps (184h, trap bit 2) is checked like any other method. */
     wr(r, 0x40077c, 0);
     wr(r, NV4_PRAMIN + 0x147ec, 1u << 2);
@@ -3793,21 +3784,23 @@ test_3d_vertex_format_exception(void)
 {
     static const struct {
         uint32_t id, last;
-    } classes[] = { { 0x54, 0x41c }, { 0x55, 0x424 } };
+    } classes[] = {
+        { 0x54, 0x41c },
+        { 0x55, 0x424 }
+    };
 
     for (unsigned c = 0; c < 2; c++)
         for (unsigned k = 0; k < 3; k++) {
-            const int  check  = k != 1, surface = k == 2, raised = check && !surface;
-            nv3_rig_t *r      = surface ? nv4_3d_setup(classes[c].id) : nv4_2d_setup(4, 0x01000000u | classes[c].id, 0);
+            const int  check = k != 1, surface = k == 2, raised = check && !surface;
+            nv3_rig_t *r = surface ? nv4_3d_setup(classes[c].id) : nv4_2d_setup(4, 0x01000000u | classes[c].id, 0);
 
             wr(r, 0x40008c, rd(r, 0x40008c) | (check ? 1u << 22 : 0));
             for (uint32_t m = 0x400; m <= classes[c].last; m += 4) /* a whole vertex: no METHOD_CNT */
                 nv4_method(r, 1, m, 0);
-            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (raised ? 0x200u : 0) &&
-                      rd(r, 0x400104) == (raised ? tnt->error_status >> 2 : 0) &&
-                      rd(r, 0x400100) == (raised ? tnt->error_intr : 0),
+            CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (raised ? 0x200u : 0) && rd(r, 0x400104) == (raised ? tnt->error_status >> 2 : 0) && rd(r, 0x400100) == (raised ? tnt->error_intr : 0),
                   "%02xh, DEBUG_3 bit 22 %u, 3D surface %u: CACHE1 PUT %03x GET %03x, NSOURCE %08x, NSTATUS %08x, "
-                  "INTR %08x", classes[c].id, check, surface, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400108),
+                  "INTR %08x",
+                  classes[c].id, check, surface, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400108),
                   rd(r, 0x400104), rd(r, 0x400100));
             nv3_rig_destroy(r);
         }
@@ -3823,7 +3816,10 @@ test_3d_vertex_method_count(void)
 {
     static const struct {
         uint32_t id, stride, mask;
-    } classes[] = { { 0x54, 0x20, 0x7f }, { 0x55, 0x28, 0x1ff } };
+    } classes[] = {
+        { 0x54, 0x20, 0x7f  },
+        { 0x55, 0x28, 0x1ff }
+    };
 
     for (unsigned c = 0; c < 2; c++) {
         nv3_rig_t     *r    = nv4_3d_setup(classes[c].id);
@@ -3851,10 +3847,10 @@ test_3d_vertex_method_count(void)
         wr(r, 0x400508, 0x30008);
         nv4_method(r, 1, 0x400 + 3 * classes[c].stride, 0); /* vertex 3's X clears its VALID bit */
         nv4_method(r, 1, last + 3 * classes[c].stride, 0);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400508) & 8) && rd(r, 0x400108) == 0x4000 &&
-                  rd(r, 0x400104) == tnt->error_status >> 2 && rd(r, 0x400100) == tnt->error_intr,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400508) & 8) && rd(r, 0x400108) == 0x4000 && rd(r, 0x400104) == tnt->error_status >> 2 && rd(r, 0x400100) == tnt->error_intr,
               "%02xh vertex 3's last word, vertex 3 named and not valid: CACHE1 PUT %03x GET %03x, VALID %08x, "
-              "NSOURCE %08x, NSTATUS %08x, INTR %08x", classes[c].id, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400508),
+              "NSOURCE %08x, NSTATUS %08x, INTR %08x",
+              classes[c].id, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400508),
               rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400100));
         nv3_rig_destroy(r);
     }
@@ -3937,7 +3933,11 @@ d3d0_setup(void)
 static void
 d3d0_triangle(nv3_rig_t *r, uint32_t format, uint32_t fog, uint32_t config, uint32_t color)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const float corners[3][2] = {
+        { 8,  8  },
+        { 40, 8  },
+        { 8,  40 }
+    };
 
     nv4_method(r, 1, 0x304, 0x8000);
     nv4_method(r, 1, 0x308, format);
@@ -3987,16 +3987,21 @@ test_3d_d3d0_triangle(void)
 static void
 test_3d_d3d0_origins(void)
 {
-    static const uint16_t rgbw[4] = { 0x7c00, 0x03e0, 0x001f, 0x7fff };
-    static const float    corners[4][2] = { { -8.25f, 4 }, { 39.75f, 4 }, { -8.25f, 28 }, { 39.75f, 28 } };
-    static const char    *names[3] = { "ZOH_MS", "ZOH", "FOH" };
+    static const uint16_t rgbw[4]       = { 0x7c00, 0x03e0, 0x001f, 0x7fff };
+    static const float    corners[4][2] = {
+        { -8.25f, 4  },
+        { 39.75f, 4  },
+        { -8.25f, 28 },
+        { 39.75f, 28 }
+    };
+    static const char *names[3] = { "ZOH_MS", "ZOH", "FOH" };
 
     if (tnt->board == NV3_RIG_GEFORCE2)
         return; /* no 48h: "hardware class lists" */
     for (unsigned interpolator = 0; interpolator < 3; interpolator++) {
         const float v = interpolator == 2 ? 0.75f : 0.25f;
-        nv3_rig_t *r = d3d0_setup();
-        uint16_t   texels[16];
+        nv3_rig_t  *r = d3d0_setup();
+        uint16_t    texels[16];
         for (unsigned y = 0; y < 4; y++)
             for (unsigned x = 0; x < 4; x++) /* Morton order */
                 texels[(x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2] = y < 2 ? rgbw[x] : rgbw[x / 2];
@@ -4009,7 +4014,7 @@ test_3d_d3d0_origins(void)
         nv4_method(r, 1, 0x314, 0x440811f0 | interpolator);
         nv4_method(r, 1, 0x318, 0x800);
         for (unsigned c = 0; c < 4; c++) {
-            const uint32_t base = 0x1000 + (c & 3) * 0x20;
+            const uint32_t        base       = 0x1000 + (c & 3) * 0x20;
             static const uint32_t fog_tri[4] = { 0, 0x111111, 0x222012, 0x333123 }; /* slot 2 closes (2,1,0), 3 (3,2,1) */
             nv4_method(r, 1, base, fog_tri[c]);
             nv4_method(r, 1, base + 4, 0xffffffff);
@@ -4110,7 +4115,7 @@ test_3d_nv10_triangle_classes(void)
         if (classes[c].id == 0x94)
             nv4_method(r, 1, 0x300, 0); /* COLOR_KEY, as Utah-GLX sends it */
         nv4_d3d_triangle(r, classes[c].control, classes[c].words, classes[c].draw);
-        const uint8_t *vram = nv3_rig_vram(r);
+        const uint8_t *vram  = nv3_rig_vram(r);
         const unsigned pixel = vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8;
         CHECK((pixel == 0xf800 || classes[c].id == 0x95) && rd(r, 0x3210) == rd(r, 0x3270),
               "class %02x: pixel %04x, CACHE1 PUT %03x GET %03x",
@@ -4140,22 +4145,22 @@ test_3d_d3d_methods(void)
         int         first_board;
         const char *what;
     } cases[] = {
-        { 0x54, data | dma, 0x184, H_TEXTURE_DMA, 4, 8, 0xffff, 0x1488, NV3_RIG_TNT, "54h DMA A, limit 1000h" },
-        { 0x55, data | dma, 0x188, H_TEXTURE_DMA, 4, 8, 0xffff0000u, 0x14880000u, NV3_RIG_TNT, "55h DMA B, limit 1000h" },
-        { 0x54, data | dma, 0x18c, H_SURFACE, 2, 0, 1u << 25, 1u << 25, NV3_RIG_TNT, "54h 3D surface 42h, DMA_CHECK" },
-        { 0x54, data, 0x18c, H_SURFACE, 0, 0, 1u << 25, tnt4 ? 0 : 1u << 25, NV3_RIG_TNT, "54h 3D surface 42h" },
-        { 0x94, data | dma, 0x18c, H_SURFACE_93, 0, 0, 1u << 25, 1u << 25, NV3_RIG_GEFORCE256, "94h 3D surface 93h" },
-        { 0x54, data | dma, 0x18c, H_SURFACE_93, 2, 0, 0, 0, NV3_RIG_GEFORCE256, "54h 3D surface 93h" },
-        { 0x54, data, 0x304, 0x80, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_OFFSET 80h" },
-        { 0x54, data, 0x308, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_FORMAT 0" },
-        { 0x54, data, 0x30c, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h TEXTURE_FILTER 0" },
-        { 0x54, data, 0x310, 0, 2, 0, 0, 0, NV3_RIG_TNT, "54h BLEND 0" },
-        { 0x54, data, 0x314, 0x00100000, 2, 0, 0, 0, NV3_RIG_TNT, "54h CONTROL 100000h" },
-        { 0x55, data, 0x30c, 0x1, 2, 0, 0, 0, NV3_RIG_TNT, "55h TEXTURE_1_OFFSET 1" },
-        { 0x55, data, 0x320, 0, 2, 0, 0, 0, NV3_RIG_TNT, "55h COMBINE_0_ALPHA 0" },
-        { 0x55, data, 0x340, 0xe, 2, 0, 0, 0, NV3_RIG_TNT, "55h STENCIL_FUNC Eh" },
-        { 0x55, data, 0x344, 0, 2, 0, 0, 0, NV3_RIG_TNT, "55h STENCIL_OP 0" },
-        { 0x55, data, 0x33c, 0x40180800, 0, 0, 0, 0, NV3_RIG_TNT, "55h CONTROL 40180800h" },
+        { 0x54, data | dma, 0x184, H_TEXTURE_DMA, 4, 8, 0xffff,      0x1488,              NV3_RIG_TNT,        "54h DMA A, limit 1000h"        },
+        { 0x55, data | dma, 0x188, H_TEXTURE_DMA, 4, 8, 0xffff0000u, 0x14880000u,         NV3_RIG_TNT,        "55h DMA B, limit 1000h"        },
+        { 0x54, data | dma, 0x18c, H_SURFACE,     2, 0, 1u << 25,    1u << 25,            NV3_RIG_TNT,        "54h 3D surface 42h, DMA_CHECK" },
+        { 0x54, data,       0x18c, H_SURFACE,     0, 0, 1u << 25,    tnt4 ? 0 : 1u << 25, NV3_RIG_TNT,        "54h 3D surface 42h"            },
+        { 0x94, data | dma, 0x18c, H_SURFACE_93,  0, 0, 1u << 25,    1u << 25,            NV3_RIG_GEFORCE256, "94h 3D surface 93h"            },
+        { 0x54, data | dma, 0x18c, H_SURFACE_93,  2, 0, 0,           0,                   NV3_RIG_GEFORCE256, "54h 3D surface 93h"            },
+        { 0x54, data,       0x304, 0x80,          2, 0, 0,           0,                   NV3_RIG_TNT,        "54h TEXTURE_OFFSET 80h"        },
+        { 0x54, data,       0x308, 0,             2, 0, 0,           0,                   NV3_RIG_TNT,        "54h TEXTURE_FORMAT 0"          },
+        { 0x54, data,       0x30c, 0,             2, 0, 0,           0,                   NV3_RIG_TNT,        "54h TEXTURE_FILTER 0"          },
+        { 0x54, data,       0x310, 0,             2, 0, 0,           0,                   NV3_RIG_TNT,        "54h BLEND 0"                   },
+        { 0x54, data,       0x314, 0x00100000,    2, 0, 0,           0,                   NV3_RIG_TNT,        "54h CONTROL 100000h"           },
+        { 0x55, data,       0x30c, 0x1,           2, 0, 0,           0,                   NV3_RIG_TNT,        "55h TEXTURE_1_OFFSET 1"        },
+        { 0x55, data,       0x320, 0,             2, 0, 0,           0,                   NV3_RIG_TNT,        "55h COMBINE_0_ALPHA 0"         },
+        { 0x55, data,       0x340, 0xe,           2, 0, 0,           0,                   NV3_RIG_TNT,        "55h STENCIL_FUNC Eh"           },
+        { 0x55, data,       0x344, 0,             2, 0, 0,           0,                   NV3_RIG_TNT,        "55h STENCIL_OP 0"              },
+        { 0x55, data,       0x33c, 0x40180800,    0, 0, 0,           0,                   NV3_RIG_TNT,        "55h CONTROL 40180800h"         },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -4179,7 +4184,8 @@ test_3d_d3d_methods(void)
         if (cases[c].method == 0x33c) {
             nv4_method(r, 1, 0x540, 0x098);
             CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "55h draw of vertices 8, 9 and 0: CACHE1 PUT "
-                  "%03x GET %03x, INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+                                                                      "%03x GET %03x, INTR %08x",
+                  rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
         }
         nv3_rig_destroy(r);
     }
@@ -4187,7 +4193,8 @@ test_3d_d3d_methods(void)
     nv3_rig_t *r = nv4_2d_setup(4, 0x01000000u | 0x54, 0);
     nv4_d3d_triangle(r, 0x314, 8, 0x600);
     CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "54h draw, no 3D surface: CACHE1 PUT %03x GET %03x, "
-          "INTR %08x", rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
+                                                              "INTR %08x",
+          rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
     nv3_rig_destroy(r);
 }
 
@@ -4271,7 +4278,7 @@ nv4_held_through(nv3_rig_t *r, const uint32_t (*methods)[2], unsigned count, uin
         nv4_method(r, 3, methods[i][0], methods[i][1]);
         if (held && !nv3_rig_holding(r)) {
             *gave_back = methods[i][0];
-            held = 0;
+            held       = 0;
         }
     }
     return held;
@@ -4284,9 +4291,17 @@ static void
 test_3d_held_across_images(void)
 {
     static const uint32_t image[][2] = {
-        { 0x304, 0x00640002 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff0000 }, { 0x404, 0x0000ff00 }
+        { 0x304, 0x00640002 },
+        { 0x308, 0x00010002 },
+        { 0x30c, 0x00010002 },
+        { 0x400, 0x00ff0000 },
+        { 0x404, 0x0000ff00 }
     };
-    static const uint32_t indexed[][2] = { { 0x3ec, 0 }, { 0x3f4, 0x00640002 }, { 0x3f8, 0x00010004 } };
+    static const uint32_t indexed[][2] = {
+        { 0x3ec, 0          },
+        { 0x3f4, 0x00640002 },
+        { 0x3f8, 0x00010004 }
+    };
     nv3_rig_t *r = nv4_held_setup(0x01018061, 0x0e00);
     uint32_t   gave_back;
 
@@ -4308,9 +4323,15 @@ static void
 test_3d_held_across_scaled_images(void)
 {
     static const uint32_t scaled[][2] = {
-        { 0x308, 0x00640000 }, { 0x30c, 0x00100010 }, { 0x310, 0x00640000 }, { 0x314, 0x00100010 },
-        { 0x318, 0x00100000 }, { 0x31c, 0x00100000 }, { 0x400, 0x00100010 }, { 0x404, 0x01010040 },
-        { 0x408, 0x8000 }
+        { 0x308, 0x00640000 },
+        { 0x30c, 0x00100010 },
+        { 0x310, 0x00640000 },
+        { 0x314, 0x00100010 },
+        { 0x318, 0x00100000 },
+        { 0x31c, 0x00100000 },
+        { 0x400, 0x00100010 },
+        { 0x404, 0x01010040 },
+        { 0x408, 0x8000     }
     };
     nv3_rig_t *r = nv4_held_setup(0x0101c077, 0x0a00);
     uint32_t   gave_back;
@@ -4327,9 +4348,16 @@ test_3d_held_across_scaled_images(void)
 static void
 test_3d_held_across_lines_and_triangles(void)
 {
-    static const uint32_t line[][2] = { { 0x304, 0x07e0 }, { 0x400, 0x00640000 }, { 0x404, 0x00640004 } };
+    static const uint32_t line[][2] = {
+        { 0x304, 0x07e0     },
+        { 0x400, 0x00640000 },
+        { 0x404, 0x00640004 }
+    };
     static const uint32_t triangle[][2] = {
-        { 0x304, 0x001f }, { 0x310, 0x00700000 }, { 0x314, 0x00700008 }, { 0x318, 0x00780000 }
+        { 0x304, 0x001f     },
+        { 0x310, 0x00700000 },
+        { 0x314, 0x00700008 },
+        { 0x318, 0x00780000 }
     };
     nv3_rig_t *r = nv4_held_setup(0x0101805c, 0x0c00);
     uint32_t   gave_back;
@@ -4351,7 +4379,10 @@ test_3d_held_across_lines_and_triangles(void)
 static void
 test_3d_held_across_texture_from_cpu(void)
 {
-    static const uint32_t tfc[][2] = { { 0x300, 1 }, { 0x300, 4 } };
+    static const uint32_t tfc[][2] = {
+        { 0x300, 1 },
+        { 0x300, 4 }
+    };
     if (tnt->board < NV3_RIG_GEFORCE256)
         return; /* NV10's class */
     nv3_rig_t *r = nv4_held_setup(0x0101807b, 0);
@@ -4378,9 +4409,9 @@ test_2d_texture_from_cpu_formats(void)
         unsigned bytes;
     } cases[] = {
         { 4, 0xa, { 0x11223344, 0x55667788 }, 4 }, /* A8R8G8B8 into A8R8G8B8 */
-        { 5, 6, { 0x00abcdef, 0x00123456 }, 4 },   /* X8R8G8B8 into X8R8G8B8_Z8R8G8B8 */
-        { 2, 2, { 0x80017c1f, 0x83e0fc00 }, 2 },   /* A1R5G5B5 into X1R5G5B5_Z1R5G5B5 */
-        { 1, 4, { 0x07e0f800, 0xffff001f }, 2 },   /* R5G6B5 into R5G6B5 */
+        { 5, 6,   { 0x00abcdef, 0x00123456 }, 4 }, /* X8R8G8B8 into X8R8G8B8_Z8R8G8B8 */
+        { 2, 2,   { 0x80017c1f, 0x83e0fc00 }, 2 }, /* A1R5G5B5 into X1R5G5B5_Z1R5G5B5 */
+        { 1, 4,   { 0x07e0f800, 0xffff001f }, 2 }, /* R5G6B5 into R5G6B5 */
     };
     if (tnt->board != NV3_RIG_GEFORCE256)
         return; /* NV10's class */
@@ -4403,8 +4434,8 @@ test_2d_texture_from_cpu_formats(void)
         nv4_method(r, 1, 0x404, cases[c].texels[1]);
         const uint32_t want0 = cases[c].bytes == 4 ? cases[c].texels[0] : cases[c].texels[0] & 0xffff;
         const uint32_t want1 = cases[c].bytes == 4 ? cases[c].texels[1] : cases[c].texels[0] >> 16;
-        const uint32_t got0 = cases[c].bytes == 4 ? vram32(r, 0x8000) : vram16_at(r, 0x8000);
-        const uint32_t got1 = cases[c].bytes == 4 ? vram32(r, 0x8004) : vram16_at(r, 0x8002);
+        const uint32_t got0  = cases[c].bytes == 4 ? vram32(r, 0x8000) : vram16_at(r, 0x8000);
+        const uint32_t got1  = cases[c].bytes == 4 ? vram32(r, 0x8004) : vram16_at(r, 0x8002);
         CHECK(got0 == want0 && got1 == want1 && rd(r, 0x3210) == rd(r, 0x3270),
               "format %u into %u: texels %08x %08x, CACHE1 PUT %03x GET %03x", cases[c].color_format,
               cases[c].surface_format, got0, got1, rd(r, 0x3210), rd(r, 0x3270));
@@ -4428,7 +4459,7 @@ test_2d_texture_from_cpu_conversion(void)
         /* R5G6B5 red, green, blue and white into X8R8G8B8_Z8R8G8B8 */
         { 1, 6, 0x00010004, { 0x07e0f800, 0xffff001f }, 4, 4, { 0xff0000, 0x00ff00, 0x0000ff, 0xffffff } },
         /* X8R8G8B8 into R5G6B5: 00FF0000h and 00123456h */
-        { 5, 4, 0x00010002, { 0x00ff0000, 0x00123456 }, 2, 2, { 0xf800, 0x11aa } },
+        { 5, 4, 0x00010002, { 0x00ff0000, 0x00123456 }, 2, 2, { 0xf800, 0x11aa }                         },
     };
     static const unsigned morton[4] = { 0, 1, 4, 5 };
     if (tnt->board != NV3_RIG_GEFORCE256)
@@ -4453,7 +4484,7 @@ test_2d_texture_from_cpu_conversion(void)
         CHECK(rd(r, 0x3210) == rd(r, 0x3270), "format %u into %u: CACHE1 PUT %03x GET %03x", cases[c].color_format,
               cases[c].surface_format, rd(r, 0x3210), rd(r, 0x3270));
         for (unsigned i = 0; i < cases[c].count; i++) {
-            const uint32_t at = 0x8000 + morton[i] * cases[c].bytes;
+            const uint32_t at  = 0x8000 + morton[i] * cases[c].bytes;
             const uint32_t got = cases[c].bytes == 4 ? vram32(r, at) & 0xffffff : vram16_at(r, at);
             CHECK(got == cases[c].want[i], "format %u into %u: texel %u %08x, not %08x", cases[c].color_format,
                   cases[c].surface_format, i, got, cases[c].want[i]);
@@ -4467,9 +4498,17 @@ test_2d_texture_from_cpu_conversion(void)
 static void
 test_3d_held_across_surfaces(void)
 {
-    static const uint32_t swizzled[][2] = { { 0x184, H_VRAM }, { 0x300, 0x04040004 }, { 0x304, 0x8000 } };
+    static const uint32_t swizzled[][2] = {
+        { 0x184, H_VRAM     },
+        { 0x300, 0x04040004 },
+        { 0x304, 0x8000     }
+    };
     static const uint32_t surfaces[][2] = {
-        { 0x184, H_VRAM }, { 0x300, 0x00000103 }, { 0x304, 0x00400040 }, { 0x308, 0x00800080 }, { 0x30c, 0x4000 }
+        { 0x184, H_VRAM     },
+        { 0x300, 0x00000103 },
+        { 0x304, 0x00400040 },
+        { 0x308, 0x00800080 },
+        { 0x30c, 0x4000     }
     };
     nv3_rig_t *r = nv4_held_setup(0x52, 0);
     uint32_t   gave_back;
@@ -4493,11 +4532,11 @@ test_3d_held_across_contexts(void)
         unsigned count;
         uint32_t methods[6][2];
     } contexts[] = {
-        { 0x43, 0, 1, { { 0x300, 0xcc } } },
+        { 0x43, 0, 1, { { 0x300, 0xcc } }                                                                                      },
         { 0x44, 2, 6, { { 0x300, 3 }, { 0x304, 1 }, { 0x308, 0 }, { 0x30c, 1 }, { 0x310, 0x00ff0000 }, { 0x318, 0xaa55aa55 } } },
-        { 0x18, 2, 3, { { 0x308, 0 }, { 0x314, 0x0000ff00 }, { 0x31c, 0x55aa55aa } } },
-        { 0x57, 0, 2, { { 0x300, 1 }, { 0x304, 0x00123456 } } },
-        { 0x72, 0, 1, { { 0x300, 0x7f7f7f7f } } },
+        { 0x18, 2, 3, { { 0x308, 0 }, { 0x314, 0x0000ff00 }, { 0x31c, 0x55aa55aa } }                                           },
+        { 0x57, 0, 2, { { 0x300, 1 }, { 0x304, 0x00123456 } }                                                                  },
+        { 0x72, 0, 1, { { 0x300, 0x7f7f7f7f } }                                                                                },
     };
 
     for (unsigned c = 0; c < sizeof(contexts) / sizeof(contexts[0]); c++) {
@@ -4552,12 +4591,28 @@ static void
 test_3d_held_across_m2mf(void)
 {
     const uint32_t out[][2] = {
-        { 0x180, H_IN_TRIANGLE }, { 0x184, H_VRAM }, { 0x188, H_SYSTEM }, { 0x30c, 12 * 128 + 16 * 2 },
-        { 0x310, 0x100 }, { 0x314, 128 }, { 0x318, 128 }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+        { 0x180, H_IN_TRIANGLE     },
+        { 0x184, H_VRAM            },
+        { 0x188, H_SYSTEM          },
+        { 0x30c, 12 * 128 + 16 * 2 },
+        { 0x310, 0x100             },
+        { 0x314, 128               },
+        { 0x318, 128               },
+        { 0x31c, 4                 },
+        { 0x320, 1                 },
+        { 0x324, 0x101             }
     };
     const uint32_t in[][2] = {
-        { 0x180, H_IN_TRIANGLE }, { 0x184, H_SYSTEM }, { 0x188, H_VRAM }, { 0x30c, 0x200 }, { 0x310, 120 * SURFACE_PITCH },
-        { 0x314, 4 }, { 0x318, SURFACE_PITCH }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+        { 0x180, H_IN_TRIANGLE       },
+        { 0x184, H_SYSTEM            },
+        { 0x188, H_VRAM              },
+        { 0x30c, 0x200               },
+        { 0x310, 120 * SURFACE_PITCH },
+        { 0x314, 4                   },
+        { 0x318, SURFACE_PITCH       },
+        { 0x31c, 4                   },
+        { 0x320, 1                   },
+        { 0x324, 0x101               }
     };
     nv3_rig_t *r = nv4_held_m2mf_setup();
     uint32_t   gave_back;
@@ -4572,8 +4627,8 @@ test_3d_held_across_m2mf(void)
           "copied out %02x%02x %02x%02x", system[0x101], system[0x100], system[0x103], system[0x102]);
     nv3_rig_destroy(r);
 
-    r = nv4_held_m2mf_setup();
-    system = nv3_rig_system(r);
+    r             = nv4_held_m2mf_setup();
+    system        = nv3_rig_system(r);
     system[0x200] = system[0x202] = 0x1f;
     nv4_ramht(r, H_COPY_BLIT, 0x14900);
     wr(r, NV4_PRAMIN + 0x14900, object_word(0x0101805f));
@@ -4596,8 +4651,11 @@ test_3d_held_across_m2mf(void)
 static void
 test_3d_held_dma_textures(void)
 {
-    static const float corners[2][3][2] = { { { 8, 8 }, { 40, 8 }, { 8, 40 } }, { { 48, 8 }, { 60, 8 }, { 48, 20 } } };
-    nv3_rig_t *r = nv4_3d_setup(0x54);
+    static const float corners[2][3][2] = {
+        { { 8, 8 },  { 40, 8 }, { 8, 40 }  },
+        { { 48, 8 }, { 60, 8 }, { 48, 20 } }
+    };
+    nv3_rig_t *r      = nv4_3d_setup(0x54);
     uint8_t   *system = nv3_rig_system(r);
 
     if (!nv4_hold(r))
@@ -4634,10 +4692,13 @@ test_3d_held_dma_textures(void)
 static void
 test_3d_dma_texture_cache(void)
 {
-    static const float    corners[4][3][2] = { { { 8, 8 }, { 40, 8 }, { 8, 40 } }, { { 48, 8 }, { 60, 8 }, { 48, 20 } },
-                                               { { 8, 44 }, { 20, 44 }, { 8, 56 } },
-                                               { { 48, 44 }, { 60, 44 }, { 48, 56 } } };
-    static const uint32_t texture[4]       = { 0x200, 0x300, 0x200, 0x200 }; /* A, B, A, then A rewritten */
+    static const float corners[4][3][2] = {
+        { { 8, 8 },   { 40, 8 },  { 8, 40 }  },
+        { { 48, 8 },  { 60, 8 },  { 48, 20 } },
+        { { 8, 44 },  { 20, 44 }, { 8, 56 }  },
+        { { 48, 44 }, { 60, 44 }, { 48, 56 } }
+    };
+    static const uint32_t texture[4] = { 0x200, 0x300, 0x200, 0x200 }; /* A, B, A, then A rewritten */
     static const uint16_t blue = 0x001f, green = 0x07e0, red = 0xf800;
     nv3_rig_t            *r = nv4_3d_setup(0x54);
     uint64_t              stagings[4];
@@ -4665,8 +4726,7 @@ test_3d_dma_texture_cache(void)
     CHECK(stagings[1] > stagings[0], "the second texture was not given to the renderer");
     CHECK(stagings[2] == stagings[1], "the unchanged first texture was given to the renderer again after the second");
     CHECK(stagings[3] > stagings[2], "the rewritten texture was not given to the renderer again");
-    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == blue && vram16_at(r, 10 * 128 + 50 * 2) == green &&
-              vram16_at(r, 46 * 128 + 10 * 2) == blue && vram16_at(r, 46 * 128 + 50 * 2) == red,
+    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == blue && vram16_at(r, 10 * 128 + 50 * 2) == green && vram16_at(r, 46 * 128 + 10 * 2) == blue && vram16_at(r, 46 * 128 + 50 * 2) == red,
           "triangles %04x %04x %04x %04x", vram16_at(r, 12 * 128 + 12 * 2), vram16_at(r, 10 * 128 + 50 * 2),
           vram16_at(r, 46 * 128 + 10 * 2), vram16_at(r, 46 * 128 + 50 * 2));
     nv3_rig_destroy(r);
@@ -4679,8 +4739,12 @@ test_3d_dma_texture_cache(void)
 static void
 test_3d_dma_texture_bus_time(void)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 12, 8 }, { 8, 12 } };
-    nv3_rig_t         *r = nv4_3d_setup(0x54);
+    static const float corners[3][2] = {
+        { 8,  8  },
+        { 12, 8  },
+        { 8,  12 }
+    };
+    nv3_rig_t *r = nv4_3d_setup(0x54);
 
     nv4_system_object(r);
     nv4_method(r, 1, 0x184, H_SYSTEM);
@@ -4706,11 +4770,11 @@ static uint64_t
 nv4_3d_busy_ns(nv3_rig_board_t board, uint32_t nvpll, uint32_t mpll)
 {
     const tnt_board_t *saved = tnt;
-    tnt      = board == NV3_RIG_TNT2 ? &boards[1] : &boards[0];
-    charging = 1;
-    nv3_rig_t *r = nv4_3d_setup(0x54);
-    charging = 0;
-    tnt      = saved;
+    tnt                      = board == NV3_RIG_TNT2 ? &boards[1] : &boards[0];
+    charging                 = 1;
+    nv3_rig_t *r             = nv4_3d_setup(0x54);
+    charging                 = 0;
+    tnt                      = saved;
     wr(r, 0x680500, nvpll);
     wr(r, 0x680504, mpll);
     const uint64_t start = nv3_rig_now(r);
@@ -4730,9 +4794,9 @@ nv4_3d_busy_ns(nv3_rig_board_t board, uint32_t nvpll, uint32_t mpll)
 static void
 test_3d_busy_time(void)
 {
-    const uint64_t tnt_ns = nv4_3d_busy_ns(NV3_RIG_TNT, 0x00017809, 0x0001a30a);
+    const uint64_t tnt_ns  = nv4_3d_busy_ns(NV3_RIG_TNT, 0x00017809, 0x0001a30a);
     const uint64_t tnt2_ns = nv4_3d_busy_ns(NV3_RIG_TNT2, 0x00012502, 0x00006409);
-    const double ratio = (double) tnt2_ns / (double) tnt_ns;
+    const double   ratio   = (double) tnt2_ns / (double) tnt_ns;
     CHECK(tnt_ns > 1000 && tnt_ns < 10000, "the TNT's triangle kept PGRAPH busy %llu ns", (unsigned long long) tnt_ns);
     CHECK(ratio > 0.70 && ratio < 0.74, "TNT2 %llu ns against TNT %llu ns: %.3f, not 90/124.875",
           (unsigned long long) tnt2_ns, (unsigned long long) tnt_ns, ratio);
@@ -4768,26 +4832,41 @@ test_2d_drawing_untimed(void)
 static void
 test_3d_texture_map(void)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
-    enum { BLUE = 0xf00f, CLEAR_BLUE = 0x000f };                           /* A4R4G4B4 texels: opaque, alpha 0 */
-    enum { RED_CLEAR = 0x00ff0000, RED = 0xffff0000, WHITE = 0xffffffff }; /* vertex colours */
+    static const float corners[3][2] = {
+        { 8,  8  },
+        { 40, 8  },
+        { 8,  40 }
+    };
+    enum { BLUE       = 0xf00f,
+           CLEAR_BLUE = 0x000f }; /* A4R4G4B4 texels: opaque, alpha 0 */
+    enum { RED_CLEAR = 0x00ff0000,
+           RED       = 0xffff0000,
+           WHITE     = 0xffffffff }; /* vertex colours */
     static const struct {
         uint32_t map;
         uint16_t texel;
         uint32_t vertex;
         uint16_t pixel; /* R5G6B5 over grey 8410h */
     } cases[] = {
-        { 1, BLUE, RED_CLEAR, 0x001f }, { 1, CLEAR_BLUE, RED, 0x8410 }, /* DECAL: Ct, At */
-        { 2, BLUE, WHITE, 0x001f },     { 2, CLEAR_BLUE, RED, 0x8410 }, /* MODULATE: Ct x Cv, At */
-        { 3, BLUE, RED_CLEAR, 0x8410 }, { 3, CLEAR_BLUE, RED, 0xf800 }, /* DECALALPHA: Cv + (Ct - Cv) x At, Av */
-        { 4, BLUE, WHITE, 0x001f },     { 4, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEALPHA: Ct x Cv, At x Av */
-        { 5, BLUE, RED, 0x001f },       { 5, BLUE, RED_CLEAR, 0x8410 }, /* DECALMASK, mask set: Ct, Av */
-        { 5, CLEAR_BLUE, RED, 0xf800 },                                 /* mask clear: Cv */
-        { 6, BLUE, WHITE, 0x001f },     { 6, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEMASK, mask set: Ct x Cv, Av */
-        { 6, CLEAR_BLUE, RED, 0xf800 },                                 /* mask clear: Cv */
-        { 7, BLUE, RED_CLEAR, 0x001f }, { 7, CLEAR_BLUE, RED, 0x8410 }, /* COPY: Ct, At */
-        { 8, BLUE, RED, 0xf81f },       { 8, BLUE, RED_CLEAR, 0x8410 }, /* ADD: Ct + Cv, Av */
-        { 8, CLEAR_BLUE, RED, 0xf81f },
+        { 1, BLUE,       RED_CLEAR, 0x001f },
+        { 1, CLEAR_BLUE, RED,       0x8410 }, /* DECAL: Ct, At */
+        { 2, BLUE,       WHITE,     0x001f },
+        { 2, CLEAR_BLUE, RED,       0x8410 }, /* MODULATE: Ct x Cv, At */
+        { 3, BLUE,       RED_CLEAR, 0x8410 },
+        { 3, CLEAR_BLUE, RED,       0xf800 }, /* DECALALPHA: Cv + (Ct - Cv) x At, Av */
+        { 4, BLUE,       WHITE,     0x001f },
+        { 4, BLUE,       RED_CLEAR, 0x8410 }, /* MODULATEALPHA: Ct x Cv, At x Av */
+        { 5, BLUE,       RED,       0x001f },
+        { 5, BLUE,       RED_CLEAR, 0x8410 }, /* DECALMASK, mask set: Ct, Av */
+        { 5, CLEAR_BLUE, RED,       0xf800 }, /* mask clear: Cv */
+        { 6, BLUE,       WHITE,     0x001f },
+        { 6, BLUE,       RED_CLEAR, 0x8410 }, /* MODULATEMASK, mask set: Ct x Cv, Av */
+        { 6, CLEAR_BLUE, RED,       0xf800 }, /* mask clear: Cv */
+        { 7, BLUE,       RED_CLEAR, 0x001f },
+        { 7, CLEAR_BLUE, RED,       0x8410 }, /* COPY: Ct, At */
+        { 8, BLUE,       RED,       0xf81f },
+        { 8, BLUE,       RED_CLEAR, 0x8410 }, /* ADD: Ct + Cv, Av */
+        { 8, CLEAR_BLUE, RED,       0xf81f },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -4829,18 +4908,28 @@ test_3d_d3d_registers(void)
     static const struct {
         uint32_t reg, mask, valid2;
     } words[] = {
-        { 0x400590, 0xfd1d1d1d, 1u << 28 }, { 0x400594, 0xff1f1f1f, 1u << 27 }, /* RC_ALPHA, RC_COLOR */
-        { 0x400598, 0xfd1d1d1d, 1u << 26 }, { 0x40059c, 0xff1f1f1f, 1u << 25 },
-        { 0x4005a8, 0xfffff7a6, 0 },        { 0x4005ac, 0xfffff7a6, 0 }, /* TEX_FORMAT */
-        { 0x4005b0, 0xffff9e1e, 0 },        { 0x4005b4, 0xffff9e1e, 0 }, /* TEX_FILTER */
-        { 0x4005c0, 0xffffffff, 0 },        { 0x4005c4, 0xffffffc0, 0 }, /* TLV_XY, TLV_UV */
-        { 0x4005d0, 0xffffffc0, 0 },        { 0x4005d4, 0xffffffff, 0 }, /* TLV_Z */
-        { 0x4005d8, 0xffffffff, 0 },        { 0x4005dc, 0xffffffff, 0 }, /* TLV_COLOR, TLV_FOG_TRI_COL1 */
-        { 0x4005e0, 0xffffffc0, 0 },                                     /* TLV_RHW */
-        { 0x400818, 0xffff5fff, 1u << 17 }, { 0x40081c, 0xfffffff1, 1u << 18 }, /* CONFIG, STENCIL_FUNC */
-        { 0x400820, 0x00000fff, 1u << 19 }, { 0x400824, 0xff1111ff, 1u << 20 }, /* STENCIL_OP, BLEND */
-        { 0x400d00, 0xffffffc0, 0 },        { 0x400d7c, 0xffffffc0, 0 }, /* VTX_U, VTX_V */
-        { 0x400dbc, 0xffffffc0, 0 },                                     /* VTX_RHW */
+        { 0x400590, 0xfd1d1d1d, 1u << 28 },
+        { 0x400594, 0xff1f1f1f, 1u << 27 }, /* RC_ALPHA, RC_COLOR */
+        { 0x400598, 0xfd1d1d1d, 1u << 26 },
+        { 0x40059c, 0xff1f1f1f, 1u << 25 },
+        { 0x4005a8, 0xfffff7a6, 0        },
+        { 0x4005ac, 0xfffff7a6, 0        }, /* TEX_FORMAT */
+        { 0x4005b0, 0xffff9e1e, 0        },
+        { 0x4005b4, 0xffff9e1e, 0        }, /* TEX_FILTER */
+        { 0x4005c0, 0xffffffff, 0        },
+        { 0x4005c4, 0xffffffc0, 0        }, /* TLV_XY, TLV_UV */
+        { 0x4005d0, 0xffffffc0, 0        },
+        { 0x4005d4, 0xffffffff, 0        }, /* TLV_Z */
+        { 0x4005d8, 0xffffffff, 0        },
+        { 0x4005dc, 0xffffffff, 0        }, /* TLV_COLOR, TLV_FOG_TRI_COL1 */
+        { 0x4005e0, 0xffffffc0, 0        }, /* TLV_RHW */
+        { 0x400818, 0xffff5fff, 1u << 17 },
+        { 0x40081c, 0xfffffff1, 1u << 18 }, /* CONFIG, STENCIL_FUNC */
+        { 0x400820, 0x00000fff, 1u << 19 },
+        { 0x400824, 0xff1111ff, 1u << 20 }, /* STENCIL_OP, BLEND */
+        { 0x400d00, 0xffffffc0, 0        },
+        { 0x400d7c, 0xffffffc0, 0        }, /* VTX_U, VTX_V */
+        { 0x400dbc, 0xffffffc0, 0        }, /* VTX_RHW */
     };
     if (tnt->board >= NV3_RIG_GEFORCE256)
         return;
@@ -4870,11 +4959,19 @@ test_3d_d3d_registers(void)
 static void
 test_3d_d3d_state_across_subchannels(void)
 {
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const float corners[3][2] = {
+        { 8,  8  },
+        { 40, 8  },
+        { 8,  40 }
+    };
     static const struct {
         uint32_t offset;
         uint16_t texel; /* A4R4G4B4 */
-    } texels[] = { { 0, 0xff00 }, { 0x100, 0xf00f }, { 0x200, 0xf0f0 } };
+    } texels[] = {
+        { 0,     0xff00 },
+        { 0x100, 0xf00f },
+        { 0x200, 0xf0f0 }
+    };
     if (tnt->board >= NV3_RIG_GEFORCE256)
         return;
     nv3_rig_t *r      = nv4_3d_setup(0x54);
@@ -4897,7 +4994,7 @@ test_3d_d3d_state_across_subchannels(void)
     nv4_method(r, 1, 0x310, 0x12000001); /* DECAL, ONE/ZERO */
     nv4_method(r, 1, 0x314, 0x00100000);
 
-    static const char *const steps[3] = { "53h FORMAT", "5Eh COLOR", "MMIO MISC32_0" };
+    static const char *const steps[3]  = { "53h FORMAT", "5Eh COLOR", "MMIO MISC32_0" };
     static const uint16_t    pixels[3] = { 0x001f, 0x001f, 0xf800 };
     for (unsigned step = 0; step < 3; step++) {
         if (step == 0)
@@ -4937,10 +5034,10 @@ static const rm_range_t rm_d3d_pipe[] = {
 static void
 rm_d3d_move(nv3_rig_t *r, uint32_t *words, int load)
 {
-    const int nv10 = tnt->board >= NV3_RIG_GEFORCE256;
-    const unsigned count = nv10 ? 2 : sizeof(rm_d3d_ranges) / sizeof(rm_d3d_ranges[0]);
+    const int         nv10   = tnt->board >= NV3_RIG_GEFORCE256;
+    const unsigned    count  = nv10 ? 2 : sizeof(rm_d3d_ranges) / sizeof(rm_d3d_ranges[0]);
     const rm_range_t *ranges = nv10 ? rm_celsius_ranges : rm_d3d_ranges;
-    unsigned n = 0;
+    unsigned          n      = 0;
     if (load)
         rm_load(r, ranges, count, words);
     else
@@ -4968,11 +5065,19 @@ rm_d3d_move(nv3_rig_t *r, uint32_t *words, int load)
 static void
 test_3d_d3d_state_across_switch(void)
 {
-    static const float own[3][2]   = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
-    static const float other[3][2] = { { 48, 8 }, { 60, 8 }, { 48, 20 } };
-    const int          nv10        = tnt->board >= NV3_RIG_GEFORCE256;
-    uint32_t           saved_2d[RM_2D_WORDS], saved_d3d[RM_CELSIUS_WORDS];
-    nv3_rig_t         *r = nv4_3d_setup(nv10 ? 0x94 : 0x54);
+    static const float own[3][2] = {
+        { 8,  8  },
+        { 40, 8  },
+        { 8,  40 }
+    };
+    static const float other[3][2] = {
+        { 48, 8  },
+        { 60, 8  },
+        { 48, 20 }
+    };
+    const int  nv10 = tnt->board >= NV3_RIG_GEFORCE256;
+    uint32_t   saved_2d[RM_2D_WORDS], saved_d3d[RM_CELSIUS_WORDS];
+    nv3_rig_t *r = nv4_3d_setup(nv10 ? 0x94 : 0x54);
 
     nv4_method(r, 1, 0x314, 0x40180800); /* no culling, Z and alpha compares ALWAYS, fixed-point Z */
     for (unsigned v = 0; v < 3; v++)
@@ -5013,24 +5118,38 @@ test_3d_d3d_celsius_registers(void)
     static const struct {
         uint32_t method, data;
     } methods[] = {
-        { 0x310, 0x395436a1 }, { 0x31c, 0x26fe0000 }, { 0x30c, 0x1200 },     { 0x324, 0xc508050d },
-        { 0x334, 0x80402010 }, { 0x338, 0x651111a0 }, { 0x33c, 0x7f747580 }, { 0x340, 0x0fff8051 },
-        { 0x344, 0x321 },      { 0x348, 0x00336699 },
+        { 0x310, 0x395436a1 },
+        { 0x31c, 0x26fe0000 },
+        { 0x30c, 0x1200     },
+        { 0x324, 0xc508050d },
+        { 0x334, 0x80402010 },
+        { 0x338, 0x651111a0 },
+        { 0x33c, 0x7f747580 },
+        { 0x340, 0x0fff8051 },
+        { 0x344, 0x321      },
+        { 0x348, 0x00336699 },
     };
     static const struct {
         uint32_t reg, expected;
     } words[] = {
         { 0x400e10, 0x39543350 }, /* TEX_FORMAT(0): bits 4 and 6 the corners, the format in 11:7 */
         { 0x400e3c, 0x26001fc0 }, /* TEX_FILTER(1): the bias in 12:5 */
-        { 0x400e04, 0x1200 },     { 0x400e1c, 0x4003ffc0 }, /* TEX_OFFSET(1), TEX_CONTROL_A(1) */
-        { 0x400e48, 0x24200220 }, { 0x400e60, 0x00000c00 }, /* RC_IN_RGB(0), RC_OUT_RGB(0) */
-        { 0x400e50, 0x80402010 }, { 0x400e54, 0x80402010 }, /* both constants */
+        { 0x400e04, 0x1200     },
+        { 0x400e1c, 0x4003ffc0 }, /* TEX_OFFSET(1), TEX_CONTROL_A(1) */
+        { 0x400e48, 0x24200220 },
+        { 0x400e60, 0x00000c00 }, /* RC_IN_RGB(0), RC_OUT_RGB(0) */
+        { 0x400e50, 0x80402010 },
+        { 0x400e54, 0x80402010 }, /* both constants */
         { 0x400e64, 0x28000000 }, /* RC_OUT_RGB(1): the mux MSB, two stages */
-        { 0x400e68, 0x130e0300 }, { 0x400e6c, 0x00001c80 }, /* the final combiner: fog, spare 0 + specular */
-        { 0x400e80, 0x0000054a }, { 0x400e7c, 0x000001e0 }, /* BLEND, CONFIG_B */
-        { 0x400e70, 0x3f435480 }, { 0x400e88, 0x14400000 }, /* CONFIG_A, RASTER */
-        { 0x400e74, 0x0fff8041 }, { 0x400e78, 0x00000321 }, /* STENCIL_A, STENCIL_B */
-        { 0x400e8c, 0x00336699 },                           /* FOG_COLOR */
+        { 0x400e68, 0x130e0300 },
+        { 0x400e6c, 0x00001c80 }, /* the final combiner: fog, spare 0 + specular */
+        { 0x400e80, 0x0000054a },
+        { 0x400e7c, 0x000001e0 }, /* BLEND, CONFIG_B */
+        { 0x400e70, 0x3f435480 },
+        { 0x400e88, 0x14400000 }, /* CONFIG_A, RASTER */
+        { 0x400e74, 0x0fff8041 },
+        { 0x400e78, 0x00000321 }, /* STENCIL_A, STENCIL_B */
+        { 0x400e8c, 0x00336699 }, /* FOG_COLOR */
     };
     static const uint32_t vertex[10] = { 0x41200000, 0x41a00000, 0x3f000000, 0x40000000, 0x80ff4020,
                                          0xff102030, 0x3e800000, 0x3f400000, 0x3f000000, 0x3f800000 };
@@ -5048,8 +5167,7 @@ test_3d_d3d_celsius_registers(void)
               words[i].expected);
     /* CONFIG_C: stage 0's colour word reads no TEXTURE1 (17) and complements (21); XF mode A bit 28, bit 29 clear for
        the corner origin; XF mode B bit 16, texture 1's perspective, texture 0's off for its cylindrical U */
-    CHECK((rd(r, 0x400f48) & 0x00ff0000) == 0x00220000 && (rd(r, 0x400f40) & 0x30000000) == 0x10000000 &&
-          (rd(r, 0x400f44) & 0x10004) == 0x10000, "CONFIG_C %08x, XF mode A %08x, B %08x", rd(r, 0x400f48),
+    CHECK((rd(r, 0x400f48) & 0x00ff0000) == 0x00220000 && (rd(r, 0x400f40) & 0x30000000) == 0x10000000 && (rd(r, 0x400f44) & 0x10004) == 0x10000, "CONFIG_C %08x, XF mode A %08x, B %08x", rd(r, 0x400f48),
           rd(r, 0x400f40), rd(r, 0x400f44));
     for (unsigned word = 0; word < 10; word++)
         nv4_method(r, 1, 0x400 + 2 * 40 + 4 * word, vertex[word]);
@@ -5092,8 +5210,7 @@ test_3d_d3d_staging_words(void)
           "95h COMBINE_COLOR(0): staged %08x %08x, RC_FINAL1 %08x", pipe_rd(r, 0x4470), pipe_rd(r, 0x4474),
           rd(r, 0x400e6c));
     nv4_method(r, 1, 0x338, 0x651111a0);
-    CHECK(pipe_rd(r, 0x4470) == 0x80 && pipe_rd(r, 0x4474) == rd(r, 0x400e80) && pipe_rd(r, 0x4478) == rd(r, 0x400f40) &&
-          pipe_rd(r, 0x447c) == rd(r, 0x400f44), "95h BLEND: staged %08x %08x %08x %08x, BLEND %08x, XF %08x %08x",
+    CHECK(pipe_rd(r, 0x4470) == 0x80 && pipe_rd(r, 0x4474) == rd(r, 0x400e80) && pipe_rd(r, 0x4478) == rd(r, 0x400f40) && pipe_rd(r, 0x447c) == rd(r, 0x400f44), "95h BLEND: staged %08x %08x %08x %08x, BLEND %08x, XF %08x %08x",
           pipe_rd(r, 0x4470), pipe_rd(r, 0x4474), pipe_rd(r, 0x4478), pipe_rd(r, 0x447c), rd(r, 0x400e80),
           rd(r, 0x400f40), rd(r, 0x400f44));
     nv4_method(r, 1, 0x33c, 0x7f747580);
@@ -5136,8 +5253,7 @@ test_2d_fifo_access_at_reset(void)
 static int
 nv4_illegal_raised(nv3_rig_t *r)
 {
-    const int raised = rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 &&
-                       rd(r, 0x400104) == tnt->error_status && rd(r, 0x400720) == 0 && rd(r, 0x3210) == rd(r, 0x3270);
+    const int raised = rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && rd(r, 0x400104) == tnt->error_status && rd(r, 0x400720) == 0 && rd(r, 0x3210) == rd(r, 0x3270);
     wr(r, 0x400108, rd(r, 0x400108));
     wr(r, 0x400104, rd(r, 0x400104));
     wr(r, 0x400100, rd(r, 0x400100));
@@ -5193,18 +5309,29 @@ test_pfifo_cache0_replay(void)
 static void
 test_2d_hw_class_lists(void)
 {
-    enum { SKIP, ABSENT, OP2, OP3 };
+    enum { SKIP,
+           ABSENT,
+           OP2,
+           OP3 };
     static const struct {
         uint8_t id, kind[4]; /* TNT, TNT2, GeForce 256, GeForce2 GTS */
     } classes[] = {
-        { 0x10, { OP2, ABSENT, ABSENT, ABSENT } }, { 0x11, { OP3, ABSENT, ABSENT, ABSENT } },
-        { 0x13, { OP3, ABSENT, ABSENT, ABSENT } }, { 0x15, { OP2, ABSENT, ABSENT, ABSENT } },
-        { 0x64, { OP2, SKIP, SKIP, SKIP } },       { 0x65, { OP2, SKIP, SKIP, SKIP } },
-        { 0x66, { OP3, SKIP, SKIP, SKIP } },       { 0x67, { OP3, ABSENT, SKIP, SKIP } },
-        { 0x48, { SKIP, SKIP, SKIP, ABSENT } },    { 0x62, { ABSENT, ABSENT, SKIP, SKIP } },
-        { 0x7b, { ABSENT, ABSENT, SKIP, SKIP } },  { 0x89, { ABSENT, ABSENT, SKIP, SKIP } }
+        { 0x10, { OP2, ABSENT, ABSENT, ABSENT } },
+        { 0x11, { OP3, ABSENT, ABSENT, ABSENT } },
+        { 0x13, { OP3, ABSENT, ABSENT, ABSENT } },
+        { 0x15, { OP2, ABSENT, ABSENT, ABSENT } },
+        { 0x64, { OP2, SKIP, SKIP, SKIP }       },
+        { 0x65, { OP2, SKIP, SKIP, SKIP }       },
+        { 0x66, { OP3, SKIP, SKIP, SKIP }       },
+        { 0x67, { OP3, ABSENT, SKIP, SKIP }     },
+        { 0x48, { SKIP, SKIP, SKIP, ABSENT }    },
+        { 0x62, { ABSENT, ABSENT, SKIP, SKIP }  },
+        { 0x7b, { ABSENT, ABSENT, SKIP, SKIP }  },
+        { 0x89, { ABSENT, ABSENT, SKIP, SKIP }  }
     };
-    const unsigned board = tnt->board == NV3_RIG_TNT ? 0 : tnt->board == NV3_RIG_TNT2 ? 1 : tnt->board == NV3_RIG_GEFORCE256 ? 2 : 3;
+    const unsigned board = tnt->board == NV3_RIG_TNT ? 0 : tnt->board == NV3_RIG_TNT2 ? 1
+        : tnt->board == NV3_RIG_GEFORCE256                                            ? 2
+                                                                                      : 3;
 
     for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
         const unsigned kind = classes[c].kind[board];
@@ -5270,7 +5397,13 @@ test_2d_wait_for_idle(void)
 static void
 test_2d_alt_class_ids(void)
 {
-    static const uint8_t pairs[][2] = { { 0x56, 0x85 }, { 0x62, 0x82 }, { 0x63, 0x67 }, { 0x89, 0x87 }, { 0x7b, 0x79 } };
+    static const uint8_t pairs[][2] = {
+        { 0x56, 0x85 },
+        { 0x62, 0x82 },
+        { 0x63, 0x67 },
+        { 0x89, 0x87 },
+        { 0x7b, 0x79 }
+    };
 
     if (tnt->board < NV3_RIG_GEFORCE256)
         return; /* NV10 and later */
@@ -5314,8 +5447,7 @@ test_2d_absent_class(void)
     nv3_rig_t *r = nv4_2d_setup(4, 0x0000009f, 0);
 
     nv4_method(r, 1, 0x19c, H_SURFACE);
-    CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && rd(r, 0x400104) == tnt->error_status &&
-              rd(r, 0x400720) == 0,
+    CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && rd(r, 0x400104) == tnt->error_status && rd(r, 0x400720) == 0,
           "INTR %08x NSOURCE %08x NSTATUS %08x FIFO %08x", rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104),
           rd(r, 0x400720));
     CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x: the method was taken", rd(r, 0x3210),
@@ -5377,8 +5509,8 @@ test_2d_wrong_class_binds(void)
         int      context;
     } binds[] = {
         { 0x180, H_SURFACE, 1, 0xffff0000u, 0x14770u << 12, 0 }, /* notifier: instance 1477h */
-        { 0x184, H_SURFACE, 0, 1u << 13, 1u << 13, 1 },          /* clip */
-        { 0x198, H_VRAM, 0, 1u << 25, 1u << 25, 1 }              /* 2D surface */
+        { 0x184, H_SURFACE, 0, 1u << 13,    1u << 13,       1 }, /* clip */
+        { 0x198, H_VRAM,    0, 1u << 25,    1u << 25,       1 }  /* 2D surface */
     };
 
     for (unsigned b = 0; b < sizeof(binds) / sizeof(binds[0]); b++)
@@ -5388,7 +5520,7 @@ test_2d_wrong_class_binds(void)
             nv3_rig_t     *r;
 
             if (binds[b].context && !tnt->context_methods)
-                continue; /* the TNT raises context binds as software methods */
+                continue;                            /* the TNT raises context binds as software methods */
             r = nv4_2d_setup(1, 0x0001805c, 0x0c00); /* no 2D surface bound yet */
             wr(r, 0x40008c, (check ? 1u << 23 : 0) | runs);
             nv4_method(r, 1, binds[b].method, binds[b].handle);
@@ -5398,8 +5530,7 @@ test_2d_wrong_class_binds(void)
                   "bind %03x, check %u: object word %u %08x", binds[b].method, check, binds[b].word,
                   rd(r, NV4_PRAMIN + 0x147e0 + 4 * binds[b].word));
             if (check)
-                CHECK((rd(r, 0x400100) & tnt->error_intr) && (rd(r, 0x400108) & 2) &&
-                          (rd(r, 0x400104) & tnt->error_status >> 1) && !rd(r, 0x400720),
+                CHECK((rd(r, 0x400100) & tnt->error_intr) && (rd(r, 0x400108) & 2) && (rd(r, 0x400104) & tnt->error_status >> 1) && !rd(r, 0x400720),
                       "bind %03x: INTR %08x NSOURCE %08x NSTATUS %08x access %u", binds[b].method, rd(r, 0x400100),
                       rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
             else
@@ -5418,30 +5549,33 @@ test_2d_wrong_class_binds(void)
 static void
 test_2d_invalid_methods(void)
 {
-    enum { TAKEN, ILLEGAL, MISSING };
+    enum { TAKEN,
+           ILLEGAL,
+           MISSING };
     const int      nv10    = tnt->board >= NV3_RIG_GEFORCE256;
     const uint32_t celsius = tnt->board == NV3_RIG_GEFORCE2 ? 0x96 : 0x56;
     const struct {
         uint32_t object, method, debug_3;
         int      expect;
     } cases[] = {
-        { 0x0101805c, 0x308, 0, ILLEGAL },       /* 5Ch: between COLOR and the vertices */
-        { 0x0101805c, 0x200, 0, MISSING },
-        { 0x0101805c, 0x140, 0, ILLEGAL },
-        { 0x0101805c, 0x140, 1u << 15, nv10 ? TAKEN : ILLEGAL },
-        { 0x0101805c, 0x10c, 0, nv10 ? ILLEGAL : MISSING }, /* PATCH: the TNT family's */
-        { 0x00000043, 0x304, 0, ILLEGAL },       /* ROP: 300h alone */
-        { 0x00000043, 0x184, 0, ILLEGAL },
-        { 0x00000042, 0x2fc, 0, MISSING },       /* 2D surface: 200h-2FCh */
-        { celsius, 0x72c, 0, nv10 ? ILLEGAL : TAKEN },
-        { celsius, 0x1638, 0, nv10 ? ILLEGAL : TAKEN },
+        { 0x0101805c, 0x308,  0,        ILLEGAL                  }, /* 5Ch: between COLOR and the vertices */
+        { 0x0101805c, 0x200,  0,        MISSING                  },
+        { 0x0101805c, 0x140,  0,        ILLEGAL                  },
+        { 0x0101805c, 0x140,  1u << 15, nv10 ? TAKEN : ILLEGAL   },
+        { 0x0101805c, 0x10c,  0,        nv10 ? ILLEGAL : MISSING }, /* PATCH: the TNT family's */
+        { 0x00000043, 0x304,  0,        ILLEGAL                  }, /* ROP: 300h alone */
+        { 0x00000043, 0x184,  0,        ILLEGAL                  },
+        { 0x00000042, 0x2fc,  0,        MISSING                  }, /* 2D surface: 200h-2FCh */
+        { celsius,    0x72c,  0,        nv10 ? ILLEGAL : TAKEN   },
+        { celsius,    0x1638, 0,        nv10 ? ILLEGAL : TAKEN   },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         if ((cases[c].object & 0xff) == celsius && !nv10)
             continue; /* no Celsius */
-        nv3_rig_t *r = nv4_2d_setup(4, cases[c].object, 0);
-        const char *what = cases[c].expect == TAKEN ? "taken" : cases[c].expect == ILLEGAL ? "illegal" : "missing";
+        nv3_rig_t  *r    = nv4_2d_setup(4, cases[c].object, 0);
+        const char *what = cases[c].expect == TAKEN ? "taken" : cases[c].expect == ILLEGAL ? "illegal"
+                                                                                           : "missing";
 
         wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].debug_3);
         /* PFIFO looks the data of methods 180h-1FCh up in RAMHT */
@@ -5449,8 +5583,7 @@ test_2d_invalid_methods(void)
         CHECK(rd(r, 0x3210) == rd(r, 0x3270), "%02x:%04x: CACHE1 PUT %03x GET %03x", cases[c].object & 0xff,
               cases[c].method, rd(r, 0x3210), rd(r, 0x3270));
         if (cases[c].expect == ILLEGAL) {
-            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 &&
-                      (rd(r, 0x400104) & tnt->error_status) && !rd(r, 0x400720),
+            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x40 && (rd(r, 0x400104) & tnt->error_status) && !rd(r, 0x400720),
                   "%02x:%04x %s: INTR %08x NSOURCE %08x NSTATUS %08x access %u", cases[c].object & 0xff,
                   cases[c].method, what, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
             /* Acknowledging the error bit clears NSOURCE and NSTATUS, so the next error does not add to them. */
@@ -5478,21 +5611,24 @@ test_2d_invalid_methods(void)
 static void
 test_2d_notify_errors(void)
 {
-    enum { NONE, DATA, DOUBLE, STATE };
-    const int      nv10   = tnt->board >= NV3_RIG_GEFORCE256;
-    const uint32_t notify = nv10 ? 0x400718 : 0x400714;
-    const unsigned shift  = nv10 ? 12 : 0;
+    enum { NONE,
+           DATA,
+           DOUBLE,
+           STATE };
+    const int      nv10     = tnt->board >= NV3_RIG_GEFORCE256;
+    const uint32_t notify   = nv10 ? 0x400718 : 0x400714;
+    const unsigned shift    = nv10 ? 12 : 0;
     const uint32_t checks[] = { 0, 1u << 20, 0, nv10 ? 1u << 24 : 1u << 28 }; /* DEBUG_3 bits, by error */
     const struct {
         uint32_t    dma, data;
         int         twice, checked, error, armed;
         const char *what;
     } cases[] = {
-        { 0x14730000, 2, 0, 1, DATA, 0, "NOTIFY 2, data checks" },
-        { 0x14730000, 2, 0, 0, NONE, !nv10, "NOTIFY 2" }, /* bit 0 clear arms the TNT's; bits 1:0 = 2 not the NV10's */
-        { 0x14730000, 0, 1, 0, DOUBLE, 1, "NOTIFY twice" },
-        { 0, 0, 0, 1, STATE, 1, "NOTIFY with no notifier, state checks" },
-        { 0, 0, 0, 0, NONE, 1, "NOTIFY with no notifier" },
+        { 0x14730000, 2, 0, 1, DATA,   0,     "NOTIFY 2, data checks"                 },
+        { 0x14730000, 2, 0, 0, NONE,   !nv10, "NOTIFY 2"                              }, /* bit 0 clear arms the TNT's; bits 1:0 = 2 not the NV10's */
+        { 0x14730000, 0, 1, 0, DOUBLE, 1,     "NOTIFY twice"                          },
+        { 0,          0, 0, 1, STATE,  1,     "NOTIFY with no notifier, state checks" },
+        { 0,          0, 0, 0, NONE,   1,     "NOTIFY with no notifier"               },
     };
     static const uint32_t nsource[] = { 0, 0x2, 0x1000, 0x800 };
     static const uint32_t nstatus[] = { 0, 0x2000, 0x800, 0x1000 };
@@ -5512,8 +5648,7 @@ test_2d_notify_errors(void)
             CHECK(!rd(r, 0x400100) && rd(r, 0x400720), "%s: INTR %08x access %u", cases[c].what, rd(r, 0x400100),
                   rd(r, 0x400720));
         else
-            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == nsource[error] &&
-                      rd(r, 0x400104) == nstatus[error] << shift && !rd(r, 0x400720),
+            CHECK(rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == nsource[error] && rd(r, 0x400104) == nstatus[error] << shift && !rd(r, 0x400720),
                   "%s: INTR %08x NSOURCE %08x NSTATUS %08x access %u", cases[c].what, rd(r, 0x400100),
                   rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
         CHECK(((rd(r, notify) >> 16) & 1) == (uint32_t) cases[c].armed, "%s: NOTIFY %08x", cases[c].what,
@@ -5575,17 +5710,17 @@ test_2d_context_object_formats(void)
         int         valid_set;
         const char *what;
     } cases[] = {
-        { 0x44, 0, data, 0x300, 0, 2, 0x3f00, 0, 1u << 20, 0, "44h FORMAT 0" },
-        { 0x44, 0, 0, 0x300, 5, 0, 0x3f00, 0x0b00, 1u << 20, 1, "44h FORMAT 5" },
-        { 0x18, 0, 0, 0x300, 1, 0, 0x3f00, 0x0200, 0, 0, "18h FORMAT 1" },
-        { 0x57, 0, data, 0x300, 7, 2, 0x3f00, 0x0d00, 1u << 17, 0, "57h FORMAT 7" },
-        { 0x17, 0, 0, 0x300, 1, 0, 0x3f00, 0x0200, 0, 0, "17h FORMAT 1" },
-        { 0x44, 0, data, 0x304, 3, 2, 3, 0, 1u << 21, 0, "44h bitmap format 3" },
-        { 0x44, 0, 0, 0x304, 3, 0, 3, 3, 1u << 21, 1, "44h bitmap format 3, no checks" },
-        { 0x44, 0, data, 0x30c, 3, 2, 0, 0, 1u << 22, 0, "44h select 3" },
-        { 0x17, 0, state, 0x304, 0x1234, 0x800, 0, 0, 1u << 16, 0, "17h chroma, no format" },
-        { 0x18, 0, state, 0x318, 0x01, 0x800, 0, 0, 1u << 26, 1, "18h bitmap, no bitmap format" },
-        { 0x44, 0, 0, 0x318, 0x01, 0, 0, 0, 0, 0, "44h bitmap, no bitmap format" },
+        { 0x44, 0, data,  0x300, 0,      2,     0x3f00, 0,      1u << 20, 0, "44h FORMAT 0"                   },
+        { 0x44, 0, 0,     0x300, 5,      0,     0x3f00, 0x0b00, 1u << 20, 1, "44h FORMAT 5"                   },
+        { 0x18, 0, 0,     0x300, 1,      0,     0x3f00, 0x0200, 0,        0, "18h FORMAT 1"                   },
+        { 0x57, 0, data,  0x300, 7,      2,     0x3f00, 0x0d00, 1u << 17, 0, "57h FORMAT 7"                   },
+        { 0x17, 0, 0,     0x300, 1,      0,     0x3f00, 0x0200, 0,        0, "17h FORMAT 1"                   },
+        { 0x44, 0, data,  0x304, 3,      2,     3,      0,      1u << 21, 0, "44h bitmap format 3"            },
+        { 0x44, 0, 0,     0x304, 3,      0,     3,      3,      1u << 21, 1, "44h bitmap format 3, no checks" },
+        { 0x44, 0, data,  0x30c, 3,      2,     0,      0,      1u << 22, 0, "44h select 3"                   },
+        { 0x17, 0, state, 0x304, 0x1234, 0x800, 0,      0,      1u << 16, 0, "17h chroma, no format"          },
+        { 0x18, 0, state, 0x318, 0x01,   0x800, 0,      0,      1u << 26, 1, "18h bitmap, no bitmap format"   },
+        { 0x44, 0, 0,     0x318, 0x01,   0,     0,      0,      0,        0, "44h bitmap, no bitmap format"   },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5664,7 +5799,10 @@ test_2d_trapped_data_high(void)
 static void
 test_2d_format_methods(void)
 {
-    enum { TNT = 1, TNT2 = 2, NV10 = 0xc, ALL = 0xf };
+    enum { TNT  = 1,
+           TNT2 = 2,
+           NV10 = 0xc,
+           ALL  = 0xf };
     const unsigned board = 1u << (tnt->board - NV3_RIG_TNT);
     const uint32_t data  = 1u << 20;
     const struct {
@@ -5673,22 +5811,22 @@ test_2d_format_methods(void)
         unsigned    boards;
         const char *what;
     } cases[] = {
-        { 0x4a, 0, 0, 0x300, 1, 0, 0x3f00, 0x0c00, ALL, "4Ah FORMAT 1" },
-        { 0x4a, 0, data, 0x300, 4, 2, 0x3f00, 0, ALL, "4Ah FORMAT 4" },
-        { 0x4b, 0, 0, 0x300, 1, 0, 0x3f00, 0x0300, ALL, "4Bh FORMAT 1" },
-        { 0x4b, 0, data, 0x300, 4, 2, 0x3f00, 0x1100, ALL, "4Bh FORMAT 4" },
-        { 0x5c, 0, data, 0x300, 0x13, 2, 0x3f00, 0x0e00, ALL, "5Ch FORMAT 13h" },
-        { 0x4a, 2, data, 0x304, 0, 2, 3, 2, ALL, "4Ah bitmap format 0" },
-        { 0x4a, 2, 0, 0x304, 5, 0, 3, 1, ALL, "4Ah bitmap format 5, no checks" },
-        { 0x61, 0, data, 0x300, 6, 2, 0x3f00, 0, ALL, "61h FORMAT 6" },
-        { 0x61, 0, data, 0x300, 0xd, 2, 0x3f00, 0x0e00, ALL, "61h FORMAT 0Dh" },
-        { 0x60, 0, 0, 0x3e8, 1, 0, 0x3f00, 0x0a00, ALL, "60h FORMAT 1" },
-        { 0x60, 0, data, 0x3ec, 3, 2, 0, 0, ALL, "60h index format 3" },
-        { 0x7b, 0, 0, 0x300, 5, 0, 0x3f00, 0x0e00, NV10, "7Bh FORMAT 5" },
-        { 0x77, 0, data, 0x300, 8, 2, 0x3f00, 0, TNT | TNT2, "77h FORMAT 8, TNT" },
-        { 0x77, 0, data, 0x300, 8, 2, 0x3f00, 0x0100, NV10, "77h FORMAT 8, GeForce" },
-        { 0x89, 0, 0, 0x300, 9, 0, 0x3f00, 0x1500, NV10, "89h FORMAT 9" },
-        { 0x89, 0, data, 0x300, 0xa, 2, 0x3f00, 0, NV10, "89h FORMAT 0Ah" },
+        { 0x4a, 0, 0,    0x300, 1,    0, 0x3f00, 0x0c00, ALL,        "4Ah FORMAT 1"                   },
+        { 0x4a, 0, data, 0x300, 4,    2, 0x3f00, 0,      ALL,        "4Ah FORMAT 4"                   },
+        { 0x4b, 0, 0,    0x300, 1,    0, 0x3f00, 0x0300, ALL,        "4Bh FORMAT 1"                   },
+        { 0x4b, 0, data, 0x300, 4,    2, 0x3f00, 0x1100, ALL,        "4Bh FORMAT 4"                   },
+        { 0x5c, 0, data, 0x300, 0x13, 2, 0x3f00, 0x0e00, ALL,        "5Ch FORMAT 13h"                 },
+        { 0x4a, 2, data, 0x304, 0,    2, 3,      2,      ALL,        "4Ah bitmap format 0"            },
+        { 0x4a, 2, 0,    0x304, 5,    0, 3,      1,      ALL,        "4Ah bitmap format 5, no checks" },
+        { 0x61, 0, data, 0x300, 6,    2, 0x3f00, 0,      ALL,        "61h FORMAT 6"                   },
+        { 0x61, 0, data, 0x300, 0xd,  2, 0x3f00, 0x0e00, ALL,        "61h FORMAT 0Dh"                 },
+        { 0x60, 0, 0,    0x3e8, 1,    0, 0x3f00, 0x0a00, ALL,        "60h FORMAT 1"                   },
+        { 0x60, 0, data, 0x3ec, 3,    2, 0,      0,      ALL,        "60h index format 3"             },
+        { 0x7b, 0, 0,    0x300, 5,    0, 0x3f00, 0x0e00, NV10,       "7Bh FORMAT 5"                   },
+        { 0x77, 0, data, 0x300, 8,    2, 0x3f00, 0,      TNT | TNT2, "77h FORMAT 8, TNT"              },
+        { 0x77, 0, data, 0x300, 8,    2, 0x3f00, 0x0100, NV10,       "77h FORMAT 8, GeForce"          },
+        { 0x89, 0, 0,    0x300, 9,    0, 0x3f00, 0x1500, NV10,       "89h FORMAT 9"                   },
+        { 0x89, 0, data, 0x300, 0xa,  2, 0x3f00, 0,      NV10,       "89h FORMAT 0Ah"                 },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5721,20 +5859,17 @@ test_2d_draws_without_state(void)
         uint32_t    methods[4][2];
         const char *what;
     } cases[] = {
-        { 0x0001805e, 0x0c00, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "5Eh, no surface" },
-        { 0x0101805e, 0, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "5Eh, no format" },
-        { 0x0101805c, 0, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00000004 } }, "5Ch, no format" },
-        { 0x0001804a, 0x0c01, { { 0x3fc, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } }, "4Ah, no surface" },
-        { 0x0101804a, 0x0c00, { { 0x7f4, 0 }, { 0x7f8, 0x00010020 }, { 0x7fc, 0 }, { 0x800, 0xffffffff } },
-          "4Ah, no bitmap format" },
-        { 0x00018061, 0x0a00, { { 0x304, 0 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0xf800 } },
-          "61h, no surface" },
-        { 0x00018060, 0x0a00, { { 0x3f4, 0 }, { 0x3f8, 0x00010001 }, { 0x3fc, 0x00010001 }, { 0x400, 0 } },
-          "60h, no surface" },
-        { 0x00018076, 0x0a00, { { 0x400, 0xf800 } }, "76h, no surface" },
-        { 0x0001805f, 0, { { 0x300, 0 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } }, "5Fh, no surfaces" },
-        { 0x00018077, 0x0a00, { { 0x40c, 0 } }, "77h, no surface" },
-        { 0x0001807b, 0x0a00, { { 0x400, 0xf800 }, { 0x404, 0xf800 } }, "7Bh, no surface" },
+        { 0x0001805e, 0x0c00, { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } },                        "5Eh, no surface"       },
+        { 0x0101805e, 0,      { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } },                        "5Eh, no format"        },
+        { 0x0101805c, 0,      { { 0x304, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00000004 } },                        "5Ch, no format"        },
+        { 0x0001804a, 0x0c01, { { 0x3fc, 0xf800 }, { 0x400, 0 }, { 0x404, 0x00010001 } },                        "4Ah, no surface"       },
+        { 0x0101804a, 0x0c00, { { 0x7f4, 0 }, { 0x7f8, 0x00010020 }, { 0x7fc, 0 }, { 0x800, 0xffffffff } },      "4Ah, no bitmap format" },
+        { 0x00018061, 0x0a00, { { 0x304, 0 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0xf800 } }, "61h, no surface"       },
+        { 0x00018060, 0x0a00, { { 0x3f4, 0 }, { 0x3f8, 0x00010001 }, { 0x3fc, 0x00010001 }, { 0x400, 0 } },      "60h, no surface"       },
+        { 0x00018076, 0x0a00, { { 0x400, 0xf800 } },                                                             "76h, no surface"       },
+        { 0x0001805f, 0,      { { 0x300, 0 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } },                    "5Fh, no surfaces"      },
+        { 0x00018077, 0x0a00, { { 0x40c, 0 } },                                                                  "77h, no surface"       },
+        { 0x0001807b, 0x0a00, { { 0x400, 0xf800 }, { 0x404, 0xf800 } },                                          "7Bh, no surface"       },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5745,8 +5880,7 @@ test_2d_draws_without_state(void)
         for (unsigned m = 0; m < 4 && cases[c].methods[m][0]; m++)
             nv4_method(r, 1, cases[c].methods[m][0], cases[c].methods[m][1]);
         const int patch = !nv10 && !(cases[c].word0 & 0x01000000);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (patch ? 1u : 0u) &&
-                  rd(r, 0x400108) == (patch ? 0x400u : 0u),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (patch ? 1u : 0u) && rd(r, 0x400108) == (patch ? 0x400u : 0u),
               "%s: CACHE1 PUT %03x GET %03x, INTR %08x NSOURCE %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
               rd(r, 0x400100), rd(r, 0x400108));
         CHECK(!vram16_at(r, 0) && !vram16_at(r, SURFACE_PITCH + 2), "%s: pixels %04x %04x", cases[c].what,
@@ -5786,7 +5920,14 @@ test_2d_trapped_method(void)
     static const struct {
         uint32_t method;
         int      trapped;
-    } methods[] = { { 0x408, 0 }, { 0x40c, 1 }, { 0x47c, 1 }, { 0x478, 0 }, { 0x100, 0 }, { 0x300, 0 } };
+    } methods[] = {
+        { 0x408, 0 },
+        { 0x40c, 1 },
+        { 0x47c, 1 },
+        { 0x478, 0 },
+        { 0x100, 0 },
+        { 0x300, 0 }
+    };
     for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
         nv4_method(r, 1, methods[i].method, methods[i].method == 0x300 ? 3 : 0x00020002);
         CHECK(rd(r, 0x400100) == (methods[i].trapped ? 0x10u : 0) && rd(r, 0x400720) == !methods[i].trapped,
@@ -5823,12 +5964,12 @@ test_2d_patch_exception(void)
         int         exception;
         const char *what;
     } cases[] = {
-        { 0x0101805e, 0, 0, "bit 24" },
-        { 0x0201805e, 0, 1, "bit 25 alone" },
-        { 0x0001805e, 0, 1, "neither" },
+        { 0x0101805e, 0,        0,     "bit 24"                       },
+        { 0x0201805e, 0,        1,     "bit 25 alone"                 },
+        { 0x0001805e, 0,        1,     "neither"                      },
         { 0x0201805e, 1u << 31, !tnt2, "bit 25 alone, DEBUG_3 bit 31" },
-        { 0x0101805e, 1u << 31, 0, "bit 24, DEBUG_3 bit 31" },
-        { 0x0021805e, 1u << 31, !tnt2, "neither, DEBUG_3 bit 31" },
+        { 0x0101805e, 1u << 31, 0,     "bit 24, DEBUG_3 bit 31"       },
+        { 0x0021805e, 1u << 31, !tnt2, "neither, DEBUG_3 bit 31"      },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5839,9 +5980,8 @@ test_2d_patch_exception(void)
         nv4_method(r, 1, 0x400, 0);
         nv4_method(r, 1, 0x404, 0x00010001);
         const uint32_t nsource = rd(r, 0x400108), nstatus = rd(r, 0x400104), intr = rd(r, 0x400100);
-        const int      drawn   = vram16_at(r, 0) == 0xf800;
-        CHECK(!!(nsource & 0x400) == cases[c].exception && !!(nstatus & 0x1000) == cases[c].exception &&
-                  !!(intr & 1) == cases[c].exception && drawn == !cases[c].exception,
+        const int      drawn = vram16_at(r, 0) == 0xf800;
+        CHECK(!!(nsource & 0x400) == cases[c].exception && !!(nstatus & 0x1000) == cases[c].exception && !!(intr & 1) == cases[c].exception && drawn == !cases[c].exception,
               "%s: NSOURCE %08x NSTATUS %08x INTR %08x, pixel %04x", cases[c].what, nsource, nstatus, intr,
               vram16_at(r, 0));
         nv3_rig_destroy(r);
@@ -5867,18 +6007,18 @@ test_2d_surface_methods(void)
         int         geforce2_only;
         const char *what;
     } cases[] = {
-        { 0x42, 0x300, 0, 0x400724, 0xff, 0, 0, "42h FORMAT 0" },
-        { 0x42, 0x300, 0x1c, 0x400724, 0xff, 0, 0, "42h FORMAT 1Ch" },
-        { 0x42, 0x304, 0x00010001, 0x400674, 0xffff, 0, 0, "42h PITCH 00010001h" },
-        { 0x42, 0x308, 0x11, 0x400644, 0xffffffff, 0x10, 0, "42h source offset 11h" },
-        { 0x52, 0x300, 0x00000001, 0x400724, 0xf00000, 0x100000, 0, "52h FORMAT 1, no sizes" },
-        { 0x52, 0x304, 0x21, 0x400654, 0xffffffff, 0x20, 0, "52h offset 21h" },
-        { 0x53, 0x300, 0x00000111, 0x400724, 0xf00, 0x200, 0, "53h FORMAT 111h" },
-        { 0x53, 0x308, 0x00400041, 0x400678, 0xffff, 0x40, 0, "53h PITCH 00400041h" },
-        { 0x58, 0x300, 5, 0x400724, 0xf, 0, 0, "58h FORMAT 5" },
-        { 0x58, 0x308, 0, 0x400670, 0xffff, 0, 0, "58h PITCH 0" },
-        { 0x58, 0x30c, 8, 0x400640, 0xffffffff, 0, 0, "58h offset 8" },
-        { 0x9e, 0x300, 0x0b0b0001, 0x4006a0, 0xffffffff, 0x0b0b0000, 1, "9Eh FORMAT 0B0B0001h" },
+        { 0x42, 0x300, 0,          0x400724, 0xff,       0,          0, "42h FORMAT 0"           },
+        { 0x42, 0x300, 0x1c,       0x400724, 0xff,       0,          0, "42h FORMAT 1Ch"         },
+        { 0x42, 0x304, 0x00010001, 0x400674, 0xffff,     0,          0, "42h PITCH 00010001h"    },
+        { 0x42, 0x308, 0x11,       0x400644, 0xffffffff, 0x10,       0, "42h source offset 11h"  },
+        { 0x52, 0x300, 0x00000001, 0x400724, 0xf00000,   0x100000,   0, "52h FORMAT 1, no sizes" },
+        { 0x52, 0x304, 0x21,       0x400654, 0xffffffff, 0x20,       0, "52h offset 21h"         },
+        { 0x53, 0x300, 0x00000111, 0x400724, 0xf00,      0x200,      0, "53h FORMAT 111h"        },
+        { 0x53, 0x308, 0x00400041, 0x400678, 0xffff,     0x40,       0, "53h PITCH 00400041h"    },
+        { 0x58, 0x300, 5,          0x400724, 0xf,        0,          0, "58h FORMAT 5"           },
+        { 0x58, 0x308, 0,          0x400670, 0xffff,     0,          0, "58h PITCH 0"            },
+        { 0x58, 0x30c, 8,          0x400640, 0xffffffff, 0,          0, "58h offset 8"           },
+        { 0x9e, 0x300, 0x0b0b0001, 0x4006a0, 0xffffffff, 0x0b0b0000, 1, "9Eh FORMAT 0B0B0001h"   },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5895,8 +6035,7 @@ test_2d_surface_methods(void)
 
     // a pitch the pair takes: both pitches, VALID1 bit 2 and their CTX_VALID bits
     nv3_rig_t *r = ctx_object_method(0x42, 0, data, 0x304, 0x01000040);
-    CHECK(rd(r, 0x400670) == 0x100 && rd(r, 0x400674) == 0x40 && (rd(r, valid) & 0x300) == 0x300 &&
-              (rd(r, 0x400508) & 4),
+    CHECK(rd(r, 0x400670) == 0x100 && rd(r, 0x400674) == 0x40 && (rd(r, valid) & 0x300) == 0x300 && (rd(r, 0x400508) & 4),
           "42h PITCH: %08x %08x valid %08x VALID1 %08x", rd(r, 0x400670), rd(r, 0x400674), rd(r, valid),
           rd(r, 0x400508));
     nv3_rig_destroy(r);
@@ -5919,8 +6058,7 @@ test_2d_surface_methods(void)
     wr(r, NV4_PRAMIN + 0x14808, 3);
     nv4_method(r, 1, 0x188, 0x1010);
     CHECK(rd(r, 0x3210) == rd(r, 0x3270), "misaligned DMA: CACHE1 PUT %03x GET %03x", rd(r, 0x3210), rd(r, 0x3270));
-    CHECK(rd(r, 0x400108) == 4 && rd(r, 0x400104) == (nv10 ? 0x1000000u : 0x4000u) && rd(r, 0x400658) == 0x10 &&
-              rd(r, 0x400684) == 0xffff,
+    CHECK(rd(r, 0x400108) == 4 && rd(r, 0x400104) == (nv10 ? 0x1000000u : 0x4000u) && rd(r, 0x400658) == 0x10 && rd(r, 0x400684) == 0xffff,
           "misaligned DMA: NSOURCE %08x NSTATUS %08x base %08x limit %08x", rd(r, 0x400108), rd(r, 0x400104),
           rd(r, 0x400658), rd(r, 0x400684));
     nv3_rig_destroy(r);
@@ -5940,10 +6078,10 @@ test_2d_operation_values(void)
         int         first_board;
         const char *what;
     } cases[] = {
-        { 0x5f, data, 0x2fc, 6, 2, 7u << 15, 6u << 15, NV3_RIG_TNT2, "5Fh OPERATION 6" },
-        { 0x5f, 0, 0x2fc, 9, 0, 7u << 15, 1u << 15, NV3_RIG_TNT2, "5Fh OPERATION 9" },
+        { 0x5f, data, 0x2fc, 6, 2, 7u << 15, 6u << 15, NV3_RIG_TNT2,       "5Fh OPERATION 6"  },
+        { 0x5f, 0,    0x2fc, 9, 0, 7u << 15, 1u << 15, NV3_RIG_TNT2,       "5Fh OPERATION 9"  },
         { 0x64, data, 0x3e0, 3, 2, 3u << 20, 3u << 20, NV3_RIG_GEFORCE256, "64h conversion 3" },
-        { 0x64, 0, 0x3e0, 4, 0, 3u << 20, 1u << 20, NV3_RIG_GEFORCE256, "64h conversion 4" },
+        { 0x64, 0,    0x3e0, 4, 0, 3u << 20, 1u << 20, NV3_RIG_GEFORCE256, "64h conversion 4" },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -5971,15 +6109,15 @@ test_2d_dvd_methods(void)
         uint32_t    method, value, nsource;
         const char *what;
     } cases[] = {
-        { 0x300, 0x00000001, 2, "output point x 1" },
-        { 0x304, 0x00080001, 2, "output size 1x8" },
-        { 0x308, 0x00000020, 2, "output format 0" },
-        { 0x308, 0x00010010, 2, "output pitch 10h" },
-        { 0x30c, 0x00000010, 2, "output offset 10h" },
-        { 0x318, 0x00040003, 2, "input size 3x4" },
-        { 0x31c, 0x00030020, 2, "input format 3" },
-        { 0x334, 0x00040020, 2, "overlay format 4" },
-        { 0x33c, 0, 0, "draw without a surface" },
+        { 0x300, 0x00000001, 2, "output point x 1"       },
+        { 0x304, 0x00080001, 2, "output size 1x8"        },
+        { 0x308, 0x00000020, 2, "output format 0"        },
+        { 0x308, 0x00010010, 2, "output pitch 10h"       },
+        { 0x30c, 0x00000010, 2, "output offset 10h"      },
+        { 0x318, 0x00040003, 2, "input size 3x4"         },
+        { 0x31c, 0x00030020, 2, "input format 3"         },
+        { 0x334, 0x00040020, 2, "overlay format 4"       },
+        { 0x33c, 0,          0, "draw without a surface" },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -6006,14 +6144,14 @@ test_2d_nv3_gdi_binds(void)
         uint32_t    method, bound_class, value, nsource, mask, expected;
         const char *what;
     } cases[] = {
-        { 0x184, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
-        { 0x184, 0x44, H_BOUND, 2, 1u << 27, 0, "pattern 44h" },
-        { 0x188, 0x43, H_BOUND, 0, 1u << 28, 1u << 28, "ROP 43h" },
-        { 0x18c, 0x12, H_BOUND, 0, 1u << 29, 1u << 29, "beta 12h" },
+        { 0x184, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h"     },
+        { 0x184, 0x44, H_BOUND, 2, 1u << 27, 0,        "pattern 44h"     },
+        { 0x188, 0x43, H_BOUND, 0, 1u << 28, 1u << 28, "ROP 43h"         },
+        { 0x18c, 0x12, H_BOUND, 0, 1u << 29, 1u << 29, "beta 12h"        },
         { 0x190, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
-        { 0x190, 0x59, H_BOUND, 2, 1u << 25, 0, "destination 59h" },
-        { 0x2fc, 0, 2, 0, 7u << 15, 2u << 15, "OPERATION 2" },
-        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+        { 0x190, 0x59, H_BOUND, 2, 1u << 25, 0,        "destination 59h" },
+        { 0x2fc, 0,    2,       0, 7u << 15, 2u << 15, "OPERATION 2"     },
+        { 0x2fc, 0,    3,       2, 7u << 15, 3u << 15, "OPERATION 3"     },
     };
 
     if (tnt->board < NV3_RIG_TNT2)
@@ -6025,8 +6163,7 @@ test_2d_nv3_gdi_binds(void)
         wr(r, NV4_PRAMIN + 0x14940, cases[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | data | dma);
         nv4_method(r, 1, cases[c].method, cases[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
-                  !(rd(r, 0x400100) & ~tnt->error_intr),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400100) & ~tnt->error_intr),
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, INTR %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
               rd(r, 0x400108), rd(r, 0x400100));
         if (!cases[c].nsource || cases[c].method == 0x2fc)
@@ -6048,22 +6185,22 @@ test_2d_nv1_solid_classes(void)
         uint32_t    pixel;
         const char *what;
     } draws[] = {
-        { 0x1c, { 0x400, 0x404, 0 }, { 0x00010000, 0x00010004, 0 }, SURFACE_PITCH + 6, "1Ch line" },
-        { 0x1d, { 0x310, 0x314, 0x318 }, { 0, 0x00000004, 0x00040000 }, SURFACE_PITCH + 2, "1Dh triangle" },
-        { 0x1e, { 0x400, 0x404, 0 }, { 0x00010002, 0x00010001, 0 }, SURFACE_PITCH + 4, "1Eh rectangle" },
+        { 0x1c, { 0x400, 0x404, 0 },     { 0x00010000, 0x00010004, 0 }, SURFACE_PITCH + 6, "1Ch line"      },
+        { 0x1d, { 0x310, 0x314, 0x318 }, { 0, 0x00000004, 0x00040000 }, SURFACE_PITCH + 2, "1Dh triangle"  },
+        { 0x1e, { 0x400, 0x404, 0 },     { 0x00010002, 0x00010001, 0 }, SURFACE_PITCH + 4, "1Eh rectangle" },
     };
     const uint32_t data = 1u << 20, dma = 1u << 23;
     const struct {
         uint32_t    method, bound_class, value, nsource, word, mask, expected;
         const char *what;
     } values[] = {
-        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, "pattern 18h" },
-        { 0x188, 0x44, H_BOUND, 2, 0, 0, 0, "pattern 44h" },
+        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, "pattern 18h"     },
+        { 0x188, 0x44, H_BOUND, 2, 0, 0,        0,        "pattern 44h"     },
         { 0x194, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, "destination 58h" },
-        { 0x194, 0x42, H_BOUND, 2, 0, 0, 0, "destination 42h" },
-        { 0x2fc, 0, 3, 2, 0, 7u << 15, 3u << 15, "OPERATION 3" },
-        { 0x300, 0, 4, 0, 1, 0x3f00, 0x1100, "FORMAT 4" },
-        { 0x300, 0, 5, 2, 1, 0, 0, "FORMAT 5" },
+        { 0x194, 0x42, H_BOUND, 2, 0, 0,        0,        "destination 42h" },
+        { 0x2fc, 0,    3,       2, 0, 7u << 15, 3u << 15, "OPERATION 3"     },
+        { 0x300, 0,    4,       0, 1, 0x3f00,   0x1100,   "FORMAT 4"        },
+        { 0x300, 0,    5,       2, 1, 0,        0,        "FORMAT 5"        },
     };
 
     for (unsigned c = 0; c < sizeof(draws) / sizeof(draws[0]); c++) {
@@ -6086,8 +6223,7 @@ test_2d_nv1_solid_classes(void)
         wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | data | dma);
         nv4_method(r, 1, values[c].method, values[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
-                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource && (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
               rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
         nv3_rig_destroy(r);
@@ -6109,8 +6245,7 @@ test_2d_nv1_blit(void)
     nv4_method(r, 1, 0x300, 0x00000000);
     nv4_method(r, 1, 0x304, 0x00020004);
     nv4_method(r, 1, 0x308, 0x00010002);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram32(r, 2 * SURFACE_PITCH + 16) == 0x44332211 &&
-              vram32(r, 2 * SURFACE_PITCH + 20) == 0x88776655 && !vram32(r, 2 * SURFACE_PITCH + 24),
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram32(r, 2 * SURFACE_PITCH + 16) == 0x44332211 && vram32(r, 2 * SURFACE_PITCH + 20) == 0x88776655 && !vram32(r, 2 * SURFACE_PITCH + 24),
           "CACHE1 PUT %03x GET %03x, copied %08x %08x %08x", rd(r, 0x3210), rd(r, 0x3270),
           vram32(r, 2 * SURFACE_PITCH + 16), vram32(r, 2 * SURFACE_PITCH + 20), vram32(r, 2 * SURFACE_PITCH + 24));
     nv3_rig_destroy(r);
@@ -6122,13 +6257,13 @@ test_2d_nv1_blit(void)
         uint32_t    method, bound_class, value, nsource, mask, expected;
         const char *what;
     } values[] = {
-        { 0x184, own_chroma, H_BOUND, 0, 1u << 12, 1u << 12, "chroma of the chip's NV1 class" },
-        { 0x184, own_chroma ^ 0x40, H_BOUND, 2, 0, 0, "chroma of the other class" },
-        { 0x18c, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
-        { 0x198, 0x59, H_BOUND, 0, 1u << 26, 1u << 26, "source 59h" },
-        { 0x198, 0x58, H_BOUND, 2, 0, 0, "source 58h" },
-        { 0x19c, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
-        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+        { 0x184, own_chroma,        H_BOUND, 0, 1u << 12, 1u << 12, "chroma of the chip's NV1 class" },
+        { 0x184, own_chroma ^ 0x40, H_BOUND, 2, 0,        0,        "chroma of the other class"      },
+        { 0x18c, 0x18,              H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h"                    },
+        { 0x198, 0x59,              H_BOUND, 0, 1u << 26, 1u << 26, "source 59h"                     },
+        { 0x198, 0x58,              H_BOUND, 2, 0,        0,        "source 58h"                     },
+        { 0x19c, 0x58,              H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h"                },
+        { 0x2fc, 0,                 3,       2, 7u << 15, 3u << 15, "OPERATION 3"                    },
     };
     for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
         r = nv4_2d_setup(6, 0x1f, 0);
@@ -6136,8 +6271,7 @@ test_2d_nv1_blit(void)
         wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
         nv4_method(r, 1, values[c].method, values[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
-                  (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource && (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word A %08x", values[c].what, rd(r, 0x3210), rd(r, 0x3270),
               rd(r, 0x400108), rd(r, NV4_PRAMIN + 0x147e0));
         nv3_rig_destroy(r);
@@ -6159,8 +6293,7 @@ test_2d_nv1_ifc(void)
     nv4_method(r, 1, 0x30c, 0x00010004);
     nv4_method(r, 1, 0x400, 0x04030201);
     vram = nv3_rig_vram(r);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram[SURFACE_PITCH + 4] == 1 && vram[SURFACE_PITCH + 7] == 4 &&
-              !vram[SURFACE_PITCH + 3] && !vram[SURFACE_PITCH + 8],
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram[SURFACE_PITCH + 4] == 1 && vram[SURFACE_PITCH + 7] == 4 && !vram[SURFACE_PITCH + 3] && !vram[SURFACE_PITCH + 8],
           "Y8 into Y8: CACHE1 PUT %03x GET %03x, pixels %02x %02x %02x %02x", rd(r, 0x3210), rd(r, 0x3270),
           vram[SURFACE_PITCH + 3], vram[SURFACE_PITCH + 4], vram[SURFACE_PITCH + 7], vram[SURFACE_PITCH + 8]);
     nv3_rig_destroy(r);
@@ -6170,8 +6303,7 @@ test_2d_nv1_ifc(void)
     nv4_method(r, 1, 0x308, 0x00010004);
     nv4_method(r, 1, 0x30c, 0x00010004);
     nv4_method(r, 1, 0x400, 0x00ff8000);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0 &&
-              vram16_at(r, SURFACE_PITCH + 6) == 0x8410 && vram16_at(r, SURFACE_PITCH + 8) == 0xffff,
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0 && vram16_at(r, SURFACE_PITCH + 6) == 0x8410 && vram16_at(r, SURFACE_PITCH + 8) == 0xffff,
           "Y8 into R5G6B5: CACHE1 PUT %03x GET %03x, pixels %04x %04x %04x", rd(r, 0x3210), rd(r, 0x3270),
           vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6), vram16_at(r, SURFACE_PITCH + 8));
     nv3_rig_destroy(r);
@@ -6181,12 +6313,12 @@ test_2d_nv1_ifc(void)
         int         binds;
         const char *what;
     } values[] = {
-        { 0x300, 0, 1, 0, 1, 0x3f00, 0x0100, 0, "FORMAT 1" },
-        { 0x300, 0, 5, 0, 1, 0x3f00, 0x0e00, 0, "FORMAT 5" },
-        { 0x300, 0, 6, 2, 1, 0, 0, 0, "FORMAT 6" },
+        { 0x300, 0,    1,       0, 1, 0x3f00,   0x0100,   0, "FORMAT 1"        },
+        { 0x300, 0,    5,       0, 1, 0x3f00,   0x0e00,   0, "FORMAT 5"        },
+        { 0x300, 0,    6,       2, 1, 0,        0,        0, "FORMAT 6"        },
         { 0x198, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, 1, "destination 58h" },
-        { 0x198, 0x59, H_BOUND, 2, 0, 0, 0, 1, "destination 59h" },
-        { 0x2fc, 0, 3, 2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3" },
+        { 0x198, 0x59, H_BOUND, 2, 0, 0,        0,        1, "destination 59h" },
+        { 0x2fc, 0,    3,       2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3"     },
     };
     for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
         if (values[c].binds && tnt->board < NV3_RIG_TNT2)
@@ -6196,8 +6328,7 @@ test_2d_nv1_ifc(void)
         wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
         nv4_method(r, 1, values[c].method, values[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
-                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource && (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
               rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
         nv3_rig_destroy(r);
@@ -6243,10 +6374,10 @@ test_2d_nv1_sifc(void)
         uint32_t    method, bound_class, value, nsource, mask, expected;
         const char *what;
     } values[] = {
-        { 0x188, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h" },
+        { 0x188, 0x18, H_BOUND, 0, 1u << 27, 1u << 27, "pattern 18h"     },
         { 0x194, 0x58, H_BOUND, 0, 1u << 25, 1u << 25, "destination 58h" },
-        { 0x194, 0x72, H_BOUND, 2, 0, 0, "destination 72h" },
-        { 0x2fc, 0, 3, 2, 7u << 15, 3u << 15, "OPERATION 3" },
+        { 0x194, 0x72, H_BOUND, 2, 0,        0,        "destination 72h" },
+        { 0x2fc, 0,    3,       2, 7u << 15, 3u << 15, "OPERATION 3"     },
     };
     for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
         nv3_rig_t *r = nv4_2d_setup(4, 0x36, 0);
@@ -6254,8 +6385,7 @@ test_2d_nv1_sifc(void)
         wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
         nv4_method(r, 1, values[c].method, values[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
-                  (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource && (rd(r, NV4_PRAMIN + 0x147e0) & values[c].mask) == values[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word A %08x", values[c].what, rd(r, 0x3210), rd(r, 0x3270),
               rd(r, 0x400108), rd(r, NV4_PRAMIN + 0x147e0));
         nv3_rig_destroy(r);
@@ -6274,7 +6404,7 @@ test_2d_nv1_sifm(void)
     nv4_method(r, 1, 0, H_DRAW);
     put32(r, 0x8000, 0x00123456);
     put32(r, 0x8004, 0x00abcdef);
-    nv4_method(r, 1, 0x300, 4);          /* X8R8G8B8 */
+    nv4_method(r, 1, 0x300, 4); /* X8R8G8B8 */
     nv4_method(r, 1, 0x308, 0);
     nv4_method(r, 1, 0x30c, 0x00400040);
     nv4_method(r, 1, 0x310, 0x00010002); /* x 2, y 1 */
@@ -6285,8 +6415,7 @@ test_2d_nv1_sifm(void)
     nv4_method(r, 1, 0x404, 0x00020008); /* pitch 8, corner origin, point sampled */
     nv4_method(r, 1, 0x408, 0x8000);
     nv4_method(r, 1, 0x40c, 0);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x123456 &&
-              (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xabcdef && !vram32(r, SURFACE_PITCH + 16),
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x123456 && (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xabcdef && !vram32(r, SURFACE_PITCH + 16),
           "pixels %08x %08x %08x, CACHE1 PUT %03x GET %03x", vram32(r, SURFACE_PITCH + 8),
           vram32(r, SURFACE_PITCH + 12), vram32(r, SURFACE_PITCH + 16), rd(r, 0x3210), rd(r, 0x3270));
     nv3_rig_destroy(r);
@@ -6296,12 +6425,12 @@ test_2d_nv1_sifm(void)
         int         binds;
         const char *what;
     } values[] = {
-        { 0x300, 0, 6, 0, 1, 0x3f00, 0x1300, 0, "FORMAT 6" },
-        { 0x300, 0, 7, 2, 1, 0, 0, 0, "FORMAT 7" },
-        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, 1, "pattern 18h" },
+        { 0x300, 0,    6,       0, 1, 0x3f00,   0x1300,   0, "FORMAT 6"        },
+        { 0x300, 0,    7,       2, 1, 0,        0,        0, "FORMAT 7"        },
+        { 0x188, 0x18, H_BOUND, 0, 0, 1u << 27, 1u << 27, 1, "pattern 18h"     },
         { 0x194, 0x58, H_BOUND, 0, 0, 1u << 25, 1u << 25, 1, "destination 58h" },
-        { 0x194, 0x42, H_BOUND, 2, 0, 0, 0, 1, "destination 42h" },
-        { 0x304, 0, 3, 2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3" },
+        { 0x194, 0x42, H_BOUND, 2, 0, 0,        0,        1, "destination 42h" },
+        { 0x304, 0,    3,       2, 0, 7u << 15, 3u << 15, 1, "OPERATION 3"     },
     };
     for (unsigned c = 0; c < sizeof(values) / sizeof(values[0]); c++) {
         if (values[c].binds && tnt->board < NV3_RIG_TNT2)
@@ -6311,8 +6440,7 @@ test_2d_nv1_sifm(void)
         wr(r, NV4_PRAMIN + 0x14940, values[c].bound_class);
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20) | (1u << 23));
         nv4_method(r, 1, values[c].method, values[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource &&
-                  (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == values[c].nsource && (rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word) & values[c].mask) == values[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, word %u %08x", values[c].what, rd(r, 0x3210),
               rd(r, 0x3270), rd(r, 0x400108), values[c].word, rd(r, NV4_PRAMIN + 0x147e0 + 4 * values[c].word));
         nv3_rig_destroy(r);
@@ -6333,18 +6461,18 @@ test_2d_gdi_fonts(void)
         uint32_t    method, data, nsource, address, expected;
         const char *what;
     } cases[] = {
-        { 0xff0, 0x30001000, 0, 0x401000, 0x30001000, "F FONT offset" },
-        { 0xff0, 0x30001000, 0, 0x401008, 0x8, "F FONT glyph size" },
-        { 0xff0, 0x30001000, 0, valid1, 1u << 22, "F FONT valid bit" },
-        { 0x17f0, 0xa0000040, 2, 0x401008, 0x140, "G FONT size 10" },
-        { 0x17f0, 0x20000040, 2, 0x401000, 0x20000040, "G FONT size 2" },
-        { 0x17f4, 0x00020001, 0, 0x400568, 0x0001, "G clip" },
-        { 0x17fc, 0x00123456, 0, 0, 0, "G color" },
-        { 0x1800, 0x00040002, 0, 0, 0, "G point" },
-        { 0x1000, 0x00402041, 0, 0x40100c, 0x41, "F character" },
-        { 0x13fc, 0x00402041, 0, 0x40100c, 0x41, "F last character" },
-        { 0x1804, 0x00001234, 0, 0x40100c, 0x1234, "G character" },
-        { 0x1ffc, 0x0000abcd, 0, 0x40100c, 0xabcd, "G last character" },
+        { 0xff0,  0x30001000, 0, 0x401000, 0x30001000, "F FONT offset"     },
+        { 0xff0,  0x30001000, 0, 0x401008, 0x8,        "F FONT glyph size" },
+        { 0xff0,  0x30001000, 0, valid1,   1u << 22,   "F FONT valid bit"  },
+        { 0x17f0, 0xa0000040, 2, 0x401008, 0x140,      "G FONT size 10"    },
+        { 0x17f0, 0x20000040, 2, 0x401000, 0x20000040, "G FONT size 2"     },
+        { 0x17f4, 0x00020001, 0, 0x400568, 0x0001,     "G clip"            },
+        { 0x17fc, 0x00123456, 0, 0,        0,          "G color"           },
+        { 0x1800, 0x00040002, 0, 0,        0,          "G point"           },
+        { 0x1000, 0x00402041, 0, 0x40100c, 0x41,       "F character"       },
+        { 0x13fc, 0x00402041, 0, 0x40100c, 0x41,       "F last character"  },
+        { 0x1804, 0x00001234, 0, 0x40100c, 0x1234,     "G character"       },
+        { 0x1ffc, 0x0000abcd, 0, 0x40100c, 0xabcd,     "G last character"  },
     };
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         nv3_rig_t *r = nv4_2d_setup(4, 0x0100004a, 0); /* patched: bit 24, as NVIDIA's drivers leave it */
@@ -6352,9 +6480,9 @@ test_2d_gdi_fonts(void)
         wr(r, 0x40008c, rd(r, 0x40008c) | (1u << 20));
         nv4_method(r, 1, cases[c].method, cases[c].data);
         const uint32_t value = cases[c].address ? rd(r, cases[c].address) : 0;
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
-                  (value & (cases[c].address == valid1 ? 1u << 22 : cases[c].address == 0x40100c ? 0xffff : ~0u)) ==
-                      cases[c].expected,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource && (value & (cases[c].address == valid1 ? 1u << 22 : cases[c].address == 0x40100c ? 0xffff
+                                                                                                                                                                      : ~0u))
+                      == cases[c].expected,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, %06x %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270),
               rd(r, 0x400108), cases[c].address, value);
         nv3_rig_destroy(r);
@@ -6371,8 +6499,17 @@ test_2d_gdi_text(void)
 {
     static const struct {
         int x, y;
-    } set[] = { { 2, 1 }, { 9, 1 }, { 4, 2 }, { 7, 2 }, { 10, 5 }, { 13, 5 }, { 22, 5 }, { 25, 5 } },
-      clear[] = { { 3, 1 }, { 3, 2 }, { 8, 2 }, { 14, 5 }, { 21, 5 }, { 26, 5 }, { 2, 0 } };
+    } set[] = {
+        { 2,  1 },
+        { 9,  1 },
+        { 4,  2 },
+        { 7,  2 },
+        { 10, 5 },
+        { 13, 5 },
+        { 22, 5 },
+        { 25, 5 }
+    },
+      clear[]    = { { 3, 1 }, { 3, 2 }, { 8, 2 }, { 14, 5 }, { 21, 5 }, { 26, 5 }, { 2, 0 } };
     nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
 
     put32(r, 0x8000, 0x00020008); /* glyph 0: 8 x 2, rows 81h and 3Ch */
@@ -6410,19 +6547,18 @@ test_2d_gdi_color0(void)
         uint32_t    cls, format, data, color, low;
         const char *what;
     } cases[] = {
-        { 0x4b, 0x09, 0x00007c1f, 0x01f800f8, 0x09, "4Bh X17R5G5B5" },
-        { 0x4b, 0x08, 0x0000fc00, 0xfff80000, 0x08, "4Bh X16A1R5G5B5" },
-        { 0x4b, 0x03, 0x00001234, 0x01343434, 0x03, "4Bh X24Y8" },
-        { 0x4b, 0x0e, 0xff123456, 0x01123456, 0x0e, "4Bh X8R8G8B8" },
-        { 0x4b, 0x0c, 0x00001111, 0x00001111, 0x0c, "4Bh X16R5G6B5, not widened" },
-        { 0x4a, 0x0c, 0x00001234, 0x00001234, tnt2 ? 0 : 0x0c, "4Ah X16R5G6B5" },
+        { 0x4b, 0x09, 0x00007c1f, 0x01f800f8, 0x09,            "4Bh X17R5G5B5"              },
+        { 0x4b, 0x08, 0x0000fc00, 0xfff80000, 0x08,            "4Bh X16A1R5G5B5"            },
+        { 0x4b, 0x03, 0x00001234, 0x01343434, 0x03,            "4Bh X24Y8"                  },
+        { 0x4b, 0x0e, 0xff123456, 0x01123456, 0x0e,            "4Bh X8R8G8B8"               },
+        { 0x4b, 0x0c, 0x00001111, 0x00001111, 0x0c,            "4Bh X16R5G6B5, not widened" },
+        { 0x4a, 0x0c, 0x00001234, 0x00001234, tnt2 ? 0 : 0x0c, "4Ah X16R5G6B5"              },
     };
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         nv3_rig_t *r = nv4_2d_setup(4, 0x01000000 | cases[c].cls, cases[c].format << 8 | 2);
 
         nv4_method(r, 1, cases[c].cls == 0x4b ? 0x13ec : 0xbec, cases[c].data);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400600) == cases[c].color &&
-                  (rd(r, 0x400830) & 0xff) == cases[c].low && (rd(r, 0x400508) & 1u << 17),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400600) == cases[c].color && (rd(r, 0x400830) & 0xff) == cases[c].low && (rd(r, 0x400508) & 1u << 17),
               "%s: CACHE1 PUT %03x GET %03x, BITMAP_COLOR_0 %08x, formats %08x, VALID1 %08x", cases[c].what,
               rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400600), rd(r, 0x400830), rd(r, 0x400508));
         nv3_rig_destroy(r);
@@ -6454,8 +6590,7 @@ test_2d_15_bit_images(void)
     nv4_method(r, 1, 0x308, 0x00010002);
     nv4_method(r, 1, 0x30c, 0x00010002);
     nv4_method(r, 1, 0x400, 0x83e0fc00);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0xf800 &&
-              vram16_at(r, SURFACE_PITCH + 6) == 0x07e0,
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && vram16_at(r, SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0x07e0,
           "IFC A1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %04x %04x", rd(r, 0x3210), rd(r, 0x3270),
           vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
     nv3_rig_destroy(r);
@@ -6470,8 +6605,7 @@ test_2d_15_bit_images(void)
     nv4_method(r, 1, 0x318, 0x00400030); /* x 3, y 4 */
     nv4_method(r, 1, 0x400, 0x7c00001f);
     const uint32_t row = 4 * SURFACE_PITCH + 3 * 4;
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, row) & 0xffffff) == 0x0000ff &&
-              (vram32(r, row + 4) & 0xffffff) == 0xff0000,
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, row) & 0xffffff) == 0x0000ff && (vram32(r, row + 4) & 0xffffff) == 0xff0000,
           "SIFC X1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %08x %08x", rd(r, 0x3210), rd(r, 0x3270), vram32(r, row),
           vram32(r, row + 4));
     nv3_rig_destroy(r);
@@ -6490,8 +6624,7 @@ test_2d_15_bit_images(void)
     nv4_method(r, 1, 0x404, 0x00020004); /* pitch 4, corner origin, point sampled */
     nv4_method(r, 1, 0x408, 0x8000);
     nv4_method(r, 1, 0x40c, 0);
-    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x00ff00 &&
-              (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xff0000,
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270) && (vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x00ff00 && (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0xff0000,
           "SIFM X1R5G5B5: CACHE1 PUT %03x GET %03x, pixels %08x %08x", rd(r, 0x3210), rd(r, 0x3270),
           vram32(r, SURFACE_PITCH + 8), vram32(r, SURFACE_PITCH + 12));
     nv3_rig_destroy(r);
@@ -6501,10 +6634,15 @@ test_2d_15_bit_images(void)
 static unsigned
 surface_value_bytes(unsigned surface)
 {
-    return surface == 1 ? 1 : surface <= 5 ? 2 : 4;
+    return surface == 1 ? 1 : surface <= 5 ? 2
+                                           : 4;
 }
 
-enum { PIXEL_R5G6B5, PIXEL_A1R5G5B5, PIXEL_X1R5G5B5, PIXEL_A8R8G8B8, PIXEL_X8R8G8B8 };
+enum { PIXEL_R5G6B5,
+       PIXEL_A1R5G5B5,
+       PIXEL_X1R5G5B5,
+       PIXEL_A8R8G8B8,
+       PIXEL_X8R8G8B8 };
 
 /* Image pixel `pixel` of `kind` as surface format method value `surface` stores it: Y8, Y16 and Y32 take the pixel's
    low bits and a 32-bit RGB surface an A8R8G8B8 pixel's; other pairs convert by channels, a 5- or 6-bit channel
@@ -6514,7 +6652,7 @@ static uint32_t
 image_stored(unsigned kind, unsigned surface, uint32_t pixel)
 {
     const int sixteen = kind == PIXEL_R5G6B5 || kind == PIXEL_A1R5G5B5 || kind == PIXEL_X1R5G5B5;
-    unsigned  alpha = 0xff, red, green, blue;
+    unsigned  alpha   = 0xff, red, green, blue;
 
     pixel &= sixteen ? 0xffff : ~0u;
     if (surface == 1)
@@ -6524,25 +6662,25 @@ image_stored(unsigned kind, unsigned surface, uint32_t pixel)
     if (surface == 0xb || (kind == PIXEL_A8R8G8B8 && surface >= 6))
         return pixel;
     if (kind == PIXEL_R5G6B5) {
-        red = (pixel >> 11) & 31;
+        red   = (pixel >> 11) & 31;
         green = (pixel >> 5) & 63;
-        blue = pixel & 31;
-        red = red << 3 | red >> 2;
+        blue  = pixel & 31;
+        red   = red << 3 | red >> 2;
         green = green << 2 | green >> 4;
-        blue = blue << 3 | blue >> 2;
+        blue  = blue << 3 | blue >> 2;
     } else if (sixteen) {
-        red = (pixel >> 10) & 31;
+        red   = (pixel >> 10) & 31;
         green = (pixel >> 5) & 31;
-        blue = pixel & 31;
-        red = red << 3 | red >> 2;
+        blue  = pixel & 31;
+        red   = red << 3 | red >> 2;
         green = green << 3 | green >> 2;
-        blue = blue << 3 | blue >> 2;
+        blue  = blue << 3 | blue >> 2;
         if (kind == PIXEL_A1R5G5B5)
             alpha = pixel >> 15 ? 0xff : 0;
     } else {
-        red = (pixel >> 16) & 0xff;
+        red   = (pixel >> 16) & 0xff;
         green = (pixel >> 8) & 0xff;
-        blue = pixel & 0xff;
+        blue  = pixel & 0xff;
     }
     if (surface == 2 || surface == 3)
         return (red >> 3) << 10 | (green >> 3) << 5 | blue >> 3;
@@ -6565,13 +6703,16 @@ solid_stored(unsigned format, unsigned surface, uint32_t color)
         return color;
     if (format == 2 && (surface == 2 || surface == 3))
         return color & 0xffff;
-    return image_stored(format == 1 ? PIXEL_R5G6B5 : format == 2 ? PIXEL_X1R5G5B5 : PIXEL_X8R8G8B8, surface, color);
+    return image_stored(format == 1 ? PIXEL_R5G6B5 : format == 2 ? PIXEL_X1R5G5B5
+                                                                 : PIXEL_X8R8G8B8,
+                        surface, color);
 }
 
 static uint32_t
 vram_pixel(nv3_rig_t *r, uint32_t address, unsigned bytes)
 {
-    return bytes == 1 ? nv3_rig_vram(r)[address] : bytes == 2 ? vram16_at(r, address) : vram32(r, address);
+    return bytes == 1 ? nv3_rig_vram(r)[address] : bytes == 2 ? vram16_at(r, address)
+                                                              : vram32(r, address);
 }
 
 /* A solid color of every FORMAT (envytools' MthdSolidFormat) draws into every 2D surface format, through the
@@ -6585,11 +6726,11 @@ test_2d_solid_color_formats(void)
 
     for (unsigned surface = 1; surface <= 0xb; surface++) {
         const unsigned bytes = surface_value_bytes(surface);
-        const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+        const uint32_t mask  = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
         for (unsigned format = 1; format <= 3; format++) {
             for (unsigned i = 0; i < 2; i++) {
                 const uint32_t expected = solid_stored(format, surface, colors[i]) & mask;
-                nv3_rig_t     *r = nv4_2d_setup(surface, 0x0101805e, 0);
+                nv3_rig_t     *r        = nv4_2d_setup(surface, 0x0101805e, 0);
 
                 nv4_method(r, 1, 0x300, format);
                 nv4_method(r, 1, 0x304, colors[i]);
@@ -6627,15 +6768,15 @@ test_2d_image_surface_formats(void)
 {
     /* FORMAT values: IFC and SIFC 1-5; SIFM 7, 1, 2, 3 and 4, in the same order of kinds */
     static const uint32_t sifm_formats[] = { 7, 1, 2, 3, 4 };
-    const uint32_t        pixels[] = { 0x9a5ac3e7, 0x00f81f07 };
+    const uint32_t        pixels[]       = { 0x9a5ac3e7, 0x00f81f07 };
 
     for (unsigned surface = 1; surface <= 0xb; surface++) {
         const unsigned bytes = surface_value_bytes(surface);
-        const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+        const uint32_t mask  = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
         for (unsigned kind = PIXEL_R5G6B5; kind <= PIXEL_X8R8G8B8; kind++) {
             for (unsigned i = 0; i < 2; i++) {
                 const uint32_t expected = image_stored(kind, surface, pixels[i]) & mask;
-                nv3_rig_t     *r = nv4_2d_setup(surface, 0x01018061, 0);
+                nv3_rig_t     *r        = nv4_2d_setup(surface, 0x01018061, 0);
 
                 nv4_method(r, 1, 0x300, kind + 1);
                 nv4_method(r, 1, 0x304, 0x00010001); /* x 1, y 1 */
@@ -6695,16 +6836,17 @@ test_2d_image_surface_formats(void)
 static uint32_t
 blit_stored(unsigned source, unsigned destination, uint32_t pixel)
 {
-    const unsigned bytes = surface_value_bytes(source);
+    const unsigned bytes     = surface_value_bytes(source);
     const int      rgb555[2] = { source == 2 || source == 3, destination == 2 || destination == 3 };
 
     pixel &= bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
-    if (destination == 1 || destination == 5 || destination == 0xb || source == 0xb ||
-        (bytes == surface_value_bytes(destination) && source != 1 && source != 5 && rgb555[0] == rgb555[1]))
+    if (destination == 1 || destination == 5 || destination == 0xb || source == 0xb || (bytes == surface_value_bytes(destination) && source != 1 && source != 5 && rgb555[0] == rgb555[1]))
         return pixel;
     if (source == 1 || source == 5)
         return image_stored(PIXEL_X8R8G8B8, destination, (source == 1 ? pixel : pixel >> 8) * 0x010101u);
-    return image_stored(source == 4 ? PIXEL_R5G6B5 : rgb555[0] ? PIXEL_X1R5G5B5 : PIXEL_X8R8G8B8, destination, pixel);
+    return image_stored(source == 4 ? PIXEL_R5G6B5 : rgb555[0] ? PIXEL_X1R5G5B5
+                                                               : PIXEL_X8R8G8B8,
+                        destination, pixel);
 }
 
 /* A blit (5Fh) whose source and destination overlap with different pitches, one base, is walked by address as one of
@@ -6722,8 +6864,8 @@ test_2d_blit_overlap_pitches(void)
         uint32_t    row[4];  /* where each destination row starts */
         uint32_t    from[4]; /* the address of the words each takes, as seeded */
     } cases[] = {
-        { "forward", 128u << 16 | 64, 0x00010000, 0, { 0, 128, 256, 384 }, { 64, 128, 192, 192 } },
-        { "reverse", 64u << 16 | 128, 0, 0x00010000, { 64, 128, 192, 256 }, { 0, 128, 384, 384 } },
+        { "forward", 128u << 16 | 64, 0x00010000, 0,          { 0, 128, 256, 384 },  { 64, 128, 192, 192 } },
+        { "reverse", 64u << 16 | 128, 0,          0x00010000, { 64, 128, 192, 256 }, { 0, 128, 384, 384 }  },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -6759,18 +6901,18 @@ test_2d_blit_overlap_pitches(void)
 static void
 test_2d_blit_surface_formats(void)
 {
-    static const uint8_t codes[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd }; /* by FORMAT value */
+    static const uint8_t codes[]  = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd }; /* by FORMAT value */
     const uint32_t       pixels[] = { 0x9a5ac3e7, 0x00f81f07 };
 
     for (unsigned source = 1; source <= 0xb; source++) {
         const unsigned source_bytes = surface_value_bytes(source);
         for (unsigned destination = 1; destination <= 0xb; destination++) {
             const unsigned bytes = surface_value_bytes(destination);
-            const uint32_t mask = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
+            const uint32_t mask  = bytes == 4 ? ~0u : (1u << (8 * bytes)) - 1;
             for (unsigned i = 0; i < 2; i++) {
                 const uint32_t expected = blit_stored(source, destination, pixels[i]) & mask;
-                nv3_rig_t     *r = nv4_2d_setup(destination, 0x0101805f, 0);
-                uint8_t       *vram = nv3_rig_vram(r);
+                nv3_rig_t     *r        = nv4_2d_setup(destination, 0x0101805f, 0);
+                uint8_t       *vram     = nv3_rig_vram(r);
 
                 wr(r, 0x400724, (rd(r, 0x400724) & ~0xffu) | codes[source] << 4 | codes[destination]);
                 for (unsigned b = 0; b < source_bytes; b++)
@@ -6779,8 +6921,7 @@ test_2d_blit_surface_formats(void)
                 nv4_method(r, 1, 0x304, 0x00010001); /* to x 1, y 1 */
                 nv4_method(r, 1, 0x308, 0x00010001); /* 1x1 */
                 const uint32_t drawn = vram_pixel(r, SURFACE_PITCH + bytes, bytes);
-                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes) &&
-                          !vram_pixel(r, SURFACE_PITCH + 2 * bytes, bytes),
+                CHECK(rd(r, 0x3210) == rd(r, 0x3270) && drawn == expected && !vram_pixel(r, SURFACE_PITCH, bytes) && !vram_pixel(r, SURFACE_PITCH + 2 * bytes, bytes),
                       "blit %x to %x, pixel %08x: CACHE1 PUT %03x GET %03x, drawn %08x, expected %08x", source,
                       destination, pixels[i], rd(r, 0x3210), rd(r, 0x3270), drawn, expected);
                 nv3_rig_destroy(r);
@@ -6788,7 +6929,7 @@ test_2d_blit_surface_formats(void)
         }
     }
 
-    nv3_rig_t *r = nv4_2d_setup(5, 0x0100805f, 0);
+    nv3_rig_t *r    = nv4_2d_setup(5, 0x0100805f, 0);
     uint8_t   *vram = nv3_rig_vram(r);
 
     nv4_2d_pattern_rop(r, 0x5a, 0x00ffffff); /* PATINVERT */
@@ -6843,55 +6984,46 @@ bind_swizzled(nv3_rig_t *r, uint32_t method)
 static void
 test_2d_swizzled_destinations(void)
 {
-    static const uint32_t argb[4] = { 0x80ff0000, 0x4000ff00, 0xc00000ff, 0xff123456 };
+    static const uint32_t argb[4]   = { 0x80ff0000, 0x4000ff00, 0xc00000ff, 0xff123456 };
     static const uint16_t rgb565[4] = { 0xf800, 0x07e0, 0x001f, 0x1234 };
-    enum { SOLID, IMAGE, PALETTE, COPY };
+    enum { SOLID,
+           IMAGE,
+           PALETTE,
+           COPY };
     static const struct {
         uint32_t word0, word1, surface_method;
         unsigned board, kind, count;
         uint32_t methods[11][2];
     } cases[] = {
-        { 0x0101805e, 0, 0x198, NV3_RIG_TNT, SOLID, 4,
-          { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 } } },
-        { 0x0101805c, 0, 0x198, NV3_RIG_TNT, SOLID, 4,
-          { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010005 } } },
-        { 0x0101804a, 0x0001, 0x198, NV3_RIG_TNT, SOLID, 7,
-          { { 0x300, 3 }, { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0xff123456 }, { 0x7f8, 0x00010004 },
-            { 0x7fc, 0x00010001 }, { 0x800, 0xffffffff } } },
-        { 0x01018061, 0x0d00, 0x19c, NV3_RIG_TNT, IMAGE, 7,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 },
-            { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
-        { 0x01018060, 0x0d00, 0x1a0, NV3_RIG_TNT, PALETTE, 6,
-          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 },
-            { 0x400, 0x03020100 } } },
-        { 0x01018076, 0, 0x198, NV3_RIG_TNT, IMAGE, 11,
-          { { 0x300, 4 }, { 0x304, 0x00010004 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 },
-            { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x80ff0000 }, { 0x404, 0x4000ff00 },
-            { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
-        { 0x0101805f, 0, 0x19c, NV3_RIG_TNT, COPY, 3,
-          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010004 } } },
-        { 0x01018064, 0x0d00, 0x1a0, NV3_RIG_TNT2, PALETTE, 6,
-          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 },
-            { 0x400, 0x03020100 } } },
-        { 0x01018065, 0x0d00, 0x19c, NV3_RIG_TNT2, IMAGE, 7,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 },
-            { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
+        { 0x0101805e, 0,      0x198, NV3_RIG_TNT,  SOLID,   4,  { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 } }                                                                                                                                                         },
+        { 0x0101805c, 0,      0x198, NV3_RIG_TNT,  SOLID,   4,  { { 0x300, 3 }, { 0x304, 0xff123456 }, { 0x400, 0x00010001 }, { 0x404, 0x00010005 } }                                                                                                                                                         },
+        { 0x0101804a, 0x0001, 0x198, NV3_RIG_TNT,  SOLID,   7,  { { 0x300, 3 }, { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0xff123456 }, { 0x7f8, 0x00010004 }, { 0x7fc, 0x00010001 }, { 0x800, 0xffffffff } }                                                                                             },
+        { 0x01018061, 0x0d00, 0x19c, NV3_RIG_TNT,  IMAGE,   7,  { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 }, { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } }                                                                           },
+        { 0x01018060, 0x0d00, 0x1a0, NV3_RIG_TNT,  PALETTE, 6,  { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 }, { 0x400, 0x03020100 } }                                                                                                               },
+        { 0x01018076, 0,      0x198, NV3_RIG_TNT,  IMAGE,   11, { { 0x300, 4 }, { 0x304, 0x00010004 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 }, { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x80ff0000 }, { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } } },
+        { 0x0101805f, 0,      0x19c, NV3_RIG_TNT,  COPY,    3,  { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010004 } }                                                                                                                                                                       },
+        { 0x01018064, 0x0d00, 0x1a0, NV3_RIG_TNT2, PALETTE, 6,  { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010004 }, { 0x3fc, 0x00010004 }, { 0x400, 0x03020100 } }                                                                                                               },
+        { 0x01018065, 0x0d00, 0x19c, NV3_RIG_TNT2, IMAGE,   7,  { { 0x304, 0x00010001 }, { 0x308, 0x00010004 }, { 0x30c, 0x00010004 }, { 0x400, 0x80ff0000 }, { 0x404, 0x4000ff00 }, { 0x408, 0xc00000ff }, { 0x40c, 0xff123456 } }                                                                           },
     };
-    const unsigned around[][2] = { { 0, 1 }, { 5, 1 }, { 1, 0 }, { 1, 2 } };
+    const unsigned around[][2] = {
+        { 0, 1 },
+        { 5, 1 },
+        { 1, 0 },
+        { 1, 2 }
+    };
     const uint32_t surface = SWIZZLED_AT;
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         if (tnt->board < cases[c].board)
             continue;
-        nv3_rig_t     *r = nv4_2d_setup(4, cases[c].word0, cases[c].word1);
+        nv3_rig_t     *r    = nv4_2d_setup(4, cases[c].word0, cases[c].word1);
         uint8_t       *vram = nv3_rig_vram(r);
-        const unsigned cls = cases[c].word0 & 0xff;
+        const unsigned cls  = cases[c].word0 & 0xff;
         uint32_t       expected[4];
 
         for (unsigned i = 0; i < 4; i++) {
-            expected[i] = cases[c].kind == SOLID ? solid_stored(3, 10, argb[3]) :
-                          cases[c].kind == COPY  ? blit_stored(4, 10, rgb565[i]) :
-                                                   argb[i];
+            expected[i] = cases[c].kind == SOLID ? solid_stored(3, 10, argb[3]) : cases[c].kind == COPY ? blit_stored(4, 10, rgb565[i])
+                                                                                                        : argb[i];
             if (cases[c].kind == PALETTE)
                 put32(r, 0x8000 + 4 * i, argb[i]);
             if (cases[c].kind == COPY)
@@ -6939,36 +7071,26 @@ test_2d_sifm_values(void)
         int         swizzled, column, data_error;
         uint32_t    expected[4]; /* pixels from (1, 1) on, along the row, or down the column */
     } cases[] = {
-        { "ORIGIN 1", 0x77, 4, 0x00010002, 0x00010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 0,
-          { 0xf800, 0x07e0, 0x07e0, 0x07e0 } },
-        { "ORIGIN 2", 0x77, 4, 0x00010002, 0x00020008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 0,
-          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
-        { "ORIGIN 0", 0x77, 4, 0x00010002, 0x00000008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
-          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
-        { "ORIGIN 3", 0x77, 4, 0x00010002, 0x00030008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
-          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
-        { "FILTER 2", 0x77, 4, 0x00010002, 0x02010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
-          { 0xf800, 0x07e0, 0x07e0, 0x07e0 } },
-        { "37h's PITCH", 0x37, 4, 0x00010002, 0x01010008, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
-          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
-        { "pitch 2000h", 0x77, 4, 0x00010002, 0x00022000, 0x80000, 0x00010004, NV3_RIG_TNT, 0, 0, 1,
-          { 0xf800, 0xf800, 0x07e0, 0x07e0 } },
-        { "Y8", 0x89, 8, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0,
-          { 0xff5a5a5a, 0xffa5a5a5 } },
-        { "AY8", 0x89, 9, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0,
-          { 0x5a5a5a5a, 0xa5a5a5a5 } },
-        { "swizzled, scaled", 0x77, 4, 0x00010002, 0x00020008, 0x80000, 0x00010004, NV3_RIG_TNT, 1, 0, 0,
-          { 0xffff0000, 0xffff0000, 0xff00ff00, 0xff00ff00 } },
-        { "pitch 0", 0x77, 4, 0x00020002, 0x00020000, 0x100000, 0x00020001, NV3_RIG_TNT, 0, 1, 0, { 0xf800, 0xf800 } },
-        { "no width", 0x77, 4, 0x00010000, 0x00020008, 0x100000, 0x00010001, NV3_RIG_TNT, 0, 0, 0, { 0 } },
+        { "ORIGIN 1",         0x77, 4, 0x00010002, 0x00010008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 0, { 0xf800, 0x07e0, 0x07e0, 0x07e0 }                 },
+        { "ORIGIN 2",         0x77, 4, 0x00010002, 0x00020008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 0, { 0xf800, 0xf800, 0x07e0, 0x07e0 }                 },
+        { "ORIGIN 0",         0x77, 4, 0x00010002, 0x00000008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 1, { 0xf800, 0xf800, 0x07e0, 0x07e0 }                 },
+        { "ORIGIN 3",         0x77, 4, 0x00010002, 0x00030008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 1, { 0xf800, 0xf800, 0x07e0, 0x07e0 }                 },
+        { "FILTER 2",         0x77, 4, 0x00010002, 0x02010008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 1, { 0xf800, 0x07e0, 0x07e0, 0x07e0 }                 },
+        { "37h's PITCH",      0x37, 4, 0x00010002, 0x01010008, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 1, { 0xf800, 0xf800, 0x07e0, 0x07e0 }                 },
+        { "pitch 2000h",      0x77, 4, 0x00010002, 0x00022000, 0x80000,  0x00010004, NV3_RIG_TNT,        0, 0, 1, { 0xf800, 0xf800, 0x07e0, 0x07e0 }                 },
+        { "Y8",               0x89, 8, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0, { 0xff5a5a5a, 0xffa5a5a5 }                         },
+        { "AY8",              0x89, 9, 0x00010002, 0x00020002, 0x100000, 0x00010002, NV3_RIG_GEFORCE256, 1, 0, 0, { 0x5a5a5a5a, 0xa5a5a5a5 }                         },
+        { "swizzled, scaled", 0x77, 4, 0x00010002, 0x00020008, 0x80000,  0x00010004, NV3_RIG_TNT,        1, 0, 0, { 0xffff0000, 0xffff0000, 0xff00ff00, 0xff00ff00 } },
+        { "pitch 0",          0x77, 4, 0x00020002, 0x00020000, 0x100000, 0x00020001, NV3_RIG_TNT,        0, 1, 0, { 0xf800, 0xf800 }                                 },
+        { "no width",         0x77, 4, 0x00010000, 0x00020008, 0x100000, 0x00010001, NV3_RIG_TNT,        0, 0, 0, { 0 }                                              },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         if (tnt->board < cases[c].board)
             continue;
-        const int  luma_source = cases[c].format >= 8;
-        const unsigned count = (cases[c].column ? cases[c].out_size >> 16 : cases[c].out_size & 0xffff);
-        nv3_rig_t *r = nv4_2d_setup(4, 0x01018000 | cases[c].cls, 0);
+        const int      luma_source = cases[c].format >= 8;
+        const unsigned count       = (cases[c].column ? cases[c].out_size >> 16 : cases[c].out_size & 0xffff);
+        nv3_rig_t     *r           = nv4_2d_setup(4, 0x01018000 | cases[c].cls, 0);
 
         wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* DMA object A: the source */
         nv4_method(r, 1, 0, H_DRAW);
@@ -6994,11 +7116,10 @@ test_2d_sifm_values(void)
         CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !(rd(r, 0x400100) & tnt->error_intr),
               "%s: CACHE1 PUT %03x GET %03x, INTR %08x", cases[c].what, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100));
         for (unsigned i = 0; i < 4; i++) {
-            const unsigned x = 1 + (cases[c].column ? 0 : i);
-            const unsigned y = 1 + (cases[c].column ? i : 0);
+            const unsigned x        = 1 + (cases[c].column ? 0 : i);
+            const unsigned y        = 1 + (cases[c].column ? i : 0);
             const uint32_t expected = i < count ? cases[c].expected[i] : 0;
-            const uint32_t got = cases[c].swizzled ? vram32(r, SWIZZLED_AT + 4 * swizzled_index(x, y)) :
-                                                     vram16_at(r, y * SURFACE_PITCH + 2 * x);
+            const uint32_t got      = cases[c].swizzled ? vram32(r, SWIZZLED_AT + 4 * swizzled_index(x, y)) : vram16_at(r, y * SURFACE_PITCH + 2 * x);
             CHECK(got == expected, "%s: pixel (%u, %u) %08x, expected %08x", cases[c].what, x, y, got, expected);
         }
         nv3_rig_destroy(r);
@@ -7034,16 +7155,16 @@ blend_stored(unsigned operation, uint32_t s, uint32_t d, unsigned beta, uint32_t
 {
     if (operation > 5)
         return d;
-    const unsigned alpha = weighed(s >> 24, operation == 2 ? beta : beta4 >> 24);
+    const unsigned alpha  = weighed(s >> 24, operation == 2 ? beta : beta4 >> 24);
     uint32_t       stored = 0;
 
     for (unsigned shift = 0; shift < 32; shift += 8) {
-        const unsigned channel = (s >> shift) & 0xff;
-        const unsigned source = shift == 24 ? alpha : operation == 2 ? channel : weighed(channel, (beta4 >> shift) & 0xff);
+        const unsigned channel     = (s >> shift) & 0xff;
+        const unsigned source      = shift == 24 ? alpha : operation == 2 ? channel
+                                                                          : weighed(channel, (beta4 >> shift) & 0xff);
         const unsigned destination = (d >> shift) & 0xff;
-        const unsigned c = operation == 4 ? source :
-                           operation == 2 ? weighed(source, alpha) + weighed(destination, 255 - alpha) :
-                                            source + weighed(destination, 255 - alpha);
+        const unsigned c           = operation == 4 ? source : operation == 2 ? weighed(source, alpha) + weighed(destination, 255 - alpha)
+                                                                              : source + weighed(destination, 255 - alpha);
         stored |= (uint32_t) (c > 255 ? 255 : c) << shift;
     }
     return stored;
@@ -7065,33 +7186,24 @@ test_2d_blend_operations(void)
         unsigned    count;
         uint32_t    methods[12][2];
     } cases[] = {
-        { "rectangle 5Eh", 0x0100005e, 0x0e00, 1, 0, 0, 3,
-          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } } },
-        { "line 5Ch", 0x0100005c, 0x0e00, 1, 0, 0, 3,
-          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010002 } } },
-        { "GDI bitmap 4Ah", 0x0100004a, 0x0e01, 1, 0, 0, 6,
-          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 },
-            { 0x800, 0xffffffff } } },
-        { "IFC 61h", 0x01000061, 0x0d00, 0, 0, 0, 4,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0x80ff8040 } } },
-        { "SIFM 77h", 0x01000077, 0, 0, 0, 1, 11,
-          { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010001 },
-            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 },
-            { 0x40c, 0 } } },
-        { "blit 5Fh", 0x0100005f, 0, 0, 1, 0, 3,
-          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } } },
+        { "rectangle 5Eh",  0x0100005e, 0x0e00, 1, 0, 0, 3,  { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } }                                                                                                                                                      },
+        { "line 5Ch",       0x0100005c, 0x0e00, 1, 0, 0, 3,  { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010002 } }                                                                                                                                                      },
+        { "GDI bitmap 4Ah", 0x0100004a, 0x0e01, 1, 0, 0, 6,  { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 }, { 0x800, 0xffffffff } }                                                                                          },
+        { "IFC 61h",        0x01000061, 0x0d00, 0, 0, 0, 4,  { { 0x304, 0x00010001 }, { 0x308, 0x00010001 }, { 0x30c, 0x00010001 }, { 0x400, 0x80ff8040 } }                                                                                                                               },
+        { "SIFM 77h",       0x01000077, 0,      0, 0, 1, 11, { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010001 }, { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 }, { 0x40c, 0 } } },
+        { "blit 5Fh",       0x0100005f, 0,      0, 1, 0, 3,  { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010001 } }                                                                                                                                                      },
     };
     const uint32_t destination = 0x80204060;
-    const uint32_t solid = 0xffff8000; /* X8R8G8B8 00FF8000h, alpha FFh */
-    const uint32_t pixel = 0x80ff8040;
-    const unsigned beta = 0x80;
-    const uint32_t beta4 = 0x80c04020;
+    const uint32_t solid       = 0xffff8000; /* X8R8G8B8 00FF8000h, alpha FFh */
+    const uint32_t pixel       = 0x80ff8040;
+    const unsigned beta        = 0x80;
+    const uint32_t beta4       = 0x80c04020;
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         for (unsigned o = 0; o < sizeof(operations) / sizeof(operations[0]); o++) {
             const unsigned operation = operations[o];
-            nv3_rig_t     *r = nv4_2d_setup(0xa, cases[c].word0 | operation << 15, cases[c].word1);
-            const uint32_t expected = blend_stored(operation, cases[c].solid ? solid : pixel, destination, beta, beta4);
+            nv3_rig_t     *r         = nv4_2d_setup(0xa, cases[c].word0 | operation << 15, cases[c].word1);
+            const uint32_t expected  = blend_stored(operation, cases[c].solid ? solid : pixel, destination, beta, beta4);
 
             nv4_ramht(r, H_BETA, 0x14b00);
             wr(r, NV4_PRAMIN + 0x14b00, 0x12);
@@ -7132,12 +7244,8 @@ test_2d_blend_operations(void)
         unsigned    count;
         uint32_t    methods[8][2];
     } bitmaps[] = {
-        { "group C", 6,
-          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00020003 }, { 0x7fc, 0x00010001 },
-            { 0x800, 0x000000a8 } } },
-        { "group E", 8,
-          { { 0xbe4, 0 }, { 0xbe8, 0x00640064 }, { 0xbec, 0x000080ff }, { 0xbf0, 0x00ff8000 }, { 0xbf4, 0x00020003 },
-            { 0xbf8, 0x00020003 }, { 0xbfc, 0x00010001 }, { 0xc00, 0x000040a0 } } },
+        { "group C", 6, { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00020003 }, { 0x7fc, 0x00010001 }, { 0x800, 0x000000a8 } }                                               },
+        { "group E", 8, { { 0xbe4, 0 }, { 0xbe8, 0x00640064 }, { 0xbec, 0x000080ff }, { 0xbf0, 0x00ff8000 }, { 0xbf4, 0x00020003 }, { 0xbf8, 0x00020003 }, { 0xbfc, 0x00010001 }, { 0xc00, 0x000040a0 } } },
     };
     const uint32_t background = 0xff0080ff;
 
@@ -7157,11 +7265,10 @@ test_2d_blend_operations(void)
               rd(r, 0x3270));
         for (unsigned y = 1; y < 3; y++) {
             for (unsigned x = 0; x < 5; x++) {
-                const int      inside = x >= 1 && x < 4;
-                const int      set = inside && ((x - 1) % 2 == 0) == (y == 1);
-                const uint32_t expected = set ? blend_stored(2, solid, destination, beta, beta4) :
-                                          inside && b == 1 ? blend_stored(2, background, destination, beta, beta4) :
-                                                             destination;
+                const int      inside   = x >= 1 && x < 4;
+                const int      set      = inside && ((x - 1) % 2 == 0) == (y == 1);
+                const uint32_t expected = set ? blend_stored(2, solid, destination, beta, beta4) : inside && b == 1 ? blend_stored(2, background, destination, beta, beta4)
+                                                                                                                    : destination;
                 CHECK(vram32(r, y * SURFACE_PITCH + 4 * x) == expected, "%s: pixel (%u, %u) %08x, expected %08x",
                       bitmaps[b].what, x, y, vram32(r, y * SURFACE_PITCH + 4 * x), expected);
             }
@@ -7183,41 +7290,21 @@ test_2d_srccopy_and(void)
         const char *what;
         uint32_t    word0, word1, surface;
         int         keeps, solid, blit, scaled, palette; /* keeps: SRCCOPY_AND stores what SRCCOPY does */
-        uint32_t    pixels[2]; /* the source's, at its point; a solid colour's at [0] */
+        uint32_t    pixels[2];                           /* the source's, at its point; a solid colour's at [0] */
         unsigned    count;
         uint32_t    methods[12][2];
     } cases[] = {
-        { "IFC 61h A8R8G8B8", 0x01000061, 0x0d00, 0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 5,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 },
-            { 0x404, 0x80ff8040 } } },
-        { "IFC 61h A1R5G5B5", 0x01000061, 0x0600, 0xa, 0, 0, 0, 0, 0, { 0x7c00, 0xfc00 }, 4,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0xfc007c00 } } },
-        { "SIFC 76h A8R8G8B8", 0x01000076, 0, 0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 9,
-          { { 0x300, 4 }, { 0x304, 0x00010002 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 },
-            { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x00ff8040 }, { 0x404, 0x80ff8040 } } },
-        { "SIFM 77h A8R8G8B8", 0x01000077, 0, 0xa, 0, 0, 0, 1, 0, { 0x00ff8040, 0x80ff8040 }, 11,
-          { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 },
-            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010008 }, { 0x408, 0x8000 },
-            { 0x40c, 0 } } },
-        { "SIFM 77h A1R5G5B5", 0x01000077, 0, 0xa, 0, 0, 0, 1, 0, { 0x7c00, 0xfc00 }, 11,
-          { { 0x300, 1 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 },
-            { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 },
-            { 0x40c, 0 } } },
-        { "IIFC 60h A8R8G8B8 palette", 0x01000060, 0x0d00, 0xa, 0, 0, 0, 0, 1, { 0x00ff8040, 0x80ff8040 }, 6,
-          { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010002 }, { 0x3fc, 0x00010002 },
-            { 0x400, 0x00000100 } } },
-        { "blit 5Fh from A8R8G8B8", 0x0100005f, 0, 0xa, 0, 0, 1, 0, 0, { 0x00ff8040, 0x80ff8040 }, 3,
-          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } } },
-        { "IFC 61h X8R8G8B8", 0x01000061, 0x0e00, 0xa, 1, 0, 0, 0, 0, { 0x00ff8040, 0x00102030 }, 5,
-          { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 },
-            { 0x404, 0x00102030 } } },
-        { "blit 5Fh from X8R8G8B8", 0x0100005f, 0, 6, 1, 0, 1, 0, 0, { 0x00ff8040, 0x00102030 }, 3,
-          { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } } },
-        { "rectangle 5Eh", 0x0100005e, 0x0e00, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 }, 3,
-          { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } } },
-        { "GDI bitmap 4Ah", 0x0100004a, 0x0e01, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 }, 6,
-          { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 },
-            { 0x800, 0xffffffff } } },
+        { "IFC 61h A8R8G8B8",          0x01000061, 0x0d00, 0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 5,  { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 }, { 0x404, 0x80ff8040 } }                                                                                                        },
+        { "IFC 61h A1R5G5B5",          0x01000061, 0x0600, 0xa, 0, 0, 0, 0, 0, { 0x7c00, 0xfc00 },         4,  { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0xfc007c00 } }                                                                                                                               },
+        { "SIFC 76h A8R8G8B8",         0x01000076, 0,      0xa, 0, 0, 0, 0, 0, { 0x00ff8040, 0x80ff8040 }, 9,  { { 0x300, 4 }, { 0x304, 0x00010002 }, { 0x308, 0x00100000 }, { 0x30c, 0x00100000 }, { 0x310, 0 }, { 0x314, 0x00400040 }, { 0x318, 0x00100010 }, { 0x400, 0x00ff8040 }, { 0x404, 0x80ff8040 } }                              },
+        { "SIFM 77h A8R8G8B8",         0x01000077, 0,      0xa, 0, 0, 0, 1, 0, { 0x00ff8040, 0x80ff8040 }, 11, { { 0x300, 3 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 }, { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010008 }, { 0x408, 0x8000 }, { 0x40c, 0 } } },
+        { "SIFM 77h A1R5G5B5",         0x01000077, 0,      0xa, 0, 0, 0, 1, 0, { 0x7c00, 0xfc00 },         11, { { 0x300, 1 }, { 0x308, 0 }, { 0x30c, 0x00400040 }, { 0x310, 0x00010001 }, { 0x314, 0x00010002 }, { 0x318, 0x100000 }, { 0x31c, 0x100000 }, { 0x400, 0x00010002 }, { 0x404, 0x00010004 }, { 0x408, 0x8000 }, { 0x40c, 0 } } },
+        { "IIFC 60h A8R8G8B8 palette", 0x01000060, 0x0d00, 0xa, 0, 0, 0, 0, 1, { 0x00ff8040, 0x80ff8040 }, 6,  { { 0x3ec, 0 }, { 0x3f0, 0x8000 }, { 0x3f4, 0x00010001 }, { 0x3f8, 0x00010002 }, { 0x3fc, 0x00010002 }, { 0x400, 0x00000100 } }                                                                                              },
+        { "blit 5Fh from A8R8G8B8",    0x0100005f, 0,      0xa, 0, 0, 1, 0, 0, { 0x00ff8040, 0x80ff8040 }, 3,  { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } }                                                                                                                                                      },
+        { "IFC 61h X8R8G8B8",          0x01000061, 0x0e00, 0xa, 1, 0, 0, 0, 0, { 0x00ff8040, 0x00102030 }, 5,  { { 0x304, 0x00010001 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff8040 }, { 0x404, 0x00102030 } }                                                                                                        },
+        { "blit 5Fh from X8R8G8B8",    0x0100005f, 0,      6,   1, 0, 1, 0, 0, { 0x00ff8040, 0x00102030 }, 3,  { { 0x300, 0x00080001 }, { 0x304, 0x00010001 }, { 0x308, 0x00010002 } }                                                                                                                                                      },
+        { "rectangle 5Eh",             0x0100005e, 0x0e00, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 },             3,  { { 0x304, 0x00ff8000 }, { 0x400, 0x00010001 }, { 0x404, 0x00010001 } }                                                                                                                                                      },
+        { "GDI bitmap 4Ah",            0x0100004a, 0x0e01, 0xa, 1, 1, 0, 0, 0, { 0x00ff8000 },             6,  { { 0x7ec, 0 }, { 0x7f0, 0x00640064 }, { 0x7f4, 0x00ff8000 }, { 0x7f8, 0x00010001 }, { 0x7fc, 0x00010001 }, { 0x800, 0xffffffff } }                                                                                          },
     };
     const uint32_t destination = 0x11223344;
 
@@ -7282,48 +7369,48 @@ test_3d_celsius_state_methods(void)
         int         nv15_only;
         const char *what;
     } cases[] = {
-        { 0, 0x108, 2, 0, 0, 0x03000000, 0, "WARNING 2" },
-        { 0, 0x108, 3, 2, 0, 0, 0, "WARNING 3" },
-        { 0, 0x110, 1, 0, 0, 0, 0, "SYNC 1" },
-        { 0, 0x18c, H_VRAM, 0, 0, 0, 0, "VERTEX_DMA 3Dh" },
-        { 0, 0x18c, H_SURFACE, 6, 0x400, 0, 0, "VERTEX_DMA 42h" },
-        { 0, 0x190, H_SURFACE, 2, 0, 0, 0, "STATE_DMA 42h" },
-        { 0, 0x2ac, 5, 0, 0, 0, 0, "TEX_COLOR_KEY" },
-        { 0, 0x2b4, 2, 2, 0, 0, 0, "CLIP_RECT_MODE 2" },
-        { 0, 0x3ec, 0x200, 0, 0, 0x20000000, 0, "POINT_SIZE 200h" },
-        { 0, 0x3f0, 4, 2, 0, 0, 0, "3F0h 4" },
-        { 0, 0x3f4, 2, 2, 0, 0, 0, "FLATSHADE_FIRST 2" },
-        { 0, 0x3f8, 4, 0, 0, 0x10000000, 0, "3F8h 4" },
-        { 0, 0x6f8, 0x3f800000, 0, 0, 0, 0, "POINT_PARAMETER 0" },
-        { 0, 0x17fc, 11, 0, 0, 0x10000000, 0, "BEGIN 11" },
-        { 5, 0x17fc, 5, 0, 0, 0x40000000, 0, "BEGIN inside a primitive" },
-        { 5, 0xcf4, 0, 0, 0, 0x40000000, 0, "CF4h inside a primitive" },
-        { 5, 0x3ec, 8, 0, 0, 0x40000000, 0, "POINT_SIZE inside a primitive" },
-        { 5, 0x3f0, 4, 2, 0, 0x40000000, 0, "3F0h 4 inside a primitive" },
-        { 5, 0x358, 0, 0, 0, 0x40000000, 0, "COLOR_MASK inside a primitive" },
-        { 0, 0x30c, 3, 0, 0, 0x10000000, 0, "DEPTH_TEST_ENABLE 3" },
-        { 5, 0x30c, 3, 0, 0, 0x50000000, 0, "DEPTH_TEST_ENABLE 3 inside a primitive" },
-        { 0, 0x298, 0x10, 0, 0, 0x10000000, 0, "COLOR_MATERIAL 10h" },
-        { 5, 0x298, 1, 0, 0, 0, 0, "COLOR_MATERIAL inside a primitive" },
-        { 0, 0x29c, 0x2600, 0, 0, 0x10000000, 0, "FOG_MODE 2600h" },
-        { 0, 0x340, 0x100, 0, 0, 0x20000000, 0, "ALPHA_FUNC_REF 100h" },
-        { 0, 0x344, 0x309, 0, 0, 0x10000000, 0, "BLEND_FUNC_SRC 309h" },
-        { 0, 0x350, 0x8009, 0, 0, 0x10000000, 0, "BLEND_EQUATION 8009h" },
-        { 0, 0x370, 0x1e04, 0, 0, 0x10000000, 0, "STENCIL_OP_FAIL 1E04h" },
-        { 0, 0x380, 0x200, 0, 0, 0x20000000, 0, "LINE_WIDTH 200h" },
-        { 0, 0x38c, 0x1b03, 0, 0, 0x10000000, 0, "POLYGON_MODE_FRONT 1B03h" },
-        { 0, 0x3c0, 0x855f, 0, 0, 0, 0, "TEX_GEN_MODE_S 855Fh" },
-        { 0, 0x3c8, 0x2402, 0, 0, 0x10000000, 0, "TEX_GEN_MODE_R SPHERE_MAP" },
-        { 0, 0x3dc, 0x8511, 0, 0, 0x10000000, 0, "TEX_GEN_MODE_Q 1 NORMAL_MAP" },
-        { 0, 0x3e8, 8, 0, 0, 0x10000000, 0, "TL_MODE 8" },
-        { 5, 0x400, 0, 0, 0, 0x40000000, 0, "MODELVIEW inside a primitive" },
-        { 5, 0x68c, 0, 0, 0, 0, 0, "FOG_PLANE inside a primitive" },
-        { 5, 0x6a0, 0, 0, 0, 0, 0, "MATERIAL_SHININESS inside a primitive" },
-        { 5, 0x800, 0, 0, 0, 0, 0, "LIGHT_AMBIENT inside a primitive" },
-        { 5, 0x824, 0, 0, 0, 0x40000000, 0, "LIGHT_LOCAL_RANGE inside a primitive" },
-        { 5, 0x17fc, 0, 0, 0, 0, 0, "END" },
-        { 0, 0x114, 1, 0, 0, 0, 1, "114h" },
-        { 0, 0xd44, 0x1600, 0, 0, 0x10000000, 1, "COLOR_LOGIC_OP_OP 1600h" },
+        { 0, 0x108,  2,          0, 0,     0x03000000, 0, "WARNING 2"                              },
+        { 0, 0x108,  3,          2, 0,     0,          0, "WARNING 3"                              },
+        { 0, 0x110,  1,          0, 0,     0,          0, "SYNC 1"                                 },
+        { 0, 0x18c,  H_VRAM,     0, 0,     0,          0, "VERTEX_DMA 3Dh"                         },
+        { 0, 0x18c,  H_SURFACE,  6, 0x400, 0,          0, "VERTEX_DMA 42h"                         },
+        { 0, 0x190,  H_SURFACE,  2, 0,     0,          0, "STATE_DMA 42h"                          },
+        { 0, 0x2ac,  5,          0, 0,     0,          0, "TEX_COLOR_KEY"                          },
+        { 0, 0x2b4,  2,          2, 0,     0,          0, "CLIP_RECT_MODE 2"                       },
+        { 0, 0x3ec,  0x200,      0, 0,     0x20000000, 0, "POINT_SIZE 200h"                        },
+        { 0, 0x3f0,  4,          2, 0,     0,          0, "3F0h 4"                                 },
+        { 0, 0x3f4,  2,          2, 0,     0,          0, "FLATSHADE_FIRST 2"                      },
+        { 0, 0x3f8,  4,          0, 0,     0x10000000, 0, "3F8h 4"                                 },
+        { 0, 0x6f8,  0x3f800000, 0, 0,     0,          0, "POINT_PARAMETER 0"                      },
+        { 0, 0x17fc, 11,         0, 0,     0x10000000, 0, "BEGIN 11"                               },
+        { 5, 0x17fc, 5,          0, 0,     0x40000000, 0, "BEGIN inside a primitive"               },
+        { 5, 0xcf4,  0,          0, 0,     0x40000000, 0, "CF4h inside a primitive"                },
+        { 5, 0x3ec,  8,          0, 0,     0x40000000, 0, "POINT_SIZE inside a primitive"          },
+        { 5, 0x3f0,  4,          2, 0,     0x40000000, 0, "3F0h 4 inside a primitive"              },
+        { 5, 0x358,  0,          0, 0,     0x40000000, 0, "COLOR_MASK inside a primitive"          },
+        { 0, 0x30c,  3,          0, 0,     0x10000000, 0, "DEPTH_TEST_ENABLE 3"                    },
+        { 5, 0x30c,  3,          0, 0,     0x50000000, 0, "DEPTH_TEST_ENABLE 3 inside a primitive" },
+        { 0, 0x298,  0x10,       0, 0,     0x10000000, 0, "COLOR_MATERIAL 10h"                     },
+        { 5, 0x298,  1,          0, 0,     0,          0, "COLOR_MATERIAL inside a primitive"      },
+        { 0, 0x29c,  0x2600,     0, 0,     0x10000000, 0, "FOG_MODE 2600h"                         },
+        { 0, 0x340,  0x100,      0, 0,     0x20000000, 0, "ALPHA_FUNC_REF 100h"                    },
+        { 0, 0x344,  0x309,      0, 0,     0x10000000, 0, "BLEND_FUNC_SRC 309h"                    },
+        { 0, 0x350,  0x8009,     0, 0,     0x10000000, 0, "BLEND_EQUATION 8009h"                   },
+        { 0, 0x370,  0x1e04,     0, 0,     0x10000000, 0, "STENCIL_OP_FAIL 1E04h"                  },
+        { 0, 0x380,  0x200,      0, 0,     0x20000000, 0, "LINE_WIDTH 200h"                        },
+        { 0, 0x38c,  0x1b03,     0, 0,     0x10000000, 0, "POLYGON_MODE_FRONT 1B03h"               },
+        { 0, 0x3c0,  0x855f,     0, 0,     0,          0, "TEX_GEN_MODE_S 855Fh"                   },
+        { 0, 0x3c8,  0x2402,     0, 0,     0x10000000, 0, "TEX_GEN_MODE_R SPHERE_MAP"              },
+        { 0, 0x3dc,  0x8511,     0, 0,     0x10000000, 0, "TEX_GEN_MODE_Q 1 NORMAL_MAP"            },
+        { 0, 0x3e8,  8,          0, 0,     0x10000000, 0, "TL_MODE 8"                              },
+        { 5, 0x400,  0,          0, 0,     0x40000000, 0, "MODELVIEW inside a primitive"           },
+        { 5, 0x68c,  0,          0, 0,     0,          0, "FOG_PLANE inside a primitive"           },
+        { 5, 0x6a0,  0,          0, 0,     0,          0, "MATERIAL_SHININESS inside a primitive"  },
+        { 5, 0x800,  0,          0, 0,     0,          0, "LIGHT_AMBIENT inside a primitive"       },
+        { 5, 0x824,  0,          0, 0,     0x40000000, 0, "LIGHT_LOCAL_RANGE inside a primitive"   },
+        { 5, 0x17fc, 0,          0, 0,     0,          0, "END"                                    },
+        { 0, 0x114,  1,          0, 0,     0,          1, "114h"                                   },
+        { 0, 0xd44,  0x1600,     0, 0,     0x10000000, 1, "COLOR_LOGIC_OP_OP 1600h"                },
     };
 
     if (tnt->board < NV3_RIG_GEFORCE256)
@@ -7337,9 +7424,7 @@ test_3d_celsius_state_methods(void)
         if (cases[c].begin)
             nv4_method(r, 1, 0x17fc, cases[c].begin);
         nv4_method(r, 1, cases[c].method, cases[c].value);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource &&
-                  (rd(r, 0x400100) & ~tnt->error_intr) == cases[c].intr &&
-                  (rd(r, 0x400718) & 0x73000000) == cases[c].notify,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == cases[c].nsource && (rd(r, 0x400100) & ~tnt->error_intr) == cases[c].intr && (rd(r, 0x400718) & 0x73000000) == cases[c].notify,
               "%s: CACHE1 PUT %03x GET %03x, NSOURCE %08x, INTR %08x, NOTIFY %08x", cases[c].what, rd(r, 0x3210),
               rd(r, 0x3270), rd(r, 0x400108), rd(r, 0x400100), rd(r, 0x400718));
         nv3_rig_destroy(r);
@@ -7366,14 +7451,12 @@ test_3d_celsius_warning_report(void)
 
         nv4_method(r, 1, 0x108, warning);
         nv4_method(r, 1, 0x30c, 3); /* DEPTH_TEST_ENABLE 3: code 1 */
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == intr && rd(r, 0x400108) == intr &&
-                  (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == intr && rd(r, 0x400108) == intr && (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
               "WARNING %u, then a warning: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, NOTIFY %08x", warning,
               rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400718));
         wr(r, 0x400100, rd(r, 0x400100));
         nv4_method(r, 1, 0x30c, 3);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100) &&
-                  (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100) && (rd(r, 0x400718) & 0x73000000) == (0x10000000 | awake),
               "WARNING %u, a second warning: CACHE1 PUT %03x GET %03x, INTR %08x, NOTIFY %08x", warning,
               rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400718));
         nv3_rig_destroy(r);
@@ -7394,9 +7477,7 @@ test_3d_notify_in_use(void)
 
         nv4_method(r, 1, 0x108, warning);
         nv4_method(r, 1, 0x180, H_VRAM);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (warning ? 0x2000u : 0) &&
-                  rd(r, 0x400104) == (warning ? 0x800u << 12 : 0) &&
-                  rd(r, 0x400100) == (warning ? tnt->error_intr : 0) && rd(r, 0x400720) == !warning,
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400108) == (warning ? 0x2000u : 0) && rd(r, 0x400104) == (warning ? 0x800u << 12 : 0) && rd(r, 0x400100) == (warning ? tnt->error_intr : 0) && rd(r, 0x400720) == !warning,
               "WARNING %u: CACHE1 PUT %03x GET %03x, NSOURCE %08x, NSTATUS %08x, INTR %08x, access %u", warning,
               rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400100), rd(r, 0x400720));
         CHECK(rd(r, NV4_PRAMIN + 0x147e4) == 0x14730000u && rd(r, 0x400184) == (warning ? 0 : 0x14730000u),
@@ -7417,9 +7498,9 @@ test_3d_celsius_warnings_ignore(void)
         uint32_t method, pipe;
         int      loads;
     } rows[] = {
-        { 0x824, 0x7030, 0 },
-        { 0x800, 0x6800, 1 },
-        { 0x68c, 0x6780, 1 },
+        { 0x824, 0x7030, 0  },
+        { 0x800, 0x6800, 1  },
+        { 0x68c, 0x6780, 1  },
         { 0x3a8, 0x6aa0, -1 },
     };
     const int one = 0x3f800000;
@@ -7464,14 +7545,14 @@ test_3d_celsius_draws_without_state(void)
         uint32_t    begin, format, method, value;
         const char *what;
     } cases[] = {
-        { 0, 0, 0xe00, 0x00010000, "DRAW_IDX16 outside a primitive" },
-        { 0, 0, 0x1100, 0, "DRAW_IDX32 outside a primitive" },
-        { 0, 0, 0x1400, 0x02000000, "DRAW_ARRAYS outside a primitive" },
-        { 0, 0, 0x1800, 0, "inline word outside a primitive" },
-        { 5, 0xc32, 0xe00, 0x00010000, "DRAW_IDX16 without a vertex DMA object" },
-        { 5, 0xc32, 0x1100, 0, "DRAW_IDX32 without a vertex DMA object" },
+        { 0, 0,     0xe00,  0x00010000, "DRAW_IDX16 outside a primitive"          },
+        { 0, 0,     0x1100, 0,          "DRAW_IDX32 outside a primitive"          },
+        { 0, 0,     0x1400, 0x02000000, "DRAW_ARRAYS outside a primitive"         },
+        { 0, 0,     0x1800, 0,          "inline word outside a primitive"         },
+        { 5, 0xc32, 0xe00,  0x00010000, "DRAW_IDX16 without a vertex DMA object"  },
+        { 5, 0xc32, 0x1100, 0,          "DRAW_IDX32 without a vertex DMA object"  },
         { 5, 0xc32, 0x1400, 0x02000000, "DRAW_ARRAYS without a vertex DMA object" },
-        { 5, 0, 0x1800, 0, "inline word without a vertex layout" },
+        { 5, 0,     0x1800, 0,          "inline word without a vertex layout"     },
     };
 
     if (tnt->board < NV3_RIG_GEFORCE256)
@@ -7526,11 +7607,11 @@ test_2d_flip_values(void)
         uint32_t    method, value, nsource, shift, field;
         const char *what;
     } cases[] = {
-        { 0x120, 9, 2, 12, 1, "FLIP_SET_READ 9" },
-        { 0x124, 0xf, 2, 8, 7, "FLIP_SET_WRITE 0Fh" },
-        { 0x128, 8, 2, 16, 0, "FLIP_MAX 8" },
-        { 0x10c, 0, 0, 12, 0, "010Ch" },
-        { 0x134, 1, 0, 12, 0, "FLIP_HEAD_INCR_READ head 1" },
+        { 0x120, 9,   2, 12, 1, "FLIP_SET_READ 9"            },
+        { 0x124, 0xf, 2, 8,  7, "FLIP_SET_WRITE 0Fh"         },
+        { 0x128, 8,   2, 16, 0, "FLIP_MAX 8"                 },
+        { 0x10c, 0,   0, 12, 0, "010Ch"                      },
+        { 0x134, 1,   0, 12, 0, "FLIP_HEAD_INCR_READ head 1" },
     };
 
     if (tnt->board < NV3_RIG_GEFORCE2)
@@ -7538,8 +7619,7 @@ test_2d_flip_values(void)
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         nv3_rig_t *r = ctx_object_method(0x9f, 0, data, cases[c].method, cases[c].value);
 
-        CHECK(rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400100) & ~tnt->error_intr) &&
-                  ((rd(r, 0x400710) >> cases[c].shift) & 7) == cases[c].field,
+        CHECK(rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400100) & ~tnt->error_intr) && ((rd(r, 0x400710) >> cases[c].shift) & 7) == cases[c].field,
               "%s: NSOURCE %08x, INTR %08x, SURFACE_TYPE %08x", cases[c].what, rd(r, 0x400108), rd(r, 0x400100),
               rd(r, 0x400710));
         nv3_rig_destroy(r);
@@ -7603,13 +7683,13 @@ test_2d_m2mf_methods(void)
         uint32_t    method, value, nsource;
         const char *what;
     } cases[] = {
-        { 0x328, 0, 0x800, "BUFFER_NOTIFY 0 without objects" },
-        { 0x328, 3, 0x800, "BUFFER_NOTIFY 3 without objects" },
-        { 0x188, H_VRAM, 0x800, "output before input" },
-        { 0x31c, 0x400000, 2, "LINE_LENGTH_IN 400000h" },
-        { 0x320, 0x800, 2, "LINE_COUNT 800h" },
-        { 0x324, 0x0103, 2, "FORMAT 103h" },
-        { 0x324, 0x10101, tnt->board == NV3_RIG_TNT ? 0 : 2, "FORMAT 10101h" },
+        { 0x328, 0,        0x800,                             "BUFFER_NOTIFY 0 without objects" },
+        { 0x328, 3,        0x800,                             "BUFFER_NOTIFY 3 without objects" },
+        { 0x188, H_VRAM,   0x800,                             "output before input"             },
+        { 0x31c, 0x400000, 2,                                 "LINE_LENGTH_IN 400000h"          },
+        { 0x320, 0x800,    2,                                 "LINE_COUNT 800h"                 },
+        { 0x324, 0x0103,   2,                                 "FORMAT 103h"                     },
+        { 0x324, 0x10101,  tnt->board == NV3_RIG_TNT ? 0 : 2, "FORMAT 10101h"                   },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -7644,10 +7724,10 @@ test_2d_pattern_r5g5b5(void)
 static void
 test_2d_methods_never_wait(void)
 {
-    const uint32_t debug_3 = tnt->board == NV3_RIG_TNT    ? 0x10d4ff31u
-                             : tnt->board == NV3_RIG_TNT2 ? 0xfad4ff31u
-                                                          : 0xf5de0830u;
-    unsigned waits = 0;
+    const uint32_t debug_3 = tnt->board == NV3_RIG_TNT ? 0x10d4ff31u
+        : tnt->board == NV3_RIG_TNT2                   ? 0xfad4ff31u
+                                                       : 0xf5de0830u;
+    unsigned       waits   = 0;
 
     for (unsigned id = 1; id < 0x100; id++) {
         nv3_rig_t *r = nv4_2d_setup(4, id, 0);
@@ -7686,11 +7766,11 @@ test_2d_patch(void)
         uint32_t debug_1, debug_3, data, word;
         int      missing, error;
     } cases[] = {
-        { 1u << 8, 0, 0, 0x0001805c, 0, 0 },
-        { 0, 0, 0, 0x0101805c, 1, 0 },
-        { 1u << 8, 0, 1, 0x0101805c, 1, 0 },
-        { 0, 0, 2, 0x0001805c, 0, 0 },
-        { 0, 1u << 20, 2, 0x0101805c, 0, 1 },
+        { 1u << 8, 0,        0, 0x0001805c, 0, 0 },
+        { 0,       0,        0, 0x0101805c, 1, 0 },
+        { 1u << 8, 0,        1, 0x0101805c, 1, 0 },
+        { 0,       0,        2, 0x0001805c, 0, 0 },
+        { 0,       1u << 20, 2, 0x0101805c, 0, 1 },
     };
 
     if (tnt->board >= NV3_RIG_GEFORCE256)
@@ -7703,9 +7783,9 @@ test_2d_patch(void)
         wr(r, 0x400084, cases[c].debug_1);
         wr(r, 0x40008c, rd(r, 0x40008c) | cases[c].debug_3);
         nv4_method(r, 1, 0x10c, cases[c].data);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) &&
-                  rd(r, 0x400100) == (missing ? 0x10u : error ? tnt->error_intr : 0) &&
-                  rd(r, 0x400108) == (error ? 2u : 0),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == (missing ? 0x10u : error ? tnt->error_intr
+                                                                                            : 0)
+                  && rd(r, 0x400108) == (error ? 2u : 0),
               "PATCH %u, DEBUG_1 %08x, DEBUG_3 %08x: INTR %08x, NSOURCE %08x, CACHE1 PUT %03x GET %03x", cases[c].data,
               cases[c].debug_1, cases[c].debug_3, rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x3210), rd(r, 0x3270));
         CHECK(missing || rd(r, NV4_PRAMIN + 0x147e0) == cases[c].word, "PATCH %u, DEBUG_1 %08x: word A %08x",
@@ -7769,7 +7849,10 @@ test_2d_m2mf_fault(void)
 {
     static const struct {
         uint32_t in, out, nsource;
-    } cases[] = { { 0x7fff0000, 0x2000, 0x80 }, { 0x1000, 0x7fff0000, 0x100 } };
+    } cases[] = {
+        { 0x7fff0000, 0x2000,     0x80  },
+        { 0x1000,     0x7fff0000, 0x100 }
+    };
 
     if (tnt->board >= NV3_RIG_GEFORCE256)
         return; /* the NV10 family writes the fault to the transfer's record */
@@ -7790,8 +7873,7 @@ test_2d_m2mf_fault(void)
         nv4_method(r, 1, 0x320, 1);
         nv4_method(r, 1, 0x324, 0x101);
         nv4_method(r, 1, 0x328, 0);
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr &&
-                  rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400720) & 1),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == cases[c].nsource && !(rd(r, 0x400720) & 1),
               "offsets %08x to %08x: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, FIFO %08x", cases[c].in,
               cases[c].out, rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400720));
         CHECK(vram32(r, 0x1c) == 0xffffffff && vram32(r, 0x2000) == 0, "offsets %08x to %08x: record %08x, output %08x",
@@ -7811,9 +7893,9 @@ test_2d_past_limit(void)
         uint32_t    object, format, from, to;
         const char *what;
     } cases[] = {
-        { 0x0101805e, 4, 0, 0x00ff0000, "5Eh rectangle" },
-        { 0x0101805f, 6, 0, 0x00ff0000, "5Fh blit into the last row" },
-        { 0x0101805f, 6, 0x00ff0000, 0, "5Fh blit from the last row" },
+        { 0x0101805e, 4, 0,          0x00ff0000, "5Eh rectangle"              },
+        { 0x0101805f, 6, 0,          0x00ff0000, "5Fh blit into the last row" },
+        { 0x0101805f, 6, 0x00ff0000, 0,          "5Fh blit from the last row" },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -7832,8 +7914,7 @@ test_2d_past_limit(void)
             nv4_method(r, 1, 0x304, cases[c].to);
             nv4_method(r, 1, 0x308, 0x00020001);
         }
-        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x10 &&
-                  rd(r, 0x400104) == tnt->error_status && !(rd(r, 0x400720) & 1),
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270) && rd(r, 0x400100) == tnt->error_intr && rd(r, 0x400108) == 0x10 && rd(r, 0x400104) == tnt->error_status && !(rd(r, 0x400720) & 1),
               "%s: CACHE1 PUT %03x GET %03x, INTR %08x, NSOURCE %08x, NSTATUS %08x, FIFO %08x", cases[c].what,
               rd(r, 0x3210), rd(r, 0x3270), rd(r, 0x400100), rd(r, 0x400108), rd(r, 0x400104), rd(r, 0x400720));
         CHECK(vram32(r, 0) == 0x5a5a5a5a && vram32(r, 255 * SURFACE_PITCH) == 0x5a5a5a5a,
@@ -7855,9 +7936,9 @@ test_2d_m2mf_increments(void)
         uint32_t    in, out;
         const char *what;
     } sides[] = {
-        { H_VRAM, H_VRAM, "VRAM to VRAM" },
-        { H_SYSTEM, H_VRAM, "system to VRAM" },
-        { H_VRAM, H_SYSTEM, "VRAM to system" },
+        { H_VRAM,   H_VRAM,   "VRAM to VRAM"     },
+        { H_SYSTEM, H_VRAM,   "system to VRAM"   },
+        { H_VRAM,   H_SYSTEM, "VRAM to system"   },
         { H_SYSTEM, H_SYSTEM, "system to system" },
     };
     const unsigned length = 6, lines = 3, pitch = 0x40;
@@ -7977,7 +8058,7 @@ test_2d_palette_bus_time(void)
 
     nv4_system_object(r);
     wr(r, NV4_PRAMIN + 0x147e8, 0x1488); /* the palette's DMA object: the system memory one */
-    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    nv4_method(r, 1, 0, H_DRAW);         /* bound again, with it */
     const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
     system                   = nv3_rig_system(r);
     for (unsigned i = 0; i < 16; i++)
@@ -8098,7 +8179,7 @@ test_3d_celsius96_logic_op(void)
     nv3_rig_t *r = nv4_2d_setup(4, 0x00000096, 0);
 
     nv4_method(r, 1, 0xd40, 0);
-    nv4_method(r, 1, 0xd44, 0x1506);  /* XOR */
+    nv4_method(r, 1, 0xd44, 0x1506); /* XOR */
     CHECK(rd(r, 0x3210) == rd(r, 0x3270) && !rd(r, 0x400100), "CACHE1 PUT %03x GET %03x, INTR %08x", rd(r, 0x3210),
           rd(r, 0x3270), rd(r, 0x400100));
     CHECK((rd(r, 0x400e80) & 0x1f000) == 0x6000, "BLEND %08x: logic op XOR, disabled", rd(r, 0x400e80));
@@ -8124,8 +8205,7 @@ test_3d_surface_clip(void)
         nv4_method(r, 1, 0x2f8, 0x00100008); /* x 8, width 16 */
         if (runs) {
             nv4_method(r, 1, 0x2fc, 0x00200010); /* y 16, height 32 */
-            CHECK(!rd(r, 0x400100) && rd(r, 0x40053c) == 8 && rd(r, 0x400540) == 16 && rd(r, 0x400544) == 24 &&
-                      rd(r, 0x400548) == 48,
+            CHECK(!rd(r, 0x400100) && rd(r, 0x40053c) == 8 && rd(r, 0x400540) == 16 && rd(r, 0x400544) == 24 && rd(r, 0x400548) == 48,
                   "DEBUG_3 %08x: INTR %08x, clip %u,%u to %u,%u", debug_3[i], rd(r, 0x400100), rd(r, 0x40053c),
                   rd(r, 0x400540), rd(r, 0x400544), rd(r, 0x400548));
         } else
@@ -8174,8 +8254,7 @@ test_display_interlace(void)
           display.interlace, display.vtotal, display.dispend);
     crtc_write(r, 0x39, 0x3a);
     nv3_rig_display(r, &display);
-    CHECK(display.interlace && display.vtotal == 512 && display.dispend == 512 && display.vsyncstart == 512 &&
-              display.vblankstart == 512,
+    CHECK(display.interlace && display.vtotal == 512 && display.dispend == 512 && display.vsyncstart == 512 && display.vblankstart == 512,
           "CR39 3Ah: interlace %d, %u %u %u %u", display.interlace, display.vtotal, display.dispend,
           display.vsyncstart, display.vblankstart);
     crtc_write(r, 0x39, 0xff);
@@ -8190,18 +8269,18 @@ test_display_interlace(void)
 static void
 test_display_cursor(void)
 {
-    nv3_rig_t         *r = tnt_rig();
-    nv3_rig_display_t  display;
-    uint8_t           *vram = nv3_rig_vram(r);
-    uint32_t           line[16];
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+    uint8_t          *vram = nv3_rig_vram(r);
+    uint32_t          line[16];
 
     vram[0x4000 + 64 + 0] = 0x1f; /* row 1, column 0: A1R5G5B5 801Fh, opaque blue */
     vram[0x4000 + 64 + 1] = 0x80;
     vram[0x4000 + 64 + 2] = 0x00; /* column 1: 7C00h, XOR red */
     vram[0x4000 + 64 + 3] = 0x7c;
     crtc_write(r, 0x2f, 0x00);
-    crtc_write(r, 0x30, 0x80);    /* in video memory */
-    crtc_write(r, 0x31, 0x21);    /* 4000h, enabled */
+    crtc_write(r, 0x30, 0x80); /* in video memory */
+    crtc_write(r, 0x31, 0x21); /* 4000h, enabled */
     wr(r, 0x680300, (9u << 16) | 4u);
     nv3_rig_display(r, &display);
     CHECK(display.cursor, "not enabled");
@@ -8379,16 +8458,16 @@ test_display_cursor_inverting(void)
         uint8_t  cr31;
         uint32_t pitch;
     } configs[] = {
-        { 0x02000100, 0x01, 64 },  /* 32x32, enabled by CR31 */
+        { 0x02000100, 0x01, 64  }, /* 32x32, enabled by CR31 */
         { 0x04010101, 0x00, 128 }, /* 64x64, enabled by CURSOR_CONFIG */
     };
     for (unsigned c = 0; c < sizeof(configs) / sizeof(configs[0]); c++) {
-        nv3_rig_t        *r = tnt_rig();
-        nv3_rig_display_t display;
-        uint8_t          *vram = nv3_rig_vram(r);
-        uint32_t          line[16];
-        const uint32_t    address = 0x8000;
-        static const uint16_t row[3] = { 0x801f, 0x7fff, 0x0000 }; /* opaque blue, inverting, transparent */
+        nv3_rig_t            *r = tnt_rig();
+        nv3_rig_display_t     display;
+        uint8_t              *vram = nv3_rig_vram(r);
+        uint32_t              line[16];
+        const uint32_t        address = 0x8000;
+        static const uint16_t row[3]  = { 0x801f, 0x7fff, 0x0000 }; /* opaque blue, inverting, transparent */
 
         memcpy(&vram[address + configs[c].pitch], row, sizeof(row));
         wr(r, 0x60080c, address);
@@ -8432,8 +8511,7 @@ test_display_long_horizontal_blank(void)
     crtc_write(r, 0x03, 0x8d);
     crtc_write(r, 0x05, 0x09);
     nv3_rig_display(r, &display);
-    CHECK(display.htotal == 270 && display.hblank_start == 0xc7 && display.hblank_end == 0x0d &&
-              display.hblank_bits == 7,
+    CHECK(display.htotal == 270 && display.hblank_start == 0xc7 && display.hblank_end == 0x0d && display.hblank_bits == 7,
           "1600x1200 blank %x to %x on %u bits, htotal %u", display.hblank_start, display.hblank_end,
           display.hblank_bits, display.htotal);
     nv3_rig_destroy(r);
@@ -8559,7 +8637,7 @@ test_display_general_control(void)
 static void
 test_display_direct_palette(void)
 {
-    nv3_rig_t     *r = tnt_rig();
+    nv3_rig_t     *r      = tnt_rig();
     const uint16_t rgb565 = (26 << 11) | (32 << 5) | 4, rgb555 = (26 << 10) | (16 << 5) | 4;
     for (unsigned ramp = 0; ramp < 2; ramp++) { // the identity, then the negative
         nv3_rig_out(r, 0x3c8, 0);
@@ -8608,8 +8686,7 @@ test_display_direct_palette_table(void)
         unsigned       wrong   = 0;
         for (uint32_t pixel = 0; pixel < 0x10000; pixel++) {
             const unsigned red = pixel >> 11, green = (pixel >> 5) & 63, blue = pixel & 31;
-            const uint32_t shown = ((255u - ((red << 3) | (red >> 2))) << 16) |
-                                   ((255u - ((green << 2) | (green >> 4))) << 8) | (255u - ((blue << 3) | (blue >> 2)));
+            const uint32_t shown = ((255u - ((red << 3) | (red >> 2))) << 16) | ((255u - ((green << 2) | (green >> 4))) << 8) | (255u - ((blue << 3) | (blue >> 2)));
             wrong += nv3_rig_scanout_pixel(r, (uint16_t) pixel) != shown;
         }
         CHECK(!wrong, "frame %u: %u pixels wrong", frame, wrong);
@@ -8684,11 +8761,15 @@ test_display_extended_byte_panning(void)
 {
     static const struct {
         nv3_rig_board_t kind;
-        uint8_t        depth, ar13;
-        uint32_t       bytes;
+        uint8_t         depth, ar13;
+        uint32_t        bytes;
     } cases[] = {
-        { NV3_RIG_RIVA128, 2, 4, 2 }, { NV3_RIG_RIVA128, 1, 6, 3 }, { NV3_RIG_RIVA128, 1, 2, 1 },
-        { NV3_RIG_TNT, 2, 4, 2 },     { NV3_RIG_TNT, 3, 8, 0 },     { NV3_RIG_TNT, 0, 4, 0 },
+        { NV3_RIG_RIVA128, 2, 4, 2 },
+        { NV3_RIG_RIVA128, 1, 6, 3 },
+        { NV3_RIG_RIVA128, 1, 2, 1 },
+        { NV3_RIG_TNT,     2, 4, 2 },
+        { NV3_RIG_TNT,     3, 8, 0 },
+        { NV3_RIG_TNT,     0, 4, 0 },
     };
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
@@ -8702,8 +8783,7 @@ test_display_extended_byte_panning(void)
         crtc_write(r, 0x28, cases[c].depth);
         ar13_write(r, cases[c].ar13);
         nv3_rig_display(r, &display);
-        CHECK(display.frame_start == 0x48d0u + cases[c].bytes &&
-                  display.pel_panning == (cases[c].depth ? 0u : cases[c].ar13),
+        CHECK(display.frame_start == 0x48d0u + cases[c].bytes && display.pel_panning == (cases[c].depth ? 0u : cases[c].ar13),
               "case %u: CR28 %u, AR13 %u: the frame starts at %x, pel panning %u", c, cases[c].depth, cases[c].ar13,
               display.frame_start, display.pel_panning);
         nv3_rig_destroy(r);
@@ -8740,7 +8820,12 @@ test_display_dpms(void)
 {
     static const struct {
         uint8_t sr01, cr17, cr1a;
-    } states[] = { { 0x01, 0xc3, 0x04 }, { 0x21, 0xc3, 0x84 }, { 0x21, 0xc3, 0x44 }, { 0x21, 0x43, 0xc4 } };
+    } states[] = {
+        { 0x01, 0xc3, 0x04 },
+        { 0x21, 0xc3, 0x84 },
+        { 0x21, 0xc3, 0x44 },
+        { 0x21, 0x43, 0xc4 }
+    };
     nv3_rig_t        *r = tnt_rig();
     nv3_rig_display_t display;
 
@@ -8767,8 +8852,13 @@ test_display_screen_off_width(void)
     static const struct {
         uint8_t  cr01, gr06, ar10, sr01;
         unsigned width;
-    } states[] = { { 0x4f, 0x0e, 0x0c, 0x00, 720 }, { 0x4f, 0x0e, 0x0c, 0x20, 720 }, { 0x4f, 0x0e, 0x0c, 0x21, 640 },
-                   { 0x4f, 0x05, 0x01, 0x21, 640 }, { 0x27, 0x05, 0x01, 0x29, 640 } }; /* modes 3, 12h, 0Dh */
+    } states[] = {
+        { 0x4f, 0x0e, 0x0c, 0x00, 720 },
+        { 0x4f, 0x0e, 0x0c, 0x20, 720 },
+        { 0x4f, 0x0e, 0x0c, 0x21, 640 },
+        { 0x4f, 0x05, 0x01, 0x21, 640 },
+        { 0x27, 0x05, 0x01, 0x29, 640 }
+    }; /* modes 3, 12h, 0Dh */
     nv3_rig_t        *r = tnt_rig();
     nv3_rig_display_t display;
 
@@ -8890,7 +8980,7 @@ static void
 test_display_window_tiles(void)
 {
     static const uint32_t offsets[] = { 0x600, 0x804, 0x10a08 };
-    nv3_rig_t            *r = tnt_rig();
+    nv3_rig_t            *r         = tnt_rig();
 
     if (tnt->board >= NV3_RIG_GEFORCE256) {
         wr(r, 0x100200, 0x08b11110); /* CFG0 as 71.84 finds it on these boards */
@@ -8968,10 +9058,13 @@ test_display_tiled_byte_panning(void)
 static void
 test_display_overlay(void)
 {
-    static const uint8_t pictures[2][8] = { { 235, 128, 235, 128, 81, 90, 81, 240 }, { 41, 240, 41, 110, 16, 128, 16, 128 } };
-    nv3_rig_t           *r              = tnt_rig();
-    nv3_rig_display_t    display;
-    uint32_t             line[16];
+    static const uint8_t pictures[2][8] = {
+        { 235, 128, 235, 128, 81, 90,  81, 240 },
+        { 41,  240, 41,  110, 16, 128, 16, 128 }
+    };
+    nv3_rig_t        *r = tnt_rig();
+    nv3_rig_display_t display;
+    uint32_t          line[16];
 
     wr(r, PMC_ENABLE, 0xffffffff);
     wr(r, 0x140, 1);
@@ -8991,9 +9084,9 @@ test_display_overlay(void)
     wr(r, 0x680288, 0x89);
     wr(r, 0x68020c, 0x10000);
     wr(r, 0x680214, 0x10);
-    wr(r, 0x680230, 0x00030002);       /* x 2, y 3 */
-    wr(r, 0x680234, 0x00020008);       /* 8x2 */
-    wr(r, 0x680200, 0x04000400);       /* half a texel a pixel */
+    wr(r, 0x680230, 0x00030002); /* x 2, y 3 */
+    wr(r, 0x680234, 0x00020008); /* 8x2 */
+    wr(r, 0x680200, 0x04000400); /* half a texel a pixel */
     wr(r, 0x680240, 0x000101fe);
     wr(r, 0x680244, rd(r, 0x680244) | 0x10);
     wr(r, 0x680244, rd(r, 0x680244) | 0x100);
@@ -9004,8 +9097,7 @@ test_display_overlay(void)
     for (unsigned x = 0; x < 16; x++)
         line[x] = x == 4 ? 0x123456 : 0x0101fe;
     nv3_rig_overlay_line(r, 3, line, 16);
-    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff &&
-              !(line[6] & 0x00fcfc) && line[10] == 0x0101fe,
+    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff && !(line[6] & 0x00fcfc) && line[10] == 0x0101fe,
           "line %06x %06x %06x %06x %06x", line[1], line[2], line[4], line[6], line[10]);
     CHECK(rd(r, 0x680224) == 0 && !nv3_rig_irq(r), "OE_STATE %08x, irq %d before the frame ends", rd(r, 0x680224),
           nv3_rig_irq(r));
@@ -9073,23 +9165,29 @@ static void
 test_display_overlay_filters(void)
 {
     /* two rows of four YUYV texels, grey: black and white in turn, then white */
-    static const uint8_t source[2][8] = { { 16, 128, 235, 128, 16, 128, 235, 128 },
-                                          { 235, 128, 235, 128, 235, 128, 235, 128 } };
+    static const uint8_t source[2][8] = {
+        { 16,  128, 235, 128, 16,  128, 235, 128 },
+        { 235, 128, 235, 128, 235, 128, 235, 128 }
+    };
     /* the red of pixels (0, 0), (1, 0) and (0, 1) (window x, y), as levels: 0 black, 1 a quarter, 2 half way, 4
        white; -1 unchecked */
     static const struct {
         uint32_t control_y, control_x, offset;
         int      levels[3];
     } cases[] = {
-        { 0x001, 0x110, 0x00, { 0, 2, 2 } },   /* NVIDIA's */
-        { 0x001, 0x111, 0x00, { 0, 2, 2 } },   /* nouveau's */
-        { 0x000, 0x000, 0x00, { 0, 0, 0 } },   /* the texel at or before the place */
-        { 0x010, 0x011, 0x00, { 0, 0, 0 } },   /* the other bits alone */
-        { 0x001, 0x110, 0x20, { 2, -1, 4 } },  /* half a line down */
+        { 0x001, 0x110, 0x00, { 0, 2, 2 }   }, /* NVIDIA's */
+        { 0x001, 0x111, 0x00, { 0, 2, 2 }   }, /* nouveau's */
+        { 0x000, 0x000, 0x00, { 0, 0, 0 }   }, /* the texel at or before the place */
+        { 0x010, 0x011, 0x00, { 0, 0, 0 }   }, /* the other bits alone */
+        { 0x001, 0x110, 0x20, { 2, -1, 4 }  }, /* half a line down */
         { 0x001, 0x110, 0x10, { 1, -1, -1 } }, /* a quarter */
-        { 0x000, 0x110, 0x20, { 0, -1, 4 } },  /* half a line down, unfiltered */
+        { 0x000, 0x110, 0x20, { 0, -1, 4 }  }, /* half a line down, unfiltered */
     };
-    static const int pixels[3][2] = { { 2, 3 }, { 3, 3 }, { 2, 4 } }; /* screen x, y */
+    static const int pixels[3][2] = {
+        { 2, 3 },
+        { 3, 3 },
+        { 2, 4 }
+    }; /* screen x, y */
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         nv3_rig_t *r = tnt_rig();
@@ -9200,7 +9298,7 @@ test_display_crystal_strap(void)
     nv3_rig_display_t display;
 
     nv3_rig_out(r, 0x3c2, nv3_rig_in(r, 0x3cc) | 0x0c); /* the VPLL */
-    wr(r, 0x680508, 0x00023f09);                         /* crystal * 63 / 9 / 4 */
+    wr(r, 0x680508, 0x00023f09);                        /* crystal * 63 / 9 / 4 */
     nv3_rig_display(r, &display);
     CHECK(display.pixel_clock == ((straps & 0x40) ? 25056815u : 23625000u), "straps %08x: %u Hz", straps,
           display.pixel_clock);
@@ -9262,30 +9360,30 @@ typedef struct {
 } test_t;
 
 static const test_t card_tests[] = {
-    { "BIOS memory config",    test_card_bios_memory_config   },
-    { "bus timing",            test_card_bus_timing           },
-    { "bus wait",              test_card_bus_wait             },
-    { "PMC_BOOT_0",            test_card_boot_0               },
-    { "software interrupt",    test_card_software_interrupt   },
-    { "interrupt line",        test_card_interrupt_line       },
-    { "PRAMIN write protect",  test_card_pramin_write_protect },
+    { "BIOS memory config",         test_card_bios_memory_config     },
+    { "bus timing",                 test_card_bus_timing             },
+    { "bus wait",                   test_card_bus_wait               },
+    { "PMC_BOOT_0",                 test_card_boot_0                 },
+    { "software interrupt",         test_card_software_interrupt     },
+    { "interrupt line",             test_card_interrupt_line         },
+    { "PRAMIN write protect",       test_card_pramin_write_protect   },
     { "PBUS and PMEDIA interrupts", test_card_pbus_pmedia_interrupts },
-    { "PFB registers",         test_card_pfb_registers        },
-    { "straps override",       test_card_straps_override      },
-    { "subsystem alias",       test_card_subsystem_alias      },
-    { "PMC engine reset",      test_card_pmc_engine_reset     },
-    { "VGA window onto RAMIN", test_card_vga_window_ramin     },
-    { "PGRAPH DEBUG",          test_card_pgraph_debug         },
-    { "vertex state reset",    test_card_vertex_state_reset   },
-    { "PGRAPH state registers", test_card_pgraph_state_registers },
-    { "reset",                 test_card_reset                },
-    { "PBUS AGP mirror",       test_card_pbus_agp_mirror      },
-    { "power state",           test_card_power_state          },
-    { "VGA enable",            test_card_vga_enable           },
-    { "FIFO stage",            test_card_fifo_stage           },
-    { "kept registers",        test_card_kept_registers       },
-    { "AGP",                   test_card_agp                  },
-    { NULL,                    NULL                           }
+    { "PFB registers",              test_card_pfb_registers          },
+    { "straps override",            test_card_straps_override        },
+    { "subsystem alias",            test_card_subsystem_alias        },
+    { "PMC engine reset",           test_card_pmc_engine_reset       },
+    { "VGA window onto RAMIN",      test_card_vga_window_ramin       },
+    { "PGRAPH DEBUG",               test_card_pgraph_debug           },
+    { "vertex state reset",         test_card_vertex_state_reset     },
+    { "PGRAPH state registers",     test_card_pgraph_state_registers },
+    { "reset",                      test_card_reset                  },
+    { "PBUS AGP mirror",            test_card_pbus_agp_mirror        },
+    { "power state",                test_card_power_state            },
+    { "VGA enable",                 test_card_vga_enable             },
+    { "FIFO stage",                 test_card_fifo_stage             },
+    { "kept registers",             test_card_kept_registers         },
+    { "AGP",                        test_card_agp                    },
+    { NULL,                         NULL                             }
 };
 
 static const test_t pfifo_tests[] = {
@@ -9303,205 +9401,205 @@ static const test_t pfifo_tests[] = {
 };
 
 static const test_t twod_tests[] = {
-    { "IFC X8R8G8B8 into 32 bits", test_2d_ifc_xrgb_into_32_bit },
-    { "IFC into Y8",               test_2d_ifc_y8               },
-    { "Y8 colour key",             test_2d_y8_color_key         },
-    { "blit 32 bits",              test_2d_blit_32_bit          },
-    { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
-    { "line",                      test_2d_line                 },
-    { "rectangle slots",           test_2d_rectangle_slots      },
-    { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
-    { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
-    { "drawing takes no time",     test_2d_drawing_untimed      },
-    { "texture from CPU formats",  test_2d_texture_from_cpu_formats },
-    { "texture from CPU conversion", test_2d_texture_from_cpu_conversion },
-    { "stretched image (class 76)", test_2d_stretched_image     },
-    { "mirrored stretched image", test_2d_stretched_image_mirrored },
-    { "stretched image at the drivers' steps", test_2d_stretched_image_driver_steps },
-    { "stretched image into Y8", test_2d_stretched_image_y8     },
-    { "scaled image from YUV",   test_2d_scaled_yuv             },
-    { "scaled image (class 63)", test_2d_scaled_63 },
-    { "DVD subpicture",          test_2d_dvd_transparent        },
-    { "DVD methods",             test_2d_dvd_methods            },
-    { "DVD across a switch",     test_2d_dvd_across_switch      },
-    { "DVD columns scaled",      test_2d_dvd_columns_scaled     },
-    { "DVD rows scaled",         test_2d_dvd_rows_scaled        },
-    { "DVD overlay formats",     test_2d_dvd_overlay_formats    },
-    { "DVD negative point",      test_2d_dvd_negative_point     },
-    { "GDI text",                test_2d_gdi_text               },
-    { "NV1 pattern on 16-bit",   test_2d_nv1_pattern_on_16_bit  },
-    { "context methods",         test_2d_context_methods        },
-    { "wrong-class binds",       test_2d_wrong_class_binds      },
-    { "invalid methods",         test_2d_invalid_methods        },
-    { "notify errors",           test_2d_notify_errors          },
-    { "methods never wait",      test_2d_methods_never_wait     },
-    { "notify without object",   test_2d_notify_without_object  },
-    { "pattern R5G5B5 colours",  test_2d_pattern_r5g5b5         },
-    { "context object formats",  test_2d_context_object_formats },
-    { "data check forced failure", test_2d_data_force_fail     },
-    { "trapped data high",       test_2d_trapped_data_high  },
-    { "format methods",          test_2d_format_methods         },
-    { "draws without state",     test_2d_draws_without_state    },
-    { "patch exception",         test_2d_patch_exception        },
-    { "trapped method",          test_2d_trapped_method         },
-    { "surface methods",         test_2d_surface_methods        },
-    { "operation values",        test_2d_operation_values       },
-    { "PATCH",                   test_2d_patch                  },
-    { "NV5 images",              test_2d_nv5_images             },
-    { "patched surface",           test_2d_surface_patched },
-    { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
-    { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
-    { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
-    { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
-    { "transparent pattern",       test_2d_pattern_transparent     },
-    { "transparent pattern on Y8", test_2d_pattern_y8_transparent  },
-    { "opaque pattern on Y8",      test_2d_pattern_y8              },
-    { "NV3 GDI (class 4B)",        test_2d_nv3_gdi                 },
-    { "NV3 surfaces (58h to 5Bh)", test_2d_nv3_surfaces            },
-    { "NV3 surface format",        test_2d_nv3_surface_format      },
-    { "line into Y8",              test_2d_line_y8                 },
-    { "polyline",                  test_2d_polyline                },
-    { "polyline32",                test_2d_polyline32              },
-    { "line state across a switch", test_2d_line_state_across_switch },
-    { "image cursor across a switch", test_2d_image_cursor_across_switch },
-    { "bitmap across a switch", test_2d_bitmap_across_switch },
-    { "GDI bitmap sizes",       test_2d_gdi_bitmap_sizes },
-    { "blit points across a switch", test_2d_blit_points_across_switch },
-    { "stretched image across a switch", test_2d_stretched_image_across_switch },
-    { "scaled image across a switch", test_2d_scaled_image_across_switch },
-    { "indexed image across a switch", test_2d_indexed_image_across_switch },
-    { "mesh across a switch", test_2d_mesh_across_switch },
-    { "image progress registers", test_2d_image_progress_registers },
-    { "object clip registers", test_2d_object_clip_registers },
-    { "XY vertex statuses",    test_2d_xy_vertex_statuses    },
-    { "XY image sizes",        test_2d_xy_image_sizes        },
-    { "XY clip statuses",      test_2d_xy_clip_statuses      },
-    { "XY data words",         test_2d_xy_data_words         },
-    { "volatile reset",        test_2d_volatile_reset        },
-    { "bitmap data word",      test_2d_bitmap_data_word      },
-    { "solid shape forms",         test_2d_solid_shape_forms       },
-    { "unbound surfaces",          test_2d_unbound_surfaces        },
-    { "linear notifier PTE",       test_2d_linear_notifier_pte     },
-    { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
-    { "beta1 class (12h)",         test_2d_beta1_class             },
-    { "absent class",              test_2d_absent_class            },
-    { "class 0",                   test_2d_class_zero              },
-    { "hardware class lists",      test_2d_hw_class_lists          },
-    { "alternative class IDs", test_2d_alt_class_ids },
-    { "WAIT_FOR_IDLE",         test_2d_wait_for_idle },
-    { "flip values",           test_2d_flip_values },
-    { "flip at vblank",        test_2d_flip_head_vblank },
-    { "NV3 GDI binds",         test_2d_nv3_gdi_binds },
-    { "NV1 solid classes",     test_2d_nv1_solid_classes },
-    { "NV1 blit",              test_2d_nv1_blit },
-    { "NV1 IFC",               test_2d_nv1_ifc },
-    { "NV1 SIFC",              test_2d_nv1_sifc },
-    { "NV1 SIFM",              test_2d_nv1_sifm },
-    { "GDI fonts",             test_2d_gdi_fonts },
-    { "GDI COLOR0",            test_2d_gdi_color0 },
-    { "15-bit images",         test_2d_15_bit_images },
-    { "solid color formats",   test_2d_solid_color_formats },
-    { "image surface formats", test_2d_image_surface_formats },
-    { "blit surface formats", test_2d_blit_surface_formats },
-    { "blit overlap of two pitches", test_2d_blit_overlap_pitches },
-    { "swizzled destinations", test_2d_swizzled_destinations },
-    { "SIFM values", test_2d_sifm_values },
-    { "blend operations", test_2d_blend_operations },
-    { "SRCCOPY_AND alpha 0", test_2d_srccopy_and },
-    { "context notifier binds",    test_2d_context_notify_bind     },
-    { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
-    { "M2MF fault",                test_2d_m2mf_fault              },
-    { "past the limit",            test_2d_past_limit              },
-    { "M2MF increments",           test_2d_m2mf_increments         },
-    { "M2MF bus time",            test_2d_m2mf_bus_time           },
-    { "palette bus time",          test_2d_palette_bus_time        },
-    { "notifier bus time",         test_2d_notifier_bus_time       },
-    { "M2MF methods",              test_2d_m2mf_methods            },
-    { NULL,                        NULL                         }
+    { "IFC X8R8G8B8 into 32 bits",             test_2d_ifc_xrgb_into_32_bit          },
+    { "IFC into Y8",                           test_2d_ifc_y8                        },
+    { "Y8 colour key",                         test_2d_y8_color_key                  },
+    { "blit 32 bits",                          test_2d_blit_32_bit                   },
+    { "GDI mono 32 bits",                      test_2d_gdi_mono_32_bit               },
+    { "line",                                  test_2d_line                          },
+    { "rectangle slots",                       test_2d_rectangle_slots               },
+    { "IFC A8R8G8B8 into A8R8G8B8",            test_2d_ifc_argb_into_argb            },
+    { "GDI rectangle into Y32",                test_2d_gdi_rect_y32                  },
+    { "drawing takes no time",                 test_2d_drawing_untimed               },
+    { "texture from CPU formats",              test_2d_texture_from_cpu_formats      },
+    { "texture from CPU conversion",           test_2d_texture_from_cpu_conversion   },
+    { "stretched image (class 76)",            test_2d_stretched_image               },
+    { "mirrored stretched image",              test_2d_stretched_image_mirrored      },
+    { "stretched image at the drivers' steps", test_2d_stretched_image_driver_steps  },
+    { "stretched image into Y8",               test_2d_stretched_image_y8            },
+    { "scaled image from YUV",                 test_2d_scaled_yuv                    },
+    { "scaled image (class 63)",               test_2d_scaled_63                     },
+    { "DVD subpicture",                        test_2d_dvd_transparent               },
+    { "DVD methods",                           test_2d_dvd_methods                   },
+    { "DVD across a switch",                   test_2d_dvd_across_switch             },
+    { "DVD columns scaled",                    test_2d_dvd_columns_scaled            },
+    { "DVD rows scaled",                       test_2d_dvd_rows_scaled               },
+    { "DVD overlay formats",                   test_2d_dvd_overlay_formats           },
+    { "DVD negative point",                    test_2d_dvd_negative_point            },
+    { "GDI text",                              test_2d_gdi_text                      },
+    { "NV1 pattern on 16-bit",                 test_2d_nv1_pattern_on_16_bit         },
+    { "context methods",                       test_2d_context_methods               },
+    { "wrong-class binds",                     test_2d_wrong_class_binds             },
+    { "invalid methods",                       test_2d_invalid_methods               },
+    { "notify errors",                         test_2d_notify_errors                 },
+    { "methods never wait",                    test_2d_methods_never_wait            },
+    { "notify without object",                 test_2d_notify_without_object         },
+    { "pattern R5G5B5 colours",                test_2d_pattern_r5g5b5                },
+    { "context object formats",                test_2d_context_object_formats        },
+    { "data check forced failure",             test_2d_data_force_fail               },
+    { "trapped data high",                     test_2d_trapped_data_high             },
+    { "format methods",                        test_2d_format_methods                },
+    { "draws without state",                   test_2d_draws_without_state           },
+    { "patch exception",                       test_2d_patch_exception               },
+    { "trapped method",                        test_2d_trapped_method                },
+    { "surface methods",                       test_2d_surface_methods               },
+    { "operation values",                      test_2d_operation_values              },
+    { "PATCH",                                 test_2d_patch                         },
+    { "NV5 images",                            test_2d_nv5_images                    },
+    { "patched surface",                       test_2d_surface_patched               },
+    { "indexed A8R8G8B8 palette into R5G6B5",  test_2d_indexed_argb_palette_into_565 },
+    { "GDI pattern ROP 32 bits",               test_2d_gdi_pattern_rop_32_bit        },
+    { "blit pattern ROP 32 bits",              test_2d_blit_pattern_rop_32_bit       },
+    { "NV1 pattern (class 18)",                test_2d_nv1_pattern                   },
+    { "transparent pattern",                   test_2d_pattern_transparent           },
+    { "transparent pattern on Y8",             test_2d_pattern_y8_transparent        },
+    { "opaque pattern on Y8",                  test_2d_pattern_y8                    },
+    { "NV3 GDI (class 4B)",                    test_2d_nv3_gdi                       },
+    { "NV3 surfaces (58h to 5Bh)",             test_2d_nv3_surfaces                  },
+    { "NV3 surface format",                    test_2d_nv3_surface_format            },
+    { "line into Y8",                          test_2d_line_y8                       },
+    { "polyline",                              test_2d_polyline                      },
+    { "polyline32",                            test_2d_polyline32                    },
+    { "line state across a switch",            test_2d_line_state_across_switch      },
+    { "image cursor across a switch",          test_2d_image_cursor_across_switch    },
+    { "bitmap across a switch",                test_2d_bitmap_across_switch          },
+    { "GDI bitmap sizes",                      test_2d_gdi_bitmap_sizes              },
+    { "blit points across a switch",           test_2d_blit_points_across_switch     },
+    { "stretched image across a switch",       test_2d_stretched_image_across_switch },
+    { "scaled image across a switch",          test_2d_scaled_image_across_switch    },
+    { "indexed image across a switch",         test_2d_indexed_image_across_switch   },
+    { "mesh across a switch",                  test_2d_mesh_across_switch            },
+    { "image progress registers",              test_2d_image_progress_registers      },
+    { "object clip registers",                 test_2d_object_clip_registers         },
+    { "XY vertex statuses",                    test_2d_xy_vertex_statuses            },
+    { "XY image sizes",                        test_2d_xy_image_sizes                },
+    { "XY clip statuses",                      test_2d_xy_clip_statuses              },
+    { "XY data words",                         test_2d_xy_data_words                 },
+    { "volatile reset",                        test_2d_volatile_reset                },
+    { "bitmap data word",                      test_2d_bitmap_data_word              },
+    { "solid shape forms",                     test_2d_solid_shape_forms             },
+    { "unbound surfaces",                      test_2d_unbound_surfaces              },
+    { "linear notifier PTE",                   test_2d_linear_notifier_pte           },
+    { "FIFO access at reset",                  test_2d_fifo_access_at_reset          },
+    { "beta1 class (12h)",                     test_2d_beta1_class                   },
+    { "absent class",                          test_2d_absent_class                  },
+    { "class 0",                               test_2d_class_zero                    },
+    { "hardware class lists",                  test_2d_hw_class_lists                },
+    { "alternative class IDs",                 test_2d_alt_class_ids                 },
+    { "WAIT_FOR_IDLE",                         test_2d_wait_for_idle                 },
+    { "flip values",                           test_2d_flip_values                   },
+    { "flip at vblank",                        test_2d_flip_head_vblank              },
+    { "NV3 GDI binds",                         test_2d_nv3_gdi_binds                 },
+    { "NV1 solid classes",                     test_2d_nv1_solid_classes             },
+    { "NV1 blit",                              test_2d_nv1_blit                      },
+    { "NV1 IFC",                               test_2d_nv1_ifc                       },
+    { "NV1 SIFC",                              test_2d_nv1_sifc                      },
+    { "NV1 SIFM",                              test_2d_nv1_sifm                      },
+    { "GDI fonts",                             test_2d_gdi_fonts                     },
+    { "GDI COLOR0",                            test_2d_gdi_color0                    },
+    { "15-bit images",                         test_2d_15_bit_images                 },
+    { "solid color formats",                   test_2d_solid_color_formats           },
+    { "image surface formats",                 test_2d_image_surface_formats         },
+    { "blit surface formats",                  test_2d_blit_surface_formats          },
+    { "blit overlap of two pitches",           test_2d_blit_overlap_pitches          },
+    { "swizzled destinations",                 test_2d_swizzled_destinations         },
+    { "SIFM values",                           test_2d_sifm_values                   },
+    { "blend operations",                      test_2d_blend_operations              },
+    { "SRCCOPY_AND alpha 0",                   test_2d_srccopy_and                   },
+    { "context notifier binds",                test_2d_context_notify_bind           },
+    { "M2MF negative pitch",                   test_2d_m2mf_negative_pitch           },
+    { "M2MF fault",                            test_2d_m2mf_fault                    },
+    { "past the limit",                        test_2d_past_limit                    },
+    { "M2MF increments",                       test_2d_m2mf_increments               },
+    { "M2MF bus time",                         test_2d_m2mf_bus_time                 },
+    { "palette bus time",                      test_2d_palette_bus_time              },
+    { "notifier bus time",                     test_2d_notifier_bus_time             },
+    { "M2MF methods",                          test_2d_m2mf_methods                  },
+    { NULL,                                    NULL                                  }
 };
 
 static const test_t threed_tests[] = {
-    { "open clip",           test_3d_open_clip           },
-    { "swizzled target",     test_3d_swizzled_target     },
-    { "D3D0 triangle",       test_3d_d3d0_triangle       },
-    { "D3D0 texel origins",  test_3d_d3d0_origins        },
-    { "D3D0 texture map",    test_3d_d3d0_texture_map    },
-    { "D3D0 source modes",   test_3d_d3d0_source_modes   },
-    { "D3D staging words",   test_3d_d3d_staging_words   },
-    { "NV10 triangle classes", test_3d_nv10_triangle_classes },
-    { "D3D methods",         test_3d_d3d_methods         },
-    { "STATE3D check",       test_3d_state3d_check       },
-    { "vertex format exception", test_3d_vertex_format_exception },
-    { "vertex method count",   test_3d_vertex_method_count   },
-    { "Celsius state methods", test_3d_celsius_state_methods },
-    { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore },
-    { "Celsius warning report", test_3d_celsius_warning_report },
-    { "notify in use",       test_3d_notify_in_use       },
-    { "Celsius draws without state", test_3d_celsius_draws_without_state },
-    { "vertex array bus time", test_3d_vertex_array_bus_time },
-    { "held across methods", test_3d_held_across_methods },
-    { "held across images",  test_3d_held_across_images  },
-    { "held across scaled images", test_3d_held_across_scaled_images },
-    { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
-    { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
-    { "held across surfaces", test_3d_held_across_surfaces },
-    { "held across contexts", test_3d_held_across_contexts },
-    { "held across M2MF", test_3d_held_across_m2mf },
-    { "held DMA textures", test_3d_held_dma_textures },
-    { "DMA texture cache", test_3d_dma_texture_cache },
-    { "DMA texture bus time", test_3d_dma_texture_bus_time },
-    { "texture map", test_3d_texture_map },
-    { "D3D registers", test_3d_d3d_registers },
-    { "D3D state across a switch", test_3d_d3d_state_across_switch },
-    { "D3D state across subchannels", test_3d_d3d_state_across_subchannels },
-    { "D3D Celsius registers", test_3d_d3d_celsius_registers },
-    { "busy time", test_3d_busy_time },
-    { "Celsius logic op", test_3d_celsius_logic_op },
-    { "Celsius line width", test_3d_celsius_line_width },
-    { "Celsius spot methods", test_3d_celsius_spot_methods },
-    { "Celsius 96h logic op", test_3d_celsius96_logic_op },
-    { "3D surface clip", test_3d_surface_clip },
-    { NULL,                  NULL                        }
+    { "open clip",                         test_3d_open_clip                       },
+    { "swizzled target",                   test_3d_swizzled_target                 },
+    { "D3D0 triangle",                     test_3d_d3d0_triangle                   },
+    { "D3D0 texel origins",                test_3d_d3d0_origins                    },
+    { "D3D0 texture map",                  test_3d_d3d0_texture_map                },
+    { "D3D0 source modes",                 test_3d_d3d0_source_modes               },
+    { "D3D staging words",                 test_3d_d3d_staging_words               },
+    { "NV10 triangle classes",             test_3d_nv10_triangle_classes           },
+    { "D3D methods",                       test_3d_d3d_methods                     },
+    { "STATE3D check",                     test_3d_state3d_check                   },
+    { "vertex format exception",           test_3d_vertex_format_exception         },
+    { "vertex method count",               test_3d_vertex_method_count             },
+    { "Celsius state methods",             test_3d_celsius_state_methods           },
+    { "Celsius warnings ignore the value", test_3d_celsius_warnings_ignore         },
+    { "Celsius warning report",            test_3d_celsius_warning_report          },
+    { "notify in use",                     test_3d_notify_in_use                   },
+    { "Celsius draws without state",       test_3d_celsius_draws_without_state     },
+    { "vertex array bus time",             test_3d_vertex_array_bus_time           },
+    { "held across methods",               test_3d_held_across_methods             },
+    { "held across images",                test_3d_held_across_images              },
+    { "held across scaled images",         test_3d_held_across_scaled_images       },
+    { "held across lines and triangles",   test_3d_held_across_lines_and_triangles },
+    { "held across texture from CPU",      test_3d_held_across_texture_from_cpu    },
+    { "held across surfaces",              test_3d_held_across_surfaces            },
+    { "held across contexts",              test_3d_held_across_contexts            },
+    { "held across M2MF",                  test_3d_held_across_m2mf                },
+    { "held DMA textures",                 test_3d_held_dma_textures               },
+    { "DMA texture cache",                 test_3d_dma_texture_cache               },
+    { "DMA texture bus time",              test_3d_dma_texture_bus_time            },
+    { "texture map",                       test_3d_texture_map                     },
+    { "D3D registers",                     test_3d_d3d_registers                   },
+    { "D3D state across a switch",         test_3d_d3d_state_across_switch         },
+    { "D3D state across subchannels",      test_3d_d3d_state_across_subchannels    },
+    { "D3D Celsius registers",             test_3d_d3d_celsius_registers           },
+    { "busy time",                         test_3d_busy_time                       },
+    { "Celsius logic op",                  test_3d_celsius_logic_op                },
+    { "Celsius line width",                test_3d_celsius_line_width              },
+    { "Celsius spot methods",              test_3d_celsius_spot_methods            },
+    { "Celsius 96h logic op",              test_3d_celsius96_logic_op              },
+    { "3D surface clip",                   test_3d_surface_clip                    },
+    { NULL,                                NULL                                    }
 };
 
 static const test_t display_tests[] = {
-    { "extended timing",  test_display_extended_timing  },
-    { "start and offset", test_display_start_and_offset },
-    { "planar banks",     test_display_planar_banks     },
-    { "general control",  test_display_general_control  },
-    { "direct palette",   test_display_direct_palette   },
-    { "direct palette table", test_display_direct_palette_table },
-    { "extended pel panning", test_display_extended_pel_panning },
-    { "PCRTC config",     test_display_pcrtc_config     },
-    { "VGA start",        test_display_vga_start        },
-    { "long horizontal blank", test_display_long_horizontal_blank },
-    { "cursor",           test_display_cursor           },
-    { "cursor in instance memory", test_display_cursor_ramin },
-    { "cursor address",   test_display_cursor_address },
-    { "32-bit cursor",    test_display_cursor_32bit   },
-    { "inverting cursor", test_display_cursor_inverting },
-    { "double-scanned cursor", test_display_cursor_double_scan },
-    { "DPMS",             test_display_dpms             },
-    { "screen-off width", test_display_screen_off_width },
-    { "PCRTC GPIO",       test_display_pcrtc_gpio       },
-    { "DAC power-down",   test_display_dac_power_down   },
-    { "interlace",        test_display_interlace        },
-    { "extended linear",  test_display_extended_linear  },
-    { "attribute state",  test_display_attribute_state  },
-    { "extended byte panning", test_display_extended_byte_panning },
-    { "VGA depth", test_display_vga_depth },
-    { "half dot clock",   test_display_half_dot_clock   },
-    { "PLL lock",         test_display_pll_lock         },
-    { "CRTC lock",        test_display_crtc_lock        },
-    { "PRMVGA",           test_display_prmvga           },
-    { "window tiles",     test_display_window_tiles     },
-    { "tiled byte panning", test_display_tiled_byte_panning },
-    { "CURSYNC",          test_display_cursync          },
-    { "raster position",  test_display_raster_position  },
-    { "crystal strap",    test_display_crystal_strap    },
-    { "overlay",          test_display_overlay          },
-    { "overlay filters",  test_display_overlay_filters  },
-    { NULL,               NULL                          }
+    { "extended timing",           test_display_extended_timing       },
+    { "start and offset",          test_display_start_and_offset      },
+    { "planar banks",              test_display_planar_banks          },
+    { "general control",           test_display_general_control       },
+    { "direct palette",            test_display_direct_palette        },
+    { "direct palette table",      test_display_direct_palette_table  },
+    { "extended pel panning",      test_display_extended_pel_panning  },
+    { "PCRTC config",              test_display_pcrtc_config          },
+    { "VGA start",                 test_display_vga_start             },
+    { "long horizontal blank",     test_display_long_horizontal_blank },
+    { "cursor",                    test_display_cursor                },
+    { "cursor in instance memory", test_display_cursor_ramin          },
+    { "cursor address",            test_display_cursor_address        },
+    { "32-bit cursor",             test_display_cursor_32bit          },
+    { "inverting cursor",          test_display_cursor_inverting      },
+    { "double-scanned cursor",     test_display_cursor_double_scan    },
+    { "DPMS",                      test_display_dpms                  },
+    { "screen-off width",          test_display_screen_off_width      },
+    { "PCRTC GPIO",                test_display_pcrtc_gpio            },
+    { "DAC power-down",            test_display_dac_power_down        },
+    { "interlace",                 test_display_interlace             },
+    { "extended linear",           test_display_extended_linear       },
+    { "attribute state",           test_display_attribute_state       },
+    { "extended byte panning",     test_display_extended_byte_panning },
+    { "VGA depth",                 test_display_vga_depth             },
+    { "half dot clock",            test_display_half_dot_clock        },
+    { "PLL lock",                  test_display_pll_lock              },
+    { "CRTC lock",                 test_display_crtc_lock             },
+    { "PRMVGA",                    test_display_prmvga                },
+    { "window tiles",              test_display_window_tiles          },
+    { "tiled byte panning",        test_display_tiled_byte_panning    },
+    { "CURSYNC",                   test_display_cursync               },
+    { "raster position",           test_display_raster_position       },
+    { "crystal strap",             test_display_crystal_strap         },
+    { "overlay",                   test_display_overlay               },
+    { "overlay filters",           test_display_overlay_filters       },
+    { NULL,                        NULL                               }
 };
 
 static const struct {
@@ -9538,7 +9636,8 @@ main(int argc, char **argv)
             skipped          = 0;
             t->run();
             printf("%s %s: %s\n", groups[g].name, t->name,
-                   failures != before ? "FAILED" : skipped ? "skipped, drawing cannot be held here" : "ok");
+                   failures != before ? "FAILED" : skipped ? "skipped, drawing cannot be held here"
+                                                           : "ok");
             ran++;
         }
     }
