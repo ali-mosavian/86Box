@@ -1,0 +1,31 @@
+name: Save compiler cache
+description: >-
+  Saves the compiler cache restored by the ccache action and shows how much
+  of the build it served.
+
+inputs:
+
+  key:
+    description: The key output of the ccache action.
+    required: true
+
+runs:
+
+  using: composite
+
+  steps:
+    - name: Save compiler cache
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ${{ inputs.key }}
+
+    - name: Show compiler cache statistics
+      if: runner.os != 'Windows'
+      shell: bash
+      run: ccache --show-log-stats
+
+    - name: Show compiler cache statistics
+      if: runner.os == 'Windows'
+      shell: msys2 {0}
+      run: ccache --show-log-stats
