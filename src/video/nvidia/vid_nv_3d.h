@@ -116,14 +116,6 @@ typedef struct {
     uint32_t vtx_u[16], vtx_v[16], vtx_m[16];
 } nv4_d3d_registers_t;
 
-/* The GeForce 256 family's Direct3D state of one channel, as classes 54h, 55h, 94h, 95h and 48h set it, and the
-   vertices it draws. */
-typedef struct {
-    nv4_triangle_state_t state;
-    uint32_t vertex[16][10];
-    uint32_t tlv[8]; /* class 48h's vertex words in 54h's order, until V stores them */
-} nv10_d3d_channel_t;
-
 /* Where a 3D draw goes: the color and depth surfaces, clipped, and where each texture's texels are. */
 typedef struct {
     uint32_t color_offset, color_pitch, depth_offset, depth_pitch;

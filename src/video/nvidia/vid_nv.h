@@ -535,6 +535,9 @@ typedef struct nv_chip_t {
                                              pgraph_idx_short_to_float) */
     uint16_t celsius_line_width_mask;     /* the LINE_WIDTH bits the method keeps: 8 on NV10, 9 from NV15
                                              (envytools' MthdCelsiusLineWidth) */
+    uint8_t  celsius_legacy_nv15;         /* the legacy classes translate as NV15's PGRAPH does: address modes 0, 5
+                                             and 6 otherwise, and an X or U word clears Y or V (envytools'
+                                             pgraph_class_emu_d3d56.cc) */
     uint32_t graph_canvas_mask;           /* NV3's writable canvas bits: x in the low half, y in the high */
 } nv_chip_t;
 
@@ -656,10 +659,9 @@ typedef struct {
     uint8_t              translated;   /* a draw translated it */
 } nv_d3d_draw_t;
 
-/* vid_nv_d3d.c: the TNT family's registers, the GeForce 256 family's state by channel, and the last translation. */
+/* vid_nv_d3d.c: the TNT family's registers and the last translation. */
 typedef struct {
     nv4_d3d_registers_t regs;
-    nv10_d3d_channel_t  nv10[32];
     nv_d3d_draw_t       draw;
 } nv_d3d_state_t;
 
@@ -704,6 +706,7 @@ typedef struct {
     uint32_t primitive, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     uint32_t primitive_open; /* 400F48h bit 8: BEGIN_END's flag, which state methods warn on */
     uint32_t bundle_kept[2]; /* 400E7Ch bit 4 and 400F48h's class 55h bits: kept, of no known use here */
+    uint32_t ring[16][16];   /* PIPE 0800h, the ring of transformed vertices: the legacy classes' vertex slots */
     unsigned inline_vertex_words;
     nv10_celsius_open_t open;
     nv10_celsius_draw_t draw;

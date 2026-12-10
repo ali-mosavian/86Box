@@ -769,7 +769,7 @@ PIPE ranges on NV15, with the word counts envytools reads and nouveau saves:
 | `0000h`–`003Fh` | vertex buffers | 16 words | Offset and format of vertex arrays 0–7, interleaved (the state of methods `0D00h`–`0D3Ch`) |
 | `0040h`–`004Fh` | vertex state | 4 words | Primitive (begin/end), edge flag, a control word, vertex state |
 | `0200h`–`02BFh` | XVTX | 3 × 16 words | Vertices being assembled |
-| `0800h`–`0BFFh` | OVTX | 16 × 16 words | Output vertices (envytools reads them; nouveau does not save them) |
+| `0800h`–`0BFFh` | OVTX | 16 × 16 words | Output vertices, the legacy classes' vertex slots (envytools reads them; nouveau does not save them; 6.50 saves them for a `94h`/`95h` channel) |
 | `4400h`–`446Fh` | VTX | 28 words | Current vertex attributes; `4470h`–`447Fh` follow (4 more words, saved by nouveau) |
 | `6400h`–`67BFh` | XFRM | 60 × 4 words | Transform constants: matrices, viewport, fog plane, eye position. nouveau saves `6400h`–`67AFh` (236 words). |
 | `6800h`–`6AFFh` | LIGHT_V | 48 × 3 words, stride 10h | Light vectors. nouveau saves `6800h`–`6AEFh` (188 words). |
@@ -1127,6 +1127,13 @@ for Celsius the PIPE values of
 [nouveau's initial context](nvidia-nv15-celsius.md#pipe-map), among them
 transform rows `35h`–`37h` and `3Ah`, which no method writes.
 
+6.50's copy holds `400E00h`–`400EA8h`, `400F40h`–`400F4Ch` and, of PIPE,
+`4400h` (32 words), `6400h`–`7800h`, `0040h` and `0000h` for every channel
+with a 3D object, and `0200h` (48 words) or, for a channel with a `94h` or
+`95h` object, `0800h` (256 words), where those classes keep their vertices.
+An XP 6.50 trace addresses `0800h` at about half the switches and writes
+its 256 words back on the load.
+
 3.68, 5.32 and 6.50 leave the copy for the channel's next load. If the channel
 holds PGRAPH when the object is made, the next save reads the PIPE over the
 seeds first, and the channel keeps what PGRAPH held: the last loaded channel's
@@ -1447,7 +1454,8 @@ where no NV15 measurement exists:
   other offset reads 0 and ignores writes.
 - The Celsius registers and PIPE are one set, as on the chip, whatever
   channel `CTX_USER` names: methods and MMIO reach the same state, and only
-  the RM's saves and loads switch it. A word a load leaves alone keeps the
+  the RM's saves and loads switch it. Classes `54h`/`55h` and `94h`/`95h`
+  write the same set ([legacy classes](nvidia-nv15-celsius.md#legacy-state-and-vertices)). A word a load leaves alone keeps the
   last channel's value (6.50's load, nouveau's `nv10_gr_load_context`). One
   part stays per channel: the open primitive's vertices and the words of an
   inline vertex not yet complete. The chip keeps them transformed in PIPE

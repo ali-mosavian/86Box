@@ -78,6 +78,32 @@ nv_pgraph_data_error(nv_t *d)
     (void) d;
 }
 
+int
+nv_pgraph_data_valid(nv_t *d, int valid)
+{
+    (void) d;
+    (void) valid;
+    return 1;
+}
+
+/* The Celsius registers the GeForce 256 family's legacy classes keep their state in, 400E00h-400FFCh, as a store. */
+static uint32_t celsius_registers[0x80];
+
+uint32_t
+nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    (void) d;
+    (void) completes;
+    return celsius_registers[((addr - 0xe00) >> 2) & 0x7f];
+}
+
+void
+nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    (void) d;
+    celsius_registers[((addr - 0xe00) >> 2) & 0x7f] = value;
+}
+
 void
 nv_pgraph_error(nv_t *d, uint32_t source)
 {
@@ -449,6 +475,7 @@ new_device(int celsius)
     static nv_chip_t chips[2] = { { .celsius = 0 }, { .celsius = 1 } };
     nv_t *d = calloc(1, sizeof(nv_t));
     d->chip = &chips[celsius != 0];
+    memset(celsius_registers, 0, sizeof(celsius_registers));
     return d;
 }
 

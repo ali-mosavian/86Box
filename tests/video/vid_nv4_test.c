@@ -4801,37 +4801,156 @@ test_3d_d3d_registers(void)
     nv3_rig_destroy(r);
 }
 
-/* Two channels drawing Direct3D share the TNT's PGRAPH, and the resource manager's save and load of rm_2d_ranges'
-   and rm_d3d_ranges' words keeps them apart: a channel's vertices and CONFIG come back with it, and its draw method
-   draws its own triangle, red, where the other channel's state culls it and its vertices are green elsewhere. Before,
-   the model kept the state by channel ID behind the registers, the switch left it as the other channel set it, and
-   the draw drew nothing. */
+/* The NV10 family's Celsius words its resource managers save and load besides the 2D ones (6.50's context save and
+   load): the bundle (400E00h-400EA8h), XF mode A and B and CONFIG_C (400F40h-400F48h), and for a channel with 94h or
+   95h objects PIPE 0800h, the ring of vertices, and 4400h, the current vertex (_nvHalGrInitDx5_NV10's channels). */
+static const rm_range_t rm_celsius_ranges[] = {
+    { 0x400e00, 0x400ea8 },
+    { 0x400f40, 0x400f48 },
+};
+
+static const rm_range_t rm_d3d_pipe[] = {
+    { 0x0800, 0x0bfc },
+    { 0x4400, 0x447c },
+};
+
+#define RM_CELSIUS_WORDS (43 + 3 + 256 + 32)
+
+/* The Direct3D words of the chip under test, the TNT's or the Celsius ones and the PIPE rows, out of PGRAPH
+   (`load` 0) or back into it. */
+static void
+rm_d3d_move(nv3_rig_t *r, uint32_t *words, int load)
+{
+    const int nv10 = tnt->board >= NV3_RIG_GEFORCE256;
+    const unsigned count = nv10 ? 2 : sizeof(rm_d3d_ranges) / sizeof(rm_d3d_ranges[0]);
+    const rm_range_t *ranges = nv10 ? rm_celsius_ranges : rm_d3d_ranges;
+    unsigned n = 0;
+    if (load)
+        rm_load(r, ranges, count, words);
+    else
+        rm_unload(r, ranges, count, words);
+    if (!nv10)
+        return;
+    n = 43 + 3;
+    for (unsigned i = 0; i < 2; i++) {
+        wr(r, 0x400f50, rm_d3d_pipe[i].first);
+        for (uint32_t addr = rm_d3d_pipe[i].first; addr <= rm_d3d_pipe[i].last; addr += 4, n++) {
+            if (load)
+                wr(r, 0x400f54, words[n]);
+            else
+                words[n] = rd(r, 0x400f54);
+        }
+    }
+}
+
+/* Two channels drawing Direct3D share PGRAPH, and the resource manager's save and load of rm_2d_ranges' words and
+   the Direct3D ones (the TNT's rm_d3d_ranges, the NV10 family's Celsius words and PIPE rows) keeps them apart: a
+   channel's vertices and CONTROL come back with it, and its draw method draws its own triangle, red, where the other
+   channel's state culls it and its vertices are green elsewhere. CONTROL lands in the TNT's CONFIG and the NV10
+   family's CONFIG_A, the compares less 1. Before, the model kept the state by channel ID behind the registers, the
+   switch left it as the other channel set it, and the draw drew nothing. */
 static void
 test_3d_d3d_state_across_switch(void)
 {
     static const float own[3][2]   = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
     static const float other[3][2] = { { 48, 8 }, { 60, 8 }, { 48, 20 } };
-    uint32_t           saved_2d[RM_2D_WORDS], saved_d3d[RM_D3D_WORDS];
-    const unsigned     d3d_ranges = sizeof(rm_d3d_ranges) / sizeof(rm_d3d_ranges[0]);
-    if (tnt->board >= NV3_RIG_GEFORCE256)
-        return;
-    nv3_rig_t *r = nv4_3d_setup(0x54);
+    const int          nv10        = tnt->board >= NV3_RIG_GEFORCE256;
+    uint32_t           saved_2d[RM_2D_WORDS], saved_d3d[RM_CELSIUS_WORDS];
+    nv3_rig_t         *r = nv4_3d_setup(nv10 ? 0x94 : 0x54);
 
-    nv4_method(r, 1, 0x314, 0x00100000); /* no culling */
+    nv4_method(r, 1, 0x314, 0x40180800); /* no culling, Z and alpha compares ALWAYS, fixed-point Z */
     for (unsigned v = 0; v < 3; v++)
         nv4_d3d_vertex(r, v, 8, own[v][0], own[v][1], 0xffff0000);
     rm_2d_unload(r, saved_2d);
-    rm_unload(r, rm_d3d_ranges, d3d_ranges, saved_d3d);
-    nv4_method(r, 1, 0x314, 0x00200000); /* the other channel's: clockwise culled */
+    rm_d3d_move(r, saved_d3d, 0);
+    nv4_method(r, 1, 0x314, 0x40280800); /* the other channel's: clockwise culled */
     for (unsigned v = 0; v < 3; v++)
         nv4_d3d_vertex(r, v, 8, other[v][0], other[v][1], 0xff00ff00);
     rm_2d_load(r, saved_2d);
-    rm_load(r, rm_d3d_ranges, d3d_ranges, saved_d3d);
+    rm_d3d_move(r, saved_d3d, 1);
     nv4_method(r, 1, 0x600, 0x210);
     CHECK(vram16_at(r, 12 * 128 + 12 * 2) == 0xf800 && vram16_at(r, 10 * 128 + 50 * 2) == 0,
           "the channel's triangle %04x, the other's %04x", vram16_at(r, 12 * 128 + 12 * 2),
           vram16_at(r, 10 * 128 + 50 * 2));
-    CHECK(rd(r, 0x400818) == 0x3c100000, "CONFIG %08x", rd(r, 0x400818));
+    CHECK(rd(r, nv10 ? 0x400e70 : 0x400818) == (nv10 ? 0x3c070700u : 0x7c180800u), "CONFIG %08x",
+          rd(r, nv10 ? 0x400e70 : 0x400818));
+    nv3_rig_destroy(r);
+}
+
+/* PIPE word `address`. */
+static uint32_t
+pipe_rd(nv3_rig_t *r, uint32_t address)
+{
+    wr(r, 0x400f50, address);
+    return rd(r, 0x400f54);
+}
+
+/* The NV10 family runs 94h and 95h on Celsius (envytools' pgraph_class_emu_d3d56.cc): their state methods write the
+   Celsius registers, packed as the bundle has them, and their vertex words the current vertex (PIPE 4400h), which a
+   vertex's last word stores in its ring slot (PIPE 0800h + 40h a slot). Here 95h's: a texture 0 FORMAT (corner
+   origins, A8R8G8B8, cylindrical U), texture 1's FILTER, COMBINE_COLOR(0) D3DTOP_SUBTRACT's MAP 6, BLEND, CONTROL0,
+   CONTROL1 and CONTROL2, then 94h's COLOR_KEY and FORMAT with the colour key, and a 95h vertex in slot 2. Before,
+   PGRAPH kept the methods' words by channel and the registers read 0. */
+static void
+test_3d_d3d_celsius_registers(void)
+{
+    static const struct {
+        uint32_t method, data;
+    } methods[] = {
+        { 0x310, 0x395436a1 }, { 0x31c, 0x26fe0000 }, { 0x30c, 0x1200 },     { 0x324, 0xc508050d },
+        { 0x334, 0x80402010 }, { 0x338, 0x651111a0 }, { 0x33c, 0x7f747580 }, { 0x340, 0x0fff8051 },
+        { 0x344, 0x321 },      { 0x348, 0x00336699 },
+    };
+    static const struct {
+        uint32_t reg, expected;
+    } words[] = {
+        { 0x400e10, 0x39543350 }, /* TEX_FORMAT(0): bits 4 and 6 the corners, the format in 11:7 */
+        { 0x400e3c, 0x26001fc0 }, /* TEX_FILTER(1): the bias in 12:5 */
+        { 0x400e04, 0x1200 },     { 0x400e1c, 0x4003ffc0 }, /* TEX_OFFSET(1), TEX_CONTROL_A(1) */
+        { 0x400e48, 0x24200220 }, { 0x400e60, 0x00000c00 }, /* RC_IN_RGB(0), RC_OUT_RGB(0) */
+        { 0x400e50, 0x80402010 }, { 0x400e54, 0x80402010 }, /* both constants */
+        { 0x400e64, 0x28000000 }, /* RC_OUT_RGB(1): the mux MSB, two stages */
+        { 0x400e68, 0x130e0300 }, { 0x400e6c, 0x00001c80 }, /* the final combiner: fog, spare 0 + specular */
+        { 0x400e80, 0x0000054a }, { 0x400e7c, 0x000001e0 }, /* BLEND, CONFIG_B */
+        { 0x400e70, 0x3f435480 }, { 0x400e88, 0x14400000 }, /* CONFIG_A, RASTER */
+        { 0x400e74, 0x0fff8041 }, { 0x400e78, 0x00000321 }, /* STENCIL_A, STENCIL_B */
+        { 0x400e8c, 0x00336699 },                           /* FOG_COLOR */
+    };
+    static const uint32_t vertex[10] = { 0x41200000, 0x41a00000, 0x3f000000, 0x40000000, 0x80ff4020,
+                                         0xff102030, 0x3e800000, 0x3f400000, 0x3f000000, 0x3f800000 };
+    static const uint32_t ring[16]   = { 0x3f000000, 0x3f800000, 0, 0x3f800000, 0x3e800000, 0x3f400000, 0,
+                                         0x3f800000, 0, 0x3f800000, 0x802040ff, 0x30201000, 0x41200000, 0x41a00000,
+                                         0x3f000000, 0x40000000 };
+    if (tnt->board < NV3_RIG_GEFORCE256)
+        return;
+    nv3_rig_t *r = nv4_3d_setup(0x95);
+
+    for (unsigned i = 0; i < sizeof(methods) / sizeof(methods[0]); i++)
+        nv4_method(r, 1, methods[i].method, methods[i].data);
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        CHECK(rd(r, words[i].reg) == words[i].expected, "%06x: %08x, not %08x", words[i].reg, rd(r, words[i].reg),
+              words[i].expected);
+    /* CONFIG_C: stage 0's colour word reads no TEXTURE1 (17) and complements (21); XF mode A bit 28, bit 29 clear for
+       the corner origin; XF mode B bit 16, texture 1's perspective, texture 0's off for its cylindrical U */
+    CHECK((rd(r, 0x400f48) & 0x00ff0000) == 0x00220000 && (rd(r, 0x400f40) & 0x30000000) == 0x10000000 &&
+          (rd(r, 0x400f44) & 0x10004) == 0x10000, "CONFIG_C %08x, XF mode A %08x, B %08x", rd(r, 0x400f48),
+          rd(r, 0x400f40), rd(r, 0x400f44));
+    for (unsigned word = 0; word < 10; word++)
+        nv4_method(r, 1, 0x400 + 2 * 40 + 4 * word, vertex[word]);
+    for (unsigned word = 0; word < 16; word++)
+        CHECK(pipe_rd(r, 0x880 + 4 * word) == ring[word], "ring slot 2 word %u: %08x, not %08x", word,
+              pipe_rd(r, 0x880 + 4 * word), ring[word]);
+    CHECK(pipe_rd(r, 0x4400) == vertex[0] && pipe_rd(r, 0x440c) == vertex[3], "current vertex X %08x, RHW %08x",
+          pipe_rd(r, 0x4400), pipe_rd(r, 0x440c));
+    nv3_rig_destroy(r);
+
+    r = nv4_3d_setup(0x94);
+    nv4_method(r, 1, 0x300, 0xff00ff00);
+    nv4_method(r, 1, 0x308, 0x11111565); /* DMA A, colour key, R5G6B5, one level of 2 x 2, wrap */
+    CHECK(rd(r, 0x400ea0) == 0xff00ff00 && rd(r, 0x400e18) == 0x4003ffc1 && rd(r, 0x400e1c) == 0x0003ffc1,
+          "94h: colour key %08x, TEX_CONTROL_A %08x %08x", rd(r, 0x400ea0), rd(r, 0x400e18), rd(r, 0x400e1c));
+    CHECK(rd(r, 0x400e10) == 0x11111290 && rd(r, 0x400e14) == 0x11111290, "94h: TEX_FORMAT %08x %08x",
+          rd(r, 0x400e10), rd(r, 0x400e14));
     nv3_rig_destroy(r);
 }
 
@@ -9126,6 +9245,7 @@ static const test_t threed_tests[] = {
     { "texture map", test_3d_texture_map },
     { "D3D registers", test_3d_d3d_registers },
     { "D3D state across a switch", test_3d_d3d_state_across_switch },
+    { "D3D Celsius registers", test_3d_d3d_celsius_registers },
     { "busy time", test_3d_busy_time },
     { "Celsius logic op", test_3d_celsius_logic_op },
     { "Celsius line width", test_3d_celsius_line_width },

@@ -574,7 +574,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (see Direct3D), which the resource managers' context save and load move.
   Before, the model kept it by channel ID outside them: the registers read
   0, and a channel's draw after a switch took no state the RM loaded
-  (`3d:D3D state across a switch`). Not modelled, as NVIDIA's drivers leave
+  (`3d:D3D state across a switch`). The NV10 family keeps the same classes'
+  state in the Celsius registers and PIPE
+  ([Celsius](nvidia-nv15-celsius.md#legacy-state-and-vertices)). Not
+  modelled, as NVIDIA's drivers leave
   both bits clear: the X and Y shift under `DEBUG_0` bit 14 and NV5's RHW
   clamp under `DEBUG_2` bit 9. `48h`'s vertex words keep no `VALID` bits,
   as envytools leaves its last word untested.

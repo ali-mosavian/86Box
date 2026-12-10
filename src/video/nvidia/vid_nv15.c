@@ -216,6 +216,7 @@ const nv_chip_t nv15_chip = {
     .celsius                     = 1,
     .celsius_blend_mask          = 0x1ffff,
     .celsius_line_width_mask     = 0x1ff,
+    .celsius_legacy_nv15         = 1,
 };
 
 static void *

@@ -1439,12 +1439,51 @@ B, G, R and the fog factor in [31:24]. Write every word of a vertex slot;
 `54h:041Ch + 20h*n` (TV) or `55h:0424h + 28h*n` (TV1) completes the slot.
 NV4 PGRAPH stores TU, TV and RHW with the low 6 bits cleared; envytools' NV10
 model stores them unchanged. NV4 PGRAPH keeps the state and vertices in its own
-registers ([NV4](nvidia-nv4.md#direct3d)).
+registers ([NV4](nvidia-nv4.md#direct3d)); NV10 keeps them in the Celsius
+registers and PIPE (below).
 
 A draw word holds two index triples in its low 24 bits (I0 [3:0] to I5
 [23:20]). The least significant nibble of each 12-bit group is the first vertex.
 A repeat within a triple makes it degenerate, so `00000210h` draws only slots
 0, 1, 2. Legacy texture offsets align to 256 bytes.
+
+### Legacy state and vertices
+
+The NV10 family has no registers of its own for these classes. Each state
+method writes the Celsius registers the translation names, in their bundle
+encoding (`400E00h + 4 × command`, envytools' `pgraph_class_emu_d3d56.cc`),
+and sets its `VALID2` bit; with a data error it writes nothing.
+
+| Method | Registers |
+| --- | --- |
+| TEX_OFFSET, TEX_FORMAT, TEX_FILTER | TEX_OFFSET, TEX_FORMAT, TEX_CONTROL_A, TEX_FILTER of the unit (`54h` OFFSET and FILTER unit 0; FORMAT both units, texture 1 bound off); XF mode A bit 28 and B bits 2/16 (perspective without cylindrical wrap); CONFIG_C bits 16–19 |
+| COMBINE_*, COMBINE_FACTOR | RC_IN_ALPHA/RGB, RC_OUT_ALPHA/RGB of the stage, both constant colors; RC_OUT_RGB(1) bits 27 and 29:28; CONFIG_C bits 20–23 (MAP 6) |
+| BLEND | BLEND, CONFIG_B, RC_FINAL0/1 |
+| CONTROL, CONTROL1/2 | CONFIG_A, RASTER (cull, Z format), XF mode A bit 29 (origin), STENCIL_A/B |
+| TEX_COLOR_KEY, FOG_COLOR | Color key 0, FOG_COLOR |
+
+A vertex word goes to the current vertex (PIPE `4400h`), and the vertex's
+last word stores it in its ring slot (PIPE `0800h + 40h × slot`, layout in
+the [PIPE map](#pipe-map)): position words 12–15, colors 10 and 11, fog in
+word 9 as a float, texture 0 in 4, 5, 7 and texture 1 in 0, 1, 3. `48h`
+takes vertex slot `fog_tri & 15`. The RM moves the registers and both PIPE
+ranges with the channel ([PGRAPH](nvidia-nv15-pgraph.md#the-resource-managers-copy-of-a-channel)).
+
+The model writes the same registers and PIPE rows; a draw reads them back
+into the TNT's word layout and translates as [NV4](nvidia-nv4.md#direct3d)
+does, with the Celsius remaps (magnify filter 4 as linear, border address
+as clamp). Before, it kept the methods' words by channel ID outside
+PGRAPH, so the registers read 0 and a channel's draw after a switch took
+the other channel's state (`3d:D3D state across a switch`, `3d:D3D Celsius
+registers`). Not modelled:
+
+- `48h` CONFIG source mode 3 (RC_IN_ALPHA `20200000h`), which matches no
+  `54h` function, draws nothing; modes 1 and 2 (inverted alpha in
+  RC_FINAL1) draw as mode 0.
+- `48h` on NV10 draws without fog: its final combiner reads spare0 alone.
+- The bypass rows' arithmetic: the ring keeps the method's words.
+- PIPE's staging words (`4470h`) and the current vertex's colors (`4410h`,
+  `4420h`) for these classes.
 
 ### Legacy arithmetic on NV15
 
@@ -1607,7 +1646,7 @@ its context switch moves all of them.
 | `0048h` | Control word (meaning unknown) |
 | `004Ch` | Vertex state: [4:0] last active attribute, [12:8] inline position, [30:28] position within the primitive |
 | `0200h`–`02BFh` | Three vertices under assembly, 16 words each |
-| `0800h`–`0BFFh` | Ring of 16 transformed vertices, 16 words each |
+| `0800h`–`0BFFh` | Ring of 16 transformed vertices, 16 words each: the legacy classes' vertex slots |
 | `4400h`–`446Fh` | Current attributes, four words each: position, primary color, secondary color (fog in its fourth word), texture 0, texture 1, normal, weight |
 | `4470h`–`447Fh` | Staging words: last bundle command × 4, last bundle value, two staging words |
 | `6400h + 10h*r` | Transform row r (`00h`–`3Bh`), four floats |

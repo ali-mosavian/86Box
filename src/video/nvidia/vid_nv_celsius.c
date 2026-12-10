@@ -1643,6 +1643,7 @@ typedef struct {
 #define NV10_PIPE_ROW(first, field, words) { first, 1, 0x10, words, NV10_PIPE_RASTER(field), 0 }
 
 static const nv10_pipe_rows_t nv10_pipe_rows[] = {
+    { 0x0800, 16, 0x40, 16, NV10_PIPE_STATE(ring), 64 },        /* the ring of transformed vertices */
     { 0x4400, 1, 0x10, 4, NV10_PIPE_STATE(vertex.position), 0 }, /* current attributes 0, 3 to 6 */
     { 0x4430, 2, 0x10, 4, NV10_PIPE_STATE(vertex.texture), 16 },
     { 0x4450, 1, 0x10, 3, NV10_PIPE_STATE(vertex.normal), 0 },
