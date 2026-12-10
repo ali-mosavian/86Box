@@ -17,6 +17,7 @@
 #define VIDEO_VOODOO_COMMON_H
 
 #include <86box/vid_voodoo_cfg.h>
+#include <86box/vid_voodoo_dac.h>
 
 #ifdef CLAMP
 #    undef CLAMP
@@ -318,11 +319,7 @@ typedef struct voodoo_t {
     uint8_t      pci_slot;
     voodoo_cfg_t cfg; /* Voodoo Graphics, Voodoo2 */
 
-    uint8_t  dac_data[8];
-    int      dac_reg;
-    int      dac_reg_ff;
-    uint8_t  dac_readdata;
-    uint16_t dac_pll_regs[16];
+    voodoo_dac_t dac; /* Voodoo Graphics, Voodoo2 */
 
     float    pixel_clock;
     uint64_t line_time;

@@ -510,6 +510,15 @@ where a specification copies another chip's: Voodoo2 2, Voodoo3 5.
 Upstream had none of the above. The tdreg guest found each gap and
 `Voodoo.Cfg` holds them.
 
+## External DAC
+
+Voodoo Graphics and Voodoo2 reach their RAMDAC through dacData
+(`vid_voodoo_dac.c`, SST-1 5.48). A read latches the register it names
+into what fbiInit2 returns under initEnable's remap. RS 4, 5 and 7 are
+the ICS5342's PLL parameters, which Glide's DAC detection reads first.
+Upstream latched register 7 whichever was read; tdreg's init suite
+found it and `Voodoo.Dac` holds it.
+
 ## Model choices
 
 - A W whose fraction has none of its top 16 bits set is the depth
@@ -617,7 +626,7 @@ Upstream had none of the above. The tdreg guest found each gap and
   Voodoo3, and holds the buffers and pixel counters read back to a CPU
   model of the specifications.
 - `Voodoo.Cfg` holds each chip's PCI configuration space to its
-  specification.
+  specification, `Voodoo.Dac` the external DAC's registers.
 - `tests/video/guest/3dfx/tdreg` drives each chip's registers and
   commands directly on a DOS guest, with no driver, and holds them to
   the specifications. Its `pci` suite covers configuration space.

@@ -60,14 +60,14 @@ voodoodisp_log(const char *fmt, ...)
 void
 voodoo_pixelclock_update(voodoo_t *voodoo)
 {
-    int    m  = (voodoo->dac_pll_regs[0] & 0x7f) + 2;
-    int    n1 = ((voodoo->dac_pll_regs[0] >> 8) & 0x1f) + 2;
-    int    n2 = ((voodoo->dac_pll_regs[0] >> 13) & 0x07);
+    int    m  = (voodoo->dac.pll[0] & 0x7f) + 2;
+    int    n1 = ((voodoo->dac.pll[0] >> 8) & 0x1f) + 2;
+    int    n2 = ((voodoo->dac.pll[0] >> 13) & 0x07);
     float  t  = (14318184.0 * ((float) m / (float) n1)) / (float) (1 << n2);
     double clock_const;
     int    line_length;
 
-    if ((voodoo->dac_data[6] & 0xf0) == 0x20 || (voodoo->dac_data[6] & 0xf0) == 0x60 || (voodoo->dac_data[6] & 0xf0) == 0x70)
+    if ((voodoo->dac.regs[6] & 0xf0) == 0x20 || (voodoo->dac.regs[6] & 0xf0) == 0x60 || (voodoo->dac.regs[6] & 0xf0) == 0x70)
         t /= 2.0f;
 
     line_length = (voodoo->hSync & 0xff) + ((voodoo->hSync >> 16) & 0x3ff);

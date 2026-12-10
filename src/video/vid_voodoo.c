@@ -540,7 +540,7 @@ voodoo_readl(uint32_t addr, void *priv)
                 break;
             case SST_fbiInit2:
                 if (voodoo->initEnable & 0x04)
-                    temp = voodoo->dac_readdata;
+                    temp = voodoo->dac.read;
                 else
                     temp = voodoo->fbiInit2;
                 break;
@@ -869,46 +869,8 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 break;
 
             case SST_dacData:
-                voodoo->dac_reg      = (val >> 8) & 7;
-                voodoo->dac_readdata = 0xff;
-                if (val & 0x800) {
-                    //                        voodoo_log("  dacData read %i %02X\n", voodoo->dac_reg, voodoo->dac_data[7]);
-                    if (voodoo->dac_reg == 5) {
-                        switch (voodoo->dac_data[7]) {
-                            case 0x01:
-                                voodoo->dac_readdata = 0x55;
-                                break;
-                            case 0x07:
-                                voodoo->dac_readdata = 0x71;
-                                break;
-                            case 0x0b:
-                                voodoo->dac_readdata = 0x79;
-                                break;
-
-                            default:
-                                break;
-                        }
-                    } else
-                        voodoo->dac_readdata = voodoo->dac_data[voodoo->dac_readdata & 7];
-                } else {
-                    if (voodoo->dac_reg == 5) {
-                        if (!voodoo->dac_reg_ff)
-                            voodoo->dac_pll_regs[voodoo->dac_data[4] & 0xf] = (voodoo->dac_pll_regs[voodoo->dac_data[4] & 0xf] & 0xff00) | val;
-                        else
-                            voodoo->dac_pll_regs[voodoo->dac_data[4] & 0xf] = (voodoo->dac_pll_regs[voodoo->dac_data[4] & 0xf] & 0xff) | (val << 8);
-#if 0
-                        voodoo_log("Write PLL reg %x %04x\n", voodoo->dac_data[4] & 0xf, voodoo->dac_pll_regs[voodoo->dac_data[4] & 0xf]);
-#endif
-                        voodoo->dac_reg_ff = !voodoo->dac_reg_ff;
-                        if (!voodoo->dac_reg_ff)
-                            voodoo->dac_data[4]++;
-
-                    } else {
-                        voodoo->dac_data[voodoo->dac_reg] = val & 0xff;
-                        voodoo->dac_reg_ff                = 0;
-                    }
-                    voodoo_pixelclock_update(voodoo);
-                }
+                voodoo_dac_access(&voodoo->dac, val);
+                voodoo_pixelclock_update(voodoo);
                 break;
 
             case SST_scrFilter:

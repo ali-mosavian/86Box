@@ -204,6 +204,14 @@ if(BUILD_TESTING)
     )
     add_test(NAME Voodoo.Cfg COMMAND voodoo_cfg_tests)
 
+    # The external RAMDAC of Voodoo Graphics and Voodoo2, as dacData reaches it.
+    add_executable(voodoo_dac_tests vid_voodoo_dac_test.c ../../src/video/vid_voodoo_dac.c)
+    target_include_directories(voodoo_dac_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Dac COMMAND voodoo_dac_tests)
+
     # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
     find_package(Threads REQUIRED)
     add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c
