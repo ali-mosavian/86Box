@@ -1376,8 +1376,8 @@ clear_cell(const tdg_board *board, const tdg_case *c, tdg_expect *e)
     }
 }
 
-/* What feeds the pixel pipeline at a pixel: the fragment, or none. A triangle's coverage on an edge is an open
-   reading; an LFB write covers its rectangle. */
+/* What feeds the pixel pipeline at a pixel: the fragment, filled in from zero, or none. A triangle's coverage on an
+   edge is an open reading; an LFB write covers its rectangle. */
 typedef int (*fragment_fn)(const void *source, int x, int y, float sx, float sy, know *k, frag *f);
 
 static int
@@ -1402,6 +1402,7 @@ evaluate(const tdg_case *c, const tdg_board *board, fragment_fn fragment, const 
 {
     frag f;
 
+    memset(&f, 0, sizeof(f));
     if (fragment(source, x, y, sx, sy, k, &f)) {
         f.x = TDG_X + x;
         f.y = TDG_Y + y;
@@ -1513,7 +1514,6 @@ lfb_fragment(const void *source, int x, int y, float sx, float sy, know *k, frag
     (void) sx;
     (void) sy;
     (void) k;
-    memset(f, 0, sizeof(*f));
     lfb_values((const tdg_lfb *) source, x, y, &col, &depth);
     f->r   = (float) col.r;
     f->g   = (float) col.g;

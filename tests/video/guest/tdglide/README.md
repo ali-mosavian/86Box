@@ -43,6 +43,7 @@ also goes to the debug port E9h.
 | `DIFFER` | pixels differ; the log names the first one, its value and the model's |
 | `COUNTS` | the pixels match and only the counters (`grSstPerfStats`) differ |
 | `SKIP` | the board lacks what the case needs (a second TMU) |
+| `UNCHECKED` | the case asks for pixels but the model is sure of none of them, so it shows nothing |
 
 Where the specifications leave a reading open (a texel edge, a test a step from flipping, an edge pixel, the
 LOD formula), the model runs every choice and leaves out of the comparison the pixels the choice changes.

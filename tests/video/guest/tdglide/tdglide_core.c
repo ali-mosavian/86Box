@@ -16,7 +16,7 @@ struct tdg {
     int         resuming;
     int         bmp_all;
     int         list;
-    u32         n, pass, fail, counts, skip;
+    u32         n, pass, fail, counts, skip, unchecked;
     int         conv_first; /* the convention that won last, tried first */
 };
 
@@ -277,15 +277,22 @@ run_case(tdg *t, const tdg_case *c)
     }
     if (!score(&best_v))
         t->conv_first = best;
-    /* the pixels decide DIFFER; counters alone that differ are COUNTS */
+    /* the pixels decide DIFFER; counters alone that differ are COUNTS; a case that asks for pixels and has none the
+       model is sure of shows nothing, whatever its counters do */
     pixels = best_v.differ + best_v.aux_differ + best_v.mean_differ;
-    word   = pixels ? "DIFFER" : (best_v.counts_differ ? "COUNTS" : "PASS");
-    if (pixels)
+    if (pixels) {
+        word = "DIFFER";
         t->fail++;
-    else if (best_v.counts_differ)
+    } else if ((c->checks & (TDG_CHECK_COLOR | TDG_CHECK_AUX)) && !(best_v.checked + best_v.aux_checked)) {
+        word = "UNCHECKED";
+        t->unchecked++;
+    } else if (best_v.counts_differ) {
+        word = "COUNTS";
         t->counts++;
-    else
+    } else {
+        word = "PASS";
         t->pass++;
+    }
     out(t, "RESULT %lu %s %s conv=%d color=%lu/%lu aux=%lu/%lu mean=%lu counts=%s in=%lu/%lu out=%lu/%lu "
            "chroma=%lu/%lu z=%lu/%lu a=%lu/%lu ms=%lu",
         t->n, c->id, word, best, best_v.differ, best_v.checked, best_v.aux_differ, best_v.aux_checked,
@@ -484,7 +491,8 @@ tdg_main(int argc, char **argv)
         out(&t, "SUITE %s", tdg_suites[i].name);
         tdg_suites[i].make(&t, emit, &base);
     }
-    out(&t, "TDGLIDE DONE cases=%lu pass=%lu differ=%lu counts=%lu skip=%lu", t.n, t.pass, t.fail, t.counts, t.skip);
+    out(&t, "TDGLIDE DONE cases=%lu pass=%lu differ=%lu counts=%lu skip=%lu unchecked=%lu", t.n, t.pass, t.fail, t.counts,
+        t.skip, t.unchecked);
     if (!t.list)
         tdg_glide_close();
     if (t.log)
