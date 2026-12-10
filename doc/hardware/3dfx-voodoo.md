@@ -183,6 +183,11 @@ established.
   Voodoo3's Glide 2 sends a narrow 8-bit mip level's last bytes so, and
   the whole word overwrote the level beside it. Found by tdglide's
   texmem suite on a Voodoo3.
+- CMDFIFO packet 5 base address. The chip takes the 32-bit word the
+  address lies in (the Voodoo3 spec, 12.1.8, has it aligned; MAME's
+  packet_type_5 drops the low two bits). Both command FIFOs wrote from
+  the byte address, across two words. Voodoo3's Glide 2 sends such
+  bases (below). Found by tdglide's texmem suite on a Voodoo3.
 
 ## SLI
 
@@ -588,6 +593,11 @@ the layout and both orders.
   largest level. The bases grTexMultibaseAddress writes only take part
   in drawing. Found in each grTexDownloadMipMapLevelPartial and
   grTexMultibaseAddress decompile; the tdglide texmem suite agrees.
+- Voodoo3's Glide 2 sends a 16-bit level two texels wide from a first
+  row t at its base plus 2t bytes, though a row takes 4
+  (_grTexDownload_Default_16_2), so a grTexDownloadMipMapLevelPartial
+  from a row past 0 lands at row t / 2, off a word for an odd t. Found
+  in the decompile; tdglide models it.
 - grTexCombine and grTexMipMapMode of every Glide 2 add tLOD's lod_odd
   to what grTexSource's evenOdd set when the unit is trilinear
   (lodBlend) and its colour combine zeroes the other input with a

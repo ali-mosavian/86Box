@@ -2185,6 +2185,26 @@ check_packet5_byte_disables(voodoo_t *voodoo)
     fifo_events_destroy(voodoo);
 }
 
+/* A packet 5's base address names a 32-bit word (Voodoo3 spec 12.1.8: it must be aligned): the chip drops its low
+   two bits, as MAME's packet_type_5 does. Voodoo3's Glide 2 sends a 16-bit two-texel-wide level's rows from a first
+   row past 0 at 2 bytes a row, so the base of such a band is off a word. Through each command FIFO. */
+static void
+check_packet5_word_base(voodoo_t *voodoo)
+{
+    const uint32_t at     = 0x100000u;
+    const uint32_t off[4] = { (2u << 3) | 5u, at + 6, 0xa1a2a3a4u, 0xb1b2b3b4u };
+
+    fifo_events_create(voodoo);
+    for (int second = 0; second < 2; second++) {
+        memset(voodoo->fb_mem + at, 0x55, 16);
+        run_cmdfifo(voodoo, second, off, 4);
+        if ((load32(voodoo->fb_mem, at) != 0x55555555u) || (load32(voodoo->fb_mem, at + 4) != 0xa1a2a3a4u)
+            || (load32(voodoo->fb_mem, at + 8) != 0xb1b2b3b4u) || (load32(voodoo->fb_mem, at + 12) != 0x55555555u))
+            fail("packet 5: a base off a word did not write the words from the word it lies in");
+    }
+    fifo_events_destroy(voodoo);
+}
+
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
    pixels from 8 before the end, and a copy of 16 from there. */
 static void
@@ -3372,6 +3392,7 @@ main(int argc, char **argv)
         check_banshee_host_rows_wait(voodoo);
         check_fifo_draws_waiting_rows(voodoo);
         check_packet5_byte_disables(voodoo);
+        check_packet5_word_base(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_video_in(voodoo);
         check_banshee_2d(voodoo);

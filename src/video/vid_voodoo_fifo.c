@@ -410,6 +410,14 @@ packet5_kept(uint32_t header, int word, int words)
     return kept;
 }
 
+/*A packet 5's base address: a 32-bit word, the low two bits dropped (Voodoo3 spec 12.1.8 has it aligned; MAME's
+  packet_type_5 takes it so)*/
+static uint32_t
+packet5_base(uint32_t word)
+{
+    return word & 0xfffffc;
+}
+
 /*One word of a packet 5 into its space (header bits 31:30), the bytes kept alone*/
 static void
 packet5_write(voodoo_t *voodoo, uint32_t space, uint32_t addr, uint32_t val, uint32_t kept)
@@ -787,7 +795,7 @@ voodoo_fifo_thread(void *param)
 
                 case 5:
                     num  = (header >> 3) & 0x7ffff;
-                    addr = cmdfifo_get(voodoo) & 0xffffff;
+                    addr = packet5_base(cmdfifo_get(voodoo));
                     if (!num)
                         num = 1;
                     for (int word = 0; word < num; word++, addr += 4)
@@ -1040,7 +1048,7 @@ voodoo_fifo_thread(void *param)
 
                 case 5:
                     num  = (header >> 3) & 0x7ffff;
-                    addr = cmdfifo_get_2(voodoo) & 0xffffff;
+                    addr = packet5_base(cmdfifo_get_2(voodoo));
                     if (!num)
                         num = 1;
                     for (int word = 0; word < num; word++, addr += 4)
