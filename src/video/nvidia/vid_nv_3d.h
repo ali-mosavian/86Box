@@ -94,12 +94,15 @@ typedef struct {
 } nv4_texture_state_t;
 
 /* The Direct3D state classes 54h and 55h draw with, in their methods' words: what nv_d3d_translate takes. On the TNT
-   and TNT2 nv4_d3d_view gathers it from PGRAPH's registers. */
+   and TNT2 nv4_d3d_view gathers it from PGRAPH's registers. On the GeForce 256 family the legacy classes' colour
+   comes from the register combiners their methods set (`combiner`, enabled), fog and specular included, in place of
+   the texture function and the combine words. */
 typedef struct {
     nv4_texture_state_t texture[2];
     uint32_t key, blend, control, fog;
     uint32_t combine_alpha[2], combine_color[2], combine_constant;
     uint32_t stencil_func, stencil_operation;
+    nv10_combiner_t combiner;
 } nv4_triangle_state_t;
 
 /* The TNT and TNT2's Direct3D registers, which classes 54h, 55h and 48h write and the resource managers save and

@@ -4032,6 +4032,52 @@ test_3d_d3d0_origins(void)
     }
 }
 
+/* 48h's source modes (CONFIG bits 11:10) on the GeForce 256, which draws them with the register combiners CONFIG sets
+   (envytools' MthdEmuEmuD3D0Config): a white A1R5G5B5 texel of alpha 0 times a red vertex of alpha FFh, its alpha the
+   texel's times the vertex's (bit 8), blended by the source alpha over blue. Mode 0 leaves the blue; mode 3 (RC_IN_ALPHA
+   20200000h) takes alpha 1 and draws red; mode 2 (RC_FINAL1 bit 13) inverts the alpha, red too; mode 1 (bits 13 and 5,
+   NV3's COLOR_INVERSE) the colour as well, cyan. The vertex's fog byte, 0, and a green fog colour: the final combiner
+   reads spare 0 alone (RC_FINAL0 Ch), so nothing is fogged. Before, mode 3 matched no 54h texture function and drew
+   nothing, and modes 1 and 2 drew as mode 0. */
+static void
+test_3d_d3d0_source_modes(void)
+{
+    static const float    corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const uint16_t want[4]       = { 0x001f, 0x03ff, 0x7c00, 0x7c00 };
+
+    if (tnt->board != NV3_RIG_GEFORCE256)
+        return; /* the TNT keeps the mode in MISC32_3 alone (pgraph_class_d3d56.cc); the GeForce2 GTS has no 48h */
+    for (unsigned mode = 0; mode < 4; mode++) {
+        nv3_rig_t *r = d3d0_setup();
+        for (uint32_t a = 0; a < 64 * 128; a += 4)
+            put32(r, a, 0x001f001fu);
+        for (unsigned texel = 0; texel < 16; texel += 2)
+            put32(r, 0x8000 + texel * 2, 0x7fff7fff);
+        nv4_method(r, 1, 0x304, 0x8000);
+        nv4_method(r, 1, 0x308, 2u << 24 | 2u << 28);
+        nv4_method(r, 1, 0x30c, 0);
+        nv4_method(r, 1, 0x310, 0x0000ff00);
+        nv4_method(r, 1, 0x314, 0x040811f0u | mode << 10);
+        nv4_method(r, 1, 0x318, 0x800);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x1000 + v * 0x20;
+            nv4_method(r, 1, base, v == 2 ? 0x00222012u : v * 0x111111u);
+            nv4_method(r, 1, base + 4, 0xffff0000);
+            nv4_method(r, 1, base + 8, f32(corners[v][0]));
+            nv4_method(r, 1, base + 12, f32(corners[v][1]));
+            nv4_method(r, 1, base + 16, f32(0.5f));
+            nv4_method(r, 1, base + 20, f32(1.0f));
+            nv4_method(r, 1, base + 24, f32(0.5f));
+            nv4_method(r, 1, base + 28, f32(0.5f));
+        }
+        CHECK(vram16_at(r, 12 * 128 + 16 * 2) == want[mode] && vram16_at(r, 44 * 128 + 44 * 2) == 0x001f,
+              "source mode %u: (16, 12) %04x, want %04x; (44, 44) %04x", mode, vram16_at(r, 12 * 128 + 16 * 2),
+              want[mode], vram16_at(r, 44 * 128 + 44 * 2));
+        CHECK(!rd(r, 0x400100), "source mode %u: INTR %08x", mode, rd(r, 0x400100));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The GeForce 256 has the TNT's triangle classes under its own numbers too: 94h (D3D5) and 95h (D3D6) beside 54h and 55h
    (envytools' hardware test). Utah-GLX (Debian 3.0) creates 94h on the GeForce 256 and its first method (300h) was
    refused: glxgears stopped at a black window. 94h draws nv4_d3d_triangle's red triangle; 95h, whose combiners are
@@ -9319,6 +9365,7 @@ static const test_t threed_tests[] = {
     { "swizzled target",     test_3d_swizzled_target     },
     { "D3D0 triangle",       test_3d_d3d0_triangle       },
     { "D3D0 texel origins",  test_3d_d3d0_origins        },
+    { "D3D0 source modes",   test_3d_d3d0_source_modes   },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },
     { "D3D methods",         test_3d_d3d_methods         },
     { "STATE3D check",       test_3d_state3d_check       },

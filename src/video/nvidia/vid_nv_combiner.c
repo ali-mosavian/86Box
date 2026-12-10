@@ -71,6 +71,17 @@ nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc)
     rc->final.f         = nv10_combiner_input(regs->final[1] >> 16);
     rc->final.g         = nv10_combiner_input(regs->final[1] >> 8);
     rc->final.clamp_sum = !!(regs->final[1] & 0x80);
+    /* RC_FINAL1 bit 5: the final combiner reads spare 0's colour inverted. NV3's 48h sets it with bit 13 (G inverted)
+       for source mode 1, COLOR_INVERSE (rnndb nv3_3d.xml), and PGRAPH with bit 13 where 55h's last stage complements
+       its colour (envytools' MthdEmuEmuD3D0Config, pgraph_celsius_icmd): a reading of the model, which no hardware
+       test covers. */
+    if (regs->final[1] & 0x20) {
+        gfx3d_rc_input_t *const inputs[6] = { &rc->final.a, &rc->final.b, &rc->final.c,
+                                              &rc->final.d, &rc->final.e, &rc->final.f };
+        for (unsigned int i = 0; i < 6; i++)
+            if (inputs[i]->reg == GFX3D_RC_SPARE0 && !inputs[i]->alpha)
+                inputs[i]->mapping ^= 1;
+    }
     /* RC_OUT_RGB(1) bit 27, which PGRAPH sets from the legacy classes' BLEND MASK_BIT MSB (envytools
        pgraph_class_emu_d3d56): clear, the mux tests spare 0 alpha's lowest bit */
     rc->mux_lsb = !(regs->output_color[1] & (1u << 27));

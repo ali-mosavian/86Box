@@ -299,6 +299,19 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
     }
     if (nv_d3d_stencil_enabled(state, multitexture))
         nv_d3d_stencil(state, st);
+    if (state->combiner.enabled) {
+        /* the GeForce 256 family: its combiners, which fog and add the specular colour in the final stage, and
+           CONFIG_A's colour writes; each bound texture's colour key */
+        st->register_combine = 1;
+        nv10_combiner_decode(&state->combiner, &st->register_combiner);
+        st->fog = st->specular = 0;
+        st->color_write_mask = nv_d3d_write_mask(st->color_format, state->control);
+        for (unsigned unit = 0; unit < 2; unit++)
+            if ((units & (1u << unit)) && (state->texture[unit].format & 4))
+                nv_texture_key(&st->texture[unit], state->key);
+        st->color_write_mask &= ~kept;
+        return 1;
+    }
     if (multitexture) {
         st->register_combine = 1;
         nv4_combiner_decode(state->combine_alpha, state->combine_color, state->combine_constant,
@@ -409,7 +422,8 @@ nv4_d3d_vertex(nv_t *d, unsigned index, int multitexture)
    and a vertex's last word stores it in a slot of the ring of transformed vertices (PIPE 0800h), as envytools'
    pgraph_class_emu_d3d56.cc has it. NVIDIA's resource managers save and load the registers and PIPE with a channel
    (6.50 moves PIPE 0800h and 4400h for a channel with 94h or 95h objects). A draw reads the state back from the
-   Celsius registers in the legacy classes' terms (nv10_d3d_view) and its vertices from the ring. */
+   Celsius registers in the legacy classes' terms (nv10_d3d_view), its colour from the register combiners
+   (nv10_d3d_combiner), and its vertices from the ring. */
 
 /* Bundle command `command`'s register, 400E00h + 4 x command (envytools' pgraph_celsius_icmd). */
 enum {
@@ -473,39 +487,43 @@ static const uint32_t nv10_d3d5_functions[9][2] = {
     [7] = { 0x18200000, 0x08200000 }, [8] = { 0x14200000, 0x08200420 }
 };
 
-/* A 55h combine word of `stage`'s Celsius words (envytools' MthdEmuD3D6CombineControl the other way): each input's
-   register as its source (1 ZERO, the constants 2 CONSTANT, the primary colour 3, spare 0 in stage 1 4 PREVIOUS,
-   texture 0 5, texture 1 6, any other ZERO), its INVERSE from the mapping's low bit and in a colour word its ALPHA;
-   MAP 6 where CONFIG_C's complement bit is set, 5 for the mux, else as the output's shift and bias. */
-static uint32_t
-nv10_d3d_combine_word(uint32_t input, uint32_t output, unsigned stage, int color, int complement)
+/* The combiners as PGRAPH passes the legacy classes' words on (envytools' pgraph_celsius_icmd). Those 55h and 95h
+   send change with CONFIG_C: stage 1's inputs from spare 0 inverted where stage 0 complements (bits 20 + c) and stage
+   1 does not pass it on (bits 18 + c), RC_FINAL1 bit 13 for the alpha and bit 5 for the colour where the last stage
+   that runs complements. The registers keep the words as sent. Combiners no method or load set, all 0, leave the
+   colour to the texture function, as Celsius' own draws do (nv10_celsius_translate). */
+static void
+nv10_d3d_combiner(nv_t *d, int multitexture, nv10_combiner_t *combiner)
 {
-    static const uint8_t sources[16] = { 1, 2, 2, 1, 3, 1, 1, 1, 5, 6, 1, 1, 1, 1, 1, 1 };
-    static const uint8_t maps[8]     = { 1, 4, 2, 7, 3, 1, 1, 1 };
-    uint32_t             word        = 0;
-    for (unsigned arg = 0; arg < 4; arg++) {
-        const unsigned field  = (input >> (24 - 8 * arg)) & 0xff;
-        const unsigned source = stage && (field & 15) == 12 ? 4 : sources[field & 15];
-        word |= (((field >> 5) & 1) | (color && (field & 0x10) ? 2u : 0) | source << 2) << (8 * arg);
+    const uint32_t config_c = nv10_celsius_register_read(d, NV10_D3D_CONFIG_C, 0);
+    *combiner = d->graph.celsius.current.raster.combiner;
+    if (!multitexture || !combiner->enabled)
+        return;
+    for (unsigned color = 0; color < 2; color++) {
+        uint32_t *input = color ? &combiner->input_color[1] : &combiner->input_alpha[1];
+        if (((config_c >> (20 + color)) & 1) && !((config_c >> (18 + color)) & 1))
+            for (unsigned arg = 0; arg < 4; arg++)
+                if (((*input >> (8 * arg)) & 15) == 0xc)
+                    *input ^= 1u << (8 * arg + 5);
     }
-    return word | (uint32_t) (complement ? 6 : (output & 0x4000) ? 5 : maps[(output >> 15) & 7]) << 29;
+    if (((config_c >> 23) & 1) || ((config_c >> 19) & (config_c >> 21) & 1))
+        combiner->final[1] |= 0x20;
+    if (((config_c >> 22) & 1) || ((config_c >> 18) & (config_c >> 20) & 1))
+        combiner->final[1] |= 0x2000;
 }
 
 /* The legacy classes' state as the Celsius registers hold it, in their terms (nv4_triangle_state_t), for
-   nv_d3d_translate. A texture whose TEX_CONTROL_A bit 30 is clear has no FORMAT, so no DMA object; the texture
-   function of 54h is the one whose stage 0 words the combiners hold, none for others; BLEND's specular and fog come
-   from the final combiner, CONTROL's cull and FLOAT Z from RASTER and its origin from XF mode A bit 29. */
+   nv_d3d_translate, with the combiners that make its colour (nv10_d3d_combiner); 55h's or 95h's with `multitexture`.
+   A texture whose TEX_CONTROL_A bit 30 is clear has no FORMAT, so no DMA object. BLEND's mask bit comes from
+   RC_OUT_RGB(1) bit 27, its shading and perspective from CONFIG_B; CONTROL's cull and FLOAT Z from RASTER and its
+   origin from XF mode A bit 29. */
 static void
-nv10_d3d_view(nv_t *d, nv4_triangle_state_t *state)
+nv10_d3d_view(nv_t *d, int multitexture, nv4_triangle_state_t *state)
 {
     const uint32_t config_a = nv10_d3d_get(d, NV10_D3D_CONFIG_A), config_b = nv10_d3d_get(d, NV10_D3D_CONFIG_B);
     const uint32_t raster = nv10_d3d_get(d, NV10_D3D_RASTER), blend = nv10_d3d_get(d, NV10_D3D_BLEND);
-    const uint32_t final = nv10_d3d_get(d, NV10_D3D_RC_FINAL), stencil = nv10_d3d_get(d, NV10_D3D_STENCIL_A);
-    const uint32_t config_c = nv10_celsius_register_read(d, NV10_D3D_CONFIG_C, 0);
-    const int      fog = (final >> 24) == 0x13;
-    const unsigned color = fog ? (final >> 16) & 0xff : final & 0xff;
-    const unsigned cull  = !(raster & (1u << 28)) ? 1 : ((raster >> 21) & 3) == 1 ? 2 : 3;
-    unsigned       function = 0;
+    const uint32_t stencil = nv10_d3d_get(d, NV10_D3D_STENCIL_A);
+    const unsigned cull = !(raster & (1u << 28)) ? 1 : ((raster >> 21) & 3) == 1 ? 2 : 3;
     memset(state, 0, sizeof(*state));
     for (unsigned unit = 0; unit < 2; unit++) {
         nv4_texture_state_t *texture = &state->texture[unit];
@@ -519,27 +537,12 @@ nv10_d3d_view(nv_t *d, nv4_triangle_state_t *state)
                               (code > 15 ? 15 : code) << 8 | (format & 0xfffff000u);
         texture->filter = (filter & 0x77000000u) | ((filter >> 5) & 0xff) << 16;
     }
-    for (unsigned stage = 0; stage < 2; stage++) {
-        /* CONFIG_C bits 20-23: MAP 6 in stage 0's alpha and colour words, then stage 1's */
-        const unsigned complement = config_c >> (20 + 2 * stage);
-        state->combine_alpha[stage] = nv10_d3d_combine_word(nv10_d3d_get(d, NV10_D3D_RC_IN_ALPHA + stage),
-                                                            nv10_d3d_get(d, NV10_D3D_RC_OUT_ALPHA + stage), stage, 0,
-                                                            complement & 1);
-        state->combine_color[stage] = nv10_d3d_combine_word(nv10_d3d_get(d, NV10_D3D_RC_IN_COLOR + stage),
-                                                            nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + stage), stage, 1,
-                                                            (complement >> 1) & 1);
-    }
-    for (unsigned f = 1; f <= 8 && !function; f++)
-        if (nv10_d3d_get(d, NV10_D3D_RC_IN_ALPHA) == nv10_d3d5_functions[f][0] &&
-            nv10_d3d_get(d, NV10_D3D_RC_IN_COLOR) == nv10_d3d5_functions[f][1])
-            function = f;
+    nv10_d3d_combiner(d, multitexture, &state->combiner);
     state->key = nv10_d3d_get(d, NV10_D3D_COLOR_KEY);
-    state->combine_constant = nv10_d3d_get(d, NV10_D3D_RC_FACTOR);
     state->fog = nv10_d3d_get(d, NV10_D3D_FOG_COLOR);
-    state->blend = function | ((nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + 1) & (1u << 27)) ? 0x20 : 0x10) |
-                   ((config_b & 0x80) ? 0x80 : 0x40) | (config_b & 0x40) << 2 | (color == 0xe ? 1u << 12 : 0) |
-                   (uint32_t) fog << 16 | (blend & 8) << 17 | (((blend >> 4) + 1) & 15) << 24 |
-                   (((blend >> 8) + 1) & 15) << 28;
+    state->blend = ((nv10_d3d_get(d, NV10_D3D_RC_OUT_COLOR + 1) & (1u << 27)) ? 0x20 : 0x10) |
+                   ((config_b & 0x80) ? 0x80 : 0x40) | (config_b & 0x40) << 2 | (blend & 8) << 17 |
+                   (((blend >> 4) + 1) & 15) << 24 | (((blend >> 8) + 1) & 15) << 28;
     state->control = (config_a & 0x3fc050ffu) | (((config_a >> 8) + 1) & 15) << 8 |
                      (nv10_celsius_register_read(d, NV10_D3D_XF_A, 0) & (1u << 29) ? 0 : 1u << 13) |
                      (((config_a >> 16) + 1) & 15) << 16 | cull << 20 | ((raster & (1u << 29)) ? 2u : 1u) << 30;
@@ -580,6 +583,7 @@ static void
 nv4_d3d_view(nv_t *d, nv4_triangle_state_t *state)
 {
     const nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
+    memset(state, 0, sizeof(*state));
     for (unsigned unit = 0; unit < 2; unit++) {
         state->texture[unit].offset = regs->copy[NV4_D3D_MISC32_0 + unit];
         state->texture[unit].format = regs->tex_format[unit];
@@ -596,12 +600,12 @@ nv4_d3d_view(nv_t *d, nv4_triangle_state_t *state)
     state->stencil_operation = regs->stencil_op;
 }
 
-/* What a draw takes, from PGRAPH's registers. */
+/* What a draw of 55h (`multitexture`) or another legacy class takes, from PGRAPH's registers. */
 static void
-nv_d3d_source(nv_t *d, nv_d3d_source_t *source)
+nv_d3d_source(nv_t *d, int multitexture, nv_d3d_source_t *source)
 {
     if (d->chip->celsius) {
-        nv10_d3d_view(d, &source->state);
+        nv10_d3d_view(d, multitexture, &source->state);
         source->ring = (const uint32_t (*)[16]) d->graph.celsius.current.ring;
         return;
     }
@@ -725,7 +729,7 @@ static void
 nv_d3d_draw(nv_t *d, unsigned subchannel, int multitexture, unsigned type, uint32_t indices)
 {
     nv_d3d_source_t source;
-    nv_d3d_source(d, &source);
+    nv_d3d_source(d, multitexture, &source);
     const nv4_triangle_state_t *state = &source.state;
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = nv_target_pixel_bytes(format);
@@ -1844,7 +1848,7 @@ nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
     nv_d3d_source_t source;
     (void) channel;
-    nv_d3d_source(d, &source);
+    nv_d3d_source(d, 0, &source);
     const nv4_triangle_state_t *state = &source.state;
     const uint32_t              dmas  = nv_pgraph_object(d, subchannel)[2];
     pclog("NV4 D3D method=%04x texture0 format=%08x filter=%08x offset=%08x texture1 format=%08x offset=%08x "

@@ -500,7 +500,7 @@ texture unit 0's environment color and constant 1 for unit 1's.
 | Mux | Bit 14: SUM = spare0 alpha < 0.5 ? AB : CD. |
 | Bias, scale | Bit 15 subtracts 0.5; bits 17:16 scale by 1, 2, 4 or 1/2. Bias with scale 4 or 1/2 is invalid. |
 | Stage count | `0284h` bits 29:28: number of general stages, 1 or 2. Bit 27 is the mux select: set, the mux tests spare0 alpha's top bit, clear its lowest, as PGRAPH copies the legacy classes' BLEND MASK_BIT MSB into it (envytools `pgraph_class_emu_d3d56`). NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau set it, NVIDIA's Direct3D driver (45.23, 71.84) clears it, and neither NVIDIA driver sets the mux bit. In `0280h` bits 29:27 must be 0. |
-| Clamp | RC_FINAL1 bit 7 clamps spare0 + secondary to [0, 1]. Bits 6:5 are stored, meaning unknown; bits 4:0 must be 0. |
+| Clamp | RC_FINAL1 bit 7 clamps spare0 + secondary to [0, 1]. Bits 6:5 are stored; bits 4:0 must be 0. The model reads bit 5 as spare0's colour inverted where the final combiner reads it: `48h` sets it with bit 13 (G inverted) for source mode 1, NV3's COLOR_INVERSE (rnndb `nv3_3d.xml`), and PGRAPH sets it where `95h`'s last stage complements its colour (envytools' `pgraph_celsius_icmd`). No hardware test covers it. |
 
 ### Configuration, lighting model and fog methods
 
@@ -1475,15 +1475,26 @@ ranges with the channel ([PGRAPH](nvidia-nv15-pgraph.md#the-resource-managers-co
 The model writes the same registers and PIPE rows; a draw reads them back
 into the TNT's word layout and translates as [NV4](nvidia-nv4.md#direct3d)
 does, with the Celsius remaps (magnify filter 4 as linear, border address
-as clamp). Before, it kept the methods' words by channel ID outside
+as clamp), but for the colour: the register combiners compute it, fog and
+specular in the final stage, as the methods set them. `55h` and `95h`
+words pass on as `pgraph_celsius_icmd` changes them with CONFIG_C: stage
+1's spare0 inputs inverted where stage 0 complements and stage 1 runs,
+RC_FINAL1 bits 13 and 5 where the last stage that runs complements; the
+registers keep the words as sent. With the specular color added (final
+input `0Eh`), a complement's inversion is not applied. Combiners no method
+or load set, all 0, leave the colour to the texture function, as the
+model's own Celsius draws do. So `48h`'s source mode 3 (RC_IN_ALPHA
+`20200000h`) draws alpha 1, modes 2 and 1 invert the alpha (RC_FINAL1 bit
+13), mode 1 the colour too (bit 5), and `48h` draws without fog on NV10:
+its final combiner reads spare0 alone (`3d:D3D0 source modes`). Before,
+mode 3 matched no `54h` texture function and drew nothing, and modes 1 and
+2 drew as mode 0.
+
+Before that, the model kept the methods' words by channel ID outside
 PGRAPH, so the registers read 0 and a channel's draw after a switch took
 the other channel's state (`3d:D3D state across a switch`, `3d:D3D Celsius
 registers`). Not modelled:
 
-- `48h` CONFIG source mode 3 (RC_IN_ALPHA `20200000h`), which matches no
-  `54h` function, draws nothing; modes 1 and 2 (inverted alpha in
-  RC_FINAL1) draw as mode 0.
-- `48h` on NV10 draws without fog: its final combiner reads spare0 alone.
 - The bypass rows' arithmetic: the ring keeps the method's words.
 - PIPE's staging words (`4470h`) and the current vertex's colors (`4410h`,
   `4420h`) for these classes.
@@ -2171,7 +2182,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   the border color of CLAMP_TO_BORDER and GL_CLAMP; color-key filtering at a keyed texel's edge
   and TEX_ENABLE CULL 4.
 - `96h:0290h` bits, `96h:0238h`, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
-  RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
+  RC_FINAL1 bits 6:5 (bit 5 as the model reads it above), VIEWPORT_CLIP_MODE semantics.
   The legacy translation suggests meanings: `0290h` bits 0 and 12 fill the
   CONFIG_A and RASTER bits of CONTROL's stencil write and FLOAT Z (bit 16, Z
   perspective, is the W buffer). The combiner's bit 27 receives the `54h`
