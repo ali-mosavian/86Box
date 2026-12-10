@@ -897,6 +897,10 @@ static void case_illegal_48(nvc *n)
 {
     u32 h;
     nvc_case_begin(n, "48-illegal-nv15");
+    if (nvc_rm_replays(n, 0x48, 0x304)) {
+        nvc_case_skip(n, "the RM replays it on a subchannel it never sets, and on the object's own for good");
+        return;
+    }
     h = nvc_object_get(n, 0x48, IDX);
     if (!h) {
         nvc_case_skip(n, "class refused");
@@ -1018,8 +1022,8 @@ static void s_nvcpg(nvc *n, int phase)
     case_limit_color(n);
     case_read_protection(n);
     case_jump_mid(n);
-    if (on(n, C15) && !nvc_streq(n->driver, "5.32"))
-        case_illegal_48(n); /* 5.32's boot froze on 48h */
+    if (on(n, C15))
+        case_illegal_48(n);
     if (on(n, CNV10))
         case_celsius_vtx_dma(n);
     case_unknown_handle(n);

@@ -158,6 +158,7 @@ u32  nvc_object_get(nvc *n, u32 cls, u32 index);
 u32  nvc_object_try(nvc *n, u32 cls, u32 index); /* the same, for an object the case can do without */
 u32  nvc_object_status(nvc *n, u32 cls, u32 index);
 void nvc_object_free(nvc *n, u32 cls);        /* frees every object of the class in this channel */
+int  nvc_rm_replays(const nvc *n, u32 cls, u32 method); /* the RM may replay the trapped method for good */
 nvc_object *nvc_object_rec(nvc *n, u32 handle);
 void nvc_bind(nvc *n, unsigned subc, u32 handle);
 void nvc_m(nvc *n, unsigned subc, u32 mthd, u32 data);

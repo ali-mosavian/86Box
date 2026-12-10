@@ -124,6 +124,19 @@ int nvc_streq(const char *a, const char *b)
     return *a == *b;
 }
 
+/* 3.68 and 5.32 replay some methods PGRAPH traps as outside the class through PFIFO CACHE0, on the subchannel a word
+   of their object record names, a word they never write (doc/hardware/nvidia-nv15-pfifo.md). On the object's own
+   subchannel the method traps again and the RM replays it for good, so cases leave those methods out there. The
+   methods are the ones their traces showed replayed; the others they drop. */
+int nvc_rm_replays(const nvc *n, u32 cls, u32 method)
+{
+    if (nvc_streq(n->driver, "3.68"))
+        return cls == 0x56 && (method == 0xD40 || (method >= 0x72C && method <= 0x734));
+    if (nvc_streq(n->driver, "5.32"))
+        return (cls == 0x56 && method == 0xD40) || (cls == 0x48 && method == 0x304);
+    return 0;
+}
+
 float nvc_sqrt(float x)
 {
     float r;

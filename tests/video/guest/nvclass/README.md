@@ -185,8 +185,9 @@ object as on NV10. What else differs from NV10:
   Windows RMs still had it on (the Linux RM's did not), so the 56h case runs before the 96h cases.
 - The 58h-5Bh rule is as on NV4 on every RM, 5.32 included. 71.84, 71.89 and the Linux RM refuse 36h, 66h and 76h.
   71.89 takes 80h-87h as device classes (1Dh); the Linux RM refuses them.
-- Every RM grants 48h, but PGRAPH has none: its methods raise ILLEGAL, after which 5.32 froze the guest, so
-  `48-flat` skips. 5Ah keeps 93h out as on NV10, 5.32 with status 5.
+- Every RM grants 48h, but PGRAPH has none: its methods raise ILLEGAL, so `48-flat` skips. 5.32 replays 0304h
+  through CACHE0 and may do so for good (`nvc_rm_replays`), so `48-illegal-nv15` skips there. 5Ah keeps 93h out as
+  on NV10, 5.32 with status 5.
 
 ## TNT matrix
 

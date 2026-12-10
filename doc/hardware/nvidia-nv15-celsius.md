@@ -1993,10 +1993,12 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   `56h:072Ch`–`0734h` among them, on the subchannel their object record
   names. On an empty subchannel the replay raises ILLEGAL_MTHD on class 0,
   the handler finds no object and the channel goes on (traces: subchannel 1
-  on 5.32, 6 or 7 on 3.68). 3.68 never sets that word; when it names the
-  object's own subchannel (0 in one 3.68 NV10 run), the replay raises the
-  same error and 3.68 replays it for good. Before CACHE0 was modelled, every
-  replay waited for good.
+  or 5 on 5.32, 6 or 7 on 3.68). Neither RM sets that word; when it names
+  the object's own subchannel (0 in one 3.68 NV10 run), the replay raises the
+  same error and the RM replays it for good. The class programs leave out
+  the methods those RMs replay (3.68: `56h:0D40h`, `56h:072Ch`–`0734h`;
+  5.32: `56h:0D40h`, `48h:0304h`). Before CACHE0 was modelled, every replay
+  waited for good.
 - Vertex arrays accept types 0, 1, 2 and 4, with packed types 0 and 4 on
   primary and secondary color only. A format word of 0 is accepted for every
   attribute. Quads split into two triangles and a polygon becomes a fan.

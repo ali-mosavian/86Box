@@ -194,10 +194,11 @@ object's instance with VALID, ENGINE the subchannel's engine, DATA, METHOD and
 PULL0 1. Then they poll STATUS until EMPTY and write PULL0 0 (9x `nvcore`
 `C002593Dh` in 3.68, `C0021F8Eh` in 5.32). The handler turns FIFO access on
 after the replay, so the puller must hand CACHE0's method to PGRAPH with the
-access off. The subchannel comes from word 3 of the RM's object record, which
-3.68 never writes: its records come from `_HeapAllocate` without zeroing, so
-the replay lands on whatever subchannel the heap held. 6.50, 29.57 and the
-71.x RMs only disable CACHE0 (`nvHalFifoControl_NV04`).
+access off. The subchannel comes from word 3 of the RM's object record,
+which neither RM writes (the records come from `_HeapAllocate` without
+zeroing), so the replay lands on whatever subchannel the heap held (traces:
+words `6DF8h`, `1037Fh` and `28B56h` on 3.68, `1` and `ADh` on 5.32). 6.50,
+29.57 and the 71.x RMs only disable CACHE0 (`nvHalFifoControl_NV04`).
 
 The model pulls CACHE0's entry before CACHE1's, through the same RAMHT, engine
 and error rules, for the channel in PUSH1. PGRAPH takes it without FIFO access

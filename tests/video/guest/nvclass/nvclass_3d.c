@@ -2066,10 +2066,10 @@ static void c_fog_plane(nvc *n)
 }
 
 /* Direct3D's vertex fog as nvCelsiusSetFogMode writes it (XP 29.57) on pre-transformed vertices: FOG_COORD 0, 0680h
-   = (1, 1, 1), light row 28h = (0, 0, 1) through 072Ch-0734h, and the fog in the specular colour's alpha, which
-   0C8Ch (VERTEX_COL2_4I) sends, or with `array` the A byte of a 4-byte secondary colour array (attribute 2, 0D10h,
-   as nvSetCelsiusVertexFormat sets D3D's specular); the fog array stays off. v = fog + 1, so LINEAR's factor is the
-   fog, 80h: 0.5. */
+   = (1, 1, 1), light row 28h = (0, 0, 1) through 072Ch-0734h (left out where nvc_rm_replays), and the fog
+   in the specular colour's alpha, which 0C8Ch (VERTEX_COL2_4I) sends, or with `array` the A byte of a 4-byte
+   secondary colour array (attribute 2, 0D10h, as nvSetCelsiusVertexFormat sets D3D's specular); the fog array stays
+   off. v = fog + 1, so LINEAR's factor is the fog, 80h: 0.5. */
 static void c_fog_specular_alpha(nvc *n, int array)
 {
     static nvc_target t;
@@ -2083,7 +2083,8 @@ static void c_fog_specular_alpha(nvc *n, int array)
     nvc_m(n, OBJ, 0x29C, 0x2601);
     nvc_m(n, OBJ, 0x2A0, 0);
     mf3(n, 0x680, 1.0f, 1.0f, 1.0f);
-    mf3(n, 0x72C, 0, 0, 1.0f);
+    if (!nvc_rm_replays(n, celsius_class(n), 0x72C))
+        mf3(n, 0x72C, 0, 0, 1.0f);
     fog_combiner(n);
     if (array) {
         /* position XYZW floats, then primary and secondary colour bytes: a 24-byte vertex */
@@ -2624,6 +2625,10 @@ static void c_illegal(nvc *n, u32 cls, u32 method)
     celsius           c;
     u32               green = 0xFF00FF00u;
     nvc_case_begin(n, "%02X-illegal-%04X", cls, method);
+    if (nvc_rm_replays(n, cls, method)) {
+        nvc_case_skip(n, "the RM replays it on a subchannel it never sets, and on the object's own for good");
+        return;
+    }
     nvc_target_init(n, &t, NVC_S_R5G6B5, 32, 32, 0);
     nvc_target_pattern(n, &t);
     if (celsius_setup(n, &c, cls, &t, 0, 0)) {
