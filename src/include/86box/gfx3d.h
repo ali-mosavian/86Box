@@ -401,8 +401,8 @@ typedef struct gfx3d_combine_key_t {
 } gfx3d_combine_key_t;
 
 /* A texture stage's detail factor, GFX3D_SOURCE_DETAIL, as a 3dfx TMU fades in a detail texture: at the stage's level
-   of detail l, in 256ths of a level after its bias and bounds, ((lod - l) << scale) >> 8 held to max below lod, and 0
-   from lod on. */
+   of detail l, in 256ths of a level rounded down, before its bias and bounds, ((lod - l) << scale) >> 8 held to max
+   below lod, and 0 from lod on. The stage derives l from its coordinates even where its sampling needs none. */
 typedef struct gfx3d_detail_t {
     int32_t      lod;   /* in 256ths of a level */
     unsigned int scale; /* 0 to 7 */

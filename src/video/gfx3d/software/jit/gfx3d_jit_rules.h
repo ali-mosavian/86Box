@@ -79,8 +79,7 @@ extern uint32_t gfx3d_jit_dither_entry(const gfx3d_state_t *st, unsigned int row
 extern unsigned int gfx3d_jit_pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c,
                                           const gfx3d_unit_t *units[GFX3D_JIT_UNITS]);
 
-/* The unit reads the source; gives the source as it is, colour and alpha. */
-extern int gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
+/* The unit gives the source as it is, colour and alpha. */
 extern int gfx3d_jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
 
 /* Rows of the state are shaded four pixels at a time before the scalar loop takes the rest: untextured, without

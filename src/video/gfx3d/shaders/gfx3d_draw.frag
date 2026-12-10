@@ -276,11 +276,18 @@ held_level(int stage, int level)
     return min(level, max(levels(stage) - 1, 0));
 }
 
+/* the level of detail before its bias and bounds: the stage's fixed one or the derived one, as gfx3d_calculated_lod */
+float
+calculated_lod(int stage, float derived)
+{
+    return (u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived;
+}
+
 /* the biased level of detail held to at least min_lod, a NaN to it */
 float
 full_lod(int stage, float derived)
 {
-    float lod = ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+    float lod = calculated_lod(stage, derived) + u.stage_lod[stage].y;
 
     return (lod >= u.stage_lod[stage].w) ? lod : u.stage_lod[stage].w;
 }
@@ -345,14 +352,16 @@ detail(int stage, float derived, out int level, out uint fraction)
     fraction = uint((lod - floor(lod)) * 256.0);
 }
 
-/* a stage's detail factor at its level and fraction of detail, as gfx3d_combine.c forms it */
+/* a stage's detail factor at its level of detail before its bias and bounds, as gfx3d_combine.c forms it */
 uint
-detail_factor(int stage, int level, uint fraction)
+detail_factor(int stage, float lod)
 {
     ivec4 d        = u.stage_detail[stage];
-    int   distance = d.x - ((level << 8) | int(fraction));
+    float distance = float(d.x) - floor(lod * 256.0);
 
-    return (distance <= 0) ? 0u : uint(min((distance << d.y) >> 8, d.z));
+    if (!(distance > 0.0))
+        return 0u;
+    return uint(min((int(min(distance, 65536.0)) << d.y) >> 8, d.z));
 }
 
 const uint lod_thresholds[128] = uint[128](GFX3D_LOD_THRESHOLDS);
@@ -1029,6 +1038,7 @@ main()
     uvec4    texel[SH_MAX_TEXTURES];
     int      level[SH_MAX_TEXTURES];
     uint     fraction[SH_MAX_TEXTURES];
+    float    calculated[SH_MAX_TEXTURES]; /* each stage's level of detail before its bias and bounds */
     values_t v;
 
     if (clipped_out(ivec2(gl_FragCoord.xy)) || stippled_out(ivec2(gl_FragCoord.xy)))
@@ -1053,6 +1063,7 @@ main()
         if ((stage == 0) && (u.diffuse_texel != 0))
             texel[0].rgb = color.rgb;
         detail(stage, lod, level[stage], fraction[stage]);
+        calculated[stage] = calculated_lod(stage, lod);
     }
 
     v.iterated = color;
@@ -1068,7 +1079,7 @@ main()
         for (int stage = u.textures - 1; stage >= 0; stage--) {
             v.texel    = texel[stage];
             v.fraction = fraction[stage];
-            v.detail   = detail_factor(stage, level[stage], fraction[stage]);
+            v.detail   = detail_factor(stage, calculated[stage]);
             v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
         }
         v.texture  = v.next;

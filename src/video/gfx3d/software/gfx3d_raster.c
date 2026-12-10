@@ -381,11 +381,11 @@ masks_alpha(const gfx3d_state_t *st, unsigned int i)
     return (i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF);
 }
 
-/* Stage i's texel into a pixel's inputs, at a level of detail of the whole level and fraction given: under the texel
-   alpha mask, which reads the alpha of masked_by, and diffuse_texel. */
+/* Stage i's texel into a pixel's inputs, at a level of detail of the whole level and fraction given, lod before its
+   bias and bounds: under the texel alpha mask, which reads the alpha of masked_by, and diffuse_texel. */
 static sampled_t
 stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t masked_by, unsigned int level,
-            unsigned int fraction, gfx3d_inputs_t *in)
+            unsigned int fraction, float lod, gfx3d_inputs_t *in)
 {
     if (masks_alpha(st, i) && !mask_texel_alpha(st->texel_alpha_mask, masked_by, in->iterated, &texel))
         return SAMPLED_MASKED;
@@ -394,6 +394,7 @@ stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t ma
     in->texel[i]    = texel;
     in->level[i]    = level;
     in->fraction[i] = fraction;
+    in->lod[i]      = lod;
     return SAMPLED;
 }
 
@@ -458,7 +459,8 @@ sample_at(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, co
     if (luminance)
         texel = luminance_texel(texel, *luminance);
     gfx3d_texture_detail(tex, at, &level, &fraction);
-    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, at) : 0, level, fraction, in);
+    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, at) : 0, level, fraction,
+                       gfx3d_calculated_lod(tex, at), in);
 }
 
 /* A cube map's faces as a direction (x, y, z) picks them: sc, tc and ma, a component each with its sign, and the
@@ -519,7 +521,7 @@ sample_cube(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, 
         tc = 0.0f;
     }
     gfx3d_cube_face(tex, f, &face);
-    if (gfx3d_stage_needs_lod(tex)) {
+    if (gfx3d_stage_derives_lod(st, i)) {
         for (int k = 0; k < 2; k++) {
             const float dsc = (float) cube_axes[f].s_sign * g[k][cube_axes[f].s];
             const float dtc = (float) cube_axes[f].t_sign * g[k][cube_axes[f].t];
@@ -553,7 +555,7 @@ sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i,
         s /= c->w;
         t /= c->w;
     }
-    lod = gfx3d_stage_needs_lod(tex) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t, bumped ? NULL : &a) : 0.0f;
+    lod = gfx3d_stage_derives_lod(st, i) ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t, bumped ? NULL : &a) : 0.0f;
     if (!bumped)
         return sample_at(mem, st, i, tex, s, t, lod, &a, NULL, in);
     /* L' [3], of the map texel's blue */
@@ -585,7 +587,8 @@ sample_span_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3
     texel = gfx3d_sample_fixed(tex->memory ? tex->memory : mem, tex, &c, &keyed, nearest ? &masked_by : NULL, &level, &fraction);
     if (keyed)
         return SAMPLED_KEYED;
-    return stage_texel(st, 0, texel, nearest ? masked_by : texel, level, fraction, in);
+    return stage_texel(st, 0, texel, nearest ? masked_by : texel, level, fraction, (float) level + (float) fraction / 256.0f,
+                       in); /* a fixed span's level of detail, as it sampled */
 }
 
 /* The iterated depth in 16 bits, as far beyond them as it lies. */
