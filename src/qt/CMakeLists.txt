@@ -682,7 +682,10 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
 
     include(InstallRequiredSystemLibraries)
 
+    # Install scripts only know the host's platform: tell BundleUtilities
+    # the bundle is a macOS one when a Linux host cross-compiled it.
     install(CODE "
+        set(APPLE 1)
         include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
         fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\" \"${RUNTIME_PLUGINS}\" \"${DIRS}\")
