@@ -75,7 +75,8 @@ typedef struct voodoo_overlay_t {
     uint32_t        pitch;  /* bytes from a row to the next, or tiled from a band of 32 rows to the next */
     int             tiled;  /* in tiles of 128 bytes by 32 rows */
     int             format; /* vidProcCfg's overlay pixel format: 1 or 7 RGB565, 5 YUYV, 6 UYVY */
-    const uint32_t *clut;   /* RGB565 through it as a gamma ramp, its channels widened by zero low bits; NULL: bypassed */
+    const uint32_t *clut;   /* each channel through it as a gamma ramp: RGB565's widened by zero low bits, YUV's
+                               after its matrix; NULL: bypassed */
     int             x;
     int             width;
     uint32_t        src_y;

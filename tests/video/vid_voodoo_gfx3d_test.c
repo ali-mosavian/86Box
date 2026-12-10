@@ -2352,10 +2352,10 @@ yuv_channel(int64_t sum)
     return (v < 0) ? 0 : ((v > 255) ? 255 : (int) v);
 }
 
-/* The overlay's pixel at source texel (u, v), unfiltered, as a model of the Banshee's: RGB565 widened by zero low
-   bits and through its CLUT, or 4:2:2 by ITU-R BT.601 over 0 to 255 in 8 fraction bits. */
+/* The overlay's colour at source texel (u, v), before its CLUT: RGB565 widened by zero low bits, or 4:2:2 by
+   ITU-R BT.601 over 0 to 255 in 8 fraction bits. */
 static uint32_t
-banshee_overlay_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int u, int v)
+banshee_overlay_colour(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int u, int v)
 {
     if ((ov->format == 5) || (ov->format == 6)) {
         const uint32_t pair = fb_load(voodoo, banshee_address(ov->addr, ov->pitch, ov->tiled, u & ~1, v, 2), 2)
@@ -2369,14 +2369,21 @@ banshee_overlay_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int u,
             | (uint32_t) yuv_channel(256 * y + 453 * (cb - 128));
     } else {
         const uint32_t pix = fb_load(voodoo, banshee_address(ov->addr, ov->pitch, ov->tiled, u, v, 2), 2);
-        const uint32_t r   = (pix >> 8) & 0xf8;
-        const uint32_t g   = (pix >> 3) & 0xfc;
-        const uint32_t b   = (pix << 3) & 0xf8;
 
-        if (!ov->clut)
-            return (r << 16) | (g << 8) | b;
-        return (ov->clut[r] & 0xff0000) | (ov->clut[g] & 0xff00) | (ov->clut[b] & 0xff);
+        return (((pix >> 8) & 0xf8) << 16) | (((pix >> 3) & 0xfc) << 8) | ((pix << 3) & 0xf8);
     }
+}
+
+/* The overlay's pixel at source texel (u, v), unfiltered, as a model of the Banshee's: its colour, each channel then
+   through the RAMDAC's CLUT unless the overlay bypasses it (vidProcCfg bit 11), a YUV source's as well. */
+static uint32_t
+banshee_overlay_model(const voodoo_t *voodoo, const voodoo_overlay_t *ov, int u, int v)
+{
+    const uint32_t c = banshee_overlay_colour(voodoo, ov, u, v);
+
+    if (!ov->clut)
+        return c;
+    return (ov->clut[(c >> 16) & 0xff] & 0xff0000) | (ov->clut[(c >> 8) & 0xff] & 0xff00) | (ov->clut[c & 0xff] & 0xff);
 }
 
 /* Whether the overlay shows over the desktop's pixel at screen column x, by its chroma key: each channel of the
@@ -2487,8 +2494,8 @@ check_banshee_desktop(voodoo_t *voodoo)
     }
 }
 
-/* A Banshee's or a Voodoo 3's overlay row against a model of it: RGB565 through its CLUT or bypassing it, YUYV and
-   UYVY, in rows or tiles, scaled along x, keyed on desktops of each depth, in rows or tiles, pixel by pixel. And a
+/* A Banshee's or a Voodoo 3's overlay row against a model of it: RGB565, YUYV and UYVY, through its CLUT or bypassing
+   it, in rows or tiles, scaled along x, keyed on desktops of each depth, in rows or tiles, pixel by pixel. And a
    red desktop pixel and a red key range: the key compares red with red, at 16 and at 32 bpp. */
 static void
 check_banshee_overlay(voodoo_t *voodoo)
