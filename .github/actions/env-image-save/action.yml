@@ -1,0 +1,109 @@
+name: Save build environment
+description: >-
+  Pushes the environment the env-image action set up, once build.sh set up
+  its dependencies, as the image for the current inputs. Builds of main also
+  point main's image at it, which later builds of other inputs start from.
+
+inputs:
+
+  image:
+    description: The image output of the env-image action.
+    required: true
+
+  push:
+    description: Whether to push the environment as that image ("true" or "false").
+    default: "true"
+
+  main-image:
+    description: The main-image output of the env-image action, to point at the image; empty to leave it.
+    default: ""
+
+  build-cache-dir:
+    description: The build-cache-dir output of the env-image action.
+    required: true
+
+runs:
+
+  using: composite
+
+  steps:
+    # Linux runs it in the container, where build.sh's cache is
+    - name: Prepare build.sh's cache
+      id: prepare
+      if: inputs.push == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
+      run: |
+        if $BUILD_ENV_RUN sh "$GITHUB_ACTION_PATH/prepare.sh" "$BUILD_CACHE_DIR" "$IMAGE"; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Left out: package lists and downloads, which build.sh fetches again
+    # when it installs anything
+    - name: Push image
+      if: runner.os == 'Linux' && steps.prepare.outputs.ready == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        docker exec build-env sh -c 'rm -rf /var/lib/apt/lists/* /root/.cache /tmp/*'
+        docker commit --change "LABEL org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" build-env "$IMAGE"
+        docker push -q "$IMAGE" || echo "::warning::Could not push $IMAGE."
+
+    # Inactive ports are the older versions upgrades leave behind
+    - name: Pack image
+      if: runner.os == 'macOS' && steps.prepare.outputs.ready == 'true'
+      shell: bash
+      env:
+        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
+      run: |
+        if [ -n "$(/opt/local/bin/port -q echo inactive)" ]; then
+          sudo /opt/local/bin/port -N uninstall inactive
+        fi
+        sudo tar -C / -cf - \
+          --exclude opt/local/var/macports/build \
+          --exclude opt/local/var/macports/distfiles \
+          --exclude opt/local/var/macports/logs \
+          opt/local "${BUILD_CACHE_DIR#/}" | zstd -T0 -q -o "$RUNNER_TEMP/build-env.tar.zst"
+
+    # MSYS2 and build.sh's cache are both in the runner's temporary directory
+    - name: Pack image
+      if: runner.os == 'Windows' && steps.prepare.outputs.ready == 'true'
+      shell: bash
+      env:
+        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
+      run: |
+        cd "$RUNNER_TEMP"
+        tar --force-local --use-compress-program "zstd -T0" -cf build-env.tar.zst \
+          --exclude msys64/var/cache/pacman/pkg \
+          --exclude 'msys64/tmp/*' \
+          msys64 "$(basename "$BUILD_CACHE_DIR")"
+
+    - name: Push image
+      if: runner.os != 'Linux' && steps.prepare.outputs.ready == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        cd "$RUNNER_TEMP"
+        ls -lh build-env.tar.zst
+        oras push --artifact-type application/vnd.86box.build-env.v1 \
+          --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+          "$IMAGE" build-env.tar.zst:application/zstd \
+          || echo "::warning::Could not push $IMAGE."
+        rm -f build-env.tar.zst
+
+    - name: Point main's image at it
+      if: inputs.main-image != '' && (inputs.push != 'true' || steps.prepare.outputs.ready == 'true')
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        MAIN_IMAGE: ${{ inputs.main-image }}
+      run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          docker tag "$IMAGE" "$MAIN_IMAGE" && docker push -q "$MAIN_IMAGE"
+        else
+          oras tag "$IMAGE" "${MAIN_IMAGE##*:}"
+        fi || echo "::warning::Could not point $MAIN_IMAGE at $IMAGE."

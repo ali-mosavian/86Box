@@ -1,0 +1,201 @@
+name: Set up build environment
+description: >-
+  Sets up what build.sh needs, from an image in the repository's container
+  registry (GHCR): the dependencies build.sh installs, plus its cache. An
+  image made from the same inputs is used as is. Without one, the image of
+  main's latest build is brought up to date, or the environment is set up
+  from scratch. Save it with the env-image-save action once build.sh ran.
+
+# Linux images are containers, which the build runs in through the command
+# in BUILD_ENV_RUN. macOS and Windows images are tarballs of the MacPorts or
+# MSYS2 installation and build.sh's cache, kept in the registry with ORAS.
+# On macOS, the setup-macports action has to run next: it extracts the
+# tarball this action pulls, after installing MacPorts if needed.
+
+inputs:
+
+  arch:
+    description: Architecture of the build (build.sh's architecture argument).
+    required: true
+
+  msystem:
+    description: MSYS2 environment of Windows builds.
+    default: ""
+
+  token:
+    description: Token to pull images with.
+    default: ${{ github.token }}
+
+outputs:
+
+  image:
+    description: >-
+      The image made from the current inputs. Pass it to build.sh as
+      BUILD_TAG: build.sh then skips setting up what the image holds.
+    value: ${{ steps.image.outputs.image }}
+
+  main-image:
+    description: The image of main's latest build for this platform.
+    value: ${{ steps.image.outputs.main-image }}
+
+  source:
+    description: >-
+      Where the environment came from: "exact" for the image of the same
+      inputs, "main" for main's image, "none" for a setup from scratch.
+    value: ${{ steps.pull.outputs.source }}
+
+  build-cache-dir:
+    description: The directory build.sh keeps its cache in (BUILD_CACHE_DIR).
+    value: ${{ steps.image.outputs.build-cache-dir }}
+
+runs:
+
+  using: composite
+
+  steps:
+    # An image depends on the dependency list, on how build.sh and these
+    # actions (with setup-macports on macOS) set them up, and on the
+    # platform. Linux builds keep build.sh's
+    # cache in the container, the others next to the MacPorts or MSYS2 one.
+    - name: Determine image
+      id: image
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        MSYSTEM_INPUT: ${{ inputs.msystem }}
+      run: |
+        case $RUNNER_OS in
+          Linux)
+            platform=linux-$ARCH
+            deps=
+            cache_dir=/opt/86box-build-cache
+            ;;
+          macOS)
+            platform=macos$(sw_vers -productVersion | cut -d. -f1)-$ARCH
+            deps=".ci/dependencies_macports.txt $GITHUB_ACTION_PATH/../setup-macports/action.yml"
+            cache_dir=$RUNNER_TEMP/86box-build-cache
+            ;;
+          Windows)
+            platform=windows-$MSYSTEM_INPUT
+            deps=.ci/dependencies_msys.txt
+            cache_dir=$RUNNER_TEMP/86box-build-cache
+            ;;
+        esac
+        sha256() {
+          if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi
+        }
+        inputs=$(cat "$GITHUB_ACTION_PATH"/action.yml "$GITHUB_ACTION_PATH"/../env-image-save/* .ci/build.sh $deps | sha256 | cut -c1-16)
+        repository=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/build-env
+        platform=$(echo "$platform" | tr A-Z a-z)
+        {
+          echo "image=$repository:$platform-$inputs"
+          echo "main-image=$repository:$platform-main"
+          echo "build-cache-dir=$cache_dir"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Install ORAS
+      if: runner.os != 'Linux'
+      uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      with:
+        version: 1.4.0
+
+    # macOS and Windows images go to $RUNNER_TEMP/build-env/build-env.tar.zst
+    - name: Pull image
+      id: pull
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        IMAGE: ${{ steps.image.outputs.image }}
+        MAIN_IMAGE: ${{ steps.image.outputs.main-image }}
+      run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          pull() { docker pull -q "$1"; }
+        else
+          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          pull() { oras pull -o "$RUNNER_TEMP/build-env" "$1"; }
+        fi
+
+        if pull "$IMAGE"; then
+          source=exact pulled=$IMAGE
+        elif pull "$MAIN_IMAGE"; then
+          echo "No image for these inputs, bringing main's up to date."
+          source=main pulled=$MAIN_IMAGE
+        else
+          echo "No image to start from, setting up from scratch."
+          source=none pulled=
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+        echo "pulled=$pulled" >> "$GITHUB_OUTPUT"
+
+    # Into the same place setup-msys2 installs MSYS2 to
+    - name: Extract image
+      if: runner.os == 'Windows' && steps.pull.outputs.source != 'none'
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        tar --force-local --use-compress-program "zstd -d" -xf build-env/build-env.tar.zst
+        rm -rf build-env
+
+    # The image's MSYS2 was started before, so it only needs the msys2 shell
+    # that setup-msys2 provides: the same wrapper script, on the path.
+    - name: Add msys2 shell
+      if: runner.os == 'Windows' && steps.pull.outputs.source != 'none'
+      shell: bash
+      env:
+        MSYSTEM_INPUT: ${{ inputs.msystem }}
+      run: |
+        dir="$RUNNER_TEMP\\setup-msys2"
+        mkdir -p "$dir"
+        printf '%s\r\n' \
+          '@echo off' \
+          'setlocal' \
+          "IF NOT DEFINED MSYSTEM set MSYSTEM=$MSYSTEM_INPUT" \
+          'IF NOT DEFINED MSYS2_PATH_TYPE set MSYS2_PATH_TYPE=minimal' \
+          'set CHERE_INVOKING=1' \
+          "$RUNNER_TEMP\\msys64\\usr\\bin\\bash.exe -leo pipefail %*" > "$dir\\msys2.cmd"
+        echo "$dir" >> "$GITHUB_PATH"
+        echo "MSYSTEM=$MSYSTEM_INPUT" >> "$GITHUB_ENV"
+
+    # build.sh installs the rest
+    - name: Install MSYS2
+      if: runner.os == 'Windows' && steps.pull.outputs.source == 'none'
+      uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 # v2.32.0
+      with:
+        release: true
+        update: true
+        cache: false
+        msystem: ${{ inputs.msystem }}
+        install: >-
+          git
+          make
+        pacboy: >-
+          ccache:p
+
+    # The workspace and the runner's temporary directory (with the compiler
+    # cache) are mounted at the same paths, so paths mean the same inside.
+    # From scratch, the container gets what build.sh takes for granted on a
+    # runner: sudo, which it installs packages with, and non-interactive
+    # package setup. Ubuntu's container images leave out documentation and
+    # translations, which runners have, so that is undone too. Git has to
+    # accept the workspace, which belongs to the runner user.
+    - name: Start container
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PULLED: ${{ steps.pull.outputs.pulled }}
+        BASE_IMAGE: ubuntu:26.04
+      run: |
+        docker run -d --name build-env \
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+          -e LANG=C.UTF-8 "${PULLED:-$BASE_IMAGE}" sleep infinity
+        if [ -z "$PULLED" ]; then
+          docker exec build-env sh -ec '
+            rm -f /etc/dpkg/dpkg.cfg.d/excludes
+            echo "debconf debconf/frontend select Noninteractive" | debconf-set-selections
+            apt-get update
+            apt-get install -y sudo ca-certificates ccache
+            printf "[safe]\n\tdirectory = *\n" > /root/.gitconfig
+          '
+        fi
+        echo "BUILD_ENV_RUN=sh $GITHUB_ACTION_PATH/run-linux.sh" >> "$GITHUB_ENV"

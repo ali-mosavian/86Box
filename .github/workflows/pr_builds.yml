@@ -7,10 +7,11 @@ name: Pull request builds
 # The label name is also used in the concurrency group below, so keep both
 # in sync when renaming it.
 #
-# The macOS builds start from the MacPorts images made by the MacPorts image
-# workflow. The other builds restore build.sh's cache, which holds the
-# libraries it builds besides 86Box. Links to the builds are posted by the
-# pull request build links workflow, which can comment on pull requests from
+# Every build starts from an image of its environment in the repository's
+# container registry (see the env-image action): what build.sh installs and
+# its cache. A build that finds none for its inputs sets one up and pushes
+# it, for the builds after it. Links to the builds are posted by the pull
+# request build links workflow, which can comment on pull requests from
 # forks.
 #
 # Branches without a pull request can be built with a manual run, whose
@@ -18,7 +19,7 @@ name: Pull request builds
 #
 # Every build keeps its compiled objects in ccache. A pull request can only
 # use caches saved by its own runs or by main's, so main is built on every
-# push to fill them, and build.sh's cache with them.
+# push to fill them.
 
 on:
 
@@ -31,10 +32,11 @@ on:
       - "**/CMakeLists.txt"
       - "CMakePresets.json"
       - .ci/**
+      - .github/actions/env-image/**
+      - .github/actions/env-image-save/**
+      - .github/actions/setup-macports/**
       - .github/actions/ccache/**
       - .github/actions/ccache-save/**
-      - .github/actions/save-macports/**
-      - .github/actions/setup-macports/**
       - .github/workflows/pr_builds.yml
       - vcpkg.json
       - "!**/Makefile*"
@@ -106,6 +108,11 @@ jobs:
 
     runs-on: ${{ matrix.target.runner }}
 
+    # Pull requests from forks only get to read the images
+    permissions:
+      contents: read
+      packages: write
+
     defaults:
       run:
         shell: ${{ matrix.target.shell }}
@@ -135,8 +142,7 @@ jobs:
             shell: bash
           # Jenkins makes a single universal build, which requires both a
           # native and an Intel MacPorts installation on one machine. Build
-          # each architecture on its own runner instead. Keep these in sync
-          # with the MacPorts image workflow.
+          # each architecture on its own runner instead.
           - os: macOS
             arch: x86_64
             runner: macos-15-intel
@@ -164,54 +170,21 @@ jobs:
           sparse-checkout: .github/actions
           persist-credentials: false
 
-      # Now and then an Ubuntu runner comes up with only packages.microsoft.com
-      # in its apt sources, which leaves build.sh without any packages. Put the
-      # Ubuntu archive back on those, after showing the sources that were there.
-      - name: Check apt sources
-        if: matrix.target.os == 'Linux'
-        run: |
-          . /etc/os-release
-          has_archive() {
-            grep -q "o=Ubuntu,a=$VERSION_CODENAME,.*c=universe" <<< "$(apt-cache policy)"
-          }
-
-          sudo apt-get update
-          if has_archive; then
-            exit 0
-          fi
-
-          echo "::warning::The Ubuntu archive is missing from the apt sources, adding it."
-          grep -r . /etc/apt/sources.list /etc/apt/sources.list.d 2> /dev/null || true
-
-          case $(dpkg --print-architecture) in
-            amd64|i386) uri=http://archive.ubuntu.com/ubuntu ;;
-            *) uri=http://ports.ubuntu.com/ubuntu-ports ;;
-          esac
-          sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources << EOF
-          Types: deb
-          URIs: $uri
-          Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports $VERSION_CODENAME-security
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          sudo apt-get update
-          has_archive
-
-      # Pull requests can't save caches for other pull requests, and the few
-      # packages installed here are quick to download, so don't cache them
-      - name: Prepare MSYS2 environment
-        if: matrix.target.os == 'Windows'
-        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 #v2.32.0
+      - name: Set up build environment
+        id: env
+        uses: ./_workflow/.github/actions/env-image
         with:
-          release: true
-          update: true
-          cache: false
+          arch: ${{ matrix.target.arch }}
           msystem: ${{ matrix.target.msystem }}
-          install: >-
-            git
-            make
-          pacboy: >-
-            ccache:p
+
+      - name: Set up MacPorts
+        if: matrix.target.os == 'macOS'
+        uses: ./_workflow/.github/actions/setup-macports
+        with:
+          arch: ${{ matrix.target.arch }}
+          source: ${{ steps.env.outputs.source }}
+          image: ${{ steps.env.outputs.image }}
+          build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
 
       # build.sh packages Windows builds with the 7-Zip from Program Files
       - name: Install 7-Zip
@@ -222,42 +195,18 @@ jobs:
             choco install 7zip -y --no-progress
           }
 
-      - name: Set up MacPorts
-        id: macports
-        if: matrix.target.os == 'macOS'
-        uses: ./_workflow/.github/actions/setup-macports
-        with:
-          arch: ${{ matrix.target.arch }}
-          build-cache-dir: ${{ runner.temp }}/86box-build-cache
-
-      # Saved once the build succeeds, unless build.sh is unchanged since. The
-      # librashader sources and build files are left out, as build.sh only
-      # needs the library it keeps apart, and so are mdsx and libaaruformat,
-      # which follow their repositories and are cloned anew by every build.
-      # On macOS, the MacPorts image holds build.sh's cache.
-      - name: Restore build.sh's cache
-        if: matrix.target.os != 'macOS'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ runner.temp }}/86box-build-cache
-            !${{ runner.temp }}/86box-build-cache/librashader
-            !${{ runner.temp }}/86box-build-cache/mdsx
-            !${{ runner.temp }}/86box-build-cache/libaaruformat
-            !${{ runner.temp }}/86box-build-cache/buildtag.*
-          key: build-cache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ hashFiles('.ci/build.sh') }}
-          restore-keys: build-cache-${{ matrix.target.os }}-${{ matrix.target.arch }}-
-
       - name: Restore compiler cache
         id: ccache
         uses: ./_workflow/.github/actions/ccache
         with:
           name: ${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}
+          install: ${{ matrix.target.os == 'macOS' }}
 
       # Only fixed strings and the build ID (made of the pull request number
       # or the sanitized branch name, and a timestamp) end up in the build.sh
-      # arguments, as it evaluates its CMake flags with eval. With a ready
-      # MacPorts image, its name as BUILD_TAG makes build.sh use it as is.
+      # arguments, as it evaluates its CMake flags with eval. The image name
+      # as BUILD_TAG makes build.sh skip setting up what the image holds. On
+      # Linux, BUILD_ENV_RUN runs build.sh in the build container.
       - name: Build
         id: build
         env:
@@ -265,8 +214,8 @@ jobs:
           ARCH: ${{ matrix.target.arch }}
           PRESET: ${{ matrix.preset }}
           BUILD_ID: ${{ needs.prepare.outputs.build_id }}
-          BUILD_CACHE_DIR: ${{ runner.temp }}/86box-build-cache
-          BUILD_TAG: ${{ steps.macports.outputs.ready == 'true' && steps.macports.outputs.image || '' }}
+          BUILD_CACHE_DIR: ${{ steps.env.outputs.build-cache-dir }}
+          BUILD_TAG: ${{ steps.env.outputs.image }}
         run: |
           case $PRESET in
             Regular)
@@ -285,7 +234,7 @@ jobs:
           mkdir -p _output
           cd _output
           status=0
-          sh ../.ci/build.sh -b "$package" "$ARCH" $preset_flags \
+          $BUILD_ENV_RUN sh ../.ci/build.sh -b "$package" "$ARCH" $preset_flags \
             -D DYNAREC=ON -D QT=ON \
             -D BUILD_TYPE=alpha -D "EMU_BUILD=GitHub build $BUILD_ID" || status=$?
 
@@ -304,17 +253,19 @@ jobs:
         with:
           key: ${{ steps.ccache.outputs.key }}
 
-      # Saved when Qt had to be built, such as for a pull request that
-      # changes the dependencies, so that its later runs don't build it again.
-      # build.sh installs the other dependencies before it compiles anything,
-      # so the image is complete even when the build fails.
-      - name: Save MacPorts image
-        if: ${{ !cancelled() && steps.macports.outcome == 'success' && steps.macports.outputs.qt-built == 'true' }}
-        uses: ./_workflow/.github/actions/save-macports
+      # Saved when the job had to set its environment up, or bring main's up
+      # to date, so that later builds with the same inputs don't have to.
+      # build.sh installs the dependencies before it compiles anything, so
+      # this happens even when the build fails. Builds of main also point
+      # main's image at theirs.
+      - name: Save build environment
+        if: ${{ !cancelled() && steps.env.outcome == 'success' && (steps.env.outputs.source != 'exact' || github.ref == 'refs/heads/main') }}
+        uses: ./_workflow/.github/actions/env-image-save
         with:
-          image: ${{ steps.macports.outputs.image }}
-          tarball: ${{ steps.macports.outputs.tarball }}
-          build-cache-dir: ${{ runner.temp }}/86box-build-cache
+          image: ${{ steps.env.outputs.image }}
+          push: ${{ steps.env.outputs.source != 'exact' }}
+          main-image: ${{ github.ref == 'refs/heads/main' && steps.env.outputs.main-image || '' }}
+          build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -1,10 +1,9 @@
 name: Set up MacPorts
 description: >-
-  Restores the MacPorts image saved by the MacPorts image workflow: MacPorts
-  with every dependency build.sh installs, Qt built with Vulkan support, and
-  build.sh's cache. An image made from the same inputs is used as is. Without
-  one, the newest image there is gets brought up to date, or MacPorts is
-  installed from scratch.
+  Sets up MacPorts as build.sh needs it, after the env-image action: installs
+  MacPorts unless the image it pulled is the one for the current inputs,
+  extracts that image over it, and makes sure Qt is up to date and built
+  with Vulkan support.
 
 inputs:
 
@@ -12,93 +11,36 @@ inputs:
     description: Architecture to configure MacPorts for (x86_64 or arm64).
     required: true
 
-  build-cache-dir:
-    description: The directory build.sh keeps its cache in (BUILD_CACHE_DIR), which the image includes.
+  source:
+    description: The source output of the env-image action.
     required: true
 
-  restore:
-    description: Whether to restore a cached image.
-    default: "true"
+  image:
+    description: The image output of the env-image action.
+    required: true
+
+  build-cache-dir:
+    description: The build-cache-dir output of the env-image action.
+    required: true
 
   macports-version:
     description: MacPorts version to install.
     default: 2.12.7
-
-outputs:
-
-  image:
-    description: >-
-      Name of the image made from the current inputs: the prefix of the keys
-      it is saved under, and the BUILD_TAG that makes build.sh skip setting
-      up the dependencies it holds.
-    value: ${{ steps.key.outputs.image }}
-
-  ready:
-    description: Whether that image was restored, needing no further setup ("true" or "false").
-    value: ${{ steps.state.outputs.ready }}
-
-  tarball:
-    description: Path the image tarball is restored from and saved to.
-    value: ${{ runner.temp }}/macports.tar.zst
-
-  qt-built:
-    description: Whether Qt had to be built from source ("true" or "false").
-    value: ${{ steps.qt.outputs.built || 'false' }}
 
 runs:
 
   using: composite
 
   steps:
-    # The image depends on the dependency list, on how build.sh and this
-    # action set them up, and on the macOS and MacPorts versions
-    - name: Determine image name
-      id: key
-      shell: bash
-      env:
-        MACPORTS_VERSION: ${{ inputs.macports-version }}
-        ARCH: ${{ inputs.arch }}
-      run: |
-        os_version=$(sw_vers -productVersion | cut -d. -f1)
-        inputs=$(cat "$GITHUB_ACTION_PATH/action.yml" .ci/build.sh .ci/dependencies_macports.txt | shasum -a 256 | cut -c1-16)
-        prefix="macports-$MACPORTS_VERSION-macos$os_version-$ARCH-"
-        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
-        echo "image=$prefix$inputs" >> "$GITHUB_OUTPUT"
-
-    # Images are saved with the run ID as a suffix, so restore the newest
-    # one made from the same inputs, or else the newest one there is
-    - name: Restore image
-      id: restore
-      if: inputs.restore == 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/macports.tar.zst
-        key: ${{ steps.key.outputs.image }}-${{ github.run_id }}
-        restore-keys: |
-          ${{ steps.key.outputs.image }}-
-          ${{ steps.key.outputs.prefix }}
-
-    - name: Check image
-      id: state
-      shell: bash
-      env:
-        IMAGE: ${{ steps.key.outputs.image }}
-        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
-      run: |
-        case $MATCHED in
-          "$IMAGE"-*) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
-          *) echo "ready=false" >> "$GITHUB_OUTPUT" ;;
-        esac
-
     # Unlike on Jenkins, binary archives are allowed (no "buildfromsource
     # always" and no deployment target override) so that dependencies don't
     # have to be built from source.
     #
-    # This also runs before bringing an older image up to date, as the
+    # This also runs before bringing main's image up to date, as the
     # installer creates the macports user that MacPorts drops privileges to,
     # which the image does not include. A ready image needs no port command.
     - name: Install MacPorts
-      if: steps.state.outputs.ready != 'true'
+      if: inputs.source != 'exact'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -117,29 +59,35 @@ runs:
     # Extract over the fresh installation, if any, replacing it. build.sh's
     # cache keeps its owner, the runner user, so build.sh can write to it.
     - name: Extract image
-      if: steps.restore.outputs.cache-matched-key != ''
+      if: inputs.source != 'none'
       shell: bash
       env:
-        TARBALL: ${{ runner.temp }}/macports.tar.zst
         BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
       run: |
         mkdir -p "$BUILD_CACHE_DIR"
-        zstd -dc "$TARBALL" | sudo tar -C / -xpf -
-        rm -f "$TARBALL"
+        zstd -dc "$RUNNER_TEMP/build-env/build-env.tar.zst" | sudo tar -C / -xpf -
+        rm -rf "$RUNNER_TEMP/build-env"
 
     # build.sh patches Qt to enable Vulkan support, which MoltenVK requires,
     # but that only takes effect when Qt is built from source. Build qtbase
     # from source with the same patch, using binary archives for everything
     # else.
     #
-    # This also runs on an older image, as its Qt may be outdated after
+    # This also runs on main's image, as its Qt may be outdated after
     # updating the ports tree. build.sh would then upgrade it to the binary
     # archive without Vulkan support, since port install upgrades outdated
     # dependencies.
+    #
+    # Building Qt takes 15 to 45 minutes, so every build is kept in the
+    # registry as a MacPorts archive, named after the qtbase version, and
+    # reused by any later setup that needs the same Qt. MacPorts installs a
+    # port from an archive in incoming/verified as if it had downloaded it.
+    # Bump the "vk" number when the patch changes.
     - name: Ensure Qt has Vulkan support
-      id: qt
-      if: steps.state.outputs.ready != 'true'
+      if: inputs.source != 'exact'
       shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
       run: |
         port=/opt/local/bin/port
         qt_gui_pri=/opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri
@@ -148,8 +96,22 @@ runs:
           grep -E '^QT\.gui\.enabled_features' "$qt_gui_pri" 2> /dev/null | grep -qw vulkan
         }
 
+        qt_current() {
+          [ -n "$("$port" -q installed qt5-qtbase)" ] && [ -z "$("$port" -q outdated qt5-qtbase)" ] && qt_has_vulkan
+        }
+
+        # Installs Qt, or replaces the installed one, leaving the
+        # dependencies, which are upgraded below
+        qt_install() {
+          if [ -z "$("$port" -q installed qt5-qtbase)" ]; then
+            sudo "$port" -N "$@" install qt5-qtbase
+          else
+            sudo "$port" -N "$@" -n upgrade --force qt5-qtbase
+          fi
+        }
+
         qt_build() {
-          if ! sudo "$port" -N -s "$@" qt5-qtbase; then
+          if ! qt_install -s; then
             # The build output only goes to the MacPorts log
             log=$("$port" logfile qt5-qtbase)
             echo "::group::Errors in $log"
@@ -170,18 +132,26 @@ runs:
         # Qt's Cocoa plugin includes MoltenVK headers when Vulkan is enabled
         sudo "$port" -N install vulkan-headers MoltenVK depof:qt5-qtbase
 
-        echo "built=true" >> "$GITHUB_OUTPUT"
-        if [ -z "$("$port" -q installed qt5-qtbase)" ]; then
-          echo "Building Qt from source."
-          qt_build install
-        elif [ -n "$("$port" -q outdated qt5-qtbase)" ] || ! qt_has_vulkan; then
-          # Dependencies were already upgraded above, so don't build those
-          # from source too
-          echo "Rebuilding outdated Qt or Qt without Vulkan support from source."
-          qt_build -n upgrade --force
-        else
+        if qt_current; then
           echo "Qt is up to date and has Vulkan support."
-          echo "built=false" >> "$GITHUB_OUTPUT"
+        else
+          tag=${IMAGE##*:}
+          version=$("$port" -q info --line --version --revision qt5-qtbase | tr -c 'A-Za-z0-9.\n' _)
+          qt_image="${IMAGE%:*}:${tag%-*}-qt5-qtbase-$version-vk1"
+          if oras pull -o "$RUNNER_TEMP/qt" "$qt_image"; then
+            echo "Installing Qt from $qt_image."
+            sudo mkdir -p /opt/local/var/macports/incoming/verified
+            sudo mv "$RUNNER_TEMP/qt"/* /opt/local/var/macports/incoming/verified/
+            qt_install || true
+          fi
+
+          if ! qt_current; then
+            echo "Building Qt from source."
+            qt_build
+            archive=$("$port" -q location qt5-qtbase | tail -n 1)
+            (cd "$(dirname "$archive")" && oras push "$qt_image" "$(basename "$archive"):application/octet-stream") \
+              || echo "::warning::Could not push $qt_image."
+          fi
         fi
 
         if ! qt_has_vulkan; then

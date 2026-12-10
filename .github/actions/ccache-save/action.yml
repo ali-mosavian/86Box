@@ -20,10 +20,11 @@ runs:
         path: ${{ runner.temp }}/ccache
         key: ${{ inputs.key }}
 
+    # In a Linux build container, if the env-image action started one
     - name: Show compiler cache statistics
       if: runner.os != 'Windows'
       shell: bash
-      run: ccache --show-log-stats
+      run: $BUILD_ENV_RUN ccache --show-log-stats
 
     - name: Show compiler cache statistics
       if: runner.os == 'Windows'
