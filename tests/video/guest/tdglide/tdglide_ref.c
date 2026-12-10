@@ -767,20 +767,37 @@ glide_lod_bias(float bias)
     return (float) (field >= 0x20 ? field - 0x40 : field) / 4.0f;
 }
 
+/* Whether a LOD sits where the level choice turns, a whole level or, rounding to the nearest level, half way: there
+   the bias and the LOD dither, exact quarter levels, move a calculated LOD whose fraction the hardware only
+   approximates (it is exact on a whole level alone), so it may fall either side. */
+static int
+on_level_turn(float calculated, float lod, int round)
+{
+    const float near = 1.0f / 64.0f;
+    const float turn = round ? lod + 0.5f : lod;
+
+    if (fabs(calculated - floor(calculated + 0.5)) < near)
+        return 0;
+    return fabs(lod - floor(lod + 0.5)) < near || fabs(turn - floor(turn + 0.5)) < near;
+}
+
 /* One texture unit: its texel combined with the unit upstream. */
 static rgba
 tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rgba upstream, const tdg_conv *conv,
         know *k)
 {
     const tdg_tmu  *u   = &s->tmu[unit];
-    const frag_tex *f   = &fr->tex[unit];
-    float           lod = fragment_lod(f, k) + glide_lod_bias(u->lod_bias) + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
+    const frag_tex *f          = &fr->tex[unit];
+    const float     calculated = fragment_lod(f, k);
+    float           lod        = calculated + glide_lod_bias(u->lod_bias) + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
     int             level, frac, filter, bilinear;
     float           pick;
     rgba            texel;
     operands        o;
     tdg_combine     rgb = u->rgb, alpha = u->alpha;
 
+    if (u->mipmap != GR_MIPMAP_DISABLE && on_level_turn(calculated, lod, conv->lod_round))
+        k->unsure = 1;
     pick  = conv->lod_round ? (float) floor(lod + 0.5) : (float) floor(lod);
     level = u->mipmap == GR_MIPMAP_DISABLE ? u->large_lod : (int) pick;
     if (level < u->large_lod)
