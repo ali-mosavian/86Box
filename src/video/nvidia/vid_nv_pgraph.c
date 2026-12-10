@@ -277,13 +277,15 @@ nv10_state3d_owned(nv_t *d, unsigned channel, unsigned subchannel, unsigned clas
 
 static int nv_pgraph_volatile_reset(nv_t *d, int requested);
 
+/* Runs a method PFIFO hands over, or says it waits. `gated`: it waits for FIFO access, as CACHE1's and the staged
+   method do; CACHE0's does not (vid_nv_pfifo.c). */
 int
-nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
+nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int gated)
 {
     nv_graph_t *graph = &d->graph;
     if (!nv_pgraph_held_continues(d, channel, entry))
         nv_pgraph_settle(d);
-    if (!nv_pmc_enabled(d, NV4_PGRAPH_ENABLE) || !graph->access || graph->intr || graph->notify_deferred)
+    if (!nv_pmc_enabled(d, NV4_PGRAPH_ENABLE) || (gated && !graph->access) || graph->intr || graph->notify_deferred)
         return 0;
 
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
@@ -431,7 +433,7 @@ nv10_pgraph_run_stage(nv_t *d)
     const unsigned subchannel = (graph->fifo_stage_method >> 16) & 7;
     const uint32_t entry = (subchannel << 13) | (graph->fifo_stage_method & 0x1ffc);
     // Stage 2 already contains a resolved method and bypasses the PFIFO puller.
-    if (nv_pgraph_method(d, channel, entry, graph->fifo_stage_data))
+    if (nv_pgraph_method(d, channel, entry, graph->fifo_stage_data, 1))
         graph->fifo_stage_method &= ~NV10_PGRAPH_FIFO_STAGE_VALID;
     return 1;
 }

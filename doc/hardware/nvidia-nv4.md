@@ -132,7 +132,11 @@ REF_CNT (`0050h`): a data word for any other stops the pusher with
 INVALID_MTHD (envytools' puller documentation). Its pusher reads no VRAM
 (envytools `dma-pusher.rst`: on NV4 the pushbuffer object is in PCI or AGP
 memory): a target-0 object raises DMA_PUSHER with MEM_FAULT (6), suspends
-the pusher and leaves GET at 0 (`greg-pfifo-dma-tlb-vram-nv4`).
+the pusher and leaves GET at 0 (`greg-pfifo-dma-tlb-vram-nv4`). CACHE0
+holds one method that software hands to PGRAPH, which takes it with FIFO
+access off; 3.68's PGRAPH interrupt handler replays methods through it
+([PFIFO](nvidia-nv15-pfifo.md#cache0)). Before, CACHE0 read 0 and such a
+replay polled its STATUS for good.
 
 ## 2D
 

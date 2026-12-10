@@ -541,11 +541,17 @@ typedef struct nv_chip_t {
     uint32_t graph_canvas_mask;           /* NV3's writable canvas bits: x in the low half, y in the high */
 } nv_chip_t;
 
+/* A puller's registers, CACHE1's and CACHE0's alike: PULL0, PULL1, HASH and the subchannels' engines. */
+typedef struct {
+    uint32_t pull0, pull1, hash, engines;
+} nv_puller_t;
+
 typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc;
     nv_runout_t runout; /* RAMRO */
     uint32_t wait_retry, dma_timeslice, pio_timeslice, timeslice;
-    uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
+    uint32_t caches, channel_mode, pending, push0, push1;
+    nv_puller_t pull; /* CACHE1's */
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
     uint32_t dma_limit, dma_tlb_pte;
     uint32_t put, get, ref;
@@ -554,6 +560,11 @@ typedef struct {
     struct {
         uint32_t method, data;
     } cache[NV4_PFIFO_CACHE_ENTRIES];
+    /* CACHE0: one entry that software fills to hand an engine a method */
+    struct {
+        uint32_t    push0, chid, put, get, method, data;
+        nv_puller_t pull;
+    } cache0;
 } nv_fifo_t;
 
 /* Where a DMA object's or a pusher's bytes are: bits 17:16 of a DMA object's flags. 1 is no target. NV3's, in bits
@@ -1367,7 +1378,7 @@ unsigned                         nv_pgraph_channel(const nv_t *d);
 int                              nv_pgraph_loaded(const nv_t *d);
 void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);
 void                             nv_pgraph_init(nv_t *d);
-int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data, int gated);
 int                              nv10_pgraph_run_stage(nv_t *d);
 int                              nv_pgraph_notify_armed(const nv_t *d);
 int                              nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);

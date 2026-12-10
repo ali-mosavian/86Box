@@ -1988,8 +1988,15 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   envytools' class model does ([PGRAPH](nvidia-nv15-pgraph.md)). The resource
   managers drop such a method and the channel goes on: 5.32 (NV15) for
   `96h:0134h`, 6.50 and 71.86 (NV15) for it and `56h:0D40h`, 71.84 and 71.89
-  (NV10) for `56h:0D40h`. 5.32 replays `56h:0D40h` through
-  PFIFO CACHE0, which the model does not have from NV4 on, and the guest hangs.
+  (NV10) for `56h:0D40h`. 3.68 and 5.32 replay such a method through PFIFO
+  CACHE0 ([PFIFO](nvidia-nv15-pfifo.md#cache0)), `56h:0D40h` and
+  `56h:072Ch`–`0734h` among them, on the subchannel their object record
+  names. On an empty subchannel the replay raises ILLEGAL_MTHD on class 0,
+  the handler finds no object and the channel goes on (traces: subchannel 1
+  on 5.32, 6 or 7 on 3.68). 3.68 never sets that word; when it names the
+  object's own subchannel (0 in one 3.68 NV10 run), the replay raises the
+  same error and 3.68 replays it for good. Before CACHE0 was modelled, every
+  replay waited for good.
 - Vertex arrays accept types 0, 1, 2 and 4, with packed types 0 and 4 on
   primary and secondary color only. A format word of 0 is accepted for every
   attribute. Quads split into two triangles and a polygon becomes a fan.

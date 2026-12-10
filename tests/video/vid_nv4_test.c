@@ -5039,6 +5039,45 @@ nv4_illegal_raised(nv3_rig_t *r)
     return raised;
 }
 
+/* CACHE0 holds one method that software hands to PGRAPH while it runs a software method (envytools' NV1 PFIFO). 3.68
+   and 5.32 replay a method so from their PGRAPH interrupt handler, FIFO access off (9x nvcore C002593Dh, C0021F8Eh):
+   GET 0, PUT 4, the channel, HASH, the subchannel's engine, DATA, METHOD, PULL0 = 1, then a poll of STATUS for EMPTY
+   and PULL0 = 0. PGRAPH takes the method with FIFO access off, and checks it as any other: an illegal one raises the
+   error again. Before, CACHE0 read 0 and the replay polled for good. */
+static void
+cache0_replay(nv3_rig_t *r, uint32_t method, uint32_t data)
+{
+    wr(r, 0x3070, 0);
+    wr(r, 0x3010, 4);
+    wr(r, 0x3004, 0);
+    wr(r, 0x3058, 0x10000 | 0x147e);
+    wr(r, 0x3080, 1u << 4);
+    wr(r, 0x3104, data);
+    wr(r, 0x3100, 1u << 13 | method);
+    wr(r, 0x3050, 1);
+}
+
+static void
+test_pfifo_cache0_replay(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101805e, 0x0c00);
+
+    CHECK(rd(r, 0x3014) == 0x10, "CACHE0 STATUS at reset %08x", rd(r, 0x3014));
+    nv4_method(r, 1, 0x304, 0xf800);
+    nv4_method(r, 1, 0x408, 0x00010002); /* slot 1: 1x1 at (2, 1), its size replayed */
+    wr(r, 0x400720, 0);
+    cache0_replay(r, 0x40c, 0x00010001);
+    CHECK(rd(r, 0x3014) == 0x10 && rd(r, 0x3070) == 4 && rd(r, 0x3010) == 4, "CACHE0 STATUS %08x GET %x PUT %x",
+          rd(r, 0x3014), rd(r, 0x3070), rd(r, 0x3010));
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xf800, "replayed size: pixel %04x", vram16_at(r, SURFACE_PITCH + 4));
+    CHECK(rd(r, 0x400720) == 0 && !rd(r, 0x400100), "PGRAPH_FIFO %08x, INTR %08x", rd(r, 0x400720), rd(r, 0x400100));
+    wr(r, 0x3050, 0);
+    cache0_replay(r, 0x480, 0);
+    CHECK(rd(r, 0x3014) == 0x10, "CACHE0 STATUS after an illegal method %08x", rd(r, 0x3014));
+    CHECK(nv4_illegal_raised(r), "illegal method replayed: INTR %08x NSOURCE %08x", rd(r, 0x400100), rd(r, 0x400108));
+    nv3_rig_destroy(r);
+}
+
 /* The classes each chip has, from envytools' hardware tests (nv04_pgraph.cc test_invalid_class, pgraph.cc's class
    lists, pgraph_class_op.cc). The TNT alone has the patchcord operation classes 10h, 11h, 13h and 15h, and 64h-67h,
    which the TNT2 reuses for images; 67h comes back on the NV10 family. Their methods are NOP, NOTIFY and the notifier
@@ -9153,6 +9192,7 @@ static const test_t pfifo_tests[] = {
     { "timeslice FLIP_WAIT",       test_pfifo_timeslice_flip_wait       },
     { "timeslice one channel",     test_pfifo_timeslice_one_channel     },
     { "RAMRO runout",              test_pfifo_ramro_runout              },
+    { "CACHE0 replay",             test_pfifo_cache0_replay             },
     { NULL,                        NULL                                 }
 };
 

@@ -185,6 +185,29 @@ CACHE0 holds one entry. Envytools describes it, for NV1 and NV3, as the place
 where software injects a single PGRAPH method while it executes a software
 method. Its registers mirror CACHE1's.
 
+NVIDIA's 3.68 and 5.32 (Windows 98) use it from NV4 on. A method that raises
+PGRAPH's ERROR with NSOURCE ILLEGAL_MTHD goes to the object's software method
+table; for a method the table gives to the hardware, they replay it through
+CACHE0 from the interrupt handler, with FIFO access (`400720h`) still off. They
+wait for PGRAPH STATUS 0, write GET 0, PUT 4, PUSH1 the channel, HASH the
+object's instance with VALID, ENGINE the subchannel's engine, DATA, METHOD and
+PULL0 1. Then they poll STATUS until EMPTY and write PULL0 0 (9x `nvcore`
+`C002593Dh` in 3.68, `C0021F8Eh` in 5.32). The handler turns FIFO access on
+after the replay, so the puller must hand CACHE0's method to PGRAPH with the
+access off. The subchannel comes from word 3 of the RM's object record, which
+3.68 never writes: its records come from `_HeapAllocate` without zeroing, so
+the replay lands on whatever subchannel the heap held. 6.50, 29.57 and the
+71.x RMs only disable CACHE0 (`nvHalFifoControl_NV04`).
+
+The model pulls CACHE0's entry before CACHE1's, through the same RAMHT, engine
+and error rules, for the channel in PUSH1. PGRAPH takes it without FIFO access
+and checks it as any other method, so an illegal method raises the error again.
+GET then equals PUT. PUT and GET keep bit 2; METHOD keeps `FFFCh`; PULL0, PULL1,
+HASH and ENGINE take CACHE1's masks. STATUS reads EMPTY (`10h`) when PUT
+equals GET and FULL (`100h`) otherwise. DEBUG_0 reads bit 0 when CACHE0's
+puller holds the cache error. Real hardware may also queue the method until the
+access comes back on; nothing seen so far tells the two apart.
+
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
 | `3000h` | CACHE0_PUSH0 | RW | ? | Bit 0 ACCESS: CACHE0 accepts an entry. |
@@ -1214,7 +1237,7 @@ The worked control example above runs as a scratch probe; the
   `01FCh`, RAMRO `2218h` `000101FEh`. `3280h` keeps bit 0 of each nibble for
   graphics-engine binding. DELAY keeps bits 9:0, `2044h/2048h` bits 16:0 and
   24, and `204Ch` reads back the written 18-bit value. `2080h` bit 4 is set
-  while a CACHE1 error is pending. After reset, `3230h` bit 31 reads set with
+  while a CACHE1 error is pending, bit 0 while a CACHE0 one is. After reset, `3230h` bit 31 reads set with
   the pusher stopped.
 - Further masks: RAMHT `2210h` `030301F0h`, PUSH1 `0000011Fh`, DMA_PUSH
   `00001001h`, DMA_STATE `FFFCFFFDh`, DMA_INSTANCE `FFFFh`, HASH `1FFFFh`,
@@ -1224,8 +1247,8 @@ The worked control example above runs as a scratch probe; the
   the documented 20:16.
 - Reset: power-up and clearing PMC bit 8 set all PFIFO state to 0 except
   `3230h`, which reads `80000000h`; `3214h` then reads `10h` and `3220h` reads
-  `100h`. `2050h`, `250Ch`, `2800h`, CACHE0, `3238h` and `32A0h`–`32ACh`
-  read 0 and ignore writes; RUNOUT_STATUS, PUT and GET follow RAMRO (see
+  `100h`. CACHE0 STATUS `3014h` reads `10h` too. `2050h`, `250Ch`, `2800h`,
+  `3238h` and `32A0h`–`32ACh` read 0 and ignore writes; RUNOUT_STATUS, PUT and GET follow RAMRO (see
   the runout bullet below).
 - Channel switching saves the active state to RAMFC. Reassignment needs
   `2500h[0]=1`, the pusher enabled, an empty CACHE1, no CACHE error and a
@@ -1388,4 +1411,5 @@ The worked control example above runs as a scratch probe; the
 - [Linux rivafb tables](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/riva/riva_tbl.h): NV10 PIO channel setup and RAMHT slots.
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc): cross-check of command decoding and the RAMFC word order for its NV15 model.
 - [Emulator FIFO](../../src/video/nvidia/vid_nv_pfifo.c), [DMA objects](../../src/video/nvidia/vid_nv_dma.c) and [RAMHT](../../src/video/nvidia/vid_nv_ramht.c): the behaviour in Model choices.
+- NVIDIA's 3.68 and 5.32 Windows 98 resource managers (`nvcore.vxd`), by static analysis: CACHE0's method replay and the PGRAPH interrupt handler around it.
 - NVIDIA's drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98), 71.89 (XP) and 71.86 (Linux): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code and the Linux 71.86 kernel module's runout handler. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.
