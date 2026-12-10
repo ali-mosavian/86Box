@@ -17,11 +17,13 @@
 #
 
 add_library(gfx3d OBJECT
+    gfx3d_clip.c
     gfx3d_compose.c
     gfx3d_format.c
     gfx3d_guard.c
     gfx3d_memory.c
     gfx3d_renderer.c
+    gfx3d_scanout.c
     gfx3d_state.c
     software/gfx3d_batch.c
     software/gfx3d_blit.c

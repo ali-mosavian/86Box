@@ -287,9 +287,9 @@ emit_unpack(x64_t *a, const gfx3d_jit_layout_t *l)
 static void
 emit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
 {
-    if ((l->bytes == 4) && (l->ch[0].bits == 8))
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_ARGB8888))
         return;
-    if (l->bytes == 4) {
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_XRGB8888)) {
         emit_dwords(a, 5, 0xffffff);
         x64_pop_rr(a, X64_PAND, 4, 5);
         return;
@@ -311,10 +311,10 @@ emit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
     x64_movaps(a, 4, 5);
 }
 
-/* xmm x = the blend factor f in the halfwords b g r a of two pixels, from the source's in xmm s and the
-   destination's in xmm d, as blend_factor; xmm t is scratch. Uses r11. */
+/* xmm x = the blend factor f in the halfwords b g r a of two pixels, from the source's in xmm s, the destination's
+   in xmm d and the blend's constant, as blend_factor; xmm t is scratch. Uses r11. */
 static void
-emit_factor(x64_t *a, gfx3d_blend_t f, int x, int s, int d, int t)
+emit_factor(x64_t *a, gfx3d_blend_t f, uint32_t constant, int x, int s, int d, int t)
 {
     switch (f) {
         case GFX3D_BLEND_ZERO:
@@ -354,6 +354,14 @@ emit_factor(x64_t *a, gfx3d_blend_t f, int x, int s, int d, int t)
             x64_pinsrw(a, x, X64_R11, 3);
             x64_pinsrw(a, x, X64_R11, 7);
             break;
+        case GFX3D_BLEND_CONST_COLOR:
+        case GFX3D_BLEND_INV_CONST_COLOR:
+        case GFX3D_BLEND_CONST_ALPHA:
+        case GFX3D_BLEND_INV_CONST_ALPHA:
+            /* the factor's bytes, known as the span compiles */
+            emit_dwords(a, x, gfx3d_constant_factor(f, constant));
+            x64_pop_rr(a, X64_PUNPCKLBW, x, X_ZERO);
+            break;
         default:
             x64_movaps(a, x, X_W255);
             break;
@@ -387,8 +395,8 @@ emit_blend(x64_t *a, const gfx3d_state_t *st)
         if (extreme)
             x64_pop_rr(a, (st->blend_op == GFX3D_BLEND_OP_MIN) ? X64_PMINSW : X64_PMAXSW, 5, 6);
         else {
-            emit_factor(a, st->blend_src, 7, 5, 6, 11);
-            emit_factor(a, st->blend_dst, 9, 5, 6, 11);
+            emit_factor(a, st->blend_src, st->blend_color, 7, 5, 6, 11);
+            emit_factor(a, st->blend_dst, st->blend_color, 9, 5, 6, 11);
             emit_mul8(a, 5, 7);
             emit_mul8(a, 6, 9);
             if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)

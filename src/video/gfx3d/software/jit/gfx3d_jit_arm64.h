@@ -65,7 +65,7 @@ enum {
 #define V_TESTED (V_STAGE + 8)     /* under a colour operation, the colour the alpha test sees */
 #define ATTR    (V_ITER + 48)     /* the pixel's attributes as gfx3d_attr_t, for the stage calls */
 #define INPUTS  (ATTR + 64)       /* the pixel's gfx3d_inputs_t, for the stage calls */
-#define FLIP    (INPUTS + 48)     /* where a stage's factors flip, see a64jit_unit */
+#define FLIP    (INPUTS + 64)     /* where a stage's factors flip, see a64jit_unit */
 #define TEXMEM  (FLIP + 16)       /* each stage sampled in the span: its texel memory's base, then its size */
 #define PALETTE (TEXMEM + 32)     /* each stage sampled in the span: its palette */
 #define TAPS    (PALETTE + 16)    /* a bilinear sample's four texels */
@@ -159,7 +159,7 @@ extern void   a64jit_soa_setup(a64_t *a, const gfx3d_state_t *st, const gfx3d_ji
 extern size_t a64jit_soa(a64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsigned int zbytes,
                          size_t *to_scalar);
 
-extern void   a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
+extern void   a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES]);
 extern void   a64jit_stage_setup(a64_t *a, const gfx3d_state_t *st);
 extern size_t a64jit_sample(a64_t *a, const gfx3d_state_t *st, unsigned int i, const a64jit_stage_tables_t *tables,
                             size_t *skips);

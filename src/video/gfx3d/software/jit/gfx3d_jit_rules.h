@@ -46,15 +46,23 @@ typedef enum gfx3d_jit_decode_t {
     GFX3D_JIT_DECODE_LAYOUT   /* as a target format of its layout */
 } gfx3d_jit_decode_t;
 
-/* The units a pixel runs, at most: its stages', the colour unit and the fog unit. */
-#define GFX3D_JIT_UNITS (GFX3D_MAX_TEXTURES + 2)
+/* The texture stages a span samples, at most; a draw of more is the interpreter's. */
+#define GFX3D_JIT_TEXTURES 2
 
-/* The state is compiled: up to GFX3D_MAX_TEXTURES stages, a target format of a layout, buffers in rows or tiles
-   whose pitch fits 31 bits, a depth of 16, 24 or 32 bits, and no register combiner; layout is the target's. */
+/* The units a pixel runs, at most: its stages', the colour unit and the fog unit. */
+#define GFX3D_JIT_UNITS (GFX3D_JIT_TEXTURES + 2)
+
+/* The state is compiled: up to GFX3D_JIT_TEXTURES stages, a target format of a layout, buffers in rows or tiles
+   whose pitch fits 31 bits, no buffer or texture whose bytes swap (byte_xor), no texture of signed channels
+   (signed_channels) nor of GFX3D_FMT_L6V5U5, a bump format, a depth of z (GFX3D_DEPTH_Z) in 16, 24 or 32 bits, no register combiner, and no count of the pixels passed
+   (count_pixels), which the interpreter keeps; layout is the target's. */
 extern int gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout);
 
 /* The layout of a target format; 0 for one without. */
 extern int gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l);
+
+/* Whether a layout is the format's own, as a pack that takes ARGB8888 as it is, or its colour alone, asks. */
+extern int gfx3d_jit_layout_is(const gfx3d_jit_layout_t *l, gfx3d_format_t format);
 
 /* The adds of add_step_fraction for a step fraction d, as one dword of bytes b g r 0; 0 for a target it leaves. */
 extern uint32_t gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d);
@@ -87,8 +95,9 @@ extern int gfx3d_jit_indexed(gfx3d_format_t format);
 extern gfx3d_jit_decode_t gfx3d_jit_decode_of(const gfx3d_texture_t *tex, gfx3d_jit_layout_t *layout);
 
 /* Stage i is sampled in the span: its texels lie in rows, or in tiles but for 4-bit texels, in a memory of their own
-   that is not paged, which a memory stays for good, its format decodes, and a bilinear weighing has up to 7 fraction
-   bits, so its sums fit signed words; else the span calls gfx3d_sample_stage. */
+   that is not paged, which a memory stays for good, its format decodes, a bilinear weighing has up to 7 fraction
+   bits, so its sums fit signed words, and it samples once a pixel (gfx3d_texture_anisotropic); else the span calls
+   gfx3d_sample_stage. */
 extern int gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
 
 /* How a span finds the texels of a level of a texture with levels stored in tiles: the rows of a band of tiles less

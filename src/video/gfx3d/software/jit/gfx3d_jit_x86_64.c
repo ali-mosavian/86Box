@@ -16,7 +16,7 @@
  *          compares the two. States the compiler does not cover are
  *          refused and stay on the interpreter.
  *
- *          Covered: rows flat or Gouraud, with up to GFX3D_MAX_TEXTURES
+ *          Covered: rows flat or Gouraud, with up to GFX3D_JIT_TEXTURES
  *          texture stages, every combiner, specular, a colour operation,
  *          fog, alpha test,
  *          depth test and write (16, 24 or 32 bits), blending with every
@@ -70,13 +70,14 @@
 #include "software/jit/gfx3d_jit.h"
 #include "software/jit/gfx3d_jit_x86_64.h"
 
-/* the attributes as four vectors of four floats */
-_Static_assert(sizeof(gfx3d_attr_t) == 16 * sizeof(float), "gfx3d_attr_t is 16 floats");
+/* the attributes' first 16 floats as four vectors of four floats: the coordinates of the stages a span samples are
+   among them, which alone the stage calls read; the w after them only depths and fogs the span refuses read */
+_Static_assert(offsetof(gfx3d_attr_t, tex[GFX3D_JIT_TEXTURES]) <= 16 * sizeof(float), "the stages' coordinates are in the vectors");
 _Static_assert(offsetof(gfx3d_attr_t, a) == 16, "a starts the second vector");
 _Static_assert(offsetof(gfx3d_attr_t, fog) == 32, "fog starts the third vector");
-_Static_assert(sizeof(gfx3d_attr_t) <= INPUTS - ATTR, "the attributes fit ATTR");
+_Static_assert(16 * sizeof(float) <= INPUTS - ATTR, "the vectors fit ATTR");
 _Static_assert(sizeof(gfx3d_inputs_t) <= FLIP - INPUTS, "the inputs fit INPUTS");
-_Static_assert(V_STAGE + 4 * GFX3D_MAX_TEXTURES <= ATTR, "the values fit before ATTR");
+_Static_assert(V_STAGE + 4 * GFX3D_JIT_TEXTURES <= ATTR, "the values fit before ATTR");
 
 static const int pushed[] = { X64_RBX, X64_RBP, X64_R12, X64_R13, X64_R14, X64_R15, X64_RSI, X64_RDI };
 
@@ -315,7 +316,7 @@ emit_stage_call(x64_t *a, unsigned int i)
 static void
 emit_sample_stages(x64_t *a, const unsigned int *stages, unsigned int n, int vectors, int depth, size_t *skip)
 {
-    size_t failed[GFX3D_MAX_TEXTURES];
+    size_t failed[GFX3D_JIT_TEXTURES];
 
     x64_load(a, 32, X64_RAX, frame(V_ITER));
     x64_store(a, 32, frame(IN_ITERATED), X64_RAX);
@@ -402,8 +403,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
     gfx3d_jit_layout_t    layout;
     gfx3d_combiner_t      comb;
-    x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES];
-    unsigned int          called[GFX3D_MAX_TEXTURES];
+    x64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES];
+    unsigned int          called[GFX3D_JIT_TEXTURES];
     unsigned int          ncalled = 0;
     int                   sampled = 0;
     size_t                entry;
@@ -420,7 +421,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_t                *a       = &asm_;
     size_t                exits[3];
     size_t                fallback[4];
-    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 4];
+    size_t                skips[GFX3D_JIT_TEXTURES * X64JIT_SAMPLE_SKIPS + 4];
     uint64_t              dither_table = 0;
     size_t                nexit = 0;
     size_t                nfall = 0;

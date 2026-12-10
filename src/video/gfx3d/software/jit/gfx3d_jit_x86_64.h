@@ -72,7 +72,7 @@ enum {
 #define V_TESTED  (V_STAGE + 8)     /* under a colour operation, the colour the alpha test sees */
 #define ATTR      (V_ITER + 48)     /* the pixel's attributes as gfx3d_attr_t, for the stage calls */
 #define INPUTS    (ATTR + 64)       /* the pixel's gfx3d_inputs_t, for the stage calls */
-#define FLIP      (INPUTS + 48)     /* where a stage's factors flip, see x64jit_unit */
+#define FLIP      (INPUTS + 64)     /* where a stage's factors flip, see x64jit_unit */
 #define TEXMEM    (FLIP + 16)       /* each stage sampled in the span: its texel memory's base, then its size */
 #define PALETTE   (TEXMEM + 32)     /* each stage sampled in the span: its palette */
 #define ORDER     (PALETTE + 16)    /* each stage sampled in the span: its texel order, the call's */
@@ -163,7 +163,7 @@ typedef struct x64jit_stage_tables_t {
 /* The jumps a stage sampled in the span may take for a texel that draws no pixel */
 #define X64JIT_SAMPLE_SKIPS 4
 
-extern void x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
+extern void x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES]);
 extern void x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
 /* gfx3d_jit_x86_64_soa.c: the vector loop, four pixels at a time, for the states gfx3d_jit_soa admits */
 extern void   x64jit_soa_setup(x64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, uint32_t zmax);

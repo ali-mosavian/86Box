@@ -47,7 +47,8 @@ typedef struct tap_t {
     int      keyed;
 } tap_t;
 
-/* The texel c wraps to, or -1 for the border. */
+/* The texel c wraps to, or -1 for the border. The GL wraps' coordinate is held to the map already (level_texels), so
+   a tap outside it is a bilinear filter's, which reads the border. */
 static int
 wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 {
@@ -58,13 +59,28 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
         case GFX3D_WRAP_CLAMP:
             return (c < 0) ? 0 : ((c >= n) ? (n - 1) : c);
         case GFX3D_WRAP_BORDER:
+        case GFX3D_WRAP_CLAMP_GL:
+        case GFX3D_WRAP_MIRROR_ONCE_GL:
             return ((c >= 0) && (c < n)) ? c : -1;
         case GFX3D_WRAP_MIRROR:
             m = c & (2 * n - 1);
             return (m >= n) ? (2 * n - 1 - m) : m;
+        case GFX3D_WRAP_MIRROR_ONCE:
+            m = (c < 0) ? (-1 - c) : c;
+            return (m >= n) ? (n - 1) : m;
+        case GFX3D_WRAP_MIRROR_ONCE_BORDER:
+            m = (c < 0) ? (-1 - c) : c;
+            return (m < n) ? m : -1;
         default:
             return c & (n - 1);
     }
+}
+
+/* Whether a wrap reads border_color past the map. */
+static int
+wraps_to_border(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_BORDER) || (mode == GFX3D_WRAP_MIRROR_ONCE_BORDER) || gfx3d_wrap_held(mode);
 }
 
 /* The place of a level's texel (u, v) in its order. */
@@ -72,6 +88,13 @@ static uint32_t
 ordered_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
     return tex->order[level].u[u] ^ tex->order[level].v[v];
+}
+
+/* The places a level's order spans, of count texels or blocks. */
+static uint64_t
+ordered_places(const gfx3d_texture_t *tex, unsigned int level, uint64_t count)
+{
+    return tex->order[level].places ? tex->order[level].places : count;
 }
 
 static uint32_t
@@ -83,6 +106,13 @@ texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
         return gfx3d_morton_index(tex->layout, (uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));
     return (uint32_t) v * gfx3d_level_pitch(tex, level) + (uint32_t) u;
+}
+
+/* gfx3d_read_mem of a texture's bytes, which lie at their addresses xor its byte_xor. */
+static inline uint32_t
+texture_bytes(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, uint32_t addr, unsigned int bytes)
+{
+    return gfx3d_read_swapped(mem, addr, bytes, tex->byte_xor);
 }
 
 /* A level stored in tiles, as the buffer of rows of row_bytes it is. */
@@ -132,12 +162,13 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
 {
     const unsigned int size   = gfx3d_block_bytes(tex->format);
     const uint32_t     pitch  = (gfx3d_level_pitch(tex, level) + 3) >> 2; /* blocks a row of them */
-    const uint32_t     block  = tex->level_offset[level] + ((uint32_t) (v >> 2) * pitch + (uint32_t) (u >> 2)) * size;
+    const uint32_t     index  = tex->order ? ordered_index(tex, level, u >> 2, v >> 2) : ((uint32_t) (v >> 2) * pitch + (uint32_t) (u >> 2));
+    const uint32_t     block  = tex->level_offset[level] + index * size;
     const uint32_t     colors = block + size - 8;
     const unsigned int i      = ((unsigned int) (v & 3) << 2) | (unsigned int) (u & 3);
-    const uint32_t     c0     = gfx3d_read_mem(mem, colors, 2);
-    const uint32_t     c1     = gfx3d_read_mem(mem, colors + 2, 2);
-    const uint32_t     sel    = (gfx3d_read_mem(mem, colors + 4, 4) >> (2 * i)) & 3;
+    const uint32_t     c0     = texture_bytes(mem, tex, colors, 2);
+    const uint32_t     c1     = texture_bytes(mem, tex, colors + 2, 2);
+    const uint32_t     sel    = (texture_bytes(mem, tex, colors + 4, 4) >> (2 * i)) & 3;
     const int          four   = (c0 > c1) || (tex->format != GFX3D_FMT_DXT1);
     const uint32_t     e0[3]  = { widen_block(c0 >> 11, 31), widen_block((c0 >> 5) & 63, 63), widen_block(c0 & 31, 31) };
     const uint32_t     e1[3]  = { widen_block(c1 >> 11, 31), widen_block((c1 >> 5) & 63, 63), widen_block(c1 & 31, 31) };
@@ -145,11 +176,11 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     uint32_t           rgb    = 0;
 
     if (tex->format == GFX3D_FMT_DXT3)
-        a = ((gfx3d_read_mem(mem, block + (i >> 1), 1) >> (4 * (i & 1))) & 15) * 0x11;
+        a = ((texture_bytes(mem, tex, block + (i >> 1), 1) >> (4 * (i & 1))) & 15) * 0x11;
     else if (tex->format == GFX3D_FMT_DXT5) {
-        const uint32_t a0   = gfx3d_read_mem(mem, block, 1);
-        const uint32_t a1   = gfx3d_read_mem(mem, block + 1, 1);
-        const uint32_t code = (gfx3d_read_mem(mem, block + 2 + (3 * i) / 8, 2) >> ((3 * i) & 7)) & 7;
+        const uint32_t a0   = texture_bytes(mem, tex, block, 1);
+        const uint32_t a1   = texture_bytes(mem, tex, block + 1, 1);
+        const uint32_t code = (texture_bytes(mem, tex, block + 2 + (3 * i) / 8, 2) >> ((3 * i) & 7)) & 7;
 
         if (code < 2)
             a = code ? a1 : a0;
@@ -192,7 +223,7 @@ vq_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int lev
     if (!tex->codebook)
         return 0;
     index = tex->order ? ordered_index(tex, level, u >> 1, v >> 1) : ((uint32_t) (v >> 1) * vq_row(tex, level) + (uint32_t) (u >> 1));
-    index = gfx3d_read_mem(mem, tex->level_offset[level] + index, 1);
+    index = texture_bytes(mem, tex, tex->level_offset[level] + index, 1);
     return tex->codebook[index * 4 + (uint32_t) (v & 1) * 2 + (uint32_t) (u & 1)];
 }
 
@@ -212,16 +243,16 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     if ((tex->format == GFX3D_FMT_CI4) && gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, ci4_row_bytes(tex, level));
 
-        raw = gfx3d_read_mem(mem, gfx3d_address(&b, u >> 1, v, 1), 1);
+        raw = texture_bytes(mem, tex, gfx3d_address(&b, u >> 1, v, 1), 1);
         return (u & 1) ? (raw >> 4) : (raw & 0xf);
     }
     if (tex->format == GFX3D_FMT_CI4) {
         index = texel_index(tex, level, u, v);
-        raw   = gfx3d_read_mem(mem, tex->level_offset[level] + (index >> 1), 1);
+        raw   = texture_bytes(mem, tex, tex->level_offset[level] + (index >> 1), 1);
         return (index & 1) ? (raw >> 4) : (raw & 0xf);
     }
     bpp = gfx3d_bytes_per_pixel(tex->format);
-    raw = gfx3d_read_mem(mem, texel_address(tex, level, u, v, bpp), bpp);
+    raw = texture_bytes(mem, tex, texel_address(tex, level, u, v, bpp), bpp);
     if (tex->format == GFX3D_FMT_CI8)
         return tex->index_base | ((raw >> tex->index_shift) & tex->index_mask);
     return raw;
@@ -231,8 +262,8 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
 static uint32_t
 pair_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
-    return gfx3d_read_mem(mem, texel_address(tex, level, u & ~1, v, 2), 2)
-        | (gfx3d_read_mem(mem, texel_address(tex, level, u | 1, v, 2), 2) << 16);
+    return texture_bytes(mem, tex, texel_address(tex, level, u & ~1, v, 2), 2)
+        | (texture_bytes(mem, tex, texel_address(tex, level, u | 1, v, 2), 2) << 16);
 }
 
 /* U in 7:0 and V in 15:8, unsigned. */
@@ -259,8 +290,32 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma, uv & 0xff, uv >> 8);
 }
 
-void
-gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+/* Bytes the rows of a planar YUV texture's plane k of U or V lie apart. */
+static uint32_t
+chroma_pitch(const gfx3d_texture_t *tex, unsigned int k)
+{
+    if (tex->chroma_pitch[k])
+        return tex->chroma_pitch[k];
+    return gfx3d_level_size(tex->log2_width, gfx3d_texture_chroma_log2(tex, 0));
+}
+
+/* A planar YUV texel, luma its Y: U and V of the texels it lies in, from their planes. */
+static uint32_t
+texel_planar(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int u, int v, uint32_t luma)
+{
+    const uint32_t row = (uint32_t) v >> gfx3d_texture_chroma_log2(tex, 1);
+    const uint32_t col = (uint32_t) u >> gfx3d_texture_chroma_log2(tex, 0);
+    uint32_t       uv[2];
+
+    for (unsigned int k = 0; k < 2; k++) /* U and V, unsigned */
+        uv[k] = texture_bytes(mem, tex, tex->chroma_offset[k] + row * chroma_pitch(tex, k) + col, 1)
+            ^ (tex->signed_chroma ? 0x80 : 0);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma & 0xff, uv[0], uv[1]);
+}
+
+/* gfx3d_level_bytes of the texels as the format stores them, a planar YUV texture's Y alone. */
+static void
+stored_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
     const int      ci4   = tex->format == GFX3D_FMT_CI4;
     const uint64_t w     = gfx3d_level_size(tex->log2_width, level);
@@ -274,11 +329,15 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         const uint64_t cols = (w + 1) >> 1;
         const uint64_t rows = (h + 1) >> 1;
 
-        *end = *begin + (tex->order ? (cols * rows) : ((rows - 1) * vq_row(tex, level) + cols));
+        *end = *begin + (tex->order ? ordered_places(tex, level, cols * rows) : ((rows - 1) * vq_row(tex, level) + cols));
         return;
     }
     if (gfx3d_block_bytes(tex->format)) { /* whole rows of whole blocks */
-        *end = *begin + ((h + 3) >> 2) * ((pitch + 3) >> 2) * gfx3d_block_bytes(tex->format);
+        const uint64_t rows = (h + 3) >> 2;
+
+        *end = *begin
+            + (tex->order ? ordered_places(tex, level, rows * ((w + 3) >> 2)) : (rows * ((pitch + 3) >> 2)))
+                * gfx3d_block_bytes(tex->format);
         return;
     }
     if (gfx3d_level_tiled(tex, level)) {
@@ -289,13 +348,77 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         return;
     }
     if (tex->order)
-        last = w * h - 1;
+        last = ordered_places(tex, level, w * h) - 1;
     else if (gfx3d_layout_morton(tex->layout)) /* the last texel's index is the largest */
         last = gfx3d_morton_index(tex->layout, (uint32_t) w - 1, (uint32_t) h - 1, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));
     else
         last = (h - 1) * pitch + (w - 1);
     *end = *begin + (ci4 ? ((last >> 1) + 1) : ((last + 1) * bpp));
+}
+
+void
+gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *face)
+{
+    *face      = *tex;
+    face->cube = 0;
+    for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
+        face->level_offset[l] += tex->face_offset[f];
+    if (!tex->face_sizes)
+        return;
+    face->log2_width     = tex->face_log2_width[f];
+    face->log2_height    = tex->face_log2_height[f];
+    face->levels         = 1;
+    face->level_pitch[0] = 0;
+    face->clamp_width    = 0;
+    face->clamp_height   = 0;
+    if (tex->face_order[f]) {
+        face->order        = tex->face_order[f];
+        face->tiled_levels = 0;
+    }
+}
+
+/* A cube map level's bytes over its faces, each as gfx3d_cube_face places it. */
+static void
+cube_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+{
+    gfx3d_texture_t face;
+    uint64_t        lo = UINT64_MAX;
+    uint64_t        hi = 0;
+
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        uint64_t at;
+        uint64_t past;
+
+        gfx3d_cube_face(tex, f, &face);
+        stored_bytes(&face, level, &at, &past);
+        lo = (at < lo) ? at : lo;
+        hi = (past > hi) ? past : hi;
+    }
+    *begin = lo;
+    *end   = hi;
+}
+
+void
+gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
+{
+    if (tex->cube)
+        cube_bytes(tex, level, begin, end);
+    else
+        stored_bytes(tex, level, begin, end);
+    for (unsigned int k = 0; gfx3d_format_planar(tex->format) && (k < 2); k++) { /* and from the first plane's first byte to the last's last */
+        const uint64_t cols = ((gfx3d_level_size(tex->log2_width, level) - 1) >> gfx3d_texture_chroma_log2(tex, 0)) + 1;
+        const uint64_t rows = ((gfx3d_level_size(tex->log2_height, level) - 1) >> gfx3d_texture_chroma_log2(tex, 1)) + 1;
+        const uint64_t at   = tex->chroma_offset[k];
+        const uint64_t past = at + (rows - 1) * chroma_pitch(tex, k) + cols;
+
+        *begin = (at < *begin) ? at : *begin;
+        *end   = (past > *end) ? past : *end;
+    }
+    if (tex->byte_xor) { /* whole 32-bit words, its bytes swapping within them */
+        *begin &= ~(uint64_t) 3;
+        *end = (*end + 3) & ~(uint64_t) 3;
+    }
 }
 
 uint32_t
@@ -313,14 +436,21 @@ opaque_alpha(const gfx3d_texture_t *tex)
     return tex->opaque ? 0xff000000 : 0;
 }
 
-/* A texel as ARGB8888 as it is stored, before opaque. */
+/* What a texel as stored is flipped by as it is read: the top bits of its signed channels (signed_channels). */
+static uint32_t
+signed_flip(const gfx3d_texture_t *tex)
+{
+    return tex->signed_channels ? gfx3d_signed_bits(tex->format, tex->signed_channels) : 0;
+}
+
+/* A texel as ARGB8888 as it is stored, its signed channels flipped, before opaque. */
 static uint32_t
 decode_stored(const gfx3d_texture_t *tex, uint32_t raw)
 {
     uint32_t uv;
 
     if (tex->format != GFX3D_FMT_AYUV8888)
-        return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
+        return gfx3d_unpack_color(tex->format, raw ^ signed_flip(tex), tex->palette) & gfx3d_texel_mask(tex);
     uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
     return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), raw >> 24, (raw >> 16) & 0xff, uv >> 8, uv & 0xff);
 }
@@ -338,6 +468,8 @@ texel_stored(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
 {
     if ((tex->format == GFX3D_FMT_YUYV) || (tex->format == GFX3D_FMT_UYVY))
         return texel_422(mem, tex, level, u, u_next, v);
+    if (gfx3d_format_planar(tex->format))
+        return texel_planar(mem, tex, u, v, raw);
     return decode_stored(tex, raw);
 }
 
@@ -369,8 +501,9 @@ texel_keyed(const gfx3d_texture_t *tex, uint32_t value)
     return 0;
 }
 
-/* Texel (u, v) of a level, wrapped, as ARGB8888, and in *value what the keys compare: its palette index, or its
-   ARGB8888 as stored. Outside the map under the border wrap both are the border colour, and *border is set. */
+/* Texel (u, v) of a level, wrapped, as ARGB8888, and in *value what the keys compare: its palette index
+   (gfx3d_texture_keys_index), or its ARGB8888 as stored. Outside the map under the border wrap both are the border
+   colour, and *border is set. */
 static uint32_t
 read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v, uint32_t *value,
              int *border)
@@ -379,7 +512,7 @@ read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     const unsigned int h     = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     const int          x     = wrap_coord(u, w, tex->wrap_s);
     const int          y     = wrap_coord(v, h, tex->wrap_t);
-    const int          index = (tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8);
+    const int          index = gfx3d_texture_keys_index(tex);
     int                x_next;
     uint32_t           raw;
     uint32_t           color;
@@ -409,12 +542,15 @@ reads_alone(const gfx3d_texture_t *tex, unsigned int level)
         case GFX3D_FMT_VQ8:
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
+        case GFX3D_FMT_YUV420:
+        case GFX3D_FMT_YUV410:
+        case GFX3D_FMT_YUV_PLANAR:
             return 0;
         default:
             break;
     }
     return gfx3d_texel_fast && !gfx3d_block_bytes(tex->format) && !gfx3d_level_tiled(tex, level) && !gfx3d_texture_keyed(tex)
-        && (tex->order || !gfx3d_layout_morton(tex->layout)) && (tex->wrap_s != GFX3D_WRAP_BORDER) && (tex->wrap_t != GFX3D_WRAP_BORDER);
+        && (tex->order || !gfx3d_layout_morton(tex->layout)) && !wraps_to_border(tex->wrap_s) && !wraps_to_border(tex->wrap_t);
 }
 
 /* Such a level's place, taken once for the taps sample_level reads of it. */
@@ -429,6 +565,7 @@ typedef struct reader_t {
     unsigned int           h;
     uint32_t               mask;   /* gfx3d_texel_mask's */
     uint32_t               opaque; /* opaque_alpha's */
+    uint32_t               flip;   /* signed_flip's */
 } reader_t;
 
 static void
@@ -444,6 +581,7 @@ reader_of(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     r->h      = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     r->mask   = gfx3d_texel_mask(tex);
     r->opaque = opaque_alpha(tex);
+    r->flip   = signed_flip(tex);
 }
 
 /* Texel (x, y) of the level, wrapped already, as fetch_wrapped reads it. */
@@ -452,13 +590,13 @@ read_alone(const reader_t *r, int x, int y)
 {
     const gfx3d_texture_t *tex   = r->tex;
     const uint32_t         index = tex->order ? ordered_index(tex, r->level, x, y) : ((uint32_t) y * r->pitch + (uint32_t) x);
-    uint32_t               raw   = gfx3d_read_mem(r->mem, r->offset + index * r->bpp, r->bpp);
+    uint32_t               raw   = texture_bytes(r->mem, tex, r->offset + index * r->bpp, r->bpp);
     tap_t                  tap;
 
     if (tex->format == GFX3D_FMT_CI8)
         raw = tex->index_base | ((raw >> tex->index_shift) & tex->index_mask);
-    /* decode_stored, its mask taken once */
-    tap.argb  = ((tex->format == GFX3D_FMT_AYUV8888) ? decode_stored(tex, raw) : (gfx3d_unpack_color(tex->format, raw, tex->palette) & r->mask))
+    /* decode_stored, its flip and mask taken once */
+    tap.argb = ((tex->format == GFX3D_FMT_AYUV8888) ? decode_stored(tex, raw) : (gfx3d_unpack_color(tex->format, raw ^ r->flip, tex->palette) & r->mask))
         | r->opaque;
     tap.keyed = 0;
     return tap;
@@ -544,16 +682,25 @@ linear_cell(const gfx3d_texture_t *tex, float c, uint32_t *weight)
     return (int) (m >> bits);
 }
 
-/* s in texels of a level, on an axis of log2_size that wraps by wrap, moved on by the texture's texel offset; in
-   GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first. */
+/* s in texels of a level, on an axis of log2_size and clamp_size that wraps by wrap, moved on by the texture's texel
+   offset: in GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first; under the GL wraps held
+   to 0 to the map's texels before the offset, NaN to 0, GFX3D_WRAP_MIRROR_ONCE_GL's |s| first. */
 static float
-level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, unsigned int level)
+level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, uint32_t clamp_size, unsigned int level)
 {
     const float r = floorf(s);
+    float       c;
 
     if ((wrap == GFX3D_WRAP_MIRROR_COMPLEMENT) && (fabsf(r) < (float) GFX3D_TEXEL_LIMIT) && ((int32_t) r & 1))
         s = -(floorf(s * 4096.0f) + 1.0f) / 4096.0f;
-    return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
+    c = s * (float) gfx3d_level_size(log2_size, level);
+    if (gfx3d_wrap_held(wrap)) {
+        const float n = (float) gfx3d_wrap_size(log2_size, clamp_size, level, wrap);
+
+        c = (wrap == GFX3D_WRAP_MIRROR_ONCE_GL) ? fabsf(c) : c;
+        c = (c > n) ? n : ((c > 0.0f) ? c : 0.0f);
+    }
+    return c + tex->texel_offset;
 }
 
 /* The texel nearest a coordinate in texels, as the filter reads it: GFX3D_FILTER_RULE_CELLS takes the one of the two
@@ -572,6 +719,46 @@ nearest_coord(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter)
     return u + (weight >= 128);
 }
 
+/* The texel nearest a coordinate c in texels on an axis of a map n texels across, as the filter reads it
+   (nearest_coord); under the GL wraps GFX3D_WRAP_CLAMP's, within the map. */
+static int
+held_nearest(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, int n)
+{
+    const int u = nearest_coord(tex, c, filter);
+
+    if (!gfx3d_wrap_held(wrap))
+        return u;
+    return (u < 0) ? 0 : ((u >= n) ? (n - 1) : u);
+}
+
+/* held_nearest on an axis of log2_size and clamp_size of a level. */
+static int
+nearest_tap(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, unsigned int log2_size,
+            uint32_t clamp_size, unsigned int level)
+{
+    return held_nearest(tex, c, filter, wrap, (int) gfx3d_wrap_size(log2_size, clamp_size, level, wrap));
+}
+
+/* The texel a filter reads first on an axis of a map n texels across at c texels, and in *weight how much the next
+   weighs, as filter_cell takes them: the nearest texel (held_nearest), or a bilinear filter's left texel from half a
+   texel before c, the next weighing in 256ths, or in weight_bits' fractions unless the filter rule is
+   GFX3D_FILTER_RULE_CELLS. */
+static int
+first_tap(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter, gfx3d_wrap_t wrap, int n, uint32_t *weight)
+{
+    int u;
+
+    *weight = 0;
+    if (filter == GFX3D_FILTER_NEAREST)
+        return held_nearest(tex, c, filter, wrap, n);
+    c -= 0.5f;
+    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
+        return linear_cell(tex, c, weight);
+    u       = texel_floor(c);
+    *weight = texel_fraction(c, u, tex->weight_bits ? (float) (1u << tex->weight_bits) : 256.0f);
+    return u;
+}
+
 /* Whether the keys match texel (u, v) of a level, wrapped, the border colour included. */
 static int
 cell_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
@@ -588,8 +775,27 @@ static int
 nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
               gfx3d_filter_t filter)
 {
-    return cell_keyed(mem, tex, level, nearest_coord(tex, level_texels(tex, s, tex->wrap_s, tex->log2_width, level), filter),
-                      nearest_coord(tex, level_texels(tex, t, tex->wrap_t, tex->log2_height, level), filter));
+    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
+    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
+
+    return cell_keyed(mem, tex, level, nearest_tap(tex, fu, filter, tex->wrap_s, tex->log2_width, tex->clamp_width, level),
+                      nearest_tap(tex, fv, filter, tex->wrap_t, tex->log2_height, tex->clamp_height, level));
+}
+
+/* Four texels, the first, the next across, and the two below them, weighed by fx and fy as filter_cell weighs them:
+   lerped in 256ths, rounded, under GFX3D_FILTER_RULE_CELLS, else in one sum by weight_bits' fractions, else lerped
+   twice. */
+static uint32_t
+weigh_taps(const gfx3d_texture_t *tex, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t fx, uint32_t fy)
+{
+    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
+        return lerp_rounded(lerp_rounded(t00, t10, fx), lerp_rounded(t01, t11, fx), fy);
+    if (tex->weight_bits) {
+        const uint32_t texel[4] = { t00, t10, t01, t11 };
+
+        return weigh_argb(texel, fx, fy, tex->weight_bits);
+    }
+    return gfx3d_lerp_argb(gfx3d_lerp_argb(t00, t10, fx), gfx3d_lerp_argb(t01, t11, fx), fy);
 }
 
 /* The texel a filter makes of a level's texels from (u0, v0): that texel for the nearest filter, else it and the three
@@ -633,56 +839,90 @@ filter_cell(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     }
     *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (t00.keyed || t10.keyed || t01.keyed || t11.keyed)
                                                    : (t00.keyed && t10.keyed && t01.keyed && t11.keyed);
-    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS)
-        return lerp_rounded(lerp_rounded(t00.argb, t10.argb, fx), lerp_rounded(t01.argb, t11.argb, fx), fy);
-    if (tex->weight_bits) {
-        const uint32_t texel[4] = { t00.argb, t10.argb, t01.argb, t11.argb };
+    return weigh_taps(tex, t00.argb, t10.argb, t01.argb, t11.argb, fx, fy);
+}
 
-        return weigh_argb(texel, fx, fy, tex->weight_bits);
+/* Byte k of a planar YUV texture's texel (u, v) in its plane of w x h texels, wrapped: Y (0) of the level, U (1) or V
+   (2) of their planes, those two unsigned; past the plane under a wrap to the border, border_color's as AYUV8888
+   stores it. */
+static uint32_t
+plane_byte(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, unsigned int k, int u, int v,
+           unsigned int w, unsigned int h)
+{
+    const int      x    = wrap_coord(u, w, tex->wrap_s);
+    const int      y    = wrap_coord(v, h, tex->wrap_t);
+    const uint32_t flip = (k && tex->signed_chroma) ? 0x80 : 0;
+
+    if ((x < 0) || (y < 0))
+        return ((tex->border_color >> (16 - 8 * k)) & 0xff) ^ flip;
+    if (!k)
+        return fetch_raw(mem, tex, level, x, y) & 0xff;
+    return texture_bytes(mem, tex, tex->chroma_offset[k - 1] + (uint32_t) y * chroma_pitch(tex, k - 1) + (uint32_t) x, 1) ^ flip;
+}
+
+/* A planar YUV texel under chroma_filtered, at (fu, fv) in texels of a level whose wraps keep to w x h: Y, U and V
+   each filtered in its own plane, U and V's at (fu, fv) over the texels a byte of theirs covers on each axis in a plane
+   of w and h over those, rounded up; then converted, alpha FFh. */
+static uint32_t
+sample_planes(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float fu, float fv,
+              gfx3d_filter_t filter, unsigned int w, unsigned int h)
+{
+    uint32_t yuv[3];
+
+    mem = gfx3d_level_memory(mem, tex, level);
+    for (unsigned int k = 0; k < 3; k++) {
+        const unsigned int sx = k ? gfx3d_texture_chroma_log2(tex, 0) : 0;
+        const unsigned int sy = k ? gfx3d_texture_chroma_log2(tex, 1) : 0;
+        const unsigned int pw = ((w - 1) >> sx) + 1;
+        const unsigned int ph = ((h - 1) >> sy) + 1;
+        uint32_t           fx;
+        uint32_t           fy;
+        const int          u0 = first_tap(tex, fu / (float) (1u << sx), filter, tex->wrap_s, (int) pw, &fx);
+        const int          v0 = first_tap(tex, fv / (float) (1u << sy), filter, tex->wrap_t, (int) ph, &fy);
+
+        yuv[k] = plane_byte(mem, tex, level, k, u0, v0, pw, ph);
+        if (filter != GFX3D_FILTER_NEAREST)
+            yuv[k] = weigh_taps(tex, yuv[k], plane_byte(mem, tex, level, k, u0 + 1, v0, pw, ph),
+                                plane_byte(mem, tex, level, k, u0, v0 + 1, pw, ph),
+                                plane_byte(mem, tex, level, k, u0 + 1, v0 + 1, pw, ph), fx, fy)
+                & 0xff;
     }
-    return gfx3d_lerp_argb(gfx3d_lerp_argb(t00.argb, t10.argb, fx), gfx3d_lerp_argb(t01.argb, t11.argb, fx), fy);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, yuv[0], yuv[1], yuv[2]);
 }
 
 static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, level);
-    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, level);
-    float       uu;
-    float       vv;
-    float       one;
-    int         u0;
-    int         v0;
-    uint32_t    fx;
-    uint32_t    fy;
+    const float        fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, tex->clamp_width, level);
+    const float        fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, tex->clamp_height, level);
+    const unsigned int w  = gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s);
+    const unsigned int h  = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
+    uint32_t           fx;
+    uint32_t           fy;
+    int                u0;
+    int                v0;
 
     if (filter == GFX3D_FILTER_DISCARD) {
         *keyed = 1;
         return 0;
     }
-    if (filter == GFX3D_FILTER_NEAREST)
-        return filter_cell(mem, tex, level, filter, nearest_coord(tex, fu, filter), nearest_coord(tex, fv, filter), 0, 0, keyed);
-    uu = fu - 0.5f;
-    vv = fv - 0.5f;
-    if (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) {
-        u0 = linear_cell(tex, uu, &fx);
-        v0 = linear_cell(tex, vv, &fy);
-    } else {
-        one = tex->weight_bits ? (float) (1u << tex->weight_bits) : 256.0f;
-        u0  = texel_floor(uu);
-        v0  = texel_floor(vv);
-        fx  = texel_fraction(uu, u0, one);
-        fy  = texel_fraction(vv, v0, one);
+    if (tex->chroma_filtered && gfx3d_format_planar(tex->format)) {
+        *keyed = 0; /* no tap is keyed */
+        return sample_planes(mem, tex, level, fu, fv, filter, w, h);
     }
+    u0 = first_tap(tex, fu, filter, tex->wrap_s, (int) w, &fx);
+    v0 = first_tap(tex, fv, filter, tex->wrap_t, (int) h, &fy);
     return filter_cell(mem, tex, level, filter, u0, v0, fx, fy, keyed);
 }
 
-/* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias. */
+/* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias, held to
+   at least min_lod, a NaN to it. */
 static float
 biased_lod(const gfx3d_texture_t *tex, float lod)
 {
-    return (tex->fixed_lod ? tex->lod : lod) + tex->lod_bias;
+    lod = (tex->fixed_lod ? tex->lod : lod) + tex->lod_bias;
+    return (lod >= tex->min_lod) ? lod : tex->min_lod;
 }
 
 /* A biased level of detail within the levels: 0 without mipmaps, at or below the base, or NaN; the last level
@@ -798,14 +1038,28 @@ keyed_level(const gfx3d_texture_t *tex, const gfx3d_texture_plan_t *plan)
     return plan->level[plan->fraction >= 128];
 }
 
+/* The texel at (s, t) by a plan, keyed as the filter's taps are. */
+static uint32_t
+sample_planned(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, const gfx3d_texture_plan_t *plan, float s, float t,
+               int *keyed)
+{
+    uint32_t c0;
+    uint32_t c1;
+    int      k0 = 0;
+    int      k1 = 0;
+
+    if (plan->levels == 1)
+        return sample_level(mem, tex, plan->level[0], s, t, plan->filter, keyed);
+    c0     = sample_level(mem, tex, plan->level[0], s, t, plan->filter, &k0);
+    c1     = sample_level(mem, tex, plan->level[1], s, t, plan->filter, &k1);
+    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
+    return (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) ? lerp_rounded(c0, c1, plan->fraction) : gfx3d_lerp_argb(c0, c1, plan->fraction);
+}
+
 uint32_t
 gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod, int *keyed)
 {
     gfx3d_texture_plan_t plan;
-    uint32_t             c0;
-    uint32_t             c1;
-    int                  k0 = 0;
-    int                  k1 = 0;
     int                  unused;
 
     if (!keyed)
@@ -816,12 +1070,59 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
         *keyed = 1;
         return 0;
     }
-    if (plan.levels == 1)
-        return sample_level(mem, tex, plan.level[0], s, t, plan.filter, keyed);
-    c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
-    c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
-    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
-    return (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) ? lerp_rounded(c0, c1, plan.fraction) : gfx3d_lerp_argb(c0, c1, plan.fraction);
+    return sample_planned(mem, tex, &plan, s, t, keyed);
+}
+
+/* EXT_texture_filter_anisotropic's footprint rule: N = min(ceil(Pmax / Pmin), max_aniso) along the longer, the one
+   down when they are as long, at the level of detail log2(Pmax / N); a footprint of no length, or of one not a
+   number or infinite, samples once. */
+void
+gfx3d_aniso_of(const gfx3d_texture_t *tex, const float d[2][2], const float rho[2], gfx3d_aniso_t *a)
+{
+    const unsigned int major = !(rho[0] > rho[1]);
+    const float        hi    = rho[major];
+    const float        lo    = rho[!major];
+    const unsigned int most  = (tex->max_aniso > 16) ? 16 : tex->max_aniso;
+    float              ratio;
+
+    a->n = 1;
+    if (!(hi > 0.0f) || !isfinite(hi) || !(lo >= 0.0f))
+        return;
+    ratio  = (lo > 0.0f) ? ceilf(sqrtf(hi / lo)) : (float) most;
+    a->n   = (ratio < (float) most) ? (unsigned int) ratio : most;
+    a->ds  = d[major][0];
+    a->dt  = d[major][1];
+    a->lod = gfx3d_footprint_lod(hi / (float) (a->n * a->n));
+}
+
+uint32_t
+gfx3d_sample_aniso(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod,
+                   const gfx3d_aniso_t *a, float *sampled, int *keyed)
+{
+    gfx3d_texture_plan_t plan;
+    uint32_t             sum[4] = { 0, 0, 0, 0 };
+    uint32_t             out    = 0;
+    int                  all    = 1;
+
+    *sampled = lod;
+    if ((a->n < 2) || !(biased_lod(tex, lod) > 0.0f)) /* one sample, or a pixel that magnifies */
+        return gfx3d_sample_texture(mem, tex, s, t, lod, keyed);
+    *sampled = a->lod;
+    gfx3d_texture_plan(tex, a->lod, &plan);
+    plan.filter = tex->min_filter;
+    for (unsigned int i = 0; i < a->n; i++) {
+        const float    k = ((float) i + 0.5f) / (float) a->n - 0.5f;
+        int            one;
+        const uint32_t c = sample_planned(mem, tex, &plan, s + k * a->ds, t + k * a->dt, &one);
+
+        all &= one;
+        for (unsigned int j = 0; j < 4; j++)
+            sum[j] += (c >> (8 * j)) & 0xff;
+    }
+    for (unsigned int j = 0; j < 4; j++)
+        out |= (sum[j] / a->n) << (8 * j);
+    *keyed = all;
+    return all ? 0 : out;
 }
 
 /* A lerp of each channel by fraction 255ths, rounded, as GFX3D_LOD_MAX_DERIVATIVE blends two levels. */

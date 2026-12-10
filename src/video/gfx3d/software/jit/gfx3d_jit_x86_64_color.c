@@ -125,9 +125,9 @@ x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
 {
     static const unsigned int at8888[4] = { 24, 16, 8, 0 };
 
-    if ((l->bytes == 4) && (l->ch[0].bits == 8))
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_ARGB8888))
         return;
-    if (l->bytes == 4) {
+    if (gfx3d_jit_layout_is(l, GFX3D_FMT_XRGB8888)) {
         x64_alu_ri(a, X64_AND, 0, X64_RAX, 0xffffff);
         return;
     }
@@ -147,10 +147,10 @@ x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
     x64_mov_rr(a, 0, X64_RAX, X64_RDX);
 }
 
-/* xmm x = the blend factor f in words b g r a, from the source words in xmm4 and the destination words in xmm5, as
-   blend_factor; t is scratch. */
+/* xmm x = the blend factor f in words b g r a, from the source words in xmm4, the destination words in xmm5 and the
+   blend's constant, as blend_factor; t is scratch. Uses ecx. */
 static void
-emit_factor(x64_t *a, gfx3d_blend_t f, int x, int t)
+emit_factor(x64_t *a, gfx3d_blend_t f, uint32_t constant, int x, int t)
 {
     switch (f) {
         case GFX3D_BLEND_ZERO:
@@ -184,6 +184,15 @@ emit_factor(x64_t *a, gfx3d_blend_t f, int x, int t)
             x64_pop_rr(a, X64_PMINSW, x, t);
             x64_mov_ri32(a, X64_RCX, 0xff);
             x64_pinsrw(a, x, X64_RCX, 3);
+            break;
+        case GFX3D_BLEND_CONST_COLOR:
+        case GFX3D_BLEND_INV_CONST_COLOR:
+        case GFX3D_BLEND_CONST_ALPHA:
+        case GFX3D_BLEND_INV_CONST_ALPHA:
+            /* the factor's bytes, known as the span compiles */
+            x64_mov_ri32(a, X64_RCX, gfx3d_constant_factor(f, constant));
+            x64_movd_to_xmm(a, 0, x, X64_RCX);
+            x64_pop_rr(a, X64_PUNPCKLBW, x, X_ZERO);
             break;
         default:
             x64_movaps(a, x, X_W255);
@@ -261,14 +270,14 @@ x64jit_blend(x64_t *a, const gfx3d_state_t *st)
         x64_movd_from_xmm(a, X64_RAX, 4);
         return;
     }
-    emit_factor(a, st->blend_src, 6, X_T2);
+    emit_factor(a, st->blend_src, st->blend_color, 6, X_T2);
     if ((st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD)) {
-        emit_factor(a, st->blend_dst, 7, X_T3);
+        emit_factor(a, st->blend_dst, st->blend_color, 7, X_T3);
         emit_sum_once(a, st->blend_wrap);
         return;
     }
     emit_weigh(a, st->blend_product, 6, 4);
-    emit_factor(a, st->blend_dst, 7, X_T3);
+    emit_factor(a, st->blend_dst, st->blend_color, 7, X_T3);
     emit_weigh(a, st->blend_product, 7, 5);
     if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
         x64_pop_rr(a, X64_PSUBW, 6, 7);

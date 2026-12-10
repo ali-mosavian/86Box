@@ -8,6 +8,13 @@
  *
  *          Triangle pipeline: pixel formats and comparisons.
  *
+ *          L6V5U5's layout is Direct3D's [1].
+ *
+ *          Relevant literature:
+ *
+ *          [1] Microsoft, Direct3D 9 documentation, "D3DFORMAT"
+ *              (D3DFMT_L6V5U5).
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -51,6 +58,9 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_I8:
         case GFX3D_FMT_YUV420: /* its Y */
         case GFX3D_FMT_YUV410:
+        case GFX3D_FMT_YUV_PLANAR:
+        case GFX3D_FMT_R8:
+        case GFX3D_FMT_B8:
             return 1;
         case GFX3D_FMT_AI88:
         case GFX3D_FMT_ARGB1555:
@@ -60,6 +70,9 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
         case GFX3D_FMT_Y16:
+        case GFX3D_FMT_DUDV88:
+        case GFX3D_FMT_G8B8:
+        case GFX3D_FMT_L6V5U5:
             return 2;
         case GFX3D_FMT_RGB888:
             return 3;
@@ -68,6 +81,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_AYUV8888:
         case GFX3D_FMT_XRGB8888_LOW2:
         case GFX3D_FMT_ARGB2101010:
+        case GFX3D_FMT_RGBA8888:
             return 4;
         default:
             return 0;
@@ -99,6 +113,8 @@ gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
             return color & 0xffffff;
         case GFX3D_FMT_ARGB8888:
             return color;
+        case GFX3D_FMT_RGBA8888:
+            return (color << 8) | a;
         case GFX3D_FMT_ARGB2101010:
             return ((a >> 6) << 30) | (r << 22) | (g << 12) | (b << 2);
         case GFX3D_FMT_AI44:
@@ -109,6 +125,12 @@ gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
             return (r * 77 + g * 151 + b * 28) >> 8;
         case GFX3D_FMT_Y16:
             return ((r * 77 + g * 151 + b * 28) >> 8) * 0x101;
+        case GFX3D_FMT_R8:
+            return r;
+        case GFX3D_FMT_B8:
+            return b;
+        case GFX3D_FMT_G8B8:
+            return color & 0xffff;
         default:
             return 0;
     }
@@ -136,6 +158,8 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return 0xff000000 | (p & 0xffffff);
         case GFX3D_FMT_ARGB8888:
             return p;
+        case GFX3D_FMT_RGBA8888:
+            return (p >> 8) | (p << 24);
         case GFX3D_FMT_ARGB2101010:
             return argb((p >> 30) * 0x55, (p >> 22) & 0xff, (p >> 12) & 0xff, (p >> 2) & 0xff);
         case GFX3D_FMT_CI4:
@@ -160,6 +184,16 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
         case GFX3D_FMT_AI88:
             i = p & 0xff;
             return argb((p >> 8) & 0xff, i, i, i);
+        case GFX3D_FMT_DUDV88:
+            return argb(0xff, (p & 0xff) ^ 0x80, ((p >> 8) & 0xff) ^ 0x80, 0xff);
+        case GFX3D_FMT_L6V5U5: /* U and V's top bits flipped, x 8: U x 8 + 128 */
+            return argb(0xff, ((p & 31) ^ 16) << 3, (((p >> 5) & 31) ^ 16) << 3, expand6((p >> 10) & 63));
+        case GFX3D_FMT_R8:
+            return 0xff00ffff | ((p & 0xff) << 16);
+        case GFX3D_FMT_B8:
+            return 0xffffff00 | (p & 0xff);
+        case GFX3D_FMT_G8B8:
+            return 0xffff0000 | (p & 0xffff);
         default:
             return 0;
     }
@@ -272,6 +306,7 @@ gfx3d_format_has_alpha(gfx3d_format_t format)
         case GFX3D_FMT_ARGB1555:
         case GFX3D_FMT_ARGB4444:
         case GFX3D_FMT_ARGB8888:
+        case GFX3D_FMT_RGBA8888:
         case GFX3D_FMT_AYUV8888:
         case GFX3D_FMT_ARGB2101010:
         case GFX3D_FMT_AI44:
@@ -377,6 +412,40 @@ gfx3d_zero_extend_mask(gfx3d_format_t format)
         default:
             return 0xffffffff;
     }
+}
+
+uint32_t
+gfx3d_signed_bits(gfx3d_format_t format, unsigned int channels)
+{
+    static const struct {
+        uint32_t color; /* the top bits of red, green and blue, or of the intensity or luminance */
+        uint32_t alpha;
+    } top[] = {
+        [GFX3D_FMT_RGB332]        = { 0x92,       0          },
+        [GFX3D_FMT_ARGB1555]      = { 0x4210,     0x8000     },
+        [GFX3D_FMT_XRGB1555]      = { 0x4210,     0          },
+        [GFX3D_FMT_RGB565]        = { 0x8410,     0          },
+        [GFX3D_FMT_ARGB4444]      = { 0x888,      0x8000     },
+        [GFX3D_FMT_RGB888]        = { 0x808080,   0          },
+        [GFX3D_FMT_ARGB8888]      = { 0x808080,   0x80000000 },
+        [GFX3D_FMT_XRGB8888]      = { 0x808080,   0          },
+        [GFX3D_FMT_AI44]          = { 0x08,       0x80       },
+        [GFX3D_FMT_A8]            = { 0,          0x80       },
+        [GFX3D_FMT_Y8]            = { 0x80,       0          },
+        [GFX3D_FMT_I8]            = { 0x80,       0x80       }, /* one byte, colour and alpha */
+        [GFX3D_FMT_AI88]          = { 0x80,       0x8000     },
+        [GFX3D_FMT_XRGB8888_LOW2] = { 0x808080,   0          },
+        [GFX3D_FMT_ARGB2101010]   = { 0x20080200, 0x80000000 },
+        [GFX3D_FMT_Y16]           = { 0x8000,     0          },
+        [GFX3D_FMT_R8]            = { 0x80,       0          },
+        [GFX3D_FMT_B8]            = { 0x80,       0          },
+        [GFX3D_FMT_G8B8]          = { 0x8080,     0          },
+        [GFX3D_FMT_RGBA8888]      = { 0x80808000, 0x80       },
+    };
+
+    if ((size_t) format >= (sizeof(top) / sizeof(top[0])))
+        return 0;
+    return ((channels & GFX3D_SIGNED_RGB) ? top[format].color : 0) | ((channels & GFX3D_SIGNED_ALPHA) ? top[format].alpha : 0);
 }
 
 unsigned int

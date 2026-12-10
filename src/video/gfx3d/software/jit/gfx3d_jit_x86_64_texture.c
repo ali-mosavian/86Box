@@ -59,10 +59,9 @@
 #include <string.h>
 #include "software/jit/gfx3d_jit_x86_64.h"
 
-_Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
+_Static_assert(GFX3D_JIT_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");
 _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are lanes 0-2 of the fourth vector");
-_Static_assert(sizeof(gfx3d_texel_order_t) == 16, "a level's order is two pointers");
 
 /* An entry of a stage's level table: the level that holds the texels of a level of detail's level. */
 enum {
@@ -90,11 +89,11 @@ emit_float(x64_t *a, float f)
 /* The tables of the stages sampled in the span, emitted where the assembler is: each one's level table, and the
    decode table of one that needs it. */
 void
-x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES])
+x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES])
 {
     gfx3d_jit_layout_t layout;
 
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (unsigned int i = 0; i < GFX3D_JIT_TEXTURES; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
         tables[i].decode = 0;
@@ -492,8 +491,8 @@ emit_load(x64_t *a, unsigned int bytes)
 }
 
 /* A texel the first key discards: eax = 0; one it keeps: r9 = 0, as not every texel was keyed. The key compares the
-   index in edx of an indexed format, else eax's colour, which is the one stored: gfx3d_jit_covered leaves opaque
-   keyed textures to the interpreter. Uses ecx and r10. */
+   index in edx of an indexed format keyed on it (gfx3d_texture_keys_index), else eax's colour, which is the one
+   stored: gfx3d_jit_covered leaves opaque keyed textures to the interpreter. Uses ecx and r10. */
 static void
 emit_key(x64_t *a, const gfx3d_texture_t *tex)
 {
@@ -502,7 +501,7 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
     int    fails;
 
     x64_mov_rr(a, 0, X64_R10, X64_RAX);
-    if (gfx3d_jit_indexed(tex->format))
+    if (gfx3d_texture_keys_index(tex))
         x64_mov_rr(a, 0, X64_RAX, X64_RDX);
     x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) tex->key[0].mask);
     x64_mov_ri32(a, X64_RCX, tex->key[0].key & tex->key[0].mask);
@@ -585,7 +584,7 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         if (tex->order) { /* order[level].u[u] ^ order[level].v[v] */
             x64_load(a, 64, X64_R11, frame(ORDER + 8 * i));
             x64_load(a, 32, X64_R8, x64_at(X64_RDI, ENTRY_LEVEL));
-            x64_shl(a, 1, X64_R8, 4);
+            x64_imul_rri(a, 1, X64_R8, X64_R8, (int32_t) sizeof(gfx3d_texel_order_t));
             x64_alu_rr(a, X64_ADD, 1, X64_R11, X64_R8);
             x64_load(a, 64, X64_R8, x64_at(X64_R11, offsetof(gfx3d_texel_order_t, u)));
             x64_load(a, 32, X64_RDX, x64_at_index(X64_R8, X64_RAX, 2, 0));
@@ -1134,6 +1133,10 @@ x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_st
         if (tex->lod_bias != 0.0f) {
             x64_load_float(a, 5, tex->lod_bias, X64_R11);
             x64_addss(a, 4, 5);
+        }
+        if (tex->min_lod != 0.0f) { /* held to at least min_lod, a NaN to it; at 0 no level of detail samples apart */
+            x64_load_float(a, 5, tex->min_lod, X64_R11);
+            x64_maxss(a, 4, 5);
         }
         x64_movd_from_xmm(a, X64_RAX, 4);
         x64_store(a, 32, frame(PLAN + 12), X64_RAX);

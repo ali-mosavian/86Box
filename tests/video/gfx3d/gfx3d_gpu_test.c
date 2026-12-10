@@ -23,6 +23,7 @@
 #include <time.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_queue.h"
+#include "gfx3d_swizzle_blocks.h"
 
 #define SKIPPED 77 /* the exit code ctest counts as skipped */
 #define WIDTH   96
@@ -84,7 +85,7 @@ random_vertex(void)
     v.attr.a   = (float) (next() % 256);
     v.attr.fog = (float) (next() % 1000) / 1000.0f;
     v.attr.w   = v.attr.fog; /* a W of 0 to 1, as random as the fog, the draws the same */
-    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (int i = 0; i < GFX3D_GPU_TEXTURES; i++) { /* the stages a GPU draw samples */
         v.attr.tex[i].w = 0.5f + (float) (next() % 1000) / 666.0f;
         v.attr.tex[i].s = (float) (next() % 3000) / 1000.0f - 1.0f;
         v.attr.tex[i].t = (float) (next() % 3000) / 1000.0f - 1.0f;
@@ -318,6 +319,45 @@ nv4_combiners(gfx3d_state_t *st)
     rc->final.g                = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
 }
 
+/* Register combiners as the Radeon R100's three blend stages are put on them: texel 0 times the primary colour plus
+   texel 1; that times constant 1 less a half, doubled; that times constant 2 plus texel 1's alpha, a stage's
+   constant each. */
+static void
+r100_combiners(gfx3d_state_t *st)
+{
+    gfx3d_register_combiner_t *rc  = &st->register_combiner;
+    const gfx3d_rc_input_t     one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+
+    st->register_combine = 1;
+    memset(rc, 0, sizeof(*rc));
+    rc->precision            = GFX3D_RC_UNSIGNED;
+    rc->stages               = 3;
+    rc->constant[1]          = 0xc0e0a060;
+    rc->constant[2]          = 0x40608040;
+    rc->stage[0].rgb.a       = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.b       = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.c       = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.d       = one;
+    rc->stage[0].rgb.sum_out = GFX3D_RC_SPARE0;
+    rc->stage[0].alpha       = rc->stage[0].rgb;
+    rc->stage[1].rgb.a       = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.b       = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.ab_out  = GFX3D_RC_SPARE0;
+    rc->stage[1].rgb.bias    = 1;
+    rc->stage[1].rgb.scale   = GFX3D_RC_SCALE_TWO;
+    rc->stage[1].alpha       = rc->stage[1].rgb;
+    rc->stage[2].rgb.a       = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.b       = rc_in(GFX3D_RC_CONSTANT2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.c       = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[2].rgb.d       = one;
+    rc->stage[2].rgb.sum_out = GFX3D_RC_SPARE0;
+    rc->stage[2].alpha       = rc->stage[2].rgb;
+    rc->stage[2].alpha.b     = rc_in(GFX3D_RC_CONSTANT2, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.a              = one;
+    rc->final.b              = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.g              = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+}
+
 /* Combine units with the Voodoo's product: stage 1 passes its texel to stage 0. */
 static void
 voodoo_units(gfx3d_state_t *st)
@@ -342,12 +382,28 @@ load(const uint8_t *p, unsigned int bytes)
     return v;
 }
 
+static void
+store(uint8_t *p, unsigned int bytes, uint32_t v)
+{
+    for (unsigned int i = 0; i < bytes; i++)
+        p[i] = (uint8_t) (v >> (8 * i));
+}
+
+/* Where pixel (x, y) of a buffer lies in the GPU's memory m: where its layout puts it, through m's pages. */
+static uint32_t
+gpu_place(const gfx3d_memory_t *m, const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    const uint32_t at = swizzle_place(b, x, y, bytes);
+
+    return m->pages ? (m->pages[at >> m->page_shift] + (at & ((1u << m->page_shift) - 1))) : at;
+}
+
 /* Pixels whose depth differs by more than 1 at 16 bits, whose depth word differs in any other bit, as a stencil's, or
-   whose colour differs by more than steps in a channel at the format's precision. The GPU interpolates in single
-   precision where the software pipeline sets up its planes in double, so values right on a step may round the other
-   way. */
+   whose colour differs by more than steps in a channel at the format's precision, between the GPU's buffers of gst in
+   its memory gm and software's of st, of one format and depth. The GPU interpolates in single precision where the
+   software pipeline sets up its planes in double, so values right on a step may round the other way. */
 static int
-differences(const gfx3d_state_t *st, int steps)
+differences_between(const gfx3d_memory_t *gm, const gfx3d_state_t *gst, const gfx3d_state_t *st, int steps)
 {
     const gfx3d_format_t format  = st->color_format;
     const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
@@ -363,10 +419,10 @@ differences(const gfx3d_state_t *st, int steps)
         for (int x = 0; x < WIDTH; x++) {
             const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, zbytes);
             const uint32_t ca  = gfx3d_address(&st->color_buffer, x, y, bpp);
-            const uint32_t gz  = load(gpu_vram + za, zbytes);
+            const uint32_t gz  = load(gpu_vram + gpu_place(gm, &gst->depth_buffer, x, y, zbytes), zbytes);
             const uint32_t cz  = load(cpu_vram + za, zbytes);
             const int      d   = (int) (((gz & zmask) >> st->depth_shift) >> zdrop) - (int) (((cz & zmask) >> st->depth_shift) >> zdrop);
-            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + ca, bpp), NULL);
+            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + gpu_place(gm, &gst->color_buffer, x, y, bpp), bpp), NULL);
             const uint32_t c   = gfx3d_unpack_color(format, load(cpu_vram + ca, bpp), NULL);
             int            off = (d > 1) || (d < -1) || (((gz ^ cz) & ~zmask) != 0);
 
@@ -378,6 +434,13 @@ differences(const gfx3d_state_t *st, int steps)
             count += off;
         }
     return count;
+}
+
+/* differences of the GPU's buffers and software's, both of st, in memories unpaged. */
+static int
+differences(const gfx3d_state_t *st, int steps)
+{
+    return differences_between(&gpu_mem, st, st, steps);
 }
 
 /* Stores a value in the top byte of 16 pixels of row y of a buffer, as the CPU would: the same in both memories,
@@ -546,27 +609,41 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
-/* Video memory of 256-byte pages in a scrambled order. */
+/* Video memory of 256-byte pages in a scrambled order, the odd ones swapping the 16-byte halves of every 32 bytes. */
 #define PAGE_LOG2 8
 static uint32_t pages[VRAM >> PAGE_LOG2];
 
-/* Puts both memories' bytes back in the order of their addresses. */
+/* Pages both memories, which share the page table. */
+static void
+page_both(gfx3d_memory_t *gpu_paged, gfx3d_memory_t *cpu_paged)
+{
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = (((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2) | ((i & 1) << 4);
+    gpu_paged->pages = cpu_paged->pages = pages;
+    gpu_paged->page_shift = cpu_paged->page_shift = PAGE_LOG2;
+}
+
+/* Puts both memories' bytes back in the order of their addresses, as gfx3d_memory_t pages them. */
 static void
 unpage(void)
 {
     static uint8_t scratch[VRAM];
+    const uint32_t mask = (1u << PAGE_LOG2) - 1;
 
     for (int k = 0; k < 2; k++) {
         uint8_t *ram = k ? cpu_vram : gpu_vram;
 
-        for (uint32_t a = 0; a < VRAM; a++)
-            scratch[a] = ram[pages[a >> PAGE_LOG2] + (a & ((1u << PAGE_LOG2) - 1))];
+        for (uint32_t a = 0; a < VRAM; a++) {
+            const uint32_t e = pages[a >> PAGE_LOG2];
+
+            scratch[a] = ram[(e & ~mask) + ((a & mask) ^ (e & mask))];
+        }
         memcpy(ram, scratch, VRAM);
     }
 }
 
-/* A paged video memory: textured, depth-tested draws and a fill land where its pages put them, as software draws
-   them, and the renderer stays on its backend. */
+/* A paged video memory, some pages swapping blocks: textured, depth-tested draws and a fill land where its pages put
+   them, as software draws them, and the renderer stays on its backend. */
 static void
 test_paged_memory(gfx3d_backend_t backend)
 {
@@ -577,11 +654,8 @@ test_paged_memory(gfx3d_backend_t backend)
     gfx3d_fill_t      fill;
     int               diff;
 
-    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
-        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
-    gpu_paged.pages = cpu_paged.pages = pages;
-    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
-    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    page_both(&gpu_paged, &cpu_paged);
+    gpu = gfx3d_renderer_create(&gpu_paged, backend);
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
@@ -636,11 +710,8 @@ test_copy_on_paged_memory(gfx3d_backend_t backend)
     int               taken;
     int               diff;
 
-    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
-        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
-    gpu_paged.pages = cpu_paged.pages = pages;
-    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
-    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    page_both(&gpu_paged, &cpu_paged);
+    gpu = gfx3d_renderer_create(&gpu_paged, backend);
     reset_memory();
     target(&first, GFX3D_FMT_RGB565);
     target(&second, GFX3D_FMT_RGB565);
@@ -1001,7 +1072,7 @@ test_copy_to_a_position(gfx3d_backend_t backend)
     const int                 x       = 5;
     const int                 y       = 6;
     const gfx3d_device_t     *device  = (backend == GFX3D_BACKEND_OPENGL) ? &gfx3d_gl_device : &gfx3d_sdl_gpu_device;
-    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL));
+    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL), 0);
     uint8_t                   from[SIZE * SIZE * 4];
     uint8_t                   to[SIZE * SIZE * 4];
     void                     *source;
@@ -1303,6 +1374,48 @@ test_color_op_and_texel_offset(gfx3d_renderer_t *gpu)
                 failures++;
             }
         }
+}
+
+/* Stippled lines drawn on the backend as software draws them: Gouraud and depth-tested, each from a place of its own,
+   drawn by the backend itself, then in memory under a raster operation it refuses. */
+static void
+test_stippled_lines(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    for (int refused = 0; refused < 2; refused++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        st.rop         = refused ? 0x66 : GFX3D_ROP_SRCCOPY; /* S xor D */
+        gfx3d_synchronize(gpu);
+        before = gfx3d_transfers(gpu);
+        for (unsigned int i = 0; i < 50; i++) {
+            const gfx3d_vertex_t       a = random_vertex();
+            const gfx3d_vertex_t       b = random_vertex();
+            const gfx3d_line_stipple_t s = { 0x3c5au + i * 0x1111u, 3 + i % 14, 1 + i % 4, i % 3, i % 2 };
+            gfx3d_line_stipple_t       g = s;
+
+            gfx3d_stippled_line(gpu, &st, &a, &b, (int) (i & 1), 0.5f, &g);
+            gfx3d_draw_stippled_line(&cpu_mem, &st, &a, &b, (int) (i & 1), 0.5f, &s);
+        }
+        gfx3d_synchronize(gpu);
+        after = gfx3d_transfers(gpu);
+        if (!refused && (after.draws == before.draws)) {
+            fprintf(stderr, "stippled lines: the backend drew none\n");
+            failures++;
+        }
+        diff = differences(&st, 1);
+        if (diff > OUTLIERS) {
+            fprintf(stderr, "stippled lines%s: %d pixels differ\n", refused ? ", refused" : "", diff);
+            failures++;
+        }
+    }
 }
 
 /* Wide lines, which every backend draws in memory, land between the triangles the backend draws as on software. */
@@ -1989,8 +2102,9 @@ test_synchronize_try(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 /* A plain copy from a buffer that holds drawing video memory lacks goes from one image to another on the device:
    it is held, nothing lands for it, and the destination ends as a copy in memory leaves it. So does one from a
    buffer with a read-back in flight, into one with a read-back in flight, and of more than was drawn, the rest
-   from memory. Overlapping rectangles and another raster operation are drawn in memory, the latter reading what a
-   held copy wrote. A draw samples a held copy's pixels, and a CPU store to the source after it leaves the copy. */
+   from memory. Overlapping rectangles, another raster operation and a destination whose bytes swap are drawn in
+   memory, the second reading what a held copy wrote. A draw samples a held copy's pixels, and a CPU store to the
+   source after it leaves the copy. */
 static void
 test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
@@ -2003,6 +2117,7 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     gfx3d_transfers_t before;
     gfx3d_renderer_t *fresh;
     gfx3d_guard_t    *guard;
+    gfx3d_buffer_t    swapped;
     uint32_t          size;
     int               taken;
 
@@ -2035,6 +2150,23 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     if (taken != GFX3D_BLIT_LANDED) {
         fprintf(stderr, "copy on the device: from a buffer with nothing held taken as %d\n", taken);
         failures++;
+    }
+
+    /* into a buffer whose bytes swap, which no device copies, by a renderer holding no copy of it */
+    fresh = gfx3d_renderer_create(&gpu_mem, backend);
+    if (fresh) {
+        draw_both(fresh, &first);
+        swapped          = second.color_buffer;
+        swapped.byte_xor = 1;
+        taken            = copy_both(fresh, &cpu_mem, NULL, &first.color_buffer, &swapped, part, 4, 6, 0xcc);
+        gfx3d_synchronize(fresh);
+        gfx3d_renderer_close(fresh);
+        if (taken != GFX3D_BLIT_LANDED) {
+            fprintf(stderr, "copy on the device: into swapped bytes taken as %d\n", taken);
+            failures++;
+        }
+        drawn_as_software("copy into swapped bytes, its source", &first);
+        drawn_as_software("copy into swapped bytes, its destination", &second);
     }
 
     /* inside one buffer, the rectangles overlapping */
@@ -2137,19 +2269,20 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 }
 
 /* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2,
-   into 4:2:2, diffused into a carry or through a transparent pattern, which no device draws: each lands in memory
-   after the drawing in its source and its destination, as software draws it, the carry's errors left by the time it
-   returns, and the backend keeps drawing. */
+   into 4:2:2, diffused into a carry, through a transparent pattern or masked by their texels' alpha, which no device
+   draws: each lands in memory after the drawing in its source and its destination, as software draws it, the carry's
+   errors left by the time it returns, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[9] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
-                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused",
-                                          "copy through a transparent pattern" };
+    static const char *const names[10] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                           "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused",
+                                           "copy through a transparent pattern", "copy masked by alpha" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 9; variant++) {
-        const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
+    for (int variant = 0; variant < 10; variant++) {
+        /* drawn, as copied */
+        const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : ((variant == 9) ? GFX3D_FMT_ARGB1555 : GFX3D_FMT_RGB565);
         gfx3d_state_t        first;
         gfx3d_state_t        second;
         gfx3d_blit_t         op;
@@ -2202,6 +2335,10 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
             op.pattern.transparent = 1;
             for (int i = 0; i < 32; i++)
                 op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
+        } else if (variant == 9) { /* the pixels whose source alpha is 0 stay as they are */
+            op.dst.format            = GFX3D_FMT_ARGB1555;
+            op.source.surface.format = GFX3D_FMT_ARGB1555;
+            op.source.alpha_mask     = GFX3D_ALPHA_MASK_DROP_ZERO;
         } else { /* the drawing read as 4:2:2: its Y of one column, its chroma along pairs to the right of it alone */
             static const gfx3d_step_t still = { 0, 0, 1, INT32_MAX, 0 };
 
@@ -2327,21 +2464,28 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
-   and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
-   texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
-   dithers, and one with a destination key. The device runs the other two draws alone, which its count of draws says
-   where the pixels differ by no more than the steps allowed. A line between two draws is drawn by the device as runs,
-   and is checked by its pixels. */
+/* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it, and the
+   renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest texel, one
+   sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and its destination
+   alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro dithers, one with a
+   destination key, one with a bump map, one with three textures, one with a cube map, one with a raster
+   operation, one held to a map short of its level, one fogged from a table at W, one filtering a planar texture's
+   chroma in its planes, one filtered anisotropically, one counting the fragments it passes, whose count is
+   software's, one with a float depth of z or of a W in widths given, one whose colour, depth or texture bytes
+   swap (byte_xor), one with a texture of signed channels, and one sampling an L6V5U5 bump texture. The device runs
+   the other two
+   draws alone, which its count of draws says where the pixels differ by no more than the steps allowed. A line between
+   two draws is drawn by the device as runs, and is checked by its pixels. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_renderer_t *cpu = gfx3d_renderer_create(&cpu_mem, GFX3D_BACKEND_SOFTWARE);
     uint64_t          draws;
     int               diff;
 
+    gfx3d_renderer_set_jit(cpu, GFX3D_JIT_OFF);
     for (int i = 0; i < 3; i++) {
         const gfx3d_vertex_t a = random_vertex();
         const gfx3d_vertex_t b = random_vertex();
@@ -2350,13 +2494,19 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
 
         if ((i == 1) && line) {
             gfx3d_line(gpu, s, &a, &b, 1, 0.5f);
-            gfx3d_draw_line(&cpu_mem, s, &a, &b, 1, 0.5f);
+            gfx3d_line(cpu, s, &a, &b, 1, 0.5f);
             continue;
         }
         gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
-        gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
+        gfx3d_draw(cpu, s, &a, &b, &c, 0.5f);
     }
     gfx3d_synchronize(gpu);
+    gfx3d_synchronize(cpu);
+    if (gfx3d_renderer_passed(gpu) != gfx3d_renderer_passed(cpu)) {
+        fprintf(stderr, "%s: %llu fragments passed, software %llu\n", name, (unsigned long long) gfx3d_renderer_passed(gpu),
+                (unsigned long long) gfx3d_renderer_passed(cpu));
+        failures++;
+    }
     if (gfx3d_renderer_backend(gpu) != backend) {
         fprintf(stderr, "%s: now drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
         failures++;
@@ -2371,6 +2521,7 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
+    gfx3d_renderer_close(cpu);
     gfx3d_renderer_close(gpu);
 }
 
@@ -2437,6 +2588,12 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                     = st;
     refused.color_buffer.memory = &other_mem;
     refused_draw_lands_in_memory(backend, "refused other memory", &st, &refused, 0);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused     = st;
+    refused.rop = 0x66; /* S xor D */
+    refused_draw_lands_in_memory(backend, "refused raster operation", &st, &refused, 0);
 
     /* the stencil would count twice in two draws */
     reset_memory();
@@ -2526,6 +2683,39 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.combiner.select_bits             = 1;
     refused_draw_lands_in_memory(backend, "refused selecting bits", &st, &refused, 0);
 
+    /* an environment bump map, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                          = st;
+    refused.bump.enable              = 1;
+    refused.bump.coord               = 1;
+    refused.bump.matrix[0][0]        = 0.25f;
+    refused.bump.matrix[1][1]        = 0.25f;
+    refused.bump.map.log2_width      = 5;
+    refused.bump.map.log2_height     = 5;
+    refused.bump.map.levels          = 1;
+    refused.bump.map.level_offset[0] = TEXELS + 32 * 32 * 2;
+    refused_draw_lands_in_memory(backend, "refused bump map", &st, &refused, 0);
+
+    /* three textures, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused            = st;
+    refused.textures   = 3;
+    refused.texture[1] = refused.texture[0];
+    refused.texture[2] = refused.texture[0];
+    refused_draw_lands_in_memory(backend, "refused three textures", &st, &refused, 0);
+
+    /* a cube map, which only the interpreter draws */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                 = st;
+    refused.texture[0].cube = 1;
+    refused_draw_lands_in_memory(backend, "refused cube map", &st, &refused, 0);
+
     /* a texture of the Rage Pro's filter rule */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -2581,6 +2771,125 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dither_red_max = 6;
     refused_draw_lands_in_memory(backend, "refused red limit", &st, &refused, 0);
 
+    /* a coordinate held to a map short of its level */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].wrap_s           = GFX3D_WRAP_CLAMP_GL;
+    refused                        = st;
+    refused.texture[0].clamp_width = 20;
+    refused_draw_lands_in_memory(backend, "refused short clamp gl", &st, &refused, 0);
+
+    /* a planar texture whose chroma is filtered in its planes, which the decode converts before the shader filters */
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_YUV420, 3, 1, TEXELS);
+    st.texture[0].chroma_offset[0]     = TEXELS + 64;
+    st.texture[0].chroma_offset[1]     = TEXELS + 128;
+    st.texture[0].mag_filter           = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter           = GFX3D_FILTER_LINEAR;
+    refused                            = st;
+    refused.texture[0].chroma_filtered = 1;
+    refused_draw_lands_in_memory(backend, "refused filtered chroma", &st, &refused, 0);
+
+    /* a float depth: z, in the IEEE single's layout and in half floats, and W in widths given, under the stencil byte */
+    for (int k = 0; k < 3; k++) {
+        static const char *names[3] = { "refused float z", "refused half float z", "refused float w widths" };
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        if (k == 2)
+            depth_stencil(&st, 1);
+        else {
+            st.depth_test  = 1;
+            st.depth_write = 1;
+            st.depth_func  = GFX3D_CMP_LESS;
+        }
+        if (k == 0) {
+            st.depth_bits         = 32;
+            st.depth_buffer.pitch = WIDTH * 4;
+        }
+        refused              = st;
+        refused.depth_source = (k == 2) ? GFX3D_DEPTH_W_FLOAT : GFX3D_DEPTH_Z_FLOAT;
+        if (k) {
+            refused.depth_float.exponent_bits = (k == 2) ? 8 : 5;
+            refused.depth_float.mantissa_bits = (k == 2) ? 16 : 10;
+            refused.depth_float.bias          = (k == 2) ? 127 : 15;
+        }
+        refused_draw_lands_in_memory(backend, names[k], &st, &refused, 0);
+    }
+
+    /* a count of the fragments passed, which software keeps */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test        = 1;
+    st.depth_write       = 1;
+    st.depth_func        = GFX3D_CMP_LESS;
+    refused              = st;
+    refused.count_pixels = 1;
+    refused_draw_lands_in_memory(backend, "refused passed count", &st, &refused, 0);
+
+    /* bytes that swap: of the colour, of the depth and of a texture */
+    for (int k = 0; k < 3; k++) {
+        static const char *names[3] = { "refused swapped colour", "refused swapped depth", "refused swapped texture" };
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = k == 1;
+        st.depth_write = k == 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (k == 2)
+            texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        refused = st;
+        if (k == 0)
+            refused.color_buffer.byte_xor = 3;
+        else if (k == 1)
+            refused.depth_buffer.byte_xor = 1;
+        else
+            refused.texture[0].byte_xor = 1;
+        refused_draw_lands_in_memory(backend, names[k], &st, &refused, 0);
+    }
+
+    /* a texture of signed channels */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                            = st;
+    refused.texture[0].signed_channels = GFX3D_SIGNED_RGB;
+    refused_draw_lands_in_memory(backend, "refused signed texture", &st, &refused, 0);
+
+    /* a stage sampling an L6V5U5 bump texture itself */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                   = st;
+    refused.texture[0].format = GFX3D_FMT_L6V5U5;
+    refused_draw_lands_in_memory(backend, "refused L6V5U5 texture", &st, &refused, 0);
+
+    /* a texture filtered anisotropically */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
+    st.texture[0].mag_filter     = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter     = GFX3D_FILTER_LINEAR;
+    st.texture[0].mip_filter     = GFX3D_MIP_LINEAR;
+    refused                      = st;
+    refused.texture[0].max_aniso = 4;
+    refused_draw_lands_in_memory(backend, "refused anisotropy", &st, &refused, 0);
+
+    /* fog from the depth table's rule at W */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.fog            = 1;
+    refused.fog_color      = 0x204060;
+    refused.fog_from_table = GFX3D_FOG_TABLE_W_UNIT;
+    for (int i = 0; i < 256; i++)
+        refused.fog_table[i] = (uint8_t) i;
+    refused_draw_lands_in_memory(backend, "refused W fog table", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
@@ -2624,6 +2933,33 @@ test_yuv_matrix(gfx3d_renderer_t *gpu)
     check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
 }
 
+/* Planar YUV texels, 4:2:0, 4:1:0 and YUV_PLANAR's U and V of 2 x 1 texels, as the interpreter converts them: their U
+   and V planes follow Y, where touch changes them in the second and third rounds, and a state with the planes swapped
+   draws between. */
+static void
+test_planar_yuv(gfx3d_renderer_t *gpu)
+{
+    static const gfx3d_format_t formats[3] = { GFX3D_FMT_YUV420, GFX3D_FMT_YUV410, GFX3D_FMT_YUV_PLANAR };
+    static const char *const    names[3]   = { "yuv 4:2:0", "yuv 4:1:0", "yuv planar 2 x 1" };
+
+    for (int f = 0; f < 3; f++) {
+        gfx3d_state_t st;
+        gfx3d_state_t swapped;
+
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        texture(&st, formats[f], 3, 1, TEXELS); /* Y 64 bytes, U and V 32, 16 or 4 */
+        st.texture_function                 = GFX3D_TEX_REPLACE;
+        st.texture[0].chroma_log2[0]        = 1;
+        st.texture[0].chroma_offset[0]      = TEXELS + 64;
+        st.texture[0].chroma_offset[1]      = TEXELS + 128;
+        swapped                             = st;
+        swapped.texture[0].chroma_offset[0] = TEXELS + 128;
+        swapped.texture[0].chroma_offset[1] = TEXELS + 64;
+        check_on_device(gpu, names[f], &st, &swapped, 1);
+    }
+}
+
 /* Buffers of every other row, as each card of a Voodoo 2 pair keeps its rows, at 16 and 32 bits: the device refuses
    them, and the renderer draws them in memory as software does. */
 static void
@@ -2651,6 +2987,423 @@ test_interleaved_rows(gfx3d_renderer_t *gpu)
             failures++;
         }
     }
+}
+
+/* The constant factors of EXT_blend_color, by the device's blend constant, which changes from draw to draw: its
+   colour; its alpha alone, as a constant of that alpha in every channel; both, of a constant whose channels are its
+   alpha; and wrapped, blended in the shader, exactly. The constants keep the destination's weight at three quarters
+   or less, so the device's rounding, a step a layer, does not pile up. Fixed function by its colour and by an alpha
+   unlike it is refused and drawn in memory. Run last: its random draws leave the other checks' as they were. */
+static void
+test_blend_constant(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char   *name;
+        gfx3d_blend_t src;
+        gfx3d_blend_t dst;
+        uint32_t      color[2]; /* the constant of the draws, and of every other draw */
+        int           wrap;
+    } cases[] = {
+        { "blend constant colour",  GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_INV_CONST_COLOR, { 0x80406080, 0xc0a08060 }, 0 },
+        { "blend constant alpha",   GFX3D_BLEND_SRC_ALPHA,   GFX3D_BLEND_INV_CONST_ALPHA, { 0x80406080, 0xc0a08060 }, 0 },
+        { "blend constant grey",    GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_CONST_ALPHA,     { 0x60606060, 0xa0a0a0a0 }, 0 },
+        { "blend constant wrapped", GFX3D_BLEND_CONST_COLOR, GFX3D_BLEND_INV_CONST_ALPHA, { 0x80406080, 0xc0a08060 }, 1 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     other;
+
+    for (int f = 0; gpu && (f < 2); f++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            reset_memory();
+            target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            st.gouraud        = !cases[i].wrap; /* flat where a step off by interpolation could wrap */
+            st.blend          = 1;
+            st.blend_src      = cases[i].src;
+            st.blend_dst      = cases[i].dst;
+            st.blend_wrap     = cases[i].wrap;
+            st.blend_color    = cases[i].color[0];
+            other             = st;
+            other.blend_color = cases[i].color[1];
+            check_on_device(gpu, cases[i].name, &st, &other, cases[i].wrap ? 0 : 2);
+        }
+    gfx3d_renderer_close(gpu);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    other             = st;
+    other.blend       = 1;
+    other.blend_src   = GFX3D_BLEND_CONST_COLOR;
+    other.blend_dst   = GFX3D_BLEND_INV_CONST_ALPHA;
+    other.blend_color = 0x40206080;
+    refused_draw_lands_in_memory(backend, "refused constant colour and alpha", &st, &other, 0);
+}
+
+/* The signed operations, the source a two's complement byte added to the destination or taken from it, factors
+   unread, which fixed function has not: blended in the shader as software blends them, flat, as a source a step off
+   by interpolation could change sign, held and wrapped. Run last, as test_blend_constant. */
+static void
+test_blend_signed(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char      *name;
+        gfx3d_blend_op_t op;
+        int              wrap;
+    } cases[] = {
+        { "blend signed add",                      GFX3D_BLEND_OP_ADD_SIGNED,              0 },
+        { "blend signed reverse subtract",         GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0 },
+        { "blend signed add wrapped",              GFX3D_BLEND_OP_ADD_SIGNED,              1 },
+        { "blend signed reverse subtract wrapped", GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 1 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    for (int f = 0; gpu && (f < 2); f++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            reset_memory();
+            target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            st.gouraud    = 0;
+            st.blend      = 1;
+            st.blend_src  = GFX3D_BLEND_SRC_ALPHA;
+            st.blend_dst  = GFX3D_BLEND_ZERO;
+            st.blend_op   = cases[i].op;
+            st.blend_wrap = cases[i].wrap;
+            check_on_device(gpu, cases[i].name, &st, NULL, 0);
+        }
+    gfx3d_renderer_close(gpu);
+}
+
+/* Targets of a colour's red, its blue, or its green above its blue, drawn by the device as in memory: shaded, and
+   blended over what is there by the destination's alpha, which these targets lack and read as FFh. */
+static void
+test_target_channels(gfx3d_backend_t backend)
+{
+    static const struct {
+        const char    *name;
+        gfx3d_format_t format;
+    } targets[] = {
+        { "r8",   GFX3D_FMT_R8   },
+        { "b8",   GFX3D_FMT_B8   },
+        { "g8b8", GFX3D_FMT_G8B8 }
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    char              name[32];
+
+    for (size_t t = 0; gpu && (t < (sizeof(targets) / sizeof(targets[0]))); t++)
+        for (int blend = 0; blend < 2; blend++) {
+            reset_memory();
+            target(&st, targets[t].format);
+            st.blend     = blend;
+            st.blend_src = GFX3D_BLEND_DST_ALPHA;
+            st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+            snprintf(name, sizeof(name), "%s%s", targets[t].name, blend ? " blended" : "");
+            check_on_device(gpu, name, &st, NULL, blend ? 2 : 1);
+        }
+    gfx3d_renderer_close(gpu);
+}
+
+/* RGBA8888, ARGB8888 rotated right by 8, drawn by the device as in memory: texels of it replaced, nearest and
+   filtered, from the decode's rows as they lie in memory, and a target of it shaded and blended over by its
+   destination's alpha. */
+static void
+test_rgba8888(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_RGBA8888, 4, 1, TEXELS);
+    st.texture_function = GFX3D_TEX_REPLACE;
+    check_on_device(gpu, "rgba8888 texels", &st, NULL, 1);
+    st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+    check_on_device(gpu, "rgba8888 texels filtered", &st, NULL, 1);
+    for (int blend = 0; blend < 2; blend++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGBA8888);
+        st.blend     = blend;
+        st.blend_src = GFX3D_BLEND_DST_ALPHA;
+        st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+        check_on_device(gpu, blend ? "rgba8888 target blended" : "rgba8888 target", &st, NULL, blend ? 2 : 1);
+    }
+    gfx3d_renderer_close(gpu);
+}
+
+/* A level of detail held to min_lod, drawn by the device as in memory: mipmaps linear and nearest, held to 1.5 and past
+   the last level, over triangles the texture both magnifies and minifies into. */
+static void
+test_min_lod(gfx3d_backend_t backend)
+{
+    static const char *names[4] = { "min lod linear", "min lod nearest", "min lod linear past the last",
+                                    "min lod nearest past the last" };
+    gfx3d_renderer_t  *gpu      = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t      st;
+
+    for (int k = 0; gpu && (k < 4); k++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = (k & 1) ? GFX3D_MIP_NEAREST : GFX3D_MIP_LINEAR;
+        st.texture[0].min_lod    = (k & 2) ? 9.0f : 1.5f;
+        check_on_device(gpu, names[k], &st, NULL, 1);
+    }
+    gfx3d_renderer_close(gpu);
+}
+
+/* NV10's register combiners with the mux on the lowest bit of spare 0's alpha, as the TNT classes' MASK_BIT LSB
+   sets it, drawn by the device as in memory: flat, so the bit is the same in both. */
+static void
+test_rc_mux_lsb(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+    nv10_combiners(&st);
+    st.gouraud                   = 0; /* spare 0's alpha the same in memory and on the device, as its lowest bit */
+    st.register_combiner.mux_lsb = 1;
+    st.fog_color                 = 0x2080c0;
+    check_on_device(gpu, "register combiner mux lsb", &st, NULL, 1);
+    gfx3d_renderer_close(gpu);
+}
+
+/* Smoothing, which the device has not: a smoothed triangle refused and drawn in memory, and a smoothed line, which the
+   renderer draws in memory. A triangle under a state smoothing only lines and points stays the device's. */
+static void
+test_smooth(gfx3d_backend_t backend)
+{
+    static const uint8_t kinds[2] = { GFX3D_SMOOTH_POLYGONS, GFX3D_SMOOTH_LINES };
+    static const char   *names[2] = { "refused smooth", "refused smooth line" };
+    gfx3d_renderer_t    *gpu      = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t        st;
+    gfx3d_state_t        refused;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    st.smooth = GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POINTS;
+    check_on_device(gpu, "smooth lines and points, a triangle", &st, NULL, 1);
+    gfx3d_renderer_close(gpu);
+
+    for (int line = 0; line < 2; line++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_ARGB8888);
+        st.blend       = 1;
+        st.blend_src   = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst   = GFX3D_BLEND_INV_SRC_ALPHA;
+        refused        = st;
+        refused.smooth = kinds[line];
+        refused_draw_lands_in_memory(backend, names[line], &st, &refused, line);
+    }
+}
+
+/* A slope term in the depth bias, which the depth the shader writes leaves the device's own no part in: refused and
+   drawn in memory, triangle, line, and a line outlining a polygon of its own slope. Run last, as test_blend_constant. */
+static void
+test_depth_slope_bias(gfx3d_backend_t backend)
+{
+    static const char *names[3] = { "refused slope bias", "refused slope bias line", "refused slope bias outline" };
+    gfx3d_state_t      st;
+    gfx3d_state_t      refused;
+
+    for (int line = 0; line < 3; line++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test            = 1;
+        st.depth_write           = 1;
+        st.depth_func            = GFX3D_CMP_LESS;
+        refused                  = st;
+        refused.depth_slope_bias = 0.5f;
+        refused.depth_slope      = (line == 2) ? 0.015625f : 0.0f;
+        refused_draw_lands_in_memory(backend, names[line], &st, &refused, line != 0);
+    }
+}
+
+/* A depth of W = 1 / w held to 0 to 1, the triangles' w here 1 to 8, drawn by the device as in memory, within a step:
+   tested and written, in 16 bits and in 24 above a stencil byte. Run last, as test_blend_constant. */
+static void
+test_depth_w_fixed(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+
+    for (int bits24 = 0; gpu && (bits24 < 2); bits24++) {
+        const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+        int                     diff;
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (bits24)
+            depth_stencil(&st, 1);
+        st.depth_source = GFX3D_DEPTH_W_FIXED;
+        for (int i = 0; i < 48; i++) {
+            gfx3d_vertex_t v[3];
+
+            for (int k = 0; k < 3; k++) {
+                v[k]        = random_vertex();
+                v[k].attr.w = 1.0f + 7.0f * v[k].attr.w;
+            }
+            gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        gfx3d_synchronize(gpu);
+        diff = differences(&st, 1);
+        if ((diff > OUTLIERS) || (gfx3d_transfers(gpu).draws == before.draws)) {
+            fprintf(stderr, "depth from w fixed, %d bits: %d pixels differ, %s\n", bits24 ? 24 : 16, diff,
+                    (gfx3d_transfers(gpu).draws == before.draws) ? "not drawn by the device" : "drawn by the device");
+            failures++;
+        }
+    }
+    gfx3d_renderer_close(gpu);
+}
+
+/* A CI8 texture keyed by one key on its texels' palette colour, which two indices share, and on their index, the
+   draws alternating, drawn by the device as in memory: texels decoded under one are not taken for the other. Run
+   last, as test_blend_constant. */
+static void
+test_key_color(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     other;
+
+    if (!gpu)
+        return;
+    reset_memory();
+    palette[0x50] = palette[0x51] = 0x40; /* reset_memory sets the palette */
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_CI8, 5, 1, TEXELS);
+    st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key  = 0x40;
+    other                     = st;
+    st.texture[0].key_color   = 1;
+    check_on_device(gpu, "key on the palette colour and on the index", &st, &other, 1);
+    gfx3d_renderer_close(gpu);
+}
+
+/* A colour and a depth buffer in a block swizzle, of 16-bit pixels and of 32-bit ones, in video memory unpaged and
+   paged: drawn by the device, filled and copied, each pixel where the swizzle's formula puts it holds what software
+   leaves in the same buffers in rows. */
+static void
+test_swizzled_buffers(gfx3d_backend_t backend)
+{
+    static const int color_rect[4] = { 8, 4, 40, 30 };
+    static const int depth_rect[4] = { 20, 10, 90, 70 };
+
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
+    for (int paged = 0; paged < 2; paged++)
+        for (int wide = 0; wide < 2; wide++) {
+            gfx3d_memory_t    memory = gpu_mem;
+            gfx3d_renderer_t *gpu;
+            gfx3d_state_t     rows;
+            gfx3d_state_t     swizzled;
+            gfx3d_transfers_t before;
+            gfx3d_blit_t      op[2];
+            gfx3d_blit_rect_t rect = { 30, 20, 80, 60, 4, 6 };
+            unsigned int      cbytes;
+            int               diff;
+
+            if (paged) {
+                memory.pages      = pages;
+                memory.page_shift = PAGE_LOG2;
+            }
+            gpu = gfx3d_renderer_create(&memory, backend);
+            if (!gpu)
+                continue;
+            reset_memory();
+            target(&rows, wide ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+            rows.depth_test  = 1;
+            rows.depth_write = 1;
+            rows.depth_func  = GFX3D_CMP_LESS;
+            if (wide)
+                depth_stencil(&rows, 0);
+            cbytes   = gfx3d_bytes_per_pixel(rows.color_format);
+            swizzled = rows;
+            for (int z = 0; z < 2; z++) {
+                gfx3d_buffer_t *b = z ? &swizzled.depth_buffer : &swizzled.color_buffer;
+
+                b->layout  = GFX3D_LAYOUT_SWIZZLE;
+                b->swizzle = wide ? &depth32_blocks : &depth16_blocks;
+            }
+            /* each pixel alike where each layout puts it */
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 0; x < WIDTH; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const unsigned int bytes = z ? depth_bytes(&rows) : cbytes;
+                        const uint32_t     value = ((uint32_t) (x * 131 + y * 71 + z * 29) * 2654435761u) >> 5;
+
+                        store(cpu_vram + gfx3d_address(z ? &rows.depth_buffer : &rows.color_buffer, x, y, bytes), bytes, value);
+                        store(gpu_vram + gpu_place(&memory, z ? &swizzled.depth_buffer : &swizzled.color_buffer, x, y, bytes), bytes, value);
+                    }
+            /* a copy of the colour over itself, which the device may take */
+            for (int k = 0; k < 2; k++) {
+                gfx3d_blit_reset(&op[k]);
+                op[k].dst.buffer            = k ? swizzled.color_buffer : rows.color_buffer;
+                op[k].dst.format            = rows.color_format;
+                op[k].source.kind           = GFX3D_BLIT_SRC_SURFACE;
+                op[k].source.surface.buffer = op[k].dst.buffer;
+                op[k].source.surface.format = rows.color_format;
+                op[k].rects                 = &rect;
+                op[k].rect_count            = 1;
+            }
+            before = gfx3d_transfers(gpu);
+            for (int i = 0; i < 48; i++) {
+                const gfx3d_vertex_t a = random_vertex();
+                const gfx3d_vertex_t b = random_vertex();
+                const gfx3d_vertex_t c = random_vertex();
+
+                if ((i == 16) || (i == 32)) {
+                    const int      depth = i == 32;
+                    const int     *r     = depth ? depth_rect : color_rect;
+                    const uint32_t value = depth ? depth_fill(&rows, 1) : gfx3d_pack_color(rows.color_format, 0x80c08040u);
+                    gfx3d_fill_t   f;
+
+                    memset(&f, 0, sizeof(f));
+                    f.bytes  = depth ? depth_bytes(&rows) : cbytes;
+                    f.left   = r[0];
+                    f.top    = r[1];
+                    f.right  = r[2];
+                    f.bottom = r[3];
+                    f.value  = value;
+                    f.buffer = depth ? rows.depth_buffer : rows.color_buffer;
+                    gfx3d_fill_memory(&cpu_mem, &f);
+                    f.buffer = depth ? swizzled.depth_buffer : swizzled.color_buffer;
+                    gfx3d_fill(gpu, &f);
+                }
+                if (i == 24) {
+                    gfx3d_blit_memory(&cpu_mem, &op[0]);
+                    gfx3d_blit(gpu, &op[1]);
+                }
+                gfx3d_draw(gpu, &swizzled, &a, &b, &c, 0.5f);
+                gfx3d_draw_triangle(&cpu_mem, &rows, &a, &b, &c, 0.5f);
+            }
+            gfx3d_synchronize(gpu);
+            if (gfx3d_transfers(gpu).draws == before.draws) {
+                fprintf(stderr, "swizzled buffers: not drawn by the device\n");
+                failures++;
+            }
+            gfx3d_renderer_close(gpu);
+            diff = differences_between(&memory, &swizzled, &rows, 1);
+            if (diff > OUTLIERS) {
+                fprintf(stderr, "swizzled buffers, %u-byte pixels%s: %d pixels differ\n", cbytes, paged ? ", paged" : "", diff);
+                failures++;
+            }
+        }
 }
 
 int
@@ -2819,21 +3572,22 @@ main(int argc, char **argv)
 
         reset_memory();
         target(&st, format);
-        st.clip_rects           = 3;
-        st.clip_rect[0].left    = 6;
-        st.clip_rect[0].top     = 4;
-        st.clip_rect[0].right   = 50;
-        st.clip_rect[0].bottom  = 40;
-        st.clip_rect[1].left    = 30;
-        st.clip_rect[1].top     = 20;
-        st.clip_rect[1].right   = 90;
-        st.clip_rect[1].bottom  = 60;
-        st.clip_rect[2].left    = 20;
-        st.clip_rect[2].top     = 10;
-        st.clip_rect[2].right   = 40;
-        st.clip_rect[2].bottom  = 30;
-        st.clip_rect[2].exclude = 1;
-        check(gpu, "clip rectangles", &st, NULL, 1);
+        {
+            static const gfx3d_clip_rect_t rects[GFX3D_MAX_CLIP_RECTS] = {
+                { 6,  4,  50, 40, 0 }, /* including */
+                { 30, 20, 90, 60, 0 }, /* including, overlapping the first */
+                { 20, 10, 40, 30, 1 }, /* excluding, across both */
+                { 60, 2,  80, 16, 0 }, /* including, apart */
+                { 64, 6,  70, 12, 1 }, /* excluding, inside the fourth */
+                { 2,  44, 24, 62, 0 }, /* including, apart */
+                { 44, 34, 56, 46, 1 }, /* excluding, across the first two */
+                { 82, 40, 94, 64, 1 }  /* excluding, across the second's right edge */
+            };
+
+            st.clip_rects = GFX3D_MAX_CLIP_RECTS;
+            memcpy(st.clip_rect, rects, sizeof(rects));
+        }
+        check_on_device(gpu, "clip rectangles", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
@@ -2942,6 +3696,32 @@ main(int argc, char **argv)
         other.texture[0].border_color = 0xff20e060;
         check(gpu, "texture border", &st, &other, 1);
 
+        /* mirrored once, then the edge texel or the border, of the map the clamp keeps to */
+        reset_memory();
+        st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE;
+        st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+        check_on_device(gpu, "texture mirror once", &st, NULL, 1);
+        reset_memory();
+        st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+        st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE;
+        check_on_device(gpu, "texture mirror once border", &st, NULL, 1);
+
+        /* held to the map, the level, the border weighing in at its edges; |s| first; nearest and bilinear */
+        st.texture[0].clamp_width  = 0;
+        st.texture[0].clamp_height = 0;
+        for (int nearest = 0; nearest < 2; nearest++) {
+            st.texture[0].mag_filter = nearest ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+            st.texture[0].min_filter = st.texture[0].mag_filter;
+            reset_memory();
+            st.texture[0].wrap_s = GFX3D_WRAP_CLAMP_GL;
+            st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_ONCE_GL;
+            check_on_device(gpu, nearest ? "texture nearest clamp gl" : "texture clamp gl", &st, NULL, 1);
+            reset_memory();
+            st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_ONCE_GL;
+            st.texture[0].wrap_t = GFX3D_WRAP_CLAMP_GL;
+            check_on_device(gpu, nearest ? "texture nearest mirror once gl" : "texture mirror once gl", &st, NULL, 1);
+        }
+
         /* the same bytes with the base level in tiles, and in rows */
         reset_memory();
         target(&st, format);
@@ -3044,15 +3824,23 @@ main(int argc, char **argv)
            both stages, of an ARGB8888 target */
         check(gpu, "register combiner as NV4's", &st, NULL, f ? 4 : 1);
 
-        /* registers past the last read 0 and take no writes, here and in software: 13 in the final colour, 17 written
+        /* registers past the last read 0 and take no writes, here and in software: 15 in the final colour, 17 written
            by stage 1 */
         st.register_combiner.final.a             = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.final.b             = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
-        st.register_combiner.final.c             = rc_in(13, 0, GFX3D_RC_UNSIGNED_INVERT);
+        st.register_combiner.final.c             = rc_in(15, 0, GFX3D_RC_UNSIGNED_INVERT);
         st.register_combiner.final.e             = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.final.f             = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
         st.register_combiner.stage[1].rgb.ab_out = 17;
         check(gpu, "register combiner past its registers", &st, NULL, 1);
+
+        /* three stages, the third reading constant 2; its stage 1 doubles, as NV4's does */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        r100_combiners(&st);
+        check(gpu, "register combiner of three stages", &st, NULL, f ? 4 : 1);
 
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
         reset_memory();
@@ -3282,6 +4070,20 @@ main(int argc, char **argv)
         other.texture[0].key[1].key = 0x400000;
         check(gpu, "texture keys", &st, &other, 1);
     }
+    /* a depth from w as the ATI Radeon R100's W buffer stores it, in 16 bits and in 24 below the stencil byte, drawn
+       by the device; after the loop above, so its draws' random vertices stay as they were */
+    for (int wide = 0; wide < 2; wide++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        if (wide)
+            depth_stencil(&st, 0);
+        st.depth_source = GFX3D_DEPTH_W_FLOAT;
+        check_on_device(gpu, wide ? "depth from w as a 24-bit float" : "depth from w as a float", &st, NULL, 1);
+    }
+
     /* texels decoded after a target upload of an odd number of pixels, which leaves the staged bytes short of the
        alignment a texel upload needs */
     reset_memory();
@@ -3345,6 +4147,7 @@ main(int argc, char **argv)
     test_texels_without_identity(gpu);
     test_coverage(gpu);
     test_lines(gpu);
+    test_stippled_lines(gpu);
     test_wide_clip(gpu);
     test_points(gpu);
     test_wide_lines(gpu);
@@ -3364,12 +4167,24 @@ main(int argc, char **argv)
     test_selected_copy_lands(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
+    test_planar_yuv(gpu);
     test_interleaved_rows(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);
     test_copy_on_paged_memory(backend);
     test_copy_to_a_position(backend);
+    test_blend_constant(backend);
+    test_depth_slope_bias(backend);
+    test_depth_w_fixed(backend);
+    test_key_color(backend);
+    test_swizzled_buffers(backend);
+    test_blend_signed(backend);
+    test_target_channels(backend);
+    test_rgba8888(backend);
+    test_min_lod(backend);
+    test_rc_mux_lsb(backend);
+    test_smooth(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

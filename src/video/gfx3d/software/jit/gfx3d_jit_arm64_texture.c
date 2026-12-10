@@ -40,7 +40,7 @@
 #include <string.h>
 #include "software/jit/gfx3d_jit_arm64.h"
 
-_Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
+_Static_assert(GFX3D_JIT_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");
 _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are lanes 0-2 of the fourth vector");
 
@@ -83,11 +83,11 @@ emit_load_float(a64_t *a, int vd, float f)
 /* The tables of the stages sampled in the span, emitted where the assembler is: each one's level table, and the
    decode table of one that needs it. */
 void
-a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES])
+a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tables[GFX3D_JIT_TEXTURES])
 {
     gfx3d_jit_layout_t layout;
 
-    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+    for (unsigned int i = 0; i < GFX3D_JIT_TEXTURES; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
         tables[i].decode = 0;
@@ -356,8 +356,8 @@ emit_load(a64_t *a, unsigned int bytes)
 }
 
 /* A texel the first key discards: w0 = 0; one it keeps: w26 = 0, as not every texel was keyed. The key compares the
-   index in w2 of an indexed format, else w0's colour, which is the one stored: gfx3d_jit_covered leaves opaque keyed
-   textures to the interpreter. Uses w1, w4 and w5. */
+   index in w2 of an indexed format keyed on it (gfx3d_texture_keys_index), else w0's colour, which is the one
+   stored: gfx3d_jit_covered leaves opaque keyed textures to the interpreter. Uses w1, w4 and w5. */
 static void
 emit_key(a64_t *a, const gfx3d_texture_t *tex)
 {
@@ -366,7 +366,7 @@ emit_key(a64_t *a, const gfx3d_texture_t *tex)
     int    fails;
 
     a64_mov(a, 0, 4, 0);
-    if (gfx3d_jit_indexed(tex->format))
+    if (gfx3d_texture_keys_index(tex))
         a64_mov(a, 0, 0, 2);
     a64_mov_imm(a, 5, tex->key[0].mask);
     a64_and(a, 0, 0, 0, 5);
@@ -846,6 +846,10 @@ a64jit_sample(a64_t *a, const gfx3d_state_t *st, unsigned int i, const a64jit_st
         if (tex->lod_bias != 0.0f) {
             emit_load_float(a, 5, tex->lod_bias);
             a64_fop(a, A64_FADD, 4, 4, 5);
+        }
+        if (tex->min_lod != 0.0f) { /* held to at least min_lod, a NaN to it; at 0 no level of detail samples apart */
+            emit_load_float(a, 5, tex->min_lod);
+            a64_fop(a, A64_FMAXNM, 4, 4, 5);
         }
         a64_str_v(a, 32, 4, FRAME_AT(PLAN + 12));
         a64_fcmp_zero(a, 4);

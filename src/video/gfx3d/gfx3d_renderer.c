@@ -9,7 +9,7 @@
  *          Triangle pipeline: the renderer, which runs one backend out
  *          of the table of those built in: the one asked for, or the
  *          first after it in the order of GFX3D_BACKEND_AUTO that the
- *          host runs. Every draw goes to that one backend. A draw, a
+ *          host runs on a GPU. Every draw goes to that one backend. A draw, a
  *          blit or a line of one it refuses is drawn in memory, that one
  *          alone, once what the backend drew over the bytes it reads and
  *          writes is there, and the backend is told of the bytes it
@@ -36,6 +36,7 @@ struct gfx3d_renderer_t {
     void                      *priv;
     gfx3d_memory_t             mem;
     int                        coverage; /* draws count what they cover */
+    gfx3d_counters_t           counts;   /* the counted draws' drawn in memory, and the backend's taken */
 };
 
 static const struct {
@@ -48,7 +49,7 @@ static const struct {
     [GFX3D_BACKEND_METAL]    = { "metal",    GFX3D_METAL_OPS     }
 };
 
-/* The order backends are tried in, each when the one before cannot start. */
+/* The order backends are tried in, each when the one before cannot start on a GPU. */
 static const gfx3d_backend_t order[] = {
 #ifdef __APPLE__
     GFX3D_BACKEND_METAL,
@@ -59,13 +60,14 @@ static const gfx3d_backend_t order[] = {
     GFX3D_BACKEND_SOFTWARE
 };
 
-/* Opens a backend on the renderer; 0 when it is not built or the host cannot run it. */
+/* Opens a backend on the renderer; 0 when it is not built, the host cannot run it, or with hardware its device
+   rasterizes on the CPU. */
 static int
-open_backend(gfx3d_renderer_t *renderer, const gfx3d_memory_t *mem, gfx3d_backend_t backend)
+open_backend(gfx3d_renderer_t *renderer, const gfx3d_memory_t *mem, gfx3d_backend_t backend, int hardware)
 {
     if (!backends[backend].ops)
         return 0;
-    renderer->priv = backends[backend].ops->init(mem);
+    renderer->priv = backends[backend].ops->init(mem, hardware);
     if (!renderer->priv)
         return 0;
     renderer->backend = backend;
@@ -83,14 +85,15 @@ gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend)
     if (!renderer)
         return NULL;
     renderer->mem = *mem;
-    if ((backend < GFX3D_BACKEND_COUNT) && open_backend(renderer, mem, backend))
+    /* the one asked for by name on any device it has */
+    if ((backend < GFX3D_BACKEND_COUNT) && open_backend(renderer, mem, backend, 0))
         return renderer;
-    /* the asked for one's successors in the order, or all of it */
+    /* the asked for one's successors in the order, or all of it, on a GPU */
     for (size_t i = 0; i < (sizeof(order) / sizeof(order[0])); i++)
         if (order[i] == backend)
             first = i + 1;
     for (size_t i = first; i < (sizeof(order) / sizeof(order[0])); i++)
-        if (open_backend(renderer, mem, order[i]))
+        if (open_backend(renderer, mem, order[i], 1))
             return renderer;
     free(renderer);
     return NULL;
@@ -118,6 +121,15 @@ gfx3d_renderer_memory(const gfx3d_renderer_t *renderer)
 }
 
 void
+gfx3d_held_reads(const gfx3d_renderer_t *renderer, gfx3d_extent_t *reads)
+{
+    reads->offset = 0;
+    reads->size   = 0;
+    if (renderer->ops->held_reads)
+        renderer->ops->held_reads(renderer->priv, reads);
+}
+
+void
 gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 {
     if (renderer->ops->set_threads)
@@ -130,19 +142,59 @@ gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count)
     renderer->coverage = count;
 }
 
+void
+gfx3d_renderer_counters(gfx3d_renderer_t *renderer, gfx3d_counters_t *counters)
+{
+    if (renderer->ops->take_counters)
+        renderer->ops->take_counters(renderer->priv, &renderer->counts);
+    *counters = renderer->counts;
+}
+
+void
+gfx3d_renderer_set_counters(gfx3d_renderer_t *renderer, const gfx3d_counters_t *counters)
+{
+    gfx3d_counters_t dropped = { 0 };
+
+    if (renderer->ops->take_counters)
+        renderer->ops->take_counters(renderer->priv, &dropped);
+    renderer->counts = *counters;
+}
+
+uint64_t
+gfx3d_renderer_passed(gfx3d_renderer_t *renderer)
+{
+    gfx3d_counters_t c;
+
+    gfx3d_renderer_counters(renderer, &c);
+    return c.passed;
+}
+
+void
+gfx3d_renderer_set_passed(gfx3d_renderer_t *renderer, uint64_t passed)
+{
+    gfx3d_counters_t c;
+
+    gfx3d_renderer_counters(renderer, &c);
+    c.passed = passed;
+    gfx3d_renderer_set_counters(renderer, &c);
+}
+
 gfx3d_coverage_t
 gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments)
 {
-    const unsigned int written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
-    const unsigned int color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
-    const unsigned int depth   = gfx3d_depth_bytes(state);
-    const unsigned int reads   = state->depth_test || state->stencil_test;
-    const unsigned int writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
-    gfx3d_coverage_t   c;
-    uint64_t           bytes = (uint64_t) color * (1 + (state->blend != 0)) + (uint64_t) depth * (reads + writes);
+    const unsigned int     written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
+    const unsigned int     color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
+    const unsigned int     depth   = gfx3d_depth_bytes(state);
+    const unsigned int     reads   = state->depth_test || state->stencil_test;
+    const unsigned int     writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
+    const gfx3d_texture_t *sampled[GFX3D_SAMPLED_TEXTURES];
+    const unsigned int     textures = gfx3d_sampled_textures(state, sampled);
+    gfx3d_coverage_t       c;
+    const unsigned int     dest  = state->blend || (gfx3d_rop_operands(state->rop) & GFX3D_ROP_D);
+    uint64_t               bytes = (uint64_t) color * (1 + dest) + (uint64_t) depth * (reads + writes);
 
-    for (unsigned int i = 0; (i < state->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
-        const unsigned int texel = gfx3d_bytes_per_pixel(state->texture[i].format);
+    for (unsigned int i = 0; i < textures; i++) {
+        const unsigned int texel = gfx3d_bytes_per_pixel(sampled[i]->format);
 
         bytes += texel ? texel : 1;
     }
@@ -240,7 +292,7 @@ draw_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d
                                                 bound(fmaxf(v0->x, fmaxf(v1->x, v2->x)), 1, state->clip_right),
                                                 bound(fmaxf(v0->y, fmaxf(v1->y, v2->y)), 1, state->clip_bottom), writes);
 
-    gfx3d_draw_triangle(&renderer->mem, state, v0, v1, v2, pixel_center);
+    gfx3d_draw_triangle_rows(&renderer->mem, state, v0, v1, v2, pixel_center, 0, 1, NULL, &renderer->counts);
     after_memory(renderer, writes, nwrites);
 }
 
@@ -259,6 +311,39 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     return covered;
 }
 
+/* A point smoothed (gfx3d_state_t's smooth), drawn in memory: the box about it, half its size out. */
+__attribute__((noinline)) static gfx3d_coverage_t
+smooth_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
+             float pixel_center)
+{
+    const float      half = (size > 0.0f) ? (size * 0.5f) : 0.0f;
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
+    gfx3d_coverage_t covered = { 0, 0 };
+    unsigned int     pixels;
+
+    if (span_state(state))
+        return covered;
+    nwrites = draw_in_memory(renderer, state, bound(v->x - half, -1, state->clip_left), bound(v->y - half, -1, state->clip_top),
+                             bound(v->x + half, 1, state->clip_right), bound(v->y + half, 1, state->clip_bottom), writes);
+    pixels  = gfx3d_draw_smooth_point(&renderer->mem, state, v, size, pixel_center, &renderer->counts);
+    after_memory(renderer, writes, nwrites);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+/* A point under polygon smoothing alone: its square, no polygon, unsmoothed. */
+__attribute__((noinline)) static gfx3d_coverage_t
+square_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
+             float pixel_center)
+{
+    gfx3d_state_t square = *state;
+
+    square.smooth = 0;
+    return gfx3d_point(renderer, &square, v, size, pixel_center);
+}
+
 gfx3d_coverage_t
 gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
             float pixel_center)
@@ -268,6 +353,10 @@ gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_
     gfx3d_coverage_t first;
     gfx3d_coverage_t second;
 
+    if (state->smooth & GFX3D_SMOOTH_POINTS)
+        return smooth_point(renderer, state, v, size, pixel_center);
+    if (state->smooth & GFX3D_SMOOTH_POLYGONS)
+        return square_point(renderer, state, v, size, pixel_center);
     for (int i = 0; i < 4; i++) {
         c[i]   = *v;
         c[i].x = (i & 1) ? (v->x + half) : (v->x - half);
@@ -283,7 +372,7 @@ gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_
 /* A line the backend refused, drawn in memory, as draw_refused draws a triangle. */
 __attribute__((noinline)) static void
 line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-             int last_pixel, float pixel_center)
+             int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     gfx3d_extent_t writes[2];
     unsigned int   nwrites;
@@ -295,28 +384,22 @@ line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d
     if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
         return;
     nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
-    gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
+    gfx3d_draw_line_rows(&renderer->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, NULL, stipple, &renderer->counts);
     after_memory(renderer, writes, nwrites);
 }
 
-gfx3d_coverage_t
-gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-           int last_pixel, float pixel_center)
+/* Moves a stipple, if any, on past pixels major pixels. */
+static void
+stipple_advance(gfx3d_line_stipple_t *stipple, uint32_t pixels)
 {
-    gfx3d_coverage_t covered = { 0, 0 };
-
-    if (span_state(state))
-        return covered;
-    if (renderer->coverage)
-        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center));
-    if (!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
-        line_refused(renderer, state, v0, v1, last_pixel, pixel_center);
-    return covered;
+    if (stipple)
+        gfx3d_line_place_advance(&stipple->position, &stipple->repeated, stipple->length, stipple->repeat, pixels);
 }
 
-gfx3d_coverage_t
-gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
-                const gfx3d_vertex_t *v1, float width, float pixel_center)
+/* gfx3d_stippled_wide_line but for moving the stipple on. */
+static gfx3d_coverage_t
+wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+          float width, float pixel_center, const gfx3d_line_stipple_t *stipple)
 {
     const float      half = (width > 0.0f) ? (width * 0.5f) : 0.0f;
     gfx3d_extent_t   writes[2];
@@ -331,10 +414,63 @@ gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gf
                              bound(fminf(v0->y, v1->y) - half, -1, state->clip_top),
                              bound(fmaxf(v0->x, v1->x) + half, 1, state->clip_right),
                              bound(fmaxf(v0->y, v1->y) + half, 1, state->clip_bottom), writes);
-    pixels  = gfx3d_draw_wide_line(&renderer->mem, state, v0, v1, width, pixel_center);
+    pixels  = gfx3d_draw_wide_line_counted(&renderer->mem, state, v0, v1, width, pixel_center, stipple, &renderer->counts);
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+/* gfx3d_stippled_line but for moving the stipple on. */
+static gfx3d_coverage_t
+line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple)
+{
+    gfx3d_coverage_t covered = { 0, 0 };
+
+    if (span_state(state))
+        return covered;
+    if (state->smooth & GFX3D_SMOOTH_LINES) /* drawn in memory, half a pixel about it */
+        return wide_line(renderer, state, v0, v1, 1.0f, pixel_center, stipple);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center, stipple));
+    if (!renderer->ops->draw_line
+        || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center, stipple))
+        line_refused(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
+    return covered;
+}
+
+gfx3d_coverage_t
+gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           int last_pixel, float pixel_center)
+{
+    return line(renderer, state, v0, v1, last_pixel, pixel_center, NULL);
+}
+
+gfx3d_coverage_t
+gfx3d_stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, gfx3d_line_stipple_t *stipple)
+{
+    const gfx3d_coverage_t covered = line(renderer, state, v0, v1, last_pixel, pixel_center, stipple);
+
+    stipple_advance(stipple, gfx3d_line_walked(v0, v1, last_pixel, pixel_center));
+    return covered;
+}
+
+gfx3d_coverage_t
+gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                const gfx3d_vertex_t *v1, float width, float pixel_center)
+{
+    return wide_line(renderer, state, v0, v1, width, pixel_center, NULL);
+}
+
+gfx3d_coverage_t
+gfx3d_stippled_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                         const gfx3d_vertex_t *v1, float width, float pixel_center, gfx3d_line_stipple_t *stipple)
+{
+    const gfx3d_coverage_t covered = wide_line(renderer, state, v0, v1, width, pixel_center, stipple);
+
+    stipple_advance(stipple, gfx3d_wide_line_walked(v0, v1, pixel_center));
     return covered;
 }
 
@@ -368,7 +504,7 @@ gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const g
         return covered;
     /* in memory, as a draw the backend refused: the spans' box */
     nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
-    pixels  = gfx3d_draw_fixed_spans(&renderer->mem, state, spans, count, carry);
+    pixels  = gfx3d_draw_fixed_spans_counted(&renderer->mem, state, spans, count, carry, &renderer->counts);
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);

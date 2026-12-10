@@ -35,6 +35,7 @@ gfx3d_state_reset(gfx3d_state_t *state)
     memset(state, 0, sizeof(gfx3d_state_t));
     state->color_format     = GFX3D_FMT_RGB565;
     state->color_write_mask = 0xffffffff;
+    state->rop              = GFX3D_ROP_SRCCOPY;
     state->depth_func       = GFX3D_CMP_LESS_EQUAL;
     state->depth_bits       = 16;
     state->gouraud          = 1;
@@ -45,4 +46,6 @@ gfx3d_state_reset(gfx3d_state_t *state)
     state->blend_dst        = GFX3D_BLEND_ZERO;
     for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
         gfx3d_texture_reset(&state->texture[i]);
+    gfx3d_texture_reset(&state->bump.map);
+    state->bump.map.format = GFX3D_FMT_DUDV88;
 }

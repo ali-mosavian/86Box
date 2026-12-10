@@ -157,8 +157,11 @@ gfx3d_queue_uses(const gfx3d_queue_t *q, const void *image)
         if ((op->image == image) || (op->to == image)
             || ((op->kind == GFX3D_OP_DRAW) && ((b->color == image) || (b->written == image) || (b->depth == image) || (b->destination == image))))
             return 1;
-        for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_MAX_TEXTURES); k++)
+        for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_GPU_TEXTURES); k++)
             if (b->texture[k] == image)
+                return 1;
+        for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_MC_SOURCES); k++)
+            if (b->source[k] == image)
                 return 1;
     }
     return 0;

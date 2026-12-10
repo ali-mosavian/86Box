@@ -13,7 +13,9 @@
  *          copies, 8x16 glyphs of transparent text, a pattern fill and
  *          2x bilinear stretches; raster operations and keyed copies;
  *          and the small blits of a desktop, a blit each, with what one
- *          costs. Not a test: run it by hand.
+ *          costs; and the ATI MPEG engines' motion compensation, a
+ *          macroblock's luma a blit (vid_ati_mpeg.c). Not a test: run it
+ *          by hand.
  *
  * Authors: Ali Mosavian
  *
@@ -43,6 +45,7 @@ static const gfx3d_memory_t *drawn = &vram_mem;
 static uint8_t        font[GLYPHS * 16];
 static uint8_t        row_buffer[WIDTH * 4];
 static uint8_t               icon[32 * 32 * 4]; /* an icon's mask or image, in host memory */
+static int16_t               residual[16 * 16]; /* a macroblock's decoded luma, in host memory */
 static const char    *only; /* the cases whose names hold it, or all */
 
 void
@@ -295,6 +298,60 @@ from_host(bench_t *bench)
     bench->op.source.surface.buffer.pitch  = 32 * gfx3d_bytes_per_pixel(bench->op.dst.format);
 }
 
+/* An MPEG macroblock's luma as the ATI engines draw it (vid_ati_mpeg.c mc_run): a 720-pixel Y8 plane, 16x16 blocks
+   across it, predicted from a reference plane a pixel or a half pixel off (with half), or from a still 0 (intra),
+   then the residual added. With average, the prediction is averaged with the destination's, as a second reference
+   is. */
+static void
+macroblocks(bench_t *bench, int intra, int half, int average)
+{
+    static uint8_t               zero     = 0;
+    static const gfx3d_memory_t  zero_mem = { &zero, 1 };
+    static const gfx3d_memory_t  res_mem  = { (uint8_t *) residual, sizeof(residual) };
+    static const gfx3d_step_t    copy     = { 0, 1, 1, INT32_MAX, 0 };
+    const gfx3d_step_t           pel      = { half ? 0x8000u : 0, 0x10000, 0x10000, INT32_MAX, 0 };
+    gfx3d_blit_source_t         *src      = &bench->op.source;
+
+    small(bench, 45 * 30, 16, 16);
+    for (unsigned int i = 0; i < bench->blits; i++) {
+        rects[i].left   = (int) (i % 45) * 16;
+        rects[i].top    = (int) (i / 45) * 16;
+        rects[i].right  = rects[i].left + 16;
+        rects[i].bottom = rects[i].top + 16;
+        rects[i].src_x  = rects[i].left + 3;
+        rects[i].src_y  = rects[i].top + 5;
+    }
+    bench->op.dst.format       = GFX3D_FMT_Y8;
+    bench->op.dst.buffer.pitch = 720;
+    bench->op.dst.wrap         = 1;
+    src->kind                  = GFX3D_BLIT_SRC_SURFACE;
+    src->surface               = bench->op.dst;
+    src->surface.buffer.offset = 8 << 20;
+    src->convert               = GFX3D_CONVERT_CHANNELS;
+    if (intra) {
+        src->surface.buffer.memory = &zero_mem;
+        src->surface.buffer.offset = 0;
+        src->surface.buffer.pitch  = 0;
+        src->x                     = (gfx3d_step_t) { 0, 0, 1, 0, 0 };
+        src->y                     = src->x;
+    } else {
+        src->filter     = GFX3D_FILTER_LINEAR;
+        src->round      = 1;
+        src->round_once = 1;
+        src->x          = pel;
+        src->y          = pel;
+    }
+    if (average) {
+        bench->op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        bench->op.average_round     = 1;
+    }
+    src->residual.enable                = 1;
+    src->residual.surface.buffer.memory = &res_mem;
+    src->residual.surface.buffer.pitch  = 16 * sizeof(int16_t);
+    src->residual.x                     = copy;
+    src->residual.y                     = copy;
+}
+
 /* A screen of gfx3d_fill, as a renderer fills what its backend refuses. */
 static void
 fill_frame(const bench_t *bench)
@@ -521,6 +578,16 @@ cases(void)
         report(&bench);
     }
 
+    /* a 720x480 frame of MPEG-2 luma macroblocks, a blit each */
+    for (int k = 0; k < 4; k++) {
+        static const char *names[] = { "MPEG intra 16x16 Y8, a blit each", "MPEG full-pel 16x16 Y8, a blit each",
+                                       "MPEG half-pel 16x16 Y8, a blit each", "MPEG half-pel averaged 16x16 Y8, a blit each" };
+
+        setup(&bench, names[k], GFX3D_FMT_Y8);
+        macroblocks(&bench, k == 0, k >= 2, k == 3);
+        report(&bench);
+    }
+
     /* 320x240 to 640x480, bilinear, as the scaler takes it */
     for (int bpp = 0; bpp < 2; bpp++) {
         setup(&bench, bpp ? "2x bilinear stretch 8888" : "2x bilinear stretch 565", bpp ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
@@ -610,6 +677,8 @@ main(int argc, char **argv)
         font[i] = (uint8_t) (i * 40503u >> 7);
     for (size_t i = 0; i < sizeof(icon); i++)
         icon[i] = (uint8_t) (i * 2246822519u >> 11);
+    for (size_t i = 0; i < 16 * 16; i++)
+        residual[i] = (int16_t) ((int) ((i * 2654435761u) >> 23) - 256);
     vram_mem.base = vram;
     vram_mem.size = VRAM;
     /* the pages in a shuffled order, a fixed one */

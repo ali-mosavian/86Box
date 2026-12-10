@@ -10,16 +10,21 @@
  *          renderer may hold drawing of outside it.
  *
  *          After each draw, fill or blit the guard learns the bytes it
- *          changed and, while the renderer holds drawing back, the bytes
- *          it may hold: the clip rows of a draw's colour and depth
- *          buffers, a fill's or blit's own, since the renderer last held
- *          nothing. A CPU access outside them costs two compares; one
- *          inside, before a read or a store, synchronizes just its
- *          bytes, so a store lands after the drawing over them and a
- *          GPU copy's write-back does not put the old bytes back. The
- *          colour drawn is told to the owner once it is in memory: all
- *          of it when nothing is held any more, and the bytes an access
- *          synchronized while the rest wait.
+ *          changed and, while the renderer holds drawing back, two hulls
+ *          since the renderer last held nothing: the bytes it may write,
+ *          the clip rows of a draw's colour and depth buffers and a
+ *          fill's or blit's own, and the bytes held draws still read, as
+ *          a software batch samples its textures as it draws. A CPU read
+ *          waits for the first, a store for both: an access outside them
+ *          costs a few compares; one inside synchronizes just its bytes,
+ *          so a read sees the drawing over them, a store lands after the
+ *          drawing over them or reading them, and a GPU copy's
+ *          write-back does not put the old bytes back. Kept apart, the
+ *          vertices a chip reads between its buffers and its textures do
+ *          not wait for the draws before. The colour drawn is told to
+ *          the owner once it is in memory: all of it when nothing is held
+ *          any more, and the bytes an access synchronized while the rest
+ *          wait.
  *
  *          Based on the ATI Rage 128's gfx3d lane
  *          (vid_ati_rage128_gfx3d.c); moved into gfx3d
@@ -37,6 +42,12 @@
 #include <86box/thread.h>
 #include "gfx3d_internal.h"
 
+/* Bytes [begin, end) of the memory, none when end <= begin. */
+typedef struct hull_t {
+    atomic_uint begin;
+    atomic_uint end;
+} hull_t;
+
 struct gfx3d_guard_t {
     gfx3d_renderer_t  *renderer;
     gfx3d_guard_mode_t mode;
@@ -44,10 +55,11 @@ struct gfx3d_guard_t {
     gfx3d_holding_t    holding;
     void              *priv;
     mutex_t           *lock; /* GFX3D_GUARD_OTHER_THREAD */
-    /* the renderer holds drawing over [begin, end), which the CPU's accesses wait for */
-    atomic_int  live;
-    atomic_uint begin;
-    atomic_uint end;
+    /* the renderer holds drawing, which the CPU's accesses wait for: reads over the bytes it writes, stores over those
+       and the bytes it reads */
+    atomic_int live;
+    hull_t     writes;
+    hull_t     reads;
     /* colour bytes drawn and not yet told */
     uint32_t dirty_lo;
     uint32_t dirty_hi;
@@ -144,16 +156,30 @@ widen(uint32_t *lo, uint32_t *hi, uint64_t begin, uint64_t end)
     *hi = (e > *hi) ? e : *hi;
 }
 
-/* Widens the guarded bytes by [begin, end) of the memory; the renderer holds drawing. */
+/* Widens a hull by [begin, end) of the memory; the renderer holds drawing. */
 static void
-guard_bytes(gfx3d_guard_t *g, uint64_t begin, uint64_t end)
+guard_bytes(hull_t *h, uint64_t begin, uint64_t end)
 {
-    uint32_t lo = atomic_load(&g->begin);
-    uint32_t hi = atomic_load(&g->end);
+    uint32_t lo = atomic_load(&h->begin);
+    uint32_t hi = atomic_load(&h->end);
 
     widen(&lo, &hi, begin, end);
-    atomic_store(&g->begin, lo);
-    atomic_store(&g->end, hi);
+    atomic_store(&h->begin, lo);
+    atomic_store(&h->end, hi);
+}
+
+static void
+empty(hull_t *h)
+{
+    atomic_store(&h->begin, 0xffffffffu);
+    atomic_store(&h->end, 0);
+}
+
+/* Whether [offset, offset + size) meets a hull. */
+static int
+meets(const hull_t *h, uint32_t offset, uint32_t size)
+{
+    return (offset < atomic_load(&h->end)) && (((uint64_t) offset + size) > atomic_load(&h->begin));
 }
 
 /* Whole rows y0 to y1 of a buffer of pixels of bytes in the memory drawn to; 0 for one in memory of its own. */
@@ -167,10 +193,13 @@ rows_of(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1, uint64_t *b
 }
 
 /* After an operation that changed [begin, end), shown when color, and may hold [hold_begin, hold_end) back: the
-   bytes told drawn once in memory, and while the renderer holds drawing those the CPU's accesses wait for. */
+   bytes told drawn once in memory, and while the renderer holds drawing those the CPU's accesses wait for, apart
+   from the bytes its held draws still read, such as the textures a software batch samples as it draws. */
 static void
 wrote(gfx3d_guard_t *g, uint64_t begin, uint64_t end, int color, uint64_t hold_begin, uint64_t hold_end)
 {
+    gfx3d_extent_t reads;
+
     if (color && (begin < end))
         widen(&g->dirty_lo, &g->dirty_hi, begin, end);
     if (!gfx3d_deferred(g->renderer)) {
@@ -181,11 +210,14 @@ wrote(gfx3d_guard_t *g, uint64_t begin, uint64_t end, int color, uint64_t hold_b
     if (g->mode == GFX3D_GUARD_UNTRACKED)
         return;
     if (!atomic_load(&g->live)) {
-        atomic_store(&g->begin, 0xffffffffu);
-        atomic_store(&g->end, 0);
+        empty(&g->writes);
+        empty(&g->reads);
     }
     if (hold_begin < hold_end)
-        guard_bytes(g, hold_begin, hold_end);
+        guard_bytes(&g->writes, hold_begin, hold_end);
+    gfx3d_held_reads(g->renderer, &reads);
+    if (reads.size)
+        guard_bytes(&g->reads, reads.offset, (uint64_t) reads.offset + reads.size);
     set_live(g, 1);
 }
 
@@ -304,11 +336,11 @@ gfx3d_guard_synchronize(gfx3d_guard_t *g)
     gfx3d_guard_give(g);
 }
 
-/* Whether a CPU access to [offset, offset + size) waits for the renderer. */
+/* Whether a CPU read of [offset, offset + size), or a store when store, waits for the renderer. */
 static int
-guarded(const gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+guarded(const gfx3d_guard_t *g, uint32_t offset, uint32_t size, int store)
 {
-    return atomic_load(&g->live) && (offset < atomic_load(&g->end)) && (((uint64_t) offset + size) > atomic_load(&g->begin));
+    return atomic_load(&g->live) && (meets(&g->writes, offset, size) || (store && meets(&g->reads, offset, size)));
 }
 
 /* After the renderer put drawing over [offset, offset + size) into memory when landed, holding more when live: tells
@@ -323,10 +355,10 @@ took(gfx3d_guard_t *g, uint32_t offset, uint32_t size, int landed, int live)
     set_live(g, live);
 }
 
-void
-gfx3d_guard_cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+static void
+cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size, int store)
 {
-    if (!guarded(g, offset, size))
+    if (!guarded(g, offset, size, store))
         return;
     gfx3d_guard_take(g);
     if (atomic_load(&g->live))
@@ -334,12 +366,24 @@ gfx3d_guard_cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
     gfx3d_guard_give(g);
 }
 
+void
+gfx3d_guard_cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+{
+    cpu_access(g, offset, size, 1);
+}
+
+void
+gfx3d_guard_cpu_read(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+{
+    cpu_access(g, offset, size, 0);
+}
+
 int
 gfx3d_guard_cpu_access_try(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
 {
     int state = 0;
 
-    if (!guarded(g, offset, size))
+    if (!guarded(g, offset, size, 0))
         return 0;
     gfx3d_guard_take(g);
     if (atomic_load(&g->live)) {

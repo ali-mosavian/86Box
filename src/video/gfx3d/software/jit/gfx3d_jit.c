@@ -13,9 +13,19 @@
  *          The cache has a fixed number of blocks, each a slot of
  *          executable memory and the state it was compiled for. A lookup
  *          tries the block used last, then compares a hash of the state
- *          and the state itself; a miss compiles into a free block or the
- *          one used longest ago. A state the compiler refuses is cached
- *          too, so it is not tried again while it stays.
+ *          and the state itself, both over the bytes that decide its draws
+ *          (gfx3d_states_alike): the texture stages it does not read are
+ *          left out. A miss compiles into a free block or the one used
+ *          longest ago. A state the compiler refuses is cached too, so it
+ *          is not tried again while it stays.
+ *
+ *          A span handed out may run after later lookups, from a batch
+ *          not drawn yet. Before a block whose span the cache handed out
+ *          since it last did so is compiled over, the holder runs the
+ *          spans it holds (gfx3d_jit_set_holder): otherwise a held span
+ *          would run code compiled for another state, or jump into the
+ *          middle of an instruction of it. Once a turn of the cache at
+ *          most, and only when it turns.
  *
  *          On Apple arm64 a thread may write or run its JIT pages, never
  *          both: writes happen between pthread_jit_write_protect_np(0) and
@@ -48,7 +58,6 @@
 #include <86box/plat.h>
 #include "software/jit/gfx3d_jit.h"
 
-#define JIT_BLOCKS       512
 #define JIT_BLOCK_SIZE   (32 * 1024)
 #define VERIFY_LOG_LIMIT 16 /* mismatches logged, of all verified rows */
 
@@ -61,24 +70,36 @@ typedef struct block_t {
 } block_t;
 
 struct gfx3d_jit_t {
-    gfx3d_jit_compile_t compile;
-    uint8_t            *arena; /* JIT_BLOCKS slots of JIT_BLOCK_SIZE bytes */
-    block_t            *blocks;
-    unsigned int        mru;
-    uint64_t            generation;
+    gfx3d_jit_compile_t  compile;
+    uint8_t             *arena; /* GFX3D_JIT_BLOCKS slots of JIT_BLOCK_SIZE bytes */
+    block_t             *blocks;
+    unsigned int         mru;
+    uint64_t             generation;
+    gfx3d_jit_run_held_t run_held; /* NULL: every span runs before the next lookup */
+    void                *holder;
+    uint64_t             ran; /* the generation when the holder last ran its spans: a block used since may be held */
 };
 
 static unsigned int verify_mismatches;
 
+/* FNV-1a of size bytes, from the hash h of those before them. */
 static uint64_t
-fnv1a(const void *data, size_t size)
+fnv1a(uint64_t h, const void *data, size_t size)
 {
     const uint8_t *p = (const uint8_t *) data;
-    uint64_t       h = 0xcbf29ce484222325ull;
 
     for (size_t i = 0; i < size; i++)
         h = (h ^ p[i]) * 0x100000001b3ull;
     return h;
+}
+
+/* The hash of the bytes that decide a state's draws (gfx3d_states_alike), those the blocks are keyed by. */
+static uint64_t
+state_hash(const gfx3d_state_t *st)
+{
+    const uint64_t head = fnv1a(0xcbf29ce484222325ull, st, gfx3d_state_head(st));
+
+    return fnv1a(head, (const uint8_t *) st + GFX3D_STATE_TAIL, sizeof(*st) - GFX3D_STATE_TAIL);
 }
 
 gfx3d_jit_t *
@@ -92,8 +113,8 @@ gfx3d_jit_create(gfx3d_jit_compile_t compile)
     if (!jit)
         return NULL;
     jit->compile = compile;
-    jit->blocks  = (block_t *) calloc(JIT_BLOCKS, sizeof(block_t));
-    jit->arena   = (uint8_t *) plat_mmap((size_t) JIT_BLOCKS * JIT_BLOCK_SIZE, 1, NULL);
+    jit->blocks  = (block_t *) calloc(GFX3D_JIT_BLOCKS, sizeof(block_t));
+    jit->arena   = (uint8_t *) plat_mmap((size_t) GFX3D_JIT_BLOCKS * JIT_BLOCK_SIZE, 1, NULL);
     if (!jit->blocks || !jit->arena) {
         gfx3d_jit_close(jit);
         return NULL;
@@ -107,9 +128,17 @@ gfx3d_jit_close(gfx3d_jit_t *jit)
     if (!jit)
         return;
     if (jit->arena)
-        plat_munmap(jit->arena, (size_t) JIT_BLOCKS * JIT_BLOCK_SIZE);
+        plat_munmap(jit->arena, (size_t) GFX3D_JIT_BLOCKS * JIT_BLOCK_SIZE);
     free(jit->blocks);
     free(jit);
+}
+
+void
+gfx3d_jit_set_holder(gfx3d_jit_t *jit, gfx3d_jit_run_held_t run_held, void *priv)
+{
+    jit->run_held = run_held;
+    jit->holder   = priv;
+    jit->ran      = jit->generation;
 }
 
 /* Compiles the state into the block's slot of executable memory. */
@@ -148,14 +177,14 @@ gfx3d_jit_span(gfx3d_jit_t *jit, const gfx3d_state_t *st)
     uint64_t     hash;
     unsigned int slot = 0;
 
-    if (b->valid && !memcmp(&b->key, st, sizeof(*st))) {
+    if (b->valid && gfx3d_states_alike(&b->key, st)) {
         b->last_used = ++jit->generation;
         return b->fn;
     }
-    hash = fnv1a(st, sizeof(*st));
-    for (unsigned int i = 0; i < JIT_BLOCKS; i++) {
+    hash = state_hash(st);
+    for (unsigned int i = 0; i < GFX3D_JIT_BLOCKS; i++) {
         b = &jit->blocks[i];
-        if (b->valid && (b->hash == hash) && !memcmp(&b->key, st, sizeof(*st))) {
+        if (b->valid && (b->hash == hash) && gfx3d_states_alike(&b->key, st)) {
             b->last_used = ++jit->generation;
             jit->mru     = i;
             return b->fn;
@@ -163,7 +192,7 @@ gfx3d_jit_span(gfx3d_jit_t *jit, const gfx3d_state_t *st)
     }
 
     /* a free block, else the one used longest ago */
-    for (unsigned int i = 0; i < JIT_BLOCKS; i++) {
+    for (unsigned int i = 0; i < GFX3D_JIT_BLOCKS; i++) {
         if (!jit->blocks[i].valid) {
             slot = i;
             break;
@@ -171,7 +200,11 @@ gfx3d_jit_span(gfx3d_jit_t *jit, const gfx3d_state_t *st)
         if (jit->blocks[i].last_used < jit->blocks[slot].last_used)
             slot = i;
     }
-    b            = &jit->blocks[slot];
+    b = &jit->blocks[slot];
+    if (b->fn && (b->last_used > jit->ran) && jit->run_held) {
+        jit->run_held(jit->holder);
+        jit->ran = jit->generation;
+    }
     b->key       = *st;
     b->hash      = hash;
     b->valid     = 1;

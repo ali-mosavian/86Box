@@ -19,19 +19,28 @@
 #ifndef VIDEO_GFX3D_INTERNAL_H
 #define VIDEO_GFX3D_INTERNAL_H
 
+#include <math.h>
 #include <stddef.h>
+#include <string.h>
 #include <86box/gfx3d.h>
 
+/* Bytes of memory from offset on. */
+typedef struct gfx3d_extent_t {
+    uint32_t offset;
+    uint32_t size;
+} gfx3d_extent_t;
+
 typedef struct gfx3d_backend_ops_t {
-    /* The backend's state over the memory; NULL when the host cannot run it. */
-    void *(*init)(const gfx3d_memory_t *mem);
+    /* The backend's state over the memory; NULL when the host cannot run it, or with hardware when its device
+       rasterizes on the host CPU, as Mesa's lavapipe and llvmpipe do: the software backend is faster. */
+    void *(*init)(const gfx3d_memory_t *mem, int hardware);
     void (*close)(void *priv);
     /* 0 when the backend cannot draw the triangle */
     int (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 const gfx3d_vertex_t *v2, float pixel_center);
-    /* NULL, or 0: the backend cannot draw the line */
+    /* NULL, or 0: the backend cannot draw the line; stipple NULL: none, else read at the call */
     int (*draw_line)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                     int last_pixel, float pixel_center);
+                     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple);
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
@@ -50,10 +59,28 @@ typedef struct gfx3d_backend_ops_t {
     int (*blit_triangle)(void *priv, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                          const gfx3d_vertex_t *v2, float pixel_center);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
+    /* the bytes of the memory drawn to that held draws read as they are drawn, as a software batch samples its
+       textures, empty for none; NULL: held drawing read what it needs as it was held */
+    void (*held_reads)(const void *priv, gfx3d_extent_t *reads);
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
     void (*set_jit)(void *priv, gfx3d_jit_mode_t mode);                    /* NULL: never compiles */
+    /* adds to counters what its counted draws in memory counted (gfx3d_state_t's count_pixels) since it last gave
+       them, which it then counts from 0; NULL: it draws none, refusing them */
+    void (*take_counters)(void *priv, gfx3d_counters_t *counters);
 } gfx3d_backend_ops_t;
+
+/* Adds each of the counters from to to's, and clears from. */
+static inline void
+gfx3d_counters_take(gfx3d_counters_t *to, gfx3d_counters_t *from)
+{
+    uint64_t       *t = (uint64_t *) to;
+    const uint64_t *f = (const uint64_t *) from;
+
+    for (size_t i = 0; i < sizeof(*to) / sizeof(uint64_t); i++)
+        t[i] += f[i];
+    memset(from, 0, sizeof(*from));
+}
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
 /* A host GPU backend's operations, or NULL when the build lacks them. */
@@ -98,28 +125,47 @@ extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *mem
 /* As gfx3d_draw_triangle, drawing only the rows y whose own row of the colour buffer, y >> its log2_interleave, %
    rows == row, each with the compiled span (NULL: the interpreter). A row's pixels do not depend on the rows drawn
    before it, so the rows' owners together draw what one caller does. A row tells its memory what it wrote; rows drawn on other threads draw in a copy whose written
-   is NULL, the caller telling on the thread that draws. */
+   is NULL, the caller telling on the thread that draws. A state that counts its pixels (count_pixels) adds
+   those of its rows to *counters, the drawing thread's own; NULL counts none. */
 extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
                                              const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
-                                             unsigned int rows, const gfx3d_compiled_t *compiled);
+                                             unsigned int rows, const gfx3d_compiled_t *compiled, gfx3d_counters_t *counters);
 
-/* The pixels gfx3d_draw_triangle and gfx3d_draw_line return, without drawing them. */
+/* The pixels gfx3d_draw_triangle and gfx3d_draw_stippled_line return, without drawing them. */
 extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                          const gfx3d_vertex_t *v2, float pixel_center);
 extern unsigned int gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                                     int last_pixel, float pixel_center);
+                                     int last_pixel, float pixel_center, const gfx3d_line_stipple_t *stipple);
 
-/* As gfx3d_draw_line, drawing only the rows of row of rows, as gfx3d_draw_triangle_rows. */
+/* As gfx3d_draw_stippled_line, drawing only the rows of row of rows and counting them to counters, as
+   gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
-                                         unsigned int rows, const gfx3d_compiled_t *compiled);
+                                         unsigned int rows, const gfx3d_compiled_t *compiled,
+                                         const gfx3d_line_stipple_t *stipple, gfx3d_counters_t *counters);
 
-/* A line as gfx3d_draw_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
+/* gfx3d_draw_stippled_wide_line and gfx3d_draw_fixed_spans, counting to counters as gfx3d_draw_triangle_rows. */
+extern unsigned int gfx3d_draw_wide_line_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
+                                                 const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float width,
+                                                 float pixel_center, const gfx3d_line_stipple_t *stipple,
+                                                 gfx3d_counters_t *counters);
+extern unsigned int gfx3d_draw_fixed_spans_counted(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
+                                                   const gfx3d_fixed_span_t *spans, unsigned int count,
+                                                   gfx3d_dither_carry_t *carry, gfx3d_counters_t *counters);
+
+/* A line as gfx3d_draw_stippled_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
    planes[2] * y of the attributes perspective takes as s * w and t * w, and span(priv, y, x0, x1) for each run of
    pixels it draws inside the clip rows; 0 when it draws none. */
 extern int gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
-                           float pixel_center, gfx3d_attr_t planes[3], gfx3d_span_t span, void *priv);
+                           float pixel_center, const gfx3d_line_stipple_t *stipple, gfx3d_attr_t planes[3],
+                           gfx3d_span_t span, void *priv);
+
+/* The major pixels a line walks (gfx3d_stippled_line) and a wide line has (gfx3d_stippled_wide_line), clipped or
+   not. */
+extern uint32_t gfx3d_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                                  float pixel_center);
+extern uint32_t gfx3d_wide_line_walked(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, float pixel_center);
 
 /* The columns x0 to x1 and rows y0 to y1 of the pixels a line draws, unclipped; 0 when it draws none. */
 extern int gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
@@ -138,12 +184,8 @@ extern unsigned int gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int
 
 /* The memory a renderer draws in. */
 extern const gfx3d_memory_t *gfx3d_renderer_memory(const gfx3d_renderer_t *renderer);
-
-/* Bytes of memory from offset on. */
-typedef struct gfx3d_extent_t {
-    uint32_t offset;
-    uint32_t size;
-} gfx3d_extent_t;
+/* The bytes of the memory drawn to that the renderer's held draws read as they are drawn, empty for none. */
+extern void gfx3d_held_reads(const gfx3d_renderer_t *renderer, gfx3d_extent_t *reads);
 
 /* The bytes of the memory drawn to, of size bytes, that a blit writes (dst) and reads of its source (src), within
    the clip bounds: its rectangles', or its line's when walk is not NULL; for a buffer that wraps, modulo the size,
@@ -175,20 +217,140 @@ gfx3d_step_hold(const gfx3d_step_t *s, int64_t t)
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
 
+/* Moves the place of a line pattern or stipple, its position and the pixels that has had, on past pixels walked
+   pixels, as gfx3d_line_pattern_t counts them. */
+extern void gfx3d_line_place_advance(unsigned int *position, unsigned int *repeated, unsigned int length,
+                                     unsigned int repeat, uint32_t pixels);
+
 /* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
-   whole bands of tiles of a tiled buffer, all of one in a Morton order. */
+   whole bands of tiles of a tiled buffer, all of one in a Morton order, and in a block swizzle the whole groups of
+   2^low_bits bytes from the first pixel's block to the last's; whole 32-bit words where its bytes swap (byte_xor). */
 extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
                               uint64_t *end);
 
 /* The bytes of a memory of size bytes that a fill writes; none when its rectangle is empty or not of whole rows. */
 extern gfx3d_extent_t gfx3d_fill_footprint(const gfx3d_fill_t *fill, uint32_t size);
 
-#define GFX3D_DRAW_READS (GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS)
+/* Whether a state bumps: its bump on, onto a stage that samples, from a slot there is, no cube map among the map, the
+   stage and the stage whose slot the map reads. */
+static inline int
+gfx3d_bumps(const gfx3d_state_t *st)
+{
+    return st->bump.enable && (st->bump.target < st->textures) && (st->bump.target < GFX3D_MAX_TEXTURES)
+        && (st->bump.coord < GFX3D_MAX_TEXTURES) && !st->bump.map.cube && !st->texture[st->bump.target].cube
+        && !((st->bump.coord < st->textures) && st->texture[st->bump.coord].cube);
+}
+
+/* Whether a draw reads slot i's coordinates: a stage's that samples, or its bump map's. */
+static inline int
+gfx3d_reads_coords(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i < st->textures) || (gfx3d_bumps(st) && (st->bump.coord == i));
+}
+
+/* gfx3d_attr_t's attributes as floats, in the fields' order: those every draw reads, the stages' coordinates, w; its
+   pad after them aside. */
+#define GFX3D_ATTR_FLOATS  ((offsetof(gfx3d_attr_t, w) / sizeof(float)) + 1)
+#define GFX3D_COORD_FLOATS (sizeof(gfx3d_coord_t) / sizeof(float))
+_Static_assert((sizeof(gfx3d_attr_t) % (4 * sizeof(float))) == 0, "gfx3d_attr_t is whole vectors of four floats");
+_Static_assert(sizeof(gfx3d_attr_t) < ((GFX3D_ATTR_FLOATS + 4) * sizeof(float)), "only the pad follows w");
+_Static_assert(offsetof(gfx3d_attr_t, tex) == (9 * sizeof(float)), "the coordinates follow the nine shared floats");
+
+/* Whether a draw reads the attributes' w: for its depth or its fog. */
+static inline int
+gfx3d_reads_w(const gfx3d_state_t *st)
+{
+    return ((st->depth_source != GFX3D_DEPTH_Z) && (st->depth_source != GFX3D_DEPTH_Z_FLOAT))
+        || (st->fog_from_table == GFX3D_FOG_TABLE_W) || (st->fog_from_table == GFX3D_FOG_TABLE_W_UNIT);
+}
+
+/* The coordinate slots a draw reads, bit i for slot i (gfx3d_reads_coords). */
+static inline unsigned int
+gfx3d_slots_read(const gfx3d_state_t *st)
+{
+    unsigned int slots = 0;
+
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (gfx3d_reads_coords(st, i))
+            slots |= 1u << i;
+    return slots;
+}
+
+/* The floats of gfx3d_attr_t from the first that a draw reads, a multiple of four or all of them: its triangles set up
+   and step those alone, so a draw of fewer stages, or none, pays for none of the others. */
+static inline unsigned int
+gfx3d_attr_floats(const gfx3d_state_t *st)
+{
+    const unsigned int slots = gfx3d_slots_read(st);
+    unsigned int       n     = offsetof(gfx3d_attr_t, tex) / sizeof(float);
+
+    if (gfx3d_reads_w(st))
+        return GFX3D_ATTR_FLOATS;
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if ((slots >> i) & 1)
+            n = (offsetof(gfx3d_attr_t, tex) / sizeof(float)) + ((i + 1) * GFX3D_COORD_FLOATS);
+    n = (n + 3) & ~3u;
+    return (n < GFX3D_ATTR_FLOATS) ? n : GFX3D_ATTR_FLOATS;
+}
+
+/* The texture stages a draw reads, from stage 0: those that sample. No draw reads state->texture past them. */
+static inline unsigned int
+gfx3d_stages_read(const gfx3d_state_t *st)
+{
+    return (st->textures < GFX3D_MAX_TEXTURES) ? st->textures : GFX3D_MAX_TEXTURES;
+}
+
+/* Whether slot i's coordinates are a cube map's direction (gfx3d_texture_t's cube): never divided by w, nor taken times
+   it. */
+static inline int
+gfx3d_slot_cube(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i < gfx3d_stages_read(st)) && st->texture[i].cube;
+}
+
+/* The bytes of a state that decide its draws run from its start through the texture stages it reads
+   (gfx3d_state_head of them), and from GFX3D_STATE_TAIL, past state->texture, to its end: those between are the
+   unread stages'. */
+#define GFX3D_STATE_TAIL (offsetof(gfx3d_state_t, texture) + sizeof(((gfx3d_state_t *) 0)->texture))
+
+static inline size_t
+gfx3d_state_head(const gfx3d_state_t *st)
+{
+    return offsetof(gfx3d_state_t, texture) + (gfx3d_stages_read(st) * sizeof(gfx3d_texture_t));
+}
+
+/* Whether two states draw alike, equal in the bytes that decide their draws: a state compiled or kept for a, as the
+   span compiler's cache and the batch keep one, draws b. */
+static inline int
+gfx3d_states_alike(const gfx3d_state_t *a, const gfx3d_state_t *b)
+{
+    const uint8_t *x = (const uint8_t *) a;
+    const uint8_t *y = (const uint8_t *) b;
+
+    return !memcmp(x, y, gfx3d_state_head(b)) && !memcmp(x + GFX3D_STATE_TAIL, y + GFX3D_STATE_TAIL, sizeof(*b) - GFX3D_STATE_TAIL);
+}
+
+#define GFX3D_SAMPLED_TEXTURES (GFX3D_MAX_TEXTURES + 1)
+
+/* The textures a draw samples into out: its stages', then its bump map. Returns how many. */
+static inline unsigned int
+gfx3d_sampled_textures(const gfx3d_state_t *st, const gfx3d_texture_t *out[GFX3D_SAMPLED_TEXTURES])
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; i < gfx3d_stages_read(st); i++)
+        out[n++] = &st->texture[i];
+    if (gfx3d_bumps(st))
+        out[n++] = &st->bump.map;
+    return n;
+}
+
+#define GFX3D_DRAW_READS (GFX3D_SAMPLED_TEXTURES * GFX3D_MAX_LEVELS)
 
 /* The bytes of the memory drawn to, of size bytes, that a draw of the state over columns x0 to x1 and rows y0 to y1,
-   inclusive and inside its clip, writes, its colour and depth buffers, and reads besides, its textures' levels; none
-   of those in memory of their own. Returns the writes, up to 2, and puts the reads, up to GFX3D_DRAW_READS, in
-   *nreads. */
+   inclusive and inside its clip, writes, its colour and depth buffers, and reads besides, the levels of the textures
+   it samples (gfx3d_sampled_textures); none of those in memory of their own. Returns the writes, up to 2, and puts
+   the reads, up to GFX3D_DRAW_READS, in *nreads. */
 extern unsigned int gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1,
                                          gfx3d_extent_t writes[2], gfx3d_extent_t reads[GFX3D_DRAW_READS],
                                          unsigned int *nreads);
@@ -323,10 +485,17 @@ extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t
                                        const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                        float pixel_center);
 extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_state_t *st, gfx3d_span_fn fn,
-                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
+                                            const gfx3d_line_stipple_t *stipple);
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
+/* Adds to counters what the batch's counted draws (gfx3d_state_t's count_pixels) counted since it last gave them, of
+   those in video memory: each worker counts its rows and the flush adds them up; then 0. */
+extern void         gfx3d_batch_take_counters(gfx3d_batch_t *batch, gfx3d_counters_t *counters);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
+extern unsigned int gfx3d_batch_states(const gfx3d_batch_t *batch);  /* states kept for them */
+/* The bytes of video memory the batch's draws sample, empty for none. */
+extern void gfx3d_batch_sampled(const gfx3d_batch_t *batch, gfx3d_extent_t *sampled);
 /* Whether work drawn at once that writes bytes written and reads bytes read of video memory needs the batch drawn
    first: it reads bytes the batch's draws write, or writes bytes they read or write. written_memory and read_memory:
    the memories of their own of the buffers it writes and reads, NULL for none. */
@@ -358,6 +527,95 @@ gfx3d_w_float16(float w)
         zeros++;
     v = (zeros << 12) + ((~f >> (19 - zeros)) & 0xfff) + 1;
     return (v > 0xffff) ? 0xffff : v;
+}
+
+/* A value of 0 or more as a float depth of the layout stores it (gfx3d_depth_float_t, after IEEE 754's binary
+   formats): its exponent plus the bias above its mantissa's bits after the leading one, truncated, and below
+   2^(1 - bias) an exponent field of 0 over the value times 2^(mantissa_bits + bias - 1), truncated; held to the
+   field's largest, which infinity stores. 0 for not a number. */
+static inline uint32_t
+gfx3d_float_depth(double v, const gfx3d_depth_float_t *f)
+{
+    const uint32_t largest = (uint32_t) ((UINT64_C(1) << (f->exponent_bits + f->mantissa_bits)) - 1);
+    int            x;
+    double         m;
+    int64_t        e;
+
+    if (!(v > 0.0))
+        return 0;
+    if (isinf(v))
+        return largest;
+    m = frexp(v, &x); /* v = m 2^x, m from 0.5 up */
+    e = (int64_t) x - 1 + f->bias;
+    if (e >= (int64_t) (UINT64_C(1) << f->exponent_bits))
+        return largest;
+    if (e >= 1)
+        return ((uint32_t) e << f->mantissa_bits) | (uint32_t) ldexp(m * 2.0 - 1.0, (int) f->mantissa_bits);
+    return (uint32_t) ldexp(v, (int) f->mantissa_bits + f->bias - 1);
+}
+
+/* The float layout a depth is stored in (gfx3d_depth_float_t): the state's depth_float where its exponent_bits is
+   given, else by depth_bits the IEEE single's {8, 23, 127} with its sign, its top 24 bits {8, 15, 127} with its sign,
+   or {4, 12, 7}. */
+static inline const gfx3d_depth_float_t *
+gfx3d_depth_float_of(const gfx3d_state_t *st)
+{
+    static const gfx3d_depth_float_t single = { 8, 23, 127, 1 };
+    static const gfx3d_depth_float_t top    = { 8, 15, 127, 1 };
+    static const gfx3d_depth_float_t small  = { 4, 12, 7, 0 };
+
+    if (st->depth_float.exponent_bits)
+        return &st->depth_float;
+    return (st->depth_bits > 24) ? &single : ((st->depth_bits > 16) ? &top : &small);
+}
+
+/* W = 1 / w in a float depth's layout, a w of 0 or less, or not a number, a W at infinity. */
+static inline uint32_t
+gfx3d_w_float_in(float w, const gfx3d_depth_float_t *f)
+{
+    return gfx3d_float_depth((w > 0.0f) ? (double) (1.0f / w) : INFINITY, f);
+}
+
+/* W = 1 / w as a float W buffer stores it in bits 16, 24 or 32: the IEEE single's bits in 32 and its top 24 in 24;
+   in 16 its exponent biased by 7 over the top 12 bits of its mantissa, from 2^-6 up to 2^9, 0xffff from 2^9 and W
+   times 2^18 below 2^-6 (an exponent field of 0). A w of 0 or less, or not a number, is a W at infinity. The layouts
+   of a depth_float of 0, but for infinity in 32 and 24 bits, the IEEE single's. */
+static inline uint32_t
+gfx3d_w_float(float w, unsigned int bits)
+{
+    static const gfx3d_depth_float_t small = { 4, 12, 7, 0 };
+    union {
+        float    f;
+        uint32_t u;
+    } W;
+
+    if (w > 0.0f)
+        W.f = 1.0f / w;
+    else
+        W.u = 0x7f800000; /* infinity */
+    if (bits > 24)
+        return W.u;
+    if (bits > 16)
+        return W.u >> 8;
+    return gfx3d_float_depth(W.f, &small);
+}
+
+/* W = 1 / w held to 0 to 1, the W GFX3D_DEPTH_W_FIXED stores, apart from how it stores it (gfx3d_w_fixed). It takes no
+   scale: the w a driver sends already puts the far plane's W at 1. A w of 0 or less, or not a number, is a W at
+   infinity, as gfx3d_w_float has it, held to 1. */
+static inline float
+gfx3d_w_unit(float w)
+{
+    const float W = 1.0f / w;
+
+    return ((w > 0.0f) && (W < 1.0f)) ? W : 1.0f;
+}
+
+/* A W of 0 to 1 as GFX3D_DEPTH_W_FIXED stores it: over the depth's range, rounded down, as z is. */
+static inline uint32_t
+gfx3d_w_fixed(float W, uint32_t zmax)
+{
+    return (uint32_t) ((double) W * zmax);
 }
 
 /* The threshold of a dither matrix at pixel (x, y). */
@@ -410,7 +668,19 @@ gfx3d_memory_at(const gfx3d_memory_t *mem, uint32_t addr)
 {
     if (!mem->pages)
         return addr;
-    return mem->pages[addr >> mem->page_shift] + (addr & ((1u << mem->page_shift) - 1));
+    /* the entry's low bits, 0 but in a page that swaps its blocks, flip those of the offset in the page */
+    return mem->pages[addr >> mem->page_shift] ^ (addr & ((1u << mem->page_shift) - 1));
+}
+
+/* The bytes about byte addr of a paged memory that lie together, as a mask of the offsets in them: the blocks of its
+   page as large as the lowest bit its entry swaps, or the page; the page outside the memory. */
+static inline uint32_t
+gfx3d_memory_block(const gfx3d_memory_t *mem, uint32_t addr)
+{
+    const uint32_t mask = (1u << mem->page_shift) - 1;
+    const uint32_t swap = (addr < mem->size) ? (mem->pages[addr >> mem->page_shift] & mask) : 0;
+
+    return swap ? ((swap & (~swap + 1)) - 1) : mask;
 }
 
 /* Whether a key matches the value v as stored. */
@@ -446,15 +716,17 @@ gfx3d_memory_ptr(const gfx3d_memory_t *mem, uint32_t addr)
     return mem->base + gfx3d_memory_at(mem, addr);
 }
 
-/* Bytes from addr on, at most size, that lie together: to the end of its page. */
+/* Bytes from addr on, at most size, that lie together: to the end of its block (gfx3d_memory_block). */
 static inline uint32_t
 gfx3d_memory_run(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size)
 {
+    uint32_t block;
     uint32_t left;
 
     if (!mem->pages)
         return size;
-    left = (1u << mem->page_shift) - (addr & ((1u << mem->page_shift) - 1));
+    block = gfx3d_memory_block(mem, addr);
+    left  = block - (addr & block) + 1;
     return (left < size) ? left : size;
 }
 
@@ -504,6 +776,33 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
         gfx3d_write_paged(mem, addr, bytes, value, mask);
 }
 
+/* gfx3d_read_mem and gfx3d_write_mem of bytes that lie at their addresses xor byte_xor (gfx3d_buffer_t's), each
+   byte then where the memory's pages put it. */
+static inline uint32_t
+gfx3d_read_swapped(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t byte_xor)
+{
+    uint32_t v = 0;
+
+    if (!byte_xor)
+        return gfx3d_read_mem(mem, addr, bytes);
+    for (unsigned int i = 0; i < bytes; i++)
+        v |= gfx3d_read_mem(mem, (addr + i) ^ byte_xor, 1) << (8 * i);
+    return v;
+}
+
+static inline void
+gfx3d_write_swapped(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask,
+                    uint32_t byte_xor)
+{
+    if (!byte_xor) {
+        gfx3d_write_mem(mem, addr, bytes, value, mask);
+        return;
+    }
+    for (unsigned int i = 0; i < bytes; i++)
+        if ((mask >> (8 * i)) & 0xff)
+            gfx3d_write_mem(mem, (addr + i) ^ byte_xor, 1, value >> (8 * i), mask >> (8 * i));
+}
+
 /* Tells the memory's written of bytes [addr, addr + size) inside it, page by page. */
 extern void gfx3d_memory_written(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size);
 
@@ -525,15 +824,17 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
     return (st->depth_bits == 16) ? 2 : 4;
 }
 
-/* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
-#define GFX3D_ATTR_FIELDS(X)                                                             \
-    X(z)                                                                                 \
-    X(r)                                                                                 \
-    X(g)                                                                                 \
-    X(b)                                                                                 \
-    X(a)                                                                                 \
-    X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
-        X(tex[1].w) X(w)
+/* Every interpolated attribute, and the colours among them, for operations that treat them alike: those every draw
+   reads, a stage's coordinates, and w, in gfx3d_attr_t's order. */
+#define GFX3D_SHARED_FIELDS(X)   X(z) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog)
+#define GFX3D_COORD_FIELDS(X, i) X(tex[i].s) X(tex[i].t) X(tex[i].w)
+_Static_assert(GFX3D_MAX_TEXTURES == 3, "GFX3D_ATTR_FIELDS lists three stages' coordinates");
+#define GFX3D_ATTR_FIELDS(X) \
+    GFX3D_SHARED_FIELDS(X)   \
+    GFX3D_COORD_FIELDS(X, 0) \
+    GFX3D_COORD_FIELDS(X, 1) \
+    GFX3D_COORD_FIELDS(X, 2) \
+    X(w)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* Twice a triangle's signed area; one of 0, or not finite, draws nothing. */
@@ -548,9 +849,11 @@ static inline int
 gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 {
     return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->layout == b->layout) && (a->memory == b->memory)
-        && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase)
+        && (a->log2_interleave == b->log2_interleave) && (a->phase == b->phase) && (a->byte_xor == b->byte_xor)
         && ((a->layout != GFX3D_LAYOUT_TILES) || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
-        && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
+        && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)))
+        && ((a->layout != GFX3D_LAYOUT_SWIZZLE) || (a->swizzle == b->swizzle)
+            || (a->swizzle && b->swizzle && !memcmp(a->swizzle, b->swizzle, sizeof(*a->swizzle))));
 }
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */
@@ -587,6 +890,22 @@ gfx3d_texture_keyed(const gfx3d_texture_t *tex)
     return 0;
 }
 
+/* Whether a texture samples anisotropically (max_aniso): above 1 under GFX3D_LOD_FOOTPRINT or _FOOTPRINT_LINEAR, its
+   level of detail not fixed, unkeyed, not a cube map. */
+static inline int
+gfx3d_texture_anisotropic(const gfx3d_texture_t *tex)
+{
+    return (tex->max_aniso > 1) && ((tex->lod_rule == GFX3D_LOD_FOOTPRINT) || (tex->lod_rule == GFX3D_LOD_FOOTPRINT_LINEAR))
+        && !tex->fixed_lod && !gfx3d_texture_keyed(tex) && !tex->cube;
+}
+
+/* Whether a texture's keys compare its texels' palette index: CI4 and CI8 texels', but under key_color. */
+static inline int
+gfx3d_texture_keys_index(const gfx3d_texture_t *tex)
+{
+    return ((tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8)) && !tex->key_color;
+}
+
 /* Texel coordinates are held within +-2^30, beyond every level's size. */
 #define GFX3D_TEXEL_LIMIT (1 << 30)
 
@@ -604,10 +923,11 @@ gfx3d_level_size(unsigned int log2_size, unsigned int level)
     return 1u << gfx3d_level_log2(log2_size, level);
 }
 
+/* The last level a texture samples: the first alone of a cube map whose faces have sizes of their own (face_sizes). */
 static inline unsigned int
 gfx3d_last_level(const gfx3d_texture_t *tex)
 {
-    return tex->levels ? (tex->levels - 1) : 0;
+    return (tex->levels && !(tex->cube && tex->face_sizes)) ? (tex->levels - 1) : 0;
 }
 
 /* The level that holds texels for a level of detail that selects level: it, or the next one when its parity holds
@@ -623,6 +943,11 @@ gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
 /* The bits of an ARGB8888 a format's channels widen to that hold the channels' own bits: masking a widened colour
    with it widens each channel with zero low bits instead of its high bits. */
 extern uint32_t gfx3d_zero_extend_mask(gfx3d_format_t format);
+
+/* The bits of a texel as a format stores it that hold the top bits of its channels a texture's signed_channels names
+   (GFX3D_SIGNED_RGB, _ALPHA): what a texel of them is flipped by as it is read; 0 for a format whose texels do not
+   store channels of their own, a YUV or a bump format. */
+extern uint32_t gfx3d_signed_bits(gfx3d_format_t format, unsigned int channels);
 
 /* The bytes of one 4x4 block of a compressed format; 0 for a format of whole texels. */
 extern unsigned int gfx3d_block_bytes(gfx3d_format_t format);
@@ -642,18 +967,65 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 }
 
 /* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
-   whole bands of rows. */
+   whole bands of rows, a cube map's level its six faces' from the first's to past the last's, each of its own size
+   under face_sizes, a texture whose bytes swap (byte_xor) whole 32-bit words. */
 extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
 
-/* Texels across a level that wrapping keeps to on an axis: the level's size, or for clamping the extent it
-   holds. */
+/* Face f of a cube map as the map of its own it is sampled as: its levels at their offsets moved by face_offset[f],
+   and under face_sizes of the face's size, its rows that width apart or its texels in face_order[f]'s places, of one
+   level, held to no clamp size. */
+extern void gfx3d_cube_face(const gfx3d_texture_t *tex, unsigned int f, gfx3d_texture_t *face);
+
+/* Whether a wrap keeps to clamp_width and clamp_height: GFX3D_WRAP_CLAMP and the four after
+   GFX3D_WRAP_MIRROR_COMPLEMENT. */
+static inline int
+gfx3d_wrap_clamps(gfx3d_wrap_t mode)
+{
+    switch (mode) {
+        case GFX3D_WRAP_CLAMP:
+        case GFX3D_WRAP_MIRROR_ONCE:
+        case GFX3D_WRAP_MIRROR_ONCE_BORDER:
+        case GFX3D_WRAP_CLAMP_GL:
+        case GFX3D_WRAP_MIRROR_ONCE_GL:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Whether a wrap holds the coordinate to the map before the filter: GFX3D_WRAP_CLAMP_GL and _MIRROR_ONCE_GL. */
+static inline int
+gfx3d_wrap_held(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_CLAMP_GL) || (mode == GFX3D_WRAP_MIRROR_ONCE_GL);
+}
+
+/* Whether a wrap is one the span compilers and spans sample: GFX3D_WRAP_REPEAT, _MIRROR, _CLAMP or _BORDER. */
+static inline int
+gfx3d_wrap_plain(gfx3d_wrap_t mode)
+{
+    return (mode == GFX3D_WRAP_REPEAT) || (mode == GFX3D_WRAP_MIRROR) || (mode == GFX3D_WRAP_CLAMP) || (mode == GFX3D_WRAP_BORDER);
+}
+
+/* Of a planar YUV texture, the log2 of the texels a byte of its U and V covers across (axis 0) or down (1): its
+   format's, or YUV_PLANAR's chroma_log2 held to 2. */
+static inline unsigned int
+gfx3d_texture_chroma_log2(const gfx3d_texture_t *tex, unsigned int axis)
+{
+    if (tex->format != GFX3D_FMT_YUV_PLANAR)
+        return gfx3d_chroma_log2(tex->format);
+    return (tex->chroma_log2[axis] > 2) ? 2 : tex->chroma_log2[axis];
+}
+
+/* Texels across a level that wrapping keeps to on an axis: the level's size, or for the wraps that clamp
+   (gfx3d_wrap_clamps) the extent it holds. */
 static inline unsigned int
 gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level, gfx3d_wrap_t mode)
 {
     const unsigned int size = gfx3d_level_size(log2_size, level);
     uint32_t           extent;
 
-    if ((mode != GFX3D_WRAP_CLAMP) || !clamp_size)
+    if (!gfx3d_wrap_clamps(mode) || !clamp_size)
         return size;
     extent = clamp_size >> level;
     return (extent == 0) ? 1 : ((extent < size) ? extent : size);
@@ -663,13 +1035,33 @@ gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level,
 static inline int
 gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
 {
-    return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter) || gfx3d_texture_anisotropic(tex));
 }
 
 /* The level of detail of a pixel whose footprint covers rho texels squared: half rho's log2, rounded down to 1/256,
    from its exponent and the thresholds its mantissa reaches, so it is the same on every host; a footprint below the
    smallest normal float counts as that, infinity as 2^128, 0, below it or NaN as a level of detail of -16. */
 extern float gfx3d_footprint_lod(float rho);
+
+/* A pixel's footprint as a texture that samples anisotropically takes it (gfx3d_texture_anisotropic): n samples
+   along (ds, dt), the longer of the derivatives of its normalized coordinates across and down, at the level of detail
+   lod; n 1 samples once. */
+typedef struct gfx3d_aniso_t {
+    unsigned int n;
+    float        ds;
+    float        dt;
+    float        lod;
+} gfx3d_aniso_t;
+
+/* The footprint of such a texture's pixel, its derivatives across, d[0], and down, d[1], each (ds, dt) of its
+   normalized coordinates, rho[0] and rho[1] texels of the base level long, squared. */
+extern void gfx3d_aniso_of(const gfx3d_texture_t *tex, const float d[2][2], const float rho[2], gfx3d_aniso_t *a);
+
+/* gfx3d_sample_texture's texel at a level of detail lod of a pixel whose footprint is a: of a->n above 1 and lod
+   minifying, the mean of a->n samples at a->lod by the min and mip filters along (a->ds, a->dt), each channel's sum
+   over a->n rounded down; else the one at lod. *sampled: the level of detail it sampled at. */
+extern uint32_t gfx3d_sample_aniso(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod,
+                                   const gfx3d_aniso_t *a, float *sampled, int *keyed);
 
 /* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling, and the same by the top 10 bits
    of a mantissa (GFX3D_LOD_BUCKETS), which it looks them up in. */
@@ -728,7 +1120,8 @@ extern void gfx3d_combiner_of(const gfx3d_state_t *st, gfx3d_combiner_t *c);
 /* A pixel's colour from its inputs, through the first stages texture stages and the colour unit. */
 extern uint32_t gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
 
-/* Whether a key of the combiner drops a pixel of these inputs, through the first stages texture stages. */
+/* Which key of the combiner drops a pixel of these inputs, through the first stages texture stages: 1 + its index, the
+   first that matches; 0 when none does. */
 extern int gfx3d_combine_drops(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
 
 /* Whether a value matches a key. */
@@ -791,14 +1184,53 @@ gfx3d_fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
     return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
 }
 
+/* Whether a blend factor weighs by the blend's constant. */
+static inline int
+gfx3d_blend_constant(gfx3d_blend_t f)
+{
+    return (f >= GFX3D_BLEND_CONST_COLOR) && (f <= GFX3D_BLEND_INV_CONST_ALPHA);
+}
+
+/* A point gfx3d_point draws smoothed (gfx3d_state_t's smooth): the disc of its size about v, every pixel v's
+   attributes; returns the pixels drawn inside the clip rectangle, before depth and alpha tests, and counts to counters
+   as gfx3d_draw_triangle_rows. */
+extern unsigned int gfx3d_draw_smooth_point(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v,
+                                            float size, float pixel_center, gfx3d_counters_t *counters);
+
+/* Whether a blend operation reads the source as a two's complement byte, its factors unread. */
+static inline int
+gfx3d_blend_op_signed(gfx3d_blend_op_t op)
+{
+    return (op == GFX3D_BLEND_OP_ADD_SIGNED) || (op == GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED);
+}
+
+/* A factor of the blend's constant, ARGB8888, as each channel weighs by it: the constant, its alpha in every channel,
+   or 255 less those, as EXT_blend_color has them. */
+static inline uint32_t
+gfx3d_constant_factor(gfx3d_blend_t f, uint32_t constant)
+{
+    switch (f) {
+        case GFX3D_BLEND_CONST_COLOR:
+            return constant;
+        case GFX3D_BLEND_INV_CONST_COLOR:
+            return ~constant;
+        case GFX3D_BLEND_CONST_ALPHA:
+            return (constant >> 24) * 0x01010101u;
+        default:
+            return ((constant >> 24) ^ 0xff) * 0x01010101u;
+    }
+}
+
 /* The blend of GFX3D_BLEND_SUM_ONCE on each channel: (s * fs + d * fd + 127) / 255, wrapped or held to 255. */
 extern uint32_t gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog,
-                                     uint32_t dst);
+                                     uint32_t dst, uint32_t constant);
 
 /* A source colour blended with a destination colour, both ARGB8888, by the factors, product and operation of the 3D
-   blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog. */
+   blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog, constant the one the
+   constant factors weigh by. */
 extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op,
-                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t prefog, uint32_t dst);
+                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t prefog, uint32_t dst,
+                                  uint32_t constant);
 
 /* Each byte of a and b weighed, b by f of 256 and a by the rest, rounded down. */
 static inline uint32_t

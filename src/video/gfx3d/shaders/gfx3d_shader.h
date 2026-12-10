@@ -36,6 +36,10 @@
 #define SH_WRAP_CLAMP        2
 #define SH_WRAP_BORDER       3
 #define SH_WRAP_MIRROR_COMPLEMENT 4
+#define SH_WRAP_MIRROR_ONCE  5
+#define SH_WRAP_MIRROR_ONCE_BORDER 6
+#define SH_WRAP_CLAMP_GL     7
+#define SH_WRAP_MIRROR_ONCE_GL 8
 
 #define SH_CMP_NEVER         0
 #define SH_CMP_LESS          1
@@ -74,6 +78,8 @@
 
 #define SH_DEPTH_Z              0
 #define SH_DEPTH_W_FLOAT16      1
+#define SH_DEPTH_W_FLOAT        2
+#define SH_DEPTH_W_FIXED        3
 
 /* A draw's dither in one int: on, by the 2x2 matrix, spread over the destination's whole range. */
 #define SH_DITHER_ON         1
@@ -91,7 +97,7 @@
 
 /* The register combiner (gfx3d_rc_* of gfx3d.h). An input in 8 bits: its register in 4, its alpha bit, then its
    mapping in 3; a half's four from bit 0, 8 bits each. A half's outputs in one int: its ab, cd and sum registers, 4
-   bits each, then ab_dot, cd_dot, mux, the 2-bit scale and bias. */
+   bits each, then ab_dot, cd_dot, mux, the 2-bit scale, bias and the combiner's mux_lsb. */
 #define SH_RC_ZERO                  0
 #define SH_RC_CONSTANT0             1
 #define SH_RC_CONSTANT1             2
@@ -104,7 +110,9 @@
 #define SH_RC_SPARE1                9
 #define SH_RC_SPARE0_PLUS_SECONDARY 10
 #define SH_RC_E_TIMES_F             11
-#define SH_RC_REGISTERS             12
+#define SH_RC_TEXTURE2              12
+#define SH_RC_CONSTANT2             13
+#define SH_RC_REGISTERS             14
 
 #define SH_RC_UNSIGNED_IDENTITY     0
 #define SH_RC_UNSIGNED_INVERT       1
@@ -131,12 +139,13 @@
 #define SH_RC_MUX                   14
 #define SH_RC_SCALE                 15
 #define SH_RC_BIAS                  17
+#define SH_RC_MUX_LSB               18
 #define SH_RC_CLAMP_SUM             24 /* in the final stage's e, f and g */
 
-#define SH_RC_STAGES                2
+#define SH_RC_STAGES                3
 
 #define SH_MAX_TEXTURES    2
-#define SH_MAX_CLIP_RECTS  4
+#define SH_MAX_CLIP_RECTS  8
 #define SH_COMBINE_KEYS             2
 #define SH_MAX_PAGES       16 /* the pages of the texture atlas */
 
@@ -174,15 +183,26 @@
 #define SH_BLEND_INV_DST_COLOR       9
 #define SH_BLEND_SRC_ALPHA_SATURATE  10
 #define SH_BLEND_PREFOG_COLOR        11
+#define SH_BLEND_CONST_COLOR         12
+#define SH_BLEND_INV_CONST_COLOR     13
+#define SH_BLEND_CONST_ALPHA         14
+#define SH_BLEND_INV_CONST_ALPHA     15
 #define SH_BLEND_OP_ADD              0
 #define SH_BLEND_OP_SUBTRACT         1
 #define SH_BLEND_OP_REVERSE_SUBTRACT 2
 #define SH_BLEND_OP_MIN              3
 #define SH_BLEND_OP_MAX              4
+#define SH_BLEND_OP_ADD_SIGNED       5 /* the shader's blend alone */
+#define SH_BLEND_OP_REVERSE_SUBTRACT_SIGNED 6
 
 /* How a target format keeps red, green and blue. */
 #define SH_MIX_CHANNELS  0
 #define SH_MIX_LUMA      1 /* one value of their weighted sum */
 #define SH_MIX_INTENSITY 2 /* one value taken from red */
+
+/* What a block of motion compensation holds (gfx3d_mc.frag). */
+#define SH_MC_SAMPLED  1 /* its first prediction from a source; else a constant */
+#define SH_MC_AVERAGED 2 /* a second prediction averaged in */
+#define SH_MC_RESIDUAL 4 /* a residual added, held to 0 to 255 */
 
 #endif /*VIDEO_GFX3D_SHADER_H*/

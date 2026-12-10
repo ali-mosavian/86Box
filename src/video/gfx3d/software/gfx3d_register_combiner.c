@@ -127,7 +127,8 @@ half(const gfx3d_register_combiner_t *rc, const value_t *reg, const gfx3d_rc_hal
      int32_t out[3][3])
 {
     const int32_t low = (rc->precision == GFX3D_RC_UNSIGNED) ? 0 : -255;
-    const int     cd  = reg[GFX3D_RC_SPARE0].c[3] >= 128;
+    const int32_t sel = reg[GFX3D_RC_SPARE0].c[3];
+    const int     cd  = rc->mux_lsb ? (sel & 1) : (sel >= 128);
     int32_t       a[3], b[3], c[3], d[3];
     int32_t       ab[3], cdp[3];
 
@@ -181,11 +182,13 @@ gfx3d_register_combine_pixel(const gfx3d_register_combiner_t *rc, const gfx3d_in
     memset(reg, 0, sizeof(reg));
     reg[GFX3D_RC_CONSTANT0]   = unpack(rc->constant[0]);
     reg[GFX3D_RC_CONSTANT1]   = unpack(rc->constant[1]);
+    reg[GFX3D_RC_CONSTANT2]   = unpack(rc->constant[2]);
     reg[GFX3D_RC_FOG]         = unpack((in->fog << 24) | (in->fog_color & 0xffffff));
     reg[GFX3D_RC_PRIMARY]     = unpack(in->iterated);
     reg[GFX3D_RC_SECONDARY]   = unpack(secondary & 0xffffff);
     reg[GFX3D_RC_TEXTURE0]    = unpack(in->texel[0]);
     reg[GFX3D_RC_TEXTURE1]    = unpack(in->texel[1]);
+    reg[GFX3D_RC_TEXTURE2]    = unpack(in->texel[2]);
     reg[GFX3D_RC_SPARE0].c[3] = reg[GFX3D_RC_TEXTURE0].c[3];
 
     for (unsigned int s = 0; (s < rc->stages) && (s < GFX3D_RC_STAGES); s++) {

@@ -26,6 +26,7 @@
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
+#include "gfx3d_swizzle_blocks.h"
 #include "gfx3d_texcache.h"
 #include "software/jit/gfx3d_jit.h"
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
@@ -253,6 +254,247 @@ test_shared_edge_covers_once(void)
             CHECK(pixel(x, y) == (((x >= 2) && (x < 18) && (y >= 2) && (y < 18)) ? 0x0841 : 0));
 }
 
+/* A square of 16 x 16 pixels at (x, 0) and depth z, as two triangles. */
+static void
+square_16(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x, float z)
+{
+    const gfx3d_vertex_t v[4] = { vertex(x, 0, z, 0xff00ff00), vertex(x + 16, 0, z, 0xff00ff00), vertex(x, 16, z, 0xff00ff00),
+                                  vertex(x + 16, 16, z, 0xff00ff00) };
+
+    gfx3d_draw(renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw(renderer, st, &v[1], &v[3], &v[2], 0.5f);
+}
+
+/* A counted draw adds each pixel its tests let through to its renderer's count, written or not, as OpenGL's
+   SAMPLES_PASSED counts them (ARB_occlusion_query): of two squares of 16 x 16, the second 8 to the right of the first
+   and behind it under LESS, the first adds 256 and the second the 128 left of it; without a depth test every pixel
+   counts, also when none is written; a stencil or an alpha test that fails adds none, and so does a draw that is not
+   counted; a wide line, drawn in memory, its pixels. set_passed starts the count again from its value. The same on
+   one thread and on four, whose counts the synchronize adds up, compiled or not: the span compilers leave a counted
+   draw to the interpreter. */
+static void
+test_count_passed(void)
+{
+    const gfx3d_vertex_t line[2] = { vertex(2, 20.5f, 0.5f, 0xffffffff), vertex(12, 20.5f, 0.5f, 0xffffffff) };
+
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        gfx3d_state_t     st;
+        gfx3d_state_t     other;
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        CHECK(gfx3d_renderer_passed(renderer) == 0);
+        state_rgb565(&st);
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_LESS;
+        st.count_pixels = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                gfx3d_store_le(vram + PITCH * HEIGHT + y * PITCH + x * 2, 2, 0xffff);
+
+        square_16(renderer, &st, 0, 0.25f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 256);
+        gfx3d_renderer_set_passed(renderer, 0);
+        square_16(renderer, &st, 8, 0.75f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 128);
+
+        gfx3d_renderer_set_passed(renderer, 1000);
+        other                  = st;
+        other.depth_test       = 0;
+        other.depth_write      = 0;
+        other.color_write_mask = 0;
+        square_16(renderer, &other, 8, 0.75f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 1256);
+
+        other            = st;
+        other.alpha_test = 1;
+        other.alpha_func = GFX3D_CMP_NEVER;
+        square_16(renderer, &other, 8, 0.0f);
+        other              = st;
+        other.count_pixels = 0;
+        square_16(renderer, &other, 8, 0.0f);
+        other                    = st;
+        other.depth_test         = 0;
+        other.depth_bits         = 24;
+        other.depth_shift        = 8;
+        other.depth_buffer.pitch = WIDTH * 4;
+        other.stencil_test       = 1;
+        other.stencil_func       = GFX3D_CMP_NEVER;
+        square_16(renderer, &other, 8, 0.0f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 1256);
+
+        gfx3d_renderer_set_passed(renderer, 0);
+        other            = st;
+        other.depth_test = 0;
+        gfx3d_wide_line(renderer, &other, &line[0], &line[1], 1.0f, 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_renderer_passed(renderer) == 10);
+        gfx3d_renderer_close(renderer);
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+        gfx3d_state_t      st;
+
+        state_rgb565(&st);
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.count_pixels = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Draws square_16 at x and depth z, and checks what the renderer counted against want, then clears the counters. */
+static void
+counted_square(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x, float z, const gfx3d_counters_t *want,
+               const char *what)
+{
+    static const gfx3d_counters_t none;
+    gfx3d_counters_t              got;
+
+    square_16(renderer, st, x, z);
+    gfx3d_synchronize(renderer);
+    gfx3d_renderer_counters(renderer, &got);
+    if (memcmp(&got, want, sizeof(got))) {
+        fprintf(stderr,
+                "%s: walked %llu stippled %llu depth %llu texel keyed %llu masked %llu combine keyed %llu %llu alpha %llu "
+                "dest keyed %llu passed %llu\n",
+                what, (unsigned long long) got.walked, (unsigned long long) got.stippled, (unsigned long long) got.depth,
+                (unsigned long long) got.texel_keyed, (unsigned long long) got.texel_masked,
+                (unsigned long long) got.combine_keyed[0], (unsigned long long) got.combine_keyed[1],
+                (unsigned long long) got.alpha, (unsigned long long) got.dest_keyed, (unsigned long long) got.passed);
+        failures++;
+    }
+    gfx3d_renderer_set_counters(renderer, &none);
+}
+
+/* A counted draw (count_pixels) counts each pixel it walks inside the clip, and each in the first test that drops it,
+   in the order stipple, depth or stencil, a texel's key, the texel alpha mask, the combiner's keys in turn, the alpha
+   test and the destination key; or as passed. Squares of 16 x 16 pixels: one in front of a cleared depth buffer passes
+   256; one behind half of it fails 128 on depth, also when a key would drop them, and the key drops the 128 left; a
+   stipple of every other column drops 128 first; the first combine key that matches counts, then the second; a
+   texel's key comes before the texel mask; a stencil test that fails counts as depth before an alpha test that fails;
+   the destination key. A draw that is not counted counts nothing. The same on one thread and four, compiled or not:
+   the span compilers leave a counted draw to the interpreter. */
+static void
+test_count_pixels(void)
+{
+    const uint32_t tex = PITCH * 24; /* a row of the colour buffer no square reaches */
+
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        gfx3d_state_t     st;
+        gfx3d_state_t     other;
+        gfx3d_counters_t  want;
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        state_rgb565(&st);
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_LESS;
+        st.count_pixels = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                gfx3d_store_le(vram + PITCH * HEIGHT + y * PITCH + x * 2, 2, 0xffff);
+
+        memset(&want, 0, sizeof(want));
+        want.walked = want.passed = 256;
+        counted_square(renderer, &st, 0, 0.25f, &want, "in front");
+        want.depth = want.passed = 128;
+        counted_square(renderer, &st, 8, 0.75f, &want, "half behind");
+
+        other                             = st;
+        other.combine                     = 1;
+        other.combiner.color.rgb.a.source = GFX3D_SOURCE_ITERATED;
+        other.combiner.key[0].source      = GFX3D_SOURCE_ITERATED;
+        other.combiner.key[0].test.func   = GFX3D_CMP_EQUAL;
+        other.combiner.key[0].test.mask   = 0;
+        other.combiner.key[1]             = other.combiner.key[0];
+        want.passed                       = 0;
+        want.combine_keyed[0]             = 128;
+        counted_square(renderer, &other, 8, 0.5f, &want, "half behind, keyed");
+        other.depth_test                = 0;
+        other.combiner.key[0].test.func = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.combine_keyed[1] = 256;
+        counted_square(renderer, &other, 8, 0.75f, &want, "the second key");
+
+        other            = st;
+        other.depth_test = 0;
+        other.stipple    = 1;
+        for (int r = 0; r < 32; r++)
+            other.stipple_pattern[r] = 0xaaaaaaaau;
+        other.alpha_test = 1;
+        other.alpha_func = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked   = 256;
+        want.stippled = want.alpha = 128;
+        counted_square(renderer, &other, 8, 0.75f, &want, "stippled, alpha");
+
+        other                    = st;
+        other.depth_test         = 0;
+        other.depth_bits         = 24;
+        other.depth_shift        = 8;
+        other.depth_buffer.pitch = WIDTH * 4;
+        other.stencil_test       = 1;
+        other.stencil_func       = GFX3D_CMP_NEVER;
+        other.alpha_test         = 1;
+        other.alpha_func         = GFX3D_CMP_NEVER;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.depth = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "stencil");
+
+        other               = st;
+        other.depth_test    = 0;
+        other.dest_key.mode = GFX3D_KEY_EQUAL;
+        other.dest_key.mask = 0;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.dest_keyed = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "destination key");
+
+        for (int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + tex + i * 4, 4, 0x80404040); /* alpha's low bit clear */
+        other                  = st;
+        other.depth_test       = 0;
+        other.textures         = 1;
+        other.texture_function = GFX3D_TEX_REPLACE;
+        small_texture(&other.texture[0], tex);
+        other.texture[0].format = GFX3D_FMT_ARGB8888;
+        other.texel_alpha_mask  = GFX3D_TEXEL_ALPHA_CUT;
+        memset(&want, 0, sizeof(want));
+        want.walked = want.texel_masked = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "texel mask");
+        other.texture[0].key[0].func = GFX3D_CMP_ALWAYS;
+        want.texel_masked            = 0;
+        want.texel_keyed             = 256;
+        counted_square(renderer, &other, 8, 0.0f, &want, "texel key");
+
+        other              = st;
+        other.count_pixels = 0;
+        memset(&want, 0, sizeof(want));
+        counted_square(renderer, &other, 8, 0.0f, &want, "uncounted");
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* The nearer of two overlapping triangles stays, whichever is drawn first. */
 static void
 test_depth_keeps_nearer(void)
@@ -276,10 +518,17 @@ test_depth_keeps_nearer(void)
     }
 }
 
+/* A 4x1 Y8 map, 10h 20h 30h 40h, its border C0h, past its edges. Mirrored once, texel -2 is texel 1 and texel -6 is
+   texel 5, past the map: the edge texel, or the border. Held to the map, a bilinear s of 1 or 2 reads the edge texel
+   and the border half each, where a clamp reads the edge texel, and s of -0.25 the border and texel 0; |s| first, s of
+   -1 reads the same as 1, and -0.25 texels 0 and 1; a nearest s of 1 or -1 is the clamp's edge texel. Of a map of 3
+   texels (clamp_width), texel 5 or -5 mirrored once is texel 2, texel 3 is past the map, and s of 0.75 and 1 held to
+   it read texel 2 and the border half each. */
 static void
 test_wrap_modes(void)
 {
     gfx3d_texture_t tex;
+    int             keyed;
 
     memset(vram, 0, sizeof(vram));
     for (int i = 0; i < 4; i++)
@@ -293,6 +542,70 @@ test_wrap_modes(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff202020);
     tex.wrap_s = GFX3D_WRAP_MIRROR;
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
+
+    tex.border_color = 0xffc0c0c0;
+    tex.wrap_s       = GFX3D_WRAP_MIRROR_ONCE;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -2, 0, NULL) == 0xff202020);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -6, 0, NULL) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -2, 0, NULL) == 0xff202020);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -6, 0, NULL) == 0xffc0c0c0);
+
+    tex.wrap_t     = GFX3D_WRAP_CLAMP;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    tex.wrap_s     = GFX3D_WRAP_CLAMP;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_CLAMP_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 2.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, -0.25f, 0.5f, 0.0f, &keyed) == 0xff686868);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, -1.0f, 0.5f, 0.0f, &keyed) == 0xff808080);
+    CHECK(gfx3d_sample_texture(&mem, &tex, -0.25f, 0.5f, 0.0f, &keyed) == 0xff181818);
+    tex.mag_filter = GFX3D_FILTER_NEAREST;
+    tex.min_filter = GFX3D_FILTER_NEAREST;
+    CHECK(gfx3d_sample_texture(&mem, &tex, -1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_CLAMP_GL;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff404040);
+
+    tex.clamp_width = 3;
+    tex.wrap_s      = GFX3D_WRAP_MIRROR_ONCE;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -5, 0, NULL) == 0xff303030);
+    tex.wrap_s = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xffc0c0c0);
+    tex.wrap_s     = GFX3D_WRAP_CLAMP_GL;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.75f, 0.5f, 0.0f, &keyed) == 0xff787878);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0f, 0.5f, 0.0f, &keyed) == 0xff787878);
+}
+
+/* The span compilers leave a texture of a wrap past GFX3D_WRAP_MIRROR_COMPLEMENT to the interpreter, on either axis,
+   as they take one that repeats. */
+static void
+test_jit_refuses_wraps(void)
+{
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    static const gfx3d_wrap_t wraps[] = { GFX3D_WRAP_MIRROR_ONCE, GFX3D_WRAP_MIRROR_ONCE_BORDER, GFX3D_WRAP_CLAMP_GL,
+                                          GFX3D_WRAP_MIRROR_ONCE_GL };
+    gfx3d_jit_layout_t        layout;
+    gfx3d_state_t             st;
+
+    state_rgb565(&st);
+    st.textures = 1;
+    small_texture(&st.texture[0], PITCH * HEIGHT);
+    CHECK(gfx3d_jit_covered(&st, &layout));
+    for (size_t i = 0; i < (sizeof(wraps) / sizeof(wraps[0])); i++) {
+        st.texture[0].wrap_s = wraps[i];
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].wrap_s = GFX3D_WRAP_REPEAT;
+        st.texture[0].wrap_t = wraps[i];
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
+    }
+#endif
 }
 
 /* The 3dfx TMU's mirror: in an odd repeat the coordinate s samples as a repeat samples -(floor(4096 s) + 1) / 4096,
@@ -383,8 +696,20 @@ test_tiled_buffer(void)
     CHECK(count == (2 * 10 * 4));
 }
 
-/* A fill in a memory of 256-byte pages in a shuffled order stores what it stores in flat memory, page by page, pixels
-   of 3 bytes across the pages' edges too, and nothing past the memory's end. */
+/* Where byte a of a paged memory lies, as gfx3d_memory_t says: in its page, the offset's bits its entry's low bits
+   name flipped. */
+static uint32_t
+paged_byte(const uint32_t *pages, unsigned int shift, uint32_t a)
+{
+    const uint32_t mask = (1u << shift) - 1;
+    const uint32_t e    = pages[a >> shift];
+
+    return (e & ~mask) + ((a & mask) ^ (e & mask));
+}
+
+/* A fill in a memory of 256-byte pages in a shuffled order, the odd ones swapping the 16-byte halves of every 32
+   bytes, stores what it stores in flat memory, page by page, pixels of 3 bytes across the pages' and halves' edges
+   too, and nothing past the memory's end. */
 /* The seeded steps of test_fill_paged. */
 static uint32_t
 fill_random(uint32_t *seed)
@@ -404,7 +729,7 @@ test_fill_paged(void)
     uint32_t             seed      = 77;
 
     for (uint32_t p = 0; p < ((1 << 14) >> 8); p++)
-        page_at[p] = ((p * 37u) % ((1 << 14) >> 8)) << 8;
+        page_at[p] = (((p * 37u) % ((1 << 14) >> 8)) << 8) | ((p & 1) << 4);
     for (int n = 0; n < 200; n++) {
         gfx3d_fill_t fill;
         int          same = 1;
@@ -421,11 +746,11 @@ test_fill_paged(void)
         for (size_t i = 0; i < sizeof(flat); i++)
             flat[i] = (uint8_t) (i * 13);
         for (uint32_t a = 0; a < sizeof(flat); a++)
-            paged[page_at[a >> 8] + (a & 255)] = flat[a];
+            paged[paged_byte(page_at, 8, a)] = flat[a];
         gfx3d_fill_memory(&flat_mem, &fill);
         gfx3d_fill_memory(&paged_mem, &fill);
         for (uint32_t a = 0; a < sizeof(flat); a++)
-            same = same && (paged[page_at[a >> 8] + (a & 255)] == flat[a]);
+            same = same && (paged[paged_byte(page_at, 8, a)] == flat[a]);
         CHECK(same);
     }
 }
@@ -699,6 +1024,406 @@ test_guard(void)
     }
 }
 
+/* A 4x4 RGB565 environment map at env, texel (u, v) of red u + 1 and green v + 1, and a 4x4 DUDV88 bump map at map
+   of du and dv on every texel but (2, 2), which holds du0 and dv0. */
+static void
+bump_maps(uint32_t env, uint32_t map, int du, int dv, int du0, int dv0)
+{
+    for (int v = 0; v < 4; v++)
+        for (int u = 0; u < 4; u++) {
+            const uint16_t c = (uint16_t) (((u + 1) << 11) | ((v + 1) << 5));
+            const uint32_t o = (uint32_t) (v * 4 + u) * 2;
+
+            vram[env + o]     = (uint8_t) c;
+            vram[env + o + 1] = (uint8_t) (c >> 8);
+            vram[map + o]     = (uint8_t) (((u != 2) || (v != 2)) ? du : du0);
+            vram[map + o + 1] = (uint8_t) (((u != 2) || (v != 2)) ? dv : dv0);
+        }
+}
+
+/* The environment map's colour at texel (u, v), wrapped. */
+static uint16_t
+env_texel(int u, int v)
+{
+    return (uint16_t) ((((u & 3) + 1) << 11) | (((v & 3) + 1) << 5));
+}
+
+/* Draws a 16x16 square with slot 0's coordinates 0-1 across it and slot 1's the same, or (0.6, 0.6), texel (2, 2)
+   of a 4x4 map, at every corner under fixed; slot 1's w is q. */
+static void
+draw_square(const gfx3d_state_t *st, int fixed, float q)
+{
+    gfx3d_vertex_t v[4];
+
+    for (int i = 0; i < 4; i++) {
+        v[i]               = vertex((float) ((i & 1) * 16), (float) ((i >> 1) * 16), 0.0f, 0xffffffff);
+        v[i].attr.tex[0].s = (float) (i & 1);
+        v[i].attr.tex[0].t = (float) (i >> 1);
+        v[i].attr.tex[1].s = fixed ? 0.6f : v[i].attr.tex[0].s;
+        v[i].attr.tex[1].t = fixed ? 0.6f : v[i].attr.tex[0].t;
+        v[i].attr.tex[1].w = q;
+    }
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&mem, st, &v[1], &v[3], &v[2], 0.5f);
+}
+
+/* A triangle's planes take each vertex's own attributes: flat shading the first vertex's colour, whatever the others',
+   and perspective a stage's s and t over a w of its own plane, so coordinates the same at every vertex sample one
+   texel however w varies across the triangle. */
+static void
+test_triangle_planes(void)
+{
+    const uint32_t env = 2048;
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3]  = { vertex(0, 0, 0.0f, 0xffff0000), vertex(16, 0, 0.0f, 0xff00ff00), vertex(0, 16, 0.0f, 0xff0000ff) };
+    int            wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.clip_bottom = 16;
+    st.gouraud     = 0;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(pixel(4, 4) == 0xf800);
+
+    bump_maps(env, env + 64, 0, 0, 0, 0);
+    st.gouraud          = 1;
+    st.textures         = 1;
+    st.perspective      = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], env);
+    for (int i = 0; i < 3; i++) {
+        v[i].attr.tex[0].w = (float) (1 << i);
+        v[i].attr.tex[0].s = 0.6f; /* texel (2, 2) */
+        v[i].attr.tex[0].t = 0.6f;
+    }
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    for (int y = 0; y < 14; y++)
+        for (int x = 0; x < 14 - y; x++)
+            wrong += pixel(x, y) != env_texel(2, 2);
+    CHECK(!wrong);
+}
+
+/* A DUDV88 texel reads as du + 128 on red and dv + 128 on green, blue and alpha FFh. */
+static void
+test_dudv88_texel(void)
+{
+    const uint32_t tex = 2048;
+    gfx3d_state_t  st;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex + i * 2]     = 0x40; /* du 64 */
+        vram[tex + i * 2 + 1] = 0xc0; /* dv -64 */
+    }
+    state_rgb565(&st);
+    st.clip_bottom      = 16;
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], tex);
+    st.texture[0].format = GFX3D_FMT_DUDV88;
+    draw_square(&st, 0, 1.0f);
+    CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_DUDV88) == 2);
+    CHECK(pixel(5, 5) == (((0xc0 >> 3) << 11) | ((0x40 >> 2) << 5) | 0x1f));
+}
+
+/* RGBA8888, ARGB8888 rotated right by 8: a texel of 11223344h reads ARGB 44112233h; a target of it stores ARGB
+   44112233h as 11223344h, and 01010101h added over that as 12233445h. Drawn by the interpreter and the span compiler,
+   which decodes the texel itself, on one thread and on four. */
+static void
+test_rgba8888(void)
+{
+    const uint32_t    tex      = 2048;
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     textured;
+    gfx3d_state_t     target;
+
+    CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_RGBA8888) == 4);
+    CHECK(gfx3d_format_has_alpha(GFX3D_FMT_RGBA8888));
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_RGBA8888, 0x11223344, NULL) == 0x44112233);
+    CHECK(gfx3d_pack_color(GFX3D_FMT_RGBA8888, 0x44112233) == 0x11223344);
+    if (!renderer) {
+        CHECK(!"a software renderer");
+        return;
+    }
+    state_rgb565(&textured);
+    textured.color_format     = GFX3D_FMT_ARGB8888;
+    textured.clip_right       = PITCH / 4;
+    textured.clip_bottom      = 16;
+    textured.textures         = 1;
+    textured.texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&textured.texture[0], tex);
+    textured.texture[0].format = GFX3D_FMT_RGBA8888;
+    target                     = textured;
+    target.color_format        = GFX3D_FMT_RGBA8888;
+    target.textures            = 0;
+    target.gouraud             = 0;
+
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x44112233), vertex(8, 0, 0, 0x44112233), vertex(0, 8, 0, 0x44112233) };
+
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        v[1].attr.tex[0].s = 1.0f;
+        v[2].attr.tex[0].t = 1.0f;
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + tex + i * 4, 4, 0x11223344);
+        gfx3d_draw(renderer, &textured, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x44112233);
+
+        target.blend = 0;
+        gfx3d_draw(renderer, &target, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x11223344);
+        target.blend     = 1;
+        target.blend_src = GFX3D_BLEND_ONE;
+        target.blend_dst = GFX3D_BLEND_ONE;
+        v[0]             = vertex(0, 0, 0, 0x01010101);
+        gfx3d_draw(renderer, &target, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK(gfx3d_load_le(vram + PITCH + 4, 4) == 0x12233445);
+    }
+    gfx3d_renderer_close(renderer);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&textured, &layout) && gfx3d_jit_stage_inline(&textured, 0));
+        CHECK(gfx3d_jit_covered(&target, &layout));
+    }
+#endif
+}
+
+/* Bump mapping moves stage 0's coordinates by the matrix times the map's du and dv over 128 before it samples: the
+   environment map shows moved by whole texels. The map samples at slot 1's coordinates, which no stage draws with;
+   held at texel (2, 2) there, every pixel moves by that texel's du. Those coordinates go through perspective as a
+   stage's do, so a w of 2 at every corner draws as 1. The span compiler leaves the draw to the interpreter, and its
+   footprint holds the map and its coverage the map's texel. */
+static void
+test_bump_moves_coordinates(void)
+{
+    static const struct {
+        int   du, dv, du0, dv0;
+        float m[2][2];
+        int   fixed;  /* slot 1 at texel (2, 2) everywhere */
+        float q;      /* slot 1's w */
+        int   mu, mv; /* texels the environment map moves by */
+    } cases[] = {
+        { 64,  0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 0, 1, 2,  0 }, /* du 0.5 along s */
+        { -64, 0,  -64, 0,  { { 1, 0 }, { 0, 1 } }, 0, 1, -2, 0 }, /* du -0.5 */
+        { 0,   64, 0,   64, { { 0, 1 }, { 0, 0 } }, 0, 1, 2,  0 }, /* dv onto s */
+        { 64,  0,  64,  0,  { { 0, 0 }, { 1, 0 } }, 0, 1, 0,  2 }, /* du onto t */
+        { 0,   64, 0,   64, { { 0, 0 }, { 0, 1 } }, 0, 1, 0,  2 }, /* dv along t */
+        { 32,  0,  32,  0,  { { 2, 0 }, { 0, 0 } }, 0, 1, 2,  0 }, /* du 0.25 doubled */
+        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 1, 2,  0 }, /* the map at slot 1, held on texel (2, 2) */
+        { 0,   0,  64,  0,  { { 1, 0 }, { 0, 1 } }, 1, 2, 2,  0 }, /* the same at a w of 2 */
+    };
+    const uint32_t env = 2048;
+    const uint32_t map = 2048 + 64;
+    gfx3d_state_t  st;
+
+    for (unsigned int k = 0; k <= sizeof(cases) / sizeof(cases[0]); k++) {
+        const int off   = k == sizeof(cases) / sizeof(cases[0]); /* the first case with the bump off */
+        const int c     = off ? 0 : (int) k;
+        int       wrong = 0;
+
+        memset(vram, 0, sizeof(vram));
+        bump_maps(env, map, cases[c].du, cases[c].dv, cases[c].du0, cases[c].dv0);
+        state_rgb565(&st);
+        st.clip_bottom      = 16;
+        st.textures         = 1;
+        st.texture_function = GFX3D_TEX_REPLACE;
+        small_texture(&st.texture[0], env);
+        st.bump.enable = !off;
+        st.bump.target = 0;
+        st.bump.coord  = 1;
+        memcpy(st.bump.matrix, cases[c].m, sizeof(st.bump.matrix));
+        small_texture(&st.bump.map, map);
+        st.bump.map.format = GFX3D_FMT_DUDV88;
+        draw_square(&st, cases[c].fixed, cases[c].q);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                const int mu = off ? 0 : cases[c].mu;
+                const int mv = off ? 0 : cases[c].mv;
+
+                wrong += pixel(x, y) != env_texel((x >> 2) + mu, (y >> 2) + mv);
+            }
+        CHECK(!wrong);
+    }
+
+    {
+        gfx3d_extent_t writes[2];
+        gfx3d_extent_t reads[GFX3D_DRAW_READS];
+        unsigned int   nreads = 0;
+        int            held   = 0;
+
+        st.bump.enable = 1;
+        gfx3d_draw_footprint(&st, sizeof(vram), 0, 0, 15, 15, writes, reads, &nreads);
+        for (unsigned int i = 0; i < nreads; i++)
+            held |= (reads[i].offset <= map) && ((reads[i].offset + reads[i].size) >= (map + 32));
+        CHECK(held);
+        CHECK(gfx3d_coverage_of(&st, 1).bytes == 2 + 2 + 2); /* colour, the stage's texel, the map's */
+    }
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* A guard over a renderer whose held draws read their textures' bytes as they are drawn: a CPU access to a texture a
+   held draw samples, outside its buffers' rows, puts the draw in memory first, so a store after it changes no pixel
+   drawn before; an access past both passes. A bump map is such a texture. */
+static void
+test_guard_sampled(void)
+{
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.0f, 0xffffffff), vertex(16, 0, 0.0f, 0xffffffff),
+                                      vertex(0, 16, 0.0f, 0xffffffff) };
+    const uint32_t       tex      = 20 * PITCH; /* a 4x4 RGB565 texture on row 20, past the clip */
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_guard_t       *guard;
+    gfx3d_state_t        st;
+    gfx3d_vertex_t       moved[3];
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_threads(renderer, 4);
+    guard = gfx3d_guard_create(renderer, GFX3D_GUARD_SAME_THREAD, NULL, NULL, NULL);
+    CHECK(guard != NULL);
+    if (!guard) {
+        gfx3d_renderer_close(renderer);
+        return;
+    }
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex + i * 2]     = 0xe0; /* green, 07E0h */
+        vram[tex + i * 2 + 1] = 0x07;
+    }
+    state_rgb565(&st);
+    st.clip_bottom      = 16;
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_MODULATE;
+    small_texture(&st.texture[0], tex);
+    gfx3d_guard_take(guard);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew(guard, &st, 0, 15);
+    gfx3d_guard_give(guard);
+    if (gfx3d_guard_holds(guard)) { /* worker threads on this host */
+        gfx3d_guard_cpu_access(guard, 28 * PITCH, 2);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, tex, 32);
+        CHECK(!gfx3d_guard_holds(guard));
+        for (int i = 0; i < 16; i++) {
+            vram[tex + i * 2]     = 0x00; /* red, F800h */
+            vram[tex + i * 2 + 1] = 0xf8;
+        }
+        gfx3d_guard_synchronize(guard);
+        CHECK(pixel(2, 2) == 0x07e0);
+
+        /* the environment map at tex moved two texels by the bump map's du of 0.5 on row 24 */
+        for (int i = 0; i < 3; i++) {
+            moved[i]               = v[i];
+            moved[i].attr.tex[0].s = moved[i].x / 16.0f;
+            moved[i].attr.tex[0].t = moved[i].y / 16.0f;
+        }
+        bump_maps(tex, 24 * PITCH, 64, 0, 64, 0);
+        st.texture_function  = GFX3D_TEX_REPLACE;
+        st.bump.enable       = 1;
+        st.bump.matrix[0][0] = 1.0f;
+        st.bump.matrix[1][1] = 1.0f;
+        small_texture(&st.bump.map, 24 * PITCH);
+        st.bump.map.format = GFX3D_FMT_DUDV88;
+        gfx3d_guard_take(guard);
+        gfx3d_draw(renderer, &st, &moved[0], &moved[1], &moved[2], 0.5f);
+        gfx3d_guard_drew(guard, &st, 0, 15);
+        gfx3d_guard_give(guard);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, 28 * PITCH, 2);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_access(guard, 24 * PITCH, 32);
+        CHECK(!gfx3d_guard_holds(guard));
+        memset(&vram[24 * PITCH], 0, 32);
+        gfx3d_guard_synchronize(guard);
+        CHECK(pixel(2, 2) == env_texel(2, 0));
+    }
+    gfx3d_guard_close(guard);
+    gfx3d_renderer_close(renderer);
+}
+
+/* A guard keeps the bytes held draws write apart from those they only read: a read of a texture a held draw samples
+   leaves it held, as does an access between the colour rows and the texture, as a chip's vertices between its
+   buffers and its textures; a read of a row it draws puts it in memory first, and a store to the texture does too.
+   Once nothing is held, draws after forget what those before read: a store to that texture leaves them held. */
+static void
+test_guard_reads(void)
+{
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.0f, 0xffffffff), vertex(16, 0, 0.0f, 0xffffffff),
+                                      vertex(0, 16, 0.0f, 0xffffffff) };
+    const uint32_t       tex      = 20 * PITCH; /* a 4x4 RGB565 texture on row 20, past the clip */
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_guard_t       *guard;
+    gfx3d_state_t        st;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_threads(renderer, 4);
+    guard = gfx3d_guard_create(renderer, GFX3D_GUARD_SAME_THREAD, NULL, NULL, NULL);
+    CHECK(guard != NULL);
+    if (!guard) {
+        gfx3d_renderer_close(renderer);
+        return;
+    }
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex + i * 2]     = 0xe0; /* green, 07E0h */
+        vram[tex + i * 2 + 1] = 0x07;
+    }
+    state_rgb565(&st);
+    st.clip_bottom      = 16;
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_MODULATE;
+    small_texture(&st.texture[0], tex);
+    for (int store = 0; store < 2; store++) {
+        gfx3d_guard_take(guard);
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_guard_drew(guard, &st, 0, 15);
+        gfx3d_guard_give(guard);
+        if (!gfx3d_guard_holds(guard)) /* no worker threads on this host */
+            break;
+        gfx3d_guard_cpu_access(guard, 18 * PITCH, 2);
+        CHECK(gfx3d_guard_holds(guard));
+        gfx3d_guard_cpu_read(guard, tex, 32);
+        CHECK(gfx3d_guard_holds(guard));
+        CHECK(gfx3d_guard_cpu_access_try(guard, tex, 32) == 0);
+        CHECK(gfx3d_guard_holds(guard));
+        if (store) {
+            gfx3d_guard_cpu_access(guard, tex, 32);
+            CHECK(!gfx3d_guard_holds(guard));
+        } else {
+            gfx3d_guard_cpu_read(guard, 8 * PITCH + 8, 2);
+            CHECK(pixel(4, 8) == 0x07e0);
+        }
+        gfx3d_guard_synchronize(guard);
+        memset(vram, 0, 16 * PITCH);
+    }
+    st.textures = 0;
+    gfx3d_guard_take(guard);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew(guard, &st, 0, 15);
+    gfx3d_guard_give(guard);
+    if (gfx3d_guard_holds(guard)) {
+        gfx3d_guard_cpu_access(guard, tex, 32);
+        CHECK(gfx3d_guard_holds(guard));
+    }
+    gfx3d_guard_synchronize(guard);
+    gfx3d_guard_close(guard);
+    gfx3d_renderer_close(renderer);
+}
+
 /* A triangle tells the guard the rows its vertices span and a row past each; vertices past the clip, or not numbers,
    the clip's edges, and a triangle below it nothing. */
 static void
@@ -836,8 +1561,110 @@ test_fog_table_w(void)
     }
 }
 
-/* A depth from w as the 3dfx Voodoo's W buffer stores it, a bias added and held to the range, and a depth test on a
-   constant that still writes the pixel's depth. */
+/* The depth table's rule at W = 1 / w held to 0 to 1, as a W of 0 to 1 over a fog range indexes it. With entry i
+   holding i, a flat triangle at z 0 reads entry W x 255 for W 0.25, 0.5 and 0.999, and 255 for W 2, held to 1, where
+   the depth table reads entry 0. A w going 2, 4 and 6 at (0, 0), (32, 0) and (0, 32) is 3.96875 at pixel (10, 10):
+   W 0.252, entry 64, where W lerped across the screen, 0.309, would read 78; a renderer's threads read the same. The
+   span compilers leave it to the interpreter. */
+static void
+test_fog_table_w_unit(void)
+{
+    static const struct {
+        float    w;
+        uint32_t want;
+    } flat[] = {
+        { 4.0f,          63  },
+        { 2.0f,          127 },
+        { 1.0f / 0.999f, 254 },
+        { 0.5f,          255 }
+    };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3] = { vertex(0, 0, 0.0f, 0xff000000), vertex(32, 0, 0.0f, 0xff000000), vertex(0, 32, 0.0f, 0xff000000) };
+
+    gfx3d_state_reset(&st);
+    st.color_format                  = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch            = WIDTH * 4;
+    st.clip_right                    = WIDTH;
+    st.clip_bottom                   = HEIGHT;
+    st.gouraud                       = 0;
+    st.fog                           = 1;
+    st.fog_from_table                = GFX3D_FOG_TABLE_W_UNIT;
+    st.combine                       = 1;
+    st.combiner.product              = GFX3D_PRODUCT_SHIFT;
+    st.combiner.fog.rgb.a.source     = GFX3D_SOURCE_FOG; /* the fog itself, weighed by 255 */
+    st.combiner.fog.rgb.c.complement = 1;
+    for (int i = 0; i < 256; i++)
+        st.fog_table[i] = (uint8_t) i;
+    for (size_t k = 0; k < (sizeof(flat) / sizeof(flat[0])); k++) {
+        for (int n = 0; n < 3; n++)
+            v[n].attr.w = flat[k].w;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == flat[k].want);
+    }
+    st.fog_from_table = GFX3D_FOG_TABLE_DEPTH;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == 0);
+
+    st.fog_from_table = GFX3D_FOG_TABLE_W_UNIT;
+    for (int n = 0; n < 3; n++)
+        v[n].attr.w = 2.0f + 2.0f * (float) n;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK((gfx3d_load_le(vram + 10 * WIDTH * 4 + 10 * 4, 4) & 0xff) == 64);
+    for (int threads = 1; renderer && (threads <= 4); threads += 3) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, threads);
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        CHECK((gfx3d_load_le(vram + 10 * WIDTH * 4 + 10 * 4, 4) & 0xff) == 64);
+    }
+    gfx3d_renderer_close(renderer);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* W = 1 / w as the ATI Radeon R100's W buffer stores it: the depth clears ATI's drivers write for W 100 (D900h in 16
+   bits, 42C800h in 24) and for W 1000 in 16 bits (FFFFh, past 2^9), the IEEE single in 32 bits, the 16-bit exponent's
+   ends, and a w of 0 or less as a W at infinity. */
+static void
+test_w_float(void)
+{
+    static const struct {
+        float    w;
+        unsigned bits;
+        uint32_t want;
+    } cases[] = {
+        { 0.01f,      16, 0xd900     },
+        { 0.01f,      24, 0x42c800   },
+        { 0.001f,     16, 0xffff     },
+        { 0.25f,      32, 0x40800000 },
+        { 0.3f,       16, 0x8aaa     }, /* 3.3333333 = 1.6666666 x 2^1 */
+        { 1.0f / 511, 16, 0xfff0     }, /* 511 = 1.996 x 2^8 */
+        { 1.0f / 512, 16, 0xffff     }, /* 2^9 */
+        { 0.0021f,    16, 0xfdc3     }, /* 476.19 = 1.86 x 2^8 */
+        { 64.0f,      16, 0x1000     }, /* 2^-6 */
+        { 128.0f,     16, 0x0800     }, /* 2^-7, below the exponent's range */
+        { 0.0f,       16, 0xffff     },
+        { -1.0f,      24, 0x7f8000   },
+        { 0.0f,       32, 0x7f800000 }
+    };
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+        CHECK(gfx3d_w_float(cases[i].w, cases[i].bits) == cases[i].want);
+}
+
+/* A depth from w as the 3dfx Voodoo's and the ATI Radeon R100's W buffers store it, a bias added and held to the
+   range, and a depth test on a constant that still writes the pixel's depth. */
 static void
 test_depth_sources(void)
 {
@@ -850,6 +1677,8 @@ test_depth_sources(void)
         uint32_t             want; /* the depth after it */
     } cases[] = {
         { GFX3D_DEPTH_W_FLOAT16, 0,      0,      0xffff, 1, 0           }, /* want: W's, below */
+        { GFX3D_DEPTH_W_FLOAT,   0,      0,      0xffff, 1, 0x8aaa      }, /* W 3.3333333 */
+        { GFX3D_DEPTH_W_FLOAT,   0,      0,      0x8aaa, 0, 0x8aaa      },
         { GFX3D_DEPTH_Z,         100,    0,      0xffff, 1, 16383 + 100 },
         { GFX3D_DEPTH_Z,         -20000, 0,      0xffff, 1, 0           },
         { GFX3D_DEPTH_Z,         60000,  0,      0xffff, 0, 0xffff      }, /* held at 0xffff, not less: wrapped, it would draw */
@@ -882,6 +1711,622 @@ test_depth_sources(void)
         CHECK((pixel(1, 1) != 0) == cases[i].drawn);
         CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + PITCH + 2, 2) == want);
     }
+}
+
+/* A depth as a float of depth_float's layout (IEEE 754's binary formats): z 0.5, 0.25 and 1 store the IEEE single's
+   3F000000h, 3E800000h and 3F800000h, 0.5 its top 24 bits 3F0000h in 24, and half floats {5, 10, 15} with a sign 3800h
+   for 0.5 and 3553h for 0.333, the mantissa truncated (rounded, 3554h); all fields 0 in 16 bits are {4, 12, 7}, 6000h; xemu's
+   two layouts, {4, 12, 7} and {8, 16, 127} without a sign, 6000h and 7E0000h, the latter in 24 bits under the stencil
+   byte, which stays; an E of 0 holds 2^-8 as 400h; the 24 bits of all fields 0 given, {8, 15, 127} with a sign, as
+   they do. The same layouts given to a W: 0.3 stores 8AAAh as before, 2 stores 7E0000h, and 1024, past the exponent,
+   the field's largest; the IEEE single's given, W 4 as 40800000h. The nearer of two triangles wins under LESS,
+   whichever comes first, in the IEEE single and in half floats, on four threads; the span compiler refuses it. */
+static void
+test_z_float(void)
+{
+    static const struct {
+        gfx3d_depth_source_t source;
+        unsigned int         bits, shift;
+        gfx3d_depth_float_t  layout;
+        float                at; /* z, or w */
+        uint32_t             want;
+    } cases[] = {
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.5f,        0x3f000000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.25f,       0x3e800000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    1.0f,        0x3f800000 },
+        { GFX3D_DEPTH_Z_FLOAT, 32, 0, { 0, 0, 0, 0 },    0.0f,        0          },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 0, { 0, 0, 0, 0 },    0.5f,        0x3f0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 0, { 8, 15, 127, 1 }, 0.5f,        0x3f0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 5, 10, 15, 1 },  0.5f,        0x3800     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 5, 10, 15, 1 },  0.333f,      0x3553     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 0, 0, 0, 0 },    0.5f,        0x6000     },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 4, 12, 7, 0 },   0.5f,        0x6000     },
+        { GFX3D_DEPTH_Z_FLOAT, 24, 8, { 8, 16, 127, 0 }, 0.5f,        0x7e0000   },
+        { GFX3D_DEPTH_Z_FLOAT, 16, 0, { 4, 12, 7, 0 },   1.0f / 256,  0x0400     },
+        { GFX3D_DEPTH_W_FLOAT, 16, 0, { 4, 12, 7, 0 },   0.3f,        0x8aaa     },
+        { GFX3D_DEPTH_W_FLOAT, 24, 8, { 8, 16, 127, 0 }, 2.0f,        0x7e0000   },
+        { GFX3D_DEPTH_W_FLOAT, 16, 0, { 4, 12, 7, 0 },   1.0f / 1024, 0xffff     },
+        { GFX3D_DEPTH_W_FLOAT, 32, 0, { 8, 23, 127, 1 }, 0.25f,       0x40800000 }
+    };
+    gfx3d_state_t st;
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        const int      w     = cases[i].source == GFX3D_DEPTH_W_FLOAT;
+        const float    z     = w ? 0.5f : cases[i].at;
+        const uint32_t bytes = (cases[i].bits == 16) ? 2 : 4;
+        const uint32_t at    = PITCH * HEIGHT + PITCH + bytes;
+        gfx3d_vertex_t v[3]  = { vertex(0, 0, z, 0xff4080c0), vertex(8, 0, z, 0xff4080c0), vertex(0, 8, z, 0xff4080c0) };
+        uint32_t       word;
+
+        for (int n = 0; w && (n < 3); n++)
+            v[n].attr.w = cases[i].at;
+        state_rgb565(&st);
+        st.gouraud      = 0;
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_ALWAYS;
+        st.depth_bits   = cases[i].bits;
+        st.depth_shift  = cases[i].shift;
+        st.depth_source = cases[i].source;
+        st.depth_float  = cases[i].layout;
+        memset(vram, 0xa5, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        word = gfx3d_load_le(vram + at, bytes);
+        if ((cases[i].bits == 24) && !cases[i].shift)
+            word &= 0xffffff;
+        else if (cases[i].shift)
+            CHECK((word & 0xff) == 0xa5);
+        if ((word >> cases[i].shift) != cases[i].want) {
+            fprintf(stderr, "float depth case %d: %x, want %x\n", (int) i, word >> cases[i].shift, cases[i].want);
+            failures++;
+        }
+    }
+
+    for (int layout = 0; layout < 2; layout++) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+        if (!renderer) {
+            CHECK(!"a software renderer");
+            return;
+        }
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, 4);
+        for (int order = 0; order < 2; order++) {
+            const float          z[2] = { order ? 0.75f : 0.25f, order ? 0.25f : 0.75f };
+            const uint32_t       c[2] = { order ? 0xff0000ff : 0xffff0000, order ? 0xffff0000 : 0xff0000ff };
+            const gfx3d_vertex_t a[3] = { vertex(0, 0, z[0], c[0]), vertex(12, 0, z[0], c[0]), vertex(0, 12, z[0], c[0]) };
+            const gfx3d_vertex_t b[3] = { vertex(2, 2, z[1], c[1]), vertex(14, 2, z[1], c[1]), vertex(2, 14, z[1], c[1]) };
+
+            state_rgb565(&st);
+            st.gouraud      = 0;
+            st.depth_test   = 1;
+            st.depth_write  = 1;
+            st.depth_func   = GFX3D_CMP_LESS;
+            st.depth_source = GFX3D_DEPTH_Z_FLOAT;
+            if (layout) {
+                st.depth_float.exponent_bits = 5;
+                st.depth_float.mantissa_bits = 10;
+                st.depth_float.bias          = 15;
+                st.depth_float.sign_bits     = 1;
+            } else {
+                st.depth_bits         = 32;
+                st.depth_buffer.pitch = PITCH;
+            }
+            memset(vram, 0xff, sizeof(vram));
+            memset(vram, 0, PITCH * HEIGHT);
+            gfx3d_draw(renderer, &st, &a[0], &a[1], &a[2], 0.5f);
+            gfx3d_draw(renderer, &st, &b[0], &b[1], &b[2], 0.5f);
+            gfx3d_synchronize(renderer);
+            CHECK(pixel(4, 4) == 0xf800); /* red, at z 0.25 */
+        }
+        gfx3d_renderer_close(renderer);
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&st, &layout) == 0);
+        st.depth_source = GFX3D_DEPTH_Z;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Draws a triangle with the renderer and waits for it, or with none by the interpreter. */
+static void
+draw_now(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
+{
+    if (!renderer) {
+        gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+        return;
+    }
+    gfx3d_draw(renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_synchronize(renderer);
+}
+
+/* A buffer's or a texture's byte a lies at a xor byte_xor, as a big-endian store holds it. An ARGB8888 draw of
+   11223344h stores the bytes 11 22 33 44 under 3 and 33 44 11 22 under 1; under 3 an RGB565 pixel 0 lies in bytes 3
+   and 2, and a DST_COLOR blend reads it back from there; a 16-bit depth under 1 is tested and written where it lies;
+   a big-endian RGB565 texel under 1 reads right. A fill stores as a draw does, and a blit copies a row of pixels from
+   a buffer under 3 into one under 1. The same by the interpreter and by a renderer, compiled or not, on one thread
+   and on four: the span compilers refuse a swapped buffer or texture, and gfx3d_run takes a swapped buffer a pixel
+   at a time. */
+static void
+test_byte_xor(void)
+{
+    static const struct {
+        uint32_t byte_xor;
+        uint8_t  want[4];
+    } argb[3] = {
+        { 0, { 0x44, 0x33, 0x22, 0x11 } },
+        { 1, { 0x33, 0x44, 0x11, 0x22 } },
+        { 3, { 0x11, 0x22, 0x33, 0x44 } }
+    };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_buffer_t    b;
+
+    if (!renderer) {
+        CHECK(!"a software renderer");
+        return;
+    }
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_t    *r          = pass ? renderer : NULL;
+        const gfx3d_vertex_t pixel_0[3] = { vertex(0, 0, 0, 0xff102030), vertex(1.25f, 0, 0, 0xff102030),
+                                            vertex(0, 1.25f, 0, 0xff102030) };
+        gfx3d_vertex_t       v[3];
+        gfx3d_fill_t         fill;
+        gfx3d_blit_t         op;
+        gfx3d_blit_rect_t    rect = { 0, 0, 8, 1, 0, 0, 0, 0 };
+
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+
+        /* ARGB8888 */
+        for (int k = 0; k < 3; k++) {
+            v[0] = vertex(0, 0, 0, 0x11223344);
+            v[1] = vertex(8, 0, 0, 0x11223344);
+            v[2] = vertex(0, 8, 0, 0x11223344);
+            state_rgb565(&st);
+            st.color_format          = GFX3D_FMT_ARGB8888;
+            st.clip_right            = PITCH / 4;
+            st.gouraud               = 0;
+            st.color_buffer.byte_xor = argb[k].byte_xor;
+            memset(vram, 0, sizeof(vram));
+            draw_now(r, &st, v);
+            CHECK(!memcmp(vram + PITCH + 4, argb[k].want, 4));
+        }
+
+        /* RGB565 pixel 0 under 3, blended by DST_COLOR */
+        state_rgb565(&st);
+        st.gouraud               = 0;
+        st.color_buffer.byte_xor = 3;
+        memset(vram, 0, sizeof(vram));
+        draw_now(r, &st, pixel_0);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+        st.blend     = 1;
+        st.blend_src = GFX3D_BLEND_DST_COLOR;
+        st.blend_dst = GFX3D_BLEND_ZERO;
+        v[0]         = vertex(0, 0, 0, 0xffffffff);
+        v[1]         = vertex(1.25f, 0, 0, 0xffffffff);
+        v[2]         = vertex(0, 1.25f, 0, 0xffffffff);
+        draw_now(r, &st, v);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+
+        /* a 16-bit depth under 1 of 4000h: z 0.5 fails LESS, z 0.125 passes and stores 1FFFh */
+        state_rgb565(&st);
+        st.gouraud               = 0;
+        st.depth_test            = 1;
+        st.depth_write           = 1;
+        st.depth_func            = GFX3D_CMP_LESS;
+        st.depth_buffer.byte_xor = 1;
+        memset(vram, 0, sizeof(vram));
+        for (uint32_t a = PITCH * HEIGHT; a < sizeof(vram); a += 2)
+            vram[a] = 0x40;
+        v[0] = vertex(0, 0, 0.5f, 0xffffffff);
+        v[1] = vertex(8, 0, 0.5f, 0xffffffff);
+        v[2] = vertex(0, 8, 0.5f, 0xffffffff);
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0);
+        for (int n = 0; n < 3; n++)
+            v[n].attr.z = 0.125f;
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0xffff);
+        CHECK((vram[PITCH * HEIGHT + PITCH + 2] == 0x1f) && (vram[PITCH * HEIGHT + PITCH + 3] == 0xff));
+
+        /* a big-endian RGB565 texel under 1 */
+        state_rgb565(&st);
+        st.textures         = 1;
+        st.texture_function = GFX3D_TEX_REPLACE;
+        small_texture(&st.texture[0], PITCH * HEIGHT);
+        st.texture[0].format   = GFX3D_FMT_RGB565;
+        st.texture[0].byte_xor = 1;
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 16; i++) {
+            vram[PITCH * HEIGHT + i * 2]     = 0x11;
+            vram[PITCH * HEIGHT + i * 2 + 1] = 0x06;
+        }
+        v[0]               = vertex(0, 0, 0, 0xffffffff);
+        v[1]               = vertex(8, 0, 0, 0xffffffff);
+        v[2]               = vertex(0, 8, 0, 0xffffffff);
+        v[1].attr.tex[0].s = 1.0f;
+        v[2].attr.tex[0].t = 1.0f;
+        draw_now(r, &st, v);
+        CHECK(pixel(1, 1) == 0x1106);
+
+        /* a fill of pixel 0 under 3, and a blit of a row of 8 from a buffer under 3 into one under 1 */
+        memset(&fill, 0, sizeof(fill));
+        fill.buffer.pitch    = PITCH;
+        fill.buffer.byte_xor = 3;
+        fill.bytes           = 2;
+        fill.right           = 1;
+        fill.bottom          = 1;
+        fill.value           = 0x1106;
+        memset(vram, 0, sizeof(vram));
+        if (r) {
+            gfx3d_fill(r, &fill);
+            gfx3d_synchronize(r);
+        } else
+            gfx3d_fill_memory(&mem, &fill);
+        CHECK((vram[0] == 0) && (vram[1] == 0) && (vram[2] == 0x11) && (vram[3] == 0x06));
+        for (uint32_t x = 0; x < 8; x++)
+            for (uint32_t i = 0; i < 2; i++)
+                vram[(x * 2 + i) ^ 3] = (uint8_t) ((0x1100 | x) >> (8 * i));
+        gfx3d_blit_reset(&op);
+        op.dst.buffer.offset              = 1024;
+        op.dst.buffer.pitch               = PITCH;
+        op.dst.buffer.byte_xor            = 1;
+        op.source.kind                    = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer.pitch    = PITCH;
+        op.source.surface.buffer.byte_xor = 3;
+        op.source.surface.format          = GFX3D_FMT_RGB565;
+        op.rects                          = &rect;
+        op.rect_count                     = 1;
+        if (r) {
+            gfx3d_blit(r, &op);
+            gfx3d_synchronize(r);
+        } else
+            gfx3d_blit_memory(&mem, &op);
+        for (uint32_t x = 0; x < 8; x++)
+            CHECK((vram[1024 + x * 2] == 0x11) && (vram[1024 + x * 2 + 1] == x));
+    }
+    gfx3d_renderer_close(renderer);
+
+    memset(&b, 0, sizeof(b));
+    b.pitch = PITCH;
+    CHECK(gfx3d_run(&b, 0, 8, 2) == 8);
+    b.byte_xor = 1;
+    CHECK(gfx3d_run(&b, 0, 8, 2) == 1);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        state_rgb565(&st);
+        st.depth_test = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.color_buffer.byte_xor = 2;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.color_buffer.byte_xor = 0;
+        st.depth_buffer.byte_xor = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.depth_buffer.byte_xor = 0;
+        st.textures              = 1;
+        small_texture(&st.texture[0], PITCH * HEIGHT);
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].byte_xor = 3;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* A triangle's depth takes depth_slope_bias times its greater depth step, in the depth's stored units, before
+   depth_bias, the sum held to the range: the plane z = 0.25 + x / 1024 - y / 2048 of a 16-bit depth is at pixel
+   (2, 1) 16496 less a quarter, as stored, 16495 rounded down, and its greater step a 1024th, 63.999 as stored; a
+   factor of a half adds 31.9995 and a bias of 3 three, 16530; one of minus a half 16466; a sum below 0 rounds down
+   before the bias. A factor past the range holds it, and a NaN factor adds nothing. Lines and points take none, as
+   glPolygonOffset offsets polygons alone: a line along the plane's row and a point draw as with no factor. A
+   renderer's compiler leaves it to the interpreter, and its four threads draw it as one by one. */
+static void
+test_depth_slope_bias(void)
+{
+    static const struct {
+        float    factor;
+        uint32_t want;
+    } cases[] = {
+        { 0.0f,     16498  },
+        { 0.5f,     16530  },
+        { -0.5f,    16466  },
+        { 1e9f,     0xffff },
+        { -1e9f,    0      },
+        { NAN,      16498  },
+        { -257.76f, 2      }  /* 16495.75 less 16496.39 is -0.64: -1 rounded down, and the bias 3 */
+    };
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.28125f, 0xff4080c0),
+                                      vertex(0, 32, 0.234375f, 0xff4080c0) };
+    const gfx3d_vertex_t l[2]     = { vertex(0, 1.5f, 0.25f, 0xff4080c0), vertex(30, 1.5f, 0.279296875f, 0xff4080c0) };
+    const uint32_t       at       = PITCH * HEIGHT + 1 * PITCH + 2 * 2;
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    CHECK(st.depth_slope_bias == 0.0f);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_ALWAYS;
+    st.depth_bias  = 3;
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        st.depth_slope_bias = cases[i].factor;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 2) == cases[i].want);
+    }
+
+    /* the plane transposed, z = 0.25 - x / 2048 + y / 1024, its greater step down a column: at pixel (2, 1) 16399.75
+       as stored, a factor of a half adds 31.9995 of the column's 63.999, 16431 rounded down, 16434 with the bias (the
+       row's step would give 16418) */
+    {
+        const gfx3d_vertex_t t[3] = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.234375f, 0xff4080c0),
+                                      vertex(0, 32, 0.28125f, 0xff4080c0) };
+
+        st.depth_slope_bias = 0.5f;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 2) == 16434);
+    }
+
+    /* lines and points */
+    for (int k = 0; k < 3; k++)
+        for (int pass = 0; pass < 2; pass++) {
+            st.depth_slope_bias = pass ? 0.5f : 0.0f;
+            memset(vram, 0, sizeof(vram));
+            if (k == 0)
+                gfx3d_draw_line(&mem, &st, &l[0], &l[1], 1, 0.5f);
+            else if (k == 1)
+                gfx3d_draw_wide_line(&mem, &st, &l[0], &l[1], 3.0f, 0.5f);
+            else if (renderer) {
+                gfx3d_point(renderer, &st, &l[1], 4.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+            if (pass)
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            else
+                memcpy(expected, vram, sizeof(vram));
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.depth_slope_bias = 0.0f;
+        st.depth_bias       = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.depth_slope_bias = 0.5f;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+
+    /* triangles of their own factors side by side, a quarter the size, by a renderer's compiler and threads; no
+       depth_bias, which the compiler leaves to the interpreter too */
+    st.depth_bias = 0;
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 6; i++) {
+            gfx3d_vertex_t t[3];
+
+            for (int k = 0; k < 3; k++) {
+                t[k]   = v[k];
+                t[k].x = v[k].x / 4.0f + (float) (10 * (i % 3));
+                t[k].y = v[k].y / 4.0f + (float) (10 * (i / 3));
+            }
+            st.depth_slope_bias = 0.25f * (float) (i - 2);
+            if (pass)
+                gfx3d_draw(renderer, &st, &t[0], &t[1], &t[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* A polygon's outline takes the polygon's slope (depth_slope) in place of its own: the plane z = 0.25 + x / 1024 -
+   y / 2048 has a greater step of a 1024th, none with no area. A line, a wide line and a point at z = 0.25 under a
+   factor of a half and a bias of 3 store 16383.75 + 31.9995 rounded down, 16418 with the bias, where they would
+   store 16386 without it. A triangle given its own slope draws as without it, and given twice it adds 63.999 in its
+   place: 16562 at pixel (2, 1). A renderer's threads draw an outline line as one by one; its compiler leaves the
+   slope to the interpreter, but a depth_slope with no factor draws with it. */
+static void
+test_depth_slope_outline(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(32, 0, 0.28125f, 0xff4080c0),
+                                      vertex(0, 32, 0.234375f, 0xff4080c0) };
+    const gfx3d_vertex_t flat[3]  = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(8, 8, 0.5f, 0xff4080c0),
+                                      vertex(16, 16, 0.75f, 0xff4080c0) };
+    const gfx3d_vertex_t l[2]     = { vertex(0, 1.5f, 0.25f, 0xff4080c0), vertex(30, 1.5f, 0.25f, 0xff4080c0) };
+    const uint32_t       at       = PITCH * HEIGHT + 1 * PITCH + 2 * 2;
+    gfx3d_state_t        st;
+
+    CHECK(gfx3d_depth_slope_of(&v[0], &v[1], &v[2]) == 1.0f / 1024.0f);
+    CHECK(gfx3d_depth_slope_of(&v[1], &v[0], &v[2]) == 1.0f / 1024.0f);
+    CHECK(gfx3d_depth_slope_of(&flat[0], &flat[1], &flat[2]) == 0.0f);
+    state_rgb565(&st);
+    CHECK(st.depth_slope == 0.0f);
+    st.depth_test       = 1;
+    st.depth_write      = 1;
+    st.depth_func       = GFX3D_CMP_ALWAYS;
+    st.depth_bias       = 3;
+    st.depth_slope_bias = 0.5f;
+    for (int k = 0; k < 3; k++)
+        for (int outline = 0; outline < 2; outline++) {
+            const uint32_t want = outline ? 16418 : 16386;
+
+            st.depth_slope = outline ? gfx3d_depth_slope_of(&v[0], &v[1], &v[2]) : 0.0f;
+            memset(vram, 0, sizeof(vram));
+            if (k == 0)
+                gfx3d_draw_line(&mem, &st, &l[0], &l[1], 1, 0.5f);
+            else if (k == 1)
+                gfx3d_draw_wide_line(&mem, &st, &l[0], &l[1], 3.0f, 0.5f);
+            else if (renderer) {
+                gfx3d_point(renderer, &st, &l[0], 4.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+            if (gfx3d_load_le(vram + PITCH * HEIGHT + 1 * PITCH + 1 * 2, 2) != want) {
+                fprintf(stderr, "outline %d draw %d: depth %u, want %u\n", outline, k,
+                        gfx3d_load_le(vram + PITCH * HEIGHT + 1 * PITCH + 1 * 2, 2), want);
+                failures++;
+            }
+        }
+
+    /* a triangle */
+    st.depth_slope = 0.0f;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(expected, vram, sizeof(vram));
+    st.depth_slope = gfx3d_depth_slope_of(&v[0], &v[1], &v[2]);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(!memcmp(vram, expected, sizeof(vram)));
+    st.depth_slope = 2.0f / 1024.0f;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + at, 2) == 16562);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.depth_bias       = 0;
+        st.depth_slope_bias = 0.0f;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.depth_slope_bias = 0.5f;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.depth_bias = 3;
+    }
+#endif
+
+    /* outline lines down the plane, by a renderer's compiler and threads */
+    st.depth_slope = gfx3d_depth_slope_of(&v[0], &v[1], &v[2]);
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 8; i++) {
+            const gfx3d_vertex_t e[2] = { vertex((float) (3 * i), 0.5f, 0.25f + 0.01f * (float) i, 0xff4080c0),
+                                          vertex((float) (2 * i + 4), 30.5f, 0.75f - 0.02f * (float) i, 0xff4080c0) };
+
+            if (pass)
+                gfx3d_line(renderer, &st, &e[0], &e[1], 1, 0.5f);
+            else
+                gfx3d_draw_line(&mem, &st, &e[0], &e[1], 1, 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* A depth of W = 1 / w held to 0 to 1, stored over the depth's range as z: of 16 bits, a W of a quarter everywhere
+   16383 (16383.75 rounded down); a w going 2, 4 and 6 at (0, 0), (32, 0) and (0, 32) is 2.34375 at pixel (2, 1), its
+   W 0.4267 and 27961 (27961.6). In 24 bits above a stencil byte, which the write keeps, a quarter is 4194303 shifted
+   up 8. A w under 1 holds W to 1, and so does one of 0 or less, or NaN, a W at infinity as GFX3D_DEPTH_W_FLOAT has
+   it; one of infinity is a W of 0, which a triangle's planes take to NaN. The span compilers leave it to the
+   interpreter, and a renderer's threads draw it as one by one. */
+static void
+test_depth_w_fixed(void)
+{
+    static const struct {
+        float    w[3];
+        int      bits;
+        uint32_t want;
+    } cases[] = {
+        { { 4.0f, 4.0f, 4.0f },    16, 16383                  },
+        { { 2.0f, 4.0f, 6.0f },    16, 27961                  },
+        { { 4.0f, 4.0f, 4.0f },    24, (4194303u << 8) | 0x5a },
+        { { 0.5f, 0.5f, 0.5f },    16, 0xffff                 },
+        { { 0.0f, 0.0f, 0.0f },    16, 0xffff                 },
+        { { -1.0f, -1.0f, -1.0f }, 16, 0xffff                 },
+        { { NAN, NAN, NAN },       16, 0xffff                 }
+    };
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3] = { vertex(0, 0, 0.5f, 0xff4080c0), vertex(32, 0, 0.5f, 0xff4080c0), vertex(0, 32, 0.5f, 0xff4080c0) };
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        const unsigned int zbytes = (cases[i].bits == 24) ? 4 : 2;
+
+        state_rgb565(&st);
+        st.depth_test          = 1;
+        st.depth_write         = 1;
+        st.depth_func          = GFX3D_CMP_ALWAYS;
+        st.depth_source        = GFX3D_DEPTH_W_FIXED;
+        st.depth_bits          = (unsigned int) cases[i].bits;
+        st.depth_shift         = (cases[i].bits == 24) ? 8 : 0;
+        st.depth_buffer.pitch  = WIDTH * zbytes;
+        st.depth_buffer.offset = 0;
+        st.color_buffer.offset = WIDTH * HEIGHT * 4 - PITCH * 4; /* the colour's first rows past the depth's */
+        st.clip_bottom         = 4;
+        for (int k = 0; k < 3; k++)
+            v[k].attr.w = cases[i].w[k];
+        memset(vram, 0x5a, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + 1 * WIDTH * zbytes + 2 * zbytes, zbytes) == cases[i].want);
+    }
+    /* a w of infinity, which a triangle's planes take to NaN, and W held to 1 before the depth's range holds it */
+    CHECK((gfx3d_w_unit(INFINITY) == 0.0f) && (gfx3d_w_unit(4.0f) == 0.25f) && (gfx3d_w_unit(NAN) == 1.0f));
+    CHECK((gfx3d_w_unit(0.5f) == 1.0f) && (gfx3d_w_unit(1e-30f) == 1.0f));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+
+    /* random triangles by a renderer's compiler and its threads */
+    state_rgb565(&st);
+    st.depth_test   = 1;
+    st.depth_write  = 1;
+    st.depth_func   = GFX3D_CMP_LESS;
+    st.depth_source = GFX3D_DEPTH_W_FIXED;
+    for (int pass = 0; renderer && (pass < 3); pass++) {
+        uint32_t seed = 9;
+
+        memset(vram, 0xff, sizeof(vram));
+        gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        for (int i = 0; i < 40; i++) {
+            gfx3d_vertex_t t[3];
+
+            random_triangle(&seed, t);
+            for (int k = 0; k < 3; k++)
+                t[k].attr.w = 1.0f + (float) (fill_random(&seed) % 700) / 100.0f;
+            if (pass)
+                gfx3d_draw(renderer, &st, &t[0], &t[1], &t[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
 }
 
 /* The dither matrices, 0 to 15, as the chips have them: the 3dfx Voodoo's two, and the ATI Rage Pro's. */
@@ -1029,8 +2474,8 @@ test_dither_red_max(void)
 #endif
 }
 
-/* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
-   pixels of colour, then of 16-bit depth, then texels. */
+/* A paged memory of 32-byte pages in a scrambled order, the odd ones with their 16-byte halves swapped, the same
+   bytes as an unpaged one: 64 rows of 64 RGB565 pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
        PAGED_SIZE  = 64 * 128 * 2 + 1024,
        PAGED_PAGES = PAGED_SIZE >> PAGED_LOG2 };
@@ -1072,11 +2517,11 @@ paged_init(gfx3d_memory_t *paged, gfx3d_memory_t *unpaged)
     memset(paged, 0, sizeof(*paged));
     memset(unpaged, 0, sizeof(*unpaged));
     for (uint32_t i = 0; i < PAGED_PAGES; i++)
-        paged_table[i] = ((i * 37u + 11u) % PAGED_PAGES) << PAGED_LOG2;
+        paged_table[i] = (((i * 37u + 11u) % PAGED_PAGES) << PAGED_LOG2) | ((i & 1) << 4);
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
         unpaged_ram[a] = (uint8_t) (a * 7 + (a >> 8));
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
-        paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] = unpaged_ram[a];
+        paged_ram[paged_byte(paged_table, PAGED_LOG2, a)] = unpaged_ram[a];
     paged->base       = paged_ram;
     paged->size       = PAGED_SIZE;
     paged->pages      = paged_table;
@@ -1090,8 +2535,32 @@ static int
 paged_matches(void)
 {
     for (uint32_t a = 0; a < PAGED_SIZE; a++)
-        if (paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] != unpaged_ram[a])
+        if (paged_ram[paged_byte(paged_table, PAGED_LOG2, a)] != unpaged_ram[a])
             return 0;
+    return 1;
+}
+
+/* Whether scan-out shows a 64x64 RGB565 frame of a buffer in the paged memory as in the unpaged one. */
+static int
+paged_frame_matches(const gfx3d_memory_t *paged, const gfx3d_memory_t *unpaged, const gfx3d_buffer_t *b)
+{
+    gfx3d_frame_t f;
+    uint32_t      line[64];
+    uint32_t      expected[64];
+
+    memset(&f, 0, sizeof(f));
+    f.width         = 64;
+    f.height        = 64;
+    f.source.format = GFX3D_FMT_RGB565;
+    f.source.buffer = *b;
+    for (int y = 0; y < 64; y++) {
+        memset(line, 0, sizeof(line));
+        memset(expected, 0xff, sizeof(expected));
+        gfx3d_compose_frame(paged, &f, y, line, 0, 64);
+        gfx3d_compose_frame(unpaged, &f, y, expected, 0, 64);
+        if (memcmp(line, expected, sizeof(line)))
+            return 0;
+    }
     return 1;
 }
 
@@ -1110,8 +2579,9 @@ paged_state(gfx3d_state_t *st, const gfx3d_memory_t *texels)
 }
 
 /* A paged memory draws, fills and blits where its pages put the bytes, as the same memory unpaged does, on the
-   interpreter, on four threads and in compiled spans, which run a page at a time; textures read it through its
-   pages, from it or a memory of their own, and read a paged memory of their own through its pages. */
+   interpreter, on four threads and in compiled spans, which run a block of a page at a time; textures read it through
+   its pages, from it or a memory of their own, and read a paged memory of their own through its pages; scan-out
+   shows its frame as the unpaged one's. */
 static void
 test_paged_memory(void)
 {
@@ -1149,13 +2619,13 @@ test_paged_memory(void)
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
             if (i == 20) {
                 gfx3d_draw_line(&unpaged, &ref, &v[0], &v[1], 1, 0.5f);
                 if (batch)
-                    gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f);
+                    gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f, NULL);
                 else
-                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code);
+                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code, NULL, NULL);
             }
         }
         if (batch) {
@@ -1184,6 +2654,7 @@ test_paged_memory(void)
         gfx3d_blit_memory(&paged, &op);
         gfx3d_blit_memory(&unpaged, &op);
         CHECK(paged_matches());
+        CHECK(paged_frame_matches(&paged, &unpaged, &st.color_buffer));
     }
     gfx3d_jit_close(jit);
 }
@@ -1246,7 +2717,7 @@ test_memory_written(void)
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
         }
         if (batch) {
             gfx3d_batch_flush(batch);
@@ -1264,13 +2735,13 @@ test_memory_written(void)
             }
         /* the colour of row 30, which neither group of draws reaches, is not told */
         for (uint32_t a = 30 * 128; (mode == 4) && (a < (31 * 128)); a++)
-            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+            if (covered[paged_byte(paged_table, PAGED_LOG2, a)]) {
                 CHECK(!"bytes between two draws were told");
                 break;
             }
         /* nor the colour past the 32 rows a buffer of every other row holds */
         for (uint32_t a = 32 * 128; (mode == 5) && (a < (64 * 128)); a++)
-            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+            if (covered[paged_byte(paged_table, PAGED_LOG2, a)]) {
                 CHECK(!"rows a buffer does not hold were told");
                 break;
             }
@@ -1442,6 +2913,76 @@ test_texel_order(void)
             CHECK((end - begin) == (ci4 ? (side * side / 2) : (side * side * 2)));
         }
     }
+}
+
+/* An order that leaves places between texels spans its places: 4 by 4 RGB565 texels in tiles of 8 by 2, as the
+   Radeon pads a level narrower than its tile, its rows' places 8 apart. */
+static void
+test_texel_order_places(void)
+{
+    static uint32_t     u[4]  = { 0, 1, 2, 3 };
+    static uint32_t     v[4]  = { 0, 8, 16, 24 };
+    gfx3d_texel_order_t order = { u, v, 28 };
+    gfx3d_texture_t     tex;
+    uint64_t            begin;
+    uint64_t            end;
+    int                 wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 64);
+    tex.log2_width  = 2;
+    tex.log2_height = 2;
+    tex.order       = &order;
+    for (uint32_t y = 0; y < 4; y++)
+        for (uint32_t x = 0; x < 4; x++)
+            gfx3d_store_le(vram + 64 + (u[x] ^ v[y]) * 2, 2, (y << 11) | (x << 5) | 1);
+    for (uint32_t y = 0; y < 4; y++)
+        for (uint32_t x = 0; x < 4; x++)
+            wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) x, (int) y, NULL)
+                != gfx3d_unpack_color(GFX3D_FMT_RGB565, (y << 11) | (x << 5) | 1, NULL);
+    CHECK(!wrong);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 64) && (end == 64 + 28 * 2));
+}
+
+/* S3TC levels in an order: their 4 by 4 blocks where it puts each, and the level spans its blocks' places. A DXT1
+   level of 16 by 8 texels in the Radeon's micro tiles, 16 bytes by 2 rows: two blocks by two rows of them a tile. */
+static void
+test_block_order(void)
+{
+    static uint32_t     u[4]  = { 0, 1, 4, 5 };
+    static uint32_t     v[2]  = { 0, 2 };
+    gfx3d_texel_order_t order = { u, v, 0 };
+    gfx3d_texture_t     tex;
+    uint64_t            begin;
+    uint64_t            end;
+    int                 wrong = 0;
+
+    for (int ordered = 0; ordered < 2; ordered++) {
+        memset(vram, 0, sizeof(vram));
+        small_texture(&tex, 64);
+        tex.format      = GFX3D_FMT_DXT1;
+        tex.log2_width  = 4;
+        tex.log2_height = 3;
+        tex.order       = ordered ? &order : NULL;
+        for (uint32_t by = 0; by < 2; by++)
+            for (uint32_t bx = 0; bx < 4; bx++) {
+                const uint32_t at = 64 + (ordered ? (u[bx] ^ v[by]) : (by * 4 + bx)) * 8;
+
+                gfx3d_store_le(vram + at, 2, (bx << 11) | (by << 5) | 1); /* c0, every texel's */
+                gfx3d_store_le(vram + at + 2, 2, 0);
+            }
+        for (uint32_t y = 0; y < 8; y++)
+            for (uint32_t x = 0; x < 16; x++)
+                wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) x, (int) y, NULL)
+                    != gfx3d_unpack_color(GFX3D_FMT_RGB565, ((x >> 2) << 11) | ((y >> 2) << 5) | 1, NULL);
+        gfx3d_level_bytes(&tex, 0, &begin, &end);
+        CHECK((begin == 64) && (end == 64 + 8 * 8));
+    }
+    CHECK(!wrong);
+    order.places = 12;
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK(end == 64 + 12 * 8);
 }
 
 static uint32_t vq_blocks[256][4];
@@ -1822,6 +3363,389 @@ test_morton_buffers(void)
     }
 }
 
+/* A buffer in a block swizzle, pitch bytes a row, from offset. */
+static gfx3d_buffer_t
+swizzled_buffer(const gfx3d_swizzle_t *s, uint32_t offset, uint32_t pitch)
+{
+    gfx3d_buffer_t b;
+
+    memset(&b, 0, sizeof(b));
+    b.offset  = offset;
+    b.pitch   = pitch;
+    b.layout  = GFX3D_LAYOUT_SWIZZLE;
+    b.swizzle = s;
+    return b;
+}
+
+/* The depth swizzles put each pixel where their formulas do, at pitches of an odd and an even number of blocks and
+   past a group's 4096 bytes, from an offset; buffers alike but for their swizzle's place are the same buffer, and
+   are not with another swizzle. */
+static void
+test_swizzle_address(void)
+{
+    static const uint32_t pitches[] = { 64, 128, 192, 320, 1024, 2112 };
+    gfx3d_swizzle_t       copy      = depth32_blocks;
+    gfx3d_buffer_t        a         = swizzled_buffer(&depth32_blocks, 0x10040, 256);
+    gfx3d_buffer_t        b         = swizzled_buffer(&copy, 0x10040, 256);
+
+    for (int k = 0; k < 2; k++) {
+        const gfx3d_swizzle_t *s     = k ? &depth16_blocks : &depth32_blocks;
+        const unsigned int     bytes = k ? 2 : 4;
+
+        for (size_t p = 0; p < (sizeof(pitches) / sizeof(pitches[0])); p++) {
+            const gfx3d_buffer_t buf = swizzled_buffer(s, 0x10040, pitches[p]);
+            int                  bad = 0;
+
+            for (uint32_t y = 0; y < 100; y++)
+                for (uint32_t x = 0; x < (pitches[p] / bytes); x++)
+                    bad += gfx3d_address(&buf, (int) x, (int) y, bytes) != (buf.offset + swizzle_reference(s, buf.pitch, x, y));
+            if (bad)
+                fprintf(stderr, "swizzle address: %d of %u-byte pixels misplaced at pitch %u\n", bad, bytes, pitches[p]);
+            CHECK(!bad);
+        }
+    }
+    CHECK(gfx3d_same_buffer(&a, &b));
+    b.swizzle = &depth16_blocks;
+    CHECK(!gfx3d_same_buffer(&a, &b));
+}
+
+/* A block swizzle's run is the pixels its low x bits put one after another, from x up to the next multiple of 2^r for
+   r of them: 3 in both depth swizzles; 2 where x2's address bit also takes y0, or the block number's bit 0, and where
+   x2 lies past a block 4 wide. Each run's pixels follow one another. */
+static void
+test_swizzle_run(void)
+{
+    /* 8 x 2 blocks of 4-byte pixels: x0 and x1, then x2 ^ y0, then y0 */
+    static const gfx3d_swizzle_t shared = {
+        .log2_block_width  = 3,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4, .y = 1 },
+        .bit[5]            = { .y = 1 },
+    };
+    /* the same, x2 ^ the block number's bit 0 in place of x2 ^ y0 */
+    static const gfx3d_swizzle_t blocked = {
+        .log2_block_width  = 3,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4, .block = 1 },
+        .bit[5]            = { .y = 1 },
+    };
+    /* 4 x 2 blocks of 4-byte pixels: x0 and x1, then x2, which the block number holds too, then y0 */
+    static const gfx3d_swizzle_t past = {
+        .log2_block_width  = 2,
+        .log2_block_height = 1,
+        .low_bits          = 6,
+        .block_bits        = 0,
+        .bit[2]            = { .x = 1 },
+        .bit[3]            = { .x = 2 },
+        .bit[4]            = { .x = 4 },
+        .bit[5]            = { .y = 1 },
+    };
+    static const struct {
+        const gfx3d_swizzle_t *swizzle;
+        unsigned int           bytes;
+        int                    bits;
+    } cases[] = {
+        { &depth32_blocks, 4, 3 },
+        { &depth16_blocks, 2, 3 },
+        { &shared,         4, 2 },
+        { &blocked,        4, 2 },
+        { &past,           4, 2 }
+    };
+
+    for (size_t c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++) {
+        const gfx3d_buffer_t b     = swizzled_buffer(cases[c].swizzle, 64, 384);
+        const unsigned int   bytes = cases[c].bytes;
+        const int            whole = 1 << cases[c].bits;
+        int                  bad   = 0;
+
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 96; x++)
+                for (int len = 1; len <= 12; len += 11) {
+                    const int left = whole - (x & (whole - 1));
+                    const int n    = gfx3d_run(&b, x, x + len, bytes);
+
+                    bad += n != ((left < len) ? left : len);
+                    for (int i = 1; i < n; i++)
+                        bad += gfx3d_address(&b, x + i, y, bytes) != (gfx3d_address(&b, x, y, bytes) + (uint32_t) i * bytes);
+                }
+        if (bad)
+            fprintf(stderr, "swizzle run: case %d, %d runs wrong\n", (int) c, bad);
+        CHECK(!bad);
+    }
+}
+
+/* The bytes a rectangle of a swizzled buffer spans hold every pixel of it. */
+static void
+test_swizzle_span(void)
+{
+    uint32_t seed = 5;
+
+    for (int k = 0; k < 2; k++)
+        for (int p = 0; p < 2; p++) {
+            const unsigned int   bytes = k ? 2 : 4;
+            const gfx3d_buffer_t b     = swizzled_buffer(k ? &depth16_blocks : &depth32_blocks, 0x4000, p ? 320 : 192);
+            int                  bad   = 0;
+
+            for (int i = 0; i < 200; i++) {
+                int      x0;
+                int      y0;
+                int      x1;
+                int      y1;
+                uint64_t begin;
+                uint64_t end;
+
+                seed = seed * 1103515245u + 12345u;
+                x0   = (int) ((seed >> 8) % (b.pitch / bytes));
+                x1   = x0 + (int) ((seed >> 16) % ((b.pitch / bytes) - (uint32_t) x0));
+                y0   = (int) ((seed >> 4) % 70);
+                y1   = y0 + (int) ((seed >> 20) % 40);
+                gfx3d_buffer_span(&b, bytes, x0, y0, x1, y1, &begin, &end);
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++) {
+                        const uint32_t at = swizzle_place(&b, x, y, bytes);
+
+                        bad += (at < begin) || ((at + bytes) > end);
+                    }
+            }
+            CHECK(!bad);
+        }
+}
+
+/* Two block swizzles' colour and depth buffers, of 16-bit pixels and of 32-bit ones, draw, fill and blit each pixel
+   where their formulas put it, as the same buffers in rows do: on the interpreter, on four threads, through the
+   software renderer with its rows compiled, and in a paged memory on the interpreter and on four threads. The span
+   compiler takes no state with either buffer in a swizzle. */
+static void
+test_swizzle_buffers(void)
+{
+    enum { TEXELS = 2 * 16384,
+           SIZE   = TEXELS + 1024,
+           PAGES  = SIZE >> PAGED_LOG2 };
+    static uint8_t    rows_ram[SIZE];
+    static uint8_t    swizzled_ram[SIZE];
+    static uint32_t   table[PAGES];
+    gfx3d_jit_t      *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_blit_rect_t rect = { 3, 40, 51, 60, 7, 2 };
+    gfx3d_blit_rect_t over = { 10, 12, 50, 40, 7, 9 };
+
+    for (uint32_t i = 0; i < PAGES; i++)
+        table[i] = ((i * 37u + 11u) % PAGES) << PAGED_LOG2;
+    for (int wide = 0; wide < 2; wide++)
+        for (int mode = 0; mode < 5; mode++) {
+            const gfx3d_swizzle_t *swizzle      = wide ? &depth32_blocks : &depth16_blocks;
+            const unsigned int     bytes        = wide ? 4 : 2;
+            gfx3d_memory_t         rows_mem     = { rows_ram, sizeof(rows_ram) };
+            gfx3d_memory_t         swizzled_mem = { swizzled_ram, sizeof(swizzled_ram) };
+            gfx3d_renderer_t      *renderer     = NULL;
+            gfx3d_batch_t         *batch        = NULL;
+            gfx3d_state_t          rows;
+            gfx3d_state_t          swizzled;
+            gfx3d_vertex_t         v[3];
+            gfx3d_fill_t           fill;
+            gfx3d_blit_t           op;
+            uint32_t               seed = 17;
+            int                    bad  = 0;
+
+            if (mode >= 3) {
+                swizzled_mem.pages      = table;
+                swizzled_mem.page_shift = PAGED_LOG2;
+            }
+            textured_state(&rows, TEXELS);
+            rows.color_format        = wide ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
+            rows.color_buffer.pitch  = 64 * bytes;
+            rows.depth_buffer.offset = 16384;
+            rows.depth_buffer.pitch  = 64 * bytes;
+            rows.depth_bits          = wide ? 24 : 16;
+            rows.clip_right          = 64;
+            rows.clip_bottom         = 64;
+            swizzled                 = rows;
+            swizzled.color_buffer    = swizzled_buffer(swizzle, 0, rows.color_buffer.pitch);
+            swizzled.depth_buffer    = swizzled_buffer(swizzle, 16384, rows.depth_buffer.pitch);
+            if (jit) {
+                gfx3d_state_t one = rows;
+
+                CHECK(gfx3d_jit_span(jit, &rows) != NULL);
+                CHECK(gfx3d_jit_span(jit, &swizzled) == NULL);
+                one.color_buffer = swizzled.color_buffer; /* the colour alone in a swizzle, then the depth alone */
+                CHECK(gfx3d_jit_span(jit, &one) == NULL);
+                one              = rows;
+                one.depth_buffer = swizzled.depth_buffer;
+                CHECK(gfx3d_jit_span(jit, &one) == NULL);
+            }
+
+            /* the same bytes but for the buffers, whose pixels are alike where each layout puts them */
+            for (uint32_t a = 0; a < SIZE; a++)
+                rows_ram[a] = *gfx3d_memory_ptr(&swizzled_mem, a) = (uint8_t) (a * 7 + (a >> 8));
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const uint32_t value = ((uint32_t) (x * 131 + y * 71 + z * 29) * 2654435761u) >> 3;
+
+                        gfx3d_store_le(rows_ram + gfx3d_address(z ? &rows.depth_buffer : &rows.color_buffer, x, y, bytes), bytes, value);
+                        gfx3d_store_le(gfx3d_memory_ptr(&swizzled_mem, swizzle_place(z ? &swizzled.depth_buffer : &swizzled.color_buffer, x, y, bytes)),
+                                       bytes, value);
+                    }
+
+            if ((mode == 1) || (mode == 4))
+                batch = gfx3d_batch_create(&swizzled_mem, 4);
+            if (mode == 2) {
+                renderer = gfx3d_renderer_create(&swizzled_mem, GFX3D_BACKEND_SOFTWARE);
+                if (!renderer)
+                    continue;
+                gfx3d_renderer_set_threads(renderer, 4);
+                gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            }
+            for (int i = 0; i < 30; i++) {
+                random_triangle(&seed, v);
+                for (int k = 0; k < 3; k++) {
+                    v[k].x *= 2.0f;
+                    v[k].y *= 2.0f;
+                }
+                gfx3d_draw_triangle(&rows_mem, &rows, &v[0], &v[1], &v[2], 0.5f);
+                if (renderer)
+                    gfx3d_draw(renderer, &swizzled, &v[0], &v[1], &v[2], 0.5f);
+                else if (batch)
+                    gfx3d_batch_draw(batch, &swizzled, NULL, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&swizzled_mem, &swizzled, &v[0], &v[1], &v[2], 0.5f);
+                if (i == 20) {
+                    gfx3d_draw_line(&rows_mem, &rows, &v[0], &v[1], 1, 0.5f);
+                    if (renderer)
+                        gfx3d_line(renderer, &swizzled, &v[0], &v[1], 1, 0.5f);
+                    else if (batch)
+                        gfx3d_batch_draw_line(batch, &swizzled, NULL, &v[0], &v[1], 1, 0.5f, NULL);
+                    else
+                        gfx3d_draw_line(&swizzled_mem, &swizzled, &v[0], &v[1], 1, 0.5f);
+                }
+            }
+            if (batch) {
+                gfx3d_batch_flush(batch);
+                gfx3d_batch_close(batch);
+            }
+
+            /* a fill; a blit from the depth into the colour; the colour over itself as copied, and walked */
+            memset(&fill, 0, sizeof(fill));
+            fill.bytes  = bytes;
+            fill.left   = 5;
+            fill.top    = 3;
+            fill.right  = 47;
+            fill.bottom = 21;
+            fill.value  = 0x12345678;
+            gfx3d_blit_reset(&op);
+            op.dst.format            = rows.color_format;
+            op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format = rows.color_format;
+            op.rect_count            = 1;
+            for (int k = 0; k < 2; k++) {
+                const gfx3d_state_t  *st = k ? &swizzled : &rows;
+                const gfx3d_memory_t *m  = k ? &swizzled_mem : &rows_mem;
+
+                fill.buffer = st->color_buffer;
+                if (k && renderer)
+                    gfx3d_fill(renderer, &fill);
+                else
+                    gfx3d_fill_memory(m, &fill);
+                op.dst.buffer = st->color_buffer;
+                for (int b = 0; b < 3; b++) {
+                    op.source.surface.buffer = b ? st->color_buffer : st->depth_buffer;
+                    op.rects                 = b ? &over : &rect;
+                    op.order                 = (b == 2) ? GFX3D_BLIT_WALKED : GFX3D_BLIT_AS_COPIED;
+                    op.outcome[0].rop        = b ? 0xcc : 0x66;
+                    if (k && renderer)
+                        gfx3d_blit(renderer, &op);
+                    else
+                        gfx3d_blit_memory(m, &op);
+                }
+            }
+            if (renderer) {
+                gfx3d_synchronize(renderer);
+                gfx3d_renderer_close(renderer);
+            }
+
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 64; x++)
+                    for (int z = 0; z < 2; z++) {
+                        const gfx3d_buffer_t *r = z ? &rows.depth_buffer : &rows.color_buffer;
+                        const gfx3d_buffer_t *s = z ? &swizzled.depth_buffer : &swizzled.color_buffer;
+
+                        bad += memcmp(rows_ram + gfx3d_address(r, x, y, bytes), gfx3d_memory_ptr(&swizzled_mem, swizzle_place(s, x, y, bytes)), bytes) != 0;
+                    }
+            if (bad)
+                fprintf(stderr, "swizzled buffers: %d-byte pixels, mode %d, %d pixels differ\n", bytes, mode, bad);
+            CHECK(!bad);
+        }
+    gfx3d_jit_close(jit);
+}
+
+/* A copy as copied within a swizzled buffer, or from one over the same bytes some blocks on, takes each texel as
+   memory held it before the copy: wherever the rectangles' bytes interleave, and whichever way their addresses run
+   against their rows. */
+static void
+test_swizzle_copies(void)
+{
+    static uint8_t       ram[32768];
+    static uint8_t       before[sizeof(ram)];
+    static uint8_t       expected[sizeof(ram)];
+    const gfx3d_memory_t m    = { ram, sizeof(ram) };
+    uint32_t             seed = 23;
+
+    for (int k = 0; k < 2; k++) {
+        const unsigned int bytes = k ? 2 : 4;
+        int                bad   = 0;
+
+        for (int i = 0; i < 300; i++) {
+            gfx3d_blit_t      op;
+            gfx3d_blit_rect_t rect;
+            int               w;
+            int               h;
+            uint32_t          from;
+
+            for (uint32_t a = 0; a < sizeof(ram); a++)
+                ram[a] = before[a] = expected[a] = (uint8_t) (a * 13 + i + (a >> 9));
+            /* a rectangle w by h, read from a buffer some blocks on, or from the buffer itself */
+            seed        = seed * 1103515245u + 12345u;
+            w           = 1 + (int) ((seed >> 8) % 48);
+            h           = 1 + (int) ((seed >> 16) % 48);
+            from        = ((seed >> 4) % 12) * 1024;
+            seed        = seed * 1103515245u + 12345u;
+            rect.left   = (int) ((seed >> 8) % (uint32_t) (65 - w));
+            rect.top    = (int) ((seed >> 16) % (uint32_t) (65 - h));
+            rect.right  = rect.left + w;
+            rect.bottom = rect.top + h;
+            seed        = seed * 1103515245u + 12345u;
+            rect.src_x  = (int) ((seed >> 8) % (uint32_t) (65 - w));
+            rect.src_y  = (int) ((seed >> 16) % (uint32_t) (65 - h));
+            gfx3d_blit_reset(&op);
+            op.dst.format            = k ? GFX3D_FMT_RGB565 : GFX3D_FMT_ARGB8888;
+            op.dst.buffer            = swizzled_buffer(k ? &depth16_blocks : &depth32_blocks, 0, 64 * bytes);
+            op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format = op.dst.format;
+            op.source.surface.buffer = swizzled_buffer(op.dst.buffer.swizzle, from, 64 * bytes);
+            op.rects                 = &rect;
+            op.rect_count            = 1;
+            op.order                 = GFX3D_BLIT_AS_COPIED;
+            op.outcome[0].rop        = 0xcc;
+            gfx3d_blit_memory(&m, &op);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    memcpy(expected + swizzle_place(&op.dst.buffer, rect.left + x, rect.top + y, bytes),
+                           before + swizzle_place(&op.source.surface.buffer, rect.src_x + x, rect.src_y + y, bytes), bytes);
+            bad += memcmp(ram, expected, sizeof(ram)) != 0;
+        }
+        if (bad)
+            fprintf(stderr, "swizzled copies: %d-byte pixels, %d of 300 copies differ\n", bytes, bad);
+        CHECK(!bad);
+    }
+}
+
 /* Many triangles drawn by four threads leave video memory exactly as drawing them one by one does. */
 static void
 test_batch_matches_serial(void)
@@ -2088,6 +4012,89 @@ test_line_renderer(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A stipple's place n pixels on, counted afresh from one inside its counts: the pixels from position 0 on. */
+static void
+stipple_after(const gfx3d_line_stipple_t *s, unsigned int n, gfx3d_line_stipple_t *after)
+{
+    const unsigned int total = s->position * s->repeat + s->repeated + n;
+
+    *after          = *s;
+    after->position = (total / s->repeat) % s->length;
+    after->repeated = total % s->repeat;
+}
+
+/* Whether a stipple draws walked pixel i, counted afresh. */
+static int
+stipple_bit(const gfx3d_line_stipple_t *s, unsigned int i)
+{
+    gfx3d_line_stipple_t at;
+
+    stipple_after(s, i, &at);
+    return (s->bits >> at.position) & 1;
+}
+
+/* Draws a stippled line, or a wide one of width 3, from (x0, y0) to (x1, y1) on a clear target with a renderer; 1
+   when the pixels lit, the fragments counted and the place left are those of walked pixel i, of n, at major pixel
+   m0 + i * step, the minor pixels across it q0 to q0 + across - 1, clipped or not, drawn where its bit is set. */
+static int
+stippled_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *st, float x0, float y0, float x1, float y1,
+              int last_pixel, int wide, int m0, int step, unsigned int n, int q0, int across)
+{
+    static const gfx3d_line_stipple_t start = { 0x5b3, 12, 2, 3, 1 };
+    const gfx3d_vertex_t              a     = vertex(x0, y0, 0, 0xffffffff);
+    const gfx3d_vertex_t              b     = vertex(x1, y1, 0, 0xffffffff);
+    const int                         ymaj  = fabsf(y1 - y0) > fabsf(x1 - x0);
+    gfx3d_line_stipple_t              s     = start;
+    gfx3d_line_stipple_t              past;
+    gfx3d_coverage_t                  c;
+    int                               ok    = 1;
+    int                               drawn = 0;
+
+    memset(vram, 0, PITCH * HEIGHT);
+    c = wide ? gfx3d_stippled_wide_line(renderer, st, &a, &b, 3.0f, 0.5f, &s)
+             : gfx3d_stippled_line(renderer, st, &a, &b, last_pixel, 0.5f, &s);
+    gfx3d_synchronize(renderer);
+    for (unsigned int i = 0; i < n; i++)
+        for (int q = q0; q < (q0 + across); q++) {
+            const int m  = m0 + (int) i * step;
+            const int in = (ymaj ? m : q) >= st->clip_top;
+            const int on = stipple_bit(&start, i) && in;
+
+            ok &= !pixel(ymaj ? q : m, ymaj ? m : q) == !on;
+            drawn += on;
+        }
+    stipple_after(&start, n, &past);
+    return ok && (lit_pixels() == drawn) && (c.fragments == (uint64_t) drawn) && (s.position == past.position)
+        && (s.repeated == past.repeated);
+}
+
+/* A line under a stipple draws walked pixel i, from v0's end and clipped or not, where the stipple's bit at its place
+   i pixels on is set, and leaves the place past its major pixels: left to right and back, steep and clipped, and
+   wide both ways; interpreted, compiled and by four threads. */
+static void
+test_line_stipple(void)
+{
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_coverage(renderer, 1);
+    state_rgb565(&st);
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        CHECK(stippled_line(renderer, &st, 1, 3.5f, 29, 3.5f, 1, 0, 1, 1, 29, 3, 1));
+        CHECK(stippled_line(renderer, &st, 30, 7.5f, 2, 7.5f, 0, 0, 30, -1, 28, 7, 1));
+        st.clip_top = 12;
+        CHECK(stippled_line(renderer, &st, 5.5f, 2, 5.5f, 30, 1, 0, 2, 1, 29, 5, 1));
+        st.clip_top = 0;
+        CHECK(stippled_line(renderer, &st, 1, 16.5f, 29, 16.5f, 1, 1, 1, 1, 28, 15, 3));
+        CHECK(stippled_line(renderer, &st, 29, 22.5f, 1, 22.5f, 1, 1, 28, -1, 28, 21, 3));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* A draw that samples bytes the batch wrote, or writes bytes the batch sampled, waits for the batch to be drawn. */
 static void
 test_batch_flushes_before_overlap(void)
@@ -2233,16 +4240,19 @@ test_batch_flushes_on_target_change(void)
 
 /* Only the clip bounds a draw, not its rows: a draw whose columns pass the end of its colour or depth rows writes
    bytes of later rows, which other workers draw, so it is drawn at once, after the batch. One that reaches the last
-   column of its rows and no further is batched. */
+   column of its rows and no further is batched. In a swizzle, the columns past a row's last whole block lie in the
+   next row of blocks. */
 static void
 test_batch_draws_past_the_row_at_once(void)
 {
     gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
     gfx3d_state_t        st;
-    const gfx3d_vertex_t eighth[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t half[3]   = { vertex(0, 0, 0, 0xffffffff), vertex(16, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t full[3]   = { vertex(0, 0, 0, 0xffffffff), vertex(WIDTH, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
-    const gfx3d_vertex_t past[3]   = { vertex(24, 0, 0, 0xffffffff), vertex(48, 0, 0, 0xffffffff), vertex(24, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t eighth[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t half[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(16, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t full[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(WIDTH, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t past[3]    = { vertex(24, 0, 0, 0xffffffff), vertex(48, 0, 0, 0xffffffff), vertex(24, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t blocks[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(60, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t partial[3] = { vertex(64, 0, 0, 0xffffffff), vertex(76, 0, 0, 0xffffffff), vertex(64, 8, 0, 0xffffffff) };
 
     if (!batch)
         return;
@@ -2276,6 +4286,15 @@ test_batch_draws_past_the_row_at_once(void)
     gfx3d_batch_draw(batch, &st, NULL, &full[0], &full[1], &full[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 1);
     gfx3d_batch_draw(batch, &st, NULL, &past[0], &past[1], &past[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 0);
+
+    /* swizzled rows of 80 pixels: two blocks 32 wide, and columns past them that are the next row of blocks' */
+    st.color_buffer = swizzled_buffer(&depth16_blocks, 0, 80 * 2);
+    st.clip_right   = 80;
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_draw(batch, &st, NULL, &blocks[0], &blocks[1], &blocks[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &partial[0], &partial[1], &partial[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 0);
     gfx3d_batch_close(batch);
 }
@@ -2439,6 +4458,146 @@ test_jit_cache(void)
     gfx3d_jit_close(jit);
 }
 
+/* States that differ only in texture stages past their count draw alike: the span cache compiles once for them, by
+   the block used last and by the hash, and the batch keeps one state; a stage read, the last of two or three among
+   them, or the bytes before or past the stages, tell them apart. A stage past the count is never read, not even a
+   palette it points at. */
+static void
+test_unread_stages(void)
+{
+    gfx3d_jit_t         *jit   = gfx3d_jit_create(compile_to_interpreter);
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    gfx3d_state_t        st;
+    gfx3d_state_t        other;
+
+    CHECK((jit != NULL) && (batch != NULL));
+    if (!jit || !batch)
+        return;
+    textured_state(&st, 20 * PITCH); /* below the rows drawn, so the batch keeps the draws */
+    other                       = st;
+    other.texture[1].log2_width = 5;
+    other.texture[2].format     = GFX3D_FMT_ARGB8888;
+    CHECK(gfx3d_states_alike(&st, &other));
+    other.textures = 2; /* stage 1 read */
+    st.textures    = 2;
+    CHECK(!gfx3d_states_alike(&st, &other));
+    st.textures = 1;
+    other       = st;
+    other.fog   = 1; /* past the stages */
+    CHECK(!gfx3d_states_alike(&st, &other));
+    other         = st;
+    other.gouraud = 0; /* before them */
+    CHECK(!gfx3d_states_alike(&st, &other));
+    other                        = st;
+    other.texture[0].log2_height = 3;
+    CHECK(!gfx3d_states_alike(&st, &other));
+
+    compiles = 0;
+    (void) gfx3d_jit_span(jit, &st);
+    st.texture[2].log2_width = 5;
+    (void) gfx3d_jit_span(jit, &st); /* the block used last */
+    CHECK(compiles == 1);
+    st.texture[0].log2_width = 3;
+    (void) gfx3d_jit_span(jit, &st);
+    CHECK(compiles == 2);
+    st.texture[0].log2_width = 2;
+    st.texture[2].log2_width = 6;
+    (void) gfx3d_jit_span(jit, &st); /* the hash */
+    CHECK(compiles == 2);
+    st.textures = 3;
+    (void) gfx3d_jit_span(jit, &st);
+    st.texture[2].log2_width = 5;
+    (void) gfx3d_jit_span(jit, &st);
+    CHECK(compiles == 4);
+
+    st.textures = 1;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    st.texture[1].log2_width = 4;
+    st.texture[2].log2_width = 4;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 1);
+    st.texture[0].log2_width = 3;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 2);
+    st.texture[1] = st.texture[0];
+    st.texture[2] = st.texture[0];
+    for (unsigned int n = 2; n <= GFX3D_MAX_TEXTURES; n++) { /* states that differ only in the last stage read */
+        const unsigned int before = gfx3d_batch_states(batch);
+
+        st.textures                  = n;
+        st.texture[n - 1].log2_width = 2;
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        st.texture[n - 1].log2_width = 3;
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_batch_states(batch) == (before + 2));
+    }
+    st.textures           = 1;
+    st.texture[1].format  = GFX3D_FMT_CI8;
+    st.texture[1].palette = (const uint32_t *) (uintptr_t) 64; /* unmapped: following it faults */
+    st.texture[2].format  = GFX3D_FMT_CI8;
+    st.texture[2].palette = (const uint32_t *) (uintptr_t) 128;
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_states(batch) == 7);
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_close(batch);
+    gfx3d_jit_close(jit);
+}
+
+static unsigned int held_runs;
+
+static void
+count_held_run(void *priv)
+{
+    (void) priv;
+    held_runs++;
+}
+
+/* A draw a batch holds runs the span compiled for its state, though the states drawn after it fill the span cache and
+   the next takes its block: four threads draw a red triangle, then a state for each block, each its own write mask
+   that leaves red alone, below it; the triangle is red. The cache has the held spans run once a turn of it, as it
+   first compiles over a block handed out since they last ran, not at each block it compiles over. */
+static void
+test_jit_keeps_held_spans(void)
+{
+    const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0, 0xffff0000), vertex(16, 0, 0, 0xffff0000), vertex(0, 16, 0, 0xffff0000) };
+    const gfx3d_vertex_t below[3] = { vertex(0, 24, 0, 0xffffffff), vertex(4, 24, 0, 0xffffffff), vertex(0, 28, 0, 0xffffffff) };
+    gfx3d_jit_t         *jit      = gfx3d_jit_create(compile_to_interpreter);
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        st;
+    gfx3d_state_t        other;
+
+    CHECK(jit != NULL);
+    if (jit) {
+        gfx3d_jit_set_holder(jit, count_held_run, NULL);
+        held_runs = 0;
+        state_rgb565(&st);
+        for (unsigned int i = 0; i < 3 * GFX3D_JIT_BLOCKS; i++) { /* the blocks filled, then two turns */
+            st.color_write_mask = i;
+            (void) gfx3d_jit_span(jit, &st);
+        }
+        CHECK(held_runs == 2);
+        gfx3d_jit_close(jit);
+    }
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+    gfx3d_renderer_set_threads(renderer, 4);
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    other = st;
+    for (unsigned int i = 0; i < GFX3D_JIT_BLOCKS; i++) {
+        other.color_write_mask = 0x0400 | i;
+        gfx3d_draw(renderer, &other, &below[0], &below[1], &below[2], 0.5f);
+    }
+    gfx3d_synchronize(renderer);
+    CHECK(pixel(2, 2) == 0xf800);
+    gfx3d_renderer_close(renderer);
+}
+
 /* Verify finds a span whose bytes differ from the interpreter's and keeps the interpreter's. */
 static void
 test_jit_verify(void)
@@ -2500,7 +4659,7 @@ test_compiled_rows(void)
             else if (pass == 1)
                 gfx3d_batch_draw(batch, &st, interpreted_span, &v[0], &v[1], &v[2], 0.5f);
             else
-                gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked);
+                gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked, NULL);
         }
         gfx3d_batch_flush(batch);
         if (pass)
@@ -2543,7 +4702,7 @@ test_jit_depth_written_before_color(void)
     CHECK(code.fn != NULL);
     memset(jvram, 0, sizeof(jvram));
     if (code.fn)
-        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
     CHECK(!memcmp(jvram, expected, sizeof(jvram)));
     gfx3d_jit_close(jit);
 }
@@ -2659,7 +4818,7 @@ compiled_draw_matches(gfx3d_jit_t *jit, const gfx3d_state_t *st, const gfx3d_ver
     if (!code.fn)
         return -1;
     memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-    gfx3d_draw_triangle_rows(&compiled_mem, st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+    gfx3d_draw_triangle_rows(&compiled_mem, st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code, NULL);
     return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
 }
 
@@ -2843,6 +5002,7 @@ test_texel_fast_path(void)
     uint32_t            seed   = 31;
     int                 differ = 0;
 
+    memset(order, 0, sizeof(order));
     for (size_t i = 0; i < sizeof(texels); i++)
         texels[i] = (uint8_t) next_random(&seed);
     for (size_t i = 0; i < sizeof(apart); i++)
@@ -2883,6 +5043,10 @@ test_texel_fast_path(void)
                 tex.level_memory[l] = &own;
         if ((next_random(&seed) % 6) == 0)
             tex.wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        if ((next_random(&seed) % 4) == 0) { /* mirrored once, or held to the map */
+            tex.wrap_s = (gfx3d_wrap_t) (GFX3D_WRAP_MIRROR_ONCE + next_random(&seed) % 4);
+            tex.wrap_t = (gfx3d_wrap_t) (GFX3D_WRAP_MIRROR_ONCE + next_random(&seed) % 4);
+        }
         tex.filter_rule  = (next_random(&seed) & 1) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
         tex.lod_rule     = (gfx3d_lod_rule_t) (next_random(&seed) % (GFX3D_LOD_TRIANGLE_W + 1));
         tex.key_nearest  = (next_random(&seed) % 6) == 0;
@@ -3312,7 +5476,8 @@ test_jit_register_combiner(void)
 
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
    compile: the second key, a key on an opaque texture's stored alpha, a key on the nearest texel, and the two rules
-   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. */
+   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. A key on a CI8 texel's
+   palette colour it compiles. */
 static void
 test_jit_texel_keys(void)
 {
@@ -3352,6 +5517,21 @@ test_jit_texel_keys(void)
             fprintf(stderr, "compiled keys differ: variant %d\n", variant);
             failures++;
         }
+    }
+
+    /* a CI8 texture keyed on the palette colour of its texel (3, 3): compiled */
+    {
+        gfx3d_state_t    st;
+        gfx3d_texture_t *tex = &st.texture[0];
+
+        compiled_texture_state(&st);
+        tex->format    = GFX3D_FMT_CI8;
+        tex->palette   = compiled_palette;
+        tex->key_color = 1;
+        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+        tex->key[0].key  = gfx3d_fetch_texel(&compiled_mem, tex, 0, 3, 3, NULL);
+        tex->key[0].func = GFX3D_CMP_EQUAL;
+        CHECK(compiled_draw_matches(jit, &st, v) == 1);
     }
     gfx3d_jit_close(jit);
 }
@@ -3529,7 +5709,8 @@ rc_inputs(uint32_t primary, uint32_t texel0, uint32_t texel1)
 
 /* The register combiner as NV10 has it, in 255ths: a dot product of expanded inputs, a mux on spare 0's alpha
    between a negated constant and a texel, a biased and doubled blue as an alpha, the final stage's lerp with E * F,
-   and spare 0 plus the specular colour clamped or not. */
+   and spare 0 plus the specular colour clamped or not; and three stages, as the Radeon R100 has, the third reading
+   texture 2 and constant 2. */
 static void
 test_register_combiner(void)
 {
@@ -3613,6 +5794,29 @@ test_register_combiner(void)
     CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x007e7e7e);
     rc.final.clamp_sum = 1;
     CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x00808080);
+
+    /* spare 0 = texel 0 (255, 128, 64), times texel 1 (255, 128, 255): (255, 64, 64); times texel 2 (128, 255, 128)
+       plus constant 2 (32, 48, 64): (160, 112, 96); and texel 2's alpha */
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_SPARE0, 1, 0));
+    rc.stages                = 3;
+    rc.constant[2]           = 0x10203040;
+    rc.stage[0].rgb.a        = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].rgb.b        = one;
+    rc.stage[0].rgb.ab_out   = GFX3D_RC_SPARE0;
+    rc.stage[1].rgb.a        = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.b        = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.ab_out   = GFX3D_RC_SPARE0;
+    rc.stage[2].rgb.a        = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.b        = rc_in(GFX3D_RC_TEXTURE2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.c        = rc_in(GFX3D_RC_CONSTANT2, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].rgb.d        = one;
+    rc.stage[2].rgb.sum_out  = GFX3D_RC_SPARE0;
+    rc.stage[2].alpha.a      = rc_in(GFX3D_RC_TEXTURE2, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[2].alpha.b      = one;
+    rc.stage[2].alpha.ab_out = GFX3D_RC_SPARE0;
+    in                       = rc_inputs(0, 0x00ff8040, 0x00ff80ff);
+    in.texel[2]              = 0x5a80ff80;
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x5aa07060);
 }
 
 /* NV4's multitexture combiner, as NV4 class 55h has it: two stages of a * b + c * d over 8-bit sources, each
@@ -3689,6 +5893,96 @@ nv4_half(const nv4_equation_t *e, int stage, int alpha)
     return h;
 }
 
+/* A mux by spare 0's alpha, which stage 0 writes from constant 0's, picks for stage 1 the primary colour (c * d) or
+   constant 1 (a * b): by its top, from 128 up; under mux_lsb by its lowest bit, odd. 81h is both, 80h the top alone,
+   01h the low bit alone, 00h neither. A renderer draws it as the interpreter, its compiler leaving it to it. */
+static void
+test_register_combiner_mux_lsb(void)
+{
+    static const struct {
+        uint32_t alpha;
+        int      top, low;
+    } cases[] = {
+        { 0x81, 1, 1 },
+        { 0x80, 1, 0 },
+        { 0x01, 0, 1 },
+        { 0x00, 0, 0 }
+    };
+    const gfx3d_rc_input_t    one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    gfx3d_register_combiner_t rc;
+    gfx3d_inputs_t            in = rc_inputs(0xff112233, 0, 0);
+
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_ZERO, 0, 0));
+    CHECK(rc.mux_lsb == 0);
+    rc.stages                 = 2;
+    rc.constant[1]            = 0x00445566;
+    rc.stage[0].alpha.a       = rc_in(GFX3D_RC_CONSTANT0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].alpha.b       = one;
+    rc.stage[0].alpha.ab_out  = GFX3D_RC_SPARE0;
+    rc.stage[1].rgb.a         = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.b         = one;
+    rc.stage[1].rgb.c         = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[1].rgb.d         = one;
+    rc.stage[1].rgb.mux       = 1;
+    rc.stage[1].rgb.sum_out   = GFX3D_RC_SPARE0;
+    for (int lsb = 0; lsb < 2; lsb++)
+        for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+            const uint32_t want = (lsb ? cases[i].low : cases[i].top) ? 0x00112233 : 0x00445566;
+
+            rc.mux_lsb     = (uint8_t) lsb;
+            rc.constant[0] = cases[i].alpha << 24;
+            if (gfx3d_register_combine_pixel(&rc, &in, 0) != want) {
+                fprintf(stderr, "mux lsb %d alpha %02x: %08x, want %08x\n", lsb, cases[i].alpha,
+                        gfx3d_register_combine_pixel(&rc, &in, 0), want);
+                failures++;
+            }
+        }
+
+    /* drawn, the alpha from the primary colour's, shaded through odd and even values: both colours */
+    {
+        static uint8_t       expected[sizeof(vram)];
+        gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        const gfx3d_vertex_t v[3]     = { vertex(0, 0, 0, 0x81112233), vertex(31, 0, 0, 0x10112233),
+                                          vertex(0, 31, 0, 0xfe112233) };
+        gfx3d_state_t        st;
+
+        state_rgb565(&st);
+        st.color_format             = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch       = WIDTH * 4;
+        st.register_combine         = 1;
+        st.register_combiner        = rc;
+        st.register_combiner.stage[0].alpha.a = rc_in(GFX3D_RC_PRIMARY, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+        {
+            gfx3d_jit_layout_t layout;
+
+            CHECK(!gfx3d_jit_covered(&st, &layout));
+        }
+#endif
+        for (int pass = 0; renderer && (pass < 3); pass++) {
+            memset(vram, 0, sizeof(vram));
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+            if (pass) {
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_synchronize(renderer);
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            } else {
+                int seen[2] = { 0, 0 };
+
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                for (int at = 0; at < (WIDTH * HEIGHT * 4); at += 4) {
+                    seen[0] += gfx3d_load_le(vram + at, 4) == 0x00112233;
+                    seen[1] += gfx3d_load_le(vram + at, 4) == 0x00445566;
+                }
+                CHECK((seen[0] > 16) && (seen[1] > 16));
+                memcpy(expected, vram, sizeof(vram));
+            }
+        }
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* NV4 class 55h's combiner is a configuration of the register combiner at its own precision: 2000 random
    equations and inputs come out as NV4's formula has them. */
 static void
@@ -3761,6 +6055,198 @@ test_register_combiner_draws(void)
     CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 28);
     /* 0x40 * 0x80, 0xff * 0x40, 0x80 * 0x20 in 255ths */
     CHECK(gfx3d_load_le(vram + WIDTH * 4 + 4, 4) == 0xff204010);
+}
+
+/* Pixel (1, 1) of a triangle st draws into an ARGB8888 target WIDTH pixels across, stage 0 at (s, t) at every pixel. */
+static uint32_t
+argb8888_at(const gfx3d_state_t *st, float s, float t)
+{
+    gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+
+    for (int i = 0; i < 3; i++) {
+        v[i].attr.tex[0].s = s;
+        v[i].attr.tex[0].t = t;
+    }
+    memset(vram, 0, WIDTH * 4 * 8);
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    return gfx3d_load_le(vram + WIDTH * 4 + 4, 4);
+}
+
+/* Texels whose channels are two's complement (signed_channels): each channel's top bit flipped as stored, before
+   widening and the filter. An ARGB8888 texel of 10h a byte reads 90h, +16 through HALF_BIAS_NORMAL, and 10h, -112,
+   without; texels 10h and F0h halfway read 80h, 0, where a flip after the filter would read 0; RGB and ALPHA flip
+   their own channels; an RGB565 texel's red and blue of 2 and green of 4 flip to 18 and 36 and widen to 94h and 92h
+   (10h unsigned, 90h had the widened byte flipped); a key compares the texel flipped. The span compiler and the GPU
+   backends leave it to the interpreter. */
+static void
+test_signed_channels(void)
+{
+    const uint32_t         tex = 2048;
+    const gfx3d_rc_input_t one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    gfx3d_state_t          st;
+    gfx3d_state_t          rc;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) /* columns of 10h, F0h, 10h, F0h */
+        gfx3d_store_le(vram + tex + i * 4, 4, (i & 1) ? 0xf0f0f0f0 : 0x10101010);
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.gouraud            = 0;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], tex);
+    st.texture[0].format = GFX3D_FMT_ARGB8888;
+
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x10101010);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB | GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x90909090);
+    CHECK(argb8888_at(&st, 0.375f, 0.125f) == 0x70707070);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x10909090);
+    st.texture[0].signed_channels = GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0x90101010);
+
+    /* halfway between texels 0 and 1 */
+    st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB | GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.25f, 0.125f) == 0x80808080);
+    st.texture[0].mag_filter = GFX3D_FILTER_NEAREST;
+    st.texture[0].min_filter = GFX3D_FILTER_NEAREST;
+
+    /* through the register combiner: texel 0's colour and alpha less 128/255, +16 signed, held to 0 unsigned and
+       -112 negated */
+    rc                  = st;
+    rc.register_combine = 1;
+    rc_reset(&rc.register_combiner, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY),
+             rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY));
+    rc.register_combiner.stages              = 1;
+    rc.register_combiner.stage[0].rgb.a      = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_HALF_BIAS_NORMAL);
+    rc.register_combiner.stage[0].rgb.b      = one;
+    rc.register_combiner.stage[0].rgb.ab_out = GFX3D_RC_SPARE0;
+    rc.register_combiner.stage[0].alpha      = rc.register_combiner.stage[0].rgb;
+    rc.register_combiner.stage[0].alpha.a    = rc_in(GFX3D_RC_TEXTURE0, 1, GFX3D_RC_HALF_BIAS_NORMAL);
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x10101010);
+    rc.texture[0].signed_channels = 0;
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x00000000);
+    rc.register_combiner.final.d.mapping = GFX3D_RC_SIGNED_NEGATE;
+    rc.register_combiner.final.g.mapping = GFX3D_RC_SIGNED_NEGATE;
+    CHECK(argb8888_at(&rc, 0.125f, 0.125f) == 0x70707070);
+
+    /* a key on the texel as it reads */
+    st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key  = 0x90909090;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0);
+    st.texture[0].key[0].func = GFX3D_CMP_NEVER;
+
+    /* RGB565: before widening */
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + tex + i * 2, 2, (2 << 11) | (4 << 5) | 2);
+    st.texture[0].format          = GFX3D_FMT_RGB565;
+    st.texture[0].signed_channels = 0;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff101010);
+    st.texture[0].signed_channels = GFX3D_SIGNED_RGB;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff949294);
+    st.texture[0].signed_channels = GFX3D_SIGNED_ALPHA;
+    CHECK(argb8888_at(&st, 0.125f, 0.125f) == 0xff101010);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].signed_channels = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* The L6V5U5 bump texel and a luminance bump (gfx3d_bump_t.luminance, Direct3D's BUMPENVMAPLUMINANCE), the map at the
+   stage's own coordinates: an L6V5U5 du of 8 moves s half the map as DUDV88's 64 does, and one of -8 back; with
+   luminance, L 63 at a scale of 0.5 takes the bumped texel's FFh, alpha included, to 7Fh; L 0 at an offset of 0.25 to
+   3Fh; a scale of 2 holds FFh, and takes 40h to 80h, L' not held; a scale of -1 gives 0; a DUDV88 map reads L 1, so a
+   scale of 0.5 halves the texel; luminance 0 leaves it. The span compiler refuses a stage sampling L6V5U5 itself, as
+   the GPU backends do. */
+static void
+test_bump_luminance(void)
+{
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       texel; /* of the map */
+        int            luminance;
+        float          scale, offset;
+        float          t; /* row 0: FFh a channel moved onto; row 2: 40h */
+        uint32_t       want;
+    } cases[] = {
+        { GFX3D_FMT_DUDV88, 64,                0, 0.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, 8,                 0, 0.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 0.5f,  0.0f,  0.125f, 0x7f7f7f7f },
+        { GFX3D_FMT_L6V5U5, 8,                 1, 0.5f,  0.25f, 0.125f, 0x3f3f3f3f },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 2.0f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, 2.0f,  0.0f,  0.625f, 0x80808080 },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    1, -1.0f, 0.0f,  0.125f, 0x00000000 },
+        { GFX3D_FMT_DUDV88, 64,                1, 0.5f,  0.0f,  0.125f, 0x7f7f7f7f },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 8,    0, 0.5f,  0.0f,  0.125f, 0xffffffff },
+        { GFX3D_FMT_L6V5U5, (63 << 10) | 0x18, 0, 0.0f,  0.0f,  0.125f, 0x22222222 }, /* -8: from texel 3 to 1 */
+    };
+    const uint32_t env = 2048;
+    const uint32_t map = 2048 + 64;
+    gfx3d_state_t  st;
+
+    CHECK(gfx3d_bytes_per_pixel(GFX3D_FMT_L6V5U5) == 2);
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_L6V5U5, (63 << 10) | (0x10 << 5) | 0x0f, NULL) == 0xfff800ff);
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_L6V5U5, (1 << 5) | 0x1f, NULL) == 0xff788800);
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.gouraud            = 0;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], env);
+    st.texture[0].format = GFX3D_FMT_ARGB8888;
+    st.texture[0].wrap_s = GFX3D_WRAP_CLAMP; /* a move's sign shows */
+    st.bump.enable       = 1;
+    st.bump.target       = 0;
+    st.bump.coord        = 0;
+    st.bump.matrix[0][0] = 1.0f;
+    st.bump.matrix[1][1] = 1.0f;
+    small_texture(&st.bump.map, map);
+    memset(vram, 0, sizeof(vram));
+    for (unsigned int v = 0; v < 4; v++) /* column u 11h (u + 1) a byte, but column 2: FFh in row 0, 40h in row 2 */
+        for (unsigned int u = 0; u < 4; u++)
+            gfx3d_store_le(vram + env + 4 * (4 * v + u), 4, (u != 2) ? 0x11111111 * (u + 1) : ((v == 2) ? 0x40404040 : 0xffffffff));
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        for (unsigned int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + map + 2 * i, 2, cases[k].texel);
+        st.bump.map.format = cases[k].format;
+        st.bump.luminance  = cases[k].luminance;
+        st.bump.lum_scale  = cases[k].scale;
+        st.bump.lum_offset = cases[k].offset;
+        if (argb8888_at(&st, (cases[k].texel & 0x10) ? 0.875f : 0.125f, cases[k].t) != cases[k].want) {
+            fprintf(stderr, "bump luminance: case %u\n", (unsigned int) k);
+            failures++;
+        }
+    }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.bump.enable = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].format = GFX3D_FMT_DUDV88;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.texture[0].format = GFX3D_FMT_L6V5U5;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
 }
 
 /* The stencil on pixel (1, 1) of 32-bit depth cells: each operation on the stencil test failing, the depth test
@@ -3906,6 +6392,62 @@ test_stipple_and_table_fog(void)
         CHECK(!memcmp(vram, want, sizeof(want)));
         CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) != gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff4080c0)); /* fogged */
     }
+}
+
+/* A raster operation on each bit of the colour as stored (S) and the destination (D): every one of the sixteen of two
+   operands, after the blend and before the write mask. Its read of D counts in the coverage, and the compiled spans
+   leave it to the interpreter. */
+static void
+test_raster_operation(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff4080c0), vertex(16, 0, 0.5f, 0xff4080c0), vertex(0, 16, 0.5f, 0xff4080c0) };
+    const uint32_t       s    = gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff4080c0);
+    const uint32_t       d    = 0x5a3c;
+    uint8_t *const       at   = vram + (1 * WIDTH + 1) * 2;
+
+    state_rgb565(&st);
+    st.gouraud = 0;
+    for (unsigned int t = 0; t < 16; t++) {
+        uint32_t want = 0;
+
+        for (unsigned int b = 0; b < 16; b++)
+            want |= ((t >> ((((s >> b) & 1) << 1) | ((d >> b) & 1))) & 1u) << b;
+        st.rop = (uint8_t) (t * 0x11);
+        gfx3d_store_le(at, 2, d);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(at, 2) == want);
+    }
+
+    /* the blend keeps D, which the operation then takes from itself */
+    st.rop       = 0x66; /* S xor D */
+    st.blend     = 1;
+    st.blend_src = GFX3D_BLEND_ZERO;
+    st.blend_dst = GFX3D_BLEND_ONE;
+    gfx3d_store_le(at, 2, d);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(at, 2) == 0);
+
+    /* the write mask keeps D's bits outside green */
+    st.blend            = 0;
+    st.color_write_mask = 0x07e0;
+    gfx3d_store_le(at, 2, d);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(at, 2) == (((s ^ d) & 0x07e0) | (d & ~0x07e0u)));
+
+    st.color_write_mask = 0xffffffff;
+    CHECK(gfx3d_coverage_of(&st, 1).bytes == 2 + 2);
+    st.rop = 0x33; /* not S: D unread */
+    CHECK(gfx3d_coverage_of(&st, 1).bytes == 2);
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.rop = GFX3D_ROP_SRCCOPY;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
 }
 
 /* Glide's GR_BLEND_PREFOG_COLOR: the destination 0xff8040c0 weighed by the source as it was before the fog, 0x80 on
@@ -4453,6 +6995,696 @@ test_blend_ops(void)
     CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
 }
 
+/* The constant factors weigh by the state's blend_color as EXT_blend_color weighs: the source 0x80ff4080 and the
+   destination 0xc080c0ff by the constant 0x40206080, each channel its own (r 0xff by 0x20 is 0x20, by 0xdf 0xdf), or
+   its alpha 0x40 in every channel; under both arithmetics alike. A reset state's constant is 0, which weighs as
+   GFX3D_BLEND_ZERO. The x86-64 compiler compiles them; the arm64 one leaves them to the interpreter. */
+static void
+test_blend_constant(void)
+{
+    static const struct {
+        gfx3d_blend_t src;
+        gfx3d_blend_t dst;
+        uint32_t      want;
+    } pairs[] = {
+        { GFX3D_BLEND_CONST_COLOR,     GFX3D_BLEND_INV_CONST_COLOR, 0xb09090bf },
+        { GFX3D_BLEND_CONST_ALPHA,     GFX3D_BLEND_INV_CONST_ALPHA, 0xb0a0a0df },
+        { GFX3D_BLEND_INV_CONST_COLOR, GFX3D_BLEND_CONST_ALPHA,     0x90ff5880 },
+        { GFX3D_BLEND_INV_CONST_ALPHA, GFX3D_BLEND_CONST_COLOR,     0x90cf78e0 }
+    };
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(8, 0, 0, 0x80ff4080), vertex(0, 8, 0, 0x80ff4080) };
+    const uint32_t       at   = (1 * WIDTH + 1) * 4;
+
+    state_rgb565(&st);
+    CHECK(st.blend_color == 0);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_CONST_COLOR;
+    st.blend_dst          = GFX3D_BLEND_ONE;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0xc080c0ff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + at, 4) == 0xc080c0ff);
+
+    st.blend_color = 0x40206080;
+    for (int arithmetic = GFX3D_BLEND_TERMS; arithmetic <= GFX3D_BLEND_SUM_ONCE; arithmetic++)
+        for (size_t i = 0; i < (sizeof(pairs) / sizeof(pairs[0])); i++) {
+            st.blend_arithmetic = (gfx3d_blend_arithmetic_t) arithmetic;
+            st.blend_src        = pairs[i].src;
+            st.blend_dst        = pairs[i].dst;
+            memset(vram, 0, sizeof(vram));
+            gfx3d_store_le(vram + at, 4, 0xc080c0ff);
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            CHECK(gfx3d_load_le(vram + at, 4) == pairs[i].want);
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+    }
+#endif
+}
+
+/* The signed operations add the source to the destination, or take it away, as a two's complement byte, the factors
+   unread, each channel held to 0-255 or wrapped: as nxdk_pgraph_tests' SignedAdd and SignedReverseSubtract read them
+   on the NV2A, the destination 0xffc08040 under sources of 0x01, 0xff, 0x7f and 0x80 on every channel. Each draw is
+   held before the next (SignedAddOrder). No compiler takes them: the interpreter draws them for the JIT. */
+static void
+test_blend_signed(void)
+{
+    static const uint32_t sources[4] = { 0x01010101, 0xffffffff, 0x7f7f7f7f, 0x80808080 };
+    static const struct {
+        gfx3d_blend_op_t op;
+        int              wrap;
+        uint32_t         want[4];
+    } cases[] = {
+        { GFX3D_BLEND_OP_ADD_SIGNED,              0, { 0xffc18141, 0xfebf7f3f, 0xffffffbf, 0x7f400000 } },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0, { 0xfebf7f3f, 0xffc18141, 0x80410100, 0xffffffc0 } },
+        { GFX3D_BLEND_OP_ADD_SIGNED,              1, { 0x00c18141, 0xfebf7f3f, 0x7e3fffbf, 0x7f4000c0 } },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 1, { 0xfebf7f3f, 0x00c18141, 0x804101c1, 0x7f4000c0 } }
+    };
+    static const gfx3d_blend_t factors[3][2] = {
+        { GFX3D_BLEND_ONE,       GFX3D_BLEND_ONE           },
+        { GFX3D_BLEND_ZERO,      GFX3D_BLEND_ZERO          },
+        { GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA }
+    };
+    const uint32_t at = (1 * WIDTH + 1) * 4;
+    gfx3d_state_t  st;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    for (size_t c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++)
+        for (size_t f = 0; f < 3; f++)
+            for (size_t i = 0; i < 4; i++) {
+                const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, sources[i]), vertex(8, 0, 0, sources[i]),
+                                              vertex(0, 8, 0, sources[i]) };
+
+                st.blend_op   = cases[c].op;
+                st.blend_wrap = cases[c].wrap;
+                st.blend_src  = factors[f][0];
+                st.blend_dst  = factors[f][1];
+                memset(vram, 0, sizeof(vram));
+                gfx3d_store_le(vram + at, 4, 0xffc08040);
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                if (gfx3d_load_le(vram + at, 4) != cases[c].want[i]) {
+                    fprintf(stderr, "signed blend op %d wrap %d factors %zu source %08x: %08x, want %08x\n", st.blend_op,
+                            st.blend_wrap, f, sources[i], gfx3d_load_le(vram + at, 4), cases[c].want[i]);
+                    failures++;
+                }
+            }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.blend_wrap = 0;
+        st.blend_src  = GFX3D_BLEND_ONE;
+        st.blend_dst  = GFX3D_BLEND_ONE;
+        st.blend_op   = GFX3D_BLEND_OP_ADD;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.blend_op = GFX3D_BLEND_OP_ADD_SIGNED;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.blend_op = GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Signed blends drawn over one another by a renderer, compiled or not and on four threads, each held before the next:
+   destination 0xfe, then 0x02 and 0xfe added (0xfd, nxdk_pgraph_tests' SignedAddOrder strip 4), and 0x01 less 0x02
+   and then 0xfe (0x02, SignedReverseSubtractOrder strip 0), as the interpreter draws them one by one. */
+static void
+test_renderer_blend_signed(void)
+{
+    static uint8_t     expected[sizeof(vram)];
+    gfx3d_renderer_t  *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    static const struct {
+        gfx3d_blend_op_t op;
+        uint32_t         destination, first, second, want;
+    } strips[2] = {
+        { GFX3D_BLEND_OP_ADD_SIGNED,              0xfefefefe, 0x02020202, 0xfefefefe, 0xfdfdfdfd },
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT_SIGNED, 0x01010101, 0x02020202, 0xfefefefe, 0x02020202 }
+    };
+    gfx3d_state_t st;
+
+    if (!renderer)
+        return;
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_ONE;
+    st.blend_dst          = GFX3D_BLEND_ONE;
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0, sizeof(vram));
+        if (pass) {
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        }
+        for (int s = 0; s < 2; s++) /* a strip of 16 columns each */
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 16 * s; x < 16 * s + 16; x++)
+                    gfx3d_store_le(vram + (y * WIDTH + x) * 4, 4, strips[s].destination);
+        for (int s = 0; s < 2; s++) {
+            const float    x0        = (float) (16 * s);
+            const uint32_t colors[2] = { strips[s].first, strips[s].second };
+
+            st.blend_op = strips[s].op;
+            for (int k = 0; k < 2; k++) {
+                const gfx3d_vertex_t v[3] = { vertex(x0, 0, 0, colors[k]), vertex(x0 + 16, 0, 0, colors[k]),
+                                              vertex(x0, 16, 0, colors[k]) };
+
+                if (pass)
+                    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            }
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else {
+            CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == strips[0].want);
+            CHECK(gfx3d_load_le(vram + (1 * WIDTH + 17) * 4, 4) == strips[1].want);
+            memcpy(expected, vram, sizeof(vram));
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* Targets of a colour's red, its blue, or its green above its blue (ATI's R8, NVIDIA's B8 and G8B8): what a draw stores
+   of 0x80c0a060; 0x10203040 added to a destination of 40h in each byte; and, with the source weighed by one less the
+   destination's alpha, the destination kept, for the alpha these targets lack reads FFh. The span compiler refuses
+   them. */
+static void
+test_target_channels(void)
+{
+    static const struct {
+        gfx3d_format_t format;
+        unsigned int   bytes;
+        uint32_t       drawn, read, destination, added;
+    } targets[] = {
+        { GFX3D_FMT_R8,   1, 0xc0,   0xffc0ffff, 0x40,   0x60   },
+        { GFX3D_FMT_B8,   1, 0x60,   0xffffff60, 0x40,   0x80   },
+        { GFX3D_FMT_G8B8, 2, 0xa060, 0xffffa060, 0x4040, 0x7080 }
+    };
+    gfx3d_state_t st;
+
+    for (size_t t = 0; t < (sizeof(targets) / sizeof(targets[0])); t++) {
+        const unsigned int bytes = targets[t].bytes;
+        const uint32_t     at    = (1 * WIDTH + 1) * bytes;
+
+        CHECK(gfx3d_bytes_per_pixel(targets[t].format) == bytes);
+        CHECK(gfx3d_pack_color(targets[t].format, 0x80c0a060) == targets[t].drawn);
+        CHECK(gfx3d_unpack_color(targets[t].format, targets[t].drawn, NULL) == targets[t].read);
+        for (int c = 0; c < 3; c++) {
+            const uint32_t       color = c ? 0x10203040 : 0x80c0a060;
+            const uint32_t       want  = (c == 0) ? targets[t].drawn : ((c == 1) ? targets[t].added : targets[t].destination);
+            const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0, color), vertex(8, 0, 0, color), vertex(0, 8, 0, color) };
+
+            state_rgb565(&st);
+            st.color_format       = targets[t].format;
+            st.color_buffer.pitch = WIDTH * bytes;
+            st.gouraud            = 0;
+            st.blend              = c != 0;
+            st.blend_src          = (c == 2) ? GFX3D_BLEND_INV_DST_ALPHA : GFX3D_BLEND_ONE;
+            st.blend_dst          = GFX3D_BLEND_ONE;
+            memset(vram, 0, sizeof(vram));
+            gfx3d_store_le(vram + at, bytes, c ? targets[t].destination : 0);
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            if (gfx3d_load_le(vram + at, bytes) != want) {
+                fprintf(stderr, "target format %d case %d: %x, want %x\n", targets[t].format, c,
+                        gfx3d_load_le(vram + at, bytes), want);
+                failures++;
+            }
+        }
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+        {
+            gfx3d_jit_layout_t layout;
+
+            st.color_format = GFX3D_FMT_ARGB8888;
+            CHECK(gfx3d_jit_covered(&st, &layout));
+            st.color_format = targets[t].format;
+            CHECK(!gfx3d_jit_covered(&st, &layout));
+        }
+#endif
+    }
+}
+
+/* Shaded triangles blended over one another into each of those targets by a renderer, compiled or not and on four
+   threads, as the interpreter draws them. */
+static void
+test_renderer_target_channels(void)
+{
+    static const gfx3d_format_t formats[3] = { GFX3D_FMT_R8, GFX3D_FMT_B8, GFX3D_FMT_G8B8 };
+    static uint8_t              expected[sizeof(vram)];
+    gfx3d_renderer_t           *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t               st;
+
+    if (!renderer)
+        return;
+    for (size_t f = 0; f < 3; f++) {
+        state_rgb565(&st);
+        st.color_format       = formats[f];
+        st.color_buffer.pitch = WIDTH * gfx3d_bytes_per_pixel(formats[f]);
+        st.blend              = 1;
+        st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+        for (int pass = 0; pass < 3; pass++) {
+            gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+            memset(vram, 0x5a, sizeof(vram));
+            for (int k = 0; k < 4; k++) {
+                const gfx3d_vertex_t v[3] = { vertex((float) (3 * k), 0, 0, 0x80ff4020 + 0x10203 * k),
+                                              vertex(31, (float) (5 * k), 0, 0x40206080),
+                                              vertex(0, 31, 0, 0xc01080f0 - 0x30000 * k) };
+
+                if (pass)
+                    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                else
+                    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            }
+            if (pass) {
+                gfx3d_synchronize(renderer);
+                CHECK(!memcmp(vram, expected, sizeof(vram)));
+            } else
+                memcpy(expected, vram, sizeof(vram));
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* A pixel of a smoothed draw into an ARGB8888 target of colour ff102030: n of its sixteenths held, alpha
+   (255 * n + 8) / 16, none drawn 0. */
+static uint32_t
+smooth_pixel(unsigned int n)
+{
+    return n ? ((((255 * n + 8) >> 4) << 24) | 0x102030) : 0;
+}
+
+/* Fails where the pixels of a smoothed draw differ from the sixteenths each holds. */
+static void
+check_smoothed(const char *name, const int (*at)[3], size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t got = gfx3d_load_le(vram + (at[i][1] * WIDTH + at[i][0]) * 4, 4);
+
+        if (got != smooth_pixel((unsigned int) at[i][2])) {
+            fprintf(stderr, "smooth %s at %d,%d: %08x, want %08x\n", name, at[i][0], at[i][1], got, smooth_pixel((unsigned int) at[i][2]));
+            failures++;
+        }
+    }
+}
+
+/* A flat ARGB8888 state smoothing the primitives of the bits. */
+static void
+state_smooth(gfx3d_state_t *st, uint8_t smooth)
+{
+    state_rgb565(st);
+    st->color_format       = GFX3D_FMT_ARGB8888;
+    st->color_buffer.pitch = WIDTH * 4;
+    st->gouraud            = 0;
+    st->dest_alpha         = GFX3D_DEST_ALPHA_RESULT;
+    st->smooth             = smooth;
+}
+
+/* Smoothing, each pixel's alpha weighed by the sixteenths of it a primitive holds: the hypotenuse of (0, 0), (8, 0),
+   (0, 8) holds 6 of the pixels it crosses; a line along y = 4.25 4 of row 3's and 12 of row 4's, none past its ends;
+   one 2 wide along y = 4.5 8, 16 and 8, one under 1 wide as one 1 wide; a point of size 2 at (4, 4) 13 of each pixel about it. Two triangles sharing
+   an edge, wound either way, hold each sample on it once, so that their sixteenths add to 16. The alpha test sees the
+   weighed alpha; smoothing of other primitives leaves a triangle as it was; the span compiler takes a smoothing state,
+   whose smoothed primitives the interpreter draws. */
+static void
+test_smooth(void)
+{
+    static const int triangle[][3] = {
+        { 1, 1, 16 },
+        { 3, 4, 6  },
+        { 4, 3, 6  },
+        { 0, 7, 6  },
+        { 7, 0, 6  },
+        { 4, 4, 0  },
+        { 7, 7, 0  }
+    };
+    static const int line[][3] = {
+        { 3,  3, 4  },
+        { 3,  4, 12 },
+        { 9,  4, 12 },
+        { 1,  4, 0  },
+        { 10, 4, 0  },
+        { 3,  5, 0  }
+    };
+    static const int wide[][3] = {
+        { 3, 2, 0  },
+        { 3, 3, 8  },
+        { 3, 4, 16 },
+        { 3, 5, 8  },
+        { 3, 6, 0  }
+    };
+    static const int point[][3] = {
+        { 3, 3, 13 },
+        { 4, 3, 13 },
+        { 3, 4, 13 },
+        { 4, 4, 13 },
+        { 2, 3, 0  },
+        { 5, 4, 0  },
+        { 4, 5, 0  }
+    };
+    static const int tested[][3] = {
+        { 1, 1, 16 },
+        { 3, 4, 0  }
+    };
+    static uint8_t       unsmoothed[sizeof(vram)];
+    const uint32_t       color = 0xff102030;
+    const gfx3d_vertex_t t[3]  = { vertex(0, 0, 0, color), vertex(8, 0, 0, color), vertex(0, 8, 0, color) };
+    gfx3d_state_t        st;
+
+    state_smooth(&st, GFX3D_SMOOTH_POLYGONS);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    check_smoothed("triangle", triangle, sizeof(triangle) / sizeof(triangle[0]));
+
+    st.alpha_test = 1;
+    st.alpha_func = GFX3D_CMP_GREATER;
+    st.alpha_ref  = 100;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    check_smoothed("alpha tested", tested, sizeof(tested) / sizeof(tested[0]));
+
+    {
+        /* a square of two triangles, the second wound the other way, its alpha 16 a sixteenth each */
+        const gfx3d_vertex_t s[4] = { vertex(0, 0, 0, 0x10000000), vertex(8, 0, 0, 0x10000000), vertex(0, 8, 0, 0x10000000),
+                                      vertex(8, 8, 0, 0x10000000) };
+        uint8_t              first[8][8];
+
+        state_smooth(&st, GFX3D_SMOOTH_POLYGONS);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &s[0], &s[1], &s[2], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                first[y][x] = vram[(y * WIDTH + x) * 4 + 3];
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &s[1], &s[2], &s[3], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                if (first[y][x] + vram[(y * WIDTH + x) * 4 + 3] != 16) {
+                    fprintf(stderr, "smooth shared edge at %d,%d: %d + %d sixteenths\n", x, y, first[y][x], vram[(y * WIDTH + x) * 4 + 3]);
+                    failures++;
+                }
+    }
+
+    {
+        const gfx3d_vertex_t a = vertex(2, 4.25f, 0, color);
+        const gfx3d_vertex_t b = vertex(10, 4.25f, 0, color);
+        const gfx3d_vertex_t c = vertex(2, 4.5f, 0, color);
+        const gfx3d_vertex_t d = vertex(10, 4.5f, 0, color);
+        const gfx3d_vertex_t p = vertex(4, 4, 0, color);
+
+        state_smooth(&st, GFX3D_SMOOTH_LINES);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_line(&mem, &st, &a, &b, 0, 0.5f);
+        check_smoothed("line", line, sizeof(line) / sizeof(line[0]));
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_wide_line(&mem, &st, &c, &d, 2.0f, 0.5f);
+        check_smoothed("wide line", wide, sizeof(wide) / sizeof(wide[0]));
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_wide_line(&mem, &st, &a, &b, 0.5f, 0.5f);
+        check_smoothed("line under 1 wide", line, sizeof(line) / sizeof(line[0]));
+        state_smooth(&st, GFX3D_SMOOTH_POINTS);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_smooth_point(&mem, &st, &p, 2.0f, 0.5f, NULL);
+        check_smoothed("point", point, sizeof(point) / sizeof(point[0]));
+    }
+
+    state_smooth(&st, 0);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    memcpy(unsmoothed, vram, sizeof(vram));
+    st.smooth = GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+    CHECK(!memcmp(vram, unsmoothed, sizeof(vram)));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.smooth = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.smooth = GFX3D_SMOOTH_POLYGONS | GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POINTS;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Fails where the pixels of a smoothed line under a stipple start differ, of rows y0 on, from those holding the
+   sixteenths of held at walked pixel i, x = from + i * step, of the 8 the stipple draws, and none at the others. */
+static void
+check_smooth_stippled(const char *name, const gfx3d_line_stipple_t *start, int from, int step, int y0, const int *held,
+                      int rows)
+{
+    for (int i = 0; i < 8; i++)
+        for (int r = 0; r < rows; r++) {
+            const int      x    = from + i * step;
+            const uint32_t got  = gfx3d_load_le(vram + ((y0 + r) * WIDTH + x) * 4, 4);
+            const uint32_t want = smooth_pixel(stipple_bit(start, (unsigned int) i) ? (unsigned int) held[r] : 0);
+
+            if (got != want) {
+                fprintf(stderr, "smooth stippled %s at %d,%d: %08x, want %08x\n", name, x, y0 + r, got, want);
+                failures++;
+            }
+        }
+}
+
+/* A smoothed line under a stipple holds the samples of the pieces the stipple draws, piece i those i to i + 1 major
+   pixels along it from its first end, as the unsmoothed line draws walked pixel i: one along y = 4.25 from x = 2 to 10
+   and back, one 2 wide along y = 4.5, in memory and by a renderer, compiled or not and on four threads, which moves the
+   stipple on past the line's 8 walked pixels. */
+static void
+test_smooth_stipple(void)
+{
+    static const gfx3d_line_stipple_t start   = { 0x5b3, 12, 2, 3, 1 };
+    static const int                  thin[2] = { 4, 12 };
+    static const int                  wide[3] = { 8, 16, 8 };
+    const uint32_t                    color   = 0xff102030;
+    const gfx3d_vertex_t              a       = vertex(2, 4.25f, 0, color);
+    const gfx3d_vertex_t              b       = vertex(10, 4.25f, 0, color);
+    const gfx3d_vertex_t              c       = vertex(2, 4.5f, 0, color);
+    const gfx3d_vertex_t              d       = vertex(10, 4.5f, 0, color);
+    gfx3d_renderer_t                 *renderer;
+    gfx3d_state_t                     st;
+
+    state_smooth(&st, GFX3D_SMOOTH_LINES);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_line(&mem, &st, &a, &b, 0, 0.5f, &start);
+    check_smooth_stippled("line", &start, 2, 1, 3, thin, 2);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_line(&mem, &st, &b, &a, 0, 0.5f, &start);
+    check_smooth_stippled("line back", &start, 9, -1, 3, thin, 2);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_stippled_wide_line(&mem, &st, &c, &d, 2.0f, 0.5f, &start);
+    check_smooth_stippled("wide line", &start, 2, 1, 3, wide, 3);
+
+    renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    if (!renderer)
+        return;
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_line_stipple_t s = start;
+        gfx3d_line_stipple_t past;
+
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_stippled_line(renderer, &st, &a, &b, 0, 0.5f, &s);
+        gfx3d_synchronize(renderer);
+        check_smooth_stippled("renderer line", &start, 2, 1, 3, thin, 2);
+        stipple_after(&start, 8, &past);
+        CHECK((s.position == past.position) && (s.repeated == past.repeated));
+        s = start;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_stippled_wide_line(renderer, &st, &c, &d, 2.0f, 0.5f, &s);
+        gfx3d_synchronize(renderer);
+        check_smooth_stippled("renderer wide line", &start, 2, 1, 3, wide, 3);
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* Smoothed triangles, lines, wide lines and points blended over one another by a renderer, compiled or not and on four
+   threads, as the interpreter draws them; and under a state smoothing only the others, triangles and the square of a
+   point under polygon smoothing alone, as without smoothing. */
+static void
+test_renderer_smooth(void)
+{
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_state_t     apart;
+    gfx3d_state_t     squares;
+    gfx3d_state_t     plain;
+
+    if (!renderer)
+        return;
+    state_smooth(&st, GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES | GFX3D_SMOOTH_POLYGONS);
+    st.gouraud     = 1;
+    st.blend       = 1;
+    st.blend_src   = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst   = GFX3D_BLEND_INV_SRC_ALPHA;
+    apart          = st;
+    apart.smooth   = GFX3D_SMOOTH_POINTS | GFX3D_SMOOTH_LINES;
+    squares        = st;
+    squares.smooth = GFX3D_SMOOTH_POLYGONS;
+    plain          = st;
+    plain.smooth   = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        memset(vram, 0x5a, sizeof(vram));
+        for (int k = 0; k < 4; k++) {
+            const gfx3d_vertex_t v[3] = { vertex(0.3f + (float) (3 * k), 0.6f, 0, 0x80ff4020 + 0x10203 * k),
+                                          vertex(30.7f, 0.2f + (float) (5 * k), 0, 0x40206080),
+                                          vertex(0.1f, 30.9f, 0, 0xc01080f0 - 0x30000 * k) };
+            const gfx3d_vertex_t p    = vertex(5.5f + (float) (6 * k), 20.25f, 0, 0xe0c08040);
+            const gfx3d_vertex_t q    = vertex(4.5f + (float) (7 * k), 27.25f, 0, 0xc0408020);
+
+            if (pass) {
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_line(renderer, &st, &v[0], &v[1], 0, 0.5f);
+                gfx3d_wide_line(renderer, &st, &v[1], &v[2], 2.5f, 0.5f);
+                gfx3d_point(renderer, &st, &p, 3.0f, 0.5f);
+                gfx3d_draw(renderer, &apart, &v[2], &v[1], &q, 0.5f);
+                gfx3d_point(renderer, &squares, &q, 3.0f, 0.5f);
+            } else {
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_draw_line(&mem, &st, &v[0], &v[1], 0, 0.5f);
+                gfx3d_draw_wide_line(&mem, &st, &v[1], &v[2], 2.5f, 0.5f);
+                gfx3d_draw_smooth_point(&mem, &st, &p, 3.0f, 0.5f, NULL);
+                gfx3d_draw_triangle(&mem, &plain, &v[2], &v[1], &q, 0.5f);
+                gfx3d_point(renderer, &plain, &q, 3.0f, 0.5f);
+                gfx3d_synchronize(renderer);
+            }
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* Every constant factor against every factor the compiler compiles, either way round, each operation, wrapped or
+   clamped, under both arithmetics and products and through the four-pixel loop and the one of single pixels (a
+   destination key that keys nothing), into every target format, draws as the interpreter draws it on x86-64. A state
+   of another constant is another span. */
+static void
+test_jit_blend_constant(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888 };
+    gfx3d_jit_t                *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t              v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff8000);
+    v[1] = vertex(40, 2, 0.6f, 0xf000ff40);
+    v[2] = vertex(3, 30, 0.9f, 0x8040a0ff);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (int k = GFX3D_BLEND_CONST_COLOR; k <= GFX3D_BLEND_INV_CONST_ALPHA; k++)
+            for (int other = GFX3D_BLEND_ZERO; other <= GFX3D_BLEND_INV_CONST_ALPHA; other++)
+                for (int side = 0; side < 2; side++) {
+                    const uint32_t bpp    = gfx3d_bytes_per_pixel(formats[f]);
+                    const int      single = (k + other + side) & 1;
+                    gfx3d_state_t  st;
+                    int            match;
+
+                    if (other == GFX3D_BLEND_PREFOG_COLOR)
+                        continue; /* never compiled */
+                    gfx3d_state_reset(&st);
+                    st.color_format       = formats[f];
+                    st.color_buffer.pitch = 64 * bpp;
+                    st.clip_right         = 64;
+                    st.clip_bottom        = 64;
+                    st.gouraud            = 1;
+                    st.blend              = 1;
+                    st.blend_src          = (gfx3d_blend_t) (side ? other : k);
+                    st.blend_dst          = (gfx3d_blend_t) (side ? k : other);
+                    st.blend_op           = (gfx3d_blend_op_t) ((k + other) % 5);
+                    st.blend_wrap         = (other >> 1) & 1;
+                    st.blend_color        = 0x40206080u + (uint32_t) (other * 0x0b170d05);
+                    st.dither             = (other & 1) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+                    if (single) {
+                        st.blend_product    = (gfx3d_product_t) (other % 3);
+                        st.blend_arithmetic = (gfx3d_blend_arithmetic_t) ((other >> 2) & 1);
+                        st.dest_key.mode    = GFX3D_KEY_NOT_EQUAL;
+                        st.dest_key.mask    = 0;
+                    }
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+                    CHECK(gfx3d_jit_soa(&st) == !single);
+#endif
+                    match = compiled_draw_matches(jit, &st, v);
+                    if ((match == 0) || (defined_x86_64_jit() && (match != 1))) {
+                        fprintf(stderr, "compiled constant blend %s: format %d factors %d %d op %d single %d\n",
+                                match ? "not compiled" : "differs", formats[f], st.blend_src, st.blend_dst, st.blend_op, single);
+                        failures++;
+                    }
+                }
+    gfx3d_jit_close(jit);
+}
+
+/* Draws alike but for their blend constant, by a renderer's compiler and its four threads, draw each by its own
+   constant: as the interpreter draws them one by one. */
+static void
+test_renderer_blend_constant(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(40, 0, 0, 0x80ff4080), vertex(0, 40, 0, 0x80ff4080) };
+
+    if (!renderer)
+        return;
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_CONST_COLOR;
+    st.blend_dst          = GFX3D_BLEND_INV_CONST_ALPHA;
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0x5a, sizeof(vram));
+        if (pass) {
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        }
+        for (uint32_t i = 0; i < 8; i++) {
+            st.blend_color = 0x40206080u + i * 0x1c0b2913u;
+            if (pass)
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        if (pass) {
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        } else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* The alpha planes, blended by and adding to the destination alpha in the depth words, draw as the interpreter draws
    them: the host's compiler leaves them to the interpreter. */
 static void
@@ -4729,6 +7961,69 @@ test_jit_lod_rules(void)
             v[k].lod[0]        = 0.75f;
         }
         CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    }
+    gfx3d_jit_close(jit);
+}
+
+/* A level of detail held to min_lod draws as the interpreter draws it, under the footprint's rule and the triangle's,
+   mipmaps linear or nearest, triangles minified and magnified: the host's compiler holds it itself. Held past the last
+   level, every triangle draws otherwise than unheld. */
+static void
+test_jit_min_lod(void)
+{
+    static const float min_lods[3] = { 0.5f, 1.25f, 2.75f };
+    static uint8_t     unheld[sizeof(compiled_expected)];
+    gfx3d_jit_t       *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t      st;
+    gfx3d_vertex_t     v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (int c = 0; c < 8; c++) {
+        const float span = (c & 4) ? 0.1f : 1.0f; /* minified, or magnified */
+
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch = 64 * 4;
+        st.clip_right         = 64;
+        st.clip_bottom        = 64;
+        st.textures           = 1;
+        gfx3d_texture_reset(&st.texture[0]);
+        st.texture[0].format          = GFX3D_FMT_ARGB8888;
+        st.texture[0].log2_width      = 4;
+        st.texture[0].log2_height     = 4;
+        st.texture[0].levels          = 3;
+        st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+        st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 1024;
+        st.texture[0].level_offset[2] = COMPILED_BUFFER * 2 + 1024 + 256;
+        st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+        st.texture[0].mip_filter      = (c & 1) ? GFX3D_MIP_NEAREST : GFX3D_MIP_LINEAR;
+        st.texture[0].lod_rule        = (c & 2) ? GFX3D_LOD_TRIANGLE_W : GFX3D_LOD_FOOTPRINT;
+        st.texture_function           = GFX3D_TEX_REPLACE;
+        v[0]                          = vertex(0, 0, 0.5f, 0xff20c040);
+        v[1]                          = vertex(48, 3, 0.5f, 0xff40a020);
+        v[2]                          = vertex(2, 44, 0.5f, 0xff802010);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = (0.3f + 1.7f * (float) k) * span;
+            v[k].attr.tex[0].t = (2.6f - 1.1f * (float) k) * span;
+            v[k].attr.tex[0].w = 0.4f + 0.4f * (float) k;
+            v[k].lod[0]        = (c & 4) ? -2.0f : 0.25f;
+        }
+        CHECK(compiled_draw_matches(jit, &st, v) == 1);
+        memcpy(unheld, compiled_expected, sizeof(unheld));
+        for (int m = 0; m < 3; m++) {
+            st.texture[0].min_lod = min_lods[m];
+            if (compiled_draw_matches(jit, &st, v) != 1) {
+                fprintf(stderr, "min_lod %g case %d: compiled differs\n", min_lods[m], c);
+                failures++;
+            }
+        }
+        CHECK(memcmp(compiled_expected, unheld, sizeof(unheld)) != 0);
     }
     gfx3d_jit_close(jit);
 }
@@ -5082,6 +8377,7 @@ test_jit_cells_triangle_w_order(void)
     if (!jit)
         return;
     compiled_init();
+    memset(order, 0, sizeof(order));
     for (int iter = 0; iter < 600; iter++) {
         gfx3d_state_t    st;
         gfx3d_texture_t *tex = &st.texture[0];
@@ -5466,6 +8762,727 @@ test_fog_preset(void)
     CHECK(wrong == 0);
 }
 
+/* The attributes' pad is unread: a triangle, a line and a wide line draw the same bytes whatever the vertices' pad
+   holds, NaN too, in a draw that steps every float, its fog from W. */
+static void
+test_attr_pad_unread(void)
+{
+    static uint8_t first[sizeof(vram)];
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff336699), vertex(20, 2, 0.5f, 0xff996633), vertex(3, 18, 0.5f, 0xff669933) };
+
+    state_rgb565(&st);
+    st.fog            = 1;
+    st.fog_color      = 0x00ff00;
+    st.fog_from_table = GFX3D_FOG_TABLE_W;
+    for (int i = 0; i < 64; i++)
+        st.fog_table[i] = (uint8_t) (i * 4);
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 3; i++) {
+            v[i].attr.w   = 0.25f * (float) (i + 1);
+            v[i].attr.pad = pass ? NAN : 0.0f;
+        }
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_line(&mem, &st, &v[1], &v[2], 1, 0.5f);
+        gfx3d_draw_wide_line(&mem, &st, &v[0], &v[2], 3.0f, 0.5f);
+        if (!pass)
+            memcpy(first, vram, sizeof(first));
+    }
+    CHECK(!memcmp(vram, first, sizeof(vram)));
+}
+
+/* A draw steps the attributes' first floats it reads, four at a time: the shared nine and a stage's coordinates each,
+   so a draw of two stages or fewer steps no more than the span compiler's 16 floats, nor a bump map's slot past them;
+   a third stage, or w for a W depth or W fog, steps them all. */
+static void
+test_attr_floats(void)
+{
+    gfx3d_state_t st;
+
+    state_rgb565(&st);
+    CHECK(gfx3d_attr_floats(&st) == 12);
+    st.textures = 1;
+    CHECK(gfx3d_attr_floats(&st) == 12);
+    st.textures = 2;
+    CHECK(gfx3d_attr_floats(&st) == 16);
+    st.textures = 3;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+
+    st.textures    = 1;
+    st.bump.enable = 1;
+    st.bump.coord  = 1;
+    CHECK(gfx3d_attr_floats(&st) == 16);
+    st.bump.coord = 2;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+
+    state_rgb565(&st);
+    st.depth_source = GFX3D_DEPTH_W_FLOAT16;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+    state_rgb565(&st);
+    st.fog_from_table = GFX3D_FOG_TABLE_W;
+    CHECK(gfx3d_attr_floats(&st) == GFX3D_ATTR_FLOATS);
+}
+
+/* Three texture stages, as the Radeon R100's units: stage 2 samples its own texture at its own coordinates, here s
+   down and t across, and each stage adds its texel to the next's output, so a pixel holds stage 0's blue and stage 2's
+   map transposed, with and without perspective. The span compiler leaves the draw to the interpreter but compiles it
+   with two stages; its footprint holds the third texture and its coverage the third texel. */
+static void
+test_three_textures(void)
+{
+    const uint32_t tex[3] = { 2048, 2048 + 64, 2048 + 128 };
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[4];
+
+    for (int perspective = 0; perspective < 2; perspective++) {
+        int wrong = 0;
+
+        memset(vram, 0, sizeof(vram));
+        bump_maps(tex[2], tex[1], 0, 0, 0, 0); /* the map on texture 2, texture 1 black */
+        for (int i = 0; i < 16; i++) {
+            vram[tex[0] + i * 2]     = 0x1f; /* blue */
+            vram[tex[0] + i * 2 + 1] = 0x00;
+        }
+        state_rgb565(&st);
+        st.clip_bottom = 16;
+        st.textures    = 3;
+        st.perspective = perspective;
+        for (int i = 0; i < 3; i++)
+            small_texture(&st.texture[i], tex[i]);
+        st.combine                 = 1;
+        st.combiner.stage[2].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        for (int i = 0; i < 2; i++) {
+            st.combiner.stage[i].rgb   = pass_of(GFX3D_SOURCE_NEXT_STAGE);
+            st.combiner.stage[i].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        }
+        st.combiner.color.rgb = pass_of(GFX3D_SOURCE_TEXTURE);
+        for (int i = 0; i < 3; i++)
+            st.combiner.stage[i].alpha = st.combiner.stage[i].rgb;
+        st.combiner.color.alpha = st.combiner.color.rgb;
+        for (int i = 0; i < 4; i++) {
+            v[i]               = vertex((float) ((i & 1) * 16), (float) ((i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (float) (i & 1);
+            v[i].attr.tex[0].t = (float) (i >> 1);
+            v[i].attr.tex[1]   = v[i].attr.tex[0];
+            v[i].attr.tex[2].s = (float) (i >> 1);
+            v[i].attr.tex[2].t = (float) (i & 1);
+            v[i].attr.tex[2].w = 1.0f;
+        }
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                wrong += pixel(x, y) != (env_texel(y >> 2, x >> 2) | 0x1f);
+        CHECK(!wrong);
+    }
+
+    {
+        gfx3d_extent_t writes[2];
+        gfx3d_extent_t reads[GFX3D_DRAW_READS];
+        unsigned int   nreads = 0;
+        int            held   = 0;
+
+        gfx3d_draw_footprint(&st, sizeof(vram), 0, 0, 15, 15, writes, reads, &nreads);
+        for (unsigned int i = 0; i < nreads; i++)
+            held |= (reads[i].offset <= tex[2]) && ((reads[i].offset + reads[i].size) >= (tex[2] + 32));
+        CHECK(held);
+        CHECK(gfx3d_coverage_of(&st, 1).bytes == 2 + 3 * 2); /* colour and three texels */
+    }
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.textures = 2;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* A cube map at CUBE, its faces CUBE_FACE bytes apart, each 4x4 with three levels: face f's texel (x, y) of level l
+   holds red f + 1, green l and blue 4y + x, so a pixel names the face, level and texel sampled. */
+#define CUBE      2048
+#define CUBE_FACE 64
+
+static uint16_t
+cube_texel(unsigned int f, unsigned int l, unsigned int x, unsigned int y)
+{
+    return (uint16_t) (((f + 1) << 11) | (l << 5) | (4 * y + x));
+}
+
+/* A direction along each face, its face, and the scales each is drawn at: each samples its face's texel (1, 3). */
+static const struct {
+    float        d[3];
+    unsigned int face;
+} cube_faces[] = {
+    { { 1.0f, -0.75f, 0.25f },   0 }, /* +X: s -z, t -y */
+    { { -1.0f, -0.75f, -0.25f }, 1 }, /* -X: s z, t -y */
+    { { -0.25f, 1.0f, 0.75f },   2 }, /* +Y: s x, t z */
+    { { -0.25f, -1.0f, -0.75f }, 3 }, /* -Y: s x, t -z */
+    { { -0.25f, -0.75f, 1.0f },  4 }, /* +Z: s x, t -y */
+    { { 0.25f, -0.75f, -1.0f },  5 }, /* -Z: s -x, t -y */
+};
+static const float cube_scales[] = { 1.0f, 3.0f, 0.5f };
+
+#define CUBE_SCALES     (sizeof(cube_scales) / sizeof(cube_scales[0]))
+#define CUBE_DIRECTIONS (sizeof(cube_faces) / sizeof(cube_faces[0]) * CUBE_SCALES)
+
+/* Direction k of CUBE_DIRECTIONS, into d: face k / CUBE_SCALES's at scale k % CUBE_SCALES. */
+static void
+cube_direction(size_t k, float d[3])
+{
+    for (int i = 0; i < 3; i++)
+        d[i] = cube_faces[k / CUBE_SCALES].d[i] * cube_scales[k % CUBE_SCALES];
+}
+
+static void
+cube_map(gfx3d_texture_t *tex, gfx3d_layout_t layout)
+{
+    static const uint32_t level_offset[3] = { 0, 32, 40 };
+
+    gfx3d_texture_reset(tex);
+    tex->log2_width  = 2;
+    tex->log2_height = 2;
+    tex->levels      = 3;
+    tex->layout      = layout;
+    tex->wrap_s      = GFX3D_WRAP_CLAMP;
+    tex->wrap_t      = GFX3D_WRAP_CLAMP;
+    tex->cube        = 1;
+    for (unsigned int l = 0; l < 3; l++)
+        tex->level_offset[l] = CUBE + level_offset[l];
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        tex->face_offset[f] = f * CUBE_FACE;
+        for (unsigned int l = 0; l < 3; l++)
+            for (unsigned int y = 0; y < (4u >> l); y++)
+                for (unsigned int x = 0; x < (4u >> l); x++) {
+                    const uint32_t i = (layout == GFX3D_LAYOUT_ROWS) ? (y * (4u >> l) + x) : gfx3d_morton_index(layout, x, y, 2 - l, 2 - l);
+
+                    gfx3d_store_le(vram + tex->level_offset[l] + tex->face_offset[f] + 2 * i, 2, cube_texel(f, l, x, y));
+                }
+    }
+}
+
+/* Draws, under st, a 4x4 square at the top left and a line along row 8 whose ends all look along d; returns the
+   square's pixel, the line's in *line. */
+static uint16_t
+cube_drawn(const gfx3d_state_t *st, const float d[3], uint16_t *line)
+{
+    gfx3d_vertex_t v[4];
+
+    memset(vram, 0, PITCH * HEIGHT);
+    for (int i = 0; i < 4; i++) {
+        v[i]               = vertex((float) ((i & 1) * 4), (float) ((i >> 1) * 4), 0.0f, 0xffffffff);
+        v[i].attr.tex[0].s = d[0];
+        v[i].attr.tex[0].t = d[1];
+        v[i].attr.tex[0].w = d[2];
+    }
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&mem, st, &v[1], &v[3], &v[2], 0.5f);
+    v[0].y = 8.5f;
+    v[1].y = 8.5f;
+    gfx3d_draw_line(&mem, st, &v[0], &v[1], 1, 0.5f);
+    *line = pixel(2, 8);
+    return pixel(1, 1);
+}
+
+/* What stage 0 of st samples at the direction d, its derivatives along x and y ddx and ddy. */
+static gfx3d_inputs_t
+cube_sampled(const gfx3d_state_t *st, const float d[3], const float ddx[3], const float ddy[3])
+{
+    gfx3d_attr_t   a[3];
+    gfx3d_inputs_t in;
+    const float   *from[3] = { d, ddx, ddy };
+
+    memset(a, 0, sizeof(a));
+    memset(&in, 0, sizeof(in));
+    for (int k = 0; k < 3; k++) {
+        a[k].tex[0].s = from[k][0];
+        a[k].tex[0].t = from[k][1];
+        a[k].tex[0].w = from[k][2];
+    }
+    CHECK(gfx3d_sample_stage(&mem, st, 0, &a[0], &a[1], &a[2], &in));
+    return in;
+}
+
+/* The level stage 0 of st samples at d, ddx and ddy, a whole level. */
+static unsigned int
+cube_level(const gfx3d_state_t *st, const float d[3], const float ddx[3], const float ddy[3])
+{
+    const gfx3d_inputs_t in = cube_sampled(st, d, ddx, ddy);
+
+    CHECK(in.fraction[0] == 0);
+    return in.level[0];
+}
+
+/* A cube map samples the face its direction (s, t, w) looks along most, x before y before z on a tie, at OpenGL's face
+   coordinates, at any scale, the same with perspective (never divided by w nor taken times it), in a triangle and a
+   line, in rows or in a Morton order; a direction of no length, infinite or not a number samples face 0's centre. A
+   direction is interpolated across the screen as given, from face to face. The level of detail is that of the face
+   coordinates' derivatives, by the quotient rule, or fixed_lod. A level's bytes span its six faces', which a draw's
+   footprint holds; neither the span compiler nor a bump takes a cube map, nor a bump a cube map's coordinates. */
+static void
+test_cube_map(void)
+{
+    static const struct {
+        float        d[3];
+        unsigned int face;
+    } ties[] = {
+        { { 1.0f, 1.0f, 0.5f },   0 },
+        { { 1.0f, 1.0f, 1.0f },   0 },
+        { { -1.0f, 1.0f, 1.0f },  1 },
+        { { 0.5f, 1.0f, 1.0f },   2 },
+        { { 0.25f, -1.0f, 1.0f }, 3 },
+    };
+    static const float none[][3] = {
+        { 0.0f, 0.0f, 0.0f },
+        { NAN,  0.0f, 1.0f },
+        { 0.0f, 1.0f, NAN  },
+    };
+    static const float infinite[3] = { 0.0f, INFINITY, 0.0f }; /* which no plane carries to a pixel */
+    static const float still[3]    = { 0.0f, 0.0f, 0.0f };
+    /* a row from (-0.875, -0.375, -0.375) to (0.1875, 0.125, 0.375), through -X and +Z: column, face, texel */
+    static const struct {
+        int          x;
+        unsigned int face, s, t;
+    } row[] = {
+        { 0,  1, 1, 2 },
+        { 10, 1, 3, 2 },
+        { 11, 4, 0, 2 },
+        { 12, 4, 1, 1 },
+        { 15, 4, 2, 1 }
+    };
+    static const struct {
+        float        d[3], ddx[3], ddy[3];
+        unsigned int level;
+    } lods[] = {
+        { { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f },  { 0 },                1 }, /* +Z's s, two texels a pixel */
+        { { 0.0f, 0.0f, 1.0f }, { 0 },                 { 0.0f, 1.0f, 0.0f }, 1 }, /* its t along y */
+        { { 0.5f, 0.0f, 1.0f }, { 0.0f, 0.0f, -2.0f }, { 0 },                1 }, /* ma alone */
+        { { 0.5f, 0.0f, 1.0f }, { 1.0f, 0.0f, 2.0f },  { 0 },                0 }, /* along the direction */
+        { { 0.0f, 0.0f, 2.0f }, { 2.0f, 0.0f, 0.0f },  { 0 },                1 }, /* over ma squared */
+        { { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },  { 0 },                1 }, /* +X's s is -z */
+        { { 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f },  { 0 },                0 }, /* not x */
+    };
+    gfx3d_state_t st;
+    uint16_t      line;
+    int           wrong = 0;
+
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    for (int layout = 0; layout < 2; layout++)
+        for (int perspective = 0; perspective < 2; perspective++) {
+            memset(vram, 0, sizeof(vram));
+            cube_map(&st.texture[0], layout ? GFX3D_LAYOUT_MORTON : GFX3D_LAYOUT_ROWS);
+            st.perspective = perspective;
+            for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+                float d[3];
+
+                cube_direction(k, d);
+                wrong += cube_drawn(&st, d, &line) != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+                wrong += line != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+            }
+            for (size_t k = 0; k < sizeof(ties) / sizeof(ties[0]); k++)
+                wrong += (cube_drawn(&st, ties[k].d, &line) >> 11) != (ties[k].face + 1);
+            for (size_t k = 0; k < sizeof(none) / sizeof(none[0]); k++)
+                wrong += cube_drawn(&st, none[k], &line) != cube_texel(0, 0, 2, 2);
+        }
+    CHECK(!wrong);
+    CHECK(cube_sampled(&st, infinite, still, still).texel[0] == gfx3d_unpack_color(GFX3D_FMT_RGB565, cube_texel(0, 0, 2, 2), NULL));
+
+    for (int perspective = 0; perspective < 2; perspective++) {
+        gfx3d_vertex_t v[4];
+
+        memset(vram, 0, PITCH * HEIGHT);
+        st.perspective = perspective;
+        for (int i = 0; i < 4; i++) {
+            v[i]               = vertex((float) ((i & 1) * 16), (float) (16 + (i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (i & 1) ? 0.1875f : -0.875f;
+            v[i].attr.tex[0].t = (i & 1) ? 0.125f : -0.375f;
+            v[i].attr.tex[0].w = (i & 1) ? 0.375f : -0.375f;
+        }
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+        for (size_t k = 0; k < sizeof(row) / sizeof(row[0]); k++)
+            CHECK(pixel(row[k].x, 20) == cube_texel(row[k].face, 0, row[k].s, row[k].t));
+    }
+
+    st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+    for (size_t k = 0; k < sizeof(lods) / sizeof(lods[0]); k++)
+        CHECK(cube_level(&st, lods[k].d, lods[k].ddx, lods[k].ddy) == lods[k].level);
+    st.texture[0].fixed_lod = 1;
+    st.texture[0].lod       = 2.0f;
+    CHECK(cube_level(&st, lods[0].d, lods[0].ddx, lods[0].ddy) == 2);
+    st.texture[0].fixed_lod = 0;
+
+    {
+        gfx3d_texture_t *tex = &st.texture[0];
+        gfx3d_extent_t   writes[2];
+        gfx3d_extent_t   reads[GFX3D_DRAW_READS];
+        unsigned int     nreads = 0;
+        int              held   = 0;
+        uint64_t         begin;
+        uint64_t         end;
+
+        gfx3d_level_bytes(tex, 1, &begin, &end);
+        CHECK((begin == (CUBE + 32)) && (end == (CUBE + 32 + 5 * CUBE_FACE + 8)));
+        gfx3d_draw_footprint(&st, sizeof(vram), 0, 0, 15, 15, writes, reads, &nreads);
+        for (unsigned int i = 0; i < nreads; i++)
+            held |= (reads[i].offset <= CUBE) && ((reads[i].offset + reads[i].size) >= (CUBE + 5 * CUBE_FACE + 32));
+        CHECK(held);
+        /* the faces below the first, as the Radeon R100 keeps them */
+        tex->level_offset[0] = CUBE + 5 * CUBE_FACE;
+        for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++)
+            tex->face_offset[f] = 0u - f * CUBE_FACE;
+        gfx3d_level_bytes(tex, 0, &begin, &end);
+        CHECK((begin == CUBE) && (end == (CUBE + 5 * CUBE_FACE + 32)));
+    }
+
+    cube_map(&st.texture[0], GFX3D_LAYOUT_ROWS);
+    st.bump.enable = 1;
+    st.bump.target = 0;
+    st.bump.coord  = 1;
+    small_texture(&st.bump.map, 0);
+    st.bump.map.format = GFX3D_FMT_DUDV88;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.map.cube   = 1;
+    st.texture[0].cube = 0;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.map.cube = 0;
+    CHECK(gfx3d_bumps(&st));
+    st.textures        = 2; /* onto stage 1 from stage 0's slot, a cube map's */
+    st.texture[0].cube = 1;
+    small_texture(&st.texture[1], 0);
+    st.bump.target = 1;
+    st.bump.coord  = 0;
+    CHECK(!gfx3d_bumps(&st));
+    st.bump.coord = 1;
+    CHECK(gfx3d_bumps(&st));
+    st.textures    = 1;
+    st.bump.enable = 0;
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.texture[0].cube = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* Face f's texel (x, y) of test_cube_face_sizes: red f + 1, green y, blue x. */
+static uint16_t
+sized_face_texel(unsigned int f, unsigned int x, unsigned int y)
+{
+    return (uint16_t) (((f + 1) << 11) | (y << 5) | x);
+}
+
+/* The direction that looks at face coordinates (s, t) of +X (f 0) or +Z (f 4). */
+static void
+sized_face_direction(unsigned int f, float s, float t, float d[3])
+{
+    d[0] = f ? (2.0f * s - 1.0f) : 1.0f;
+    d[1] = 1.0f - 2.0f * t;
+    d[2] = f ? 1.0f : (1.0f - 2.0f * s);
+}
+
+/* A cube map whose faces have sizes of their own (face_sizes): a 4x4 +X face among 8x8 faces samples its halves at
+   its size, its rows 4 texels apart whatever level_pitch says, and +Z at 8x8; a footprint of 1.5 texels of an 8x8
+   face magnifies the 4x4 face, its level of detail its own; of two levels it samples the first, and its bytes end at
+   the 4x4 face's last, placed after the others. */
+static void
+test_cube_face_sizes(void)
+{
+    static const float still[3] = { 0.0f, 0.0f, 0.0f };
+    gfx3d_state_t      st;
+    gfx3d_texture_t   *tex = &st.texture[0];
+    uint16_t           line;
+    uint64_t           begin;
+    uint64_t           end;
+    float              d[3];
+    int                wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    gfx3d_texture_reset(tex);
+    tex->log2_width      = 3;
+    tex->log2_height     = 3;
+    tex->level_pitch[0]  = 8;
+    tex->wrap_s          = GFX3D_WRAP_CLAMP;
+    tex->wrap_t          = GFX3D_WRAP_CLAMP;
+    tex->cube            = 1;
+    tex->face_sizes      = 1;
+    tex->level_offset[0] = CUBE;
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        const unsigned int log2 = f ? 3 : 2;
+
+        tex->face_offset[f]      = f ? ((f - 1) * 128) : (5 * 128); /* +X last */
+        tex->face_log2_width[f]  = log2;
+        tex->face_log2_height[f] = log2;
+        for (unsigned int y = 0; y < (1u << log2); y++)
+            for (unsigned int x = 0; x < (1u << log2); x++)
+                gfx3d_store_le(vram + CUBE + tex->face_offset[f] + 2 * ((y << log2) + x), 2, sized_face_texel(f, x, y));
+    }
+
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(&st, d, &line) != sized_face_texel(0, u, v);
+        }
+    for (unsigned int k = 0; k < 8; k++) {
+        sized_face_direction(4, (k + 0.5f) / 8.0f, (7 - k + 0.5f) / 8.0f, d);
+        wrong += cube_drawn(&st, d, &line) != sized_face_texel(4, k, 7 - k);
+    }
+    CHECK(!wrong);
+
+    /* s 0.5 between texels 1 and 2 of the 4x4 face, 3/16 of it a pixel: 0.75 texels, magnified by the nearest filter */
+    {
+        const float ddx[3] = { 0.0f, 0.0f, -0.375f };
+
+        tex->min_filter = GFX3D_FILTER_LINEAR;
+        sized_face_direction(0, 0.5f, 0.375f, d);
+        CHECK(cube_sampled(&st, d, ddx, still).texel[0] == gfx3d_unpack_color(GFX3D_FMT_RGB565, sized_face_texel(0, 2, 1), NULL));
+        tex->min_filter = GFX3D_FILTER_NEAREST;
+    }
+
+    /* one level */
+    tex->levels          = 2;
+    tex->level_offset[1] = CUBE + 1024; /* zeros */
+    tex->mip_filter      = GFX3D_MIP_NEAREST;
+    tex->fixed_lod       = 1;
+    tex->lod             = 1.0f;
+    sized_face_direction(4, 0.6875f, 0.1875f, d);
+    CHECK(cube_drawn(&st, d, &line) == sized_face_texel(4, 5, 1));
+    CHECK(gfx3d_last_level(tex) == 0);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 5 * 128 + 32)));
+
+    /* 0: faces of the map's size */
+    tex->face_sizes = 0;
+    CHECK(gfx3d_last_level(tex) == 1);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 6 * 128)));
+}
+
+/* Whether stage 0 of st samples each texel of the 4x4 +X face of test_cube_face_order as sized_face_texel has it. */
+static int
+order_face_right(const gfx3d_state_t *st)
+{
+    uint16_t line;
+    float    d[3];
+    int      wrong = 0;
+
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(st, d, &line) != sized_face_texel(0, u, v);
+        }
+    return !wrong;
+}
+
+/* A cube map face of a size of its own in an order of its own (face_order): a 4x4 +X face in rows 16 texels apart,
+   through the order v[y] = 16y, samples its texels, its tiles and the texture's order not read, and spans its 64
+   places' bytes; without the order it reads packed rows, as face_sizes alone does; in 2x2-texel tiles it reads right
+   through their order; without face_sizes the order is not read, every face of the map's size alike. */
+static void
+test_cube_face_order(void)
+{
+    static const uint32_t            col[4]    = { 0, 1, 2, 3 };
+    static const uint32_t            row16[4]  = { 0, 16, 32, 48 };
+    static const uint32_t            tile_u[4] = { 0, 1, 4, 5 };  /* (x >> 1) * 4 + (x & 1) */
+    static const uint32_t            tile_v[4] = { 0, 2, 8, 10 }; /* (y >> 1) * 8 + (y & 1) * 2 */
+    static const gfx3d_texel_order_t padded    = { col, row16, 64 };
+    static const gfx3d_texel_order_t tiled     = { tile_u, tile_v, 16 };
+    static const uint32_t            face_at   = 5 * 128; /* +X last */
+    gfx3d_state_t                    st;
+    gfx3d_texture_t                 *tex = &st.texture[0];
+    uint16_t                         line;
+    uint64_t                         begin;
+    uint64_t                         end;
+    float                            d[3];
+    int                              wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.textures         = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    gfx3d_texture_reset(tex);
+    tex->log2_width      = 3;
+    tex->log2_height     = 3;
+    tex->wrap_s          = GFX3D_WRAP_CLAMP;
+    tex->wrap_t          = GFX3D_WRAP_CLAMP;
+    tex->cube            = 1;
+    tex->face_sizes      = 1;
+    tex->level_offset[0] = CUBE;
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++) {
+        tex->face_offset[f]      = f ? ((f - 1) * 128) : face_at;
+        tex->face_log2_width[f]  = f ? 3 : 2;
+        tex->face_log2_height[f] = f ? 3 : 2;
+        for (unsigned int i = 0; f && (i < 64); i++)
+            gfx3d_store_le(vram + CUBE + tex->face_offset[f] + 2 * i, 2, sized_face_texel(f, i & 7, i >> 3));
+    }
+    for (unsigned int i = 0; i < 64; i++) /* +X's rows 16 texels apart, its padding red 31 */
+        gfx3d_store_le(vram + CUBE + face_at + 2 * i, 2,
+                       ((i & 15) < 4) ? sized_face_texel(0, i & 15, i >> 4) : (uint16_t) (0xf800 | (i << 5)));
+
+    tex->face_order[0] = &padded;
+    CHECK(order_face_right(&st));
+    for (unsigned int k = 0; k < 8; k++) { /* +Z's rows its own width apart */
+        sized_face_direction(4, (k + 0.5f) / 8.0f, (7 - k + 0.5f) / 8.0f, d);
+        wrong += cube_drawn(&st, d, &line) != sized_face_texel(4, k, 7 - k);
+    }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + face_at + 2 * 64)));
+
+    /* the texture's tiles and order are not the face's */
+    tex->tiled_levels     = 1;
+    tex->log2_tile_width  = 2;
+    tex->log2_tile_height = 1;
+    tex->order            = &tiled;
+    CHECK(order_face_right(&st));
+    tex->tiled_levels = 0;
+    tex->order        = NULL;
+
+    /* NULL: packed rows, texel (u, v) the 4v + u th */
+    tex->face_order[0] = NULL;
+    for (unsigned int v = 0; v < 4; v++)
+        for (unsigned int u = 0; u < 4; u++) {
+            sized_face_direction(0, (u + 0.5f) / 4.0f, (v + 0.5f) / 4.0f, d);
+            wrong += cube_drawn(&st, d, &line) != gfx3d_load_le(vram + CUBE + face_at + 2 * (4 * v + u), 2);
+        }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + face_at + 2 * 16)));
+
+    /* 2x2-texel tiles */
+    for (unsigned int y = 0; y < 4; y++)
+        for (unsigned int x = 0; x < 4; x++)
+            gfx3d_store_le(vram + CUBE + face_at + 2 * (tile_u[x] ^ tile_v[y]), 2, sized_face_texel(0, x, y));
+    tex->face_order[0] = &tiled;
+    CHECK(order_face_right(&st));
+
+    /* without face_sizes: every face of the map's size alike, as without the orders */
+    cube_map(tex, GFX3D_LAYOUT_ROWS);
+    for (unsigned int f = 0; f < GFX3D_CUBE_FACES; f++)
+        tex->face_order[f] = &padded;
+    for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+        cube_direction(k, d);
+        wrong += cube_drawn(&st, d, &line) != cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3);
+    }
+    CHECK(!wrong);
+    gfx3d_level_bytes(tex, 0, &begin, &end);
+    CHECK((begin == CUBE) && (end == (CUBE + 5 * CUBE_FACE + 32)));
+}
+
+/* A cube stage beside a 2D stage with perspective, either first, as a 2D base and a cube environment map: the cube's
+   direction is taken as given, the 2D stage's s and t over its own w, and the texels add, the cube's in red and blue,
+   the 2D texture's (texel n green n + 1) in green. */
+static void
+test_cube_map_beside_texture(void)
+{
+    const uint32_t flat_map = CUBE + GFX3D_CUBE_FACES * CUBE_FACE;
+    const uint16_t flat_at  = (4 * 3 + 1 + 1) << 5; /* texel (1, 3)'s */
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[4];
+
+    for (unsigned int cube = 0; cube < 2; cube++) {
+        const unsigned int flat  = 1 - cube;
+        int                wrong = 0;
+
+        memset(vram, 0, sizeof(vram));
+        state_rgb565(&st);
+        st.textures    = 2;
+        st.perspective = 1;
+        cube_map(&st.texture[cube], GFX3D_LAYOUT_ROWS);
+        small_texture(&st.texture[flat], flat_map);
+        for (unsigned int i = 0; i < 16; i++)
+            gfx3d_store_le(vram + flat_map + 2 * i, 2, (i + 1) << 5);
+        st.combine                 = 1;
+        st.combiner.stage[1].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        st.combiner.stage[0].rgb   = pass_of(GFX3D_SOURCE_NEXT_STAGE);
+        st.combiner.stage[0].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+        st.combiner.color.rgb      = pass_of(GFX3D_SOURCE_TEXTURE);
+        for (int i = 0; i < 2; i++)
+            st.combiner.stage[i].alpha = st.combiner.stage[i].rgb;
+        st.combiner.color.alpha = st.combiner.color.rgb;
+        for (size_t k = 0; k < CUBE_DIRECTIONS; k++) {
+            float d[3];
+
+            cube_direction(k, d);
+            memset(vram, 0, PITCH * HEIGHT);
+            for (int i = 0; i < 4; i++) {
+                v[i]                = vertex((float) ((i & 1) * 4), (float) ((i >> 1) * 4), 0.0f, 0xffffffff);
+                v[i].attr.tex[cube] = (gfx3d_coord_t) { d[0], d[1], d[2] };
+                v[i].attr.tex[flat] = (gfx3d_coord_t) { 0.375f, 0.875f, 0.5f }; /* texel (1, 3) */
+            }
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+            wrong += pixel(1, 1) != (cube_texel(cube_faces[k / CUBE_SCALES].face, 0, 1, 3) | flat_at);
+        }
+        CHECK(!wrong);
+    }
+}
+
+/* A batch keeps each draw's own state: four squares, two by two, through four threads, each state differing from the
+   one before in a texture (green, then red), past the textures (the diffuse colour for the texel: white) or before
+   them (a clip through the fourth square), each draw as its state says. */
+static void
+test_batch_keeps_each_state(void)
+{
+    const uint32_t    tex[2]   = { 2048, 2048 + 64 };
+    const uint16_t    want[4]  = { 0x07e0, 0xf800, 0xffff, 0xffff };
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st[4];
+    int               wrong = 0;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_threads(renderer, 4);
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++) {
+        vram[tex[0] + i * 2]     = 0xe0; /* green, 07E0h */
+        vram[tex[0] + i * 2 + 1] = 0x07;
+        vram[tex[1] + i * 2]     = 0x00; /* red, F800h */
+        vram[tex[1] + i * 2 + 1] = 0xf8;
+    }
+    state_rgb565(&st[0]);
+    st[0].textures         = 1;
+    st[0].texture_function = GFX3D_TEX_REPLACE;
+    small_texture(&st[0].texture[0], tex[0]);
+    st[1]                            = st[0];
+    st[1].texture[0].level_offset[0] = tex[1];
+    st[2]                            = st[1];
+    st[2].diffuse_texel              = 1;
+    st[3]                            = st[2];
+    st[3].clip_right                 = 24;
+    for (int k = 0; k < 4; k++) {
+        gfx3d_vertex_t v[4];
+
+        for (int i = 0; i < 4; i++) {
+            v[i] = vertex((float) ((k & 1) * 16 + (i & 1) * 16), (float) ((k >> 1) * 16 + (i >> 1) * 16), 0.0f, 0xffffffff);
+            v[i].attr.tex[0].s = (float) (i & 1);
+            v[i].attr.tex[0].t = (float) (i >> 1);
+        }
+        gfx3d_draw(renderer, &st[k], &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw(renderer, &st[k], &v[1], &v[3], &v[2], 0.5f);
+    }
+    gfx3d_synchronize(renderer);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            const int k = (x >> 4) + 2 * (y >> 4);
+
+            wrong += pixel(x, y) != (((k == 3) && (x >= 24)) ? 0 : want[k]);
+        }
+    CHECK(!wrong);
+    gfx3d_renderer_close(renderer);
+}
+
 /* Voodoo-style units: the shifting product of a negative difference, an inverted output, a factor that flips at odd
    levels, and stage 1's output feeding stage 0. */
 static void
@@ -5691,11 +9708,15 @@ test_clip_rects(void)
     gfx3d_renderer_t              *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
     gfx3d_state_t                  st;
     const gfx3d_vertex_t           v[3]    = { vertex(-4, -4, 0, 0xff8040c0), vertex(80, -4, 0, 0xff8040c0), vertex(-4, 80, 0, 0xff8040c0) };
-    static const gfx3d_clip_rect_t rects[] = {
+    static const gfx3d_clip_rect_t rects[GFX3D_MAX_CLIP_RECTS] = {
         { 2,  3,  20, 25, 0 }, /* including */
         { 10, 10, 30, 14, 0 }, /* including, overlapping the first */
         { 5,  5,  9,  30, 1 }, /* excluding, across the first */
-        { 12, 11, 14, 13, 1 }  /* excluding, inside both */
+        { 12, 11, 14, 13, 1 }, /* excluding, inside both */
+        { 22, 16, 27, 30, 0 }, /* including, apart from the others */
+        { 3,  20, 8,  23, 1 }, /* excluding, inside the first, overlapping the third */
+        { 24, 18, 26, 20, 1 }, /* excluding, inside the fifth */
+        { 0,  27, 32, 29, 0 }  /* including, a band across the bottom rows, past the clip */
     };
 
     state_rgb565(&st);
@@ -5798,6 +9819,243 @@ test_yuv_matrix(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == gfx3d_yuv_argb(&gfx3d_bt601, 0x80, 0x40, 0x80, 0x60));
     tex.yuv = own;
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80408061);
+}
+
+/* A planar YUV texture: Y a byte a texel in the level's rows, U and V a byte each of 2 x 2 texels, 4 x 4 for 4:1:0, in
+   planes of their own, rows chroma_pitch apart or the map's width over 2 or 4; its bytes take in the planes, ahead
+   of Y or after it. YUV_PLANAR's U and V cover the texels its chroma_log2 gives on each axis. Under chroma_filtered Y,
+   U and V are each filtered in its own plane, then converted. The compiler draws them all as the interpreter does. */
+static void
+test_planar_yuv_texture(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 16; i++)
+        vram[i] = vram[128 + i] = (uint8_t) (0x20 + 9 * i); /* Y */
+    for (int i = 0; i < 4; i++) {
+        vram[64 + i]                      = (uint8_t) (0x30 + 0x21 * i); /* U: rows 2 apart */
+        vram[96 + (i >> 1) * 8 + (i & 1)] = (uint8_t) (0xe0 - 0x1d * i); /* V: rows 8 apart */
+    }
+    small_texture(&tex, 0);
+    tex.format           = GFX3D_FMT_YUV420;
+    tex.chroma_offset[0] = 64;
+    tex.chroma_offset[1] = 96;
+    tex.chroma_pitch[1]  = 8;
+    for (int v = 0; v < 4; v++)
+        for (int u = 0; u < 4; u++) {
+            const int     c  = (v >> 1) * 2 + (u >> 1);
+            const uint8_t cv = vram[96 + (c >> 1) * 8 + (c & 1)];
+
+            CHECK(gfx3d_fetch_texel(&mem, &tex, 0, u, v, NULL)
+                  == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[v * 4 + u], vram[64 + c], cv));
+        }
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 0) && (end == 96 + 8 + 2));
+    tex.signed_chroma = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 3, NULL)
+          == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[15], vram[64 + 3] ^ 0x80, vram[96 + 8 + 1] ^ 0x80));
+
+    /* 4:1:0, its planes ahead of Y: one U and one V for the 4 x 4 */
+    small_texture(&tex, 128);
+    tex.format           = GFX3D_FMT_YUV410;
+    tex.chroma_offset[0] = 65;
+    tex.chroma_offset[1] = 97;
+    for (int i = 0; i < 16; i++)
+        CHECK(gfx3d_fetch_texel(&mem, &tex, 0, i & 3, i >> 2, NULL)
+              == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, vram[128 + i], vram[65], vram[97]));
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 65) && (end == 128 + 16));
+
+    /* a 4 x 2 4:2:0 of Y 80h, U 00h and FFh, V 80h, its matrix putting Y in red, V in green and U in blue: bilinear at
+       Y texel 1's centre, without chroma_filtered texel 1 takes chroma texel 0's U, 00h; with it U is read at chroma
+       texel 0.75, a quarter of the way to FFh, 3Fh */
+    memset(vram, 0, 128);
+    memset(vram, 0x80, 8);      /* Y */
+    vram[65] = vram[67] = 0xff; /* U: 00h FFh, and again in a second row */
+    vram[96] = vram[97] = 0x40; /* V: 40h, and C0h in a second row */
+    vram[98] = vram[99] = 0xc0;
+    gfx3d_texture_reset(&tex);
+    tex.format           = GFX3D_FMT_YUV420;
+    tex.log2_width       = 2;
+    tex.log2_height      = 1;
+    tex.chroma_offset[0] = 64;
+    tex.chroma_offset[1] = 96;
+    tex.chroma_pitch[0]  = 2;
+    tex.chroma_pitch[1]  = 2;
+    tex.mag_filter       = GFX3D_FILTER_LINEAR;
+    tex.min_filter       = GFX3D_FILTER_LINEAR;
+    tex.yuv.coef[0][0]   = 1;
+    tex.yuv.coef[1][2]   = 1;
+    tex.yuv.coef[2][1]   = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.25f, 0.0f, NULL) == 0xff804000);
+    tex.chroma_filtered = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.25f, 0.0f, NULL) == 0xff80403f);
+
+    /* YUV_PLANAR of U and V a byte each of 2 x 1 texels: Y's second row reads their second row, where 4:2:0 reads
+       their first, both nearest and filtered; its bytes take in both rows */
+    tex.chroma_filtered = 0;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, NULL) == 0xff804000);
+    tex.format         = GFX3D_FMT_YUV_PLANAR;
+    tex.chroma_log2[0] = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, NULL) == 0xff80c000);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xff8040ff);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((begin == 0) && (end == 96 + 2 + 2));
+    tex.chroma_filtered = 1;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.5f / 4.0f, 0.75f, 0.0f, NULL) == 0xff80c03f);
+
+    if (gfx3d_jit_host_compile) {
+        gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+        gfx3d_vertex_t v[3];
+
+        compiled_init();
+        v[0] = vertex(0, 0, 0, 0xffffffff);
+        v[1] = vertex(48, 0, 0, 0xffffffff);
+        v[2] = vertex(0, 48, 0, 0xffffffff);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
+            v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
+        }
+        for (int format = 0; format < 3; format++)
+            for (int filter = 0; filter < 4; filter++) {
+                static const gfx3d_format_t formats[3] = { GFX3D_FMT_YUV420, GFX3D_FMT_YUV410, GFX3D_FMT_YUV_PLANAR };
+                gfx3d_state_t               st;
+                gfx3d_texture_t            *t = &st.texture[0];
+
+                compiled_texture_state(&st); /* 8x8: Y 64 bytes, then U and V 32 bytes each at most */
+                t->format           = formats[format];
+                t->chroma_log2[0]   = 1; /* YUV_PLANAR's 2 x 1 */
+                t->chroma_offset[0] = t->level_offset[0] + 64;
+                t->chroma_offset[1] = t->level_offset[0] + 96;
+                t->mag_filter       = (filter & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+                t->min_filter       = t->mag_filter;
+                t->chroma_filtered  = filter >> 1;
+                if (!compiled_draw_matches(jit, &st, v)) {
+                    fprintf(stderr, "compiled planar YUV differs: format %d filter %d\n", format, filter);
+                    failures++;
+                }
+            }
+        gfx3d_jit_close(jit);
+    }
+}
+
+/* Anisotropic filtering by EXT_texture_filter_anisotropic's footprint rule, of a 16x16 map whose level 0 is red, of
+   03h, 40h, 80h and C0h a column in turn, level 1 green and level 2 blue. A triangle minifying 4:1, s 4 texels a pixel
+   across and t 1 down, reads blue at max_aniso 0 (log2 4), green at 2 (log2 4 / 2) and red at 4 and 16 (log2 4 / 4):
+   four samples a texel apart across, their mean rounded down, 60h. One minifying 5:2 at max_aniso 16 takes
+   ceil(5 / 2) samples 5/3 texels apart, the mean of texels 5x, 5x + 2 and 5x + 4 in column x rounded down. One
+   magnifying 4:1 draws as at max_aniso 0, its bilinear magnify short of a texel's centre. The compiler draws a
+   minifying one as the interpreter does. */
+static void
+test_anisotropy(void)
+{
+    static const unsigned int most[4] = { 0, 2, 4, 16 };
+    static const uint32_t     want[4] = { 0xff0000ff, 0xff00ff00, 0xff600000, 0xff600000 };
+    static const uint8_t      red[4]  = { 0x03, 0x40, 0x80, 0xc0 };
+    static uint8_t            once[16 * 16 * 4];
+    gfx3d_state_t             st;
+    gfx3d_vertex_t            v[3];
+    int                       wrong;
+
+    for (uint32_t i = 0; i < 16 * 16; i++)
+        gfx3d_store_le(vram + 2048 + i * 4, 4, 0xff000000u | ((uint32_t) red[i & 3] << 16));
+    for (uint32_t i = 0; i < 8 * 8; i++)
+        gfx3d_store_le(vram + 3072 + i * 4, 4, 0xff00ff00u);
+    for (uint32_t i = 0; i < 4 * 4; i++)
+        gfx3d_store_le(vram + 3328 + i * 4, 4, 0xff0000ffu);
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 16 * 4;
+    st.clip_right         = 16;
+    st.clip_bottom        = 16;
+    st.textures           = 1;
+    st.texture_function   = GFX3D_TEX_REPLACE;
+    small_texture(&st.texture[0], 2048);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 4;
+    st.texture[0].log2_height     = 4;
+    st.texture[0].levels          = 3;
+    st.texture[0].level_offset[1] = 3072;
+    st.texture[0].level_offset[2] = 3328;
+    st.texture[0].mag_filter      = GFX3D_FILTER_NEAREST;
+    st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+    st.texture[0].mip_filter      = GFX3D_MIP_NEAREST;
+    v[0]                          = vertex(0, 0, 0, 0xffffffff);
+    v[1]                          = vertex(16, 0, 0, 0xffffffff);
+    v[2]                          = vertex(0, 16, 0, 0xffffffff);
+    v[1].attr.tex[0].s            = 4.0f;
+    v[2].attr.tex[0].t            = 1.0f;
+    for (unsigned int k = 0; k < 4; k++) {
+        wrong = 0;
+        memset(vram, 0, 2048);
+        st.texture[0].max_aniso = most[k];
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; (x + y) < 14; x++)
+                wrong += gfx3d_load_le(vram + y * 64 + x * 4, 4) != want[k];
+        if (wrong) {
+            fprintf(stderr, "anisotropy %u: %d pixels differ, (0, 0) %08x\n", most[k], wrong, gfx3d_load_le(vram, 4));
+            failures++;
+        }
+    }
+
+    /* minifying 5:2 at level 0, unmipmapped: column x samples texels 5x, 5x + 2 and 5x + 4, centred on 5x + 2.5 */
+    st.texture[0].mip_filter = GFX3D_MIP_NONE;
+    st.texture[0].max_aniso  = 16;
+    v[1].attr.tex[0].s       = 5.0f;
+    v[2].attr.tex[0].t       = 2.0f;
+    memset(vram, 0, 2048);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    wrong = 0;
+    for (int y = 0; y < 14; y++)
+        for (int x = 0; (x + y) < 14; x++) {
+            const uint32_t mean = (2u * red[x & 3] + red[(x + 2) & 3]) / 3;
+
+            wrong += gfx3d_load_le(vram + y * 64 + x * 4, 4) != (0xff000000u | (mean << 16));
+        }
+    if (wrong) {
+        fprintf(stderr, "anisotropy 5:2: %d pixels differ, (1, 0) %08x\n", wrong, gfx3d_load_le(vram + 4, 4));
+        failures++;
+    }
+
+    /* magnifying 4:1: s a texel a pixel across from 0.625 texels in, t a quarter down */
+    st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+    v[0].attr.tex[0].s       = 0.625f / 16.0f;
+    v[1].attr.tex[0].s       = 16.625f / 16.0f;
+    v[2].attr.tex[0].s       = 0.625f / 16.0f;
+    v[2].attr.tex[0].t       = 0.25f;
+    for (unsigned int k = 0; k < 2; k++) {
+        memset(vram, 0, 2048);
+        st.texture[0].max_aniso = k ? 4 : 0;
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        if (!k)
+            memcpy(once, vram, sizeof(once));
+    }
+    CHECK(!memcmp(once, vram, sizeof(once)));
+
+    if (gfx3d_jit_host_compile) {
+        gfx3d_jit_t *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+
+        compiled_init();
+        compiled_texture_state(&st); /* 8x8, then levels of 4x4, 2x2 and 1x1 */
+        st.texture[0].levels = 4;
+        for (unsigned int l = 1; l < 4; l++)
+            st.texture[0].level_offset[l] = st.texture[0].level_offset[l - 1] + (256u >> (2 * (l - 1)));
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+        st.texture[0].max_aniso  = 4;
+        v[0]                     = vertex(0, 0, 0, 0xffffffff);
+        v[1]                     = vertex(48, 0, 0, 0xffffffff);
+        v[2]                     = vertex(0, 48, 0, 0xffffffff);
+        v[1].attr.tex[0].s       = 24.0f; /* 4 texels a pixel across, 1 down */
+        v[2].attr.tex[0].t       = 6.0f;
+        CHECK(compiled_draw_matches(jit, &st, v) != 0);
+        gfx3d_jit_close(jit);
+    }
 }
 
 /* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
@@ -5946,8 +10204,8 @@ test_texture_border(void)
     CHECK((gfx3d_sample_texture(&mem, &tex, 1.6f, 0.6f, 0.0f, &keyed) == border) && !keyed);
 }
 
-/* The keys compare a texel as it is stored, alpha included and before opaque, and either key matches it. Under
-   key_nearest they compare the texel the nearest filter reads in the first level sampled, the border colour
+/* The keys compare a texel as it is stored, alpha included and before opaque, a CI8 texel's index or under
+   key_color its palette colour, and either key matches it. Under key_nearest they compare the texel the nearest filter reads in the first level sampled, the border colour
    included: a match discards the pixel, and the filter reads every texel as it is. */
 static void
 test_texel_keys(void)
@@ -6037,6 +10295,33 @@ test_texel_keys(void)
     CHECK(keyed);
     gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
     CHECK(!keyed);
+
+    /* CI8: texels (1, 1) and (0, 1) of indices 7 and 9, which the palette gives one colour, every other one of index
+       2; the keys compare the index, or under key_color the colour */
+    {
+        static uint32_t palette[256];
+
+        small_texture(&tex, 64);
+        tex.format  = GFX3D_FMT_CI8;
+        tex.palette = palette;
+        palette[2]  = 0xff123456;
+        palette[7] = palette[9] = 0xff00ff00;
+        for (int i = 0; i < 16; i++)
+            vram[64 + i] = (uint8_t) ((i == 5) ? 7 : ((i == 4) ? 9 : 2));
+        CHECK(!tex.key_color);
+        tex.key[0].func = GFX3D_CMP_EQUAL;
+        tex.key[0].key  = 7;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0xff00ff00) && !keyed);
+        tex.key[0].key = 0xff00ff00;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0xff00ff00) && !keyed);
+        tex.key_color = 1;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0) && keyed);
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, &keyed) == 0xff123456) && !keyed);
+        tex.key[0].key = 7;
+        CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0xff00ff00) && !keyed);
+    }
 }
 
 /* The rules a keyed texel takes: under ANY the taps keep their colour and one keyed tap of any level discards the
@@ -6209,6 +10494,54 @@ test_texture_plan(void)
     tex.mip_filter = GFX3D_MIP_LINEAR;
     gfx3d_texture_plan(&tex, -5.0f, &plan);
     CHECK((plan.levels == 2) && (plan.level[0] == 3) && (plan.level[1] == 3) && (plan.fraction == 128));
+}
+
+/* A level of detail held to min_lod before the magnify or minify choice, as OpenGL's TEXTURE_MIN_LOD holds it: at 1.5
+   a magnified pixel, a NaN and a fixed level of detail below it minify between levels 1 and 2, or at level 2 nearest;
+   one past it samples as it did; without mipmaps the base minifies; under the triangle's rule the plan starts at its
+   level; 0 changes nothing. */
+static void
+test_texture_min_lod(void)
+{
+    gfx3d_texture_t      tex;
+    gfx3d_texture_plan_t plan;
+
+    small_texture(&tex, 0);
+    tex.log2_width = tex.log2_height = 3;
+    tex.levels                       = 4;
+    tex.mag_filter                   = GFX3D_FILTER_LINEAR;
+    tex.min_filter                   = GFX3D_FILTER_NEAREST;
+    tex.mip_filter                   = GFX3D_MIP_LINEAR;
+    gfx3d_texture_plan(&tex, -1.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_LINEAR) && (plan.levels == 1) && (plan.level[0] == 0));
+    tex.min_lod = 1.5f;
+    for (int k = 0; k < 2; k++) {
+        gfx3d_texture_plan(&tex, k ? NAN : -1.0f, &plan);
+        CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 2) && (plan.level[0] == 1) && (plan.level[1] == 2)
+              && (plan.fraction == 128));
+    }
+    gfx3d_texture_plan(&tex, 2.25f, &plan);
+    CHECK((plan.levels == 2) && (plan.level[0] == 2) && (plan.level[1] == 3) && (plan.fraction == 64));
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_texture_plan(&tex, 0.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 2));
+    CHECK(gfx3d_nearest_level(&tex, 0.0f) == 2);
+    tex.fixed_lod = 1;
+    tex.lod       = 0.0f;
+    tex.lod_bias  = 0.25f;
+    gfx3d_texture_plan(&tex, 3.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 2));
+    tex.fixed_lod  = 0;
+    tex.lod_bias   = 0.0f;
+    tex.mip_filter = GFX3D_MIP_NONE;
+    gfx3d_texture_plan(&tex, -3.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 1) && (plan.level[0] == 0));
+    tex.mip_filter = GFX3D_MIP_LINEAR;
+    tex.lod_rule   = GFX3D_LOD_TRIANGLE_W;
+    tex.min_lod    = 1.0f;
+    gfx3d_texture_plan(&tex, -0.5f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 2) && (plan.level[0] == 1) && (plan.level[1] == 2)
+          && (plan.fraction == 0));
 }
 
 /* A level of detail is half the log2 of the texels a pixel covers, rounded down to 1/256 the same on every host,
@@ -6983,7 +11316,7 @@ test_interleaved_rows(void)
         v[1]                  = vertex((float) W, 0.0f, 0.5f, 0);
         v[2]                  = vertex(0.0f, (float) ROWS, 0.5f, 0);
         for (unsigned int row = 0; row < 2; row++)
-            owned[row] = gfx3d_draw_triangle_rows(&pmem, &st, &v[0], &v[1], &v[2], 0.5f, row, 2, NULL);
+            owned[row] = gfx3d_draw_triangle_rows(&pmem, &st, &v[0], &v[1], &v[2], 0.5f, row, 2, NULL, NULL);
         CHECK(owned[0] && owned[1]);
         CHECK((owned[0] + owned[1]) == gfx3d_draw_triangle(&pmem, &st, &v[0], &v[1], &v[2], 0.5f));
     }
@@ -7806,8 +12139,8 @@ test_spans_pack_as_the_3d_rage(void)
 /* Only gfx3d_draw_spans draws a span state, and it draws only a span state it can: a span state draws nothing through
    gfx3d_draw, gfx3d_point, gfx3d_line or gfx3d_wide_line, and gfx3d_draw_spans draws nothing of a triangle state or
    of a span state with specular, a register combiner, a stencil, a stipple or table fog, two textures, or a texture
-   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT;
-   it reads no perspective. */
+   of another level of detail rule, a span_coord_shift outside 8 to 32, weight_bits, a wrap past GFX3D_WRAP_BORDER,
+   or a cube map; it reads no perspective. */
 static void
 test_span_states_refused(void)
 {
@@ -7839,7 +12172,7 @@ test_span_states_refused(void)
         CHECK(!c[i].fragments && !c[i].bytes);
     CHECK(!memcmp(vram, zeros, sizeof(vram)));
 
-    for (int refusal = 0; refusal < 14; refusal++) {
+    for (int refusal = 0; refusal < 19; refusal++) {
         gfx3d_texture_t *tex = &st.texture[0];
 
         span_state(&st);
@@ -7894,6 +12227,21 @@ test_span_states_refused(void)
                 break;
             case 13:
                 tex->wrap_t = GFX3D_WRAP_MIRROR_COMPLEMENT;
+                break;
+            case 14:
+                tex->cube = 1;
+                break;
+            case 15:
+                tex->wrap_s = GFX3D_WRAP_MIRROR_ONCE;
+                break;
+            case 16:
+                tex->wrap_t = GFX3D_WRAP_MIRROR_ONCE_BORDER;
+                break;
+            case 17:
+                tex->wrap_s = GFX3D_WRAP_CLAMP_GL;
+                break;
+            case 18:
+                tex->wrap_t = GFX3D_WRAP_MIRROR_ONCE_GL;
                 break;
         }
         c[4] = gfx3d_draw_spans(renderer, &st, &s, 1, NULL);
@@ -8041,6 +12389,14 @@ ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
                 out |= ((ch > 255) ? 255 : ch) << sh;
             }
             return (d & 0xff000000) | out;
+        case GFX3D_CURSOR_AND_COLOR:
+            v = scan_load(row + (uint32_t) i * 4, 4);
+            return (v & 0x80000000) ? (d ^ (v & 0xffffff)) : ((d & 0xff000000) | (v & 0xffffff));
+        case GFX3D_CURSOR_STRAIGHT:
+            v = scan_load(row + (uint32_t) i * 4, 4);
+            for (int sh = 0; sh < 24; sh += 8)
+                out |= ((((v >> sh) & 0xff) * (v >> 24) + ((d >> sh) & 0xff) * (255 - (v >> 24))) / 255) << sh;
+            return (d & 0xff000000) | out;
         case GFX3D_CURSOR_MASKED:
             v = scan_load(row + (uint32_t) i * 2, 2);
             for (int sh = 0; sh < 15; sh += 5) {
@@ -8087,7 +12443,7 @@ test_compose_cursor(void)
         c.x_shift = s;
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
-        c.kind          = (gfx3d_cursor_kind_t) (n % 5);
+        c.kind          = (gfx3d_cursor_kind_t) (n % 7);
         c.inverts       = scan_next() % 2;
         c.widen_repeat  = scan_next() % 2;
         c.nibbles       = (c.kind == GFX3D_CURSOR_PAIRS) && (scan_next() % 2);
@@ -8130,6 +12486,44 @@ test_compose_cursor(void)
             failures++;
         }
     }
+}
+
+/* The ATI Radeon's colour cursors: mode 1 an AND bit over a colour, the screen ANDed and XORed as a Windows colour
+   cursor; mode 3 alpha not premultiplied, rounding down. */
+static void
+test_cursor_and_color_straight(void)
+{
+    static const uint32_t and_color[4] = { 0x00123456, 0x80000000, 0x80ffffff, 0x80104020 };
+    static const uint32_t straight[3]  = { 0x00ffffff, 0xff102030, 0x80ff0000 };
+    gfx3d_memory_t        scan_mem     = { scan, SCAN };
+    gfx3d_cursor_t        c;
+    uint32_t              line[8];
+
+    memset(&c, 0, sizeof(c));
+    c.kind         = GFX3D_CURSOR_AND_COLOR;
+    c.width        = 4;
+    c.height       = 1;
+    c.buffer.pitch = 16;
+    memcpy(scan, and_color, sizeof(and_color));
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11404040;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    CHECK(line[0] == 0x11123456); /* AND 0: the colour */
+    CHECK(line[1] == 0x11404040); /* AND 1, colour 0: the screen */
+    CHECK(line[2] == 0x11bfbfbf); /* AND 1, white: the screen inverted */
+    CHECK(line[3] == 0x11500060); /* AND 1: the colour XORed on */
+    CHECK(line[4] == 0x11404040);
+
+    c.kind         = GFX3D_CURSOR_STRAIGHT;
+    c.width        = 3;
+    c.buffer.pitch = 12;
+    memcpy(scan, straight, sizeof(straight));
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11404040;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    CHECK(line[0] == 0x11404040); /* alpha 0 */
+    CHECK(line[1] == 0x11102030); /* alpha 255 */
+    CHECK(line[2] == 0x119f1f1f); /* (255 * 128 + 64 * 127) / 255, (64 * 127) / 255 */
 }
 
 /* A masked cursor that inverts and widens by repeating bits, at values a RIVA 128 shows: an opaque blue, a red
@@ -8338,6 +12732,41 @@ ref_wrapped_byte(int wrap, int64_t a, int *ok)
     return wrap ? scan[a & (SCAN - 1)] : ref_scan_byte(a, ok);
 }
 
+/* Plane k's row *r as its blank rows place it: 0 where it is blank, else 1 and *r its row in memory. */
+static int
+ref_blank_row(const gfx3d_overlay_t *o, int k, int *r)
+{
+    if (!o->active_rows[k])
+        return 1;
+    if ((*r < o->blank_top[k]) || ((int64_t) *r >= (int64_t) o->blank_top[k] + o->active_rows[k]))
+        return 0;
+    *r -= o->blank_top[k];
+    return 1;
+}
+
+/* Channel c (Y, U, V; or red, green, blue) of plane k's blank texel: byte 2 - c of blank[k]. */
+static int
+ref_blank(const gfx3d_overlay_t *o, int k, int c)
+{
+    return (int) (o->blank[k] >> (16 - 8 * c)) & 0xff;
+}
+
+/* A stored U or V about 128: with signed_chroma its top bit flipped. */
+static int
+ref_stored_chroma(const gfx3d_overlay_t *o, int stored)
+{
+    return o->signed_chroma ? (stored ^ 0x80) : stored;
+}
+
+/* U (index 0) or V (1) of texel (u, v) of its own plane, about 128. */
+static int
+ref_plane_chroma(const gfx3d_overlay_t *o, int index, int64_t u, int v, int *ok)
+{
+    const gfx3d_buffer_t *b = &o->chroma[index];
+
+    return ref_stored_chroma(o, ref_wrapped_byte(o->source.wrap, (int64_t) b->offset + (int64_t) v * b->pitch + u, ok));
+}
+
 /* Y (channel 0), U (1) or V (2) of texel u, or of pair u for U and V, of row v. */
 static int
 ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
@@ -8345,20 +12774,25 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     const gfx3d_surface_t *sf   = &o->source;
     const int              yuyv = sf->format == GFX3D_FMT_YUYV;
     const int              sh   = (sf->format == GFX3D_FMT_YUV410) ? 2 : 1;
+    const int              k    = !!channel;
     int64_t                pair;
 
     if (ref_planar(sf->format)) {
+        int r = channel ? (v >> sh) : v; /* the row of Y's plane, or of U's or V's */
+
+        if (!ref_blank_row(o, k, &r))
+            return ref_blank(o, k, channel);
         if (!channel)
-            return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + u, ok);
-        return ref_wrapped_byte(sf->wrap,
-                                (int64_t) o->chroma[channel - 1].offset + (int64_t) (v >> sh) * o->chroma[channel - 1].pitch + ((2 * (int64_t) u) >> sh),
-                                ok);
+            return ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) r * sf->buffer.pitch + u, ok);
+        return ref_plane_chroma(o, channel - 1, (2 * (int64_t) u) >> sh, r, ok);
     }
+    if (!ref_blank_row(o, k, &v))
+        return ref_blank(o, k, channel);
     pair = (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) (channel ? (2 * (int64_t) u) : (u & ~1)) * 2;
     if (sf->wrap) {
         if (!channel)
             return scan[(pair + (yuyv ? 0 : 1) + 2 * (u & 1)) & (SCAN - 1)];
-        return scan[(pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))) & (SCAN - 1)];
+        return ref_stored_chroma(o, scan[(pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))) & (SCAN - 1)]);
     }
     if ((pair < 0) || ((pair + 4) > SCAN)) {
         *ok = 0;
@@ -8366,12 +12800,12 @@ ref_overlay_byte(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     }
     if (!channel)
         return scan[pair + (yuyv ? 0 : 1) + 2 * (u & 1)];
-    return scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))];
+    return ref_stored_chroma(o, scan[pair + ((channel == 1) ? (yuyv ? 1 : 0) : (yuyv ? 3 : 2))]);
 }
 
-/* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8 through the palette (a grey
-   without one), a colour's 5- and 6-bit channels widened by their top bits again, by zero low bits or scaled as
-   86Box's tables scale them, then each channel through the palette. */
+/* A layer's pixel raw of format as RGB888, as gfx3d.h's scanout composite says: CI8, or AI88's low byte, through the
+   palette (a grey without one), a colour's 4-, 5- and 6-bit channels widened by their top bits again, by zero low
+   bits or scaled as 86Box's tables scale them, then each channel through the palette. */
 static uint32_t
 ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const uint32_t *palette)
 {
@@ -8380,7 +12814,13 @@ ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const 
 
     switch (format) {
         case GFX3D_FMT_CI8:
+        case GFX3D_FMT_AI88:
             return palette ? (palette[raw & 0xff] & 0xffffff) : ((raw & 0xff) * 0x010101u);
+        case GFX3D_FMT_ARGB4444:
+            for (int c = 0; c < 3; c++)
+                ch[c] = (int) (raw >> (8 - 4 * c)) & 15;
+            bits[0] = bits[1] = bits[2] = 4;
+            break;
         case GFX3D_FMT_RGB565:
             ch[0]   = (int) (raw >> 11) & 31;
             ch[1]   = (int) (raw >> 5) & 63;
@@ -8420,7 +12860,8 @@ ref_layer_color(gfx3d_format_t format, uint32_t raw, gfx3d_widen_t widen, const 
     return (uint32_t) ((ch[0] << 16) | (ch[1] << 8) | ch[2]);
 }
 
-/* Channel c (red 0, green 1, blue 2) of an RGB overlay source's texel (u, v). */
+/* Channel c (red 0, green 1, blue 2) of an RGB overlay source's texel (u, v), through the palette but with
+   rgb_matrix. */
 static int
 ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
 {
@@ -8428,10 +12869,12 @@ ref_overlay_rgb(const gfx3d_overlay_t *o, int channel, int u, int v, int *ok)
     const int              bytes = (sf->format == GFX3D_FMT_ARGB8888) ? 4 : 2;
     uint32_t               raw   = 0;
 
+    if (!ref_blank_row(o, 0, &v))
+        return ref_blank(o, 0, channel);
     for (int b = 0; b < bytes; b++)
         raw |= (uint32_t) ref_wrapped_byte(sf->wrap, (int64_t) sf->buffer.offset + (int64_t) v * sf->buffer.pitch + (int64_t) u * bytes + b, ok)
             << (8 * b);
-    return (int) (ref_layer_color(sf->format, raw, o->widen, o->palette) >> (16 - 8 * channel)) & 0xff;
+    return (int) (ref_layer_color(sf->format, raw, o->widen, o->rgb_matrix ? NULL : o->palette) >> (16 - 8 * channel)) & 0xff;
 }
 
 /* a and b by the top n bits of w of 256, rounding. */
@@ -8533,7 +12976,7 @@ ref_kernel_texel(const gfx3d_overlay_t *o, int yuv, int c, int u, int v, int *ok
     if (!yuv)
         return ref_overlay_rgb(o, c, u, v, ok);
     if (c && o->planar_steps && ref_planar(sf->format))
-        return ref_wrapped_byte(sf->wrap, (int64_t) o->chroma[c - 1].offset + (int64_t) v * o->chroma[c - 1].pitch + u, ok);
+        return ref_blank_row(o, 1, &v) ? ref_plane_chroma(o, c - 1, u, v, ok) : ref_blank(o, 1, c);
     return ref_overlay_byte(o, c, u, v, ok);
 }
 
@@ -8580,11 +13023,12 @@ ref_kernel_value(const gfx3d_overlay_t *o, int yuv, int c, int64_t k, int row, i
 }
 
 /* Y, U and V of a YUV overlay at distance k along x and source row row, Y at texel (u0, v0), through its two-tap
-   filters, U and V of planes of their own nearest at their own steps. */
+   filters, U and V of planes of their own nearest at their own steps, which read nothing at the pairs'. */
 static void
 ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0, int val[3], int *ok)
 {
     const gfx3d_surface_t *sf    = &o->source;
+    const int              own   = o->planar_steps && ref_planar(sf->format);
     uint32_t               xw[2] = { 0, 0 };
     int                    v1    = v0;
     uint32_t               vw    = 0;
@@ -8617,7 +13061,7 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
         if (o->halves && ((ref_overlay_texel(&o->step_y, o->src_y, (int64_t) row + 1) - v0) >= 2))
             vw = 128;
     }
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < (own ? 1 : 3); c++) {
         const int h = !!c;
         int       a = ref_overlay_byte(o, c, xt[h][0], v0, ok);
 
@@ -8632,15 +13076,55 @@ ref_overlay_two_tap(const gfx3d_overlay_t *o, int64_t k, int row, int u0, int v0
         }
         val[c] = a;
     }
-    if (o->planar_steps && ref_planar(sf->format)) { /* each plane's nearest, at its own steps */
-        const int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
+    if (own) { /* each plane's nearest, at its own steps */
+        int cy = ref_overlay_texel(&o->planar_y, o->chroma_src_y, row);
 
-        for (int c = 1; c < 3; c++)
-            val[c] = ref_wrapped_byte(sf->wrap,
-                                      (int64_t) o->chroma[c - 1].offset + (int64_t) cy * o->chroma[c - 1].pitch
-                                          + ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k),
-                                      ok);
+        if (!ref_blank_row(o, 1, &cy))
+            for (int c = 1; c < 3; c++)
+                val[c] = ref_blank(o, 1, c);
+        else
+            for (int c = 1; c < 3; c++)
+                val[c] = ref_plane_chroma(o, c - 1, ref_overlay_texel(&o->planar_x[c - 1], o->chroma_src_x[c - 1], k), cy, ok);
     }
+}
+
+/* Y, U and V through the overlay's matrix, BT.601 when it is all zero but under the controls, then its palette. */
+static uint32_t
+ref_overlay_matrix(const gfx3d_overlay_t *o, int controls, int64_t yy, int64_t uu, int64_t vv)
+{
+    const int bt601 = !controls && ref_matrix_zero(&o->yuv);
+    int64_t   rgb[3];
+
+    if (bt601) {
+        rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
+        rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
+        rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
+    } else {
+        for (int c = 0; c < 3; c++)
+            rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+    }
+    for (int c = 0; c < 3; c++) {
+        const int64_t shift = bt601 ? 8 : o->yuv.shift;
+        const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
+
+        rgb[c] = (q > 255) ? 255 : q;
+        if (o->palette)
+            rgb[c] = (o->palette[rgb[c]] >> (16 - 8 * c)) & 0xff;
+    }
+    return ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
+}
+
+/* Y, U and V each held to 0 to 255, V in 23:16, Y in 15:8 and U in 7:0: what a video key ahead of the matrix
+   compares. */
+static uint32_t
+ref_lanes(int64_t yy, int64_t uu, int64_t vv)
+{
+    const int64_t c[3] = { vv, yy, uu };
+    uint32_t      out  = 0;
+
+    for (int n = 0; n < 3; n++)
+        out |= (uint32_t) ((c[n] < 0) ? 0 : ((c[n] > 255) ? 255 : c[n])) << (16 - 8 * n);
+    return out;
 }
 
 /* The overlay's pixel (i, j) over screen pixel (x, y) of the line's d; *stores whether it shows. j counts the screen's
@@ -8658,8 +13142,8 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
     int64_t                yy;
     int64_t                uu;
     int64_t                vv;
-    int64_t                rgb[3];
     uint32_t               out;
+    uint32_t               lanes;
 
     *stores = 0;
     if (!o->keys.enable && (o->key.mode == GFX3D_KEY_EQUAL) && ((d ^ o->key.key) & o->key.mask))
@@ -8728,31 +13212,23 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
                 uu = c[1];
                 vv = c[2];
             }
-            if (ref_matrix_zero(&o->yuv)) {
-                rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
-                rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
-                rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
-            } else {
-                for (int c = 0; c < 3; c++)
-                    rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
-            }
+            lanes = ref_lanes(yy, uu, vv);
+            out   = ref_overlay_matrix(o, 0, yy, uu, vv);
         } else {
             const int64_t cb = uu - 128;
             const int64_t cr = vv - 128;
 
-            yy = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
-            uu = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
-            vv = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
-            for (int c = 0; c < 3; c++)
-                rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+            lanes = ref_lanes(yy, uu, vv); /* ahead of the controls */
+            yy    = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
+            uu    = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
+            vv    = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
+            out   = ref_overlay_matrix(o, 1, yy, uu, vv);
         }
-        for (int c = 0; c < 3; c++) {
-            const int64_t shift = ref_matrix_zero(&o->yuv) ? 8 : o->yuv.shift;
-            const int64_t q     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
-
-            rgb[c] = (q > 255) ? 255 : q;
-        }
-        out = ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
+    }
+    if (!yuv) { /* the filtered channels, red V, green Y and blue U */
+        lanes = out;
+        if (o->rgb_matrix)
+            out = ref_overlay_matrix(o, 0, (out >> 8) & 0xff, out & 0xff, (out >> 16) & 0xff);
     }
     if (!ok)
         return d;
@@ -8768,10 +13244,38 @@ ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, int x, int y, uint32_t
         for (int b = 0; b < bytes; b++) /* with wrap, each byte modulo the memory's size */
             raw |= (uint32_t) ref_wrapped_byte(kk->frame.wrap, a + b, &in) << (8 * b);
         g = in && ref_key_matches(&kk->graphics, raw);
-        if (!((kk->mix >> (g * 2 + ref_key_matches(&kk->video, out))) & 1))
+        if (!((kk->mix >> (g * 2 + ref_key_matches(&kk->video, kk->video_ahead ? lanes : out))) & 1))
             return d;
     }
     *stores = 1;
+    return (d & 0xff000000) | out;
+}
+
+/* The line's pixel d, the graphics, with the overlay's pixel p merged as gfx3d.h says, where it shows (stores). */
+static uint32_t
+ref_overlay_merge(const gfx3d_overlay_t *o, uint32_t d, uint32_t p, int stores)
+{
+    const gfx3d_overlay_merge_t *m   = &o->merge;
+    const int                    a   = m->alpha_inv ? (255 - (int) (d >> 24)) : (int) (d >> 24);
+    uint32_t                     out = 0;
+
+    if (!stores && (m->mode != GFX3D_MERGE_KEY_ALPHA))
+        return d;
+    for (int sh = 0; sh < 24; sh += 8) {
+        const int g = (int) (d >> sh) & 0xff;
+        const int v = (int) (p >> sh) & 0xff;
+        int       c = v;
+
+        if (!stores) /* keyed with alphas, where the overlay does not show */
+            c = g * m->graphics_alpha / 255;
+        else if (m->mode == GFX3D_MERGE_KEY_ALPHA)
+            c = v * m->overlay_alpha / 255;
+        else if (m->mode == GFX3D_MERGE_PER_PIXEL)
+            c = m->premultiplied ? (g + v * (255 - a) / 255) : ((g * a + v * (255 - a)) / 255);
+        else if (m->mode == GFX3D_MERGE_GLOBAL)
+            c = (v * m->overlay_alpha + g * (255 - m->overlay_alpha)) / 255;
+        out |= (uint32_t) ((c > 255) ? 255 : c) << sh;
+    }
     return (d & 0xff000000) | out;
 }
 
@@ -8863,6 +13367,41 @@ test_overlay_mach64_filter(void)
    a negative U round down: (100 - 128) * 21 / 16 is -37, not -36. A subpicture of contrast 15 replaces the pixel,
    one of 5 blends it, and the highlight's word takes over inside its rectangle. Doubled columns each show their
    pixel. */
+/* An overlay's palette is a gamma ramp on every source: a YUV pixel's channels go through it after the matrix, as
+   an RGB one's do, an RGB565 texel's after its widening; a ramp that inverts each channel. */
+static void
+test_compose_overlay_ramp(void)
+{
+    static uint32_t ramp[256];
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[2];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_YUYV;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.palette             = ramp;
+    scan[0]               = 100; /* Y */
+    scan[1]               = 100; /* U */
+    scan[3]               = 200; /* V */
+    line[0]               = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 2);
+    CHECK(line[0] == 0x112acdd6); /* (100, 100, 200) through BT.601, 213, 50, 41, inverted */
+    o.source.format = GFX3D_FMT_RGB565;
+    scan[0]         = 0x1f; /* blue 31 */
+    scan[1]         = 0x00;
+    line[0]         = 0x11000000;
+    gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 2);
+    CHECK(line[0] == 0x11ffff00);
+}
+
 static void
 test_compose_overlay_rage128(void)
 {
@@ -8995,6 +13534,374 @@ test_compose_overlay_rage128(void)
     CHECK(line[0] == 0x11000000);
 }
 
+/* Blank rows: an ARGB8888 source's 2 rows (greys A0h and C0h) under 2 blank rows of 204060h, and blank again past
+   them, each row a source row; filtered between rows half a row down, the edge rows weigh the blank as a texel. A
+   YUYV source's U and V blank on their own: their first row blank (U F0h, V 80h), then memory's first, then blank,
+   under Y 128 from memory throughout. */
+static void
+test_compose_overlay_blank_rows(void)
+{
+    static const uint32_t nearest[6]  = { 0x204060, 0x204060, 0xa0a0a0, 0xc0c0c0, 0x204060, 0x204060 };
+    static const uint32_t filtered[5] = { 0x204060, 0x607080, 0xb0b0b0, 0x708090, 0x204060 };
+    static const uint32_t chroma[3]   = { 0x8257ff, 0x828282, 0x8257ff };
+    gfx3d_memory_t        scan_mem    = { scan, SCAN };
+    gfx3d_overlay_t       o;
+    uint32_t              line[1];
+
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    memset(scan, 0xa0, 3);
+    memset(scan + 64, 0xc0, 3);
+    o.width               = 1;
+    o.height              = 6;
+    o.source.format       = GFX3D_FMT_ARGB8888;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.blank_top[0]        = 2;
+    o.active_rows[0]      = 2;
+    o.blank[0]            = 0x204060;
+    for (int y = 0; y < 6; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | nearest[y]));
+    }
+    o.filter_y = 1;
+    o.step_y   = (gfx3d_step_t) { 8, 16, 16, INT32_MAX, 0 };
+    for (int y = 0; y < 5; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | filtered[y]));
+    }
+
+    memset(&o.blank_top, 0, sizeof(o.blank_top));
+    memset(&o.active_rows, 0, sizeof(o.active_rows));
+    memset(scan, 0x80, 3 * 64);
+    o.filter_y       = 0;
+    o.step_y         = o.step_x;
+    o.source.format  = GFX3D_FMT_YUYV;
+    o.blank_top[1]   = 1;
+    o.active_rows[1] = 1;
+    o.blank[1]       = 0x00f080;
+    for (int y = 0; y < 3; y++) {
+        line[0] = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, y, line, 0, 1);
+        CHECK(line[0] == (0x11000000 | chroma[y]));
+    }
+}
+
+/* An overlay pixel o 204080h merged with the graphics a frame leaves on the line, each channel as a cursor's arithmetic
+   rounds down. Global at 80h over white: (o 128 + 255 127) / 255, 8F9FBFh; at 40h, C7CFDFh. Per pixel at a frame's kept alpha 40h
+   over white: (255 64 + o 191) / 255, 576F9Fh; inverted, at BFh, C7CFDFh; premultiplied over 102030h, g + o 191 /
+   255, 274F8Fh, and at BFh 183050h; white premultiplied holds at FFh; the top byte stays 40h. Keyed with alphas, where
+   the key matches o x C0h, 183060h, and elsewhere white x 80h, 808080h; keyed plainly, o and white. Global where the
+   key fails keeps the line. A frame scaled by 80h shows white as 808080h in each path, its kept alpha unscaled. */
+static void
+test_compose_overlay_merge(void)
+{
+    static const struct {
+        gfx3d_merge_mode_t mode;
+        int                alpha_inv;
+        int                premultiplied;
+        uint8_t            overlay_alpha;
+        int                keyed;
+        uint32_t           frame; /* ARGB8888, its alpha kept */
+        uint32_t           want;
+    } merges[] = {
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x80, 0, 0xffffffff, 0xff8f9fbf },
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x40, 0, 0xffffffff, 0xffc7cfdf },
+        { GFX3D_MERGE_PER_PIXEL, 0, 0, 0x80, 0, 0x40ffffff, 0x40576f9f },
+        { GFX3D_MERGE_PER_PIXEL, 1, 0, 0x80, 0, 0x40ffffff, 0x40c7cfdf },
+        { GFX3D_MERGE_PER_PIXEL, 0, 1, 0x80, 0, 0x40102030, 0x40274f8f },
+        { GFX3D_MERGE_PER_PIXEL, 1, 1, 0x80, 0, 0x40102030, 0x40183050 },
+        { GFX3D_MERGE_PER_PIXEL, 0, 1, 0x80, 0, 0x40ffffff, 0x40ffffff },
+        { GFX3D_MERGE_KEY_ALPHA, 0, 0, 0xc0, 1, 0xff123456, 0xff183060 },
+        { GFX3D_MERGE_KEY_ALPHA, 0, 0, 0xc0, 1, 0xffffffff, 0xff808080 },
+        { GFX3D_MERGE_KEY,       0, 0, 0xc0, 1, 0xff123456, 0xff204080 },
+        { GFX3D_MERGE_KEY,       0, 0, 0xc0, 1, 0xffffffff, 0xffffffff },
+        { GFX3D_MERGE_GLOBAL,    0, 0, 0x80, 1, 0xff102030, 0xff102030 }
+    };
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       raw;
+        uint32_t       want;
+    } scaled[] = {
+        { GFX3D_FMT_XRGB8888, 0x00ffffff, 0xff808080 },
+        { GFX3D_FMT_ARGB8888, 0x40ffffff, 0x40808080 },
+        { GFX3D_FMT_RGB565,   0xffff,     0xff808080 },
+        { GFX3D_FMT_I4,       0xff,       0xff808080 }
+    };
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_frame_t   f;
+    gfx3d_overlay_t o;
+    uint32_t        line[2];
+
+    memset(&f, 0, sizeof(f));
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    f.width                       = 1;
+    f.height                      = 1;
+    f.source.format               = GFX3D_FMT_ARGB8888;
+    f.source.buffer.offset        = 0x100;
+    f.keep_alpha                  = 1;
+    o.width                       = 1;
+    o.height                      = 1;
+    o.source.format               = GFX3D_FMT_ARGB8888;
+    o.source.buffer.pitch         = 64;
+    o.step_x                      = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y                      = o.step_x;
+    o.merge.graphics_alpha        = 0x80;
+    scan[0]                       = 0x80; /* o: 204080h */
+    scan[1]                       = 0x40;
+    scan[2]                       = 0x20;
+    for (size_t n = 0; n < (sizeof(merges) / sizeof(merges[0])); n++) {
+        o.merge.mode          = merges[n].mode;
+        o.merge.alpha_inv     = merges[n].alpha_inv;
+        o.merge.premultiplied = merges[n].premultiplied;
+        o.merge.overlay_alpha = merges[n].overlay_alpha;
+        o.key.mode            = merges[n].keyed ? GFX3D_KEY_EQUAL : GFX3D_KEY_OFF;
+        o.key.mask            = 0xffffff;
+        o.key.key             = 0x123456;
+        for (int b = 0; b < 4; b++)
+            scan[0x100 + b] = (uint8_t) (merges[n].frame >> (8 * b));
+        line[0] = 0x5a5a5a5a;
+        gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 1);
+        gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+        if (line[0] != merges[n].want) {
+            fprintf(stderr, "overlay merge case %zu: %08x\n", n, line[0]);
+            failures++;
+        }
+    }
+
+    f.keep_alpha  = 0;
+    f.scaled      = 1;
+    f.scale_alpha = 0x80;
+    for (size_t n = 0; n < (sizeof(scaled) / sizeof(scaled[0])); n++) {
+        f.source.format = scaled[n].format;
+        f.keep_alpha    = scaled[n].format == GFX3D_FMT_ARGB8888;
+        for (int b = 0; b < 4; b++)
+            scan[0x100 + b] = (uint8_t) (scaled[n].raw >> (8 * b));
+        for (f.width = 1; f.width <= 2; f.width++) { /* alone, and in a run of memory */
+            line[0] = line[1] = 0x5a5a5a5a;
+            gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 2);
+            if (line[0] != scaled[n].want) {
+                fprintf(stderr, "frame scaled case %zu width %u: %08x\n", n, f.width, line[0]);
+                failures++;
+            }
+        }
+    }
+}
+
+/* Signed chroma: U and V two's complement, as Apple's 'yuv2' stores them, read with their top bits flipped. A YUYV
+   pixel of Y 80h, U and V 00h shows 828282h, the grey of U and V 80h, and without signed_chroma 00FF00h; halfway
+   between pairs of U 10h and 30h a bilinear overlay reads U A0h, blue C3h under Y 80h and V 00h (80h), and without
+   it U 20h, blue 0. A YUV420 source alike, its U and V in planes of their own. */
+static void
+test_compose_overlay_signed_chroma(void)
+{
+    static const gfx3d_format_t formats[2] = { GFX3D_FMT_YUYV, GFX3D_FMT_YUV420 };
+    static const struct {
+        uint8_t  u[2]; /* of pairs 0 and 1 */
+        int      signed_chroma;
+        uint32_t mask;
+        uint32_t want;
+    } cases[] = {
+        { { 0x00, 0x00 }, 1, 0xffffff, 0x828282 },
+        { { 0x00, 0x00 }, 0, 0xffffff, 0x00ff00 },
+        { { 0x10, 0x30 }, 1, 0x0000ff, 0x0000c3 },
+        { { 0x10, 0x30 }, 0, 0x0000ff, 0x000000 }
+    };
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[1];
+
+    memset(&o, 0, sizeof(o));
+    o.width            = 1;
+    o.height           = 1;
+    o.step_x           = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y           = o.step_x;
+    o.chroma_x         = (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 }; /* halfway between pairs 0 and 1 */
+    o.filter_x         = 1;
+    o.chroma[0].offset = 0x500;
+    o.chroma[1].offset = 0x600;
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++)
+        for (int f = 0; f < 2; f++) {
+            memset(scan, 0, SCAN);
+            memset(scan + 0x400, 0x80, 2); /* YUV420's Y */
+            for (int p = 0; p < 2; p++) {
+                scan[4 * p]     = 0x80; /* YUYV: Y, U, Y, V */
+                scan[4 * p + 1] = cases[n].u[p];
+                scan[4 * p + 2] = 0x80;
+                scan[0x500 + p] = cases[n].u[p];
+            }
+            o.source.format        = formats[f];
+            o.source.buffer.offset = f ? 0x400 : 0;
+            o.signed_chroma        = cases[n].signed_chroma;
+            line[0]                = 0x11000000;
+            gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+            if ((line[0] & cases[n].mask) != cases[n].want) {
+                fprintf(stderr, "overlay signed chroma case %zu format %d: %08x\n", n, f, line[0]);
+                failures++;
+            }
+        }
+}
+
+/* An RGB source through the matrix: its widened channels filter, then go through yuv as a YUV pixel of Y its green, U
+   its blue and V its red, then the palette. An RGB565 texel F800h shows FF0000h under the lane identity (red from V,
+   green from Y, blue from U), 0000FFh with U and V swapped, B80000h under BT.601 (Y and U 0, V FFh), and without
+   rgb_matrix FF0000h through neither. Texels 0000h and F800h filtered halfway under a ramp of e^2 / 510 show
+   palette[80h]'s red, 20h, with rgb_matrix, and without it the mean of palette[00h]'s and palette[FFh]'s, 40h (the
+   ramp twice, 08h). */
+static void
+test_compose_overlay_rgb_matrix(void)
+{
+    static const gfx3d_yuv_matrix_t identity = {
+        { { 0, 0, 256 }, { 256, 0, 0 }, { 0, 256, 0 } },
+        { 0,             0,             0             },
+        8
+    };
+    static const gfx3d_yuv_matrix_t swapped = {
+        { { 0, 256, 0 }, { 256, 0, 0 }, { 0, 0, 256 } },
+        { 0,             0,             0             },
+        8
+    };
+    static const gfx3d_yuv_matrix_t bt601; /* all zero */
+    static const struct {
+        const gfx3d_yuv_matrix_t *yuv;
+        int                       rgb_matrix;
+        int                       filtered;
+        uint32_t                  want;
+    } cases[] = {
+        { &identity, 1, 0, 0xff0000 },
+        { &swapped,  1, 0, 0x0000ff },
+        { &bt601,    1, 0, 0xb80000 },
+        { &swapped,  0, 0, 0xff0000 },
+        { &identity, 1, 1, 0x200000 },
+        { &identity, 0, 1, 0x400000 }
+    };
+    static uint32_t ramp[256];
+    gfx3d_memory_t  scan_mem = { scan, SCAN };
+    gfx3d_overlay_t o;
+    uint32_t        line[1];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (e * e / 510) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_RGB565;
+    o.source.buffer.pitch = 64;
+    o.step_y              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    scan[3]               = 0xf8; /* texel 1: F800h */
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++) {
+        const int filtered = cases[n].filtered;
+
+        scan[1]      = filtered ? 0x00 : 0xf8; /* texel 0 */
+        o.step_x     = filtered ? (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 } : o.step_y;
+        o.filter_x   = filtered;
+        o.palette    = filtered ? ramp : NULL;
+        o.yuv        = *cases[n].yuv;
+        o.rgb_matrix = cases[n].rgb_matrix;
+        line[0]      = 0x11000000;
+        gfx3d_compose_overlay(&scan_mem, &o, 0, line, 0, 1);
+        if (line[0] != (0x11000000 | cases[n].want)) {
+            fprintf(stderr, "overlay rgb matrix case %zu: %08x\n", n, line[0]);
+            failures++;
+        }
+    }
+}
+
+/* Whether overlay o shows over a line pixel 5A5A5Ah, a colour it never takes. */
+static int
+video_key_shows(const gfx3d_overlay_t *o)
+{
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    uint32_t       line[1]  = { 0x115a5a5a };
+
+    gfx3d_compose_overlay(&scan_mem, o, 0, line, 0, 1);
+    return line[0] != 0x115a5a5a;
+}
+
+/* The video key ahead of the matrix: graphics OFF, mix 0Ah (where video matched), video RANGE 700000h to 90FFFFh,
+   V (red) 70h to 90h. A YUYV pixel of Y 10h, U and V 80h shows with video_ahead and not without, as it converts to
+   black; halfway between pairs of V 60h and A0h a bilinear overlay keys on the mean 80h, the nearest V 60h not. V
+   stored 00h keys under signed_chroma, V A0h under gains taking it to 80h, and V 80h under controls taking it to 0.
+   An RGB565 texel F800h under an inverting ramp keys on its pixel 00FFFFh without rgb_matrix (red 00h to 10h), with
+   video_ahead or not, and with rgb_matrix on its red FFh (F0h to FFh), not its pixel 47FFFFh. */
+static void
+test_compose_overlay_video_key(void)
+{
+    static uint32_t ramp[256];
+    gfx3d_overlay_t o;
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    memset(&o, 0, sizeof(o));
+    memset(scan, 0, SCAN);
+    o.width               = 1;
+    o.height              = 1;
+    o.source.format       = GFX3D_FMT_YUYV;
+    o.source.buffer.pitch = 64;
+    o.step_x              = (gfx3d_step_t) { 0, 1, 1, INT32_MAX, 0 };
+    o.step_y              = o.step_x;
+    o.chroma_x            = (gfx3d_step_t) { 1, 2, 2, INT32_MAX, 0 }; /* halfway between pairs 0 and 1 */
+    o.keys.enable         = 1;
+    o.keys.video          = (gfx3d_color_key_t) { GFX3D_KEY_RANGE, GFX3D_FMT_XRGB8888, 0, 0, 0x700000, 0x90ffff };
+    o.keys.mix            = 0x0a;
+    for (int p = 0; p < 2; p++) { /* Y, U, Y, V */
+        scan[4 * p]     = 0x10;
+        scan[4 * p + 1] = 0x80;
+        scan[4 * p + 2] = 0x10;
+        scan[4 * p + 3] = 0x80;
+    }
+    CHECK(!video_key_shows(&o));
+    o.keys.video_ahead = 1;
+    CHECK(video_key_shows(&o));
+
+    scan[3] = 0x60; /* V of pairs 0 and 1 */
+    scan[7] = 0xa0;
+    CHECK(!video_key_shows(&o));
+    o.filter_x = 1;
+    CHECK(video_key_shows(&o));
+    o.filter_x = 0;
+
+    scan[3] = 0x00;
+    CHECK(!video_key_shows(&o));
+    o.signed_chroma = 1;
+    CHECK(video_key_shows(&o));
+    o.signed_chroma = 0;
+
+    scan[3] = 0xa0;
+    CHECK(!video_key_shows(&o));
+    o.gains = (gfx3d_video_gains_t) { 1, 0, 0, 0, 0 }; /* U and V 128 */
+    CHECK(video_key_shows(&o));
+    memset(&o.gains, 0, sizeof(o.gains));
+
+    scan[3]    = 0x80;
+    o.controls = (gfx3d_video_controls_t) { 1, 4096, 0, 0, 0 }; /* U and V 0 */
+    CHECK(video_key_shows(&o));
+    memset(&o.controls, 0, sizeof(o.controls));
+
+    o.source.format   = GFX3D_FMT_RGB565;
+    o.palette         = ramp;
+    scan[0]           = 0x00; /* F800h */
+    scan[1]           = 0xf8;
+    o.keys.video.low  = 0x000000;
+    o.keys.video.high = 0x10ffff;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 0;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 1;
+    o.rgb_matrix       = 1;
+    CHECK(!video_key_shows(&o));
+    o.keys.video.low  = 0xf00000;
+    o.keys.video.high = 0xffffff;
+    CHECK(video_key_shows(&o));
+    o.keys.video_ahead = 0;
+    CHECK(!video_key_shows(&o));
+}
+
 /* Grey g at ARGB8888 texel (u, v) of rows 64 bytes apart from base. */
 static void
 kernel_grey(uint32_t base, int u, int v, int g)
@@ -9105,6 +14012,18 @@ random_overlay_step(gfx3d_step_t *s, int limit)
     s->clamp = 1;
 }
 
+/* A step of an overlay's axis of any denominator, held, or not held and its accumulator wrapping past 2^32 along
+   the line at times. */
+static void
+random_walk_step(gfx3d_step_t *s, int limit)
+{
+    s->denominator = (uint32_t) scan_range(2, 1 << 20);
+    s->step        = (uint32_t) scan_range((int) (s->denominator / 8) + 1, (int) (s->denominator * 3));
+    s->clamp       = scan_next() % 2;
+    s->phase       = s->clamp ? (scan_next() % (4 * s->denominator)) : (0u - (uint32_t) scan_range(1, 100 * (int) s->step));
+    s->limit       = limit;
+}
+
 /* The byte address of a frame's pixel (u, v), bytes wide, in rows or in tiles of 2^tw bytes by 2^th rows side by
    side along bands a pitch apart, as gfx3d.h's buffers lay them. */
 static int64_t
@@ -9119,24 +14038,45 @@ ref_frame_address(const gfx3d_buffer_t *b, int u, int v, int bytes)
         + ((int64_t) (v & ((1 << b->log2_tile_height) - 1)) << b->log2_tile_width) + (in_row & ((1 << b->log2_tile_width) - 1));
 }
 
+/* The alpha a frame keeps of its pixel raw of format: 1 and 4 bits repeated, 8 as they are, FFh without one. */
+static uint32_t
+ref_frame_alpha(gfx3d_format_t format, uint32_t raw)
+{
+    switch (format) {
+        case GFX3D_FMT_ARGB1555:
+            return (raw & 0x8000) ? 0xff : 0;
+        case GFX3D_FMT_ARGB4444:
+            return (raw >> 12) * 0x11;
+        case GFX3D_FMT_ARGB8888:
+            return raw >> 24;
+        case GFX3D_FMT_AI88:
+            return (raw >> 8) & 0xff;
+        default:
+            return 0xff;
+    }
+}
+
 /* Frames of each format against a reference from gfx3d.h's words: in rows or tiles, widened either way, through a
    palette or none, with pixels and rows shown twice or four times, partly outside the source's memory or wrapping
    in it, at random rows of a line with a border; a stored pixel's top byte FFh, the border's as it was. The cases
-   from 6000 are I4, either nibble first. */
+   from 6000 are I4, either nibble first; from 7000 formats with an alpha, ARGB4444 and AI88 among them, half with
+   keep_alpha; from 9000 every format, scaled by a random alpha. */
 static void
 test_compose_frame(void)
 {
-    static const gfx3d_format_t formats[7]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB888,
-                                                GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888, GFX3D_FMT_I4 };
-    static const int            bytes_of[7] = { 1, 2, 2, 3, 4, 4, 1 };
+    static const gfx3d_format_t formats[9]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB888,
+                                                GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888, GFX3D_FMT_I4, GFX3D_FMT_ARGB4444,
+                                                GFX3D_FMT_AI88 };
+    static const int            bytes_of[9] = { 1, 2, 2, 3, 4, 4, 1, 2, 2 };
+    static const int            alphas[4]   = { 7, 8, 2, 5 };
     static uint32_t             palette[256];
     gfx3d_memory_t              scan_mem = { scan, SCAN };
     uint32_t                    line[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
-    for (int n = 0; n < 7000; n++) {
+    for (int n = 0; n < 10000; n++) {
         gfx3d_frame_t      f;
-        const int          kind  = (n < 6000) ? (n % 6) : 6;
+        const int          kind  = (n < 6000) ? (n % 6) : ((n < 7000) ? 6 : ((n < 9000) ? alphas[n % 4] : (n % 9)));
         const int          bytes = bytes_of[kind];
         const unsigned int s     = (unsigned int) (scan_next() % 3);
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
@@ -9170,7 +14110,13 @@ test_compose_frame(void)
         f.palette     = (scan_next() % 2) ? palette : NULL;
         f.x_shift     = s;
         f.y_shift     = scan_next() % 2;
-        y             = scan_range(f.y - 4, f.y + (int) f.height + 4);
+        if (n >= 7000)
+            f.keep_alpha = scan_next() % 2;
+        if (n >= 9000) {
+            f.scaled      = 1;
+            f.scale_alpha = (uint8_t) scan_next();
+        }
+        y = scan_range(f.y - 4, f.y + (int) f.height + 4);
         for (int x = 0; x < SCAN_LINE; x++)
             line[x] = scan_next();
         memcpy(expected, line, sizeof(line));
@@ -9181,6 +14127,7 @@ test_compose_frame(void)
             int       ok  = 1;
             uint32_t  raw = 0;
             uint32_t  rgb;
+            uint32_t  alpha = 0xff;
             int64_t   a;
 
             if ((i < 0) || (i >= (int) f.width) || (j < 0) || (j >= (int) f.height))
@@ -9197,13 +14144,22 @@ test_compose_frame(void)
                 for (int b = 0; b < bytes; b++)
                     raw |= (uint32_t) ref_wrapped_byte(f.source.wrap, a + b, &ok) << (8 * b);
                 rgb = ref_layer_color(f.source.format, raw, f.widen, f.palette);
+                if (f.keep_alpha)
+                    alpha = ref_frame_alpha(f.source.format, raw);
             }
             if (!ok)
                 continue;
+            if (f.scaled) {
+                uint32_t dim = 0;
+
+                for (int sh = 0; sh < 24; sh += 8)
+                    dim |= (((rgb >> sh) & 0xff) * f.scale_alpha / 255) << sh;
+                rgb = dim;
+            }
             for (int c = 0; c < (1 << s); c++) {
                 const int col = x * (1 << s) + c + SCAN_EDGE;
 
-                expected[col] = 0xff000000u | rgb;
+                expected[col] = (alpha << 24) | (rgb & 0xffffff);
             }
         }
         gfx3d_compose_frame(&scan_mem, &f, y, line + SCAN_EDGE, left, right);
@@ -9241,6 +14197,73 @@ test_compose_frame(void)
     }
 }
 
+/* 4-bit channels widen as 5- and 6-bit ones do: ARGB4444 8A5Fh shows AA55FFh repeated or scaled, A050F0h with zero
+   low bits, and through a palette each channel's entry. An AI88 pixel is a CI8 index in its low byte and its alpha in
+   the high one: 4007h through a palette shows entry 7, without one grey 07h. With keep_alpha the line's top byte
+   holds the pixel's alpha: ARGB4444's 8 as 88h, AI88's 40h, ARGB1555's bit as 00h or FFh, ARGB8888's own, FFh for a
+   format without one; without keep_alpha FFh. Four pixels read as a run of memory, one alone. */
+static void
+test_compose_frame_alpha(void)
+{
+    static uint32_t ramp[256];
+    static const struct {
+        gfx3d_format_t format;
+        uint32_t       raw;
+        gfx3d_widen_t  widen;
+        int            ramped;
+        uint32_t       want; /* with keep_alpha */
+    } cases[] = {
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_REPEAT, 0, 0x88aa55ff },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_ZERO,   0, 0x88a050f0 },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_SCALE,  0, 0x88aa55ff },
+        { GFX3D_FMT_ARGB4444, 0x8a5f,     GFX3D_WIDEN_REPEAT, 1, 0x8855aa00 }, /* the ramp inverts each channel */
+        { GFX3D_FMT_AI88,     0x4007,     GFX3D_WIDEN_REPEAT, 1, 0x40345678 },
+        { GFX3D_FMT_AI88,     0x4007,     GFX3D_WIDEN_REPEAT, 0, 0x40070707 },
+        { GFX3D_FMT_ARGB1555, 0x7fff,     GFX3D_WIDEN_REPEAT, 0, 0x00ffffff },
+        { GFX3D_FMT_ARGB1555, 0x8000,     GFX3D_WIDEN_REPEAT, 0, 0xff000000 },
+        { GFX3D_FMT_ARGB8888, 0x12345678, GFX3D_WIDEN_REPEAT, 0, 0x12345678 },
+        { GFX3D_FMT_XRGB8888, 0x12345678, GFX3D_WIDEN_REPEAT, 0, 0xff345678 },
+        { GFX3D_FMT_RGB565,   0xffff,     GFX3D_WIDEN_REPEAT, 0, 0xffffffff },
+        { GFX3D_FMT_CI8,      0x07,       GFX3D_WIDEN_REPEAT, 1, 0xff345678 }
+    };
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    uint32_t       line[4];
+
+    for (int e = 0; e < 256; e++)
+        ramp[e] = (uint32_t) (255 - e) * 0x010101u;
+    ramp[7] = 0x12345678;
+    for (size_t n = 0; n < (sizeof(cases) / sizeof(cases[0])); n++) {
+        gfx3d_frame_t      f;
+        const unsigned int bytes = gfx3d_bytes_per_pixel(cases[n].format);
+
+        memset(&f, 0, sizeof(f));
+        memset(scan, 0, SCAN);
+        f.height              = 1;
+        f.source.format       = cases[n].format;
+        f.source.buffer.pitch = 64;
+        f.widen               = cases[n].widen;
+        f.palette             = cases[n].ramped ? ramp : NULL;
+        for (unsigned int i = 0; i < 4; i++)
+            for (unsigned int b = 0; b < bytes; b++)
+                scan[i * bytes + b] = (uint8_t) (cases[n].raw >> (8 * b));
+        for (f.keep_alpha = 0; f.keep_alpha < 2; f.keep_alpha++) {
+            const uint32_t want = f.keep_alpha ? cases[n].want : (0xff000000u | cases[n].want);
+
+            for (f.width = 1; f.width <= 4; f.width += 3) {
+                for (int x = 0; x < 4; x++)
+                    line[x] = 0x5a5a5a5a;
+                gfx3d_compose_frame(&scan_mem, &f, 0, line, 0, 4);
+                for (unsigned int x = 0; x < 4; x++)
+                    if (line[x] != ((x < f.width) ? want : 0x5a5a5a5a)) {
+                        fprintf(stderr, "frame alpha case %zu: keep_alpha %d width %u pixel %u %08x\n", n, f.keep_alpha, f.width, x,
+                                line[x]);
+                        failures++;
+                    }
+            }
+        }
+    }
+}
+
 static void
 test_compose_overlay(void)
 {
@@ -9248,18 +14271,26 @@ test_compose_overlay(void)
                                               GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB8888 };
     static const gfx3d_format_t frames[]  = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888 };
     gfx3d_memory_t              scan_mem  = { scan, SCAN };
+    gfx3d_scanout_t            *scanout   = gfx3d_scanout_create(3);
     uint32_t                    line[SCAN_LINE];
+    uint32_t                    queued[SCAN_LINE];
     uint32_t                    expected[SCAN_LINE];
 
     static uint32_t                palette[256];
     static gfx3d_overlay_kernels_t kernels;
 
-    for (int n = 0; n < 15000; n++) {
+    for (int n = 0; n < 33000; n++) {
         gfx3d_overlay_t    o;
-        const int          added = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
-        const int          r128  = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
-        const int          tdfx  = n >= 9000;  /* and those before the 3dfx Banshee's: widen and a palette */
-        const int          taps  = n >= 12000; /* and those before four-tap kernels */
+        const int          added  = n >= 3000;  /* the cases before keep every field gfx3d.h added for the ATI Mach64 zero */
+        const int          r128   = n >= 6000;  /* and those before keep the ATI Rage 128's zero */
+        const int          tdfx   = n >= 9000;  /* and those before the 3dfx Banshee's: widen and a palette */
+        const int          taps   = n >= 12000; /* and those before four-tap kernels */
+        const int          blanks = n >= 15000; /* and those before blank rows */
+        const int          merges = n >= 18000; /* and those before a merge */
+        const int          signs  = n >= 21000; /* and those before signed chroma */
+        const int          lanes  = n >= 24000; /* and those before an RGB source through the matrix */
+        const int          ahead  = n >= 27000; /* and those before a video key ahead of the matrix */
+        const int          walks  = n >= 30000; /* and those before steps of any denominator, or wrapping along x */
         const unsigned int s     = r128 ? (unsigned int) (scan_next() % 2) : 0;
         const int          left  = scan_range(-(SCAN_EDGE >> s), 1);
         const int          right = scan_range(left, (SCAN_LINE - SCAN_EDGE) >> s);
@@ -9406,7 +14437,35 @@ test_compose_overlay(void)
                 kernels.x_spacing_log2[p] = (unsigned int) scan_range(0, 3);
             o.kernels = &kernels;
         }
+        if (blanks)
+            for (int k = 0; k < 2; k++)
+                if (scan_next() % 4) {
+                    o.blank_top[k]   = scan_range(-8, 9);
+                    o.active_rows[k] = (unsigned int) scan_range(1, 40);
+                    o.blank[k]       = scan_next() & 0xffffff;
+                }
+        if (merges) {
+            o.merge.mode           = (gfx3d_merge_mode_t) (scan_next() % 4);
+            o.merge.graphics_alpha = (uint8_t) scan_next();
+            o.merge.overlay_alpha  = (uint8_t) scan_next();
+            o.merge.alpha_inv      = scan_next() % 2;
+            o.merge.premultiplied  = scan_next() % 2;
+        }
+        if (signs)
+            o.signed_chroma = scan_next() % 2;
+        if (lanes)
+            o.rgb_matrix = scan_next() % 2;
+        if (ahead)
+            o.keys.video_ahead = scan_next() % 2;
+        if (walks) {
+            gfx3d_step_t *axes[4] = { &o.step_x, &o.chroma_x, &o.planar_x[0], &o.planar_x[1] };
+
+            for (int a = 0; a < 4; a++)
+                if (scan_next() % 2)
+                    random_walk_step(axes[a], scan_range(0, 100));
+        }
         memcpy(expected, line, sizeof(line));
+        memcpy(queued, line, sizeof(line));
         for (int x = left; x < right; x++) {
             const int i = x - o.x;
             const int j = y - o.y;
@@ -9417,8 +14476,7 @@ test_compose_overlay(void)
                     const int      col = x * (1 << o.x_shift) + c + SCAN_EDGE;
                     const uint32_t p   = ref_overlay_pixel(&o, i, j, x, y, line[col], &stores);
 
-                    if (stores)
-                        expected[col] = p;
+                    expected[col] = ref_overlay_merge(&o, line[col], p, stores);
                 }
         }
         gfx3d_compose_overlay(&scan_mem, &o, y, line + SCAN_EDGE, left, right);
@@ -9426,6 +14484,101 @@ test_compose_overlay(void)
             fprintf(stderr, "compose overlay case %d: not as the reference\n", n);
             failures++;
         }
+        if (!(n % 4)) { /* on a worker, the description and its tables changed once queued */
+            gfx3d_scanout_overlay(scanout, &scan_mem, &o, y, queued + SCAN_EDGE, left, right);
+            memset(&o, 0xa5, sizeof(o));
+            memset(palette, 0x5a, sizeof(palette));
+            memset(&kernels, 0x5a, sizeof(kernels));
+            gfx3d_scanout_finish(scanout);
+            if (memcmp(queued, expected, sizeof(queued))) {
+                fprintf(stderr, "compose overlay case %d: not as the reference through the scanout\n", n);
+                failures++;
+            }
+        }
+    }
+    gfx3d_scanout_close(scanout);
+}
+
+/* A frame's overlay lines queued on three workers at once, keyed and through kernels or two taps, each as
+   gfx3d_compose_overlay composes it, the caller's memory struct its source names gone once queued; composed at once
+   without workers; and deferred, untouched until the finish composes them. */
+static void
+test_scanout_lines(void)
+{
+    enum { SO_ROWS = 120, SO_WIDTH = 160 };
+    static uint32_t                lines[SO_ROWS][SO_WIDTH];
+    static uint32_t                expected[SO_ROWS][SO_WIDTH];
+    static uint32_t                before[SO_ROWS][SO_WIDTH];
+    static gfx3d_overlay_kernels_t kernels;
+    const gfx3d_memory_t           mem = { scan, SCAN };
+
+    for (int round = 0; round < 10; round++) {
+        const int        defer  = round >= 8;
+        gfx3d_scanout_t *s      = gfx3d_scanout_create(defer ? GFX3D_SCANOUT_DEFERRED : (round < 6) ? 3 : 0);
+        gfx3d_memory_t   caller = mem;
+        gfx3d_overlay_t  o;
+        gfx3d_cursor_t   c;
+
+        for (size_t i = 0; i < SCAN; i++)
+            scan[i] = (uint8_t) scan_next();
+        memset(&o, 0, sizeof(o));
+        o.x                    = scan_range(-10, 40);
+        o.y                    = scan_range(-10, 40);
+        o.width                = (unsigned int) scan_range(40, 200);
+        o.height               = (unsigned int) scan_range(20, 100);
+        o.source.format        = (round % 2) ? GFX3D_FMT_YUV420 : GFX3D_FMT_YUYV;
+        o.source.buffer.pitch  = 256;
+        o.source.buffer.offset = 0x1000;
+        o.chroma[0].offset     = 0x8000;
+        o.chroma[0].pitch      = 128;
+        o.chroma[1].offset     = 0xc000;
+        o.chroma[1].pitch      = 128;
+        o.step_x.denominator = o.step_y.denominator = 1u << 20;
+        o.step_x.step                               = (uint32_t) scan_range(1 << 18, 1 << 21);
+        o.step_y.step                               = (uint32_t) scan_range(1 << 18, 1 << 21);
+        o.step_x.limit = o.step_y.limit = 100;
+        o.step_x.clamp = o.step_y.clamp = 1;
+        o.filter_x = o.filter_y = 1;
+        o.key.mode              = GFX3D_KEY_EQUAL;
+        o.key.mask              = 0x0f;
+        o.key.key               = 0x05;
+        o.source.buffer.memory  = &caller;
+        if (round % 4 >= 2) {
+            int8_t *w = &kernels.taps[0][0][0][0];
+
+            for (size_t t = 0; t < sizeof(kernels.taps); t++)
+                w[t] = (int8_t) scan_range(-16, 49);
+            o.kernels = &kernels;
+        }
+        for (int y = 0; y < SO_ROWS; y++)
+            for (int x = 0; x < SO_WIDTH; x++)
+                lines[y][x] = expected[y][x] = before[y][x] = scan_next();
+        /* a cursor over the overlay's rows, its rows from the caller's memory or from the one composed from */
+        memset(&c, 0, sizeof(c));
+        c.kind          = (round % 2) ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_AND_XOR;
+        c.x             = scan_range(-20, 120);
+        c.y             = scan_range(0, 60);
+        c.width         = 64;
+        c.height        = 32;
+        c.buffer.offset = 0xe000;
+        c.buffer.pitch  = 256;
+        c.buffer.memory = (round % 4 < 2) ? &caller : NULL;
+        c.colors[0]     = scan_next();
+        c.colors[1]     = scan_next();
+        for (int y = 0; y < SO_ROWS; y++) {
+            gfx3d_compose_overlay(&caller, &o, y, expected[y], 0, SO_WIDTH);
+            gfx3d_scanout_overlay(s, &caller, &o, y, lines[y], 0, SO_WIDTH);
+            if (round % 3) {
+                gfx3d_compose_cursor(&caller, &c, y, expected[y], 0, SO_WIDTH);
+                gfx3d_scanout_cursor(s, &caller, &c, y, lines[y], 0, SO_WIDTH);
+            }
+        }
+        memset(&caller, 0, sizeof(caller));
+        if (defer)
+            CHECK(!memcmp(lines, before, sizeof(lines)) && memcmp(lines, expected, sizeof(lines)));
+        gfx3d_scanout_finish(s);
+        CHECK(!memcmp(lines, expected, sizeof(lines)));
+        gfx3d_scanout_close(s);
     }
 }
 
@@ -9436,30 +14589,63 @@ main(void)
     test_huge_triangle_covers_the_clip();
     test_coverage();
     test_guard();
+    test_guard_sampled();
+    test_guard_reads();
+    test_triangle_planes();
+    test_dudv88_texel();
+    test_rgba8888();
+    test_bump_moves_coordinates();
+    test_attr_floats();
+    test_attr_pad_unread();
+    test_three_textures();
+    test_cube_map();
+    test_cube_face_sizes();
+    test_cube_face_order();
+    test_cube_map_beside_texture();
+    test_batch_keeps_each_state();
     test_guard_drew_triangle();
     test_dither_full_range();
     test_dither_rage_pro();
     test_dither_red_max();
     test_fog_table_w();
+    test_fog_table_w_unit();
     test_combine_keys();
+    test_w_float();
     test_depth_sources();
+    test_z_float();
+    test_byte_xor();
+    test_depth_slope_bias();
+    test_depth_slope_outline();
+    test_depth_w_fixed();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
     test_texel_order();
+    test_texel_order_places();
+    test_block_order();
     test_vq_texture();
     test_zero_extend_color();
     test_yuv_matrix();
+    test_planar_yuv_texture();
+    test_anisotropy();
     test_filter_cells();
     test_lod_rules();
     test_triangle_lod();
     test_morton_buffers();
+    test_swizzle_address();
+    test_swizzle_run();
+    test_swizzle_span();
+    test_swizzle_buffers();
+    test_swizzle_copies();
     test_memory_written();
     test_batch_other_pages();
     test_nan_attributes_draw_zero();
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
+    test_count_passed();
+    test_count_pixels();
     test_wrap_modes();
+    test_jit_refuses_wraps();
     test_wrap_mirror_complement();
     test_rgb565_round_trip();
     test_fill();
@@ -9473,11 +14659,20 @@ main(void)
     test_compose_cursor();
     test_cursor_doubled();
     test_cursor_inverts_and_repeats();
+    test_cursor_and_color_straight();
     test_cursor_pairs();
     test_compose_overlay();
+    test_scanout_lines();
     test_compose_frame();
+    test_compose_frame_alpha();
     test_compose_overlay_rage128();
+    test_compose_overlay_ramp();
     test_compose_overlay_kernels();
+    test_compose_overlay_blank_rows();
+    test_compose_overlay_merge();
+    test_compose_overlay_signed_chroma();
+    test_compose_overlay_rgb_matrix();
+    test_compose_overlay_video_key();
     test_overlay_mach64_filter();
     test_point();
     test_color_op_and_texel_offset();
@@ -9498,12 +14693,15 @@ main(void)
     test_line_walk();
     test_line_attributes();
     test_line_renderer();
+    test_line_stipple();
     test_batch_flushes_on_target_change();
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();
     test_batch_keeps_palette();
     test_batch_keeps_palettes_of_many_states();
     test_jit_cache();
+    test_unread_stages();
+    test_jit_keeps_held_spans();
     test_jit_verify();
     test_compiled_rows();
     test_texel_fast_path();
@@ -9523,6 +14721,7 @@ main(void)
     test_jit_depth_shift();
     test_jit_blends();
     test_jit_blend_arithmetic();
+    test_jit_blend_constant();
     test_jit_cells_triangle_w_order();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
@@ -9543,7 +14742,17 @@ main(void)
     test_jit_vq_texture();
     test_jit_filter_cells();
     test_jit_lod_rules();
+    test_jit_min_lod();
     test_blend_ops();
+    test_blend_constant();
+    test_renderer_blend_constant();
+    test_blend_signed();
+    test_renderer_blend_signed();
+    test_target_channels();
+    test_renderer_target_channels();
+    test_smooth();
+    test_renderer_smooth();
+    test_smooth_stipple();
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();
@@ -9555,9 +14764,13 @@ main(void)
     test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();
+    test_register_combiner_mux_lsb();
     test_register_combiner_draws();
+    test_signed_channels();
+    test_bump_luminance();
     test_stencil();
     test_stipple_and_table_fog();
+    test_raster_operation();
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
@@ -9568,6 +14781,7 @@ main(void)
     test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();
+    test_texture_min_lod();
     test_level_memory();
     test_level_of_detail_is_exact();
     test_footprint_lod();

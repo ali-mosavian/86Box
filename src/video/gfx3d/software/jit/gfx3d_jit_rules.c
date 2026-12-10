@@ -21,6 +21,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "software/jit/gfx3d_jit_rules.h"
 
 int
@@ -33,12 +34,21 @@ gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l)
         [GFX3D_FMT_ARGB4444] = { 2, { { 4, 12 }, { 4, 8 }, { 4, 4 }, { 4, 0 } }  },
         [GFX3D_FMT_XRGB8888] = { 4, { { 0, 0 }, { 8, 16 }, { 8, 8 }, { 8, 0 } }  },
         [GFX3D_FMT_ARGB8888] = { 4, { { 8, 24 }, { 8, 16 }, { 8, 8 }, { 8, 0 } } },
+        [GFX3D_FMT_RGBA8888] = { 4, { { 8, 0 }, { 8, 24 }, { 8, 16 }, { 8, 8 } } },
     };
 
     if (((size_t) format >= (sizeof(table) / sizeof(table[0]))) || !table[format].bytes)
         return 0;
     *l = table[format];
     return 1;
+}
+
+int
+gfx3d_jit_layout_is(const gfx3d_jit_layout_t *l, gfx3d_format_t format)
+{
+    gfx3d_jit_layout_t own;
+
+    return gfx3d_jit_layout_of(format, &own) && !memcmp(l, &own, sizeof(own));
 }
 
 uint32_t
@@ -74,9 +84,10 @@ dither_compiled(const gfx3d_state_t *st)
 #endif
 }
 
-/* The blends and destination keys a compiler emits: on x86-64 every product and arithmetic, and the keys EQUAL and
-   NOT_EQUAL; on arm64, so far, the rounded terms and no key. Neither has a destination with the dither taken back,
-   the colour before the fog as a factor or a key of ranges. */
+/* The blends and destination keys a compiler emits: on x86-64 every product and arithmetic, the constant factors,
+   and the keys EQUAL and NOT_EQUAL; on arm64, so far, the rounded terms of the other factors and no key. Neither has a
+   destination with the dither taken back, the colour before the fog as a factor, a signed operation or a key of
+   ranges. */
 static int
 blend_compiled(const gfx3d_state_t *st)
 {
@@ -91,9 +102,12 @@ blend_compiled(const gfx3d_state_t *st)
             return 0;
     if (!st->blend)
         return 1;
-    if (st->dither_subtract || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR) || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR))
+    if (st->dither_subtract || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR) || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR)
+        || gfx3d_blend_op_signed(st->blend_op))
         return 0;
-    return !arm64 || ((st->blend_arithmetic == GFX3D_BLEND_TERMS) && (st->blend_product == GFX3D_PRODUCT_ROUND));
+    return !arm64
+        || ((st->blend_arithmetic == GFX3D_BLEND_TERMS) && (st->blend_product == GFX3D_PRODUCT_ROUND)
+            && !gfx3d_blend_constant(st->blend_src) && !gfx3d_blend_constant(st->blend_dst));
 }
 
 /* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,
@@ -163,24 +177,25 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
-    if ((st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->stipple || st->fog_from_table
+    if ((st->textures > GFX3D_JIT_TEXTURES) || gfx3d_bumps(st) || st->stencil_test || st->stipple || st->fog_from_table
         || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
-        || (st->depth_source != GFX3D_DEPTH_Z)
+        || (st->depth_source != GFX3D_DEPTH_Z) || (st->depth_slope_bias != 0.0f)
         || st->depth_bias || st->depth_test_constant || st->alpha_in_depth || (st->dest_alpha == GFX3D_DEST_ALPHA_ADD)
-        || st->color_constant || !blend_compiled(st)
+        || st->color_constant || (st->rop != GFX3D_ROP_SRCCOPY) || !blend_compiled(st) || st->count_pixels
         || (st->combine && !combine_compiled(st))
         || !dither_compiled(st)) /* on the interpreter */
         return 0;
     for (unsigned int i = 0; i < st->textures; i++)
-        if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || (st->texture[i].wrap_s == GFX3D_WRAP_MIRROR_COMPLEMENT)
-            || (st->texture[i].wrap_t == GFX3D_WRAP_MIRROR_COMPLEMENT))
+        if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]) || st->texture[i].cube
+            || !gfx3d_wrap_plain(st->texture[i].wrap_s) || !gfx3d_wrap_plain(st->texture[i].wrap_t) || st->texture[i].byte_xor
+            || st->texture[i].signed_channels || (st->texture[i].format == GFX3D_FMT_L6V5U5))
             return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory
-        || gfx3d_layout_morton(st->color_buffer.layout))
+        || !gfx3d_layout_rows(st->color_buffer.layout) || st->color_buffer.byte_xor)
         return 0;
     if (depth
-        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || gfx3d_layout_morton(st->depth_buffer.layout)
-            || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
+        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || !gfx3d_layout_rows(st->depth_buffer.layout)
+            || st->depth_buffer.byte_xor || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
         return 0;
     return 1;
 }
@@ -258,6 +273,8 @@ gfx3d_jit_decode_of(const gfx3d_texture_t *tex, gfx3d_jit_layout_t *layout)
 {
     if (gfx3d_jit_indexed(tex->format))
         return tex->palette ? GFX3D_JIT_DECODE_PALETTE : GFX3D_JIT_DECODE_TABLE;
+    if (gfx3d_format_planar(tex->format)) /* a texel of three planes */
+        return GFX3D_JIT_DECODE_NONE;
     if (gfx3d_bytes_per_pixel(tex->format) == 1)
         return GFX3D_JIT_DECODE_TABLE;
     if (tex->format == GFX3D_FMT_RGB888)
@@ -295,7 +312,7 @@ gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
     const gfx3d_texture_t *tex = &st->texture[i];
     gfx3d_jit_layout_t     layout;
 
-    return !gfx3d_layout_morton(tex->layout) && rules_inline(tex)
+    return !gfx3d_layout_morton(tex->layout) && rules_inline(tex) && !gfx3d_texture_anisotropic(tex)
         && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4)) && !(tex->memory && tex->memory->pages)
         && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
         && weighs_in_words(tex, tex->mag_filter);

@@ -52,7 +52,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
     key[2]  = (uint64_t) tex->format | ((uint64_t) (tex->signed_chroma != 0) << 8) | ((uint64_t) tex->index_shift << 16)
         | ((uint64_t) tex->index_mask << 24) | ((uint64_t) tex->index_base << 32) | ((uint64_t) (tex->zero_extend != 0) << 40)
         | ((uint64_t) (tex->opaque != 0) << 41) | ((uint64_t) (tex->pair_chroma != 0) << 42)
-        | ((uint64_t) (tex->zero_extend == GFX3D_ZERO_EXTEND_COLOR) << 43);
+        | ((uint64_t) (tex->zero_extend == GFX3D_ZERO_EXTEND_COLOR) << 43) | ((uint64_t) gfx3d_texture_chroma_log2(tex, 0) << 44)
+        | ((uint64_t) gfx3d_texture_chroma_log2(tex, 1) << 46);
     /* texels past the clamp extent decode clamped, and an odd 4:2:2 texel at the edge takes chroma from the one its
        wrap leads to */
     key[3]  = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);
@@ -61,7 +62,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
         | ((uint64_t) tex->log2_tile_height << 40);
     key[6]  = (uint64_t) tex->layout;
     key[7]  = tex->memory ? tex->memory_id : 0;
-    key[8]  = (uint64_t) gfx3d_texture_paletted(tex) | ((uint64_t) (tex->codebook != NULL) << 8);
+    key[8]  = (uint64_t) gfx3d_texture_paletted(tex) | ((uint64_t) (tex->codebook != NULL) << 8)
+        | ((uint64_t) (tex->key_color != 0) << 16);
     key[9]  = (uint64_t) (uintptr_t) tex->order;
     key[10] = tex->codebook_id;
     for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
@@ -73,6 +75,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
         key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];
         key[GFX3D_KEY_LEVELS + 2 * level + 1] = tex->level_pitch[level];
     }
+    for (int k = 0; k < 2; k++)
+        key[GFX3D_KEY_CHROMA + k] = tex->chroma_offset[k] | ((uint64_t) tex->chroma_pitch[k] << 32);
 }
 
 static uint64_t

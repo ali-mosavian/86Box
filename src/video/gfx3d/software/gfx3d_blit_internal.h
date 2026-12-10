@@ -35,7 +35,8 @@ typedef enum path_t {
     PATH_BLEND,    /* nearest texels blended over D and stored as they come, through a source key at most */
     PATH_ROP,      /* the raw texels along x or a fixed S, every outcome working bit by bit on P, S and D */
     PATH_SELECTED, /* the generic path's, each pixel by its selected branch */
-    PATH_STEPPED   /* same-format nearest texels at steps along x that are not 16.16, stored as they are */
+    PATH_STEPPED,  /* same-format nearest texels at steps along x that are not 16.16, stored as they are */
+    PATH_PREDICT   /* Y8 from Y8 as MPEG motion compensation predicts a block: fixed weights, a residual, averaged */
 } path_t;
 
 /* A blit, with the sizes it draws with resolved. */
@@ -117,16 +118,17 @@ inside(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int bytes)
     return wrap ? (mem->size != 0) : ((addr < mem->size) && ((mem->size - addr) >= bytes));
 }
 
-/* The pixel of bytes at addr; 0 outside the memory. Wrapping, each byte wraps on its own. */
+/* The pixel of bytes at addr, each byte at its address xor byte_xor (gfx3d_buffer_t's); 0 outside the memory.
+   Wrapping, each byte wraps on its own. */
 static uint32_t
-read_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int bytes)
+read_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t byte_xor, uint32_t addr, unsigned int bytes)
 {
     uint32_t v = 0;
 
     if (!wrap)
-        return gfx3d_read_mem(mem, addr, bytes);
+        return gfx3d_read_swapped(mem, addr, bytes, byte_xor);
     for (unsigned int i = 0; (i < bytes) && mem->size; i++)
-        v |= (uint32_t) *gfx3d_memory_ptr(mem, (addr + i) % mem->size) << (8 * i);
+        v |= (uint32_t) *gfx3d_memory_ptr(mem, ((addr + i) ^ byte_xor) % mem->size) << (8 * i);
     return v;
 }
 
@@ -322,8 +324,8 @@ static inline uint32_t
 blit_blend(const gfx3d_blit_blend_t *bl, uint32_t s, uint32_t d)
 {
     if ((bl->arithmetic == GFX3D_BLEND_SUM_ONCE) && (bl->op == GFX3D_BLEND_OP_ADD))
-        return gfx3d_blend_sum_once(bl->src, bl->dst, bl->wrap, s, s, d);
-    return gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, s, s, d);
+        return gfx3d_blend_sum_once(bl->src, bl->dst, bl->wrap, s, s, d, 0);
+    return gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, s, s, d, 0);
 }
 
 /* Whether a source's texels become colours: CHANNELS, and YUV_FILTERED, which is CHANNELS but of a 4:2:2 source. */
@@ -357,8 +359,8 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
             /* both pixels of a pair take its chroma */
-            pair = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, (int) ((uint32_t) u & ~1u), v, 2), 2)
-                | (read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, (int) ((uint32_t) u | 1u), v, 2), 2) << 16);
+            pair = read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, (int) ((uint32_t) u & ~1u), v, 2), 2)
+                | (read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, (int) ((uint32_t) u | 1u), v, 2), 2) << 16);
             uv = gfx3d_pair_chroma(sf->format, pair) ^ (chroma_flip(src) * 0x101);
             return gfx3d_yuv_argb(b->yuv, 0xff, gfx3d_pair_luma(sf->format, pair, (unsigned int) u & 1), uv & 0xff, uv >> 8);
         case GFX3D_FMT_AYUV8888: /* into a 4:2:2 destination its Y, U and V as they are */
@@ -367,8 +369,8 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
                                                   (raw & 0xff) ^ chroma_flip(src));
         case GFX3D_FMT_YUV420:
             return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
-                                  read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
-                                  read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[1], half(u), half(v), 1), 1));
+                                  read_pixel(b->src_mem, sf->wrap, src->chroma[0].byte_xor, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
+                                  read_pixel(b->src_mem, sf->wrap, src->chroma[1].byte_xor, gfx3d_address(&src->chroma[1], half(u), half(v), 1), 1));
         default: /* at RGB10 or under zero_extend, the colour's channels widen with zero low bits */
             return gfx3d_unpack_color(sf->format, raw, src->palette)
                 & ((b->wide || src->zero_extend) ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
@@ -381,7 +383,7 @@ texel(const blit_t *b, int u, int v)
 {
     const gfx3d_surface_t *sf = &b->op->source.surface;
 
-    return converted(b, u, v, read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, b->src_bytes), b->src_bytes));
+    return converted(b, u, v, read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, u, v, b->src_bytes), b->src_bytes));
 }
 
 /* A sample's colour and alpha as the blend's combines make them at pixel i, j, the alpha through the table of a blend
@@ -408,7 +410,7 @@ nearest_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
     *u     = plain ? plain_texel(&src->x, r->src_x, i) : texel_at(&src->x, r->src_x, i);
     *v     = plain ? plain_texel(&src->y, r->src_y, j) : texel_at(&src->y, r->src_y, j);
     addr   = place(&src->surface, b->src_bytes, b->src_sub, *u, *v);
-    out->k = read_pixel(b->src_mem, src->surface.wrap, addr, b->src_bytes);
+    out->k = read_pixel(b->src_mem, src->surface.wrap, src->surface.buffer.byte_xor, addr, b->src_bytes);
     if (b->src_sub)
         out->k = (out->k >> sub_shift(&src->surface, b->src_sub, *u)) & ((1u << b->src_sub) - 1);
     out->stores = !src->bounded || inside(b->src_mem, src->surface.wrap, addr, b->src_bytes);

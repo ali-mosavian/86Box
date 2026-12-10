@@ -36,7 +36,6 @@ registers src/include/86box/gfx3d.h                               11
 # enum values and fields of gfx3d.h that no gfx3d test names
 untested GFX3D_FMT_AI44
 untested GFX3D_FMT_A8
-untested GFX3D_DEST_ALPHA_RESULT
 untested GFX3D_DEST_ALPHA_DST
 untested GFX3D_DEST_ALPHA_INV_DST
 untested GFX3D_COLOR_INVERT_ALPHA
@@ -46,7 +45,6 @@ untested GFX3D_TEXEL_ALPHA_MSB
 untested GFX3D_ALPHA_TEXEL
 untested GFX3D_FLIP_EVEN
 untested GFX3D_RC_REGISTERS
-untested GFX3D_RC_HALF_BIAS_NORMAL
 untested GFX3D_RC_SIGNED
 untested GFX3D_KEY_RULE_ZERO
 untested GFX3D_BACKEND_COUNT

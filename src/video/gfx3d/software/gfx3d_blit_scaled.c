@@ -133,7 +133,7 @@ static int32_t
 luma_of(const blit_t *b, int u, int v)
 {
     const gfx3d_surface_t *sf  = &b->op->source.surface;
-    const uint32_t         raw = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, 2), 2);
+    const uint32_t         raw = read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, u, v, 2), 2);
 
     return (int32_t) ((sf->format == GFX3D_FMT_YUYV) ? (raw & 0xff) : (raw >> 8));
 }
@@ -144,7 +144,7 @@ chroma_of(const blit_t *b, int p, int v, unsigned int index)
 {
     const gfx3d_blit_source_t *src  = &b->op->source;
     const gfx3d_surface_t     *sf   = &src->surface;
-    const uint32_t             pair = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, p, v, 4), 4);
+    const uint32_t             pair = read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, p, v, 4), 4);
     const uint32_t             raw  = (gfx3d_pair_chroma(sf->format, pair) >> (8 * index)) & 0xff;
 
     if (b->passes_yuv)
@@ -200,7 +200,7 @@ residual_added(const blit_t *b, uint32_t i, uint32_t j, uint32_t c)
     const gfx3d_blit_residual_t *res = &b->op->source.residual;
     const int                    u   = texel_at(&res->x, 0, i);
     const int                    v   = texel_at(&res->y, 0, j);
-    const int32_t                d   = (int16_t) read_pixel(b->res_mem, res->surface.wrap, gfx3d_address(&res->surface.buffer, u, v, 2), 2);
+    const int32_t                d   = (int16_t) read_pixel(b->res_mem, res->surface.wrap, res->surface.buffer.byte_xor, gfx3d_address(&res->surface.buffer, u, v, 2), 2);
 
     for (unsigned int sh = 0; sh < 24; sh += 8) {
         const int32_t x = (int32_t) ((c >> sh) & 0xff) + d;
@@ -245,7 +245,7 @@ tap_at(const blit_t *b, int u, int v)
 {
     const gfx3d_surface_t *sf = &b->op->source.surface;
 
-    return tap_value(b, u, v, read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, b->src_bytes), b->src_bytes));
+    return tap_value(b, u, v, read_pixel(b->src_mem, sf->wrap, sf->buffer.byte_xor, gfx3d_address(&sf->buffer, u, v, b->src_bytes), b->src_bytes));
 }
 
 /* K under key_taps at pixel i, j of rectangle r, its nearest texel (u, v) of raw bits raw. */
@@ -277,17 +277,27 @@ tapped_key(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
     return nearest;
 }
 
-/* The alpha mask on a sample, its nearest texel (u, v) of raw bits raw: a clear lowest bit stores nothing, or a set one
-   makes the blend's source alpha FFh. */
+/* The alpha mask on a sample, its nearest texel (u, v) of raw bits raw: a clear lowest bit, or under DROP_ZERO an
+   alpha of 0, stores nothing, or a set lowest bit makes the blend's source alpha FFh. */
 static void
 alpha_masked(const blit_t *b, int u, int v, uint32_t raw, sample_t *out)
 {
-    const uint32_t set = (texel_color(b, u, v, raw) >> 24) & 1;
+    const uint32_t alpha = texel_color(b, u, v, raw) >> 24;
 
-    if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_DROP) && !set)
-        out->stores = 0;
-    else if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_OPAQUE) && set)
-        out->argb |= 0xff000000;
+    switch (b->op->source.alpha_mask) {
+        case GFX3D_ALPHA_MASK_DROP:
+            out->stores = out->stores && (alpha & 1);
+            break;
+        case GFX3D_ALPHA_MASK_OPAQUE:
+            if (alpha & 1)
+                out->argb |= 0xff000000;
+            break;
+        case GFX3D_ALPHA_MASK_DROP_ZERO:
+            out->stores = out->stores && alpha;
+            break;
+        default:
+            break;
+    }
 }
 
 void

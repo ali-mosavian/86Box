@@ -132,16 +132,24 @@ coord_of(int stage)
     return (stage == 0) ? v_coord0 : v_coord1;
 }
 
-/* the texel c wraps to, or -1 for the border */
+/* whether a wrap holds s to the map before the filter */
+bool
+held(int mode)
+{
+    return (mode == SH_WRAP_CLAMP_GL) || (mode == SH_WRAP_MIRROR_ONCE_GL);
+}
+
+/* the texel c wraps to, or -1 for the border: mirrored once, c below 0 is -1 - c; a held wrap's tap outside the map
+   is a bilinear filter's */
 int
 wrap_coord(int c, int n, int mode)
 {
-    int m;
+    int m = ((mode == SH_WRAP_MIRROR_ONCE) || (mode == SH_WRAP_MIRROR_ONCE_BORDER)) && (c < 0) ? (-1 - c) : c;
 
-    if (mode == SH_WRAP_CLAMP)
-        return clamp(c, 0, n - 1);
-    if (mode == SH_WRAP_BORDER)
-        return ((c >= 0) && (c < n)) ? c : -1;
+    if ((mode == SH_WRAP_CLAMP) || (mode == SH_WRAP_MIRROR_ONCE))
+        return clamp(m, 0, n - 1);
+    if ((mode == SH_WRAP_BORDER) || (mode == SH_WRAP_MIRROR_ONCE_BORDER) || held(mode))
+        return ((m >= 0) && (m < n)) ? m : -1;
     if (mode == SH_WRAP_MIRROR) {
         m = c & (2 * n - 1);
         return (m >= n) ? (2 * n - 1 - m) : m;
@@ -149,12 +157,24 @@ wrap_coord(int c, int n, int mode)
     return c & (n - 1);
 }
 
-/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 */
+/* the texel of a nearest filter at c: under a held wrap SH_WRAP_CLAMP's */
+int
+nearest_tap(int c, int n, int mode)
+{
+    return held(mode) ? clamp(c, 0, n - 1) : c;
+}
+
+/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096; under a
+   held wrap 0 to 1, NaN 0, SH_WRAP_MIRROR_ONCE_GL's |s| first */
 float
 axis_coord(int mode, float s)
 {
     float r = floor(s);
 
+    if (held(mode)) {
+        s = (mode == SH_WRAP_MIRROR_ONCE_GL) ? abs(s) : s;
+        return (s > 1.0) ? 1.0 : ((s > 0.0) ? s : 0.0);
+    }
     return ((mode == SH_WRAP_MIRROR_COMPLEMENT) && (abs(r) < 1073741824.0) && ((int(r) & 1) != 0)) ? (-(floor(s * 4096.0) + 1.0) / 4096.0)
                                                                                                        : s;
 }
@@ -224,7 +244,8 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
     st   = vec2(axis_coord(u.sampling[stage].x, st.x), axis_coord(u.sampling[stage].y, st.y));
     f    = st * vec2(size) + vec2(u.stage_lod[stage].z); /* the texel offset */
     if (mode == SH_FILTER_NEAREST)
-        return fetch(stage, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
+        return fetch(stage, level, size, nearest_tap(int(floor(f.x)), size.x, u.sampling[stage].x),
+                     nearest_tap(int(floor(f.y)), size.y, u.sampling[stage].y), keyed);
 
     g     = f - 0.5;
     i     = ivec2(floor(g));
@@ -255,10 +276,13 @@ held_level(int stage, int level)
     return min(level, max(levels(stage) - 1, 0));
 }
 
+/* the biased level of detail held to at least min_lod, a NaN to it */
 float
 full_lod(int stage, float derived)
 {
-    return ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+    float lod = ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+
+    return (lod >= u.stage_lod[stage].w) ? lod : u.stage_lod[stage].w;
 }
 
 /* the level nearest lod, or below it for SH_MIP_FLOOR */
@@ -589,7 +613,8 @@ rc_half(ivec4 reg[SH_RC_REGISTERS], uint inputs, uint outputs, bool alpha_half, 
     sums[0] = round255(ab);
     sums[1] = round255(cd);
     if (((outputs >> SH_RC_MUX) & 1u) != 0u)
-        sums[2] = (reg[SH_RC_SPARE0].a >= 128) ? sums[1] : sums[0];
+        sums[2] = ((((outputs >> SH_RC_MUX_LSB) & 1u) != 0u) ? ((reg[SH_RC_SPARE0].a & 1) != 0) : (reg[SH_RC_SPARE0].a >= 128))
+            ? sums[1] : sums[0];
     else
         sums[2] = round255(ab + cd);
     for (int k = 0; k < 3; k++) {
@@ -614,6 +639,7 @@ rc_write(inout ivec4 reg[SH_RC_REGISTERS], uint outputs, bool alpha_half, ivec4 
     }
 }
 
+/* TEXTURE2 reads 0: a draw of more textures than SH_MAX_TEXTURES is not drawn here. */
 uvec4
 register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 texel1)
 {
@@ -628,8 +654,9 @@ register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 t
 
     for (int i = 0; i < SH_RC_REGISTERS; i++)
         reg[i] = ivec4(0);
-    reg[SH_RC_CONSTANT0] = ivec4(argb(u.rc_final.z));
-    reg[SH_RC_CONSTANT1] = ivec4(argb(u.rc_final.w));
+    reg[SH_RC_CONSTANT0] = ivec4(argb(u.rc_constants.x));
+    reg[SH_RC_CONSTANT1] = ivec4(argb(u.rc_constants.y));
+    reg[SH_RC_CONSTANT2] = ivec4(argb(u.rc_constants.z));
     reg[SH_RC_FOG]       = ivec4(u.fog_color.rgb, int(fog));
     reg[SH_RC_PRIMARY]   = ivec4(primary);
     reg[SH_RC_SECONDARY] = ivec4(ivec3(secondary), 0);
@@ -670,6 +697,46 @@ w_float16(float w)
         return 0xf001u;
     uint zeros = 31u - uint(findMSB(f));
     return min((zeros << 12u) + ((~f >> (19u - zeros)) & 0xfffu) + 1u, 0xffffu);
+}
+
+/* 1 / w by one Newton step from the device's quotient, which may be off by a few units in the last place, to the
+   rounded quotient the CPU takes */
+float
+reciprocal(float w)
+{
+    precise float r = 1.0 / w;
+
+    r = fma(r, fma(-w, r, 1.0), r);
+    return r;
+}
+
+/* W = 1 / w as gfx3d_w_float stores it, in a depth whose largest value is max */
+uint
+w_float(float w, uint max)
+{
+    uint f = 0x7f800000u;
+
+    if (w > 0.0)
+        f = floatBitsToUint(reciprocal(w));
+    if (max > 0xffffffu)
+        return f;
+    if (max > 0xffffu)
+        return f >> 8u;
+    int e = int(f >> 23u) - 127;
+    if (e >= 9)
+        return 0xffffu;
+    if (e >= -6)
+        return (uint(e + 7) << 12u) | ((f >> 11u) & 0xfffu);
+    return uint(uintBitsToFloat(f) * 262144.0);
+}
+
+/* W = 1 / w held to 0 to 1, as gfx3d_w_unit has it: the step gives NaN only for a w of infinity, a W of 0 */
+float
+w_unit(float w)
+{
+    float W = (w > 0.0) ? reciprocal(w) : 1.0;
+
+    return (W < 1.0) ? W : ((w > 1.0) ? 0.0 : 1.0);
 }
 
 /* byte i of fog_entries from word base on */
@@ -771,6 +838,14 @@ blend_factor(int f, uvec4 s, uvec4 p, uvec4 d, int i)
             return (i == 3) ? 255u : min(s.a, 255u - d.a);
         case SH_BLEND_PREFOG_COLOR:
             return p[i];
+        case SH_BLEND_CONST_COLOR:
+            return argb(u.blend_color)[i];
+        case SH_BLEND_INV_CONST_COLOR:
+            return 255u - argb(u.blend_color)[i];
+        case SH_BLEND_CONST_ALPHA:
+            return u.blend_color >> 24u;
+        case SH_BLEND_INV_CONST_ALPHA:
+            return 255u - (u.blend_color >> 24u);
         default:
             return 255u;
     }
@@ -833,6 +908,12 @@ blended(uvec4 s, uvec4 prefog)
             case SH_BLEND_OP_MAX:
                 c = int(max(s[i], d[i]));
                 break;
+            case SH_BLEND_OP_ADD_SIGNED: /* the source a two's complement byte */
+                c = int(d[i]) + (int(s[i] ^ 128u) - 128);
+                break;
+            case SH_BLEND_OP_REVERSE_SUBTRACT_SIGNED:
+                c = int(d[i]) - (int(s[i] ^ 128u) - 128);
+                break;
             default:
                 c = sf[i] + df[i];
                 break;
@@ -868,8 +949,10 @@ depth_of_z(float z)
 float
 depth(float z, float w)
 {
-    uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w) : depth_of_z(z);
     uint max = uint(u.depth_max);
+    uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w)
+             : ((u.depth_source == SH_DEPTH_W_FLOAT) ? w_float(w, max)
+             : depth_of_z((u.depth_source == SH_DEPTH_W_FIXED) ? w_unit(w) : z));
 
     if (u.depth_from_constant != 0)
         q = u.depth_constant;

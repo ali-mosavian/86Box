@@ -12,8 +12,9 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 - **Memory is the truth.** What a backend holds reaches memory at a synchronize, before the CPU or scan-out reads it.
 - **Open/closed.** A chip's behaviour is a field or enum value whose zero leaves everything as it was. A backend is a
   table of operations.
-- **Plain values.** A description holds what it means, with no calls back into the chip. Draws batch while their
-  states match byte for byte.
+- **Plain values.** A description holds what it means, with no calls back into the chip. Draws batch, and share a
+  compiled span, while their states match byte for byte, the texture stages past a state's count left out
+  (`gfx3d_states_alike`).
 
 ## Layers
 
@@ -24,9 +25,10 @@ them into the chip's memory, byte for byte as the chip does, on the host CPU or 
 | Path | Does |
 |---|---|
 | `src/include/86box/gfx3d.h` | The API: descriptions, the renderer, the guard, compose |
-| `gfx3d_renderer.c` | Picks a backend (Metal or Vulkan, then OpenGL, then software); draws a refused operation in memory |
+| `gfx3d_renderer.c` | Picks a backend (Metal or Vulkan, then OpenGL, each on a GPU, then software); draws a refused operation in memory |
 | `gfx3d_guard.c` | Orders the CPU's accesses with the drawing a backend holds |
 | `gfx3d_compose.c` | Scan-out layers: a frame, a video overlay, a hardware cursor |
+| `gfx3d_scanout.c` | Overlay and cursor lines composed on worker threads, so the emulation thread only describes them |
 | `gfx3d_format.c`, `gfx3d_memory.c`, `gfx3d_state.c` | Pixel formats, paged memory, resets |
 | `software/` | The reference: setup, edge walk and the per-pixel interpreter (`gfx3d_raster.c`), texturing, combiners, the blitter, threads (`gfx3d_batch.c`) |
 | `software/jit/` | Spans compiled per state for x86-64 and arm64, from one set of rules (`gfx3d_jit_rules.c`) |
@@ -43,6 +45,7 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | A trapezoid engine's spans | a span state, `gfx3d_fixed_span_t` | `gfx3d_draw_spans` |
 | 2D | `gfx3d_blit_t`, `gfx3d_fill_t` | `gfx3d_blit`, `gfx3d_blit_line`, `gfx3d_blit_triangle`, `gfx3d_fill` |
 | Scan-out | `gfx3d_frame_t`, `gfx3d_overlay_t`, `gfx3d_cursor_t` | `gfx3d_compose_frame`, `gfx3d_compose_overlay`, `gfx3d_compose_cursor` |
+| Overlay and cursor lines off the emulation thread | `gfx3d_overlay_t`, `gfx3d_cursor_t` | `gfx3d_scanout_overlay`, `gfx3d_scanout_cursor` after it on its row, then `gfx3d_scanout_finish` before anything else draws over the line, the frame is shown or its CRC taken |
 
 - A description starts from its reset (`gfx3d_state_reset`, `gfx3d_texture_reset`, `gfx3d_blit_reset`), and the chip
   sets what its registers say.
@@ -57,6 +60,12 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 ![A pixel](img/pixel.svg)
 
 - `gfx3d_shade_span` defines each step. The JIT compiles it per state. `GFX3D_JIT=verify` runs both and compares.
+- The JIT's cache holds `GFX3D_JIT_BLOCKS` spans. Before it compiles over a span a batch still holds, the batch is
+  drawn (`gfx3d_jit_set_holder`); a held span would otherwise run another state's code.
+- A pixel samples up to three texture stages (`GFX3D_MAX_TEXTURES`), as the Radeon R100's units. The JIT and the GPU
+  draw two and leave a draw of more to the interpreter.
+- A stage may sample a cube map (`gfx3d_texture_t`'s `cube`): its coordinates are a direction, never divided by w;
+  the face of its largest component is sampled as a 2D map of its own. Only the interpreter draws one.
 - A chip's rule is an enum value or field named for what it does, such as `GFX3D_DITHER_FULL_RANGE`. `rules.md` names
   the chips that use it and the evidence.
 
@@ -79,11 +88,15 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 - **A host GPU** keeps copies of the colour and depth that a batch's draws reach within their clip. A copy with
   nothing drawn uploads the rows that changed since its snapshot. A synchronize writes back the rectangle drawn since
   the last one: colour through its written mask, depth whole. A texture is decoded once and checked against the bytes
-  and palette it came from.
+  and palette it came from. Blits of motion compensation are held as blocks in copies of Y8 rows, which grow and
+  join on the device, and draw a draw per copy when something needs what they write or read.
 - **A refused operation**, one the backend cannot draw, is drawn in memory between what the backend drew before and
   after it: its bytes are synchronized first, and `gfx3d_cpu_written` tells the copies after.
-- **The CPU** goes through the guard. An access to bytes a backend holds synchronizes them first. Any other access
-  costs two compares. The guard tells the chip which colour bytes landed, for the display.
+- **The CPU** goes through the guard. It keeps two hulls of what a backend holds: the bytes held drawing writes and
+  the bytes held draws read, such as a software batch's textures. A read (`gfx3d_guard_cpu_read`) synchronizes
+  bytes in the first, a store or an access of either kind (`gfx3d_guard_cpu_access`) bytes in either. Any other
+  access costs a few compares, so vertices read between a chip's buffers and its textures do not wait. The guard
+  tells the chip which colour bytes landed, for the display.
 - **Scan-out** synchronizes the bytes it shows once a frame. With `gfx3d_synchronize_try` or
   `gfx3d_guard_cpu_access_try` it never waits and asks again next frame; with `gfx3d_guard_cpu_access` it waits.
 
@@ -102,7 +115,9 @@ Paths are under `src/video/gfx3d/` unless they say otherwise.
 | `Gfx3D` | the rasterizer, texel fetch, fills, compose and the choice of backend, against reference models and random cases |
 | `Gfx3D.Blit` | random blits and lines, against a reference written pixel by pixel from `gfx3d.h` |
 | `Gfx3D.<backend>` | each GPU backend's bytes against software's; skipped where the host cannot run it |
-| `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer |
+| `Gfx3D.MC.<backend>` | seeded MPEG motion-compensation sequences, frame and field, byte for byte against software, held on the device in few draws |
+| `Gfx3D.vulkan.Validation` | the same under Vulkan's validation layer, `Gfx3D.MC.vulkan.Validation` too |
+| `Gfx3D.Auto.CPU` | that auto takes software where Vulkan and OpenGL rasterize on the CPU (Mesa's lavapipe and llvmpipe, made the only devices), and a backend named still opens there |
 | `Gfx3D.Backends` | that every backend built has its test |
 | `Gfx3D.Boundary` | against `tests/video/gfx3d/gfx3d_boundary.txt`: lines in gfx3d that name a chip, chip register names in the API, and enum values and fields no test names; a count may fall, never rise |
 | `Gfx3D.Boundary.Chip` | the script's chip mode, which a chip's own table runs over its code (host graphics calls, stores into video memory), on a file of what it counts and what it must not |

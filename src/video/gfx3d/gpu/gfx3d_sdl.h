@@ -20,4 +20,8 @@
 extern int  gfx3d_sdl_start(void);
 extern void gfx3d_sdl_stop(void);
 
+/* Whether a device the driver names so rasterizes on the host CPU: Mesa's llvmpipe (lavapipe on Vulkan), softpipe
+   and swrast, Google's SwiftShader, Microsoft's WARP and GDI OpenGL, Apple's software OpenGL. 0 for NULL. */
+extern int gfx3d_sdl_cpu_device(const char *name);
+
 #endif /*VIDEO_GFX3D_SDL_H*/
