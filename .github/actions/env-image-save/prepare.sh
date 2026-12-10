@@ -11,7 +11,6 @@
 #
 cache=$1
 image=$2
-command -v cygpath > /dev/null && cache=$(cygpath -u "$cache")
 
 if ! grep -qsx "$image" "$cache"/buildtag.*
 then

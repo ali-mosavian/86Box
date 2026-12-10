@@ -5,9 +5,9 @@ description: >-
   action once the build is done.
 
 # A pull request can only use caches saved by its own runs or by main's, so
-# main has to be built too to fill them. On Windows, MSYS2 has to install
-# ccache, as do Linux build containers. The statistics of the build go to a
-# log of their own, as the cache holds those of every build before.
+# main has to be built too to fill them. Linux build containers come with
+# ccache. The statistics of the build go to a log of their own, as the cache
+# holds those of every build before.
 
 inputs:
 
@@ -20,7 +20,7 @@ inputs:
     default: 400M
 
   install:
-    description: Whether to install ccache on Linux and macOS runners ("true" or "false").
+    description: Whether to install ccache on the runner ("true" or "false").
     default: "true"
 
 outputs:
@@ -35,7 +35,7 @@ runs:
 
   steps:
     - name: Install ccache
-      if: runner.os != 'Windows' && inputs.install == 'true'
+      if: inputs.install == 'true'
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: 1

@@ -68,21 +68,8 @@ runs:
           --exclude opt/local/var/macports/logs \
           opt/local "${BUILD_CACHE_DIR#/}" | zstd -T0 -q -o "$RUNNER_TEMP/build-env.tar.zst"
 
-    # MSYS2 and build.sh's cache are both in the runner's temporary directory
-    - name: Pack image
-      if: runner.os == 'Windows' && steps.prepare.outputs.ready == 'true'
-      shell: bash
-      env:
-        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
-      run: |
-        cd "$RUNNER_TEMP"
-        tar --force-local --use-compress-program "zstd -T0" -cf build-env.tar.zst \
-          --exclude msys64/var/cache/pacman/pkg \
-          --exclude 'msys64/tmp/*' \
-          msys64 "$(basename "$BUILD_CACHE_DIR")"
-
     - name: Push image
-      if: runner.os != 'Linux' && steps.prepare.outputs.ready == 'true'
+      if: runner.os == 'macOS' && steps.prepare.outputs.ready == 'true'
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
