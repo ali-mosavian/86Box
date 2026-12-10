@@ -101,6 +101,29 @@ check_true(const char *what, int cond)
     }
 }
 
+/* Whether each channel of got is within steps of want's. */
+static int
+channels_within(uint32_t got, uint32_t want, int steps)
+{
+    for (int shift = 0; shift < 32; shift += 8) {
+        int d = (int) ((got >> shift) & 255u) - (int) ((want >> shift) & 255u);
+
+        if ((d > steps) || (d < -steps))
+            return 0;
+    }
+    return 1;
+}
+
+/* A filtered or blended pixel: exact on the software lane; on a host GPU
+   within the step a channel gfx3d's GPU backends may differ by
+   (doc/gfx3d/gpu-coverage.md, Approximations: single-precision
+   interpolation, a blend that rounds the sum of its terms). */
+static void
+check_drawn(const rage128_t *dev, const char *what, uint32_t got, uint32_t want)
+{
+    check32(what, (dev->gfx3d_gpu && channels_within(got, want, 1)) ? want : got, want);
+}
+
 /* Assert on the device's own log tail. Only for operations whose entire
    observable effect is the announcement -- a dropped-but-noticed op has no
    register or pixel to read back. */
@@ -27874,7 +27897,7 @@ vectors_yuv_border(rage128_t *dev)
                         border_fill(dev, dt, raw);
                         got = border_draw(dev, st, bs ? -0.75f : 0.375f,
                                           bt ? -0.75f : 0.375f, grad, &h);
-                        check32(what, got, want);
+                        check_drawn(dev, what, got, want);
                         check32("border raw register readback", rd(dev, border_reg), raw);
                         check32("border derived sampler color", h.border, want);
                         check32("border datatype", h.dt, dt);
@@ -27888,7 +27911,7 @@ vectors_yuv_border(rage128_t *dev)
                         if (color == 1) chroma = got;
                         if (color == 2) alpha = got;
                         got = border_draw(dev, st, 0.375f, 0.375f, grad, &h);
-                        check32(what, got, inside);
+                        check_drawn(dev, what, got, inside);
 
                         if (!filter)
                             continue;
@@ -27897,7 +27920,7 @@ vectors_yuv_border(rage128_t *dev)
                                            bt ? 0.0f : 0.375f, grad, &h);
                         half = bs && bt ? border_mix(want, border_mix(want, black, 128), 128)
                                         : border_mix(want, black, 128);
-                        check32(what, got, half);
+                        check_drawn(dev, what, got, half);
                         if (mode == 0 && color == 0) edge = got;
                         if (mip && mode != 2) {
                             /* At 3/16, the 4x4 map is in range and the
@@ -27908,7 +27931,7 @@ vectors_yuv_border(rage128_t *dev)
                             got   = border_draw(dev, st, bs ? 0.1875f : 0.375f,
                                                 bt ? 0.1875f : 0.375f, grad, &h);
                             lower = border_mix(want, black, 224);
-                            check32(what, got, border_mix(black, lower, 128));
+                            check_drawn(dev, what, got, border_mix(black, lower, 128));
                         }
                     }
                 }
@@ -28006,6 +28029,8 @@ vectors_texture_alpha(rage128_t *dev)
     r3d_stage_hdr_t h;
     char what[128];
 
+    check_true("a step a channel is within a GPU pixel's bound", channels_within(0x133f2c3bu, 0x143f2c3bu, 1));
+    check_true("two steps are not", !channels_within(0x123f2c3bu, 0x143f2c3bu, 1));
     x64l_context(dev);
     wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x22222222u);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
@@ -28047,7 +28072,7 @@ vectors_texture_alpha(rage128_t *dev)
                         uint32_t got = border_draw(dev, st, 0.25f, 0.25f, 0, &h);
                         snprintf(what, sizeof(what), "texture-alpha dt=%u s3tc=%u st=%d aen=%d filter=%d mode=%d",
                                  dt, s3tc, st, aen, linear, mode);
-                        check32(what, got, expected);
+                        check_drawn(dev, what, got, expected);
                         check32("texture-alpha header matches datatype and alpha-enable bit",
                                 h.aone, !aen && dt != 4);
                         if (mode == 0) copies[aen][linear] = got;
@@ -28215,8 +28240,8 @@ sp_draw(rage128_t *dev, uint32_t prim_cntl, uint32_t sec_cntl, float rhw2_right,
         v[k].rhw     = 1.0f;
         v[k].rhw2    = 1.0f;
         v[k].diffuse = 0xffffffffu;
-        v[k].t       = 0.5f;  /* first set: map row 2  */
-        v[k].t2      = 0.25f; /* second set: map row 1 */
+        v[k].t       = 0.625f; /* first set: map row 2's centre  */
+        v[k].t2      = 0.375f; /* second set: map row 1's centre */
     }
     v[0].x = 0.0f;  v[0].y = 0.0f;
     v[1].x = 64.0f; v[1].y = 0.0f;
@@ -28261,8 +28286,9 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
 {
     /* checked pixel center (44.5, 0.5) on the (0,0)-(64,0)-(0,4) triangle */
     const float w1 = 44.5f / 64.0f, w2 = 0.5f / 4.0f, w0 = 1.0f - w1 - w2;
-    /* s is s_right at vertex 1 and 0 elsewhere, s2 half that; t is 0.5
-       and t2 0.25 at every vertex, so the map row names the set sampled;
+    /* s is s_right at vertex 1 and 0 elsewhere, s2 half that; t is 0.625
+       and t2 0.375 at every vertex, row centres, so the map row names the
+       set sampled however W rounds;
        rhw is 0.25 at vertex 1 and 1 elsewhere; rhw2 is rhw2_right there
        and 1 elsewhere. prim_dis sets PRIM_TEX_PERSPECTIVE_DIS. */
     static const struct {
@@ -28295,7 +28321,7 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
         float den    = w0 + w1 * wv1 + w2;
 
         want_s[l] = persp2 ? num / den : w1 * sv1;
-        want_t[l] = set2 ? 0.25f : 0.5f; /* constant, so W cancels */
+        want_t[l] = set2 ? 0.375f : 0.625f; /* constant, so W cancels */
     }
 
     x64l_context(dev);

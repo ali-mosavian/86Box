@@ -706,8 +706,9 @@ checks register readback, reset state and 2D and 3D output against the
 documentation and the open-source drivers, on gfx3d's interpreter, with
 its span compiler verified against the interpreter, and on a host GPU;
 `Rage128.ReplaySynth` replays synthetic command streams, generated
-without a guest, through the device sources and checks their pixels. An
-An
+without a guest, through the device sources and checks their pixels. On
+a host GPU, filtered and blended pixels may differ by a step a channel,
+gfx3d's documented GPU approximations; every other check stays exact. An
 emulator-run test proves that the device is consistent with the
 documentation and the drivers; it does not
 establish what real silicon does.
