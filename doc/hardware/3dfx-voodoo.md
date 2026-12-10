@@ -204,6 +204,10 @@ established.
   Banshee and Voodoo3 read straight from memory, so a read could miss
   one thread's rows. Banshee's status also left out commands from the
   second CMDFIFO. Found by the tdglide guest program on a Voodoo3.
+  They also stay set while the PCI FIFO holds writes the FIFO thread has
+  not run (SST-1 spec 5.1, Banshee spec 4.1: any FIFO not empty): a 2D
+  command read idle before it drew, and a frame buffer read after it
+  missed its first pixels. Found by tdreg's 2d suite.
 - CMDFIFO packet 5 byte disables. Bits 29:26 of the header disable
   bytes of the first data word and bits 25:22 bytes of the last
   (Voodoo2 spec 11.3.8, Voodoo3 spec 12.1.8); the 3D LFB takes a 16-bit

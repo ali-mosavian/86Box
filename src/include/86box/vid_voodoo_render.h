@@ -421,15 +421,17 @@ voodoo_render_busy(voodoo_t *voodoo)
     return 0;
 }
 
-/* The status register's busy bits: commands written and not yet run, a CMDFIFO not drained, the FIFO thread at
-   work, or a render thread with triangles. Glide polls them before it reads the frame buffer, which Banshee and
+/* The status register's busy bits: writes in the PCI FIFO, commands written and not yet run, a CMDFIFO not drained,
+   the FIFO thread at work, or a render thread with triangles (SST-1 r1.61 5.1, Banshee r1.1 4.1: any unit active or
+   any FIFO not empty). Glide and the 2D drivers poll them before they read the frame buffer, which Banshee and
    Voodoo3 read straight from memory. */
 static __inline int
 voodoo_engine_busy(voodoo_t *voodoo)
 {
     const int written = voodoo->cmd_written + voodoo->cmd_written_fifo + voodoo->cmd_written_fifo_2;
 
-    return (written - voodoo->cmd_read) || (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr)
+    return !voodoo_fifo_empty(voodoo) || (written - voodoo->cmd_read)
+        || (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr)
         || (voodoo->cmdfifo_depth_rd_2 != voodoo->cmdfifo_depth_wr_2) || voodoo->voodoo_busy
         || voodoo_render_busy(voodoo);
 }

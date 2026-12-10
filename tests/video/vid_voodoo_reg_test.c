@@ -367,6 +367,21 @@ check_status_busy_while_triangles_queued(void)
     expect("idle once it ran", voodoo_engine_busy(voodoo), 0);
 }
 
+/* The status register reads busy while the PCI FIFO holds writes the FIFO thread has not run (Banshee r1.1 4.1, SST-1
+   r1.61 5.1: any FIFO not empty): a 2D command queued there draws later, and a driver that reads the frame buffer
+   once the chip reads idle would read it first. */
+static void
+check_status_busy_while_fifo_holds_writes(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_BANSHEE);
+
+    voodoo->fifo_write_idx = 3;
+    voodoo->fifo_read_idx  = 1;
+    expect("busy with writes in the PCI FIFO", voodoo_engine_busy(voodoo), 1);
+    voodoo->fifo_read_idx = 3;
+    expect("idle once the FIFO thread ran them", voodoo_engine_busy(voodoo), 0);
+}
+
 int
 main(void)
 {
@@ -378,6 +393,7 @@ main(void)
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
     check_status_busy_while_triangles_queued();
+    check_status_busy_while_fifo_holds_writes();
     check_triangles_out();
     check_displayed_buffer();
     printf("%d failures\n", failures);
