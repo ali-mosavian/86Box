@@ -135,6 +135,14 @@ static void ctx_clip(nvc *n, nvc_pipe *p, int x, int y, int w, int h)
     p->cy1  = y + h;
 }
 
+/* The TNT2's PGRAPH takes only 57h as an NV1-style class's colour key: binding 17h is a data error, after which
+   3.68, 71.84 and 72.14 set the key bit themselves and 6.50 goes on without it (trace: 400100h acknowledged, no
+   word A write), so the class draws unkeyed. */
+static int nv1_key_set(const nvc *n)
+{
+    return n->chip != 5 || !nvc_streq(n->driver, "6.50");
+}
+
 static void ctx_key(nvc *n, nvc_pipe *p, u32 cls, u32 argb)
 {
     u32 h = nvc_object_get(n, cls, 0);
@@ -143,7 +151,7 @@ static void ctx_key(nvc *n, nvc_pipe *p, u32 cls, u32 argb)
     nvc_use(n, CTX, h);
     nvc_m(n, CTX, 0x300, 3);
     nvc_m(n, CTX, 0x304, argb);
-    p->key      = (argb >> 24) != 0;
+    p->key      = (argb >> 24) != 0 && (cls != 0x17 || nv1_key_set(n));
     p->key_argb = argb;
 }
 

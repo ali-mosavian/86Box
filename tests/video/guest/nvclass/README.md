@@ -148,7 +148,7 @@ nothing after the write. What else differs from NV4:
 
 - PGRAPH takes the NV1- and NV3-style operation and context methods itself. Binding 17h as the colour key of an
   NV1-style class is a data error (they take 57h). 3.68, 71.84 and 72.14 then set the key bit themselves; 6.50 goes
-  on.
+  on without it, so the class draws unkeyed there (`1F-blit-s3-op0-rCC-key`).
 - 71.84 and 72.14 refuse 36h, 66h and 76h; 3.68 alone gives 7Ah. The 58h-5Bh rule, the data check and 72.14's
   device classes are as on NV4.
 - PGRAPH runs 48h's binds, and 48h draws under every RM. 71.84 and 72.14 stop the channel on its patch slot as on
