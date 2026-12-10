@@ -286,6 +286,47 @@ test_small_levels_laid_out(voodoo_t *voodoo)
     set_format(voodoo, TEX_I8);
 }
 
+/* A split mip map's unit holds lod_odd's parity alone, and a LOD whose level it lacks reads the next level it holds
+   (tLOD lod_tsplit; MAME takes the next LOD it owns), with the trilinear blend on or off: textureMode's trilinear
+   bit only turns the blend (spec, textureMode). */
+static void
+test_split_levels_read(voodoo_t *voodoo)
+{
+    static const struct {
+        int type;
+        void (*recalc)(voodoo_t *voodoo, int tmu);
+        const char *name;
+    } chips[] = {
+        { VOODOO_2, voodoo_recalc_tex12, "voodoo_recalc_tex12" },
+        { VOODOO_3, voodoo_recalc_tex3,  "voodoo_recalc_tex3"  },
+    };
+    const int type = voodoo->type;
+
+    for (int c = 0; c < (int) (sizeof(chips) / sizeof(chips[0])); c++)
+        for (int odd = 0; odd < 2; odd++)
+            for (int trilinear = 0; trilinear < 2; trilinear++) {
+                voodoo->type                  = chips[c].type;
+                voodoo->params.tLOD[0]        = (8 << 8) | LOD_SPLIT | (odd ? LOD_ODD : 0);
+                voodoo->params.tformat[0]     = TEX_I8;
+                voodoo->params.textureMode[0] = (TEX_I8 << 8) | (trilinear ? TEXTUREMODE_TRILINEAR : 0);
+                chips[c].recalc(voodoo, 0);
+                for (int lod = 0; lod <= 8; lod++) {
+                    const int want = lod + ((lod & 1) != odd);
+
+                    if (voodoo->params.tex_lod[0][lod] != want) {
+                        fprintf(stderr, "%s split %s%s: LOD %d reads level %d, %d wanted\n", chips[c].name,
+                                odd ? "odd" : "even", trilinear ? " trilinear" : "", lod,
+                                voodoo->params.tex_lod[0][lod], want);
+                        failures++;
+                    }
+                }
+            }
+    voodoo->type                  = type;
+    voodoo->params.tLOD[0]        = (8 << 2) | (8 << 8);
+    voodoo->params.textureMode[0] = 0;
+    set_format(voodoo, TEX_I8);
+}
+
 int
 main(void)
 {
@@ -297,6 +338,7 @@ main(void)
     test_format_changed(voodoo);
     test_level_base_moved(voodoo);
     test_small_levels_laid_out(voodoo);
+    test_split_levels_read(voodoo);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

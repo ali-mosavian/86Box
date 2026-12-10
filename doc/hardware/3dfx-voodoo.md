@@ -129,6 +129,13 @@ established.
   them out the same. The Voodoo3 layout let a side halve to zero, so an
   8:1 texture's 4x1, 2x1 and 1x1 levels took no room and read the level
   before. tdglide's texmem suite showed it on the last level.
+- Split mip maps (tLOD lod_tsplit). The unit holds lod_odd's parity
+  alone, and a LOD whose level it lacks reads the next level it holds,
+  as MAME takes the next LOD it owns; textureMode's trilinear bit only
+  turns the blend. The Voodoo3 layout keyed the levels to the trilinear
+  bit, so without it a split map read each level with the one before's
+  size, and the odd unit's LOD 1 read level 0. tdglide's texmem suite
+  showed it with split maps.
 - TMU configuration (`trexInit1` bit 18). The TMU sends its configuration
   word in place of its texel, a byte to a channel with blue lowest. Glide
   sets the bit while it probes a board; a Voodoo2's word is 8D1h.

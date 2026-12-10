@@ -296,13 +296,14 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
         }
     }
 
-    if ((voodoo->params.textureMode[tmu] & TEXTUREMODE_TRILINEAR) && (voodoo->params.tLOD[tmu] & LOD_ODD))
-        tex_lod++; /*Skip LOD 0*/
-
 #if 0
     voodoo_texture_log("TMU %i:    %08x\n", tmu, voodoo->params.textureMode[tmu]);
 #endif
     for (lod = 0; lod <= LOD_MAX + 1; lod++) {
+        /*a split map (lod_tsplit) holds lod_odd's parity alone: a LOD whose level it lacks reads the next it holds*/
+        tex_lod = lod;
+        if ((voodoo->params.tLOD[tmu] & LOD_SPLIT) && ((lod & 1) != !!(voodoo->params.tLOD[tmu] & LOD_ODD)))
+            tex_lod++;
         if (voodoo_tlod_uses_multibase(voodoo, tmu)) {
             switch (tex_lod) {
                 case 0:
@@ -330,15 +331,6 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
         voodoo->params.tex_h_mask[tmu][lod]  = heights[tex_lod] - 1;
         voodoo->params.tex_shift[tmu][lod]   = shifts[tex_lod];
         voodoo->params.tex_lod[tmu][lod]     = tex_lod;
-
-        if (!(voodoo->params.textureMode[tmu] & TEXTUREMODE_TRILINEAR) || ((lod & 1) && (voodoo->params.tLOD[tmu] & LOD_ODD)) || (!(lod & 1) && !(voodoo->params.tLOD[tmu] & LOD_ODD))) {
-            if (!(voodoo->params.tLOD[tmu] & LOD_ODD) || lod != 0) {
-                if (voodoo->params.textureMode[tmu] & TEXTUREMODE_TRILINEAR)
-                    tex_lod += 2;
-                else
-                    tex_lod++;
-            }
-        }
     }
 
     voodoo->params.tex_width[tmu] = width;
@@ -347,12 +339,11 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
 #define makergba(r, g, b, a) ((b) | ((g) << 8) | ((r) << 16) | ((a) << 24))
 
 /* What of tLOD and textureMode a texture's decode reads: the tLOD bits that shape the per-level layout (lod range,
-   split/odd, aspect), the texel format, in the place of tLOD's lod bias, which the decode does not read, and the
-   trilinear bit, which switches voodoo_recalc_tex3 to the even/odd level mapping. */
+   split/odd, aspect) and the texel format, in the place of tLOD's lod bias, which the decode does not read. */
 static uint32_t
 texture_layout(const voodoo_params_t *params, int tmu)
 {
-    return (params->tLOD[tmu] & 0xfc0fff) | ((uint32_t) params->tformat[tmu] << 12) | (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR);
+    return (params->tLOD[tmu] & 0xfc0fff) | ((uint32_t) params->tformat[tmu] << 12);
 }
 
 /* The checksum of the table a texture's format decodes its texels through: the palette, the NCC table textureMode
