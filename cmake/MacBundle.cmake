@@ -17,8 +17,9 @@ set(APPLE 1)
 include(BundleUtilities)
 
 # As macdeployqt does: each module's folder, a module before the ones inside
-# it, which come along with it. The modules' plugins are fixed up as the
-# bundle's own.
+# it, which come along with it. Links are copied as the files they lead to,
+# as Homebrew's QML folder links to each module's own. The modules' plugins
+# are fixed up as the bundle's own.
 if(QML_IMPORT_SCANNER)
     execute_process(COMMAND "${QML_IMPORT_SCANNER}" -rootPath "${QML_SOURCES}" -importPath "${QML_IMPORTS}"
         OUTPUT_VARIABLE imports RESULT_VARIABLE scanned)
@@ -39,9 +40,13 @@ if(QML_IMPORT_SCANNER)
     endwhile()
     list(SORT folders)
     foreach(folder IN LISTS folders)
-        get_filename_component(parent "${BUNDLE}/Contents/Resources/qml/${folder}" DIRECTORY)
         if(NOT EXISTS "${BUNDLE}/Contents/Resources/qml/${folder}")
-            file(COPY "${QML_IMPORTS}/${folder}" DESTINATION "${parent}")
+            file(GLOB_RECURSE files LIST_DIRECTORIES false FOLLOW_SYMLINKS RELATIVE "${QML_IMPORTS}/${folder}"
+                "${QML_IMPORTS}/${folder}/*")
+            foreach(file IN LISTS files)
+                get_filename_component(source "${QML_IMPORTS}/${folder}/${file}" REALPATH)
+                configure_file("${source}" "${BUNDLE}/Contents/Resources/qml/${folder}/${file}" COPYONLY)
+            endforeach()
         endif()
     endforeach()
     file(GLOB_RECURSE plugins "${BUNDLE}/Contents/Resources/qml/*.dylib")
