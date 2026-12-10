@@ -166,8 +166,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `nv3oglnt.dll`, that XP does not ship. 3DMark2000 stops at "requires a
   DirectX 7 compatible 3D-accelerator", and the DMA pusher never kicks
   (no `DMA_STATE` write). Its first gamma ramp sets
-  `GENERAL_CONTROL` bits 5:4, which show it
-  ([DAC ports and palette](nvidia-nv15-display.md#dac-ports-and-palette)).
+  `GENERAL_CONTROL` bits 5:4, which show it: the display driver's ramp
+  entry sends IOCTL `232050h`, which the miniport answers by ORing `30h`
+  into `680600h` ([DAC ports and palette](nvidia-nv15-display.md#dac-ports-and-palette)).
   DirectDraw reports an overlay (stretched, one visible, seven FOURCCs)
   and programs it in `nv4_pvideo`'s order: `680244h` bit 8, the buffer's
   start and pitch, the window, the steps and key, bits 4 and 0 (read,
@@ -213,8 +214,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   GDI's polylines on LIN (class `0Ah`) as a LINE pair (`400h`, `404h`) and
   then the other points at `500h` on, wrapping there after 16, or `600h`
   and `604h` (`608h` and `60Ch`) with a colour each. At 16 and 32
-  bpp `SetDeviceGammaRamp` loads the palette, but `GENERAL_CONTROL` bits 5:4
-  stay clear, and the ramp does not show (inferred). The INF
+  bpp `SetDeviceGammaRamp` loads the ramp into the palette, but
+  `GENERAL_CONTROL` stays `00100100h`: `nv3rm.vxd` sets bit 4 only at 8 bpp
+  and in VGA modes and never bit 5, so the ramp does not show (gsys-mode
+  m53 and m54: the greys keep their levels; `nv3rm.vxd` decompile). The INF
   writes no `INFO` values, so Win98's DxDiag shows Chip and DAC Type "n/a",
   as it does for NVIDIA's later Win9x drivers. `nv3rm.vxd` takes the bus
   type from strap bit 5 (1 PCI, 4 AGP). With an `NVAGP` aperture address in

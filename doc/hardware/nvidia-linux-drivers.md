@@ -110,6 +110,33 @@ Versions:
 - **Emulator:** bit 0 resets the drawing state; the write takes either sequence.
 - **Report:** none needed.
 
+### RIVA 128 gamma: no palette outside 8 bpp
+
+- **Linux:** the RIVA path's `RivaDACLoadPalette` returns at every depth but 8, and its NV3 state writes
+  `GENERAL_CONTROL` = `00100100h` (bits 5:4 clear). At depth 24 `xgamma -gamma 0.5` succeeds and changes nothing.
+- **Windows:** XP's in-box driver sets bits 5:4 and loads each ramp; 3.37 loads the ramp but leaves them clear
+  ([display chapter](nvidia-nv15-display.md#dac-ports-and-palette)).
+- **Hardware (inferred):** no gamma above 8 bpp.
+- **Evidence:** 2.1.10 `src/riva_dac.c:203`, `src/riva_hw.c:672`; the NV4 path sets them (`src/nv_hw.c:921-922`).
+  `gsys-lx-nv.sh` on `nv3_pci`: no DAC write between the gamma shots, the grey root 128 before and under the ramp.
+- **Emulator:** nothing to model.
+- **Report:** `nv`: load the palette at every depth on NV3 and set bits 5:4, as the NV4 path does.
+
+### RIVA 128 left lit through ACPI standby
+
+- **Linux:** no kernel driver takes the RIVA 128 under `nv`, and X gives the console its text mode back before the
+  suspend. Nothing turns a sync, the screen or the DAC off, so the monitor shows the console through
+  `echo standby > /sys/power/state`.
+- **Windows:** before standby XP's in-box driver writes `CR1A` = `7Ch` (vertical sync off) and `SR01` bit 5; 3.37
+  (98) writes `CR1A` = `FDh`. Both go black.
+- **Hardware (inferred):** the board stays in D0 and keeps scanning out in S1.
+- **Evidence:** `gsys-lx-nv.sh` on `nv3_pci`: from `SLEEP standby` to the sleep, the last `CR1A` is `06h`, `SR01`
+  `01h` and `CR17` `C3h`. The only configuration-space writes there come before X's text-mode restore: the
+  command register, the BARs and the ROM base, rewritten with the values they hold, none above `3Ch`. The asleep
+  shot shows the kernel's "Suspending console(s)". `gsys-pwr` under 3.43 and 3.37 on the same board.
+- **Emulator:** nothing to model.
+- **Report:** none needed.
+
 ## nouveau (DRM; DDX on top)
 
 ### Linear DMA objects without the PTE present bit
@@ -568,6 +595,8 @@ Versions:
 - Debian 5's coreutils 6.10 has no `timeout` or `stdbuf`. A missing `timeout` made a working 71.86 X server look
   wedged, and glxgears printed nothing into a file. The job library falls back to its own timeout and to a pty
   (`script -f`).
+- `gsys-lx-ctl.sh`, the standby control without a display driver, leaves the TNT's console lit while asleep: only
+  vgacon's cursor writes reach the chip after `SLEEP standby`, so its asleep shot shows the console by design.
 - nvidiafb's `noaccel=1` sets only the first mode: `nvidiafb_set_par` follows `var.accel_flags`, which `fbset` turns
   back on (`nvidia.c:671-687`, `:1179`).
 - xscreensaver's `-fps` overlay triggers the Utah-GLX state gaps above, so GL hack verdicts on Utah use runs without

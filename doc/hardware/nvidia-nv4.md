@@ -943,8 +943,8 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   picture on screen, and the screen-off width, in character clocks, made it
   80 pixels wide. Found by reading the VGA registers before and after through
   `/dev/port`. Detonator 6.50 for 2000/XP writes nothing for `SC_MONITORPOWER`
-  1 (low power), so the TNT2's screen stays lit (driver behaviour; display
-  chapter).
+  1 (low power), so the TNT's and the TNT2's screens stay lit, as the
+  GeForce boards' do (driver behaviour; display chapter).
 - `CR39` other than `FFh` interlaces: the CRTC's vertical timings count a
   frame's lines and each field scans half, the odd field a row on (nouveau,
   xf86-video-nv and rivafb write half the horizontal total there, `FFh` for

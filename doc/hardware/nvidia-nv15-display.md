@@ -328,11 +328,13 @@ power. Its miniport (no symbols; addresses at its image base `10000h`) answers
 that powers a head on for VideoPowerOn and Hibernate and off for VideoPowerOff
 (`1D43Dh`: `CR1A` = `FCh`, `SR01` bit 5, `680608h` bit 16) and does nothing
 for StandBy and Suspend, answering ERROR_INVALID_PARAMETER. So
-`SC_MONITORPOWER` 1 leaves the screen lit: on the TNT2 Ultra and the GeForce2
-GTS the `NV4_TRACE` from that request to the next "on" 69 s later has no CRTC,
-sequencer, PRAMDAC or `1864h` write, only the vblank service, the `CR1F` lock,
-24 PGRAPH writes and 96 FIFO methods. 29.57 (TNT) and 71.89 (GeForce 256)
-write `CR1A` = `BCh` for it. Found by decompiling the miniport (IDA).
+`SC_MONITORPOWER` 1 leaves the screen lit: on the TNT, the TNT2 Ultra, the
+GeForce 256 and the GeForce2 GTS the `NV4_TRACE` from that request to the next
+"on", over a minute later, has no CRTC, sequencer, PRAMDAC or `1864h` write,
+only the vblank service, the `CR1F` lock and drawing; `SC_MONITORPOWER` 2 in
+the same run writes `CR1A` = `FCh` and goes black. 29.57 (TNT) and 71.89
+(GeForce 256) write `CR1A` = `BCh` for it. Found by decompiling the miniport
+(IDA) and gsys-dpm on all four boards.
 
 ### DAC ports and palette
 
@@ -354,18 +356,23 @@ bits (`MAKE_INDEX`, xf86-video-nv `nv_dac.c`). The same on NV3 to NV15:
 | Writer | `GENERAL_CONTROL`, 15/16 bpp | 32 bpp | Table |
 | --- | --- | --- | --- |
 | Video BIOSes, VBE modes | bits 5:4 clear | clear | identity |
-| NV3: 3.37 | `00101100h` | `00100100h` | identity, then the gamma ramps |
+| NV3: 3.37 | `00100100h` (`00101100h` first) | `00100100h` | identity, then the gamma ramps |
 | NV3: XP's in-box driver | `00100000h`, with a ramp `00100030h` | `00100100h`, with a ramp `00100130h` | identity, then the ramps |
 | NV4/NV5: 3.68, 29.57, 72.14 | `00101130h` | `00100130h` (3.68 `00101130h`) | identity, then the ramps; 72.14 starts with one a level under it in places |
 | NV10/NV15: 45.23 to 71.89 | `x0101130h` | `x0100130h` | as 72.14 |
-| xf86-video-nv ("DirectColor"), nouveau | `00101130h` | `00100130h` | ramps |
+| xf86-video-nv ("DirectColor"), nouveau | `00101130h` | `00100130h` | ramps; xf86-video-nv's NV3 path: `00100100h`, no palette above 8 bpp |
 | rivafb 2.4 | `00101100h` | `00100100h` | none: true colours, over the text mode's palette |
 | rivafb, nvidiafb 2.6 | `00101130h` (NV3 `00100100h`) | `00100130h` (NV3 `00100100h`) | the console's 16 colours; on NV3 rivafb draws true colours |
 
 rivafb's change to bits 5:4 says that with them clear the hardware was in
-"Truecolor (CLUT cannot be altered)". So on NV3 the ramps 3.37 loads do
-not show (inferred), and XP's do. Found with `NV_TRACE_RECORD` recordings of
-`SetDeviceGammaRamp` at each depth.
+"Truecolor (CLUT cannot be altered)". NVIDIA's XP driver for the RIVA 128
+sets them before every ramp: `nv3_disp.dll`'s gamma-ramp entry sends the
+private IOCTL `232050h`, whose `nv3_mini` handler ORs `30h` into
+`GENERAL_CONTROL`, then loads the ramp. 3.37's `nv3rm.vxd` sets bit 4 only
+at 8 bpp and in VGA modes, and never bit 5, so the ramps it loads (768 bytes
+through PRMDIO for each `SetDeviceGammaRamp`) do not show. Found with
+`NV_TRACE_RECORD` recordings of `SetDeviceGammaRamp` at each depth and
+decompiles of both drivers (IDA).
 
 ## NVIDIA extended CRTC registers
 
