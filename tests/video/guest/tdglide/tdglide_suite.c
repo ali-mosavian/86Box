@@ -916,7 +916,9 @@ suite_texpal(tdg *t, tdg_emit emit, const tdg_case *base)
 }
 
 /* Trilinear across two units (Glide 2.2 guide, examples 9.3 and 10.5): the even levels on one unit, the odd on the
-   other, unit 0 blending towards unit 1 by the LOD fraction, at whole and fractional LODs over every level. */
+   other, unit 0 blending towards unit 1 by the LOD fraction, at whole and fractional LODs over every level. The
+   texture sits a third of a sixteenth of the case's level off the pixel grid: at a whole LOD every sample would
+   otherwise land on a step of the bilinear weights, where the iterators' last bit, not the blend, decides. */
 static void
 suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
 {
@@ -936,6 +938,7 @@ suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
                             /* the LOD at per pixel: the cell's quad, smaller from LOD 6 on so s stays in range */
                             const float px = at > (float) GR_LOD_4 ? 64.0f / (float) pow(2.0, at - (float) GR_LOD_4) : 64.0f;
                             const float st = px * (float) pow(2.0, at);
+                            const float off = (float) (1 << lod) / 48.0f;
 
                             c.tmus = 2;
                             for (i = 0; i < 2; i++) {
@@ -955,7 +958,7 @@ suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
                                 : GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION;
                             c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
                             c.st.mip_dither_hint   = dither;
-                            quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, st, st);
+                            quad(&c, 0.0f, 0.0f, px, px, off, off, st + off, st + off);
                             tdg_case_id(&c, "trilinear-%s-%s-%s-lod%d.%d%s", orders[o].n, patterns[pat].n,
                                         filt ? "bilinear" : "point", lod, 25 * quarter, dither ? "-dither" : "");
                             tdg_case_calls(&c, "grTexSource(%s) grTexMipMapMode(lodBlend) grTexCombine(blend, %s)",
