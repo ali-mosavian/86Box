@@ -30,6 +30,12 @@
 #   - Set MSYSTEM to the MSYS2 environment to build for (UCRT64 or CLANGARM64)
 #   - MSYS2's packages go into a sysroot in the cache, through Linux pacman
 #   - apt-get and pacman are called through sudo, as for Linux builds
+# - For macOS builds on Linux (cross-compiled with Clang):
+#   - Set SDKROOT to a macOS SDK
+#   - A MacPorts installation for the target architecture, set up on a Mac as described below,
+#     is required on /opt/local
+#   - Qt's host tools come from Debian, and binaries are ad-hoc signed with rcodesign
+#   - Universal builds and notarization are not supported
 # - For Linux builds:
 #   - Only Debian and derivatives are supported
 #   - dpkg and apt-get are called through sudo to manage dependencies; make sure those
@@ -57,7 +63,7 @@
 
 # Define common functions.
 alias is_windows='[ -n "$MSYSTEM" ]'
-alias is_mac='uname -s | grep -q Darwin'
+alias is_mac='[ -n "$SDKROOT" ] || uname -s | grep -q Darwin'
 alias is_linux_host='[ "$(uname -s)" = Linux ]'
 
 make_tar() {
@@ -379,7 +385,7 @@ echo [-] Building [$package_name] for [$arch] with flags [$cmake_flags]
 
 # Set build thread count.
 build_threads=$(cat ~/86box-build-threads.txt 2> /dev/null)
-[ -z "$build_threads" ] && build_threads=$(is_mac && sysctl -n hw.logicalcpu || nproc)
+[ -z "$build_threads" ] && build_threads=$(is_mac && ! is_linux_host && sysctl -n hw.logicalcpu || nproc)
 
 # Perform platform-specific setup.
 cc_binary=gcc
@@ -655,6 +661,152 @@ then
 	else
 		echo [-] Not installing dependencies again
 	fi
+elif is_mac && is_linux_host
+then
+	# Cross-compile with Clang, against the SDK in SDKROOT and MacPorts'
+	# libraries for the target.
+	case $arch in
+		x86_64 | arm64)	triplet=$arch-apple-darwin;;
+		*)
+			echo [!] Cannot cross-compile for macOS architecture [$arch]
+			exit 2
+			;;
+	esac
+	macports=/opt/local
+	if [ ! -d "$macports/libexec/qt5" ]
+	then
+		echo [!] No MacPorts installation with Qt on [$macports]
+		exit 2
+	fi
+	echo [-] Cross-compiling for macOS [$arch]
+
+	# What CMake doesn't build targets the oldest macOS librashader's C++
+	# code builds for (it uses std::filesystem). Rust's cc crate would
+	# otherwise pick 10.7, where a Mac's Clang picks the SDK's version.
+	[ "$arch" = x86_64 ] && export MACOSX_DEPLOYMENT_TARGET=10.15 || export MACOSX_DEPLOYMENT_TARGET=11.0
+
+	# Install dependencies only if we're in a new build and/or architecture.
+	if check_buildtag "macos-$arch"
+	then
+		echo [-] Installing host tools through apt
+		sudo apt-get update
+		DEBIAN_FRONTEND=noninteractive sudo apt-get -y install build-essential clang lld llvm cmake ninja-build pkgconf git make curl ca-certificates xz-utils zstd zip file python3 qtbase5-dev-tools qttools5-dev-tools
+		sudo apt-get clean
+
+		# Save build tag to skip this later. Doing it here (once everything is
+		# in place) is important to avoid potential issues with retried builds.
+		save_buildtag "macos-$arch"
+	else
+		echo [-] Not installing dependencies again
+	fi
+
+	# Get rcodesign, which signs on Linux as codesign does on a Mac.
+	rcodesign_version=0.29.0
+	prefix="$cache_dir/apple-codesign-$rcodesign_version-$(uname -m)-unknown-linux-musl"
+	if [ ! -x "$prefix/rcodesign" ]
+	then
+		rm -rf "$cache_dir/apple-codesign-"* # remove old versions
+		download_source "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/$rcodesign_version/$(basename "$prefix").tar.gz" "$prefix" || exit 2
+	fi
+	rcodesign="$prefix/rcodesign"
+
+	# Set up the cross-compiler. Clang's own headers come with it. Tools that
+	# only exist for Macs come from LLVM, under their Mac names for the
+	# install step and the ICU data trim.
+	toolchain_dir="$cache_dir/toolchain-$triplet"
+	rm -rf "$toolchain_dir/resource"
+	mkdir -p "$toolchain_dir/resource/lib/darwin" "$toolchain_dir/bin"
+	ln -s "$(clang -print-resource-dir)/include" "$toolchain_dir/resource/include"
+	cat << EOF | make_clang_wrappers "$toolchain_dir" "$triplet" || exit 2
+--target=$triplet
+-isysroot $SDKROOT
+-resource-dir=$toolchain_dir/resource
+-fuse-ld=lld
+EOF
+	for tool in ar ranlib strip
+	do
+		ln -sf "$(command -v llvm-$tool)" "$toolchain_dir/$triplet-$tool"
+	done
+	for tool in install_name_tool lipo nm otool
+	do
+		ln -sf "$(command -v llvm-$(echo $tool | tr _ -))" "$toolchain_dir/bin/$tool"
+	done
+	export PATH="$toolchain_dir:$toolchain_dir/bin:$PATH"
+
+	# Clang links its runtime library for what macOS itself lacks: the
+	# version check behind @available, and on x86_64, the CPU model that
+	# __builtin_cpu_supports reads. Debian's Clang has none for Macs, so
+	# build those parts from compiler-rt of Clang's version.
+	clang_version=$(clang -dumpversion)
+	clang_rt="$cache_dir/clang-rt-$clang_version-$triplet"
+	if [ ! -e "$clang_rt/libclang_rt.osx.a" ]
+	then
+		rm -rf "$cache_dir/clang-rt-"*"-$triplet" # remove old versions
+		prefix="$cache_dir/compiler-rt-$clang_version.src"
+		[ -d "$prefix" ] || download_source "https://github.com/llvm/llvm-project/releases/download/llvmorg-$clang_version/compiler-rt-$clang_version.src.tar.xz" "$prefix" || exit 2
+		mkdir -p "$clang_rt"
+		rt_sources=os_version_check.c
+		[ "$arch" = x86_64 ] && rt_sources="$rt_sources cpu_model/x86.c"
+		rt_status=0
+		for src in $rt_sources
+		do
+			"$toolchain_dir/$triplet-clang" -O2 -fvisibility=hidden -mmacosx-version-min=10.13 \
+				-c "$prefix/lib/builtins/$src" -o "$clang_rt/$(basename "$src" .c).o" || rt_status=1
+		done
+		if [ $rt_status -ne 0 ] || ! "$toolchain_dir/$triplet-ar" rcs "$clang_rt/libclang_rt.osx.a" "$clang_rt/"*.o
+		then
+			echo [!] Clang runtime library build failed
+			rm -rf "$clang_rt"
+			exit 2
+		fi
+		rm -rf "$prefix" "$clang_rt/"*.o
+	fi
+	ln -s "$clang_rt/libclang_rt.osx.a" "$toolchain_dir/resource/lib/darwin/"
+
+	# Qt's host tools come from Debian, as the target's Qt only has Mac ones.
+	# Qt only defines its tools when they are not defined yet.
+	cat << EOF > "$toolchain_dir/qt5-host-tools.cmake"
+foreach(tool moc rcc uic lconvert lrelease lupdate)
+	if(NOT TARGET Qt5::\${tool})
+		add_executable(Qt5::\${tool} IMPORTED GLOBAL)
+		set_target_properties(Qt5::\${tool} PROPERTIES IMPORTED_LOCATION /usr/lib/qt5/bin/\${tool})
+	endif()
+endforeach()
+EOF
+
+	# Create CMake cross toolchain file. Everything is found in MacPorts or
+	# the SDK, except for programs.
+	toolchain_file="$toolchain_dir/toolchain.cmake"
+	cat << EOF > "$toolchain_file"
+set(CMAKE_SYSTEM_NAME Darwin)
+set(CMAKE_SYSTEM_PROCESSOR $arch)
+set(CMAKE_OSX_ARCHITECTURES $arch)
+set(CMAKE_OSX_SYSROOT $SDKROOT)
+
+set(CMAKE_C_COMPILER $toolchain_dir/$triplet-clang)
+set(CMAKE_CXX_COMPILER $toolchain_dir/$triplet-clang++)
+set(CMAKE_OBJC_COMPILER $toolchain_dir/$triplet-clang)
+set(CMAKE_OBJCXX_COMPILER $toolchain_dir/$triplet-clang++)
+set(CMAKE_AR $toolchain_dir/$triplet-ar)
+set(CMAKE_RANLIB $toolchain_dir/$triplet-ranlib)
+set(CMAKE_STRIP $toolchain_dir/$triplet-strip)
+set(CMAKE_INSTALL_NAME_TOOL $toolchain_dir/bin/install_name_tool)
+
+set(CMAKE_FIND_ROOT_PATH $macports $SDKROOT)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_PREFIX_PATH / /libexec/qt5)
+
+set(CMAKE_PROJECT_INCLUDE $toolchain_dir/qt5-host-tools.cmake)
+set(QT_TRANSLATIONS_DIR $macports/libexec/qt5/translations)
+
+set(ENV{PKG_CONFIG_PATH} "")
+set(ENV{PKG_CONFIG_LIBDIR} "$macports/lib/pkgconfig:$macports/share/pkgconfig")
+EOF
+	cc_binary="$toolchain_dir/$triplet-clang"
+	strip_binary="$toolchain_dir/$triplet-strip"
 elif is_mac
 then
 	# Handle universal building.
@@ -861,15 +1013,6 @@ then
 	[ "$arch" = "x86_64" -a -e "/opt/intel/bin/port" ] && macports="/opt/intel"
 	export PATH="$macports/bin:$macports/sbin:$macports/libexec/qt5/bin:$PATH"
 
-	# Stay on Qt 5.
-	cmake_flags_extra="$cmake_flags_extra -D USE_QT6=OFF"
-
-	# Enable MoltenVK.
-	cmake_flags_extra="$cmake_flags_extra -D MOLTENVK=ON -D \"MOLTENVK_INCLUDE_DIR=$macports\""
-
-	# Enable libserialport.
-	cmake_flags_extra="$cmake_flags_extra -D \"LIBSERIALPORT_ROOT=$macports\""
-
 	# Install dependencies only if we're in a new build and/or MacPorts prefix.
 	if check_buildtag "$(basename "$macports")"
 	then
@@ -1023,6 +1166,19 @@ EOF
 	fi
 fi
 
+# Build macOS builds against MacPorts.
+if is_mac
+then
+	# Stay on Qt 5.
+	cmake_flags_extra="$cmake_flags_extra -D USE_QT6=OFF"
+
+	# Enable MoltenVK.
+	cmake_flags_extra="$cmake_flags_extra -D MOLTENVK=ON -D \"MOLTENVK_INCLUDE_DIR=$macports\""
+
+	# Enable libserialport.
+	cmake_flags_extra="$cmake_flags_extra -D \"LIBSERIALPORT_ROOT=$macports\""
+fi
+
 # Set up the Rust environment on Linux.
 if is_linux_host
 then
@@ -1057,7 +1213,7 @@ then
 	export "CARGO_TARGET_$(echo "$arch_rust" | tr a-z- A-Z_)_LINKER=$cc_binary"
 
 	# Crates build their C and C++ code with the cross-compiler too.
-	if is_windows
+	if is_windows || is_mac
 	then
 		target_env=$(echo "$arch_rust" | tr - _)
 		export "CC_$target_env=$cc_binary" "CXX_$target_env=$cc_binary++" "AR_$target_env=$toolchain_dir/$triplet-ar"
@@ -1228,6 +1384,7 @@ else
 fi
 [ "$cmake_build_type" = "Debug" ] && make_args=DEBUG=y || make_args=
 is_windows && make_args="$make_args OS=Windows_NT" # set by Windows, but not on Linux
+is_mac && is_linux_host && make_args="$make_args EXT=.dylib STRIPFLAGS=-x" # LLVM's strip has no -X for Macs
 make -C "$prefix/src" -j $build_threads CC="$cc_binary" STRIP="$strip_binary" $make_args || exit 99
 find "$prefix/src" -name '*.[oa]' -delete
 mv "$prefix/src/mdsx."* archive_tmp/ || exit 99
@@ -1323,11 +1480,20 @@ then
 		for icudata in "archive_tmp/"*".app/Contents/Frameworks/libicudata."*".dylib"
 		do
 			[ -f "$icudata" -a ! -L "$icudata" ] || continue
-			python3 .ci/trim_icu_data.py "$icudata" || echo [!] Failed to trim [$icudata]
+			python3 .ci/trim_icu_data.py $(is_linux_host && echo --cc "$cc_binary") "$icudata" || echo [!] Failed to trim [$icudata]
 		done
 
-		# Sign app bundle, unless we're in an universal build.
-		[ $skip_archive -eq 0 ] && codesign --force --deep $(mac_signidentity) -o runtime --entitlements src/mac/entitlements.plist --timestamp "archive_tmp/"*".app"
+		# Sign app bundle, unless we're in an universal build. Linux hosts sign
+		# ad-hoc, with rcodesign.
+		if [ $skip_archive -ne 0 ]
+		then
+			:
+		elif is_linux_host
+		then
+			"$rcodesign" sign --code-signature-flags runtime --entitlements-xml-file src/mac/entitlements.plist "archive_tmp/"*".app" || status=$?
+		else
+			codesign --force --deep $(mac_signidentity) -o runtime --entitlements src/mac/entitlements.plist --timestamp "archive_tmp/"*".app"
+		fi
 	elif [ "$BUILD_TAG" = "precondition" ]
 	then
 		# Continue with no app bundle on a dry build.

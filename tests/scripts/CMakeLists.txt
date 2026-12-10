@@ -28,5 +28,14 @@ if(BUILD_TESTING AND UNIX)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trim_icu_data_test.py
                     ${PROJECT_SOURCE_DIR}/.ci/trim_icu_data.py
         )
+        add_test(NAME Scripts.MacPortsDependencies
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macports_dependencies_test.py
+                    ${PROJECT_SOURCE_DIR}/.github/actions/setup-macports/action.yml
+        )
+        add_test(NAME Scripts.MacPortsImagePack
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macports_image_pack_test.py
+                    ${PROJECT_SOURCE_DIR}/.github/actions/env-image-save/action.yml
+        )
+        set_tests_properties(Scripts.MacPortsDependencies Scripts.MacPortsImagePack PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 endif()

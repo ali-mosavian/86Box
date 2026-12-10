@@ -6,21 +6,27 @@ description: >-
   main's latest build is brought up to date, or the environment is set up
   from scratch. Save it with the env-image-save action once build.sh ran.
 
-# Linux images are containers, which the build runs in through the command
-# in BUILD_ENV_RUN. Windows builds run in one too, as build.sh cross-compiles
-# them when MSYSTEM is set on Linux. macOS images are tarballs of the
-# MacPorts installation and build.sh's cache, kept in the registry with
-# ORAS: the setup-macports action has to run next, to extract the tarball
-# this action pulls, after installing MacPorts if needed.
+# Builds run on Linux, in a container, through the command in BUILD_ENV_RUN:
+# build.sh cross-compiles for Windows when MSYSTEM is set, and for macOS
+# when SDKROOT is. macOS builds take MacPorts' libraries from an image of
+# a MacPorts installation, which a macOS runner sets up with this action
+# and the setup-macports action; it is a tarball kept in the registry with
+# ORAS. Their SDK comes from the Actions cache, which only this repository's
+# workflows can read, as Apple's license does not allow sharing it.
+# image.sh names the images.
 
 inputs:
+
+  os:
+    description: Operating system of the build (Linux, Windows or macOS).
+    required: true
 
   arch:
     description: Architecture of the build (build.sh's architecture argument).
     required: true
 
   msystem:
-    description: MSYS2 environment of Windows builds, which are cross-compiled on Linux.
+    description: MSYS2 environment of Windows builds.
     default: ""
 
   token:
@@ -54,53 +60,22 @@ runs:
   using: composite
 
   steps:
-    # An image depends on the dependency list, on how build.sh and these
-    # actions (with setup-macports on macOS) set them up, and on the
-    # platform. Linux containers keep build.sh's cache inside, macOS next to
-    # MacPorts.
     - name: Determine image
       id: image
       shell: bash
       env:
+        OS: ${{ inputs.os }}
         ARCH: ${{ inputs.arch }}
         MSYSTEM_INPUT: ${{ inputs.msystem }}
-      run: |
-        case $RUNNER_OS in
-          Linux)
-            if [ -n "$MSYSTEM_INPUT" ]; then
-              platform=cross-windows-$MSYSTEM_INPUT
-              deps=.ci/dependencies_msys.txt
-            else
-              platform=linux-$ARCH
-              deps=
-            fi
-            cache_dir=/opt/86box-build-cache
-            ;;
-          macOS)
-            platform=macos$(sw_vers -productVersion | cut -d. -f1)-$ARCH
-            deps=".ci/dependencies_macports.txt $GITHUB_ACTION_PATH/../setup-macports/action.yml"
-            cache_dir=$RUNNER_TEMP/86box-build-cache
-            ;;
-        esac
-        sha256() {
-          if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi
-        }
-        inputs=$(cat "$GITHUB_ACTION_PATH"/action.yml "$GITHUB_ACTION_PATH"/../env-image-save/* .ci/build.sh $deps | sha256 | cut -c1-16)
-        repository=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/build-env
-        platform=$(echo "$platform" | tr A-Z a-z)
-        {
-          echo "image=$repository:$platform-$inputs"
-          echo "main-image=$repository:$platform-main"
-          echo "build-cache-dir=$cache_dir"
-        } >> "$GITHUB_OUTPUT"
+      run: sh "$GITHUB_ACTION_PATH/image.sh" "$RUNNER_OS" "$OS" "$ARCH" "$MSYSTEM_INPUT" >> "$GITHUB_OUTPUT"
 
     - name: Install ORAS
-      if: runner.os == 'macOS'
+      if: inputs.os == 'macOS'
       uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
       with:
         version: 1.4.0
 
-    # macOS images go to $RUNNER_TEMP/build-env/build-env.tar.zst
+    # MacPorts images go to $RUNNER_TEMP/build-env/build-env.tar.zst
     - name: Pull image
       id: pull
       shell: bash
@@ -108,12 +83,15 @@ runs:
         TOKEN: ${{ inputs.token }}
         IMAGE: ${{ steps.image.outputs.image }}
         MAIN_IMAGE: ${{ steps.image.outputs.main-image }}
+        OS: ${{ inputs.os }}
       run: |
+        if [ "$OS" = macOS ]; then
+          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        fi
         if [ "$RUNNER_OS" = Linux ]; then
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           pull() { docker pull -q "$1"; }
         else
-          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           pull() { oras pull -o "$RUNNER_TEMP/build-env" "$1"; }
         fi
 
@@ -161,3 +139,40 @@ runs:
         if [ -n "$MSYSTEM_INPUT" ]; then
           echo "MSYSTEM=$MSYSTEM_INPUT" >> "$GITHUB_ENV"
         fi
+
+    # A container of other inputs gets the MacPorts installation of these,
+    # in place of its own. What MacPorts keeps about its ports is left out.
+    - name: Add MacPorts
+      if: runner.os == 'Linux' && inputs.os == 'macOS' && steps.pull.outputs.source != 'exact'
+      shell: bash
+      env:
+        MACPORTS_IMAGE: ${{ steps.image.outputs.macports-image }}
+      run: |
+        if ! oras pull -o "$RUNNER_TEMP/macports" "$MACPORTS_IMAGE"; then
+          echo "::error::No MacPorts image $MACPORTS_IMAGE, which the MacPorts job makes."
+          exit 1
+        fi
+        docker exec build-env rm -rf /opt/local
+        zstd -dc "$RUNNER_TEMP/macports/build-env.tar.zst" |
+          docker exec -i build-env tar -C / -xf - --exclude opt/local/var/macports opt/local
+        rm -rf "$RUNNER_TEMP/macports"
+
+    - name: Restore macOS SDK
+      if: runner.os == 'Linux' && inputs.os == 'macOS'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: macos-sdk.tar.zst
+        key: ${{ steps.image.outputs.sdk-key }}
+        enableCrossOsArchive: true
+        fail-on-cache-miss: true
+
+    # SDKROOT tells build.sh to cross-compile for macOS
+    - name: Extract macOS SDK
+      if: runner.os == 'Linux' && inputs.os == 'macOS'
+      shell: bash
+      run: |
+        sdk=$RUNNER_TEMP/MacOSX.sdk
+        mkdir -p "$sdk"
+        zstd -dc macos-sdk.tar.zst | tar -C "$sdk" -xf -
+        rm -f macos-sdk.tar.zst
+        echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
