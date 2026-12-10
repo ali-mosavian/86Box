@@ -217,6 +217,7 @@ void host_arm64_MOVZ_IMM(codeblock_t *block, int reg, uint32_t imm_data);
 void host_arm64_MOVK_IMM(codeblock_t *block, int reg, uint32_t imm_data);
 
 void host_arm64_MSR_FPCR(codeblock_t *block, int src_reg);
+void host_arm64_MRS_FPCR(codeblock_t *block, int dst_reg);
 
 void host_arm64_MUL_V4H(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_MUL_W(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);

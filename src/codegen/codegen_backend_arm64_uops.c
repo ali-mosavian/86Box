@@ -837,8 +837,12 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
     int       den_size = IREG_GET_SIZE(uop->src_reg_b_real);
     int       q_size   = IREG_GET_SIZE(uop->src_reg_c_real);
     int       kind     = (uop->imm_data >> 11) & 3;
-    int       lo_num   = ((uop->imm_data & 0x200) && (kind == 1)) ? 897 : 553;
-    int       lo_den   = ((uop->imm_data & 0x400) && (kind == 1)) ? 897 : 553;
+    int       rc       = uop->imm_data & 0x4000;
+    int       narrow   = rc && (uop->imm_data & 0x2000);
+    int       lo_num   = narrow ? 963 : (((uop->imm_data & 0x200) && (kind == 1)) ? 897 : 553);
+    int       lo_den   = narrow ? 963 : (((uop->imm_data & 0x400) && (kind == 1)) ? 897 : 553);
+    int       hi       = narrow ? 1083 : 1493;
+    uint32_t *fail_rc  = NULL;
     uint32_t *fail_num;
     uint32_t *fail_den;
     uint32_t *fail_q;
@@ -850,13 +854,19 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
     host_arm64_FMOV_Q_D(block, REG_TEMP, num_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 52, 11);
     host_arm64_SUB_IMM(block, REG_TEMP, REG_TEMP, lo_num);
-    host_arm64_CMP_IMM(block, REG_TEMP, 1493 - lo_num);
+    host_arm64_CMP_IMM(block, REG_TEMP, hi - lo_num);
     fail_num = host_arm64_BHI_(block);
     host_arm64_FMOV_Q_D(block, REG_TEMP, den_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 52, 11);
     host_arm64_SUB_IMM(block, REG_TEMP, REG_TEMP, lo_den);
-    host_arm64_CMP_IMM(block, REG_TEMP, 1493 - lo_den);
+    host_arm64_CMP_IMM(block, REG_TEMP, hi - lo_den);
     fail_den = host_arm64_BHI_(block);
+    if (rc) {
+        host_arm64_LDRH_IMM(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.npxc - (uintptr_t) &cpu_state);
+        host_arm64_AND_IMM(block, REG_TEMP, REG_TEMP, 0xc00);
+        host_arm64_CMP_IMM(block, REG_TEMP, 0);
+        fail_rc = host_arm64_BEQ_(block);
+    }
     /* the fraction: its upper 20 bits from the X view, the lower 32 from the S view */
     host_arm64_FMOV_Q_D(block, REG_TEMP, q_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 32, 20);
@@ -868,9 +878,59 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
 
     host_arm64_branch_set_offset(fail_num, &block_write_data[block_pos]);
     host_arm64_branch_set_offset(fail_den, &block_write_data[block_pos]);
+    if (fail_rc)
+        host_arm64_branch_set_offset(fail_rc, &block_write_data[block_pos]);
     host_arm64_branch_set_offset(fail_q, &block_write_data[block_pos]);
     uop->p = host_arm64_B_(block);
     host_arm64_branch_set_offset(ok, &block_write_data[block_pos]);
+
+    return 0;
+}
+
+static int
+codegen_FDIV_RC(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg = HOST_REG_GET(uop->dest_reg_a_real);
+    int q_reg    = HOST_REG_GET(uop->src_reg_a_real);
+    int num_reg  = HOST_REG_GET(uop->src_reg_b_real);
+    int den_reg  = HOST_REG_GET(uop->src_reg_c_real);
+    int pc24     = uop->imm_data & 0x2000;
+
+    if (!(REG_IS_D(IREG_GET_SIZE(uop->dest_reg_a_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_a_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_b_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_c_real))))
+        fatal("FDIV_RC %02x %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real, uop->src_reg_c_real);
+
+    /* X16 = the quotient toward zero: one unit back where the exact
+       remainder's sign is not the numerator's. W6 = inexact */
+    host_arm64_FMSUB_D(block, REG_V_TEMP, q_reg, den_reg, num_reg);
+    host_arm64_FMOV_Q_D(block, REG_X16, q_reg);
+    host_arm64_FMOV_Q_D(block, REG_TEMP, REG_V_TEMP);
+    host_arm64_FMOV_Q_D(block, REG_TEMP2, num_reg);
+    host_arm64_EORX_REG(block, REG_TEMP, REG_TEMP, REG_TEMP2, 0);
+    host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 63, 1);
+    host_arm64_FCMP_D_ZERO(block, REG_V_TEMP);
+    host_arm64_CSEL_NE(block, REG_TEMP, REG_TEMP, REG_WZR);
+    host_arm64_CSET_NE(block, REG_TEMP2);
+    host_arm64_SUBX_REG(block, REG_X16, REG_X16, REG_TEMP);
+    if (pc24) {
+        host_arm64_AND_IMM(block, REG_TEMP, REG_X16, 0x1fffffff);
+        host_arm64_SUBX_REG(block, REG_X16, REG_X16, REG_TEMP);
+        host_arm64_CMP_IMM(block, REG_TEMP, 0);
+        host_arm64_CSET_NE(block, REG_TEMP);
+        host_arm64_ORR_REG(block, REG_TEMP2, REG_TEMP2, REG_TEMP, 0);
+    }
+    /* Away from zero, up for a positive quotient and down for a negative
+       one, an inexact one goes a unit on */
+    host_arm64_LDRH_IMM(block, REG_X17, REG_CPUSTATE, (uintptr_t) &cpu_state.npxc - (uintptr_t) &cpu_state);
+    host_arm64_UBFX(block, REG_X17, REG_X17, 10, 2);
+    host_arm64_UBFX_X(block, REG_TEMP, REG_X16, 63, 1);
+    host_arm64_ADD_REG(block, REG_TEMP, REG_TEMP, REG_TEMP, 1);
+    host_arm64_EOR_REG(block, REG_X17, REG_X17, REG_TEMP, 0);
+    host_arm64_CMP_IMM(block, REG_X17, 2);
+    host_arm64_CSEL_EQ(block, REG_TEMP2, REG_TEMP2, REG_WZR);
+    if (pc24)
+        host_arm64_MOV_REG(block, REG_TEMP2, REG_TEMP2, 29);
+    host_arm64_ADDX_REG_UXTW(block, REG_X16, REG_X16, REG_TEMP2);
+    host_arm64_FMOV_D_Q(block, dest_reg, REG_X16);
 
     return 0;
 }
@@ -1341,6 +1401,29 @@ codegen_FADD(codeblock_t *block, uop_t *uop)
         host_arm64_FADD_D(block, dest_reg, src_reg_a, src_reg_b);
     } else
         fatal("codegen_FADD %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
+
+    return 0;
+}
+/*RC is bits 10-11 of the control word, FPCR's RMode bits 23-22 with the same
+  four modes, up and down exchanged: reversing the two bits maps one to the
+  other. The host's mode is nearest around this, as in the interpreter*/
+static int
+codegen_FADD_RC(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+    int cw_reg    = HOST_REG_GET(uop->src_reg_c_real);
+
+    if (!REG_IS_D(IREG_GET_SIZE(uop->dest_reg_a_real)) || !REG_IS_D(IREG_GET_SIZE(uop->src_reg_a_real)) || !REG_IS_D(IREG_GET_SIZE(uop->src_reg_b_real)))
+        fatal("codegen_FADD_RC %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
+    host_arm64_AND_IMM(block, REG_TEMP, cw_reg, 0xc00);
+    host_arm64_RBIT(block, REG_TEMP, REG_TEMP); /*bits 21-20*/
+    host_arm64_MRS_FPCR(block, REG_TEMP2);
+    host_arm64_ORRX_REG(block, REG_TEMP, REG_TEMP2, REG_TEMP, 2);
+    host_arm64_MSR_FPCR(block, REG_TEMP);
+    host_arm64_FADD_D(block, dest_reg, src_reg_a, src_reg_b);
+    host_arm64_MSR_FPCR(block, REG_TEMP2);
 
     return 0;
 }
@@ -4316,6 +4399,9 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_FDIV_FLAGS_JSLOW_DEST &
         UOP_MASK]
     = codegen_FDIV_FLAGS_JSLOW_DEST,
+    [UOP_FDIV_RC &
+        UOP_MASK]
+    = codegen_FDIV_RC,
     [UOP_CMP_JNWITHIN &
         UOP_MASK]
     = codegen_CMP_JNWITHIN,
@@ -4423,6 +4509,9 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_FADD &
         UOP_MASK]
     = codegen_FADD,
+    [UOP_FADD_RC &
+        UOP_MASK]
+    = codegen_FADD_RC,
     [UOP_FCOM &
         UOP_MASK]
     = codegen_FCOM,

@@ -1197,6 +1197,37 @@ codegen_fpu_rc_nearest(ir_data_t *ir)
     return 1;
 }
 
+/* codegen_fpu_rc_nearest for the arithmetic the interpreter forms with plain
+   host operations whatever RC is: subtract, multiply, the register adds, the
+   square root and the single store (x87_ops_arith.h; only the memory adds
+   take RC there, and the divides in software). Compiled under another RC
+   they give what the interpreter's handler gave when called, and depend on
+   the precision class alone. */
+void
+codegen_fpu_rc_any(ir_data_t *ir)
+{
+    int jump_uop;
+
+    if (!((cpu_state.npxc >> 10) & 3)) {
+        codegen_fpu_rc_nearest(ir);
+        return;
+    }
+    if (!codegen_fpu_class_dirty)
+        return;
+    codegen_fpu_class_dirty = 0;
+    codegen_accumulate_flush(ir);
+    uop_MOV_IMM(ir, IREG_pc, codegen_instr_pc);
+    uop_MOVZX(ir, IREG_temp0, IREG_NPXC);
+    uop_AND_IMM(ir, IREG_temp0, IREG_temp0, 0x300);
+    if (!(cpu_state.npxc & 0x300)) {
+        jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
+        uop_JMP(ir, codegen_exit_rout);
+        codegen_exit_stamp(ir, EXIT_FAULT_HELD);
+        uop_set_jump_dest(ir, jump_uop);
+    } else
+        uop_CMP_IMM_JZ(ir, IREG_temp0, 0, codegen_exit_rout);
+}
+
 /* Whether the interpreter's fetch of len bytes at addr, an instruction's or
    a prefix's first byte, reads from the block's second page, and where it
    first does (*walk): addr, or the page's first byte, which a read split at

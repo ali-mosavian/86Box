@@ -198,6 +198,7 @@
 #    define OPCODE_LSR                (0x1ac02400)
 #    define OPCODE_LSRX               (0x9ac02400)
 #    define OPCODE_MSR_FPCR           (0xd51b4400)
+#    define OPCODE_MRS_FPCR           (0xd53b4400)
 #    define OPCODE_MUL_V4H            (0x0e609c00)
 #    define OPCODE_MUL_W              (0x1b007c00)
 #    define OPCODE_NOP                (0xd503201f)
@@ -1676,6 +1677,11 @@ void
 host_arm64_MSR_FPCR(codeblock_t *block, int src_reg)
 {
     codegen_addlong(block, OPCODE_MSR_FPCR | Rd(src_reg));
+}
+void
+host_arm64_MRS_FPCR(codeblock_t *block, int dst_reg)
+{
+    codegen_addlong(block, OPCODE_MRS_FPCR | Rd(dst_reg));
 }
 
 void
