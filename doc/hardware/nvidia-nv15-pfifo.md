@@ -731,10 +731,18 @@ panics the kernel on one sent before any mode set
 ([nvidia-linux-drivers.md](nvidia-linux-drivers.md)). Where 29.57
 (`class067*`, `class07A*`) takes the 71.84 client's words, Win98 3.68
 answers SET_IMAGE (`0300h`) with `0800h`, and 3.68 and 5.32 answer SET_DAC's
-second word (`0344h`) with `2000h`; after a `7Ah` SET_CONTEXT_DMA_NOTIFIES
-sent while an overlay buffer is busy, which 29.57 refuses with `0800h`,
-their GET_OFFSET leaves no record in the DMA bound before (2D matrix runs;
-their handlers are unnamed in the decompiles).
+second word (`0344h`) with `2000h` (2D matrix runs; their handlers are
+unnamed in the decompiles).
+
+A `7Ah` SET_CONTEXT_DMA_NOTIFIES (`0180h`) sent right after a kick, while
+the buffer is the hardware's, is refused by the 71.x RMs: a GET_OFFSET
+after it writes its record through the DMA bound before. The RMs before
+them take it, and the record goes to the DMA it named. 29.57's
+`class07ASetNotifyCtxDma` refuses only while a NOTIFY is pending, and
+`class07aMethod_NV10` only while a buffer's State is set, which only class
+`47h`'s stop sets. 6.50's two handlers are the same, and an XP 6.50 trace
+shows `0180h` trapped with the second DMA's context and the record there;
+3.68 and 5.32 leave no record in the DMA bound before either.
 
 ## Channels and switching
 

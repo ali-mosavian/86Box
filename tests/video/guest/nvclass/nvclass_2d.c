@@ -2143,15 +2143,16 @@ static void case_rect_beta(nvc *n, u32 cls, u32 sfmt, u32 beta)
    DMA's kernel mapping (Linux 71.86's notifyFillNotifier, _nv002906rm, asks the DMA engine's _nv005266rm for it),
    which a context DMA on the client's frame-buffer memory lacks: with the test VRAM no notifier comes there.
    sw_method arms NOTIFY (104h), sends one method and returns the status the RM wrote for it (notifyMethodComplete:
-   the method's own result), or -1 when none came. */
+   the method's own result), or -1 when none came; sw_method_in reads the record from `notes`, the notifier DMA the
+   object has bound. */
 static nvc_mem *sw_notes(nvc *n)
 {
     return n->sys.size ? &n->sys : &n->vram;
 }
 
-static int sw_method(nvc *n, u32 mthd, u32 data)
+static int sw_method_in(nvc *n, nvc_mem *notes, u32 mthd, u32 data)
 {
-    volatile u8 *note = sw_notes(n)->cpu;
+    volatile u8 *note = notes->cpu;
     u32          start;
     if (n->skipping || n->dead || n->case_lost)
         return -1;
@@ -2170,6 +2171,11 @@ static int sw_method(nvc *n, u32 mthd, u32 data)
         plat_pause();
     }
     return -1;
+}
+
+static int sw_method(nvc *n, u32 mthd, u32 data)
+{
+    return sw_method_in(n, sw_notes(n), mthd, data);
 }
 
 /* Records a software-method result in the case: a status as a method error; no notifier as stuck, after a clip set
@@ -2379,10 +2385,9 @@ static int acks_data_errors(const nvc *n)
     return nvc_streq(n->driver, "3.68") || nvc_streq(n->driver, "5.32") || nvc_streq(n->driver, "6.50");
 }
 
-/* The 67h and 7Ah rows follow 29.57's handlers. Older RMs answer some of their cases otherwise (the 2D matrix runs):
-   3.68 SET_IMAGE with 0800h; 3.68 and 5.32 SET_DAC's second word with 2000h, and a GET_OFFSET after a busy
-   SET_CONTEXT_DMA_NOTIFIES leaves no record in the DMA bound before. Their handlers are unnamed in the decompiles, so
-   those cases skip there. `old` 1: on 3.68; 2: on 3.68 and 5.32. */
+/* The 67h rows follow 29.57's handlers. Older RMs answer some of their cases otherwise (the 2D matrix runs): 3.68
+   SET_IMAGE with 0800h; 3.68 and 5.32 SET_DAC's second word with 2000h. Their handlers are unnamed in the decompiles,
+   so those cases skip there. `old` 1: on 3.68; 2: on 3.68 and 5.32. */
 static int rm_answers_otherwise(nvc *n, unsigned old)
 {
     if (!old || (!nvc_streq(n->driver, "3.68") && !(old == 2 && nvc_streq(n->driver, "5.32"))))
@@ -2952,15 +2957,17 @@ static void case_overlay_key_now(nvc *n)
     nvc_case_end(n, 0);
 }
 
-/* VID037: SET_CONTEXT_DMA_NOTIFIES while a buffer is busy is refused (class07ASetNotifyCtxDma answers 800h), so the
-   GET_OFFSET after it writes its record through the notifier DMA bound before. 180h goes unarmed right after the
-   kick, inside the frame the buffer is the hardware's. */
+/* VID037: SET_CONTEXT_DMA_NOTIFIES (180h) right after a kick, inside the frame the buffer is the hardware's, then a
+   GET_OFFSET. The 71.x RMs refuse the 180h, so the record comes through the notifier DMA bound before. The RMs before
+   them take it: 29.57's class07ASetNotifyCtxDma refuses only while a NOTIFY is pending, and its class07aMethod_NV10
+   only while a buffer's State is set, which no 7Ah method sets (class 47h's stop does); 6.50's two handlers are the
+   same, and its trace shows the record in the DMA the 180h named. 180h goes unarmed; on those RMs the notifier DMA
+   is put back before the stop. */
 static void case_overlay_notify_busy(nvc *n)
 {
-    nvc_mem *other;
+    nvc_mem *other, *record;
+    int      taken = n->driver[0] != '7';
     nvc_case_begin(n, "7A-notify-dma-busy");
-    if (rm_answers_otherwise(n, 2))
-        return;
     if (!n->sys.size) {
         nvc_case_skip(n, "one memory DMA only: no second notifier DMA");
         return;
@@ -2969,12 +2976,16 @@ static void case_overlay_notify_busy(nvc *n)
         nvc_case_skip(n, "class refused");
         return;
     }
-    other = sw_notes(n) == &n->sys ? &n->vram : &n->sys;
+    other  = sw_notes(n) == &n->sys ? &n->vram : &n->sys;
+    record = taken ? other : sw_notes(n);
     if (!overlay_buffer(n) && !n->case_methods && !overlay_kick(n, overlay_format, 1000, "kick")) {
         int r;
         nvc_m(n, OBJ, 0x180, other->handle);
-        r = sw_method(n, 0x2FC, 0);
-        nvc_check(n, r == 0, "GET_OFFSET's record in the notifier DMA bound before the busy 180h (got %d)", r);
+        r = sw_method_in(n, record, 0x2FC, 0);
+        nvc_check(n, r == 0, "GET_OFFSET's record in the notifier DMA %s (got %d)",
+                  taken ? "the busy 180h named" : "bound before the busy 180h", r);
+        if (taken)
+            nvc_m(n, OBJ, 0x180, sw_notes(n)->handle);
         sw_method(n, 0x120, 0);
     }
     nvc_case_end(n, 0);
