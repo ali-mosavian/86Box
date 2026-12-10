@@ -767,8 +767,9 @@ endif()
 
 option(EMBED_QTBASE_TRANSLATIONS "Embed the base Qt translations into the executable" ON)
 
-if (EMBED_QTBASE_TRANSLATIONS)
-    # Get the Qt translations directory
+if (EMBED_QTBASE_TRANSLATIONS AND NOT QT_TRANSLATIONS_DIR)
+    # Get the Qt translations directory, unless given: cross builds give it,
+    # as the target's qmake doesn't run on the host
     get_target_property(QT_QMAKE_EXECUTABLE Qt${QT_MAJOR}::qmake IMPORTED_LOCATION)
     execute_process(COMMAND ${QT_QMAKE_EXECUTABLE} -query QT_INSTALL_TRANSLATIONS OUTPUT_VARIABLE QT_TRANSLATIONS_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(QT_STATIC AND MINGW AND USE_QT6)

@@ -576,6 +576,7 @@ set(ENV{CMAKE_PREFIX_PATH} $MSYSTEM_PREFIX)
 
 set(QT_HOST_PATH $qt_host)
 set(Qt6LinguistTools_DIR $qt_host/lib/cmake/Qt6LinguistTools)
+set(QT_TRANSLATIONS_DIR $sysroot/qt6-static/share/qt6/translations)
 
 set(ENV{PKG_CONFIG_PATH} "")
 set(ENV{PKG_CONFIG_LIBDIR} "$sysroot/lib/pkgconfig:$sysroot/share/pkgconfig")
