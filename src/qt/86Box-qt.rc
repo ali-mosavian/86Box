@@ -53,16 +53,16 @@
 // remains consistent on all systems.
 // defining the icons depending on the build status
 #ifdef RELEASE_BUILD
-/* Icon by OBattler and laciba96 (green for release builds)*/
+/* Beigebox icon (green readout for release builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-green.ico"
 #elif BETA_BUILD
-/* Icon by OBattler and laciba96 (yellow for beta builds done by Jenkins)*/
+/* Beigebox icon (yellow readout for beta builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-yellow.ico"
 #elif ALPHA_BUILD
-/* Icon by OBattler and laciba96 (red for alpha builds done by Jenkins)*/
+/* Beigebox icon (red readout for alpha builds) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-red.ico"
 #else
-/* Icon by OBattler and laciba96 (gray for builds of branches and from the git master)*/
+/* Beigebox icon (gray readout for builds of branches and from git) */
  10                     ICON    DISCARDABLE     ICON_PATH "icons/86Box-gray.ico"
 #endif
 
@@ -90,13 +90,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", EMU_NAME "\0"
-            VALUE "FileDescription", EMU_NAME "\0"
+            VALUE "CompanyName", EMU_DISPLAY_NAME "\0"
+            VALUE "FileDescription", EMU_DISPLAY_NAME "\0"
             VALUE "FileVersion", EMU_VERSION "\0"
             VALUE "InternalName", EMU_NAME "\0"
             VALUE "LegalCopyright", "Copyright \xa9 2007-" COPYRIGHT_YEAR " " EMU_NAME " contributors\0"
             VALUE "OriginalFilename", EMU_NAME ".exe\0"
-            VALUE "ProductName", EMU_NAME "\0"
+            VALUE "ProductName", EMU_DISPLAY_NAME "\0"
             VALUE "ProductVersion", EMU_VERSION "\0"
         END
     END

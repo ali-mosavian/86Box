@@ -44,6 +44,7 @@ private:
 
     VMManagerMain *vmm;
     void           saveSettings() const;
+    void           showDisplayName();
     QLabel        *statusLeft;
     QLabel        *statusRight;
     QIcon          runIcon;

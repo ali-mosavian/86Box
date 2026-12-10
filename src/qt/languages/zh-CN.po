@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-12-05 09:41+0000\n"
-"Last-Translator: BlueRain-debug <bluerain.debug@gmail.com>\n"
+"PO-Revision-Date: 2026-12-05 16:06+0000\n"
+"Last-Translator: Mika Zhang <3404433734@qq.com>\n"
 "Language-Team: Chinese (Simplified Han script) <https://weblate.86box.net/"
 "projects/86box/86box/zh_Hans/>\n"
 "Language: zh-CN\n"
@@ -209,109 +209,115 @@ msgid "Disable pixel and line doubling"
 msgstr "禁用像素和行倍增"
 
 msgid "Video capture card"
-msgstr ""
+msgstr "视频采集卡"
 
 msgid "Video input"
-msgstr ""
+msgstr "视频输入"
 
 msgid "Source:"
-msgstr ""
+msgstr "来源:"
 
 msgid "Field standard:"
-msgstr ""
+msgstr "场频标准:"
 
 msgid "RF channel:"
-msgstr ""
+msgstr "射频 (RF) 频道:"
 
 msgid "The channel TV tuners receive the video input on, as an RF modulator of the standard's region would output it, when no TV stations are set up."
-msgstr ""
+msgstr "未设置任何电视台时，电视调谐器通过此频道接收视频输入——也就是该制式所在地区的 "
+"RF 调制器会输出该视频的频道。"
 
 msgid "Image file:"
-msgstr ""
+msgstr "图片文件:"
 
 msgid "Video file:"
-msgstr ""
+msgstr "视频文件:"
 
 msgid "Stream URL:"
-msgstr ""
+msgstr "推流 URL 链接:"
 
 msgid "TV stations:"
-msgstr ""
+msgstr "虚拟电视台:"
 
 msgid "TV Stations…"
-msgstr ""
+msgstr "虚拟电视台…"
 
 msgid "Test pattern"
-msgstr ""
+msgstr "测试图案"
 
 msgid "Image"
-msgstr ""
+msgstr "图片"
 
 msgid "Local video"
-msgstr ""
+msgstr "本地视频"
 
 msgid "Raw YUYV file"
-msgstr ""
+msgstr "原始 YUYV 文件"
 
 msgid "NTSC-Japan (NTSC-M-JP)"
-msgstr ""
+msgstr "NTSC-Japan (NTSC-M-JP)"
 
 msgid "%1 (%L2 fields/s)"
-msgstr ""
+msgstr "%1 (%L2 场/秒)"
 
 msgid "Images"
-msgstr ""
+msgstr "图片"
 
 msgid "Virtual TV stations received by emulated TV tuners,\nsuch as the ones on the 3dfx Voodoo3 3500 TV and Bt848 cards."
 msgstr ""
+"这些虚拟电视台由被模拟的电视调谐器接收，\n"
+"例如 3dfx Voodoo3 3500 TV 显卡和采用了 Bt848 芯片的卡上的调谐器。"
 
 msgid "Raw YUYV video"
-msgstr ""
+msgstr "原始 YUYV 视频"
 
 msgid "Video files"
-msgstr ""
+msgstr "视频文件"
 
 msgid "Channel %1"
-msgstr ""
+msgstr "频道 %1"
 
 msgid "TV Stations"
-msgstr ""
+msgstr "虚拟电视台"
 
 msgid "Stations broadcast to the emulated TV tuners of this machine, on the channels of the video standard set in the video input settings. Video files and network streams are decoded with FFmpeg. With no stations, the video input is broadcast on its RF channel."
 msgstr ""
+"模拟器会把虚拟电视台以视频输入设置中所选视频制式的频道，广播给本机模拟的电视"
+"调谐器。视频文件和网络流通过 FFmpeg 解码。若未设置任何电视台，"
+"视频输入会直接在其 RF 射频频道上广播。"
 
 msgid "%1 (not in this standard)"
-msgstr ""
+msgstr "%1 (不在此标准中)"
 
 msgid "Video file"
-msgstr ""
+msgstr "视频文件"
 
 msgid "Image file"
-msgstr ""
+msgstr "图片文件"
 
 msgid "Color bars, or #RRGGBB for a plain color"
-msgstr ""
+msgstr "彩条测试图，或用于纯色的 #RRGGBB 颜色值"
 
 msgid "The video input set in the display settings"
-msgstr ""
+msgstr "在显示设置中设置视频输入"
 
 msgid "Select image"
-msgstr ""
+msgstr "选择图片"
 
 msgid "Select video file"
-msgstr ""
+msgstr "选择视频文件"
 
 msgid "Two stations are on %1. Give each station its own channel."
-msgstr ""
+msgstr "%1 上已有电视台，请将其分配至其他未占用的频道。"
 
 msgid "The station on %1 has nothing to broadcast. Choose its file, stream or image."
-msgstr ""
+msgstr "虚拟电视台 %1 没有可广播的节目，请选择要广播的文件、网络推流或图片。"
 
 msgid "The test pattern on %1 takes a color as #RRGGBB, or nothing for color bars."
-msgstr ""
+msgstr "%1 上的测试图案可选择为一个 #RRGGBB 格式的颜色，不选则显示彩条测试图。"
 
 msgid "The station on %1: %2"
-msgstr ""
+msgstr "%1 上的电视台: %2"
 
 msgid "&Media"
 msgstr "介质(&M)"
@@ -409,8 +415,8 @@ msgstr "帮助(&H)"
 msgid "&Documentation…"
 msgstr "文档(&D)…"
 
-msgid "&About 86Box…"
-msgstr "关于 86Box(&A)…"
+msgid "&About %1…"
+msgstr "关于 %1(&A)…"
 
 msgid "&New image…"
 msgstr "新建镜像(&N)…"
@@ -746,7 +752,7 @@ msgid "YMFM (faster)"
 msgstr "YMFM (更快)"
 
 msgid "FM Radio Stations"
-msgstr ""
+msgstr "FM 广播电台"
 
 msgid "Stations broadcast to the emulated FM tuners of this machine. Audio files and network streams are decoded with FFmpeg (set in the video input settings)."
 msgstr ""
@@ -1452,8 +1458,8 @@ msgstr "磁通量镜像"
 msgid "Are you sure you want to hard reset the emulated machine?"
 msgstr "确定要硬重置虚拟机吗？"
 
-msgid "Are you sure you want to exit 86Box?"
-msgstr "确定要退出 86Box 吗？"
+msgid "Are you sure you want to exit %1?"
+msgstr "确定要退出 %1 吗？"
 
 msgid "Unable to initialize Ghostscript. %1 is required for automatic conversion of PostScript files to PDF.\n\nAny documents sent to the generic PostScript printer will be saved as PostScript (.ps) files."
 msgstr "无法初始化 Ghostscript。需要 %1 库将 PostScript 文件转换为 PDF。\n\n使用通用 PostScript 打印机打印的文档将被保存为 PostScript (.ps) 文件。"
@@ -1530,8 +1536,8 @@ msgstr "找不到 ROM"
 msgid "Unsupported Hardware"
 msgstr "不支持的硬件"
 
-msgid "Hardware in this machine profile is not supported by this current build of 86Box."
-msgstr "设备配置文件中的部分硬件不受当前版本86Box支持。"
+msgid "Hardware in this machine profile is not supported by this current build of %1."
+msgstr "设备配置文件中的部分硬件不受当前版本%1支持。"
 
 msgid "(and %i others)"
 msgstr ""
@@ -1629,8 +1635,20 @@ msgstr "保存"
 msgid "About %1"
 msgstr "关于 %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "一个旧式计算机模拟器\n\n作者: Miran Grča (OBattler)、RichardG867、Jasmine Iwanek、skiretic、TC1995、Dizzy、Clara、Hinoserm、win2kgamer、wnt50、lemondrops、Lili、coldbrewed、Teemu Korhonen (Manaatti)、Joakim L. Gilje、Adrien Moulin (elyosh)、Daniel Balsom (gloriouscow)、Cacodemon345、Fred N. van Kempen (waltje)、Tiseno100、reenigne 等人。\n\n使用了由 Daniel Balsom (gloriouscow) 和 reenigne 开发的 808x CPU 内核，以及由 Daniel Balsom (gloriouscow) 开发的 Vx0 CPU 内核。\n\n感谢 Sarah Walker、leilei、JohnElliott、greatpsycho 和其他人的核心贡献。\n\n本软件依据 GNU 通用公共许可证第二版或更新版本发布。详情见 LICENSE 文件。"
+msgid "An emulator of old computers"
+msgstr "一个旧式计算机模拟器"
+
+msgid "Based on 86Box by %1, and others."
+msgstr ""
+
+msgid "Using the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow)."
+msgstr "使用了由 Daniel Balsom (gloriouscow) 和 reenigne 开发的 808x CPU 内核，以及由 Daniel Balsom (gloriouscow) 开发的 Vx0 CPU 内核。"
+
+msgid "With previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others."
+msgstr "感谢 Sarah Walker、leilei、JohnElliott、greatpsycho 和其他人的核心贡献。"
+
+msgid "Released under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "本软件依据 GNU 通用公共许可证第二版或更新版本发布。详情见 LICENSE 文件。"
 
 msgid "Hardware not available"
 msgstr "硬件不可用"
@@ -1893,8 +1911,8 @@ msgstr "选择目录"
 msgid "Choose configuration file"
 msgstr "选择配置文件"
 
-msgid "86Box configuration files (86box.cfg)"
-msgstr "86Box 配置文件（86box.cfg）"
+msgid "%1 configuration files (86box.cfg)"
+msgstr "%1 配置文件（86box.cfg）"
 
 msgid "Configuration read failed"
 msgstr "读取配置失败"
@@ -1947,8 +1965,8 @@ msgstr "添加新系统向导"
 msgid "Introduction"
 msgstr "概述"
 
-msgid "This will help you add a new system to 86Box."
-msgstr "此向导将协助在86Box中添加一个新系统。"
+msgid "This will help you add a new system to %1."
+msgstr "此向导将协助在%1中添加一个新系统。"
 
 msgid "New configuration"
 msgstr "新配置"
@@ -2103,11 +2121,8 @@ msgstr "警告"
 msgid "&Kill"
 msgstr "强制终止(&K)"
 
-msgid "Killing a virtual machine can cause data loss. Only do this if the 86Box process gets stuck.\n\nDo you really wish to kill the virtual machine \"%1\"?"
-msgstr ""
-"强制终止虚拟机可能导致数据丢失。仅在86Box进程卡住时才执行此操作。\n"
-"\n"
-"确定要强制终止虚拟机 \"%1\" 吗？"
+msgid "Killing a virtual machine can cause data loss. Only do this if the %1 process gets stuck.\n\nDo you really wish to kill the virtual machine \"%2\"?"
+msgstr "强制终止虚拟机可能导致数据丢失。仅在%1进程卡住时才执行此操作。\n\n确定要强制终止虚拟机 \"%2\" 吗？"
 
 msgid "&Delete"
 msgstr "删除(&D)"
@@ -2609,11 +2624,8 @@ msgstr "<html><head/><body><p>选择媒体镜像（光盘、软盘等）时，�
 msgid "This machine might have been moved or copied."
 msgstr "这台机器可能被移动或复制过。"
 
-msgid "In order to ensure proper networking functionality, 86Box needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
-msgstr ""
-"为了确保网络功能正常，86Box确定知道这台机器是否被移动或复制。\n"
-"\n"
-"如不确定，请选择\"我已复制这台机器\"。"
+msgid "In order to ensure proper networking functionality, %1 needs to know if this machine was moved or copied.\n\nSelect \"I Copied It\" if you are not sure."
+msgstr "为了确保网络功能正常，%1确定知道这台机器是否被移动或复制。\n\n如不确定，请选择\"我已复制这台机器\"。"
 
 msgid "I Moved It"
 msgstr "我已移动这台机器"
@@ -2621,8 +2633,8 @@ msgstr "我已移动这台机器"
 msgid "I Copied It"
 msgstr "我已复制这台机器"
 
-msgid "86Box Monitor #%1"
-msgstr "86Box 显示器 #%1"
+msgid "%1 Monitor #%2"
+msgstr "%1 显示器 #%2"
 
 msgid "MiB"
 msgstr "MiB"
@@ -4313,8 +4325,8 @@ msgstr ""
 "%s\n"
 "现在进行绑定吗？"
 
-msgid "VFIO: Administrator rights are required to give 86Box access to the passed-through devices. Continue?"
-msgstr "VFIO：需要管理员权限，以便让 86Box 能够访问直通设备。是否继续？"
+msgid "VFIO: Administrator rights are required to give %1 access to the passed-through devices. Continue?"
+msgstr "VFIO：需要管理员权限，以便让 %1 能够访问直通设备。是否继续？"
 
 msgid "These devices were not selected, but share an IOMMU group with a selected device, so they will be bound as well:"
 msgstr "这些设备虽未被选中，但由于它们与某个已选设备共用同一个 IOMMU "

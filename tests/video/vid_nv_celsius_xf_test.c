@@ -1,0 +1,241 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the NVIDIA NV10 and NV15 Celsius vertex pipeline:
+ *          transform, lighting, fog, texture coordinates, culling and
+ *          clipping into window vertices.
+ *
+ *          The vectors (nv_celsius_xf_vectors.h) were recorded from the
+ *          C++ Celsius pipeline that drew through the C++ Gfx3D, before it
+ *          moved onto gfx3d, from seeded random states and vertices
+ *          (nv_celsius_xf_inputs.h): pretransformed and transformed
+ *          vertices, perspective that puts vertices behind the eye, the
+ *          light modes, fog modes and sources, texture matrices and
+ *          rectangular textures, flat shading, culling, points and lines
+ *          of every size, and values that are not finite. Each keeps a
+ *          hash of the window vertices drawn, bit for bit.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../src/video/nvidia/vid_nv_3d.h"
+#include "nv_celsius_xf_inputs.h"
+
+typedef struct {
+    uint32_t seed;
+    int      refused;
+    int      line;
+    unsigned triangles;
+    unsigned lines;
+    uint64_t hash;
+} nv_xf_vector_t;
+
+#include "nv_celsius_xf_vectors.h"
+
+#define CHECK(cond, ...)                                    \
+    do {                                                    \
+        if (!(cond)) {                                      \
+            fprintf(stderr, "%s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                   \
+            fputc('\n', stderr);                            \
+            failures++;                                     \
+        }                                                   \
+    } while (0)
+
+static int failures;
+
+/* What a primitive drew, as the vectors keep it: a point as the two triangles gfx3d_point draws of it. */
+static nv_xf_output_t
+output_of(int result, const nv10_celsius_primitive_t *primitive)
+{
+    nv_xf_output_t out = { result < 0, primitive->kind == NV10_CELSIUS_LINE, 0, 0, 0xcbf29ce484222325ull };
+    if (primitive->kind == NV10_CELSIUS_POINT && primitive->count) {
+        const gfx3d_vertex_t *v = &primitive->vertex[0][0];
+        const float half = primitive->size * 0.5f;
+        gfx3d_vertex_t c[4];
+        for (int i = 0; i < 4; i++) {
+            c[i] = *v;
+            c[i].x = (i & 1) ? (v->x + half) : (v->x - half);
+            c[i].y = (i & 2) ? (v->y + half) : (v->y - half);
+        }
+        const gfx3d_vertex_t *corners[6] = { &c[0], &c[1], &c[2], &c[1], &c[3], &c[2] };
+        for (int i = 0; i < 6; i++)
+            out.hash = nv_xf_hash_vertex(out.hash, corners[i]);
+        out.triangles = 2;
+    } else if (primitive->kind == NV10_CELSIUS_TRIANGLE) {
+        for (unsigned t = 0; t < primitive->count; t++)
+            for (unsigned i = 0; i < 3; i++)
+                out.hash = nv_xf_hash_vertex(out.hash, &primitive->vertex[t][i]);
+        out.triangles = primitive->count;
+    } else if (primitive->kind == NV10_CELSIUS_LINE && primitive->count) {
+        out.hash = nv_xf_hash_vertex(out.hash, &primitive->vertex[0][0]);
+        out.hash = nv_xf_hash_vertex(out.hash, &primitive->vertex[0][1]);
+        out.hash = nv_xf_hash_word(out.hash, nv_xf_bits(primitive->size));
+        out.lines = 1;
+    }
+    return out;
+}
+
+static void
+test_vectors(void)
+{
+    unsigned failed = 0;
+    for (unsigned i = 0; i < sizeof(nv_xf_vectors) / sizeof(nv_xf_vectors[0]); i++) {
+        const nv_xf_vector_t *expected = &nv_xf_vectors[i];
+        nv_xf_input_t in;
+        nv10_celsius_primitive_t primitive;
+        nv_xf_input(expected->seed, &in);
+        const int result = nv10_celsius_transform(&in.raster, &in.window, in.vertices, in.count, &primitive);
+        const nv_xf_output_t out = output_of(result, &primitive);
+        if (out.refused != expected->refused || out.line != expected->line || out.triangles != expected->triangles ||
+            out.lines != expected->lines || out.hash != expected->hash) {
+            if (failed++ < 10)
+                CHECK(0, "vector %u (seed %08x): refused %d line %d triangles %u lines %u hash %016llx, "
+                         "expected %d %d %u %u %016llx", i, expected->seed, out.refused, out.line, out.triangles,
+                      out.lines, (unsigned long long) out.hash, expected->refused, expected->line,
+                      expected->triangles, expected->lines, (unsigned long long) expected->hash);
+        }
+    }
+    CHECK(!failed, "%u of %u vectors differ", failed, (unsigned) (sizeof(nv_xf_vectors) / sizeof(nv_xf_vectors[0])));
+}
+
+static uint32_t
+bits(float value)
+{
+    return nv_xf_bits(value);
+}
+
+/* An identity projection, the screen origin at 0 and a target of 100 x 100 pixels. */
+static void
+identity(nv10_celsius_raster_t *raster, nv10_celsius_window_t *window)
+{
+    memset(raster, 0, sizeof(*raster));
+    memset(window, 0, sizeof(*window));
+    for (unsigned i = 0; i < 4; i++)
+        raster->projection[i * 5] = bits(1.0f);
+    for (unsigned i = 0; i < 2; i++)
+        raster->viewport_translate[i] = bits(-2048.0f);
+    raster->point_size = 8;
+    raster->line_width = 8;
+    window->clip[2] = window->clip[3] = 100;
+    window->depth_max = 65535.0f;
+    window->texture_size[0][0] = window->texture_size[0][1] = 1.0f;
+    window->texture_size[1][0] = window->texture_size[1][1] = 1.0f;
+}
+
+static void
+vertex(nv10_celsius_vertex_t *v, float x, float y, float w)
+{
+    memset(v, 0, sizeof(*v));
+    v->position[0] = bits(x * w);
+    v->position[1] = bits(y * w);
+    v->position[3] = bits(w);
+    v->color = 0xff0000ff;
+}
+
+/* A triangle across the left edge of the target becomes the quad inside it, drawn as a fan of two. */
+static void
+test_clip_left(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    vertex(&v[0], -20.0f, 10.0f, -1.0f); /* behind the eye: the window does not hold it as it is */
+    vertex(&v[1], 50.0f, 10.0f, 1.0f);
+    vertex(&v[2], 50.0f, 60.0f, 1.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 3, &out) == 1 && out.kind == NV10_CELSIUS_TRIANGLE,
+          "a clipped triangle reaches the window");
+    CHECK(out.count == 2, "the left plane leaves a quad, %u triangles", out.count);
+    for (unsigned t = 0; t < out.count; t++)
+        for (unsigned i = 0; i < 3; i++)
+            CHECK(out.vertex[t][i].x >= -0.001f && out.vertex[t][i].attr.tex[0].w > 0.0f,
+                  "triangle %u vertex %u at x %f, w %f", t, i, out.vertex[t][i].x, out.vertex[t][i].attr.tex[0].w);
+}
+
+/* All three vertices behind the eye: nothing reaches the window. */
+static void
+test_behind_eye(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    vertex(&v[0], 10.0f, 10.0f, -1.0f);
+    vertex(&v[1], 50.0f, 10.0f, -1.0f);
+    vertex(&v[2], 50.0f, 60.0f, -1.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 3, &out) == 0 && out.kind == NV10_CELSIUS_NOTHING,
+          "a triangle behind the eye shows nothing");
+}
+
+/* A line from behind the eye is cut where it crosses into the target; one wholly outside is gone but still reached
+   the window as a line. */
+static void
+test_clip_line(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[2];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    vertex(&v[0], 30.0f, 30.0f, -1.0f);
+    vertex(&v[1], 70.0f, 30.0f, 1.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 2, &out) == 1 && out.kind == NV10_CELSIUS_LINE && out.count == 1,
+          "a line half behind the eye is drawn");
+    CHECK(out.vertex[0][0].x >= -0.001f && out.vertex[0][0].x <= 100.001f, "its first end moved to x %f",
+          out.vertex[0][0].x);
+    CHECK(out.size == 1.0f, "a LINE_WIDTH of 8 is one pixel wide, not %f", out.size);
+    vertex(&v[0], -30.0f, 30.0f, -1.0f);
+    vertex(&v[1], -70.0f, 30.0f, 1.0f);
+    CHECK(nv10_celsius_transform(&raster, &window, v, 2, &out) == 1 && out.kind == NV10_CELSIUS_LINE && !out.count,
+          "a line outside the target draws nothing");
+}
+
+/* Culling drops back faces; pretransformed vertices keep their depth. */
+static void
+test_cull(void)
+{
+    nv10_celsius_raster_t raster;
+    nv10_celsius_window_t window;
+    nv10_celsius_vertex_t v[3];
+    nv10_celsius_primitive_t out;
+    identity(&raster, &window);
+    raster.tl_mode = 1;
+    raster.cull_enable = 1;
+    raster.cull_face = 0x0405; /* BACK */
+    raster.front_face = 0x0901; /* CCW */
+    vertex(&v[0], 10.0f, 10.0f, 1.0f);
+    vertex(&v[1], 10.0f, 60.0f, 1.0f);
+    vertex(&v[2], 60.0f, 10.0f, 1.0f);
+    v[0].position[2] = v[1].position[2] = v[2].position[2] = bits(0.25f);
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 1 && out.vertex[0][0].attr.z == 0.25f, "a front face is drawn at its own depth");
+    const nv10_celsius_vertex_t swap = v[1];
+    v[1] = v[2];
+    v[2] = swap;
+    nv10_celsius_transform(&raster, &window, v, 3, &out);
+    CHECK(out.count == 0, "a back face is culled");
+}
+
+int
+main(void)
+{
+    test_vectors();
+    test_clip_left();
+    test_behind_eye();
+    test_clip_line();
+    test_cull();
+    if (failures)
+        fprintf(stderr, "%d failures\n", failures);
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

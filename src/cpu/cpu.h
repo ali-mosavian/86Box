@@ -815,6 +815,14 @@ extern void x86_int(int num);
 extern int  x86_int_external;
 extern void x86_int_sw(int num);
 extern int  x86_int_sw_rm(int num);
+#ifdef USE_GPU_TRACING
+extern void x86_video_int10_return(void);
+#else
+static inline void
+x86_video_int10_return(void)
+{
+}
+#endif
 
 #ifdef ENABLE_808X_LOG
 extern void dumpregs(int __force);

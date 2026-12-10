@@ -24,6 +24,7 @@
 
 extern "C" {
 #include <86box/86box.h>
+#include <86box/version.h>
 }
 
 // Implementation note: There are several classes in this file:
@@ -66,7 +67,7 @@ IntroPage::
 
     setPixmap(QWizard::WatermarkPixmap, QPixmap(":assets/addvm-watermark.png"));
 
-    topLabel = new QLabel(tr("This will help you add a new system to 86Box."));
+    topLabel = new QLabel(tr("This will help you add a new system to %1.").arg(EMU_DISPLAY_NAME));
     // topLabel = new QLabel(tr("This will help you add a new system to 86Box.\n\n Choose \"New configuration\" if you'd like to create a new machine.\n\nChoose \"Use existing configuration\" if you'd like to paste in an existing configuration from elsewhere."));
     topLabel->setWordWrap(true);
 
@@ -137,7 +138,7 @@ WithExistingConfigPage::chooseExistingConfigFile()
     const auto startDirectory     = QString(vmm_path);
     const auto selectedConfigFile = QFileDialog::getOpenFileName(this, tr("Choose configuration file"),
                                                                  startDirectory,
-                                                                 tr("86Box configuration files (86box.cfg)"));
+                                                                 tr("%1 configuration files (86box.cfg)").arg(EMU_DISPLAY_NAME));
     // Empty value means the dialog was canceled
     if (!selectedConfigFile.isEmpty()) {
         QFile configFile(selectedConfigFile);

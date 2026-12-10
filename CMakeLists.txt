@@ -44,6 +44,10 @@ project(86Box
     HOMEPAGE_URL "https://86box.net"
     LANGUAGES C CXX)
 
+# The name shown to the user. The project name stays 86Box: it names the
+# program's files and folders, and the emulated hardware reports it to guests.
+set(EMU_DISPLAY_NAME "Beigebox")
+
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")
 endif()
@@ -146,6 +150,7 @@ option(SOUNDCANVAS  "Sound Canvas (CLAP)"                                       
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)
 option(GDBSTUB      "Enable GDB stub server for debugging"                       OFF)
+option(GPU_TRACING  "Log PCI, AGP and INT 10h under BOX_VIDEO_TRACE"             OFF)
 option(AUTOMATION   "Enable the automation control socket"                       OFF)
 option(DISASM       "Disassembler in the memory viewer (Zydis)"                   ON)
 option(DEV_BRANCH   "Development branch"                                         OFF)
