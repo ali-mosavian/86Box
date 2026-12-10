@@ -12,6 +12,7 @@ Each case names its source: the chip's specification (SST-1 r1.61, Voodoo2 r1.16
 | Suite | Chips | Cases |
 | --- | --- | --- |
 | `pci` | all | configuration space: IDs, which bits keep a write, fixed bits, BAR sizes and types, the ROM BAR, `cfgStatus` against the status register, `cfgScratch`, `fabID`, the AGP and ACPI capabilities, the ACPI power state |
+| `init` | all | initEnable's gate on fbiInit writes, an external DAC register read back through fbiInit2's remap (Voodoo Graphics, Voodoo2), an idle chip's status register |
 
 ## Running
 
