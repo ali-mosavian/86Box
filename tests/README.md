@@ -371,3 +371,7 @@ while Clang and its settings stay the same.
 
 `Scripts.QtTranslationsDir` checks that a Qt translations directory a build
 names is kept.
+
+`Scripts.MacBundle` and `Scripts.TrimIcuData` check that a Linux host copies a
+macOS bundle's libraries into it, and trims ICU's data with the compiler it is
+given.

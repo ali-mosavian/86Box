@@ -16,4 +16,17 @@ if(BUILD_TESTING AND UNIX)
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qt-translations-dir
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/qt_translations_dir_test.cmake
     )
+    if(NOT APPLE)
+        add_test(NAME Scripts.MacBundle
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/mac_bundle_test.sh ${CMAKE_COMMAND}
+                    ${PROJECT_SOURCE_DIR}/cmake/MacBundle.cmake
+        )
+    endif()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME Scripts.TrimIcuData
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trim_icu_data_test.py
+                    ${PROJECT_SOURCE_DIR}/.ci/trim_icu_data.py
+        )
+    endif()
 endif()

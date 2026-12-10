@@ -683,12 +683,13 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     include(InstallRequiredSystemLibraries)
 
     install(CODE "
-        include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\" \"${RUNTIME_PLUGINS}\" \"${DIRS}\")
-        execute_process(
-            COMMAND ${CMAKE_INSTALL_NAME_TOOL} -add_rpath \"@executable_path/../Frameworks/\"
-            \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/86Box\")
+        set(BUNDLE \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\")
+        set(BUNDLE_PLUGINS \"${RUNTIME_PLUGINS}\")
+        set(BUNDLE_DIRS \"${DIRS}\")
+        set(BUNDLE_EXECUTABLE \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/86Box\")
+        set(INSTALL_NAME_TOOL \"${CMAKE_INSTALL_NAME_TOOL}\")
+        include(\"${PROJECT_SOURCE_DIR}/cmake/MacBundle.cmake\")
         ")
 endif()
 
