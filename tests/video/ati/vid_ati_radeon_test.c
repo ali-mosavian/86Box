@@ -6934,11 +6934,13 @@ mpeg_px(uint32_t plane, uint32_t pitch, unsigned x, unsigned y)
 
 /* A card with the ring on and the picture's planes cleared; the buffer
    opens with the prefix and the preamble: the pixel pipe in Y8 at the
-   base pitch, the base, the reference's planes (at MPEG_REF, then ref_u
-   and ref_v) in slots 0, 2 and 4, and the base pitch >> 3 in the
-   scaler's and the 2D engine's pitches. */
+   base pitch, its texture units 0-2 too (PP_TEX_PITCH, 32 bytes short),
+   the base, the reference's planes (at MPEG_REF, then ref_u and ref_v) in
+   slots 0, 2 and 4, and the base pitch >> 3 in the 2D engine's pitch and,
+   with scaler set as 6.13.3276 does, the scaler's. XP's in-box driver
+   writes no scaler pitch. */
 static void
-mpeg_open(uint32_t ref_u, uint32_t ref_v)
+mpeg_open(uint32_t ref_u, uint32_t ref_v, int scaler)
 {
     open_decoded(NULL);
     harness_ram_alloc();
@@ -6950,14 +6952,28 @@ mpeg_open(uint32_t ref_u, uint32_t ref_v)
     mpeg_reg(0x1c38, 0x80000000u); /* PP_CNTL: MC_ENABLE */
     mpeg_reg(0x1c3c, 0x00002000u); /* RB3D_CNTL: Y8 */
     mpeg_reg(0x1c48, MPEG_PITCH / 2);
+    for (int u = 0; u < 3; u++)
+        mpeg_reg(R3D_PP_TEX_PITCH(u), MPEG_PITCH / 2 - 32);
     mpeg_reg(0x19e4, 0xe0000000u);
     mpeg_reg(0x19d8, 0x10000000u); /* MC_SRC1_CNTL: IDCT_EN */
     mpeg_reg(0x1840, MPEG_REF);
     mpeg_reg(0x1848, ref_u);
     mpeg_reg(0x1850, ref_v);
-    mpeg_reg(0x199c, MPEG_PITCH >> 4);
-    mpeg_reg(0x1980, MPEG_PITCH >> 4);
+    if (scaler) {
+        mpeg_reg(0x199c, MPEG_PITCH >> 4);
+        mpeg_reg(0x1980, MPEG_PITCH >> 4);
+    }
     mpeg_reg(0x1408, MPEG_PITCH >> 4);
+}
+
+/* A reference picture at MPEG_REF whose every pixel differs from the ones
+   a row away. */
+static void
+mpeg_ref_fill(void)
+{
+    for (unsigned y = 0; y < 64; y++)
+        for (unsigned x = 0; x < MPEG_PITCH; x++)
+            dev->svga.vram[MPEG_REF + y * MPEG_PITCH + x] = (uint8_t) (x + 3 * y);
 }
 
 static void
@@ -6971,10 +6987,8 @@ mpeg_tests(void)
     uint32_t         key;
     int              ok = 1;
 
-    mpeg_open(ref_u, ref_v);
-    for (unsigned y = 0; y < 64; y++)
-        for (unsigned x = 0; x < MPEG_PITCH; x++)
-            dev->svga.vram[MPEG_REF + y * MPEG_PITCH + x] = (uint8_t) (x + 3 * y);
+    mpeg_open(ref_u, ref_v, 1);
+    mpeg_ref_fill();
     for (unsigned i = 0; i < MPEG_PITCH * 32; i++)
         dev->svga.vram[ref_u + i] = (uint8_t) (i * 7);
     mpeg_intra(16, 32, intra, 0, NULL);
@@ -7036,6 +7050,27 @@ mpeg_tests(void)
     ati_radeon7000_pci_device.close(dev);
 }
 
+/* XP's in-box driver (6.14.10.6462) runs DVD playback without writing
+   SCALE_PITCH or SECONDARY_SCALE_PITCH; it writes the texture units'
+   PP_TEX_PITCH, as 6.13.3276 does. An inter macroblock with the scaler's
+   pitches left 0 copies the reference's rows: the sources' pitches are
+   units 0 and 1's PP_TEX_PITCH + 32. */
+static void
+mpeg_source_pitch_tests(void)
+{
+    int ok = 1;
+
+    mpeg_open(MPEG_REF + MPEG_PITCH * 64, MPEG_REF + MPEG_PITCH * 96, 0);
+    mpeg_ref_fill();
+    mpeg_inter(48, 32);
+    cp_put(mpeg_n, mpeg_buf);
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 16; x++)
+            ok &= mpeg_px(MPEG_Y, MPEG_PITCH, 48 + x, 32 + y) == mpeg_px(MPEG_REF, MPEG_PITCH, 48 + x, 32 + y);
+    CHECK(ok);
+    ati_radeon7000_pci_device.close(dev);
+}
+
 /* The mode word's row orders, laid out as IDCT_CONTROL (M6 RRG p.
    2-124): LUMA_RD_FORMAT [1:0] 1 takes rows 0, 2 ... 14 then 1, 3 ... 15
    and 2 rows 0, 8, 1, 9 ... 7, 15; CHROMA_RD_FORMAT [3:2] 1 takes rows
@@ -7053,7 +7088,7 @@ mpeg_row_order_tests(void)
     uint8_t              seq[8];
     int                  ok = 1;
 
-    mpeg_open(MPEG_REF, MPEG_REF);
+    mpeg_open(MPEG_REF, MPEG_REF, 1);
     for (uint32_t order = 0; order < 3; order++) {
         const uint32_t at = mpeg_intra_open(16 * order, 0, 0x20 | order);
 
@@ -12996,6 +13031,7 @@ main(void)
     twod_no_gmc_tests();
     mpeg_tests();
     mpeg_row_order_tests();
+    mpeg_source_pitch_tests();
     threed_reset_tests();
     threed_dstcache_mode_tests();
     threed_setup_tests();

@@ -516,8 +516,9 @@ mc_reference(gfx3d_blit_source_t *src, uint32_t offset, uint32_t pitch, uint32_t
 
    Each surface's pitch is its pitch-adjust multiplier (SCALE_PITCH_ADJ,
    SECONDARY_SCALE_PITCH_ADJ or DST_PITCH_ADJ) times a base pitch in
-   units of 8 pixels, one base per surface as in the HAL. This model takes
-   the bases from SCALE_PITCH (source 1; a nine-bit field, [8:0], whose
+   units of 8 pixels, one base per surface as in the HAL. Unless the chip
+   gives them (ati_mpeg_ops_t.src_pitch), this model takes the sources'
+   bases from SCALE_PITCH (source 1; a nine-bit field, [8:0], whose
    bit 9 is reserved and takes no part in the pitch: SDK: Table F-21,
    p. F-32 / PDF 322), SECONDARY_SCALE_PITCH (source 2; also a nine-bit
    field with bit 9 reserved: RRG: SECONDARY_SCALE_PITCH, p. 3-160 /
@@ -542,6 +543,14 @@ mc_vram(ati_mpeg_t *m, uint32_t addr, uint32_t *off)
     return 0;
 }
 
+static uint32_t
+mc_src_pitch(const ati_mpeg_t *m, int src)
+{
+    if (m->ops->src_pitch)
+        return m->ops->src_pitch(m->chip, src);
+    return ((src ? m->mc.sec_scale_pitch : m->mc.scale_pitch) & 0x1ff) * 8u;
+}
+
 static int
 mc_run(ati_mpeg_t *m, const ati_mpeg_launch_t *c, const int16_t (*resid)[16])
 {
@@ -549,8 +558,8 @@ mc_run(ati_mpeg_t *m, const ati_mpeg_launch_t *c, const int16_t (*resid)[16])
     static uint8_t            zero         = 0;
     static gfx3d_memory_t     zero_mem     = { &zero, 1 };
     static int                no_idct_seen = 0;
-    const uint32_t            p1           = c->adj1 * (m->mc.scale_pitch & 0x1ff) * 8u;
-    const uint32_t            p2           = c->adj2 * (m->mc.sec_scale_pitch & 0x1ff) * 8u;
+    const uint32_t            p1           = c->adj1 * mc_src_pitch(m, 0);
+    const uint32_t            p2           = c->adj2 * mc_src_pitch(m, 1);
     const uint32_t            pd           = c->adjd * m->ops->dst_pitch(m->chip);
     const int                 two          = c->pred && c->sec_tex && (c->slot2 >= 0);
     gfx3d_memory_t            res_mem      = { (uint8_t *) resid, c->h * 16 * (uint32_t) sizeof(int16_t) };

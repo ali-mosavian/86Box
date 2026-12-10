@@ -1114,7 +1114,7 @@ use it: the host parses the bitstream and sends run-level coefficients; the chip
 | --- | --- | --- |
 | 1840h-1868h, 1880h | Source 1 slots 0-11 | Forward Y, Y + pitch, U, U + pitch, V, V + pitch, then the backward picture's six |
 | 1884h-1898h | Source 2 slots 0-5 | The second reference's six planes |
-| 1980h, 199Ch | SECONDARY_SCALE_PITCH, SCALE_PITCH | Base pitch >> 3: half the luma pitch |
+| 1980h, 199Ch | SECONDARY_SCALE_PITCH, SCALE_PITCH | Base pitch >> 3: half the luma pitch; written by 6.13.3276, not by XP's in-box driver, and not read by the model |
 | 19D4h-19E0h | MC_SRC2_CNTL, MC_SRC1_CNTL, MC_DST_CNTL, MC_START_CNTL | Half-pel positions, pitch adjust [31:30] (x1, x2, x4), IDCT_EN, the launch |
 | 19E4h | (no name) | The surfaces' base: the 16 MB-aligned MC address under them |
 | 1F80h | IDCT_RUNS | RUNS_0 [31:24] to RUNS_3 [7:0]: record 1's runs as a register (M6 RRG p. 2-124; RW, reset 0) |
@@ -1155,7 +1155,9 @@ buffer ends `31h[40h]`, 70 writes to DP_WRITE_MSK as a delay, `31h[100h]`, `31h[
 The R100 seems to run the MC through its pixel pipe (I): the prefix sets the render backend and three texture units
 to Y8 at the base pitch. Its DST_PITCH keeps bits 13:4 only ([2D](ati-radeon-2d.md#surfaces)), so the base pitch
 >> 3 survives there only for a luma pitch that is a multiple of 256; the model takes the destination pitch from
-RB3D_COLORPITCH and the sources' from the scaler pitches. ATI's driver keeps all of them equal.
+RB3D_COLORPITCH and the sources' from texture units 0 and 1's PP_TEX_PITCH + 32 (which unit is which source is
+inferred). XP's in-box driver (6.14.10.6462) plays DVDs on a Radeon 7000 without ever writing the scaler pitches, so the
+chip takes the sources' pitch elsewhere (I); 6.13.3276 writes them equal to the rest (`mpeg_source_pitch_tests`).
 
 Authentication is off unless the DXVA client asks for ATI's encryption protocol. With it, the driver opens a session
 on the port as the Rage 128's drivers do (write 4 then 0 to STATUS; read the challenge; write its response and a
@@ -1529,6 +1531,7 @@ The 3D functions:
 | --- | --- |
 | `threed_reset_tests` | RE_WIDTH_HEIGHT reads 07FF07FFh after reset on both boards and keeps a write |
 | `mpeg_row_order_tests` | Packet 31h's mode word: luma row orders 0-2 and chroma order 1 by bit 2 |
+| `mpeg_source_pitch_tests` | An inter macroblock with no scaler pitch written, as XP's in-box driver sends it: the sources' pitch from PP_TEX_PITCH |
 | `threed_dstcache_mode_tests` | RB3D_DSTCACHE_MODE reads 300h after reset on both boards and keeps a write |
 | `threed_setup_tests` | Direct3D triangle (first sequence), OpenGL 25h through W and the viewport, flat shading, culling by winding |
 | `threed_threads_tests` | Batched draws on render threads land at frame start and CPU reads |

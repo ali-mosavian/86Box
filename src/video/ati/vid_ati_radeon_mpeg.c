@@ -18,6 +18,11 @@
  *            16 MB-aligned memory controller address under the surfaces.
  *            The driver fails a frame whose surfaces end more than 32 MB
  *            above it, the reach of MC_START_CNTL's DST_OFFSET [1].
+ *          - The pitches: the sources' are texture units 0 and 1's
+ *            PP_TEX_PITCH + 32 bytes, not SCALE_PITCH and
+ *            SECONDARY_SCALE_PITCH, which XP's in-box driver never writes
+ *            while it plays a DVD [3]; 6.13.3276 writes both sets alike.
+ *            Which unit is which source is inferred.
  *          - The destination pitch: the render backend's RB3D_COLORPITCH.
  *            The driver writes the base pitch, half the luma pitch, there,
  *            and >> 3 to DST_PITCH as on the Rage 128; but the R100's
@@ -37,6 +42,10 @@
  *              and pitches @2c980, the packets @29c00.
  *          [2] Mesa 7.7.1, src/mesa/drivers/dri/radeon/server/radeon_reg.h:
  *              RADEON_MC_ENABLE, RADEON_COLOR_FORMAT_Y8.
+ *          [3] XP SP3's in-box display driver 6.14.10.6462 on a Radeon
+ *              7000, traced under ATI's DVD player: per buffer it writes
+ *              PP_TEX_PITCH 0-2, RB3D_COLORPITCH and DST_PITCH, no scaler
+ *              pitch.
  *
  * Authors: Ali Mosavian
  *
@@ -91,6 +100,13 @@ mpeg_dst_pitch(void *chip)
     return ati_regs_stored(&chip_dev(chip)->regs, R3D_RB3D_COLORPITCH) & 0x3ff8;
 }
 
+/* PP_TEX_PITCH: bytes less 32, as for a texture (vid_ati_radeon_gfx3d.c). */
+static uint32_t
+mpeg_src_pitch(void *chip, int src)
+{
+    return ati_regs_stored(&chip_dev(chip)->regs, R3D_PP_TEX_PITCH(src)) + 32;
+}
+
 static int
 mpeg_vram(void *chip, uint32_t addr, uint32_t *off)
 {
@@ -106,6 +122,7 @@ static const ati_mpeg_ops_t mpeg_ops = {
     .flush     = NULL, /* the lane keeps the 3D engine's draws in order */
     .blit      = mpeg_blit,
     .dst_pitch = mpeg_dst_pitch,
+    .src_pitch = mpeg_src_pitch,
     .vram      = mpeg_vram
 };
 

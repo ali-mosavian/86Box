@@ -107,6 +107,9 @@ typedef struct ati_mpeg_ops_t {
     void (*blit)(void *chip, const gfx3d_blit_t *op);
     /* the destination's base pitch in bytes */
     uint32_t (*dst_pitch)(void *chip);
+    /* source src's base pitch in bytes (0: source 1, 1: source 2); NULL:
+       SCALE_PITCH and SECONDARY_SCALE_PITCH's */
+    uint32_t (*src_pitch)(void *chip, int src);
     /* the video memory offset of engine address addr in *off; 0 outside
        video memory */
     int (*vram)(void *chip, uint32_t addr, uint32_t *off);
