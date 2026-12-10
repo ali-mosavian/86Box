@@ -79,7 +79,9 @@ enum {
     TDG_TEX_PATTERNS
 };
 
-/* How a texture's levels reach texture memory (tdglide_glide.c); the texels the model samples stay the same. */
+/* How a texture's levels reach texture memory (tdglide_glide.c); the texels the model samples stay the same, but
+   for the rows a board's Glide misplaces (tdglide_ref.c, held_row). */
+#define TDG_BAND_ROWS 3 /* the rows of a band of TDG_PLACE_BANDS */
 enum {
     TDG_PLACE_MIPMAP,    /* grTexDownloadMipMap: the levels one after the other from grTexMinAddress */
     TDG_PLACE_BANDS,     /* grTexDownloadMipMapLevelPartial: each level in bands of rows, the last band first */

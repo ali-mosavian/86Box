@@ -117,7 +117,6 @@ scene(const tdg_case *c)
 
 /* ---- texture memory ---- */
 
-#define BAND_ROWS  3      /* the rows of a band of TDG_PLACE_BANDS */
 #define RANGE_STEP 0x1000 /* TDG_PLACE_MULTIBASE's ranges start on these, a step apart at least */
 
 /* grTexMultibaseAddress's ranges, each with the largest level it holds; the last holds GR_LOD_32 down to GR_LOD_1. */
@@ -155,10 +154,10 @@ download_bands(GrChipID_t tmu, FxU32 start, const tdg_tmu *u, int lod, const u8 
     int w, h, t;
 
     tdg_level_dims(lod, u->aspect, &w, &h);
-    for (t = ((h - 1) / BAND_ROWS) * BAND_ROWS; t >= 0; t -= BAND_ROWS)
+    for (t = ((h - 1) / TDG_BAND_ROWS) * TDG_BAND_ROWS; t >= 0; t -= TDG_BAND_ROWS)
         grTexDownloadMipMapLevelPartial(tmu, start, lod, u->large_lod, u->aspect, u->format, u->levels,
                                         (void *) (level + (tdg_level_bytes(u, lod) / (u32) h) * (u32) t), t,
-                                        (t + BAND_ROWS - 1 < h - 1) ? t + BAND_ROWS - 1 : h - 1);
+                                        (t + TDG_BAND_ROWS - 1 < h - 1) ? t + TDG_BAND_ROWS - 1 : h - 1);
 }
 
 /* Each placement downloads u's levels from info's data and returns the address grTexSource takes for them. */
