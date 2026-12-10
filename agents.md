@@ -6,6 +6,8 @@
 - Solve each problem at the right level of abstraction.
 - Comment only the non-obvious: hidden constraints, subtle invariants, workarounds. Names and structure carry the rest.
 - Leave the code in a better state than you found it.
+- Leave no compiler warnings.
+- Follow the code base's style and conventions strictly.
 
 ## Emulation speed
 - The guest never runs faster than the hardware it emulates.
