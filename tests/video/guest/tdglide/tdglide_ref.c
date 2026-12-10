@@ -1593,14 +1593,43 @@ lfb_run(const tdg_board *board, const tdg_case *c, const tdg_conv *conv, tdg_exp
         }
 }
 
+/* The palette each unit holds when the case draws. tdglide_glide.c sets unit 1 up and then unit 0, a paletted unit
+   with all of palette 0 and then its patch. Voodoo2's and Voodoo3's Glide 2 write a palette to every TMU (chip
+   field 0xe and 0x6, the TMU argument unused, in each decompile), so the last paletted unit's patch is every
+   unit's; Voodoo Graphics' writes the TMU named. */
+static void
+held_palettes(const tdg_board *board, tdg_state *s)
+{
+    int unit, last = -1;
+
+    if (board->glide == TDG_GLIDE_SST1)
+        return;
+    for (unit = 1; unit >= 0; unit--)
+        if (unit < board->tmus && s->tmu[unit].on
+            && (s->tmu[unit].format == GR_TEXFMT_P_8 || s->tmu[unit].format == GR_TEXFMT_AP_88))
+            last = unit;
+    if (last < 0)
+        return;
+    for (unit = 0; unit < 2; unit++) {
+        s->tmu[unit].pal_from = s->tmu[last].pal_from;
+        s->tmu[unit].pal_to   = s->tmu[last].pal_to;
+    }
+}
+
 void
-tdg_ref_run(const tdg_board *board, const tdg_case *c, const tdg_cell *before, const tdg_conv *conv, tdg_expect *e)
+tdg_ref_run(const tdg_board *board, const tdg_case *asked, const tdg_cell *before, const tdg_conv *conv, tdg_expect *e)
 {
     static tdg_vertex pool[TDG_MAX_VERTICES * 4];
-    tri   list[MAX_TRIS];
-    int   n, i, x, y;
-    float off = conv->sample_half ? 0.5f : 0.0f;
-    float band = c->pr.kind == TDG_PRIM_AA_TRIS ? 1.5f : 0.0f;
+    static tdg_case   held;
+    const tdg_case   *c = &held;
+    tri               list[MAX_TRIS];
+    int               n, i, x, y;
+    float             off, band;
+
+    held = *asked;
+    held_palettes(board, &held.st);
+    off  = conv->sample_half ? 0.5f : 0.0f;
+    band = c->pr.kind == TDG_PRIM_AA_TRIS ? 1.5f : 0.0f;
 
     for (i = 0; i < TDG_PIXELS; i++) {
         e->cell.color[i] = before->color[i];

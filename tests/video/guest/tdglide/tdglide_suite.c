@@ -882,32 +882,37 @@ suite_texpal(tdg *t, tdg_emit emit, const tdg_case *base)
     static const named fmts[]      = { { GR_TEXFMT_P_8, "p8" }, { GR_TEXFMT_AP_88, "ap88" } };
     static const int   ranges[][2] = { { 0, 0 }, { 1, 1 }, { 0, 1 }, { 1, 6 }, { 7, 8 }, { 100, 199 }, { 254, 255 },
                                        { 255, 255 }, { 0, 255 } };
-    int                unit, f, r, filt;
+    int                unit, own, f, r, filt, i;
 
+    /* unit 1's patch under a paletted unit 0, whose palette Glide sends after it, and under an RGB unit 0 */
     for (unit = 0; unit < 2; unit++)
-        for (f = 0; f < N(fmts); f++)
-            for (r = 0; r < N(ranges); r++)
-                for (filt = 0; filt < 2; filt++) {
-                    tdg_case c = *base;
-                    tdg_tmu *u = &c.st.tmu[unit];
+        for (own = 0; own <= unit; own++)
+            for (f = 0; f < N(fmts); f++)
+                for (r = 0; r < N(ranges); r++)
+                    for (filt = 0; filt < 2; filt++) {
+                        tdg_case c = *base;
+                        tdg_tmu *u = &c.st.tmu[unit];
 
-                    texture_case(&c, 0, fmts[f].v, TDG_TEX_NOISE);
-                    if (unit) {
-                        c.tmus = 2;
-                        texture_case(&c, 1, fmts[f].v, TDG_TEX_NOISE);
-                        c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_SCALE_OTHER;
-                        c.st.tmu[0].rgb.factor = GR_COMBINE_FACTOR_ONE;
-                        c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
+                        texture_case(&c, 0, own ? GR_TEXFMT_RGB_565 : fmts[f].v, TDG_TEX_INDEX);
+                        if (unit) {
+                            c.tmus = 2;
+                            texture_case(&c, 1, fmts[f].v, TDG_TEX_INDEX);
+                            c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_SCALE_OTHER;
+                            c.st.tmu[0].rgb.factor = GR_COMBINE_FACTOR_ONE;
+                            c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
+                        }
+                        /* one 16x16 level over the quad, a texel to 4x4 pixels: every index in the cell */
+                        for (i = 0; i < 2; i++)
+                            c.st.tmu[i].large_lod = c.st.tmu[i].small_lod = GR_LOD_16;
+                        u->pal_from   = ranges[r][0];
+                        u->pal_to     = ranges[r][1];
+                        u->min_filter = u->mag_filter = filt;
+                        tdg_case_id(&c, "texpal%d-%s-%d-%d-%s%s", unit, fmts[f].n, ranges[r][0], ranges[r][1],
+                                    filt ? "bilinear" : "point", own ? "-own" : "");
+                        tdg_case_calls(&c, "grTexDownloadTablePartial(%d,palette,%d,%d)", unit, ranges[r][0],
+                                       ranges[r][1]);
+                        emit(t, &c);
                     }
-                    u->pal_from   = ranges[r][0];
-                    u->pal_to     = ranges[r][1];
-                    u->min_filter = u->mag_filter = filt;
-                    tdg_case_id(&c, "texpal%d-%s-%d-%d-%s", unit, fmts[f].n, ranges[r][0], ranges[r][1],
-                                filt ? "bilinear" : "point");
-                    tdg_case_calls(&c, "grTexDownloadTablePartial(%d,palette,%d,%d)", unit, ranges[r][0],
-                                   ranges[r][1]);
-                    emit(t, &c);
-                }
 }
 
 /* Trilinear across two units (Glide 2.2 guide, examples 9.3 and 10.5): the even levels on one unit, the odd on the

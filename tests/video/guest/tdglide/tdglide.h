@@ -75,6 +75,7 @@ enum {
     TDG_TEX_CHECKER, /* blocks of 2x2 texels, colours from a table, so a texel's neighbours often match */
     TDG_TEX_NOISE,   /* every texel its own value, for filtering and addressing */
     TDG_TEX_LEVELS,  /* each mip level one solid colour of its own */
+    TDG_TEX_INDEX,   /* the low byte u + 16 v, so a 16x16 level holds every palette index once; the rest noise */
     TDG_TEX_PATTERNS
 };
 

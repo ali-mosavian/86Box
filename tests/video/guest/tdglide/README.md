@@ -17,7 +17,7 @@ from a base case with every stage off; nothing below the suites knows a particul
 | `texfmt`, `texaddr`, `mip`, `texcomb`, `detail` | every texture format, NCC tables, the palette, clamping, mip mapping, LOD bias and dither, both TMUs |
 | `texmem` | texture memory: each level downloaded in bands of rows, multibase addressing (`tLOD` bit 24, `texBaseAddr1`, `2`, `3_8`), and a mip map at the top of the unit's memory |
 | `trilinear` | a mip map split across two TMUs (`lod_tsplit`, `lod_odd`) and the trilinear blend's reversal at odd LODs; with the LOD dither asked for too, which only Voodoo Graphics' Glide keeps |
-| `texpal` | partial palette downloads over a whole palette, on either unit: each keeps its own |
+| `texpal` | partial palette downloads over a whole palette, every index in the cell, on either unit; unit 1's under a paletted unit 0, whose palette Voodoo2's and Voodoo3's Glide write to both units, and under an RGB one |
 | `stw` | each unit's own W and S, T (`grHints(GR_HINT_STWHINT)`): chip-addressed W and S, T writes, the setup unit's `W0`, `W1`, `S1T1`, and an idle unit 0 |
 | `lfbread` | the cell read through `grLfbLock`, 16 or 32 bits at a time and with the lower left origin, from each buffer |
 | `buffers` | the front and back colour buffers drawn, LFB-written and read, the scene put there by none, one or two swaps |

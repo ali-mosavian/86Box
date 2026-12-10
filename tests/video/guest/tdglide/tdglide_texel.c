@@ -55,6 +55,9 @@ tdg_texel(const tdg_tmu *tmu, int lod, int u, int v)
         case TDG_TEX_LEVELS:
             x = tdg_mix(0x200UL + (u32) lod);
             break;
+        case TDG_TEX_INDEX:
+            x = (tdg_mix(0x600UL + (u32) u + ((u32) v << 9) + ((u32) lod << 18)) & ~0xffUL) | (u32) ((u + 16 * v) & 0xff);
+            break;
         default:
             x = tdg_mix(0x300UL + (u32) u + ((u32) v << 9) + ((u32) lod << 18));
             break;

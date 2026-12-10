@@ -587,6 +587,11 @@ the layout and both orders.
   `(bias + 1/8) * 4` truncated toward zero, to 6 bits. A negative bias
   lands a quarter nearer zero: -1.0 is written as -0.75. Found in each
   decompile; tdglide's mip suite shows it under the LOD dither.
+- The palette downloads of Voodoo2's and Voodoo3's Glide 2
+  (grTexDownloadTable, grTexDownloadTablePartial) ignore the TMU named
+  and write every TMU (chip field 0xe and 0x6); Voodoo Graphics' write
+  the TMU named. A palette for TMU0 after TMU1's overwrites it. Found in
+  each decompile; tdglide's texpal suite shows it.
 - Voodoo Graphics' grDrawPlanarPolygonVertexList sends the fan through
   grDrawTriangle up to the first triangle drawn: it skips a degenerate
   one and stops at a culled one. The triangles after the first drawn
