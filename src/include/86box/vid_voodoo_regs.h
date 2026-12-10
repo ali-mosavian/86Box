@@ -433,11 +433,12 @@ enum {
 };
 
 enum {
-    TEXTUREMODE_TPERSP_ST = (1 << 0),
-    TEXTUREMODE_NCC_SEL   = (1 << 5),
-    TEXTUREMODE_TCLAMPS   = (1 << 6),
-    TEXTUREMODE_TCLAMPT   = (1 << 7),
-    TEXTUREMODE_TRILINEAR = (1 << 30)
+    TEXTUREMODE_TPERSP_ST  = (1 << 0),
+    TEXTUREMODE_LOD_DITHER = (1 << 4),
+    TEXTUREMODE_NCC_SEL    = (1 << 5),
+    TEXTUREMODE_TCLAMPS    = (1 << 6),
+    TEXTUREMODE_TCLAMPT    = (1 << 7),
+    TEXTUREMODE_TRILINEAR  = (1 << 30)
 };
 
 enum {

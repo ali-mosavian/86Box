@@ -637,6 +637,63 @@ test_tmu_config_takes_the_texel(voodoo_t *voodoo)
     voodoo->tmuConfig    = 0;
 }
 
+/* TMU0 alone, point sampled without perspective, one texel a pixel along x (LOD 0) biased by bias quarter levels,
+   between levels 0 and 8, each level of its texture one colour of its own; with the LOD dither or without. */
+static void
+params_lod_dither(voodoo_params_t *params, int bias, int dithered)
+{
+    params_triangle(params);
+    params->fbzColorPath   = CC_LOCALSELECT_TEX | FBZCP_TEXTURE_ENABLED;
+    params->textureMode[0] = TEXTUREMODE_LOCAL | (dithered ? TEXTUREMODE_LOD_DITHER : 0);
+    params->tLOD[0]        = (uint32_t) ((32 << 6) | (bias << 12));
+    params->tmu[0].dSdX    = 1LL << 32;
+    params->tmu[0].dTdX    = 0;
+}
+
+/* textureMode bit 4 adds to a pixel's LOD, before the clamp, a quarter level for each step of the top two bits of
+   the 4x4 ordered dither at the colour dither's place: 0 to 3/4, the SST-1 spec's 3/8 on average, in MAME's pattern.
+   Each pixel of a dithered triangle is the undithered one's at its bias plus its own dither. Neither pipeline
+   dithered the LOD. */
+static void
+test_lod_dither(voodoo_t *voodoo)
+{
+    static const uint8_t matrix[4][4] = {
+        { 0,  8,  2,  10 },
+        { 12, 4,  14, 6  },
+        { 3,  11, 1,  9  },
+        { 15, 7,  13, 5  }
+    };
+    static uint16_t undithered[4][TRI_HEIGHT][TRI_WIDTH];
+    voodoo_params_t params;
+
+    for (int lod = 0; lod <= LOD_MAX; lod++)
+        for (uint32_t i = texture_offset[lod]; i < texture_offset[lod + 1]; i++)
+            voodoo->texture_cache[0][0].data[i] = 0xff000000 | (uint32_t) (lod * 0x1d3b59);
+    for (int bias = 4; bias < 8; bias++) /* LOD 1 to 1 3/4 */
+        for (int recompiled = 0; recompiled < 2; recompiled++) {
+            int mismatches = 0;
+
+            for (int step = 0; step < 4; step++) {
+                params_lod_dither(&params, bias + step, 0);
+                draw(voodoo, &params, 0);
+                for (int y = 0; y < TRI_HEIGHT; y++)
+                    for (int x = 0; x < TRI_WIDTH; x++)
+                        undithered[step][y][x] = pixel(voodoo, x, y);
+            }
+            params_lod_dither(&params, bias, 1);
+            draw(voodoo, &params, recompiled);
+            for (int y = 0; y < TRI_HEIGHT; y++)
+                for (int x = 0; x < TRI_WIDTH; x++)
+                    mismatches += pixel(voodoo, x, y) != undithered[matrix[y & 3][x & 3] >> 2][y][x];
+            if (mismatches) {
+                fprintf(stderr, "LOD dither at bias %d/4%s: %d pixels not the undithered ones at their dither\n", bias,
+                        recompiled ? ", recompiled" : "", mismatches);
+                failures++;
+            }
+        }
+    memset(voodoo->texture_cache[0][0].data, 0, TEX_WORDS * 4);
+}
+
 /* The pixel counters a triangle leaves, in the order fbiPixelsIn, fbiChromaFail, fbiZFuncFail, fbiAFuncFail,
    fbiPixelsOut. */
 static void
@@ -820,6 +877,7 @@ main(void)
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
     test_detail_factor(voodoo);
     test_tmu_config_takes_the_texel(voodoo);
+    test_lod_dither(voodoo);
     test_spans_cover_pixel_centres(voodoo);
     test_recompiled_pixel_counters(voodoo);
     test_alpha_mask_counts_as_alpha_fail(voodoo);

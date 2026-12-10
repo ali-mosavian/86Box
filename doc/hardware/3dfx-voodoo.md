@@ -43,6 +43,13 @@ established.
   the 4x4 Bayer matrix (0 to 15), or the 2x2 matrix {2, 10}, {14, 6}.
   These formulas were fitted against the renderer's dither tables, with
   no mismatches.
+- LOD dither (textureMode bit 4). Before the lodmin/lodmax clamp a
+  pixel's LOD gains a quarter level for each step of the top two bits of
+  the 4x4 matrix above, at the colour dither's place: 0 to 3/4, 3/8 on
+  average as the SST-1 spec gives it. The spec has no pattern; this is
+  MAME's (BSD-3, Aaron Giles), whose whole sixteenths would average
+  15/32, not 3/8, so the step is inferred. Neither pipeline dithered the
+  LOD. gfx3d has no LOD dither yet, so the host lane draws it undithered.
 - Alpha blending. Glide defines it as `R = min(255, Rs sR + Rd dR)`
   per channel, with factors in 255ths (Glide 3.0 Reference Manual,
   `grAlphaBlendFunction`). The renderer and both recompilers weigh each
@@ -482,6 +489,8 @@ the layout and both orders.
 - Both recompilers counted only the pixels in. They now count the
   pixels written and the chroma key's, depth test's and alpha test's
   drops, as the interpreter does.
+- Neither recompiler dithers the LOD. A triangle whose sampled TMU has
+  textureMode bit 4 is drawn by the interpreter.
 
 ## Verification
 
@@ -558,6 +567,11 @@ the layout and both orders.
   every unit after, TMU1's own W or S and T with its hint; a unit is
   active when grTexCombine takes its texel. Found in each parameter list
   decompile; tdglide's stw suite agrees.
+- grTexMipMapMode of every Glide 2 sets textureMode bit 4, the LOD
+  dither, only for GR_MIPMAP_NEAREST_DITHER while grHints allows it
+  (GR_HINT_ALLOW_MIPMAP_DITHER), with no bias to make up its 3/8.
+  Voodoo2's and Voodoo3's Glide clear it again for trilinear
+  (lodBlend); Voodoo Graphics' keeps it. Found in each decompile.
 - Voodoo Graphics' grDrawPlanarPolygonVertexList sends the fan through
   grDrawTriangle up to the first triangle drawn: it skips a degenerate
   one and stops at a culled one. The triangles after the first drawn

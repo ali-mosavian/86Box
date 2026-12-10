@@ -315,6 +315,17 @@ voodoo_tmu_sampled(const voodoo_t *voodoo, const voodoo_params_t *params, int tm
     return !tmu0_only;
 }
 
+/*Whether a recompiled block draws the triangle: not with a sampled TMU's LOD dither (textureMode bit 4), which the
+  interpreter alone draws.*/
+static inline int
+voodoo_recompiles(const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    for (int tmu = 0; tmu < 2; tmu++)
+        if ((params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER) && voodoo_tmu_sampled(voodoo, params, tmu))
+            return 0;
+    return 1;
+}
+
 /*Whether a sampled TMU needs a base LOD for every span part: not when lod_min equals lod_max, which clamps every LOD to that level.*/
 static int
 voodoo_tmu_needs_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
@@ -527,8 +538,25 @@ voodoo_get_texture(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *st
     }
 }
 
+/*The 4x4 ordered dither by row and column, as the colour dither's tables hold it.*/
+static const uint8_t voodoo_dither_4x4[4][4] = {
+    { 0,  8,  2,  10 },
+    { 12, 4,  14, 6  },
+    { 3,  11, 1,  9  },
+    { 15, 7,  13, 5  }
+};
+
+/*What textureMode bit 4 adds to a pixel's 8.8 LOD before the clamp: a quarter level for each step of the top two bits
+  of the 4x4 ordered dither at the colour dither's place, 0 to 3/4 and 3/8 on average (SST-1 spec, textureMode
+  tloddither). The pattern is MAME's; its whole sixteenths would average 15/32, not the spec's 3/8.*/
+static inline int
+voodoo_lod_dither(int x, int y)
+{
+    return (voodoo_dither_4x4[y & 3][x & 3] >> 2) << 6;
+}
+
 static inline void
-voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x)
+voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x, int y)
 {
     if (params->textureMode[tmu] & 1) {
         int64_t _w = 0;
@@ -558,6 +586,8 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
         }
         state->lod = state->tmu[tmu].lod;
     }
+    if (params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER)
+        state->lod += voodoo_lod_dither(x, y);
 
     if (state->lod < state->lod_min[tmu])
         state->lod = state->lod_min[tmu];
@@ -585,7 +615,7 @@ voodoo_detail_factor(const voodoo_params_t *params, const voodoo_state_t *state,
 
 /*Perform texture fetch and blending for both TMUs*/
 static inline void
-voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x)
+voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x, int y)
 {
     int r;
     int g;
@@ -602,7 +632,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
     int factor_b = 0;
     int factor_a = 0;
 
-    voodoo_tmu_fetch(voodoo, params, state, 1, x);
+    voodoo_tmu_fetch(voodoo, params, state, 1, x, y);
 
     /*TMU1 blends with its own reverse blend bits*/
     if ((params->textureMode[1] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
@@ -697,7 +727,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
         state->tex_a[1] = CLAMP(a);
     }
 
-    voodoo_tmu_fetch(voodoo, params, state, 0, x);
+    voodoo_tmu_fetch(voodoo, params, state, 0, x, y);
 
     if ((params->textureMode[0] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
         c_reverse = tc_reverse_blend;
@@ -1003,7 +1033,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         }
     }
 #ifndef NO_CODEGEN
-    if (voodoo->use_recompiler)
+    if (voodoo->use_recompiler && voodoo_recompiles(voodoo, params))
         voodoo_draw = voodoo_get_block(voodoo, params, state, odd_even);
     else
         voodoo_draw = NULL;
@@ -1265,17 +1295,17 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
                         if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
                             /*TMU0 only sampling local colour or only one TMU, only sample TMU0*/
-                            voodoo_tmu_fetch(voodoo, params, state, 0, x);
+                            voodoo_tmu_fetch(voodoo, params, state, 0, x, real_y);
                         } else if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH) {
                             /*TMU0 in pass-through mode, only sample TMU1*/
-                            voodoo_tmu_fetch(voodoo, params, state, 1, x);
+                            voodoo_tmu_fetch(voodoo, params, state, 1, x, real_y);
 
                             state->tex_r[0] = state->tex_r[1];
                             state->tex_g[0] = state->tex_g[1];
                             state->tex_b[0] = state->tex_b[1];
                             state->tex_a[0] = state->tex_a[1];
                         } else {
-                            voodoo_tmu_fetch_and_blend(voodoo, params, state, x);
+                            voodoo_tmu_fetch_and_blend(voodoo, params, state, x, real_y);
                         }
                     }
 
