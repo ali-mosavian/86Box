@@ -27,7 +27,7 @@ sha16() {
 # so changing it needs no Mac.
 base="$actions/env-image/action.yml $actions/env-image/image.sh $actions/env-image-save/*"
 build=".ci/build.sh .ci/clang-wrappers.sh .ci/qt-host-tools.sh"
-macports="$actions/env-image/image.sh $actions/env-image-save/* .ci/dependencies_macports.txt $actions/setup-macports/action.yml"
+macports="$actions/env-image/image.sh $actions/env-image-save/* .ci/dependencies_macports.txt $actions/setup-macports/*"
 
 repository=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/build-env
 case $runner_os-$os in

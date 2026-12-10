@@ -64,20 +64,22 @@ runs:
         rm -rf "$RUNNER_TEMP/build-env"
 
     # build.sh patches Qt to enable Vulkan support, which MoltenVK requires,
-    # but that only takes effect when Qt is built from source. Build qtbase
-    # from source with the same patch, using binary archives for everything
-    # else.
+    # but that only takes effect when Qt is built from source. Build the
+    # modules qt.sh names from source with the same patch, using binary
+    # archives for everything else.
     #
     # This also runs on main's image, as its Qt may be outdated after
     # updating the ports tree. Installing the dependencies would then upgrade
     # it to the binary archive without Vulkan support, since port install
     # upgrades outdated dependencies.
     #
-    # Building Qt takes 15 to 45 minutes, so every build is kept in the
-    # registry as a MacPorts archive, named after the qtbase version, and
-    # reused by any later setup that needs the same Qt. MacPorts installs a
-    # port from an archive in incoming/verified as if it had downloaded it.
-    # Bump the "vk" number when the patch changes.
+    # Building a module takes 15 to 45 minutes, so every build is kept in
+    # the registry as a MacPorts archive, named after the module's version,
+    # and reused by any later setup that needs the same one. A port built
+    # from source is kept as a directory, and its archive is a tar of that
+    # directory. MacPorts installs a port from an archive in
+    # incoming/verified as if it had downloaded it. Bump the "vk" number
+    # when the patch changes.
     - name: Ensure Qt has Vulkan support
       if: inputs.source != 'exact'
       shell: bash
@@ -85,30 +87,29 @@ runs:
         IMAGE: ${{ inputs.image }}
       run: |
         port=/opt/local/bin/port
-        qt_gui_pri=/opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri
-
-        qt_has_vulkan() {
-          grep -E '^QT\.gui\.enabled_features' "$qt_gui_pri" 2> /dev/null | grep -qw vulkan
-        }
+        verified=/opt/local/var/macports/incoming/verified
+        . "$GITHUB_ACTION_PATH/qt.sh"
 
         qt_current() {
-          [ -n "$("$port" -q installed qt5-qtbase)" ] && [ -z "$("$port" -q outdated qt5-qtbase)" ] && qt_has_vulkan
+          [ -n "$("$port" -q installed "$1")" ] && [ -z "$("$port" -q outdated "$1")" ] && qt_has_vulkan "$1"
         }
 
-        # Installs Qt, or replaces the installed one, leaving the
+        # Installs a module, or replaces the installed one, leaving the
         # dependencies, which are upgraded below
         qt_install() {
-          if [ -z "$("$port" -q installed qt5-qtbase)" ]; then
-            sudo "$port" -N "$@" install qt5-qtbase
+          module=$1
+          shift
+          if [ -z "$("$port" -q installed "$module")" ]; then
+            sudo "$port" -N "$@" install "$module"
           else
-            sudo "$port" -N "$@" -n upgrade --force qt5-qtbase
+            sudo "$port" -N "$@" -n upgrade --force "$module"
           fi
         }
 
         qt_build() {
-          if ! qt_install -s; then
+          if ! qt_install "$1" -s; then
             # The build output only goes to the MacPorts log
-            log=$("$port" logfile qt5-qtbase)
+            log=$("$port" logfile "$1")
             echo "::group::Errors in $log"
             grep -E -B 5 -A 10 'error:|Error [0-9]|\*\*\*' "$log" | head -n 300
             echo "::endgroup::"
@@ -120,39 +121,49 @@ runs:
         }
 
         sudo "$port" -N selfupdate
-        portfile=$("$port" file qt5-qtbase)
+        # The port turns Vulkan off with a configure option; Qt's configure
+        # then finds MacPorts' Vulkan headers through VULKAN_SDK
+        portfile=$("$port" file qt6-qtbase)
         sudo sed -i '' -e 's/-no-feature-vulkan/-feature-vulkan/g' "$portfile"
-        sudo sed -i '' -e 's/configure.env-append MAKE=/configure.env-append VULKAN_SDK=${prefix} MAKE=/g' "$portfile"
+        grep -q 'VULKAN_SDK=' "$portfile" || echo 'configure.env-append VULKAN_SDK=${prefix}' | sudo tee -a "$portfile" > /dev/null
 
         # Qt's Cocoa plugin includes MoltenVK headers when Vulkan is enabled
-        sudo "$port" -N install vulkan-headers MoltenVK depof:qt5-qtbase
+        sudo "$port" -N install vulkan-headers MoltenVK
 
-        if qt_current; then
-          echo "Qt is up to date and has Vulkan support."
-        else
-          tag=${IMAGE##*:}
-          version=$("$port" -q info --line --version --revision qt5-qtbase | tr -c 'A-Za-z0-9.\n' _)
-          qt_image="${IMAGE%:*}:${tag%-*}-qt5-qtbase-$version-vk1"
-          if oras pull -o "$RUNNER_TEMP/qt" "$qt_image"; then
-            echo "Installing Qt from $qt_image."
-            sudo mkdir -p /opt/local/var/macports/incoming/verified
-            sudo mv "$RUNNER_TEMP/qt"/* /opt/local/var/macports/incoming/verified/
-            qt_install || true
+        tag=${IMAGE##*:}
+        for module in $qt_modules; do
+          sudo "$port" -N install "depof:$module"
+          if qt_current "$module"; then
+            echo "$module is up to date and has Vulkan support."
+            continue
           fi
 
-          if ! qt_current; then
-            echo "Building Qt from source."
-            qt_build
-            archive=$("$port" -q location qt5-qtbase | tail -n 1)
-            (cd "$(dirname "$archive")" && oras push "$qt_image" "$(basename "$archive"):application/octet-stream") \
-              || echo "::warning::Could not push $qt_image."
+          version=$("$port" -q info --line --version --revision "$module" | tr -c 'A-Za-z0-9.\n' _)
+          archive_image="${IMAGE%:*}:${tag%-*}-$module-$version-vk1"
+          rm -rf "$RUNNER_TEMP/qt"
+          if oras pull -o "$RUNNER_TEMP/qt" "$archive_image"; then
+            echo "Installing $module from $archive_image."
+            sudo mkdir -p "$verified"
+            sudo mv "$RUNNER_TEMP/qt"/* "$verified/"
+            qt_install "$module" || true
           fi
-        fi
 
-        if ! qt_has_vulkan; then
-          echo "::error::Qt was built without Vulkan support."
-          exit 1
-        fi
+          if ! qt_current "$module"; then
+            echo "Building $module from source."
+            qt_build "$module"
+            image=$("$port" -q location "$module" | tail -n 1)
+            archive="$(basename "$image").tbz2"
+            sudo tar -C "$image" -cjf "$RUNNER_TEMP/$archive" .
+            (cd "$RUNNER_TEMP" && oras push "$archive_image" "$archive:application/octet-stream") \
+              || echo "::warning::Could not push $archive_image."
+            sudo rm -f "$RUNNER_TEMP/$archive"
+          fi
+
+          if ! qt_has_vulkan "$module"; then
+            echo "::error::$module was built without Vulkan support."
+            exit 1
+          fi
+        done
 
     # As build.sh does on Macs: wget is patched to leave out libproxy, which
     # fails to build for older targets (MacPorts issue 69406), and a port
@@ -188,7 +199,10 @@ runs:
           exit 1
         fi
 
-        if ! grep -E '^QT\.gui\.enabled_features' /opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri | grep -w vulkan > /dev/null; then
-          echo "::error::Installing the dependencies replaced Qt with one without Vulkan support."
-          exit 1
-        fi
+        . "$GITHUB_ACTION_PATH/qt.sh"
+        for module in $qt_modules; do
+          if ! qt_has_vulkan "$module"; then
+            echo "::error::Installing the dependencies replaced $module with one without Vulkan support."
+            exit 1
+          fi
+        done

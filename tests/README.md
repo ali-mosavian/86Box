@@ -381,6 +381,8 @@ macOS bundle's libraries into it, and trims ICU's data with the compiler it is
 given.
 
 `Scripts.MacPortsDependencies` and `Scripts.MacPortsImagePack` check that the
-MacPorts dependency step passes and retries a blocked port under `pipefail`,
-and that GNU tar unpacks a MacPorts image without warnings. They need PyYAML,
-and the image test bsdtar, zstd and GNU tar.
+MacPorts dependency step passes, retries a blocked port under `pipefail` and
+keeps Qt's Vulkan support, and that GNU tar unpacks a MacPorts image without
+warnings. `Scripts.MacPortsQt` checks that Qt is built with Vulkan once, kept
+as MacPorts archives and installed from them. They need PyYAML, the Qt test
+bzip2, and the image test bsdtar, zstd and GNU tar.
