@@ -540,6 +540,11 @@ void codegen_reg_defer_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_dat
 void codegen_reg_flush_lazy(struct ir_data_t *ir, codeblock_t *block);
 /*Emit the stores of list*/
 void codegen_reg_lazy_stores(codeblock_t *block, const codegen_lazy_list_t *list);
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+/*The host register holding cycles, or -1: a C call that may charge cycles
+  stores it before and loads it after*/
+int codegen_reg_cycles_host(void);
+#    endif
 #endif
 
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
@@ -559,6 +564,9 @@ void codegen_reg_cold_rejoin(codeblock_t *block);
 ir_host_reg_t codegen_reg_alloc_read_reg(codeblock_t *block, ir_reg_t ir_reg, int *host_reg_idx);
 ir_host_reg_t codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg);
 
+/*A whole move of a register to itself (a flags site left out) while no host
+  register holds it: memory has the value, so nothing is emitted. 0 if not*/
+int  codegen_reg_move_in_memory(ir_reg_t src, ir_reg_t dst);
 void codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst);
 
 void codegen_reg_mark_as_required(void);

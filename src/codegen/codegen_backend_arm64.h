@@ -63,6 +63,10 @@
    back before each of those uops. */
 #define CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 void codegen_lazy_stubs_emit(codeblock_t *block);
+/* Cycles among them: the memory routines' calls store it before and load it
+   after (codegen_reg_cycles_host). A backend without it writes cycles back
+   before those uops and loads it again after. */
+#define CODEGEN_BACKEND_HAS_LAZY_CYCLES
 /* CMP_IMM_JZ_DEST_COLD, TEST_IMM_JZ_DEST_COLD and FCMP_JWITHIN_DEST_COLD, the
    branches over a cold region (UOP_TYPE_COLD). A backend without them writes
    back before those branches (CMP_IMM_JZ_DEST, FCMP_JWITHIN_DEST), and makes
@@ -81,6 +85,10 @@ void codegen_lazy_stubs_emit(codeblock_t *block);
 #    define CODEGEN_BACKEND_HAS_LINK_SETS
 /* After those, a record by target, shared by every exit (codegen_link.h). */
 #    define CODEGEN_BACKEND_HAS_LINK_CACHE
+/* A record that passed every check at this codegen_link_epoch, with no C run
+   since the last full check (cpu_state.link_epoch), skips the checks of what
+   only C changes (build_link_routine()). */
+#    define CODEGEN_BACKEND_HAS_LINK_SHORT
 /* A block whose bytes writes do not track (CODEBLOCK_CHECKED) starts with a
    compare of those bytes with memory, which every entry, the dispatcher's
    and a link's, goes through (codegen_entry_check). A backend without it

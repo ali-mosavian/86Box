@@ -954,6 +954,15 @@ exec386_dynarec_dyn(const int dbg)
         }
     }
 
+    /* Compiled with paging off, without the walks of its second page: compiled
+       again with them. Its links test paging. */
+    if (valid_block && ((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_NO_WALK)) == (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_NO_WALK)) && (cr0 >> 31)) {
+        block->flags &= ~CODEBLOCK_WAS_RECOMPILED;
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        codegen_link_block_changed(block);
+#    endif
+    }
+
     if (valid_block && (block->flags & CODEBLOCK_WAS_RECOMPILED))
     {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1398,6 +1407,18 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
             cycles_old       = cycles;
             oldtsc           = tsc;
             tsc_old          = tsc;
+#    ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+            cpu_state.link_epoch = 0;
+#    endif
+            /* A page whose code was written over as data goes back to direct
+               writes without waiting for the blocks to run out */
+            if (purgable_page_list_head && ((tsc - codegen_purge_tsc) >= CODEGEN_PURGE_INTERVAL)) {
+                codegen_purge_stale_page();
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+                /* It may have deleted the block link_from is in */
+                link_from = NULL;
+#    endif
+            }
             if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK

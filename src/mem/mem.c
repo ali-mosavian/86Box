@@ -680,6 +680,9 @@ flush_read_lookup(void)
     mem_ap_clear();
     /* The page tables may have changed (CR3 load, INVLPG), so the last walk
        no longer describes them. */
+#ifdef USE_DYNAREC
+    codegen_link_epoch_bump();
+#endif
     mmu_walk_page        = 0xffffffff;
     mmu_walk_prev_page   = 0xffffffff;
     readlookup_ring0_num = 0;
@@ -800,6 +803,9 @@ drop_ring0_write_entry(int c)
 void
 flushmmucache_ring3(void)
 {
+#ifdef USE_DYNAREC
+    codegen_link_epoch_bump();
+#endif
     mmut_hit_r  = (uintptr_t) LOOKUP_INV;
     mmut_hit_r2 = (uintptr_t) LOOKUP_INV;
     mmut_hit_w  = (uintptr_t) LOOKUP_INV;
@@ -866,6 +872,27 @@ mem_flush_write_page(uint32_t addr, UNUSED(uint32_t virt))
                 }
             }
         }
+    }
+}
+
+/* The page holds no code any more: the entries mem_flush_write_page() made
+   tracked are dropped, so the next write fills a direct one, as for a page
+   that never held code. An entry held for ring 3 stays as it is. */
+void
+mem_unflush_write_page(uint32_t addr)
+{
+    const page_t *page_target = &pages[addr >> 12];
+
+    for (uint16_t c = 0; c < 256; c++) {
+        const int virt = writelookup[c];
+
+        if ((virt == (int) 0xffffffff) || (page_lookup[virt] != page_target) || (mem_held_num && (writelookup_held_at(virt) >= 0)))
+            continue;
+        if ((uint32_t) virt == mmut_hit_w_page)
+            mmut_hit_w = (uintptr_t) LOOKUP_INV;
+        page_lookup[virt]  = NULL;
+        writelookup2[virt] = LOOKUP_INV;
+        writelookup[c]     = 0xffffffff;
     }
 }
 

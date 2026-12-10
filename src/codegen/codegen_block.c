@@ -323,6 +323,16 @@ block_version_read_chunk(uint32_t phys, uint8_t *code)
     return exec;
 }
 
+/*0xff in each byte whose bit is set in bits: byte b holds bit b alone, then
+  0x80 if it is set, then 0xff*/
+static inline uint64_t
+byte_mask_expand(uint8_t bits)
+{
+    const uint64_t t = ((uint64_t) bits * 0x0101010101010101ULL) & 0x8040201008040201ULL;
+
+    return (((t + 0x7f7f7f7f7f7f7f7fULL) & 0x8080808080808080ULL) >> 7) * 0xff;
+}
+
 static int
 block_version_chunk_matches(uint32_t phys, const uint8_t *exec, uint64_t mask, const uint8_t *code)
 {
@@ -331,8 +341,16 @@ block_version_chunk_matches(uint32_t phys, const uint8_t *exec, uint64_t mask, c
     if (!fetch || (fetch != exec))
         return 0;
     fetch = &fetch[(phys & MEM_GRANULARITY_MASK) & ~0x3f];
-    for (int c = 0; c < 64; c++) {
-        if ((mask & ((uint64_t) 1 << c)) && (fetch[c] != code[c]))
+    for (int w = 0; w < 8; w++) {
+        const uint8_t bits = mask >> (w * 8);
+        uint64_t      now;
+        uint64_t      was;
+
+        if (!bits)
+            continue;
+        memcpy(&now, &fetch[w * 8], sizeof(now));
+        memcpy(&was, &code[w * 8], sizeof(was));
+        if ((now ^ was) & byte_mask_expand(bits))
             return 0;
     }
     return 1;
@@ -347,15 +365,11 @@ block_version_chk_fill(block_version_t *v)
     v->chk_nr = 0;
     for (int w = 0; w < 16; w++) {
         const uint64_t bits = ((w < 8) ? (v->page_mask >> (w * 8)) : (v->page_mask2 >> ((w - 8) * 8))) & 0xff;
-        uint64_t       mask = 0;
+        const uint64_t mask = byte_mask_expand(bits);
         uint64_t       code;
 
         if (!bits)
             continue;
-        for (int b = 0; b < 8; b++) {
-            if (bits & (1 << b))
-                mask |= (uint64_t) 0xff << (b * 8);
-        }
         memcpy(&code, &v->code[w * 8], sizeof(code));
         v->chk_word[v->chk_nr]     = w;
         v->chk[v->chk_nr * 2]      = code & mask;
@@ -372,6 +386,27 @@ const int codegen_has_block_link = 1;
   every block, so no block runs under a mode other than the one it was
   compiled for: a block compiled without links returns garbage.*/
 int codegen_block_link = 1;
+#endif
+
+/*Never 0, which cpu_state.link_epoch holds while no record may pass, nor
+  CODEGEN_LINK_EPOCH_NONE*/
+uint32_t codegen_link_epoch = 1;
+
+void
+codegen_link_epoch_bump(void)
+{
+    cpu_state.link_epoch = 0;
+    if (++codegen_link_epoch == CODEGEN_LINK_EPOCH_NONE) {
+        /*A record that passed at an epoch to come again would pass then
+          unchecked, so every record goes*/
+        codegen_link_epoch = 1;
+#ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        codegen_link_reset();
+#endif
+    }
+}
+
+#ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 
 /*Last link_gen handed out. Values only grow between wraps, so a block never
   gets back a value a slot may still hold for it.*/
@@ -506,6 +541,9 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     const uint32_t       cr0_bits = cr0 & 0xc0000000;
     const uint32_t       page     = phys & ~0xfff;
     const uint16_t       npxc     = cpu_state.npxc & 0x0f00;
+#    if defined(__aarch64__) || defined(_M_ARM64)
+    const uint32_t       state    = cpu_cur_status | ((uint32_t) npxc << 16) | cr0_bits;
+#    endif
     uintptr_t           *xlat     = NULL;
     uintptr_t            xlat_val = 0;
     codegen_link_slot_t *slot;
@@ -537,9 +575,13 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
        event checks. The block generation covers the target's compiled state;
        current CPU and translation guards still have to match the record. */
     if (slot->entry && slot->exit_pc == cpu_state.pc && slot->exit_cs == cs &&
-        slot->block == block && slot->gen == block->link_gen && slot->status == cpu_cur_status &&
-        slot->npxc == npxc && slot->cr0_bits == cr0_bits && slot->phys_page == page &&
-        slot->rammask == rammask && slot->xlat == xlat && slot->xlat_val == xlat_val)
+        slot->block == block && slot->gen == block->link_gen &&
+#    if defined(__aarch64__) || defined(_M_ARM64)
+        slot->state == state &&
+#    else
+        slot->status == cpu_cur_status && slot->npxc == npxc && slot->cr0_bits == cr0_bits &&
+#    endif
+        slot->phys_page == page && slot->rammask == rammask && slot->xlat == xlat && slot->xlat_val == xlat_val)
         return;
 #    ifdef CODEGEN_BACKEND_HAS_LINK_SETS
     if (slot->entry && ((slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs)))
@@ -551,10 +593,16 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->exit_cs    = cs;
     slot->block      = block;
     slot->gen        = block->link_gen;
+#    if defined(__aarch64__) || defined(_M_ARM64)
+    slot->run      = 1;
+    slot->state    = state;
+    slot->no_short = block->page_mask2 || block->chk_dirty;
+#    else
     slot->status     = cpu_cur_status;
     slot->npxc       = npxc;
     slot->cr0_bits   = cr0_bits;
-    slot->virt       = virt;
+#    endif
+    slot->epoch      = CODEGEN_LINK_EPOCH_NONE;
     slot->phys_page  = page;
     slot->rammask    = rammask;
     slot->xlat       = xlat;
@@ -694,6 +742,24 @@ block_dirty_list_remove(codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_block_changed(block);
 #endif
+}
+
+/*The evict list is otherwise flushed only when the blocks run out
+  (codegen_purge_purgable_list()): blocks on code written over as data,
+  never to run again, stayed, and every write to their pages took the
+  tracked path. The head page is flushed as a lookup would flush it, and
+  taken off the list*/
+uint64_t codegen_purge_tsc;
+
+void
+codegen_purge_stale_page(void)
+{
+    page_t *page = &pages[purgable_page_list_head];
+
+    codegen_purge_tsc = tsc;
+    codegen_check_flush(page, page->dirty_mask, purgable_page_list_head << 12);
+    if (page_in_evict_list(page))
+        page_remove_from_evict_list(page);
 }
 
 int
@@ -1061,6 +1127,21 @@ add_to_block_list(codeblock_t *block)
     add_to_chunk_lists(block);
 }
 
+/*A page that stays tracked while its block is off the lists, to be listed
+  there again (codegen_block_check())*/
+static uint32_t page_track_held = -1;
+
+/*The writes to a page whose last block is gone, and that is not being
+  compiled, need no tracking*/
+static void
+page_untrack_if_empty(uint32_t phys)
+{
+    const page_t *page = &pages[phys >> 12];
+
+    if (!page->block && !page->block_2 && ((phys & ~0xfff) != recomp_page) && ((phys & ~0xfff) != page_track_held))
+        mem_unflush_write_page(phys);
+}
+
 static void
 remove_from_block_list(codeblock_t *block, UNUSED(uint32_t pc))
 {
@@ -1084,7 +1165,7 @@ remove_from_block_list(codeblock_t *block, UNUSED(uint32_t pc))
         if (block->next)
             codeblock[block->next].prev = BLOCK_INVALID;
         else {
-            mem_flush_write_page(block->phys, 0);
+            page_untrack_if_empty(block->phys);
             block_chunk_lists_release(block->phys >> 12);
         }
     }
@@ -1108,7 +1189,7 @@ remove_from_block_list(codeblock_t *block, UNUSED(uint32_t pc))
         if (block->next_2)
             codeblock[block->next_2].prev_2 = BLOCK_INVALID;
         else {
-            mem_flush_write_page(block->phys_2, 0);
+            page_untrack_if_empty(block->phys_2);
             block_chunk_lists_release(block->phys_2 >> 12);
         }
     }
@@ -1404,8 +1485,9 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
     int            remove_from_evict_list = 0;
     int            whole                  = !lists_nr || (page->mem == page_ff) || (page->byte_dirty_mask != block_chunk_lists[lists_nr].mask_base);
 
-    /*The chunks with dirty bytes*/
-    for (int c = 0; !whole && (c < 64); c++) {
+    /*The chunks with dirty bytes. A page with no RAM behind it has no byte
+      masks of its own*/
+    for (int c = 0; (page->mem != page_ff) && (c < 64); c++) {
         if (page->byte_dirty_mask[c])
             chunks |= (uint64_t) 1 << c;
     }
@@ -1451,8 +1533,9 @@ codegen_check_flush(page_t *page, UNUSED(uint64_t mask), UNUSED(uint32_t phys_ad
     page->code_present_mask &= ~page->dirty_mask;
     page->dirty_mask = 0;
 
-    /* A page with no RAM behind it has no byte masks of its own */
-    for (uint8_t c = 0; (c < 64) && (page->mem != page_ff); c++) {
+    for (uint64_t left = chunks; left; left &= left - 1) {
+        const int c = __builtin_ctzll(left);
+
         if (page->byte_code_present_mask[c] & page->byte_dirty_mask[c])
             remove_from_evict_list = 0;
         page->byte_code_present_mask[c] &= ~page->byte_dirty_mask[c];
@@ -1599,7 +1682,7 @@ codegen_block_start_recompile(codeblock_t *block)
     cpu_state.seg_ds.checked = cpu_state.seg_es.checked = cpu_state.seg_fs.checked = cpu_state.seg_gs.checked = (cr0 & 1) ? 0 : 1;
 
     block->TOP = cpu_state.TOP & 7;
-    block->flags |= CODEBLOCK_WAS_RECOMPILED;
+    block->flags             = (block->flags & ~CODEBLOCK_NO_WALK) | CODEBLOCK_WAS_RECOMPILED;
     codegen_page2_walked     = 0;
     codegen_fetch_walk_off   = 0;
     codegen_fetch_walk_defer = 0;
@@ -1741,10 +1824,14 @@ codegen_block_generate_end_mask_mark(void)
     }
 
     p = &pages[block->phys >> 12];
+    /*Dirty bits over the block's chunks were set before it was marked (the
+      page was rewritten after its last block there ran, as by a program
+      load) or by this pass, whose writes the compile reads after: flushed,
+      or the block's next entry takes them for a rewrite of its code*/
+    if (p->dirty_mask & block->page_mask)
+        codegen_check_flush(p, p->dirty_mask, block->phys);
     page_store_fast_clear(p);
     p->code_present_mask |= block->page_mask;
-    if ((p->dirty_mask & block->page_mask) && !page_in_evict_list(p))
-        page_add_to_evict_list(p);
 
     block->phys_2     = -1;
     block->page_mask2 = 0;
@@ -1759,10 +1846,10 @@ codegen_block_generate_end_mask_mark(void)
             for (; start_pc <= end_pc; start_pc++)
                 block->page_mask2 |= ((uint64_t) 1 << start_pc);
 
+            if (page_2->dirty_mask & block->page_mask2)
+                codegen_check_flush(page_2, page_2->dirty_mask, block->phys_2);
             page_store_fast_clear(page_2);
             page_2->code_present_mask |= block->page_mask2;
-            if ((page_2->dirty_mask & block->page_mask2) && !page_in_evict_list(page_2))
-                page_add_to_evict_list(page_2);
 
             if (!pages[block->phys_2 >> 12].block_2)
                 mem_flush_write_page(block->phys_2, codegen_endpc);
@@ -1902,7 +1989,7 @@ codegen_block_end_recompile(codeblock_t *block)
         block_version_t *v = &block_versions[block_version_checked_nr];
 
         codegen_entry_check.nr                  = 0;
-        v->flags                                = block->flags & (CODEBLOCK_HAS_FPU | CODEBLOCK_STATIC_TOP);
+        v->flags                                = block->flags & CODEBLOCK_VERSION_FLAGS;
         v->state                                = BLOCK_VERSION_CURRENT;
         block_version_cur[get_block_nr(block)] = block_version_checked_nr;
         return;
@@ -1936,7 +2023,7 @@ codegen_block_end_recompile(codeblock_t *block)
                 v->phys_2                             = block->phys_2;
                 v->owner                              = get_block_nr(block);
                 v->status                             = block->status;
-                v->flags                              = block->flags & (CODEBLOCK_HAS_FPU | CODEBLOCK_STATIC_TOP);
+                v->flags                               = block->flags & CODEBLOCK_VERSION_FLAGS;
                 v->TOP                                = block->TOP;
                 v->checked                            = 0;
                 v->state                              = BLOCK_VERSION_CURRENT;
@@ -1995,7 +2082,7 @@ codegen_block_restore_version(codeblock_t *block)
         block->dirty_mask     = &page->byte_dirty_mask[(block->phys >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK];
         block_chk_dirty_sync(block);
         block->dirty_mask2    = NULL;
-        block->flags          = (block->flags & ~(CODEBLOCK_HAS_FPU | CODEBLOCK_STATIC_TOP)) | v->flags | CODEBLOCK_WAS_RECOMPILED;
+        block->flags          = (block->flags & ~CODEBLOCK_VERSION_FLAGS) | v->flags | CODEBLOCK_WAS_RECOMPILED;
         /* Restoring a kept version is cheap (a few memcmp calls), unlike a
            real recompile: do not let it count as an SMC-thrash strike if
            it gets invalidated again before being run often from block->data. */
@@ -2078,7 +2165,7 @@ block_version_put_back(codeblock_t *block)
 
         block_current = block_nr;
         remove_from_block_list(block, block->pc);
-        if (!page->block)
+        if (!page->block && ((block->phys & ~0xfff) != page_track_held))
             mem_flush_write_page(block->phys, cs + cpu_state.pc);
         block->next = block->prev = BLOCK_INVALID;
         block->next_2 = block->prev_2 = BLOCK_INVALID;
@@ -2090,7 +2177,7 @@ block_version_put_back(codeblock_t *block)
         block->status         = v->status;
         block->TOP            = v->TOP;
         block->dirty_mask2    = NULL;
-        block->flags          = (block->flags & ~(CODEBLOCK_HAS_FPU | CODEBLOCK_STATIC_TOP)) | v->flags | CODEBLOCK_WAS_RECOMPILED;
+        block->flags          = (block->flags & ~CODEBLOCK_VERSION_FLAGS) | v->flags | CODEBLOCK_WAS_RECOMPILED;
         block->runs_left      = 0;
         if (block == block_checked_cooldown_block) {
             block->smc_cooldown_until    = block_checked_cooldown;
@@ -2182,6 +2269,7 @@ codegen_block_check(codeblock_t *block)
     const uint8_t *exec    = _mem_exec[block->phys >> MEM_GRANULARITY_BITS];
     const int      written = block_checked_written(block);
     int            same    = 0;
+    int            put_back;
 
     /*Current code marked by writes (a version compiled before the block was
       checked): only its dirty bits tell, as for any block marked by writes*/
@@ -2207,14 +2295,20 @@ codegen_block_check(codeblock_t *block)
         return -1;
 
     block_checked_entering = block;
+    /*Untracked and tracked again around a put back, its page cost two
+      sweeps of the write lookups and a lookup miss on the next write*/
+    page_track_held = block->phys & ~0xfff;
     if (written)
         codegen_check_flush(&pages[block->phys >> 12], pages[block->phys >> 12].dirty_mask, block->phys);
     /*Not written, but not the bytes it was compiled from (another mapping)*/
     if (block->head_mem_block)
         block_checked_invalidate(block);
     block_checked_entering = NULL;
-    if (block_version_put_back(block))
+    put_back               = block_version_put_back(block);
+    page_track_held        = -1;
+    if (put_back)
         return 1;
+    page_untrack_if_empty(block->phys);
     block->flags &= ~CODEBLOCK_WAS_RECOMPILED;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_block_changed(block);
@@ -2274,6 +2368,7 @@ codegen_block_version_check_ins(uint32_t addr)
 void
 codegen_flush(void)
 {
+    codegen_link_epoch_bump();
     /*A TLB flush ends get_phys()'s cached translation, as it ends the fetch
       cache: the next block lookup translates again, and its walk sets the
       Accessed bits the fetch would. A real entry is page aligned, so this
@@ -2297,6 +2392,12 @@ codegen_fetch_walk(uint32_t addr)
     ir_data_t *ir = codegen_get_ir_data();
 
     codegen_page2_walked = 1;
+    /*MOV CR0 ends the block, so paging stays as it is at the block's entry,
+      which the loop tests for this flag*/
+    if (!(cr0 >> 31)) {
+        ir->block->flags |= CODEBLOCK_NO_WALK;
+        return;
+    }
     /*A displacement whose walk is made later (codegen_skip, codegen.c's
       codegen_generate_ea), linear 0 as any other address*/
     if (codegen_fetch_walk_defer) {

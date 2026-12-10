@@ -326,6 +326,16 @@ typedef struct {
        part is what the displacement's bytes on that page add to eaaddr */
     uint32_t handover_walk;
     uint32_t handover_walk_part;
+
+    /* The link routine's short way (build_link_routine()): codegen_link_epoch
+       as its full way last passed, or 0 once what that took as unchanged may
+       have changed, which the C loop, every call from compiled code into C
+       and every epoch change store. With it as one word, the state of the
+       record that full way passed (codegen_link_slot_t's state), then the
+       cycles count it left */
+    uint32_t link_epoch;
+    uint32_t link_state;
+    int32_t  link_cycles_min;
 #endif
 } cpu_state_t;
 

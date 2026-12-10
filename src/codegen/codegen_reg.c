@@ -165,8 +165,8 @@ static uint64_t lazy_pending_mask[2];
 /*Registers of the guest's state that a stub can store from the host
   register they are in: no C reached from a lazy uop on its way on reads
   one, and the uop leaves its host register alone until its exit branch.
-  Never IREG_cycles, and never in a host register a C call does not
-  preserve (lazy_volatile_slots)*/
+  IREG_cycles only with CODEGEN_BACKEND_HAS_LAZY_CYCLES, and never in a host
+  register a C call does not preserve (lazy_volatile_slots)*/
 static uint8_t ireg_lazy_deferrable[IREG_COUNT];
 /*IR registers an immediate is stored to at once rather than held*/
 static uint8_t ireg_imm_direct[IREG_COUNT];
@@ -910,7 +910,11 @@ codegen_reg_lazy_init(void)
 
     for (int i = 0; i < IREG_COUNT; i++) {
         ireg_lazy_deferrable[i] = 0;
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+        if (!ireg_data[i].is_volatile) {
+#    else
         if ((i != IREG_cycles) && !ireg_data[i].is_volatile) {
+#    endif
             switch (ireg_data[i].native_size) {
                 case REG_BYTE:
                 case REG_WORD:
@@ -1264,12 +1268,23 @@ codegen_reg_is_loaded(ir_reg_t ir_reg)
 }
 #endif
 
+int
+codegen_reg_move_in_memory(ir_reg_t src, ir_reg_t dst)
+{
+    if ((IREG_GET_REG(src.reg) != IREG_GET_REG(dst.reg)) || get_reg_set(src)->slots[IREG_GET_REG(src.reg)])
+        return 0;
+    reg_version[IREG_GET_REG(src.reg)][src.version].refcount--;
+    return 1;
+}
+
 void
 codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst)
 {
     host_reg_set_t *reg_set = get_reg_set(src);
     int             c;
     int             target;
+    int             same;
+    int             dirty;
 
 #if 0
     pclog("rename: %i.%i -> %i.%i\n", src.reg,src.version, dst.reg, dst.version);
@@ -1290,12 +1305,18 @@ codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst)
         fatal("codegen_reg_rename: Can't find register to rename\n");
 #endif
     target = c;
-    if (reg_set->dirty[target])
+    same   = (IREG_GET_REG(src.reg) == IREG_GET_REG(dst.reg));
+    dirty  = reg_set->dirty[target];
+    /*A move within one register keeps it as dirty as it was: memory takes
+      the new version, which holds the same value*/
+    if (dirty && !same)
         codegen_reg_writeback(reg_set, block, target, 0);
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     lazy_pending_drop(IREG_GET_REG(dst.reg));
 #endif
     host_reg_written(reg_set, target, dst);
+    if (same)
+        reg_set->dirty[target] = dirty;
 #if 0
     pclog("renamed reg %i dest=%i.%i\n", target, dst.reg, dst.version);
 #endif
@@ -1368,12 +1389,19 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
     int                  c;
     uint16_t             deferred = 0;
     uint16_t             written  = 0;
+    uint16_t             cycles_dropped = host_reg_set.slots[IREG_cycles];
 
     codegen_lazy_site = NULL;
     if (nr_lazy_lists == CODEGEN_LAZY_SITES_MAX) {
         codegen_reg_flush(ir, block);
         return;
     }
+
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+    /*A single copy of cycles stays (codegen_reg_cycles_host)*/
+    if (!(cycles_dropped & (cycles_dropped - 1)) && !(cycles_dropped & lazy_volatile_slots))
+        cycles_dropped = 0;
+#    endif
 
     /*What is not deferred goes first, as codegen_reg_flush does it, so the
       pending immediates it stores are off the list. A write-back changes
@@ -1382,7 +1410,7 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
     reg_set = &host_reg_set;
     for (c = 0; c < reg_set->nr_regs; c++) {
         if (!ir_reg_is_invalid(reg_set->regs[c]) && reg_set->dirty[c]) {
-            if (!(lazy_volatile_slots & (1 << c)) && ireg_lazy_deferrable[IREG_GET_REG(reg_set->regs[c].reg)])
+            if (!((lazy_volatile_slots | cycles_dropped) & (1 << c)) && ireg_lazy_deferrable[IREG_GET_REG(reg_set->regs[c].reg)])
                 deferred |= (1 << c);
             else
                 written |= (1 << c);
@@ -1390,7 +1418,7 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
     }
     for (; written; written &= written - 1)
         codegen_reg_writeback(reg_set, block, __builtin_ctz(written), 0);
-    for (uint16_t dropped = lazy_volatile_slots | reg_set->slots[IREG_cycles]; dropped; dropped &= dropped - 1) {
+    for (uint16_t dropped = lazy_volatile_slots | cycles_dropped; dropped; dropped &= dropped - 1) {
         c = __builtin_ctz(dropped);
         host_reg_assign(reg_set, c, invalid_ir_reg);
         reg_set->dirty[c] = 0;
@@ -1428,6 +1456,18 @@ codegen_reg_flush_lazy(ir_data_t *ir, codeblock_t *block)
         codegen_lazy_site = list;
     }
 }
+
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+int
+codegen_reg_cycles_host(void)
+{
+    const uint16_t slots = host_reg_set.slots[IREG_cycles];
+
+    if (!slots)
+        return -1;
+    return host_reg_set.reg_list[__builtin_ctz(slots)].reg;
+}
+#    endif
 #endif
 
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION

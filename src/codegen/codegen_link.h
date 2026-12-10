@@ -20,16 +20,32 @@
   exit shares the first.*/
 #define CODEGEN_LINK_SLOTS 3
 
+/*No codegen_link_epoch is this, nor 0*/
+#    define CODEGEN_LINK_EPOCH_NONE 0xffffffff
+
 typedef struct codegen_link_slot_t {
     uint32_t     exit_pc;     /*cpu_state.pc at the exit*/
     uint32_t     exit_cs;     /*CS base at the exit*/
     uint8_t     *entry;       /*Link entry of the target; NULL = empty slot*/
     codeblock_t *block;       /*Target block*/
     uint32_t     gen;         /*block->link_gen when the slot was filled*/
+#    if defined(__aarch64__) || defined(_M_ARM64)
+    /*Laid out for the arm64 routine's short way, which compares gen and run
+      as one word with the target's link_gen, used and runs_left, and epoch
+      and state as one with cpu_state.link_epoch and link_state*/
+    uint32_t run;   /*1: used 1 and runs_left 0*/
+    uint32_t epoch; /*codegen_link_epoch when the record last passed every
+                      check, CODEGEN_LINK_EPOCH_NONE = never*/
+    uint32_t state; /*cpu_cur_status after the FPU refresh, (cpu_state.npxc
+                      & 0x0f00) << 16 and cr0 & 0xc0000000 (CD can only be
+                      clear here)*/
+#    else
     uint16_t     status;      /*cpu_cur_status after the FPU refresh*/
     uint16_t     npxc;        /*cpu_state.npxc & 0x0f00*/
     uint32_t     cr0_bits;    /*cr0 & 0xc0000000 (CD can only be clear here)*/
-    uint32_t     virt;        /*exit_cs + exit_pc*/
+    uint32_t     epoch;       /*codegen_link_epoch when the record last passed every
+                                check, CODEGEN_LINK_EPOCH_NONE = never*/
+#    endif
     uint32_t     phys_page;   /*get_phys(virt) & ~0xfff*/
     uint32_t     rammask;     /*rammask, compared when paging is off*/
     uintptr_t   *xlat;        /*&readlookup2[virt >> 12], compared when paging is on*/
@@ -46,7 +62,12 @@ typedef struct codegen_link_slot_t {
     uint8_t      top_mask;    /*7 if the block has a static TOP, otherwise 0*/
     uint8_t      top;         /*block->TOP if top_mask is 7, otherwise 0*/
     uint8_t      two_page;    /*1 if block->page_mask2 is set*/
-#if defined(CODEGEN_BACKEND_HAS_LINK_SETS) && (defined(__aarch64__) || defined(_M_ARM64))
+#    if defined(__aarch64__) || defined(_M_ARM64)
+    /*The short way tests neither a second page nor an entry check's dirty
+      words, so a record whose target has either never gets an epoch*/
+    uint8_t no_short;
+#    endif
+#    if defined(CODEGEN_BACKEND_HAS_LINK_SETS) && (defined(__aarch64__) || defined(_M_ARM64))
     /*In the padding of the word block_nr starts, which the routine's hit
       path tests only below bit 33. Every slot record of a set holds the
       set's number, so a record keeps it right wherever it is copied. There

@@ -155,13 +155,17 @@ codegen_instruction_room(void)
     return (codeblock[block_current].ins + 1) < MAX_INSTRUCTION_COUNT;
 }
 
-
+/*A value the first instruction was compiled not knowing (-1, NULL) is one
+  each instruction that needs it sets itself*/
 void
 codegen_set_loop_start(ir_data_t *ir, int first_instruction)
 {
-    uop_MOV_IMM(ir, IREG_op32, codegen_instructions[first_instruction].op_32);
-    uop_MOV_PTR(ir, IREG_ea_seg, (void *) codegen_instructions[first_instruction].op_ea_seg);
-    uop_MOV_IMM(ir, IREG_ssegs, codegen_instructions[first_instruction].op_ssegs);
+    if (codegen_instructions[first_instruction].op_32 != (uint32_t) -1)
+        uop_MOV_IMM(ir, IREG_op32, codegen_instructions[first_instruction].op_32);
+    if (codegen_instructions[first_instruction].op_ea_seg)
+        uop_MOV_PTR(ir, IREG_ea_seg, (void *) codegen_instructions[first_instruction].op_ea_seg);
+    if (codegen_instructions[first_instruction].op_ssegs != -1)
+        uop_MOV_IMM(ir, IREG_ssegs, codegen_instructions[first_instruction].op_ssegs);
 }
 
 int

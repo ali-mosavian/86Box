@@ -43,6 +43,18 @@ typedef struct codeblock_t {
       slot relies on changed; never 0. See codegen_link.h.*/
     uint32_t link_gen;
 #endif
+    /*After link_gen, with which the arm64 link routine loads them as one
+      word; the two bytes after them stay 0.
+
+      used: run since eviction's sweep last passed it: the sweep passes it
+      over once (codegen_delete_random_block).
+
+      runs_left: one bit per run from block->data still needed to pay for
+      compiling. Each dispatcher or linked entry shifts right, saturating at
+      zero without a branch. The compile pass itself does not count as a run.*/
+    uint8_t  used;
+    uint8_t  runs_left;
+    uint16_t link_zero;
     int      valid;
 
     /*Pointers for codeblock tree, used to search for blocks when hash lookup
@@ -67,15 +79,6 @@ typedef struct codeblock_t {
     /*First mem_block_t used by this block. Any subsequent mem_block_ts
       will be in the list starting at head_mem_block->next.*/
     struct mem_block_t *head_mem_block;
-
-    /*Run since eviction's sweep last passed it: the sweep passes it over
-      once (codegen_delete_random_block).*/
-    uint8_t used;
-
-    /*One bit per run from block->data still needed to pay for compiling.
-      Each dispatcher or linked entry shifts right, saturating at zero
-      without a branch. The compile pass itself does not count as a run.*/
-    uint8_t runs_left;
 
     /*Self-modifying-code thrash tracking: each time this block is compiled
       and then rewritten before it paid for itself (runs_left still not 0),
@@ -147,6 +150,11 @@ extern uint8_t codegen_peekb(uint32_t addr);
   writes do not mark it and the check compares its bytes with memory on every
   entry instead (CODEGEN_BACKEND_HAS_ENTRY_CHECK)*/
 #define CODEBLOCK_CHECKED 0x200
+/*Code block was compiled with paging off, without the walks of its second
+  page (codegen_fetch_walk): it runs only with paging off*/
+#define CODEBLOCK_NO_WALK 0x400
+/*The flags a kept version of a block holds*/
+#define CODEBLOCK_VERSION_FLAGS (CODEBLOCK_HAS_FPU | CODEBLOCK_STATIC_TOP | CODEBLOCK_NO_WALK)
 
 #define BLOCK_PC_INVALID        0xffffffff
 
@@ -653,5 +661,15 @@ extern int  dynarec_mov_drx(uint32_t op);
 extern int      codegen_mov_ss_pair_valid;
 extern uint32_t codegen_mov_ss_pair_pc;
 extern int      codegen_instruction_room(void);
+/*Whether p is one of the flag helpers of codegen_ops_jit_wrappers.h: they
+  read the lazy flags and write only flags' arithmetic bits and flags_op,
+  nothing the link routine checks*/
+extern int codegen_call_is_flags_helper(const void *p);
+
+/*The C loop's flush of the evict list's head page, at most once every
+  CODEGEN_PURGE_INTERVAL TSC ticks (codegen_purge_tsc)*/
+#define CODEGEN_PURGE_INTERVAL (1ull << 18)
+extern uint64_t codegen_purge_tsc;
+extern void     codegen_purge_stale_page(void);
 
 #endif

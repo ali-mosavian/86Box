@@ -221,6 +221,9 @@ LOAD_IMMEDIATE_FROM_RAM_32(codeblock_t *block, ir_data_t *ir, int dest_reg, uint
 }
 
 int codegen_flags_rebuild_known(ir_data_t *ir, int carry_only);
+/*Uops start..the last emitted write the bits written of flags in place,
+  flags_op FLAGS_UNKNOWN: the dead-flags pass may leave them out*/
+void codegen_flags_inline_site(ir_data_t *ir, int start, uint16_t written);
 void codegen_flags_known_use(ir_data_t *ir, int cf_kept);
 int  codegen_flags_cf_known(ir_data_t *ir, int dest_reg);
 int  codegen_flags_zn_known(ir_data_t *ir, int dest_reg, int flag, void *func);

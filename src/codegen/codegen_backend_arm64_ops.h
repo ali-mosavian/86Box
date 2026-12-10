@@ -98,6 +98,7 @@ void host_arm64_CLZ(codeblock_t *block, int dst_reg, int src_n_reg);
 void host_arm64_CMPX_IMM(codeblock_t *block, int src_n_reg, uint64_t imm_data);
 void host_arm64_CMPX_REG(codeblock_t *block, int src_n_reg, int src_m_reg);
 
+void host_arm64_CCMP_REG_EQ(codeblock_t *block, int src_n_reg, int src_m_reg, int nzcv);
 void host_arm64_CCMP_REG_CS(codeblock_t *block, int src_n_reg, int src_m_reg, int nzcv);
 void host_arm64_CCMN_IMM_CS(codeblock_t *block, int src_n_reg, uint32_t imm_data, int nzcv);
 void host_arm64_CCMNX_IMM_EQ(codeblock_t *block, int src_n_reg, uint32_t imm_data, int nzcv);
@@ -108,6 +109,7 @@ void host_arm64_CMP_REG_LSR(codeblock_t *block, int src_n_reg, int src_m_reg, in
 void host_arm64_CMP_REG_UXTH(codeblock_t *block, int src_n_reg, int src_m_reg);
 
 void host_arm64_CSEL_CC(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
+void host_arm64_CSELX_CC(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_CSEL_EQ(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_CSEL_GT(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_CSEL_LT(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
@@ -118,6 +120,7 @@ void host_arm64_CSEL_VS(codeblock_t *block, int dst_reg, int src_n_reg, int src_
 void host_arm64_CSET_NE(codeblock_t *block, int dst_reg);
 
 void host_arm64_DUP_V2S(codeblock_t *block, int dst_reg, int src_n_reg, int element);
+void host_arm64_DUP_V2D_X(codeblock_t *block, int dst_reg, int src_reg);
 void host_arm64_INS_D(codeblock_t *block, int dst_reg, int src_reg, int dst_index, int src_index);
 void host_arm64_INS_S(codeblock_t *block, int dst_reg, int src_reg, int dst_index, int src_index);
 
@@ -177,6 +180,7 @@ void host_arm64_FSQRT_S(codeblock_t *block, int dst_reg, int src_reg);
 void host_arm64_LDP_IMM_W(codeblock_t *block, int dest_reg1, int dest_reg2, int base_reg, int offset);
 void host_arm64_LDP_IMM_X(codeblock_t *block, int dest_reg1, int dest_reg2, int base_reg, int offset);
 void host_arm64_LDP_POSTIDX_X(codeblock_t *block, int src_reg1, int src_reg2, int base_reg, int offset);
+void host_arm64_LDP_POSTIDX_Q(codeblock_t *block, int dest_reg1, int dest_reg2, int base_reg, int offset);
 
 void host_arm64_LDR_IMM_W(codeblock_t *block, int dest_reg, int base_reg, int offset);
 void host_arm64_LDR_IMM_X(codeblock_t *block, int dest_reg, int base_reg, int offset);
@@ -269,6 +273,7 @@ void host_arm64_SRSHR_V4S(codeblock_t *block, int dst_reg, int src_reg, int shif
 void host_arm64_STP_IMM_X(codeblock_t *block, int src_reg1, int src_reg2, int base_reg, int offset);
 void host_arm64_STP_PREIDX_X(codeblock_t *block, int src_reg1, int src_reg2, int base_reg, int offset);
 void host_arm64_STP_POSTIDX_X(codeblock_t *block, int src_reg1, int src_reg2, int base_reg, int offset);
+void host_arm64_STP_POSTIDX_Q(codeblock_t *block, int src_reg1, int src_reg2, int base_reg, int offset);
 
 void host_arm64_STR_IMM_W(codeblock_t *block, int dest_reg, int base_reg, int offset);
 void host_arm64_STR_IMM_Q(codeblock_t *block, int dest_reg, int base_reg, int offset);
@@ -329,12 +334,21 @@ void host_arm64_ZIP2_V8B(codeblock_t *block, int dst_reg, int src_n_reg, int src
 void host_arm64_ZIP2_V4H(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_ZIP2_V2S(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 
+/*Clear cpu_state.link_epoch: what the link routine's short way takes as
+  unchanged may have changed. Every call or jump into C does it first, as the
+  function may change anything*/
+void host_arm64_link_recheck(codeblock_t *block);
 void host_arm64_call(codeblock_t *block, void *dst_addr);
+/*A call to C that leaves cpu_state.link_epoch alone: the function changes
+  nothing the link routine checks, or the block leaves through the C loop
+  after it*/
+void host_arm64_call_no_recheck(codeblock_t *block, void *dst_addr);
 void host_arm64_jump(codeblock_t *block, uintptr_t dst_addr);
 void host_arm64_mov_imm(codeblock_t *block, int reg, uint32_t imm_data);
 
 #define in_range7_w(offset)  (((offset) >= -0x100) && ((offset) < (0x100)) && !((offset) &3))
 #define in_range7_x(offset)  (((offset) >= -0x200) && ((offset) < (0x200)) && !((offset) &7))
+#define in_range7_q(offset)  (((offset) >= -0x400) && ((offset) < (0x400)) && !((offset) & 15))
 #define in_range12_b(offset) (((offset) >= 0) && ((offset) < 0x1000))
 #define in_range12_h(offset) (((offset) >= 0) && ((offset) < 0x2000) && !((offset) &1))
 #define in_range12_w(offset) (((offset) >= 0) && ((offset) < 0x4000) && !((offset) &3))
