@@ -67,7 +67,7 @@ uint32_t codegen_follow_end;
 int      codegen_followed;
 int      codegen_exit_dynamic;
 
-int
+static int
 codegen_can_follow(codeblock_t *block, uint32_t dest_addr)
 {
     /*A handler returning 0 compiled nothing (codegen_can_unroll())*/
@@ -101,25 +101,6 @@ codegen_jump_follow(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_
     codegen_timing_block_end();
     codegen_exit_end_charge_apply(ir, codegen_block_cycles - drain_from);
     codegen_accumulate_timing(ir);
-    codegen_timing_block_start();
-}
-
-void
-codegen_jcc_follow(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr, int exit_uop)
-{
-    int drain_from;
-
-    follow_set(block, next_pc, dest_addr);
-
-    /*Each side charges what it did when the branch ended the block: the side
-      not taken left at the block's end, with the cycles given back to it
-      (codegen_generate_call) and what the timing model drains there; the
-      taken side left by the branch, owing nothing past the flush before it*/
-    drain_from = codegen_block_cycles;
-    codegen_timing_block_end();
-    ir->uops[exit_uop].imm_data2 = codegen_exit_cycles(0) - (codegen_block_cycles - drain_from);
-    codegen_block_cycles         = drain_from;
-    codegen_accumulate(ir, ACCREG_cycles, -codegen_accumulate_pending(ACCREG_cycles));
     codegen_timing_block_start();
 }
 

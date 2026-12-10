@@ -87,18 +87,14 @@ jcc_exit(ir_data_t *ir, uint32_t dest_addr)
     uop_NOP_BARRIER(ir);
 }
 
-/* Set by jcc_continue() when the pass goes on past the branch at its target as
-   past a JMP; jcc_exit_uop is then the exit of the side not taken. */
-static int jcc_follow;
-static int jcc_exit_uop;
-
-/* Nonzero if a Jcc is compiled to go on at its target, its side not taken
-   leaving the block: round a loop back into the block, or on past the branch
-   (codegen_jcc_follow(), once the branch is compiled). taken is the way this
+/* Nonzero if a Jcc is compiled to go on at its target, round a loop back into
+   the block, its side not taken leaving the block. taken is the way this
    pass went. A branch back to the block's start that left the loop in this
    pass, the block having been entered round it, goes round in the copies as
    one that stayed does, and the block ends at it, as at a taken branch: what
-   the pass runs next is not the loop */
+   the pass runs next is not the loop. A taken Jcc is not followed to its
+   target as a JMP is: followed, a loop whose branch goes either way took
+   other cycles than with the block ending there (jccmix.asm) */
 static int
 jcc_continue(codeblock_t *block, ir_data_t *ir, int taken, uint32_t next_pc, uint32_t dest_addr)
 {
@@ -108,10 +104,7 @@ jcc_continue(codeblock_t *block, ir_data_t *ir, int taken, uint32_t next_pc, uin
         CPU_BLOCK_END();
         return 1;
     }
-    if (codegen_can_unroll(block, ir, next_pc, dest_addr))
-        return 1;
-    jcc_follow = codegen_can_follow(block, dest_addr);
-    return jcc_follow;
+    return codegen_can_unroll(block, ir, next_pc, dest_addr);
 }
 
 static void
@@ -119,15 +112,6 @@ jcc_not_taken_exit(ir_data_t *ir, uint32_t next_pc)
 {
     uop_MOV_IMM(ir, IREG_pc, next_pc);
     uop_JMP(ir, codegen_exit_rout);
-    jcc_exit_uop = ir->wr_pos - 1;
-}
-
-static void
-jcc_follow_end(codeblock_t *block, ir_data_t *ir, int continued, uint32_t next_pc, uint32_t dest_addr)
-{
-    if (continued && jcc_follow)
-        codegen_jcc_follow(block, ir, next_pc, dest_addr, jcc_exit_uop);
-    jcc_follow = 0;
 }
 
 static int
@@ -1087,7 +1071,6 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
                           !(op_32 & 0x100));                            \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 1);     \
         jcc_dynamic_end(block, op_pc, ret);                             \
-        jcc_follow_end(block, ir, ret, op_pc + 1, dest_addr);           \
                                                                         \
         return ret ? dest_addr : (op_pc + 1);                           \
     }                                                                   \
@@ -1105,7 +1088,6 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         jcc_dynamic_start(block, op_pc, 2, op_pc + 2, 1);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 2);     \
         jcc_dynamic_end(block, op_pc, ret);                             \
-        jcc_follow_end(block, ir, ret, op_pc + 2, dest_addr);           \
                                                                         \
         return ret ? dest_addr : (op_pc + 2);                           \
     }                                                                   \
@@ -1123,7 +1105,6 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
         jcc_dynamic_start(block, op_pc, 4, op_pc + 4, 0);               \
         ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 4);     \
         jcc_dynamic_end(block, op_pc, ret);                             \
-        jcc_follow_end(block, ir, ret, op_pc + 4, dest_addr);           \
                                                                         \
         return ret ? dest_addr : (op_pc + 4);                           \
     }

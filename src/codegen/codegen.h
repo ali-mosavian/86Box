@@ -604,15 +604,11 @@ int  codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_ins
 /*Nonzero if one of the block's first nr instructions is at pc*/
 int codegen_compiled_at(uint32_t pc, int nr);
 
-/*A direct jump or call, or a Jcc taken in the compile pass, at the end of
-  the block's first page's code: the pass goes on at its target rather than
-  ending the block, if it is on that page and not compiled into the block
-  yet (codegen_can_follow()). The timing models see a block end there and a
-  new one start, as they did when the jump ended the block. A Jcc's side
-  not taken leaves at exit_uop.*/
-int  codegen_can_follow(codeblock_t *block, uint32_t dest_addr);
+/*A direct jump or call at the end of the block's first page's code: the
+  pass goes on at its target rather than ending the block, if it is on that
+  page and not compiled into the block yet. The timing models see a block
+  end there and a new one start, as they did when the jump ended the block.*/
 void codegen_jump_follow(codeblock_t *block, struct ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr);
-void codegen_jcc_follow(codeblock_t *block, struct ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr, int exit_uop);
 /*Linear address of the target of the jump being compiled, if the pass is
   to follow it, else 0; and of the byte past the jump*/
 extern uint32_t codegen_follow_dest;
