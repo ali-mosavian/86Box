@@ -108,13 +108,17 @@ T.MenuBar {
             root.command("pause", { "text": root.machine.paused ? qsTr("Resume") : qsTr("Pause") }),
             root.command("send_ctrl_alt_del", { "text": qsTr("Ctrl+Alt+Del") }),
             { "kind": "submenu", "text": qsTr("Send keys"), "entries": root.sendKeys.entries },
+            { "kind": "separator" },
             root.command("screenshot", { "text": qsTr("Take a screenshot") }),
             root.command("fast_forward", { "kind": "check", "text": qsTr("Fast forward"), "checked": root.machine.fastForward,
                                            "enabled": root.machine.canFastForward }),
+            { "kind": "separator" },
             { "kind": "submenu", "text": qsTr("Power"), "entries": root.power.entries },
             { "kind": "separator" },
+            // More's lines for the machine, in its order
             { "text": Phrases.changeHardware(), "run": () => root.machine.openHardware() },
             { "text": qsTr("Open its folder"), "run": () => root.machine.files.openMachineFolder() },
+            { "text": qsTr("Use this screen as its picture"), "run": () => root.machine.files.useScreenAsPicture() },
             { "kind": "separator" },
             { "text": qsTr("Back to the library"), "run": () => root.machine.showLibrary() },
             root.command("exit", { "text": qsTr("Close"), "shortcut": "Ctrl+W" })
@@ -172,12 +176,15 @@ T.MenuBar {
         ].concat(root.screens.entries)
     }
 
-    // About and Preferences… go to the application menu
+    // Every shortcut first, as in the Library; About and Preferences… go to
+    // the application menu
     NativeEntryMenu {
         id: helpEntries
 
         title: qsTr("Help")
-        entries: !root.machine ? [] : (root.machine.documentationUrl === "" ? [] : [
+        entries: !root.machine ? [] : [
+            { "text": Phrases.keyboardShortcuts(), "run": () => root.machine.openShortcuts() }
+        ].concat(root.machine.documentationUrl === "" ? [] : [
             { "text": qsTr("Documentation"), "run": () => root.machine.openDocumentation() }
         ]).concat(!root.machine.checksForUpdates ? [] : [
             { "text": qsTr("Check for updates…"), "run": () => root.machine.checkForUpdates() }

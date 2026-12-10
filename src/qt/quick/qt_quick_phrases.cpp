@@ -39,6 +39,12 @@ Phrases::changeHardware()
 }
 
 QString
+Phrases::keyboardShortcuts()
+{
+    return tr("Keyboard shortcuts");
+}
+
+QString
 Phrases::asHint(const QString &phrase)
 {
     QString hint = phrase;

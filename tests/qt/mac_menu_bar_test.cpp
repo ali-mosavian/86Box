@@ -101,8 +101,7 @@ protected:
             { QStringLiteral("pause"),             QStringLiteral("Ctrl+Shift+P")   },
             { QStringLiteral("send_ctrl_alt_del"), QStringLiteral("Ctrl+F12")       },
             { QStringLiteral("fullscreen"),        QStringLiteral("Ctrl+Alt+PgUp")  },
-            { QStringLiteral("hard_reset"),        QStringLiteral("Ctrl+Shift+F12") },
-            { QStringLiteral("mute"),              QStringLiteral("Ctrl+M")         }
+            { QStringLiteral("hard_reset"),        QStringLiteral("Ctrl+Shift+F12") }
         };
         object = create(engine, bar, {
                                          { "machine",     QVariant::fromValue<QObject *>(&machine) },
@@ -136,12 +135,19 @@ TEST_F(MacMenuBarTest, TheMenusComeInTheMacsOrder)
     EXPECT_EQ(menubar::titles(object.get()).join(", "), "Machine, View, Devices, Tools, Window, Help");
 }
 
-/* Every command of the top bar, with the keys the user set; Close has the
-   Mac's own */
+/* Every command of the top bar, with the keys the user set, and More's
+   lines for the machine, in sheet S's groups; Close has the Mac's own */
 TEST_F(MacMenuBarTest, MachineHoldsTheBarsCommandsWithTheirKeys)
 {
-    EXPECT_EQ(lines({ "Machine" }), QStringList({ "Pause Ctrl+Shift+P", "Ctrl+Alt+Del Ctrl+F12", "Send keys ›", "Take a screenshot", "Fast forward", "Power ›", "-", "Change hardware…", "Open its folder", "-", "Back to the library", "Close Ctrl+W" }));
+    EXPECT_EQ(lines({ "Machine" }), QStringList({ "Pause Ctrl+Shift+P", "Ctrl+Alt+Del Ctrl+F12", "Send keys ›", "-", "Take a screenshot", "Fast forward", "-", "Power ›", "-", "Change hardware…", "Open its folder", "Use this screen as its picture", "-", "Back to the library", "Close Ctrl+W" }));
     EXPECT_EQ(lines({ "Machine", "Power" }), QStringList({ "Shut down", "Restart Ctrl+Shift+F12", "-", "Turn off now" }));
+}
+
+/* The screen becomes the machine's picture from Machine, as from More */
+TEST_F(MacMenuBarTest, MachineUsesTheScreenAsItsPicture)
+{
+    ASSERT_TRUE(pick({ "Machine" }, "Use this screen as its picture"));
+    EXPECT_TRUE(machine.calls.contains(QStringLiteral("useScreenAsPicture"))) << machine.calls.join(", ").toStdString();
 }
 
 TEST_F(MacMenuBarTest, APickRunsTheWindowsCommand)
@@ -230,8 +236,8 @@ TEST_F(MacMenuBarTest, LinesAreMadeAgainOnlyWhenWhatTheyShowChanges)
 }
 
 /* A key does one thing: lines that share keys are one command in two
-   places, as Ctrl+Alt+Del in Machine and Send keys, never two commands, as
-   Mute and Minimize would be with Command M, which Mute has */
+   places, as Ctrl+Alt+Del in Machine and Send keys, never two commands.
+   Command M is Minimize, as in every Mac app: Mute has no key. */
 TEST_F(MacMenuBarTest, AKeyDoesOneThing)
 {
     const auto host = create(engine, "Window {}\n");
@@ -242,15 +248,21 @@ TEST_F(MacMenuBarTest, AKeyDoesOneThing)
         const QList<QString> texts = keyed.values(keys);
         EXPECT_EQ(QSet<QString>(texts.begin(), texts.end()).size(), 1) << keys.toStdString() << ": " << QStringList(texts).join(", ").toStdString();
     }
-    EXPECT_EQ(keyed.values(QStringLiteral("Ctrl+M")), QList<QString>({ QStringLiteral("Mute") }));
-    EXPECT_EQ(lines({ "Window" }).value(0), "Minimize");
+    EXPECT_EQ(keyed.values(QStringLiteral("Ctrl+M")), QList<QString>({ QStringLiteral("Minimize") }));
+    EXPECT_EQ(lines({ "Window" }).value(0), "Minimize Ctrl+M");
+    EXPECT_TRUE(lines({ "Devices", "Sound" }).contains("Mute"));
 }
 
-/* About and Preferences… move to the application menu by their names; the
-   system gets the Window and Help menus */
+/* Help lists every keyboard shortcut first, as in the Library; About and
+   Preferences… move to the application menu by their names; the system
+   gets the Window and Help menus */
 TEST_F(MacMenuBarTest, HelpHoldsWhatTheApplicationMenuTakes)
 {
-    EXPECT_EQ(lines({ "Help" }), QStringList({ "Check for updates…", "About Beigebox", "Preferences…" }));
+    EXPECT_EQ(lines({ "Help" }), QStringList({ "Keyboard shortcuts", "Check for updates…", "About Beigebox", "Preferences…" }));
+    QSignalSpy asked(&machine, SIGNAL(preferencesRequested(QString)));
+    ASSERT_TRUE(pick({ "Help" }, "Keyboard shortcuts"));
+    ASSERT_EQ(asked.size(), 1);
+    EXPECT_EQ(asked.first().first().toString(), QStringLiteral("shortcuts"));
     const QObject *roles = object->property("roles").value<QObject *>();
     ASSERT_NE(roles, nullptr);
     EXPECT_EQ(roles->property("windowMenu").toString(), "Window");

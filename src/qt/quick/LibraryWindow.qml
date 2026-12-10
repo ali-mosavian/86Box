@@ -244,7 +244,7 @@ Window {
     // Every shortcut, with the preferences' keys; documentation only once
     // the build names Beigebox's own
     readonly property var helpEntries: [].concat(!window.preferences ? [] : [
-        { "text": qsTr("Keyboard shortcuts"), "iconName": "keyboard", "run": () => window.showShortcuts() },
+        { "text": Phrases.keyboardShortcuts(), "iconName": "keyboard", "run": () => window.showShortcuts() },
         { "kind": "separator" }
     ]).concat(!window.about ? [] : (window.about.documentationUrl === "" ? [] : [
         { "text": qsTr("Documentation"), "run": () => Qt.openUrlExternally(window.about.documentationUrl) }

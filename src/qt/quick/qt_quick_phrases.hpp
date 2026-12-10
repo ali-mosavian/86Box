@@ -38,6 +38,8 @@ public:
     Q_INVOKABLE static QStringList imageFilters();
     /* Opening a machine's Hardware */
     Q_INVOKABLE static QString changeHardware();
+    /* Listing every keyboard shortcut, from Help and the palette */
+    Q_INVOKABLE static QString keyboardShortcuts();
     /* A command's phrase as a key's hint names it: without the dots that
        say the command asks more first */
     Q_INVOKABLE static QString asHint(const QString &phrase);

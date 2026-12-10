@@ -147,7 +147,7 @@ Menu {
         // As Help in the Library: Preferences' full list
         MenuItem {
             iconName: "keyboard"
-            text: qsTr("Keyboard shortcuts")
+            text: Phrases.keyboardShortcuts()
             onTriggered: root.machine.openShortcuts()
         }
 
