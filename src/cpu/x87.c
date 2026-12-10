@@ -575,7 +575,7 @@ x87_dumpregs(void)
 #endif
 
 /* The common divide of x87_legacy_divide without the software arithmetic:
-   two operands well inside the double range, round to nearest. The host
+   two operands well inside the double range. The host
    quotient q is rounded once to 53 bits, and r = num - q * den is exact, so
    x - q = r / den places the true quotient x against the grid of each
    precision. An exact quotient is exact at every precision (its odd part is
@@ -584,7 +584,12 @@ x87_dumpregs(void)
    q only when the 64-bit value lands on a 53-bit midpoint; at 24 bits, only
    when q is a 24-bit midpoint. Those, near-ties and a power-of-two q (whose
    lower neighbours are closer) go to the software divide: 0 is returned.
-   C1 is the round-up of the rounding at the control word's precision.*/
+   C1 is the round-up of the rounding at the control word's precision.
+   Toward zero, down and up, the quotient is q stepped back one unit where
+   it is past x, cut to 24 bits where the precision is, and stepped one unit
+   on where the rounding is away from zero and x is not on the grid: the
+   software divide's result at 64 bits too, which its conversion to a double
+   rounds the same way again.*/
 static int
 x87_divide_fast(double num, double den, double *res, unsigned *flags)
 {
@@ -597,7 +602,7 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
     double r;
     int    up;
 
-    if ((cpu_state.npxc & 0xc00) || (ea < 553) || (ea > 1493) || (eb < 553) || (eb > 1493))
+    if ((ea < 553) || (ea > 1493) || (eb < 553) || (eb > 1493))
         return 0;
     q.d = num / den;
     if (!(q.u & UINT64_C(0x000fffffffffffff)))
@@ -623,6 +628,31 @@ x87_divide_fast(double num, double den, double *res, unsigned *flags)
 #    endif
     /* |x| > |q|: x - q has the quotient's sign */
     up = (r != 0.0) && (signbit(r) != signbit(num));
+
+    if (cpu_state.npxc & 0xc00) {
+        /* up for a positive quotient, down for a negative one */
+        const int away    = (((cpu_state.npxc >> 10) & 3) ^ (signbit(q.d) ? 3 : 0)) == 2;
+        int       inexact = (r != 0.0);
+
+        q.u -= up;
+        switch (cpu_state.npxc & 0x300) {
+            case 0x000: /* 24 bits, and inside the single's normal range */
+                inexact |= !!(q.u & 0x1fffffff);
+                q.u = (q.u & ~UINT64_C(0x1fffffff)) + ((away && inexact) ? 0x20000000 : 0);
+                if ((((q.u >> 52) & 0x7ff) < 897) || (((q.u >> 52) & 0x7ff) > 1150))
+                    return 0;
+                break;
+            case 0x200:
+            case 0x300:
+                q.u += (away && inexact);
+                break;
+            default:
+                return 0;
+        }
+        *res   = q.d;
+        *flags = inexact ? (FPU_SW_Precision | (away ? FPU_SW_C1 : 0)) : 0;
+        return 1;
+    }
 
     switch (cpu_state.npxc & 0x300) {
         case 0x000: /* 24 bits */

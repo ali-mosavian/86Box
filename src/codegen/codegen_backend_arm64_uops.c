@@ -288,9 +288,205 @@ lazy_stub_hash(const lazy_stub_t *stub)
     return (uint32_t) (h >> (64 - LAZY_STUB_HASH_BITS));
 }
 
+/*A load's way to its routine (codegen_mem_load_inline): the branch to it, where
+  the block goes on, the routine, the abort exit's charge and lazy stub
+  (lazy_stubs[], or -1), the host register holding cycles (or -1) and the
+  one the inline access loads into or stores from, of size bytes*/
+typedef struct mem_stub_t {
+    uint32_t *patch;
+    void     *resume;
+    void     *routine;
+    int       add;
+    int       lazy;
+    int       cycles_reg;
+    int       data_reg;
+    int       size;
+    int       store;
+} mem_stub_t;
+
+#    define MEM_STUBS_MAX 256
+static mem_stub_t mem_stubs[MEM_STUBS_MAX];
+static int        nr_mem_stubs;
+
+/*X<entry> = lookup[X0 >> 12] through W<page> and X<base>, and a branch to a
+  new stub if that is -1 or X0 is not aligned to size. NULL if out of stubs,
+  having emitted nothing*/
+static mem_stub_t *
+codegen_mem_lookup_inline(codeblock_t *block, const uintptr_t *lookup, int page, int base, int entry, int size)
+{
+    mem_stub_t *stub;
+
+    if (nr_mem_stubs == MEM_STUBS_MAX)
+        return NULL;
+    stub = &mem_stubs[nr_mem_stubs++];
+    codegen_alloc(block, 48);
+    host_arm64_MOV_REG_LSR(block, page, REG_W0, 12);
+    if (host_arm64_ADRP_in_range((uintptr_t) lookup)) {
+        host_arm64_ADRP(block, base, (uintptr_t) lookup);
+        host_arm64_ADDX_IMM(block, base, base, (uintptr_t) lookup & 0xfff);
+    } else
+        host_arm64_MOVX_IMM(block, base, (uint64_t) (uintptr_t) lookup);
+    host_arm64_LDRX_REG_LSL3(block, entry, base, page);
+    if (size > 1) {
+        /*Z if misaligned, else if the entry is -1*/
+        host_arm64_TST_IMM(block, REG_W0, size - 1);
+        host_arm64_CCMNX_IMM_EQ(block, entry, 1, 4);
+    } else
+        host_arm64_CMPX_IMM(block, entry, -1);
+    stub->patch = host_arm64_BEQ_(block);
+    return stub;
+}
+
+/*Call a memory routine, which may charge cycles in memory, with cycles held
+  in host register cycles_reg (or -1)*/
+static void
+codegen_mem_call(codeblock_t *block, void *routine, int cycles_reg)
+{
+    const int offset = (uintptr_t) &cpu_state._cycles - (uintptr_t) &cpu_state;
+
+    if (cycles_reg >= 0)
+        host_arm64_STR_IMM_W(block, cycles_reg, REG_CPUSTATE, offset);
+    host_arm64_call(block, routine);
+    if (cycles_reg >= 0)
+        host_arm64_LDR_IMM_W(block, cycles_reg, REG_CPUSTATE, offset);
+}
+
+/*W1 = the size bytes of W<reg>, as the store routines take their data*/
+static void
+codegen_mem_data_to_w1(codeblock_t *block, int reg, int size)
+{
+    if (size == 1)
+        host_arm64_AND_IMM(block, REG_W1, reg, 0xff);
+    else if (size == 2)
+        host_arm64_AND_IMM(block, REG_W1, reg, 0xffff);
+    else if (reg != REG_W1)
+        host_arm64_MOV_REG(block, REG_W1, reg, 0);
+}
+
+static void
+codegen_mem_stub_set(mem_stub_t *stub, uop_t *uop, void *routine, int store, int size, int data_reg)
+{
+    stub->resume     = &block_write_data[block_pos];
+    stub->routine    = routine;
+    stub->add        = uop->imm_data2;
+    stub->lazy       = -1;
+    stub->cycles_reg = codegen_reg_cycles_host();
+    stub->data_reg   = data_reg;
+    stub->size       = size;
+    stub->store      = store;
+    if (codegen_lazy_site && codegen_lazy_site->nr) {
+        stub->lazy = nr_lazy_stubs;
+        codegen_lazy_exit(uop, NULL, codegen_exit_rout);
+    }
+}
+
+/*The load routine's fast path: X0 = address in, W<data_reg> = data out, or
+  with fp REG_V_TEMP (a single for size 4)*/
+static int
+codegen_mem_load_inline(codeblock_t *block, uop_t *uop, int size, int fp, void *routine, int data_reg)
+{
+    mem_stub_t *stub = codegen_mem_lookup_inline(block, readlookup2, REG_W1, REG_X2, REG_X1, size);
+
+    if (!stub)
+        return 0;
+    if (fp && (size == 4))
+        host_arm64_LDR_REG_F32(block, REG_V_TEMP, REG_W1, REG_W0);
+    else if (fp)
+        host_arm64_LDR_REG_F64(block, REG_V_TEMP, REG_W1, REG_W0);
+    else if (size == 1)
+        host_arm64_LDRB_REG(block, data_reg, REG_W1, REG_W0);
+    else if (size == 2)
+        host_arm64_LDRH_REG(block, data_reg, REG_W1, REG_W0);
+    else
+        host_arm64_LDR_REG(block, data_reg, REG_W1, REG_W0);
+    codegen_mem_stub_set(stub, uop, routine, 0, size, data_reg);
+    return 1;
+}
+
+/*The store routine's: X0 = address, W<data_reg> = data, or with fp
+  REG_V_TEMP. A page with code in it has no writelookup2[] entry, so the
+  routine tracks its writes*/
+static int
+codegen_mem_store_inline(codeblock_t *block, uop_t *uop, int size, int fp, void *routine, int data_reg)
+{
+    mem_stub_t *stub = codegen_mem_lookup_inline(block, writelookup2, REG_W2, REG_X3, REG_X3, size);
+
+    if (!stub)
+        return 0;
+    if (fp && (size == 4))
+        host_arm64_STR_REG_F32(block, REG_V_TEMP, REG_X3, REG_X0);
+    else if (fp)
+        host_arm64_STR_REG_F64(block, REG_V_TEMP, REG_X3, REG_X0);
+    else if (size == 1)
+        host_arm64_STRB_REG(block, data_reg, REG_X3, REG_X0);
+    else if (size == 2)
+        host_arm64_STRH_REG(block, data_reg, REG_X3, REG_X0);
+    else
+        host_arm64_STR_REG(block, data_reg, REG_X3, REG_X0);
+    codegen_mem_stub_set(stub, uop, routine, 1, size, data_reg);
+    return 1;
+}
+
+static void codegen_exit_CBNZ(codeblock_t *block, uop_t *uop, int reg, void *route);
+
+/*W<data_reg>, or with fp REG_V_TEMP, = the load at X0 through routine, or the
+  abort exit*/
+static void
+codegen_mem_load(codeblock_t *block, uop_t *uop, int size, int fp, void *routine, int data_reg)
+{
+    if (!codegen_mem_load_inline(block, uop, size, fp, routine, data_reg)) {
+        codegen_mem_call(block, routine, codegen_reg_cycles_host());
+        codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+        if (!fp && (data_reg != REG_W0))
+            host_arm64_MOV_REG(block, data_reg, REG_W0, 0);
+    }
+}
+/*The store of the size bytes of W<data_reg>, or with fp REG_V_TEMP, at X0
+  through routine, or the abort exit*/
+static void
+codegen_mem_store(codeblock_t *block, uop_t *uop, int size, int fp, void *routine, int data_reg)
+{
+    if (!codegen_mem_store_inline(block, uop, size, fp, routine, data_reg)) {
+        if (!fp)
+            codegen_mem_data_to_w1(block, data_reg, size);
+        codegen_mem_call(block, routine, codegen_reg_cycles_host());
+        codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    }
+}
+
+static void
+codegen_mem_stubs_emit(codeblock_t *block)
+{
+    for (int i = 0; i < nr_mem_stubs; i++) {
+        mem_stub_t *stub = &mem_stubs[i];
+        void       *dest = codegen_exit_dest(codegen_exit_rout, stub->add);
+
+        codegen_alloc(block, 32 + EXIT_ARM_SIZE);
+        host_arm64_branch_set_offset(stub->patch, &block_write_data[block_pos]);
+        if (stub->store && (stub->size <= 4) && (stub->data_reg != REG_W1))
+            codegen_mem_data_to_w1(block, stub->data_reg, stub->size);
+        codegen_mem_call(block, stub->routine, stub->cycles_reg);
+        if (stub->lazy >= 0)
+            lazy_stubs[stub->lazy].patch = host_arm64_CBNZ_(block, REG_X1);
+        else if (dest)
+            host_arm64_CBNZ(block, REG_X1, (uintptr_t) dest);
+        else {
+            uint32_t *skip = host_arm64_CBZ_SHORT_(block, REG_X1);
+
+            codegen_exit_arm(block, stub->add, codegen_exit_rout);
+            host_arm64_short_branch_set_offset(skip, &block_write_data[block_pos]);
+        }
+        if (!stub->store && (stub->size <= 4) && (stub->data_reg != REG_W0))
+            host_arm64_MOV_REG(block, stub->data_reg, REG_W0, 0);
+        host_arm64_jump(block, (uintptr_t) stub->resume);
+    }
+    nr_mem_stubs = 0;
+}
+
 void
 codegen_lazy_stubs_emit(codeblock_t *block)
 {
+    codegen_mem_stubs_emit(block);
     /*The first stub of each set of equal ones, chained by hash: a later
       stub equal to it takes its code*/
     int16_t first[1 << LAZY_STUB_HASH_BITS];
@@ -401,10 +597,20 @@ codegen_exit_Bcond(codeblock_t *block, uop_t *uop, uint32_t *(*branch)(codeblock
     host_arm64_branch_set_offset(jump_p, arm);
 }
 
+/*A flags helper changes nothing the link routine checks*/
+static void
+codegen_call_func(codeblock_t *block, void *p)
+{
+    if (codegen_call_is_flags_helper(p))
+        host_arm64_call_no_recheck(block, p);
+    else
+        host_arm64_call(block, p);
+}
+
 static int
 codegen_CALL_FUNC(codeblock_t *block, uop_t *uop)
 {
-    host_arm64_call(block, uop->p);
+    codegen_call_func(block, uop->p);
 
     return 0;
 }
@@ -417,7 +623,7 @@ codegen_CALL_FUNC_RESULT(codeblock_t *block, uop_t *uop)
 
     if (!REG_IS_L(dest_size))
         fatal("CALL_FUNC_RESULT %02x\n", uop->dest_reg_a_real);
-    host_arm64_call(block, uop->p);
+    codegen_call_func(block, uop->p);
     host_arm64_MOV_REG(block, dest_reg, REG_W0, 0);
 
     return 0;
@@ -474,39 +680,45 @@ codegen_CMP_IMM_JZ(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Sets Z for CMP_IMM_JZ_DEST and CMP_IMM_JNZ_DEST, or answers 1 for a whole
+  register against 0, which CBZ and CBNZ test themselves*/
 static int
-codegen_CMP_IMM_JNZ_DEST(codeblock_t *block, uop_t *uop)
+codegen_cmp_imm_is_cbz(codeblock_t *block, uop_t *uop)
 {
     int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
     int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
 
+    if (REG_IS_L(src_size) && !uop->imm_data)
+        return 1;
     if (REG_IS_L(src_size)) {
         host_arm64_CMP_IMM(block, src_reg, uop->imm_data);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_AND_IMM(block, REG_TEMP, src_reg, 0xffff);
-        host_arm64_CMP_IMM(block, REG_TEMP, uop->imm_data);
-    } else
-        fatal("CMP_IMM_JNZ_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BNE_(block);
-
-    return 0;
-}
-static int
-codegen_CMP_IMM_JZ_DEST(codeblock_t *block, uop_t *uop)
-{
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_CMP_IMM(block, src_reg, uop->imm_data);
+    } else if (REG_IS_W(src_size) && !uop->imm_data) {
+        host_arm64_TST_IMM(block, src_reg, 0xffff);
     } else if (REG_IS_W(src_size)) {
         host_arm64_AND_IMM(block, REG_TEMP, src_reg, 0xffff);
         host_arm64_CMP_IMM(block, REG_TEMP, uop->imm_data);
     } else
         fatal("CMP_IMM_JZ_DEST %02x\n", uop->src_reg_a_real);
 
-    uop->p = host_arm64_BEQ_(block);
+    return 0;
+}
+static int
+codegen_CMP_IMM_JNZ_DEST(codeblock_t *block, uop_t *uop)
+{
+    if (codegen_cmp_imm_is_cbz(block, uop))
+        uop->p = host_arm64_CBNZ_W_(block, HOST_REG_GET(uop->src_reg_a_real));
+    else
+        uop->p = host_arm64_BNE_(block);
+
+    return 0;
+}
+static int
+codegen_CMP_IMM_JZ_DEST(codeblock_t *block, uop_t *uop)
+{
+    if (codegen_cmp_imm_is_cbz(block, uop))
+        uop->p = host_arm64_CBZ_W_(block, HOST_REG_GET(uop->src_reg_a_real));
+    else
+        uop->p = host_arm64_BEQ_(block);
 
     return 0;
 }
@@ -678,8 +890,12 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
     int       den_size = IREG_GET_SIZE(uop->src_reg_b_real);
     int       q_size   = IREG_GET_SIZE(uop->src_reg_c_real);
     int       kind     = (uop->imm_data >> 11) & 3;
-    int       lo_num   = ((uop->imm_data & 0x200) && (kind == 1)) ? 897 : 553;
-    int       lo_den   = ((uop->imm_data & 0x400) && (kind == 1)) ? 897 : 553;
+    int       rc       = uop->imm_data & 0x4000;
+    int       narrow   = rc && (uop->imm_data & 0x2000);
+    int       lo_num   = narrow ? 963 : (((uop->imm_data & 0x200) && (kind == 1)) ? 897 : 553);
+    int       lo_den   = narrow ? 963 : (((uop->imm_data & 0x400) && (kind == 1)) ? 897 : 553);
+    int       hi       = narrow ? 1083 : 1493;
+    uint32_t *fail_rc  = NULL;
     uint32_t *fail_num;
     uint32_t *fail_den;
     uint32_t *fail_q;
@@ -691,13 +907,19 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
     host_arm64_FMOV_Q_D(block, REG_TEMP, num_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 52, 11);
     host_arm64_SUB_IMM(block, REG_TEMP, REG_TEMP, lo_num);
-    host_arm64_CMP_IMM(block, REG_TEMP, 1493 - lo_num);
+    host_arm64_CMP_IMM(block, REG_TEMP, hi - lo_num);
     fail_num = host_arm64_BHI_(block);
     host_arm64_FMOV_Q_D(block, REG_TEMP, den_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 52, 11);
     host_arm64_SUB_IMM(block, REG_TEMP, REG_TEMP, lo_den);
-    host_arm64_CMP_IMM(block, REG_TEMP, 1493 - lo_den);
+    host_arm64_CMP_IMM(block, REG_TEMP, hi - lo_den);
     fail_den = host_arm64_BHI_(block);
+    if (rc) {
+        host_arm64_LDRH_IMM(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.npxc - (uintptr_t) &cpu_state);
+        host_arm64_AND_IMM(block, REG_TEMP, REG_TEMP, 0xc00);
+        host_arm64_CMP_IMM(block, REG_TEMP, 0);
+        fail_rc = host_arm64_BEQ_(block);
+    }
     /* the fraction: its upper 20 bits from the X view, the lower 32 from the S view */
     host_arm64_FMOV_Q_D(block, REG_TEMP, q_reg);
     host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 32, 20);
@@ -709,9 +931,59 @@ codegen_FDIV_JSLOW_DEST(codeblock_t *block, uop_t *uop)
 
     host_arm64_branch_set_offset(fail_num, &block_write_data[block_pos]);
     host_arm64_branch_set_offset(fail_den, &block_write_data[block_pos]);
+    if (fail_rc)
+        host_arm64_branch_set_offset(fail_rc, &block_write_data[block_pos]);
     host_arm64_branch_set_offset(fail_q, &block_write_data[block_pos]);
     uop->p = host_arm64_B_(block);
     host_arm64_branch_set_offset(ok, &block_write_data[block_pos]);
+
+    return 0;
+}
+
+static int
+codegen_FDIV_RC(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg = HOST_REG_GET(uop->dest_reg_a_real);
+    int q_reg    = HOST_REG_GET(uop->src_reg_a_real);
+    int num_reg  = HOST_REG_GET(uop->src_reg_b_real);
+    int den_reg  = HOST_REG_GET(uop->src_reg_c_real);
+    int pc24     = uop->imm_data & 0x2000;
+
+    if (!(REG_IS_D(IREG_GET_SIZE(uop->dest_reg_a_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_a_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_b_real)) && REG_IS_D(IREG_GET_SIZE(uop->src_reg_c_real))))
+        fatal("FDIV_RC %02x %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real, uop->src_reg_c_real);
+
+    /* X16 = the quotient toward zero: one unit back where the exact
+       remainder's sign is not the numerator's. W6 = inexact */
+    host_arm64_FMSUB_D(block, REG_V_TEMP, q_reg, den_reg, num_reg);
+    host_arm64_FMOV_Q_D(block, REG_X16, q_reg);
+    host_arm64_FMOV_Q_D(block, REG_TEMP, REG_V_TEMP);
+    host_arm64_FMOV_Q_D(block, REG_TEMP2, num_reg);
+    host_arm64_EORX_REG(block, REG_TEMP, REG_TEMP, REG_TEMP2, 0);
+    host_arm64_UBFX_X(block, REG_TEMP, REG_TEMP, 63, 1);
+    host_arm64_FCMP_D_ZERO(block, REG_V_TEMP);
+    host_arm64_CSEL_NE(block, REG_TEMP, REG_TEMP, REG_WZR);
+    host_arm64_CSET_NE(block, REG_TEMP2);
+    host_arm64_SUBX_REG(block, REG_X16, REG_X16, REG_TEMP);
+    if (pc24) {
+        host_arm64_AND_IMM(block, REG_TEMP, REG_X16, 0x1fffffff);
+        host_arm64_SUBX_REG(block, REG_X16, REG_X16, REG_TEMP);
+        host_arm64_CMP_IMM(block, REG_TEMP, 0);
+        host_arm64_CSET_NE(block, REG_TEMP);
+        host_arm64_ORR_REG(block, REG_TEMP2, REG_TEMP2, REG_TEMP, 0);
+    }
+    /* Away from zero, up for a positive quotient and down for a negative
+       one, an inexact one goes a unit on */
+    host_arm64_LDRH_IMM(block, REG_X17, REG_CPUSTATE, (uintptr_t) &cpu_state.npxc - (uintptr_t) &cpu_state);
+    host_arm64_UBFX(block, REG_X17, REG_X17, 10, 2);
+    host_arm64_UBFX_X(block, REG_TEMP, REG_X16, 63, 1);
+    host_arm64_ADD_REG(block, REG_TEMP, REG_TEMP, REG_TEMP, 1);
+    host_arm64_EOR_REG(block, REG_X17, REG_X17, REG_TEMP, 0);
+    host_arm64_CMP_IMM(block, REG_X17, 2);
+    host_arm64_CSEL_EQ(block, REG_TEMP2, REG_TEMP2, REG_WZR);
+    if (pc24)
+        host_arm64_MOV_REG(block, REG_TEMP2, REG_TEMP2, 29);
+    host_arm64_ADDX_REG_UXTW(block, REG_X16, REG_X16, REG_TEMP2);
+    host_arm64_FMOV_D_Q(block, dest_reg, REG_X16);
 
     return 0;
 }
@@ -1185,6 +1457,29 @@ codegen_FADD(codeblock_t *block, uop_t *uop)
 
     return 0;
 }
+/*RC is bits 10-11 of the control word, FPCR's RMode bits 23-22 with the same
+  four modes, up and down exchanged: reversing the two bits maps one to the
+  other. The host's mode is nearest around this, as in the interpreter*/
+static int
+codegen_FADD_RC(codeblock_t *block, uop_t *uop)
+{
+    int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
+    int src_reg_a = HOST_REG_GET(uop->src_reg_a_real);
+    int src_reg_b = HOST_REG_GET(uop->src_reg_b_real);
+    int cw_reg    = HOST_REG_GET(uop->src_reg_c_real);
+
+    if (!REG_IS_D(IREG_GET_SIZE(uop->dest_reg_a_real)) || !REG_IS_D(IREG_GET_SIZE(uop->src_reg_a_real)) || !REG_IS_D(IREG_GET_SIZE(uop->src_reg_b_real)))
+        fatal("codegen_FADD_RC %02x %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real, uop->src_reg_b_real);
+    host_arm64_AND_IMM(block, REG_TEMP, cw_reg, 0xc00);
+    host_arm64_RBIT(block, REG_TEMP, REG_TEMP); /*bits 21-20*/
+    host_arm64_MRS_FPCR(block, REG_TEMP2);
+    host_arm64_ORRX_REG(block, REG_TEMP, REG_TEMP2, REG_TEMP, 2);
+    host_arm64_MSR_FPCR(block, REG_TEMP);
+    host_arm64_FADD_D(block, dest_reg, src_reg_a, src_reg_b);
+    host_arm64_MSR_FPCR(block, REG_TEMP2);
+
+    return 0;
+}
 static int
 codegen_FCOM(codeblock_t *block, uop_t *uop)
 {
@@ -1340,7 +1635,7 @@ codegen_FP_ENTER(codeblock_t *block, uop_t *uop)
         host_arm64_STR_IMM_W(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state._cycles - (uintptr_t) &cpu_state);
     }
     host_arm64_mov_imm(block, REG_ARG0, 7);
-    host_arm64_call(block, x86_int);
+    host_arm64_call_no_recheck(block, x86_int);
     host_arm64_B(block, codegen_exit_rout);
 
     host_arm64_branch_set_offset(branch_ptr, &block_write_data[block_pos]);
@@ -1361,7 +1656,7 @@ codegen_MMX_ENTER(codeblock_t *block, uop_t *uop)
 
     host_arm64_mov_imm(block, REG_TEMP, uop->imm_data);
     host_arm64_STR_IMM_W(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.oldpc - (uintptr_t) &cpu_state);
-    host_arm64_call(block, codegen_mmx_unavailable);
+    host_arm64_call_no_recheck(block, codegen_mmx_unavailable);
     host_arm64_B(block, codegen_exit_rout);
 
     /* Patch against the active write cursor; block->data can point at stale
@@ -1516,23 +1811,20 @@ codegen_MEM_LOAD_ABS(codeblock_t *block, uop_t *uop)
     int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real);
 
     host_arm64_ADD_IMM(block, REG_X0, seg_reg, uop->imm_data);
-    if (REG_IS_B(dest_size) || REG_IS_BH(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_byte);
-    } else if (REG_IS_W(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_word);
-    } else if (REG_IS_L(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_long);
-    } else
+    if (REG_IS_B(dest_size) || REG_IS_BH(dest_size))
+        codegen_mem_load(block, uop, 1, 0, codegen_mem_load_byte, REG_W0);
+    else if (REG_IS_W(dest_size))
+        codegen_mem_load(block, uop, 2, 0, codegen_mem_load_word, REG_W0);
+    else if (REG_IS_L(dest_size))
+        codegen_mem_load(block, uop, 4, 0, codegen_mem_load_long, dest_reg);
+    else
         fatal("MEM_LOAD_ABS - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_B(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 8);
     } else if (REG_IS_BH(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 8, 8);
     } else if (REG_IS_W(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 16);
-    } else if (REG_IS_L(dest_size)) {
-        host_arm64_MOV_REG(block, dest_reg, REG_X0, 0);
     }
 
     return 0;
@@ -1549,16 +1841,13 @@ codegen_MEM_LOAD_REG_EA(codeblock_t *block, uop_t *uop)
     if (uop->is_a16)
         host_arm64_AND_IMM(block, REG_X0, REG_X0, 0xffff);
     if (REG_IS_W(dest_size))
-        host_arm64_call(block, codegen_mem_load_word_ea);
+        codegen_mem_load(block, uop, 2, 0, codegen_mem_load_word_ea, REG_W0);
     else if (REG_IS_L(dest_size))
-        host_arm64_call(block, codegen_mem_load_long_ea);
+        codegen_mem_load(block, uop, 4, 0, codegen_mem_load_long_ea, dest_reg);
     else
         fatal("MEM_LOAD_REG_EA - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_W(dest_size))
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 16);
-    else
-        host_arm64_MOV_REG(block, dest_reg, REG_X0, 0);
 
     return 0;
 }
@@ -1576,24 +1865,21 @@ codegen_MEM_LOAD_REG(codeblock_t *block, uop_t *uop)
     if (uop->is_a16)
         host_arm64_AND_IMM(block, REG_X0, REG_X0, 0xffff);
     if (REG_IS_B(dest_size) || REG_IS_BH(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_byte);
+        codegen_mem_load(block, uop, 1, 0, codegen_mem_load_byte, REG_W0);
     } else if (REG_IS_W(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_word);
+        codegen_mem_load(block, uop, 2, 0, codegen_mem_load_word, REG_W0);
     } else if (REG_IS_L(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_long);
+        codegen_mem_load(block, uop, 4, 0, codegen_mem_load_long, dest_reg);
     } else if (REG_IS_Q(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_quad);
+        codegen_mem_load(block, uop, 8, 1, codegen_mem_load_quad, REG_W0);
     } else
         fatal("MEM_LOAD_REG - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_B(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 8);
     } else if (REG_IS_BH(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 8, 8);
     } else if (REG_IS_W(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 16);
-    } else if (REG_IS_L(dest_size)) {
-        host_arm64_MOV_REG(block, dest_reg, REG_X0, 0);
     } else if (REG_IS_Q(dest_size)) {
         host_arm64_FMOV_D_D(block, dest_reg, REG_V_TEMP);
     }
@@ -1614,8 +1900,7 @@ codegen_MEM_LOAD_DOUBLE(codeblock_t *block, uop_t *uop)
     host_arm64_ADD_REG(block, REG_X0, seg_reg, addr_reg, 0);
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
-    host_arm64_call(block, codegen_mem_load_double);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_load(block, uop, 8, 1, codegen_mem_load_double, REG_W0);
     host_arm64_FMOV_D_D(block, dest_reg, REG_V_TEMP);
 
     return 0;
@@ -1634,8 +1919,7 @@ codegen_MEM_LOAD_SINGLE(codeblock_t *block, uop_t *uop)
     host_arm64_ADD_REG(block, REG_X0, seg_reg, addr_reg, 0);
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
-    host_arm64_call(block, codegen_mem_load_single);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_load(block, uop, 4, 1, codegen_mem_load_single, REG_W0);
     host_arm64_FCVT_D_S(block, dest_reg, REG_V_TEMP);
 
     return 0;
@@ -1650,20 +1934,16 @@ codegen_MEM_STORE_ABS(codeblock_t *block, uop_t *uop)
 
     host_arm64_ADD_IMM(block, REG_W0, seg_reg, uop->imm_data);
     if (REG_IS_B(src_size)) {
-        host_arm64_AND_IMM(block, REG_W1, src_reg, 0xff);
-        host_arm64_call(block, codegen_mem_store_byte);
+        codegen_mem_store(block, uop, 1, 0, codegen_mem_store_byte, src_reg);
     } else if (REG_IS_BH(src_size)) {
         host_arm64_UBFX(block, REG_W1, src_reg, 8, 8);
-        host_arm64_call(block, codegen_mem_store_byte);
+        codegen_mem_store(block, uop, 1, 0, codegen_mem_store_byte, REG_W1);
     } else if (REG_IS_W(src_size)) {
-        host_arm64_AND_IMM(block, REG_W1, src_reg, 0xffff);
-        host_arm64_call(block, codegen_mem_store_word);
+        codegen_mem_store(block, uop, 2, 0, codegen_mem_store_word, src_reg);
     } else if (REG_IS_L(src_size)) {
-        host_arm64_MOV_REG(block, REG_W1, src_reg, 0);
-        host_arm64_call(block, codegen_mem_store_long);
+        codegen_mem_store(block, uop, 4, 0, codegen_mem_store_long, src_reg);
     } else
         fatal("MEM_STORE_ABS - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
 
     return 0;
 }
@@ -1679,23 +1959,19 @@ codegen_MEM_STORE_REG(codeblock_t *block, uop_t *uop)
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
     if (REG_IS_B(src_size)) {
-        host_arm64_AND_IMM(block, REG_W1, src_reg, 0xff);
-        host_arm64_call(block, codegen_mem_store_byte);
+        codegen_mem_store(block, uop, 1, 0, codegen_mem_store_byte, src_reg);
     } else if (REG_IS_BH(src_size)) {
         host_arm64_UBFX(block, REG_W1, src_reg, 8, 8);
-        host_arm64_call(block, codegen_mem_store_byte);
+        codegen_mem_store(block, uop, 1, 0, codegen_mem_store_byte, REG_W1);
     } else if (REG_IS_W(src_size)) {
-        host_arm64_AND_IMM(block, REG_W1, src_reg, 0xffff);
-        host_arm64_call(block, codegen_mem_store_word);
+        codegen_mem_store(block, uop, 2, 0, codegen_mem_store_word, src_reg);
     } else if (REG_IS_L(src_size)) {
-        host_arm64_MOV_REG(block, REG_W1, src_reg, 0);
-        host_arm64_call(block, codegen_mem_store_long);
+        codegen_mem_store(block, uop, 4, 0, codegen_mem_store_long, src_reg);
     } else if (REG_IS_Q(src_size)) {
         host_arm64_FMOV_D_D(block, REG_V_TEMP, src_reg);
-        host_arm64_call(block, codegen_mem_store_quad);
+        codegen_mem_store(block, uop, 8, 1, codegen_mem_store_quad, REG_W1);
     } else
         fatal("MEM_STORE_REG - %02x\n", uop->src_reg_c_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
 
     return 0;
 }
@@ -1708,8 +1984,7 @@ codegen_MEM_STORE_IMM_8(codeblock_t *block, uop_t *uop)
 
     host_arm64_ADD_REG(block, REG_W0, seg_reg, addr_reg, 0);
     host_arm64_mov_imm(block, REG_W1, uop->imm_data);
-    host_arm64_call(block, codegen_mem_store_byte);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_store(block, uop, 1, 0, codegen_mem_store_byte, REG_W1);
 
     return 0;
 }
@@ -1721,8 +1996,7 @@ codegen_MEM_STORE_IMM_16(codeblock_t *block, uop_t *uop)
 
     host_arm64_ADD_REG(block, REG_W0, seg_reg, addr_reg, 0);
     host_arm64_mov_imm(block, REG_W1, uop->imm_data);
-    host_arm64_call(block, codegen_mem_store_word);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_store(block, uop, 2, 0, codegen_mem_store_word, REG_W1);
 
     return 0;
 }
@@ -1734,8 +2008,7 @@ codegen_MEM_STORE_IMM_32(codeblock_t *block, uop_t *uop)
 
     host_arm64_ADD_REG(block, REG_W0, seg_reg, addr_reg, 0);
     host_arm64_mov_imm(block, REG_W1, uop->imm_data);
-    host_arm64_call(block, codegen_mem_store_long);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_store(block, uop, 4, 0, codegen_mem_store_long, REG_W1);
 
     return 0;
 }
@@ -1755,8 +2028,7 @@ codegen_MEM_STORE_SINGLE(codeblock_t *block, uop_t *uop)
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
     host_arm64_FCVT_S_D(block, REG_V_TEMP, src_reg);
-    host_arm64_call(block, codegen_mem_store_single);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_store(block, uop, 4, 1, codegen_mem_store_single, REG_W1);
 
     return 0;
 }
@@ -1775,8 +2047,7 @@ codegen_MEM_STORE_DOUBLE(codeblock_t *block, uop_t *uop)
     if (uop->imm_data)
         host_arm64_ADD_IMM(block, REG_X0, REG_X0, uop->imm_data);
     host_arm64_FMOV_D_D(block, REG_V_TEMP, src_reg);
-    host_arm64_call(block, codegen_mem_store_double);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    codegen_mem_store(block, uop, 8, 1, codegen_mem_store_double, REG_W1);
 
     return 0;
 }
@@ -1998,6 +2269,8 @@ codegen_FP_CONTROL_SET(codeblock_t *block, uop_t *uop)
         host_arm64_STR_IMM_W(block, REG_WZR, REG_TEMP2, 0);
         host_arm64_MOVX_IMM(block, REG_TEMP2, (uint64_t) (uintptr_t) &fpu_ignne);
         host_arm64_STR_IMM_W(block, REG_WZR, REG_TEMP2, 0);
+        /*npxc changed without C*/
+        host_arm64_link_recheck(block);
     } else
         fatal("FP_CONTROL_SET %02x\n", uop->src_reg_a_real);
 
@@ -3667,41 +3940,31 @@ codegen_SUB_IMM(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*The sign bit of TEST_JS_DEST's and TEST_JNS_DEST's source*/
+static int
+codegen_test_sign_bit(uop_t *uop)
+{
+    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
+
+    if (REG_IS_L(src_size))
+        return 31;
+    if (REG_IS_W(src_size))
+        return 15;
+    if (!REG_IS_B(src_size))
+        fatal("TEST_JS_DEST %02x\n", uop->src_reg_a_real);
+    return 7;
+}
 static int
 codegen_TEST_JNS_DEST(codeblock_t *block, uop_t *uop)
 {
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 31);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 15);
-    } else if (REG_IS_B(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 7);
-    } else
-        fatal("TEST_JNS_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BEQ_(block);
+    uop->p = host_arm64_TBZ(block, HOST_REG_GET(uop->src_reg_a_real), codegen_test_sign_bit(uop));
 
     return 0;
 }
 static int
 codegen_TEST_JS_DEST(codeblock_t *block, uop_t *uop)
 {
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 31);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 15);
-    } else if (REG_IS_B(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 7);
-    } else
-        fatal("TEST_JS_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BNE_(block);
+    uop->p = host_arm64_TBNZ(block, HOST_REG_GET(uop->src_reg_a_real), codegen_test_sign_bit(uop));
 
     return 0;
 }
@@ -4179,6 +4442,9 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_FDIV_FLAGS_JSLOW_DEST &
         UOP_MASK]
     = codegen_FDIV_FLAGS_JSLOW_DEST,
+    [UOP_FDIV_RC &
+        UOP_MASK]
+    = codegen_FDIV_RC,
     [UOP_CMP_JNWITHIN &
         UOP_MASK]
     = codegen_CMP_JNWITHIN,
@@ -4286,6 +4552,9 @@ const uOpFn uop_handlers[UOP_MAX] = {
     [UOP_FADD &
         UOP_MASK]
     = codegen_FADD,
+    [UOP_FADD_RC &
+        UOP_MASK]
+    = codegen_FADD_RC,
     [UOP_FCOM &
         UOP_MASK]
     = codegen_FCOM,

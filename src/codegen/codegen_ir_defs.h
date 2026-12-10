@@ -420,7 +420,11 @@
   (UOP_FDIV); jump to ptr when the x87 divide cannot be finished from that
   quotient: an operand outside the exponent window of x87_divide_fast (a
   memory operand of the single kind in imm is held to the single's normal
-  range as well) or a power-of-two quotient. imm is x87_dyn_fdiv's layout.*/
+  range as well) or a power-of-two quotient. imm is x87_dyn_fdiv's layout.
+  With 0x4000 in imm the divide is UOP_FDIV_RC's: the jump is also taken when
+  the control word rounds to nearest, and with 0x2000 (24 bits) when an
+  operand is not within 2^60 of one, which keeps the result a normal single.
+  The control word is read as UOP_FDIV_FLAGS_JSLOW_DEST reads it.*/
 #define UOP_FDIV_JSLOW_DEST (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | UOP_TYPE_PARAMS_POINTER | 0xd1 | UOP_TYPE_ORDER_BARRIER | UOP_TYPE_JUMP)
 /*UOP_FDIV_FLAGS_JSLOW_DEST - dest_reg = the status word bits the divide
   src_reg_b / src_reg_c with the quotient src_reg_a (UOP_FDIV) raises at the
@@ -443,7 +447,20 @@
   UOP_FCOM_SIGNED_ZERO*/
 #define UOP_FCOM_CHKCOP (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | 0xd4)
 
-#define UOP_MAX     0xd7
+/*UOP_FADD_RC - (floating point) dest_reg = src_reg_a + src_reg_b, rounded as
+  the RC field of the control word in src_reg_c says: the interpreter's
+  memory adds (DO_FADD). Backends with CODEGEN_BACKEND_HAS_FADD_RC*/
+#define UOP_FADD_RC (UOP_TYPE_PARAMS_REGS | 0xd7)
+/*UOP_FDIV_RC - dest_reg = the quotient of src_reg_b by src_reg_c as the RC
+  field of the control word rounds it when not to nearest, to 24 bits with
+  0x2000 in imm and to 53 without, from src_reg_a, the quotient as the host
+  rounded it (UOP_FDIV): x87_divide_fast's. Between UOP_FDIV_JSLOW_DEST, an
+  order barrier, and UOP_FDIV_FLAGS_JSLOW_DEST, which forms PE and C1 from
+  the result; the control word is read from cpu_state. Backends with
+  CODEGEN_BACKEND_HAS_FDIV_RC*/
+#define UOP_FDIV_RC (UOP_TYPE_PARAMS_REGS | UOP_TYPE_PARAMS_IMM | 0xd8)
+
+#define UOP_MAX     0xd9
 
 #define UOP_INVALID 0xff
 
@@ -977,6 +994,7 @@ extern void codegen_fp_pending_check(ir_data_t *ir);
    charging the cycles accumulated so far on that path only (codegen.c) */
 extern void codegen_exit_on_one(ir_data_t *ir, int reg);
 extern int  codegen_fpu_rc_nearest(ir_data_t *ir);
+extern void codegen_fpu_rc_any(ir_data_t *ir);
 extern int  codegen_fpu_class_dirty;
 /* A store from an empty ST(0): the interpreter's version, then the block
    ends (codegen.c) */
@@ -1059,6 +1077,7 @@ extern void codegen_fpu_record_pointers(ir_data_t *ir);
 #define uop_FP_CONTROL_SET(ir, src_reg)                         uop_gen_reg_src1(UOP_FP_CONTROL_SET, ir, src_reg)
 #define uop_FDIV_JSLOW_DEST(ir, num_reg, den_reg, q_reg, imm)   uop_gen_reg_src3_imm(UOP_FDIV_JSLOW_DEST, ir, num_reg, den_reg, q_reg, imm)
 #define uop_FDIV_FLAGS_JSLOW_DEST(ir, dst_reg, q_reg, num_reg, den_reg, imm) uop_gen_reg_dst_src3_imm(UOP_FDIV_FLAGS_JSLOW_DEST, ir, dst_reg, q_reg, num_reg, den_reg, imm)
+#define uop_FDIV_RC(ir, dst_reg, q_reg, num_reg, den_reg, imm)               uop_gen_reg_dst_src3_imm(UOP_FDIV_RC, ir, dst_reg, q_reg, num_reg, den_reg, imm)
 #define uop_CMP_JNB_DEST(ir, src_reg_a, src_reg_b)               uop_gen_reg_src2(UOP_CMP_JNB_DEST, ir, src_reg_a, src_reg_b)
 #define uop_CMP_JNBE_DEST(ir, src_reg_a, src_reg_b)              uop_gen_reg_src2(UOP_CMP_JNBE_DEST, ir, src_reg_a, src_reg_b)
 #define uop_CMP_JNL_DEST(ir, src_reg_a, src_reg_b)               uop_gen_reg_src2(UOP_CMP_JNL_DEST, ir, src_reg_a, src_reg_b)
@@ -1073,6 +1092,7 @@ extern void codegen_fpu_record_pointers(ir_data_t *ir);
 #define uop_CMP_JZ_DEST(ir, src_reg_a, src_reg_b)                uop_gen_reg_src2(UOP_CMP_JZ_DEST, ir, src_reg_a, src_reg_b)
 
 #define uop_FADD(ir, dst_reg, src_reg_a, src_reg_b)              uop_gen_reg_dst_src2(UOP_FADD, ir, dst_reg, src_reg_a, src_reg_b)
+#define uop_FADD_RC(ir, dst_reg, src_reg_a, src_reg_b, cw_reg)               uop_gen_reg_dst_src3(UOP_FADD_RC, ir, dst_reg, src_reg_a, src_reg_b, cw_reg)
 #define uop_FCOM(ir, dst_reg, src_reg_a, src_reg_b)              uop_gen_reg_dst_src2(UOP_FCOM, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_FCOM_SIGNED_ZERO(ir, dst_reg, src_reg_a, src_reg_b)  uop_gen_reg_dst_src2(UOP_FCOM_SIGNED_ZERO, ir, dst_reg, src_reg_a, src_reg_b)
 #define uop_FCOM_CHKCOP(ir, dst_reg, src_reg_a, src_reg_b, signed_zero) uop_gen_reg_dst_src2_imm(UOP_FCOM_CHKCOP, ir, dst_reg, src_reg_a, src_reg_b, signed_zero)

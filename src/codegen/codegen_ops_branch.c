@@ -87,6 +87,33 @@ jcc_exit(ir_data_t *ir, uint32_t dest_addr)
     uop_NOP_BARRIER(ir);
 }
 
+/* Nonzero if a Jcc is compiled to go on at its target, round a loop back into
+   the block, its side not taken leaving the block. taken is the way this
+   pass went. A branch back to the block's start that left the loop in this
+   pass, the block having been entered round it, goes round in the copies as
+   one that stayed does, and the block ends at it, as at a taken branch: what
+   the pass runs next is not the loop. A taken Jcc is not followed to its
+   target as a JMP is: followed, a loop whose branch goes either way took
+   other cycles than with the block ending there (jccmix.asm) */
+static int
+jcc_continue(codeblock_t *block, ir_data_t *ir, int taken, uint32_t next_pc, uint32_t dest_addr)
+{
+    if (!taken) {
+        if (((cs + dest_addr) != block->pc) || !codegen_can_unroll(block, ir, next_pc, dest_addr))
+            return 0;
+        CPU_BLOCK_END();
+        return 1;
+    }
+    return codegen_can_unroll(block, ir, next_pc, dest_addr);
+}
+
+static void
+jcc_not_taken_exit(ir_data_t *ir, uint32_t next_pc)
+{
+    uop_MOV_IMM(ir, IREG_pc, next_pc);
+    uop_JMP(ir, codegen_exit_rout);
+}
+
 static int
 NF_SET_01(void)
 {
@@ -183,7 +210,7 @@ ropJB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
 {
     int jump_uop;
     int cf_reg;
-    int do_unroll = (CF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, CF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -191,7 +218,11 @@ ropJB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
         case FLAGS_ZN8:
         case FLAGS_ZN16:
         case FLAGS_ZN32:
-            /*Carry is always zero*/
+            /*Carry is always zero: a loop recorded leaving goes no further*/
+            if (do_unroll) {
+                jcc_not_taken_exit(ir, next_pc);
+                return 1;
+            }
             return 0;
 
         case FLAGS_SUB8:
@@ -249,8 +280,7 @@ ropJB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -261,7 +291,7 @@ ropJNB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
 {
     int jump_uop;
     int cf_reg;
-    int do_unroll = (!CF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, !CF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -328,8 +358,7 @@ ropJNB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -343,7 +372,7 @@ ropJE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
     int jump_uop;
     int zf_reg;
 
-    if (ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
+    if (jcc_continue(block, ir, ZF_SET(), next_pc, dest_addr)) {
         if (codegen_flags_changed && flags_res_valid())
             codegen_flags_known_use(ir, 0);
         if (!codegen_flags_changed || !flags_res_valid()) {
@@ -352,8 +381,7 @@ ropJE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
         } else {
             jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_flags_res, 0);
         }
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         return 1;
     } else {
@@ -376,7 +404,7 @@ ropJNE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
     int jump_uop;
     int zf_reg;
 
-    if (!ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
+    if (jcc_continue(block, ir, !ZF_SET(), next_pc, dest_addr)) {
         if (codegen_flags_changed && flags_res_valid())
             codegen_flags_known_use(ir, 0);
         if (!codegen_flags_changed || !flags_res_valid()) {
@@ -385,8 +413,7 @@ ropJNE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
         } else {
             jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_flags_res, 0);
         }
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         return 1;
     } else {
@@ -410,7 +437,7 @@ ropJBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
     int jump_uop;
     int jump_uop2 = -1;
     int flag_reg;
-    int do_unroll = ((CF_SET() || ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, CF_SET() || ZF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -483,8 +510,7 @@ ropJBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         if (jump_uop2 != -1)
             uop_set_jump_dest(ir, jump_uop2);
@@ -503,7 +529,7 @@ ropJNBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
     int jump_uop;
     int jump_uop2 = -1;
     int flag_reg;
-    int do_unroll = ((!CF_SET() && !ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, !CF_SET() && !ZF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -577,8 +603,7 @@ ropJNBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
     if (do_unroll) {
         if (jump_uop2 != -1)
             uop_set_jump_dest(ir, jump_uop2);
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         return 1;
     } else {
@@ -594,7 +619,7 @@ static int
 ropJS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = (NF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, NF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -651,8 +676,7 @@ ropJS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -662,7 +686,7 @@ static int
 ropJNS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = (!NF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, !NF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -719,8 +743,7 @@ ropJNS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -754,7 +777,7 @@ static int
 ropJL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = ((NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, (NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -814,8 +837,7 @@ ropJL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t nex
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -825,7 +847,7 @@ static int
 ropJNL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc)
 {
     int jump_uop;
-    int do_unroll = ((NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, (NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -885,8 +907,7 @@ ropJNL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
     } else
         jcc_exit(ir, dest_addr);
     uop_set_jump_dest(ir, jump_uop);
@@ -898,7 +919,7 @@ ropJLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
 {
     int jump_uop;
     int jump_uop2 = -1;
-    int do_unroll = (((NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) || ZF_SET()) && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, (NF_SET() ? 1 : 0) != (VF_SET() ? 1 : 0) || ZF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -949,8 +970,7 @@ ropJLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t ne
             break;
     }
     if (do_unroll) {
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         if (jump_uop2 != -1)
             uop_set_jump_dest(ir, jump_uop2);
@@ -968,7 +988,7 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
 {
     int jump_uop;
     int jump_uop2 = -1;
-    int do_unroll = ((NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && !ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr));
+    int do_unroll = jcc_continue(block, ir, (NF_SET() ? 1 : 0) == (VF_SET() ? 1 : 0) && !ZF_SET(), next_pc, dest_addr);
 
     if (codegen_flags_changed && (cpu_state.flags_op != FLAGS_UNKNOWN))
         codegen_flags_known_use(ir, 0);
@@ -1021,8 +1041,7 @@ ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t n
     if (do_unroll) {
         if (jump_uop2 != -1)
             uop_set_jump_dest(ir, jump_uop2);
-        uop_MOV_IMM(ir, IREG_pc, next_pc);
-        uop_JMP(ir, codegen_exit_rout);
+        jcc_not_taken_exit(ir, next_pc);
         uop_set_jump_dest(ir, jump_uop);
         return 1;
     } else {

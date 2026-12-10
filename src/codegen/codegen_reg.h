@@ -341,7 +341,11 @@ typedef struct {
     uint16_t parent_uop;
     /*Pointer to next register version in dead register list*/
     uint16_t next;
+    /*The first uop that reads it (codegen_reg_plan_reads), or REG_READ_NONE*/
+    uint16_t first_read;
 } reg_version_t;
+
+#define REG_READ_NONE 0xffff
 
 extern reg_version_t reg_version[IREG_COUNT][256];
 
@@ -420,6 +424,9 @@ codegen_reg_read_uncounted(int reg)
 }
 
 int reg_is_native_size(ir_reg_t ir_reg);
+/*Whether a write of ir_reg leaves nothing of the old value: one of its native
+  size, or a 32-bit one (an x87 tag's, by IREG_tag()) of a narrower register*/
+int reg_write_is_whole(ir_reg_t ir_reg);
 int ireg_is_byte_accessed(int ireg);
 
 /*The x87 tags the block's code so far has left valid and empty, one bit per
@@ -452,7 +459,7 @@ codegen_reg_write(int reg, int uop_nr)
     ireg.version = last_version + 1;
 
     if (IREG_GET_REG(reg) > IREG_EBX && last_version && !reg_version[IREG_GET_REG(reg)][last_version].refcount && !(reg_version[IREG_GET_REG(reg)][last_version].flags & REG_FLAGS_REQUIRED)) {
-        if (reg_is_native_size(ireg)) /*Non-native size registers have an implicit dependency on the previous version, so don't add to dead list*/
+        if (reg_write_is_whole(ireg)) /*Part writes have an implicit dependency on the previous version, so don't add to dead list*/
             add_to_dead_list(&reg_version[IREG_GET_REG(reg)][last_version], IREG_GET_REG(reg), last_version);
     }
 
@@ -524,6 +531,11 @@ typedef struct codegen_lazy_list_t {
 /*The list of the lazy uop being compiled, NULL when it has no stores (its
   exit is then emitted as for any other uop)*/
 extern codegen_lazy_list_t *codegen_lazy_site;
+/*Set when a held immediate is stored to cpu_state.pc, codegen_reg_pc_imm
+  the immediate; cleared by codegen_ir_compile(), so that at an exit it
+  tells that the exit's own flush stored it, with no jump landing since*/
+extern int      codegen_reg_pc_imm_stored;
+extern uint32_t codegen_reg_pc_imm;
 
 /*Hold an immediate for a register not in a host register, in place of
   storing it now*/
@@ -533,6 +545,11 @@ void codegen_reg_defer_imm(codeblock_t *block, ir_reg_t ir_reg, uint32_t imm_dat
 void codegen_reg_flush_lazy(struct ir_data_t *ir, codeblock_t *block);
 /*Emit the stores of list*/
 void codegen_reg_lazy_stores(codeblock_t *block, const codegen_lazy_list_t *list);
+#    ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+/*The host register holding cycles, or -1: a C call that may charge cycles
+  stores it before and loads it after*/
+int codegen_reg_cycles_host(void);
+#    endif
 #endif
 
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
@@ -552,8 +569,16 @@ void codegen_reg_cold_rejoin(codeblock_t *block);
 ir_host_reg_t codegen_reg_alloc_read_reg(codeblock_t *block, ir_reg_t ir_reg, int *host_reg_idx);
 ir_host_reg_t codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg);
 
+/*A whole move of a register to itself (a flags site left out) while no host
+  register holds it: memory has the value, so nothing is emitted. 0 if not*/
+int  codegen_reg_move_in_memory(ir_reg_t src, ir_reg_t dst);
 void codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst);
 
 void codegen_reg_mark_as_required(void);
+/*Where each register version is read next, for the choice of which host
+  register to give up; then the uop being compiled, before its registers
+  are allocated*/
+void codegen_reg_plan_reads(const struct ir_data_t *ir);
+void codegen_reg_set_uop(int uop_nr);
 void codegen_reg_process_dead_list(struct ir_data_t *ir);
 #endif

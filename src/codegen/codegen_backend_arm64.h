@@ -34,6 +34,12 @@
    CHKCOP case. A backend without it compiles them with FCOM (FCOMPP with
    FCOM_SIGNED_ZERO), which leave that case out. */
 #define CODEGEN_BACKEND_HAS_FCOM_CHKCOP
+/* UOP_FADD_RC: the memory adds compile under a rounding control other than
+   nearest too. A backend without it leaves those to the interpreter. */
+#define CODEGEN_BACKEND_HAS_FADD_RC
+/* UOP_FDIV_RC: the divides compile under a rounding control other than
+   nearest too. A backend without it leaves those to the interpreter. */
+#define CODEGEN_BACKEND_HAS_FDIV_RC
 /* The exits of the uops that can leave the block charge what imm_data2 adds
    to cycles on their exit path (codegen_exit_cycles). A backend without it
    leaves those cycles uncharged there, but for codegen_exit_on_one's, which
@@ -57,6 +63,10 @@
    back before each of those uops. */
 #define CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 void codegen_lazy_stubs_emit(codeblock_t *block);
+/* Cycles among them: the memory routines' calls store it before and load it
+   after (codegen_reg_cycles_host). A backend without it writes cycles back
+   before those uops and loads it again after. */
+#define CODEGEN_BACKEND_HAS_LAZY_CYCLES
 /* CMP_IMM_JZ_DEST_COLD, TEST_IMM_JZ_DEST_COLD and FCMP_JWITHIN_DEST_COLD, the
    branches over a cold region (UOP_TYPE_COLD). A backend without them writes
    back before those branches (CMP_IMM_JZ_DEST, FCMP_JWITHIN_DEST), and makes
@@ -73,6 +83,15 @@ void codegen_lazy_stubs_emit(codeblock_t *block);
 /* A slot whose target changes keeps the targets it held before in a set,
    tried after a key mismatch (codegen_link.h). */
 #    define CODEGEN_BACKEND_HAS_LINK_SETS
+/* After those, a record by target, shared by every exit (codegen_link.h). */
+#    define CODEGEN_BACKEND_HAS_LINK_CACHE
+/* A record that passed every check at this codegen_link_epoch, with no C run
+   since the last full check (cpu_state.link_epoch), skips the checks of what
+   only C changes (build_link_routine()). */
+#    define CODEGEN_BACKEND_HAS_LINK_SHORT
+/* An exit that always leaves with the same pc for a block on its own block's
+   first page jumps there itself, past the link routine (codegen_link.h). */
+#    define CODEGEN_BACKEND_HAS_LINK_CHAIN
 /* A block whose bytes writes do not track (CODEBLOCK_CHECKED) starts with a
    compare of those bytes with memory, which every entry, the dispatcher's
    and a link's, goes through (codegen_entry_check). A backend without it

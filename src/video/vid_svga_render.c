@@ -842,7 +842,52 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
     uint32_t edat         = 0;
     static uint32_t col          = 0;
     static uint32_t col2         = 0;
-    for (x = 0; x <= (svga->hdisp + svga->scrollcache); x += charwidth) {
+
+    x = 0;
+    /* A byte a pixel, loaded and stepped every character clock from an
+       address the row scan counter alone remaps, every plane on and nothing
+       blinking: the loop below passes each byte through unchanged. */
+    if (combine8bits && shift4bit && !svga->packed_4bpp && !svga->half_pixel && !svga->ati_4color
+        && (svga->force_old_addr ? !incbypow2 : !svga->remap_required) && (loadevery == 1) && (incevery == 1)
+        && (planemask == 0xffffffff) && !blinkmask) {
+        const uint32_t *map8    = svga->map8;
+        const uint8_t  *vram    = svga->vram;
+        const uint32_t  mask    = svga->dac_mask;
+        const uint32_t  wrap    = svga->vram_display_mask;
+        const int       last    = svga->hdisp + svga->scrollcache;
+        uint32_t        keep    = 0xffffffff;
+        uint32_t        row     = 0;
+        uint32_t        memaddr = svga->memaddr;
+        uint32_t        pixel   = col;
+
+        if (svga->force_old_addr) {
+            keep = ~0x3;
+            if (!(svga->crtc[0x17] & 0x01)) {
+                keep &= ~0x8000;
+                row |= (svga->scanline & 1) ? 0x8000 : 0;
+            }
+            if (!(svga->crtc[0x17] & 0x02)) {
+                keep &= ~0x10000;
+                row |= (svga->scanline & 2) ? 0x10000 : 0;
+            }
+        }
+        for (; x <= last; x += charwidth) {
+            edat    = *(const uint32_t *) &vram[((memaddr & keep) | row) & wrap];
+            memaddr = (memaddr + 4) & wrap;
+            for (int i = 0; i < 4; i++) {
+                pixel = map8[(edat >> (i << 3)) & mask];
+                if (dwshift) {
+                    p[i << 1]       = pixel;
+                    p[(i << 1) + 1] = pixel;
+                } else
+                    p[i] = pixel;
+            }
+            p += charwidth;
+        }
+        svga->memaddr = memaddr;
+        col           = pixel;
+    }
+    for (; x <= (svga->hdisp + svga->scrollcache); x += charwidth) {
         if (load_counter == 0) {
             /* Find our address */
             if (svga->force_old_addr) {

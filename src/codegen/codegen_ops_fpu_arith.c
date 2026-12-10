@@ -28,6 +28,23 @@
             uop_FROUND_S(ir, reg, reg);       \
     } while (0)
 
+/* The memory adds are the one arithmetic the interpreter rounds as RC says
+   (DO_FADD): compiled under another RC where the backend can add that way,
+   left to the interpreter where it cannot. */
+#ifdef CODEGEN_BACKEND_HAS_FADD_RC
+#    define codegen_fpu_rc_fadd(ir) (codegen_fpu_rc_any(ir), 1)
+#    define uop_FADD_MEM(ir, dst_reg, src_reg_a, src_reg_b)                \
+        do {                                                               \
+            if ((cpu_state.npxc >> 10) & 3)                                \
+                uop_FADD_RC(ir, dst_reg, src_reg_a, src_reg_b, IREG_NPXC); \
+            else                                                           \
+                uop_FADD(ir, dst_reg, src_reg_a, src_reg_b);               \
+        } while (0)
+#else
+#    define codegen_fpu_rc_fadd(ir)                         codegen_fpu_rc_nearest(ir)
+#    define uop_FADD_MEM(ir, dst_reg, src_reg_a, src_reg_b) uop_FADD(ir, dst_reg, src_reg_a, src_reg_b)
+#endif
+
 /* The compare of FCOM, FCOMP and FCOMPP, x87_compare() in the interpreter.
    A double from an m32 operand can't be CHKCOP's second image (its low 29
    mantissa bits are zero), so the m32 forms keep FCOM. */
@@ -35,6 +52,17 @@
 #    define uop_FCOM_X87(ir, dst_reg, src_reg_a, src_reg_b) uop_FCOM_CHKCOP(ir, dst_reg, src_reg_a, src_reg_b, 0)
 #else
 #    define uop_FCOM_X87(ir, dst_reg, src_reg_a, src_reg_b) uop_FCOM(ir, dst_reg, src_reg_a, src_reg_b)
+#endif
+
+/* The divides round as RC says in the interpreter too (x87_legacy_divide):
+   compiled under another RC where the backend can step the host's quotient
+   that way (UOP_FDIV_RC), left to the interpreter where it cannot. */
+#ifdef CODEGEN_BACKEND_HAS_FDIV_RC
+#    define codegen_fpu_rc_fdiv(ir) (codegen_fpu_rc_any(ir), 1)
+#    define FDIV_COMPILED_RC()      ((cpu_state.npxc >> 10) & 3)
+#else
+#    define codegen_fpu_rc_fdiv(ir) codegen_fpu_rc_nearest(ir)
+#    define FDIV_COMPILED_RC()      0
 #endif
 
 extern int x87_dyn_fdiv(uint32_t imm);
@@ -54,6 +82,7 @@ extern int x87_dyn_ftst_nan(uint32_t imm);
 #define FDIV_MEM_DEN       0x400
 #define FDIV_KIND(k)       ((k) << 11)
 #define FDIV_PC24          0x2000
+#define FDIV_RC            0x4000
 
 static void
 fdiv_call(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
@@ -85,7 +114,10 @@ fdiv_call(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
    the tag are set as x87_dyn_fdiv sets them, and each path records the
    FPU pointers itself. Anything else goes to the call, which joins the
    block after the fast path's writes have been written back (the jumps are
-   order barriers). */
+   order barriers). Compiled under a rounding control other than nearest,
+   the quotient is stepped to that rounding first (UOP_FDIV_RC), at the
+   precision already, and a control word that rounds to nearest when the
+   block runs goes to the call. */
 static void
 fdiv_divide(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
 {
@@ -93,6 +125,7 @@ fdiv_divide(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
     const int dest       = imm & 7;
     const int num        = (imm & FDIV_MEM_NUM) ? IREG_x87_operand : IREG_ST((imm >> 3) & 7);
     const int den        = (imm & FDIV_MEM_DEN) ? IREG_x87_operand : IREG_ST((imm >> 6) & 7);
+    const int pc24       = (cpu_state.npxc & 0x300) ? 0 : FDIV_PC24;
     int       jump_pc    = -1;
     int       jump_num   = -1;
     int       jump_den   = -1;
@@ -119,9 +152,15 @@ fdiv_divide(ir_data_t *ir, uint32_t next_pc, uint32_t imm)
         jump_den = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp2, TAG_VALID);
     }
     uop_FDIV(ir, IREG_temp0_D, num, den);
-    jump_slow  = uop_FDIV_JSLOW_DEST(ir, num, den, IREG_temp0_D, imm);
-    jump_flags = uop_FDIV_FLAGS_JSLOW_DEST(ir, IREG_temp1, IREG_temp0_D, num, den, imm | ((cpu_state.npxc & 0x300) ? 0 : FDIV_PC24));
-    uop_FROUND_PC(ir, IREG_temp0_D);
+    if (FDIV_COMPILED_RC()) {
+        jump_slow = uop_FDIV_JSLOW_DEST(ir, num, den, IREG_temp0_D, imm | FDIV_RC | pc24);
+        uop_FDIV_RC(ir, IREG_temp0_D, IREG_temp0_D, num, den, pc24);
+        jump_flags = uop_FDIV_FLAGS_JSLOW_DEST(ir, IREG_temp1, IREG_temp0_D, num, den, imm);
+    } else {
+        jump_slow  = uop_FDIV_JSLOW_DEST(ir, num, den, IREG_temp0_D, imm);
+        jump_flags = uop_FDIV_FLAGS_JSLOW_DEST(ir, IREG_temp1, IREG_temp0_D, num, den, imm | pc24);
+        uop_FROUND_PC(ir, IREG_temp0_D);
+    }
     uop_MOV(ir, IREG_ST(dest), IREG_temp0_D);
     uop_AND_IMM(ir, IREG_NPXS, IREG_NPXS, ~FPU_SW_C1);
     uop_OR(ir, IREG_NPXS, IREG_NPXS, IREG_temp1_W);
@@ -149,8 +188,7 @@ ropFADD(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(src_reg));
     uop_FADD(ir, IREG_ST(0), IREG_ST(0), IREG_ST(src_reg));
@@ -164,8 +202,7 @@ ropFADDr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FADD(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
@@ -179,8 +216,7 @@ ropFADDP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FADD(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
@@ -251,7 +287,7 @@ ropFDIV(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(0, 0, src_reg));
@@ -263,7 +299,7 @@ ropFDIVR(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(0, src_reg, 0));
@@ -275,7 +311,7 @@ ropFDIVr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, dest_reg, 0));
@@ -287,7 +323,7 @@ ropFDIVRr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uin
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, 0, dest_reg));
@@ -313,7 +349,7 @@ ropFDIVP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, dest_reg, 0));
@@ -326,7 +362,7 @@ ropFDIVRP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fe
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
+    if (!codegen_fpu_rc_fdiv(ir))
         return 0;
     uop_FP_ENTER(ir);
     fdiv_divide(ir, op_pc, FDIV_REGS(dest_reg, 0, dest_reg));
@@ -340,8 +376,7 @@ ropFMUL(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(src_reg));
     uop_FMUL(ir, IREG_ST(0), IREG_ST(0), IREG_ST(src_reg));
@@ -355,8 +390,7 @@ ropFMULr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FMUL(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
@@ -370,8 +404,7 @@ ropFMULP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FMUL(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
@@ -387,8 +420,7 @@ ropFSUB(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(src_reg));
     uop_FSUB(ir, IREG_ST(0), IREG_ST(0), IREG_ST(src_reg));
@@ -402,8 +434,7 @@ ropFSUBR(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int src_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(src_reg));
     uop_FSUB(ir, IREG_ST(0), IREG_ST(src_reg), IREG_ST(0));
@@ -417,8 +448,7 @@ ropFSUBr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FSUB(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
@@ -432,8 +462,7 @@ ropFSUBRr(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uin
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FSUB(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
@@ -447,8 +476,7 @@ ropFSUBP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FSUB(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
@@ -463,8 +491,7 @@ ropFSUBRP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fe
 {
     int dest_reg = fetchdat & 7;
 
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0) | FPU_GUARD_ST(dest_reg));
     uop_FSUB(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
@@ -521,7 +548,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_fadd(ir))                                                          \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -531,7 +558,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
         codegen_check_seg_read(block, ir, target_seg);                                         \
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, (size) - 1);                      \
         load_uop(ir, IREG_temp0_D, ireg_seg_base(target_seg), IREG_eaaddr);                    \
-        uop_FADD(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                    \
+        uop_FADD_MEM(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                \
         uop_FROUND_PC(ir, IREG_ST(0));                                                         \
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                               \
                                                                                                \
@@ -587,7 +614,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_fdiv(ir))                                                          \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -606,7 +633,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_fdiv(ir))                                                          \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -625,8 +652,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -646,8 +672,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -667,8 +692,7 @@ ropFUCOMPP(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t f
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -695,7 +719,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_fadd(ir))                                                          \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -706,7 +730,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, (size) - 1);                      \
         uop_MEM_LOAD_REG(ir, temp_reg, ireg_seg_base(target_seg), IREG_eaaddr);                \
         uop_MOV_DOUBLE_INT(ir, IREG_temp0_D, temp_reg);                                        \
-        uop_FADD(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                    \
+        uop_FADD_MEM(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                \
         uop_FROUND_PC(ir, IREG_ST(0));                                                         \
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                               \
                                                                                                \
@@ -758,7 +782,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_nearest(ir))                                                       \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -778,7 +802,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
+        if (!codegen_fpu_rc_nearest(ir))                                                       \
             return 0;                                                                          \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
@@ -798,8 +822,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -820,8 +843,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -842,8 +864,7 @@ ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE, 8)
     {                                                                                          \
         x86seg *target_seg;                                                                    \
                                                                                                \
-        if (!codegen_fpu_rc_nearest(ir))                                                        \
-            return 0;                                                                          \
+        codegen_fpu_rc_any(ir);                                                                \
         uop_FP_ENTER(ir);                                                                      \
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                          \
         op_pc--;                                                                               \
@@ -889,8 +910,7 @@ ropFCHS(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint3
 uint32_t
 ropFSQRT(UNUSED(codeblock_t *block), ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetchdat, uint32_t op_32, uint32_t op_pc)
 {
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     codegen_fpu_guard_stack(ir, fetchdat, op_32, op_pc - 1, NULL, FPU_GUARD_ST(0));
     uop_FSQRT(ir, IREG_ST(0), IREG_ST(0));

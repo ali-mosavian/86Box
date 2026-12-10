@@ -261,8 +261,8 @@ cpu_clock_control_check(void)
     }
 }
 
-/* STPCLK# held: time passes to the next timer event (or the end of the
-   slice) without an instruction. */
+/* STPCLK# held, or halted with nothing to wake it: time passes to the next
+   timer event (or the end of the slice) without an instruction. */
 static __inline void
 cpu_stpclk_idle(void)
 {
@@ -954,6 +954,15 @@ exec386_dynarec_dyn(const int dbg)
         }
     }
 
+    /* Compiled with paging off, without the walks of its second page: compiled
+       again with them. Its links test paging. */
+    if (valid_block && ((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_NO_WALK)) == (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_NO_WALK)) && (cr0 >> 31)) {
+        block->flags &= ~CODEBLOCK_WAS_RECOMPILED;
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        codegen_link_block_changed(block);
+#    endif
+    }
+
     if (valid_block && (block->flags & CODEBLOCK_WAS_RECOMPILED))
     {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1009,6 +1018,10 @@ exec386_dynarec_dyn(const int dbg)
         cpu_block_end = 0;
         x86_was_reset = 0;
         int record_discarded = 0;
+        /* The code since the last followed jump starts at span_start;
+           span_bytes were compiled before it. */
+        uint32_t span_start = start_pc;
+        uint32_t span_bytes = 0;
 
 #    if defined(__APPLE__) && defined(__aarch64__)
         if (__builtin_available(macOS 11.0, *)) {
@@ -1054,6 +1067,16 @@ exec386_dynarec_dyn(const int dbg)
 
                 if (x86_was_reset)
                     break;
+
+                /* A direct jump the compiler went on past: so does the block */
+                if (codegen_follow_dest) {
+                    if (!cpu_state.abrt && ((cs + cpu_state.pc) == codegen_follow_dest)) {
+                        cpu_block_end = 0;
+                        span_bytes += codegen_follow_end - span_start;
+                        span_start = codegen_follow_dest;
+                    }
+                    codegen_follow_dest = 0;
+                }
             }
 
             if (dbg && !cpu_state.abrt) {
@@ -1066,7 +1089,11 @@ exec386_dynarec_dyn(const int dbg)
                    will prevent any block from spanning more than
                    2 pages. In practice this limit will never be
                    hit, as host block size is only 2kB*/
-            if (((cs + cpu_state.pc) - start_pc) >= max_block_size)
+            if ((span_bytes + (cs + cpu_state.pc) - span_start) >= max_block_size)
+                CPU_BLOCK_END();
+            /* Past a followed jump, before an instruction that could leave
+               the first page, or one compiled into the block already */
+            if (codegen_followed && (((((cs + cpu_state.pc) + 15) ^ start_pc) & ~0xfff) || codegen_compiled_at(cpu_state.pc, block->ins)))
                 CPU_BLOCK_END();
 
             if (cpu_init)
@@ -1345,7 +1372,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
     uint64_t oldtsc;
     uint64_t delta;
 
-    int32_t cyc_period = cycs / (force_10ms ? 2000 : 200); /*5us*/
+    int32_t cyc_period = cycs / (force_10ms ? 200 : 20); /*50us*/
 
     cycles_main += cycs;
     while (cycles_main > 0) {
@@ -1364,6 +1391,15 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                 }
             }
 
+            /* Halted, and what a timer event may have raised does not wake
+               it: the HLT would run again, 100 cycles at a time, to find the
+               same. */
+            if (cpu_halted && !cpu_init && !smi_line && !NMI_TAKEABLE() && !hlt_reset_pending
+                && !((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending())) {
+                cpu_stpclk_idle();
+                goto ran;
+            }
+
             cpu_halted      = 0;
             oldcs           = CS;
             oldcpl          = CPL;
@@ -1371,6 +1407,18 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
             cycles_old       = cycles;
             oldtsc           = tsc;
             tsc_old          = tsc;
+#    ifdef CODEGEN_BACKEND_HAS_LINK_SHORT
+            cpu_state.link_epoch = 0;
+#    endif
+            /* A page whose code was written over as data goes back to direct
+               writes without waiting for the blocks to run out */
+            if (purgable_page_list_head && ((tsc - codegen_purge_tsc) >= CODEGEN_PURGE_INTERVAL)) {
+                codegen_purge_stale_page();
+#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+                /* It may have deleted the block link_from is in */
+                link_from = NULL;
+#    endif
+            }
             if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
@@ -1518,6 +1566,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                     timer_process();
             }
 
+ran:
 #    ifdef USE_GDBSTUB
             if (gdbstub_instruction())
                 return;

@@ -46,6 +46,12 @@ extern void codegen_flush(void);
 struct page_t;
 extern void codegen_invalidate_page_masks(struct page_t *page);
 
+/*Moved on whenever a translation or the memory map may have changed: a link
+  record that passed every check at this epoch need not check its page's
+  translation, mem_exec or block lookup again until then*/
+extern uint32_t codegen_link_epoch;
+extern void     codegen_link_epoch_bump(void);
+
 /*Current physical page of block being recompiled. -1 if no recompilation taking place */
 extern uint32_t recomp_page;
 extern int      codegen_in_recompile;

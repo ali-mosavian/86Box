@@ -28,6 +28,7 @@ ropJMP_r8(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uint
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
     codegen_mark_code_present(block, cs + op_pc, 1);
+    codegen_jump_follow(block, ir, op_pc + 1, dest_addr);
     return dest_addr;
 }
 uint32_t
@@ -41,6 +42,7 @@ ropJMP_r16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uin
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
     codegen_mark_code_present(block, cs + op_pc, 2);
+    codegen_jump_follow(block, ir, op_pc + 2, dest_addr);
     return dest_addr;
 }
 uint32_t
@@ -52,6 +54,7 @@ ropJMP_r32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(uin
     if (offset < 0)
         codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
     codegen_mark_code_present(block, cs + op_pc, 4);
+    codegen_jump_follow(block, ir, op_pc + 4, dest_addr);
     return dest_addr;
 }
 
@@ -343,6 +346,7 @@ ropCALL_r16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(ui
     uop_MOV_IMM(ir, IREG_pc, dest_addr);
 
     codegen_mark_code_present(block, cs + op_pc, 2);
+    codegen_jump_follow(block, ir, op_pc + 2, dest_addr);
     return -1;
 }
 uint32_t
@@ -360,6 +364,7 @@ ropCALL_r32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), UNUSED(ui
     uop_MEM_STORE_IMM_32(ir, IREG_SS_base, sp_reg, ret_addr);
     SUB_SP(ir, 4);
     uop_MOV_IMM(ir, IREG_pc, dest_addr);
+    codegen_jump_follow(block, ir, op_pc + 4, dest_addr);
 
     return -1;
 }

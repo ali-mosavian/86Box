@@ -384,6 +384,12 @@ jit_ZF_SET(void)
     return ZF_SET();
 }
 
+int
+codegen_call_is_flags_helper(const void *p)
+{
+    return (p == (const void *) jit_flags_rebuild) || (p == (const void *) jit_flags_rebuild_v) || (p == (const void *) jit_flags_rebuild_zpna) || codegen_flags_is_rebuild_zpna(p) || codegen_flags_is_rebuild_c(p) || (p == (const void *) jit_CF_SET) || (p == (const void *) jit_NF_SET) || (p == (const void *) jit_PF_SET) || (p == (const void *) jit_VF_SET) || (p == (const void *) jit_ZF_SET);
+}
+
 void
 LOAD_IMMEDIATE_FROM_RAM_16_unaligned(UNUSED(codeblock_t *block), ir_data_t *ir, int dest_reg, uint32_t addr)
 {
@@ -472,6 +478,12 @@ flags_inline_record(int start, int end, uint16_t written)
     flags_inline[flags_inline_nr].end     = end;
     flags_inline[flags_inline_nr].written = written;
     flags_inline_nr++;
+}
+
+void
+codegen_flags_inline_site(ir_data_t *ir, int start, uint16_t written)
+{
+    flags_inline_record(start, ir->wr_pos, written);
 }
 
 /*Records the use at ir->wr_pos with the uop that set the flags op; 0 when
@@ -1020,7 +1032,6 @@ codegen_flags_rebuild_known(ir_data_t *ir, int carry_only)
 
 #define UNROLL_MAX_REG_REFERENCES 200
 #define UNROLL_MAX_UOPS           1000
-#define UNROLL_MAX_COUNT          10
 
 /*A uop of the FPU pointer record that codegen_fpu_handover emits between its
   call and its exit*/
@@ -1063,6 +1074,11 @@ codegen_can_unroll_full(codeblock_t *block, ir_data_t *ir, UNUSED(uint32_t next_
     }
 
     if (TOP != cpu_state.TOP)
+        return 0;
+
+    /*Round a followed jump: the copies' timing would start from the wrong
+      block*/
+    if (first_instruction < codegen_followed)
         return 0;
 
     /*An x87 or MMX instruction compiled after the block has entered the FPU

@@ -72,11 +72,10 @@ ropFSTs(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
 {
     x86seg *target_seg;
 
-    /* The single is rounded "according to the RC field of the control
-       word" (80387 PRM, 4.3.2); the host conversion rounds to nearest, so
-       another RC is the interpreter's (codegen_fpu_rc_nearest). */
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    /* The chip rounds the single "according to the RC field of the control
+       word" (80387 PRM, 4.3.2); the interpreter's store converts in the
+       host's mode, nearest, whatever RC is, and so does this one. */
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
     op_pc--;
@@ -94,11 +93,10 @@ ropFSTPs(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 {
     x86seg *target_seg;
 
-    /* The single is rounded "according to the RC field of the control
-       word" (80387 PRM, 4.3.2); the host conversion rounds to nearest, so
-       another RC is the interpreter's (codegen_fpu_rc_nearest). */
-    if (!codegen_fpu_rc_nearest(ir))
-        return 0;
+    /* The chip rounds the single "according to the RC field of the control
+       word" (80387 PRM, 4.3.2); the interpreter's store converts in the
+       host's mode, nearest, whatever RC is, and so does this one. */
+    codegen_fpu_rc_any(ir);
     uop_FP_ENTER(ir);
     uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
     op_pc--;

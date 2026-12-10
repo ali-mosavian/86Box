@@ -2290,6 +2290,16 @@ ropINCDEC(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fe
     return op_pc + 1;
 }
 
+static void
+imul_cf_of(ir_data_t *ir, int site)
+{
+    uop_SHL_IMM(ir, IREG_temp3, IREG_temp2, 11);
+    uop_OR(ir, IREG_temp3, IREG_temp3, IREG_temp2);
+    uop_AND_IMM(ir, IREG_flags, IREG_flags, (uint16_t) ~(C_FLAG | V_FLAG));
+    uop_OR(ir, IREG_flags, IREG_flags, IREG_temp3_W);
+    codegen_flags_inline_site(ir, site, C_FLAG | V_FLAG);
+}
+
 /*IMUL r, r/m and IMUL r, r/m, imm. As the interpreter does it: the flags are
   rebuilt, CF and OF say whether the product fit the destination, and the
   other flags keep what they were. imm_len is 0, 1 (sign extended), 2 or 4.*/
@@ -2300,6 +2310,7 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
     int skip_immediate = 0;
     int src;
     int factor;
+    int site;
 
 #ifndef CODEGEN_BACKEND_HAS_INT_UOPS
     return 0;
@@ -2308,8 +2319,6 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
     /*As on the interpreter path, the cycles so far are charged before IMUL
       can fault*/
     codegen_accumulate_flush(ir);
-    if (!codegen_flags_rebuild_known(ir, 0))
-        uop_CALL_FUNC(ir, jit_flags_rebuild);
 
     if ((fetchdat & 0xc0) == 0xc0)
         src = size32 ? IREG_32(fetchdat & 7) : IREG_16(fetchdat & 7);
@@ -2325,6 +2334,11 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
           charge for an operand inside its page*/
         uop_MEM_LOAD_REG_EA(ir, src, ireg_seg_base(target_seg), IREG_eaaddr);
     }
+    /*After the operand's fault exits, where the C loop rebuilds the flags
+      from what the last op left, so that the dead-flags pass can leave the
+      rebuild out; before temp1 holds the immediate*/
+    if (!codegen_flags_rebuild_known(ir, 0))
+        uop_CALL_FUNC(ir, jit_flags_rebuild);
 
     if (imm_len) {
         /*Fetched after the operand, before the product is written*/
@@ -2354,8 +2368,12 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
     } else
         factor = size32 ? IREG_32(dest_reg) : IREG_16(dest_reg);
 
+    /*CF and OF, bits 0 and 11, from the overflow bit in temp2: a flags site
+      of their own, left out when a later op writes both*/
     if (size32) {
+        site = ir->wr_pos;
         uop_IMUL_OV(ir, IREG_temp2, factor, src);
+        imul_cf_of(ir, site);
         uop_IMUL(ir, IREG_32(dest_reg), factor, src);
     } else {
         /*Words sign extended always fit a 32-bit product; it overflows the
@@ -2364,15 +2382,11 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
         uop_MOVSX(ir, IREG_temp3, src);
         uop_IMUL(ir, IREG_temp2, IREG_temp2, IREG_temp3);
         uop_MOV(ir, IREG_16(dest_reg), IREG_temp2_W);
+        site = ir->wr_pos;
         uop_MOVSX(ir, IREG_temp3, IREG_temp2_W);
         uop_CMP_SET(ir, IREG_temp2, IREG_temp2, IREG_temp3, UOP_CC_NZ);
+        imul_cf_of(ir, site);
     }
-
-    /*CF and OF, bits 0 and 11, from the overflow bit in temp2*/
-    uop_SHL_IMM(ir, IREG_temp3, IREG_temp2, 11);
-    uop_OR(ir, IREG_temp3, IREG_temp3, IREG_temp2);
-    uop_AND_IMM(ir, IREG_flags, IREG_flags, (uint16_t) ~(C_FLAG | V_FLAG));
-    uop_OR(ir, IREG_flags, IREG_flags, IREG_temp3_W);
 
     if (imm_len && !skip_immediate)
         codegen_mark_code_present(block, cs + op_pc + 1, imm_len);

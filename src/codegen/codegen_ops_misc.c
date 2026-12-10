@@ -497,6 +497,7 @@ ropFF_16(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 
         case 0x20: /*JMP*/
             uop_MOVZX(ir, IREG_pc, src_reg);
+            codegen_exit_dynamic = 1;
             return -1;
 
         case 0x28: /*JMP far*/
@@ -623,6 +624,7 @@ ropFF_32(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fet
 
         case 0x20: /*JMP*/
             uop_MOV(ir, IREG_pc, src_reg);
+            codegen_exit_dynamic = 1;
             return -1;
 
         case 0x28: /*JMP far*/

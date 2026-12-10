@@ -236,8 +236,8 @@ static uint8_t flags_jump_dest[UOP_NR_MAX];
   of flags_op, -1 for any other write of flags_op, 0 otherwise*/
 static int16_t flags_op_write[UOP_NR_MAX];
 
-#define FLAGS_UNROLL_MAX 16
-static int flags_unroll_off[FLAGS_UNROLL_MAX];
+/*Each copy's offset from the body*/
+static int flags_unroll_off[UNROLL_MAX_COUNT - 1];
 static int flags_unroll_nr;
 
 /*The bits of flags the op computes from flags_res/op1/op2 alone*/
@@ -312,6 +312,48 @@ ir_reg_is(ir_reg_t ir_reg, int reg)
 {
     return !ir_reg_is_invalid(ir_reg) && (IREG_GET_REG(ir_reg.reg) == IREG_GET_REG(reg));
 }
+
+#if defined __aarch64__ || defined _M_ARM64 || defined __amd64__ || defined _M_X64
+/*The CF rebuild a loop body starts with (rebuild_c()), when the body's last
+  flags op is the INC or DEC the rebuild was compiled after: the copies
+  after the first run it after that op, where its wrapper does nothing
+  (JIT_FLAGS_REBUILD_C_KEPT). The uop of the call, followed by the reload of
+  flags, or -1. Any other call may change the flags op*/
+static int
+unroll_kept_rebuild(const ir_data_t *ir, int start, int end)
+{
+    int call    = -1;
+    int last_op = -1;
+
+    for (int c = start; c < end; c++) {
+        const uop_t *uop = &ir->uops[c];
+
+        if (ir_reg_is(uop->dest_reg_a, IREG_flags_op))
+            last_op = c;
+        if ((uop->type & UOP_TYPE_BARRIER) || ((uop->type & UOP_MASK) == (UOP_CALL_FUNC_RESULT_ORDERED & UOP_MASK)) || ((uop->type & UOP_MASK) == (UOP_CALL_REP_STRING & UOP_MASK)))
+            return -1;
+        if ((uop->type & UOP_MASK) == (UOP_CALL_FUNC_ORDERED & UOP_MASK)) {
+            if ((call >= 0) || (last_op >= 0) || ((c + 1) == end) || ((ir->uops[c + 1].type & UOP_MASK) != (UOP_MOVZX_REG_PTR_16 & UOP_MASK)) || !ir_reg_is(ir->uops[c + 1].dest_reg_a, IREG_flags))
+                return -1;
+            call = c;
+        }
+    }
+    if ((call < 0) || (last_op < 0) || ((ir->uops[last_op].type & UOP_MASK) != (UOP_MOV_IMM & UOP_MASK)))
+        return -1;
+    switch (ir->uops[last_op].imm_data) {
+        case FLAGS_INC8:
+        case FLAGS_INC16:
+        case FLAGS_INC32:
+        case FLAGS_DEC8:
+        case FLAGS_DEC16:
+        case FLAGS_DEC32:
+            return (ir->uops[call].p == (void *) jit_flags_rebuild_c_op[ir->uops[last_op].imm_data]) ? call : -1;
+
+        default:
+            return -1;
+    }
+}
+#endif
 
 /*How a uop outside the sites meets flags: 0 not at all, 1 reads flags or
   flags_op, 2 keeps every bit of flags in place, 3 clears the bits of flags
@@ -817,6 +859,77 @@ codegen_cold_drop_written(ir_data_t *ir, codeblock_t *block, int c)
 }
 #endif
 
+#ifdef CODEGEN_BACKEND_HAS_COLD_REGION
+/*Whether a uop from end on depends on the version of reg written before
+  start: reads it, or writes part of the next version, which merges into it*/
+static int
+codegen_version_used_from(const ir_data_t *ir, int reg, int version, int start, int end)
+{
+    int reads = reg_version[reg][version].refcount;
+
+    for (int c = start; c < end; c++) {
+        const uop_t    *uop    = &ir->uops[c];
+        const ir_reg_t *src[3] = { &uop->src_reg_a, &uop->src_reg_b, &uop->src_reg_c };
+
+        if ((uop->type & UOP_MASK) == UOP_INVALID)
+            continue;
+        for (int i = 0; i < 3; i++) {
+            if (!ir_reg_is_invalid(*src[i]) && (IREG_GET_REG(src[i]->reg) == reg) && (src[i]->version == version))
+                reads--;
+        }
+    }
+    if (reads > 0)
+        return 1;
+    if (version < reg_last_version[reg]) {
+        const reg_version_t *next = &reg_version[reg][version + 1];
+
+        return (next->parent_uop >= end) && !reg_write_is_whole(ir->uops[next->parent_uop].dest_reg_a);
+    }
+    return 0;
+}
+
+/*A branch over uops that leave the block becomes the branch over a cold
+  region (codegen_cold_check), so the path that skips them keeps its
+  registers: the last of them is a UOP_JMP, none branches, no other branch
+  lands in them or where they end, and nothing past them depends on a
+  register version they write*/
+static void
+codegen_cold_exits(ir_data_t *ir)
+{
+    /*Branches landing on each uop, up to 2*/
+    static uint8_t landing[UOP_NR_MAX + 1];
+
+    memset(landing, 0, ir->wr_pos + 1);
+    for (int j = 0; j < ir->nr_jump_uops; j++) {
+        const uop_t *uop = &ir->uops[ir->jump_uops[j]];
+
+        if ((uop->type & UOP_TYPE_JUMP) && (uop->jump_dest_uop >= 0) && (uop->jump_dest_uop <= ir->wr_pos) && (landing[uop->jump_dest_uop] < 2))
+            landing[uop->jump_dest_uop]++;
+    }
+    for (int j = 0; j < ir->nr_jump_uops; j++) {
+        const int c    = ir->jump_uops[j];
+        uop_t    *uop  = &ir->uops[c];
+        const int dest = uop->jump_dest_uop;
+        int       last = -1;
+        int       ok   = 1;
+
+        if (!(uop->type & UOP_TYPE_JUMP) || !(uop->type & UOP_TYPE_ORDER_BARRIER) || (dest <= (c + 1)) || (dest >= ir->wr_pos) || (landing[dest] != 1))
+            continue;
+        for (int d = c + 1; ok && (d < dest); d++) {
+            const uop_t *in = &ir->uops[d];
+
+            if ((in->type & UOP_MASK) == UOP_INVALID)
+                continue;
+            ok = !(in->type & UOP_TYPE_JUMP) && !landing[d]
+                && (ir_reg_is_invalid(in->dest_reg_a) || !codegen_version_used_from(ir, IREG_GET_REG(in->dest_reg_a.reg), in->dest_reg_a.version, d + 1, dest));
+            last = d;
+        }
+        if (ok && (last != -1) && ((ir->uops[last].type & UOP_MASK) == (UOP_JMP & UOP_MASK)))
+            uop->type = (uop->type & ~UOP_TYPE_ORDER_BARRIER) | UOP_TYPE_COLD;
+    }
+}
+#endif
+
 void
 codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 {
@@ -846,13 +959,18 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
         unroll_end = ir->wr_pos;
         taken_cycles = codegen_accumulate_unroll(ir, codegen_get_loop_timing(codegen_unroll_first_instruction), codegen_unroll_start, codegen_unroll_branch);
 
+#if defined __aarch64__ || defined _M_ARM64 || defined __amd64__ || defined _M_X64
+        const int kept = unroll_kept_rebuild(ir, codegen_unroll_start, unroll_end);
+#else
+        const int kept = -1;
+#endif
+
         for (int unroll_count = 1; unroll_count < codegen_unroll_count; unroll_count++) {
             int offset   = ir->wr_pos - codegen_unroll_start;
             int rd       = 0;
             int pair_reg = -1;
 
-            if (flags_unroll_nr < FLAGS_UNROLL_MAX)
-                flags_unroll_off[flags_unroll_nr++] = offset;
+            flags_unroll_off[flags_unroll_nr++] = offset;
             //                        pclog("Unroll from %i to %i, offset %i - iteration %i\n", codegen_unroll_start, ir->wr_pos, offset, unroll_count);
             for (c = codegen_unroll_start; c < unroll_end; c++) {
                 //                                pclog(" Duplicate uop %i\n", c);
@@ -864,7 +982,11 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                     test.src_reg_a.reg = pair_reg;
                     duplicate_uop(ir, &test, offset);
                     pair_reg = -1;
-                } else if ((rd < nr_rd) && (rd_sites[rd].uop == c))
+                } else if (c == kept)
+                    uop_alloc_unroll(ir, UOP_INVALID)->type = UOP_INVALID;
+                else if ((kept >= 0) && (c == (kept + 1)))
+                    uop_MOV(ir, IREG_flags, IREG_flags);
+                else if ((rd < nr_rd) && (rd_sites[rd].uop == c))
                     pair_reg = duplicate_flags_read(ir, &ir->uops[c], &rd_sites[rd]);
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
                 else if (codegen_uop_uncounted[c]) {
@@ -889,6 +1011,10 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
     codegen_flags_dead_note_ops(ir);
     codegen_reg_process_dead_list(ir);
     codegen_flags_dead_pass(ir, codegen_unroll_count ? codegen_unroll_start : 0, unroll_end);
+#ifdef CODEGEN_BACKEND_HAS_COLD_REGION
+    codegen_cold_exits(ir);
+#endif
+    codegen_reg_plan_reads(ir);
     block_write_data = codeblock_allocator_get_ptr(block->head_mem_block);
     block_pos        = 0;
     codegen_backend_prologue(block);
@@ -901,6 +1027,11 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
         int at_cold = 0;
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+        codegen_reg_pc_imm_stored = 0;
+#endif
+
+        codegen_reg_set_uop(c);
 
         //                pclog("uOP %i : %08x\n", c, uop->type);
 
@@ -952,6 +1083,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                 uop_dest = &ir->uops[uop_dest->jump_list_next];
                 codegen_set_jump_dest(block, uop_dest->p);
             }
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+            codegen_reg_pc_imm_stored = 0;
+#endif
         }
 
         if ((uop->type & UOP_MASK) == UOP_INVALID)
@@ -975,7 +1109,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #    endif
         } else
 #endif
-            if ((uop->type & UOP_MASK) == (UOP_MOV & UOP_MASK) && reg_version[IREG_GET_REG(uop->src_reg_a.reg)][uop->src_reg_a.version].refcount <= 1 && reg_is_native_size(uop->src_reg_a) && reg_is_native_size(uop->dest_reg_a) && (ireg_is_byte_accessed(IREG_GET_REG(uop->src_reg_a.reg)) || !ireg_is_byte_accessed(IREG_GET_REG(uop->dest_reg_a.reg)))) {
+            if (((uop->type & UOP_MASK) == (UOP_MOV & UOP_MASK)) && reg_is_native_size(uop->src_reg_a) && reg_is_native_size(uop->dest_reg_a) && codegen_reg_move_in_memory(uop->src_reg_a, uop->dest_reg_a)) {
+            /*Nothing to emit*/
+        } else if ((uop->type & UOP_MASK) == (UOP_MOV & UOP_MASK) && reg_version[IREG_GET_REG(uop->src_reg_a.reg)][uop->src_reg_a.version].refcount <= 1 && reg_is_native_size(uop->src_reg_a) && reg_is_native_size(uop->dest_reg_a) && (ireg_is_byte_accessed(IREG_GET_REG(uop->src_reg_a.reg)) || !ireg_is_byte_accessed(IREG_GET_REG(uop->dest_reg_a.reg)))) {
             /*Special case for UOP_MOV - if source register won't be used again then
               just rename it to dest register instead of moving. Not when that could
               leave a register accessed by byte in a host register without byte forms*/
@@ -1034,7 +1170,11 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
             codegen_lazy_site = NULL;
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_CYCLES
+            if ((uop->type & UOP_TYPE_ORDER_BARRIER) && !codegen_uop_is_lazy(uop))
+#else
             if (uop->type & UOP_TYPE_ORDER_BARRIER)
+#endif
                 codegen_reg_drop_cycles();
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
             /*Nothing is written back: the path that skips the region goes
@@ -1079,6 +1219,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
         }
     }
 
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    codegen_reg_pc_imm_stored = 0;
+#endif
     codegen_reg_flush_invalidate(ir, block);
 
     if (jump_target_at_end != -1) {
@@ -1090,6 +1233,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                 break;
             uop_dest = &ir->uops[uop_dest->jump_list_next];
         }
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+        codegen_reg_pc_imm_stored = 0;
+#endif
     }
 
     codegen_backend_epilogue(block);
