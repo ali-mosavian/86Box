@@ -1,7 +1,22 @@
-/* NV.Scanout oracle vectors: { kind, seed, { parameters }, line digest }. Recorded from the cursor and
-   overlay code that composed each pixel itself; see vid_nv_scanout_test.c. The A1R5G5B5 cursors' digests were
-   recorded again when a pixel with A = 0 came to XOR its colour onto the line, and the overlays' whose rows moved
-   when POINT_IN Y became signed 12.4. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NV.Scanout oracle vectors: { kind, seed, { parameters }, line
+ *          digest }. Recorded from the cursor and overlay code that
+ *          composed each pixel itself; see vid_nv_scanout_test.c. The
+ *          A1R5G5B5 cursors' digests were recorded again when a pixel
+ *          with A = 0 came to XOR its colour onto the line, and the
+ *          overlays' whose rows moved when POINT_IN Y became signed 12.4.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 // clang-format off
 static const nv_scanout_vector_t nv_scanout_vectors[] = {
     { 0, 0x89b7c68c, { 0x4001101, 494, 0x3d550, 0xff30ff8, 7, 574, 56, 583 }, 0xd0b474963a24bcc2ull },

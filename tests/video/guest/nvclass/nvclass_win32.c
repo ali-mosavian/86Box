@@ -1,6 +1,19 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Windows platform layer shared by the Windows 9x, NV3 and XP front ends: no C runtime (kernel32 only), so one
-   binary runs on Windows 95, 98 and XP. Each front end defines fe_main(). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Windows platform layer shared by the Windows 9x, NV3 and XP
+ *          front ends: no C runtime (kernel32 only), so one binary runs
+ *          on Windows 95, 98 and XP. Each front end defines fe_main().
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <windows.h>
 #include "nvclass.h"
 

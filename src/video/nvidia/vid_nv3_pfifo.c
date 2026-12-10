@@ -1,10 +1,21 @@
 /*
- * 86Box NVIDIA RIVA 128 (NV3) PFIFO: the PIO pusher and CACHE0 and CACHE1,
- * RAMHT lookups, the reasons for logging to RAMRO (vid_nv_runout.c), RAMFC
- * channel switches, the DMA pusher and the puller feeding PGRAPH. The
- * pusher's checks follow envytools hwtest/pfifo.cc, the puller its
- * docs/hw/fifo/puller.rst.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 (NV3) PFIFO: the PIO pusher and CACHE0 and
+ *          CACHE1, RAMHT lookups, the reasons for logging to RAMRO
+ *          (vid_nv_runout.c), RAMFC channel switches, the DMA pusher and
+ *          the puller feeding PGRAPH. The pusher's checks follow
+ *          envytools hwtest/pfifo.cc, the puller its
+ *          docs/hw/fifo/puller.rst.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

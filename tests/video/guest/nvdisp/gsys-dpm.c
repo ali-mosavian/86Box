@@ -1,15 +1,34 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-dpm: monitor power and interlaced modes (gap V3). SC_MONITORPOWER asks the display driver for DPMS; NVIDIA's
-   resource managers turn the syncs off with CR1A bits 7:6 (XP 29.57 dacSetSyncState; nouveau's nv_crtc_dpms writes
-   the same bits: 80h standby, 40h suspend, C0h off). A monitor without syncs shows nothing, so the emulator's frame
-   must go black until the monitor is asked back on. Then the program lists the modes the driver offers with
-   DM_INTERLACED (CR39, the half-line position, is how the CRTC interlaces) and sets the first one it finds.
-
-   Steps (marker program 2):
-     1  GSYS_BLANK: colour bars; on F9 SC_MONITORPOWER 2 (off), on the next F9 -1 (on)
-     2  GSYS_BLANK: the same with 1 (low power)
-     3  GSYS_SHOT: an interlaced mode, when the driver offers one and takes it
-     4  GSYS_SHOT: back in the first mode (or no interlaced mode) */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-dpm: monitor power and interlaced modes (gap V3).
+ *          SC_MONITORPOWER asks the display driver for DPMS; NVIDIA's
+ *          resource managers turn the syncs off with CR1A bits 7:6 (XP
+ *          29.57 dacSetSyncState; nouveau's nv_crtc_dpms writes the same
+ *          bits: 80h standby, 40h suspend, C0h off). A monitor without
+ *          syncs shows nothing, so the emulator's frame must go black
+ *          until the monitor is asked back on. Then the program lists the
+ *          modes the driver offers with DM_INTERLACED (CR39, the
+ *          half-line position, is how the CRTC interlaces) and sets the
+ *          first one it finds.
+ *
+ *          Steps (marker program 2):
+ *            1  GSYS_BLANK: colour bars; on F9 SC_MONITORPOWER 2 (off),
+ *               on the next F9 -1 (on)
+ *            2  GSYS_BLANK: the same with 1 (low power)
+ *            3  GSYS_SHOT: an interlaced mode, when the driver offers one
+ *               and takes it
+ *            4  GSYS_SHOT: back in the first mode (or no interlaced mode)
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "gsys.h"
 
 const char gsys_name[]  = "gsys-dpm";

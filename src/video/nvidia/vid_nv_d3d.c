@@ -1,9 +1,23 @@
 /*
- * 86Box NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h, and NV3's 48h, which PGRAPH takes into 54h's
- * state up to the GeForce 256): the methods' state, in PGRAPH's Direct3D registers on the TNT family (envytools'
- * pgraph_class_d3d56.cc) and in the Celsius registers and PIPE on the GeForce 256 family (pgraph_class_emu_d3d56.cc,
- * vid_nv_celsius.c), the gfx3d state it translates to, and the vertices of the triangles a draw method names.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 Direct3D triangles (classes 54h and 55h,
+ *          and NV3's 48h, which PGRAPH takes into 54h's state up to the
+ *          GeForce 256): the methods' state, in PGRAPH's Direct3D
+ *          registers on the TNT family (envytools' pgraph_class_d3d56.cc)
+ *          and in the Celsius registers and PIPE on the GeForce 256
+ *          family (pgraph_class_emu_d3d56.cc, vid_nv_celsius.c), the
+ *          gfx3d state it translates to, and the vertices of the
+ *          triangles a draw method names.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stddef.h>

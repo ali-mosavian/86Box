@@ -1,8 +1,19 @@
 /*
- * 86Box NVIDIA NV4 to NV15 DVD subpicture (classes 38h and 88h): the input image scaled into the output, in either
- * 4:2:2 order, and an overlay picture of format 1 or 2 scaled and blended over it by its alpha; format 3
- * (TRANSPARENT) blends nothing.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 DVD subpicture (classes 38h and 88h): the
+ *          input image scaled into the output, in either 4:2:2 order, and
+ *          an overlay picture of format 1 or 2 scaled and blended over it
+ *          by its alpha; format 3 (TRANSPARENT) blends nothing.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

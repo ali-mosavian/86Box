@@ -1,10 +1,26 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Windows 2000/XP front end: the RM escapes NVIDIA's OpenGL driver makes through nv4_disp.dll (ExtEscape codes
-   7022h-702Bh, each passing one NVOS parameter block in and out at its exact size). 6.50 packs the 64-bit fields at
-   4 bytes and 29.57 and later at 8; the device call tells them apart. 72.14 returns no frame buffer pointer from
-   memory class 40h: VRAM is then mapped with escape 704Eh, and memory the legacy context DMA call refuses comes from
-   class 70h memory and escape 7054h, as its OpenGL driver does. The two-channel cases get a second channel in the
-   same client. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Windows 2000/XP front end: the RM escapes NVIDIA's OpenGL
+ *          driver makes through nv4_disp.dll (ExtEscape codes
+ *          7022h-702Bh, each passing one NVOS parameter block in and out
+ *          at its exact size). 6.50 packs the 64-bit fields at 4 bytes
+ *          and 29.57 and later at 8; the device call tells them apart.
+ *          72.14 returns no frame buffer pointer from memory class 40h:
+ *          VRAM is then mapped with escape 704Eh, and memory the legacy
+ *          context DMA call refuses comes from class 70h memory and
+ *          escape 7054h, as its OpenGL driver does. The two-channel cases
+ *          get a second channel in the same client.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <windows.h>
 #include "nvclass.h"
 

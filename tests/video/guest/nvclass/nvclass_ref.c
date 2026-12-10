@@ -1,7 +1,22 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* CPU reference of the 2D pixel pipeline, from doc/hardware/nvidia-nv15-2d.md: color formats and widening,
-   operations 0-5, ROP3 with patterns, chroma key, user clip, lines, triangles and rectangles. Where the document
-   leaves arithmetic open (beta blending, BETA4 rounding) the scripts compare with a tolerance and say so. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          CPU reference of the 2D pixel pipeline, from
+ *          doc/hardware/nvidia-nv15-2d.md: color formats and widening,
+ *          operations 0-5, ROP3 with patterns, chroma key, user clip,
+ *          lines, triangles and rectangles. Where the document leaves
+ *          arithmetic open (beta blending, BETA4 rounding) the scripts
+ *          compare with a tolerance and say so.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 static u32

@@ -1,23 +1,49 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Two-channel cases: two DMA channels of one client take turns on PGRAPH and PFIFO, as the display driver and an
-   OpenGL program do. They check what the chip and NVIDIA's RM keep apart per channel, and what the RM does when a
-   channel or the client goes. The second channel comes from the front end (nvc_channel); the core keeps each
-   channel's objects apart.
-
-   Driver facts the cases follow (XP 29.57 nv4_mini, NVIDIA's own names):
-   - nvHalGrUnloadChannelContext_NV04 / nvHalGrLoadChannelContext_NV04 save and load the 2D state of a channel at
-     every PGRAPH context switch: the colour registers, vertex RAM (400400h-4004FCh), the XY logic of image
-     transfers and the rest of 322 words. A drawing begun in one channel finishes right after another channel drew.
-   - nvHalGrInitCelsius_NV10 clears a channel's saved Celsius context when the channel's first Celsius object is
-     made (5.32 and 71.86 do the same); nvHalGrLoadHW loads it at the next context switch. A fresh channel starts
-     with the logic op off whatever an earlier channel left.
-   - RmFreeClient idles every channel of the client (RmIdleClient). nvHalFifoIdleChannel_NV04/_NV10 switch CACHE1
-     to a channel by hand when it is a DMA channel with work pending that is not in CACHE1;
-     nvHalFifoContextSwitch_NV04/_NV10 then clear CACHE1_DMA_CTL (3230h) bit 31 and wait for the chip to set it
-     with the pusher off. 29.57 polls for good; 71.84, 71.86, 71.89 and 72.14 give up after 200,000 polls paced
-     by PTIMER (45.23's code has a bound too); 3.68, 5.32 and 6.50 have no such wait.
-   Method numbers: doc/hardware/nvidia-nv15-2d.md (5Ch, 5Eh, 61h, 4Ah) and nvidia-nv15-celsius.md (56h, 96h);
-   context switching: nvidia-nv15-pgraph.md. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Two-channel cases: two DMA channels of one client take turns
+ *          on PGRAPH and PFIFO, as the display driver and an OpenGL
+ *          program do. They check what the chip and NVIDIA's RM keep
+ *          apart per channel, and what the RM does when a channel or the
+ *          client goes. The second channel comes from the front end
+ *          (nvc_channel); the core keeps each channel's objects apart.
+ *
+ *          Driver facts the cases follow (XP 29.57 nv4_mini, NVIDIA's own
+ *          names):
+ *          - nvHalGrUnloadChannelContext_NV04 /
+ *            nvHalGrLoadChannelContext_NV04 save and load the 2D state of
+ *            a channel at every PGRAPH context switch: the colour
+ *            registers, vertex RAM (400400h-4004FCh), the XY logic of
+ *            image transfers and the rest of 322 words. A drawing begun
+ *            in one channel finishes right after another channel drew.
+ *          - nvHalGrInitCelsius_NV10 clears a channel's saved Celsius
+ *            context when the channel's first Celsius object is made
+ *            (5.32 and 71.86 do the same); nvHalGrLoadHW loads it at the
+ *            next context switch. A fresh channel starts with the logic
+ *            op off whatever an earlier channel left.
+ *          - RmFreeClient idles every channel of the client
+ *            (RmIdleClient). nvHalFifoIdleChannel_NV04/_NV10 switch
+ *            CACHE1 to a channel by hand when it is a DMA channel with
+ *            work pending that is not in CACHE1;
+ *            nvHalFifoContextSwitch_NV04/_NV10 then clear CACHE1_DMA_CTL
+ *            (3230h) bit 31 and wait for the chip to set it with the
+ *            pusher off. 29.57 polls for good; 71.84, 71.86, 71.89 and
+ *            72.14 give up after 200,000 polls paced by PTIMER (45.23's
+ *            code has a bound too); 3.68, 5.32 and 6.50 have no such
+ *            wait.
+ *          Method numbers: doc/hardware/nvidia-nv15-2d.md (5Ch, 5Eh, 61h,
+ *          4Ah) and nvidia-nv15-celsius.md (56h, 96h); context switching:
+ *          nvidia-nv15-pgraph.md.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 #define OBJ  0 /* the drawing object */

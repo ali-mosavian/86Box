@@ -1,14 +1,26 @@
 /*
- * 86Box NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer over
- * VRAM, the guard of the CPU's access to it, and every draw the chip makes
- * through it, 2D and 3D, with the PGRAPH time Celsius drawing takes.
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * System memory and AGP bytes move through the chip's DMA engine, the
- * traced bus functions of vid_nv_dma.c, which fetch and store them as they
- * are: no pixel conversion or ROP happens on their way. gfx3d moves them
- * between that staging memory, host data in caller memory, and VRAM, and
- * does all the conversion. No gfx3d memory is laid over guest RAM.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer
+ *          over VRAM, the guard of the CPU's access to it, and every draw
+ *          the chip makes through it, 2D and 3D, with the PGRAPH time
+ *          Celsius drawing takes.
+ *
+ *          System memory and AGP bytes move through the chip's DMA
+ *          engine, the traced bus functions of vid_nv_dma.c, which fetch
+ *          and store them as they are: no pixel conversion or ROP happens
+ *          on their way. gfx3d moves them between that staging memory,
+ *          host data in caller memory, and VRAM, and does all the
+ *          conversion. No gfx3d memory is laid over guest RAM.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stdint.h>

@@ -1,11 +1,29 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's display cases: the vertical blank interrupt (PCRTC on NV4 and later, PGRAPH on the RIVA 128), PCRTC START,
-   CONFIG and the raster registers, the overlay's buffer interrupts (PVIDEO on the NV10 family, PRAMDAC on NV3 to
-   NV5), the cursor address and sync registers, and the VGA registers NVIDIA's chips extend: locks, the attribute
-   flip-flop, banks, the port and memory aliases in BAR0, the second DDC bus; on the RIVA 128 also BAR1 against the
-   banked window and the standard registers' read-back. They cover the pcrtc, pvideo, cursor and vga rows of
-   tests/video/guest/nvidia-matrix.tsv that greg owns (row ids in each case's comment). Called from nvr_run_registers
-   (nvreg.c) with no driver bound, over the console's VGA text mode; each case puts back what it changes. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's display cases: the vertical blank interrupt (PCRTC on
+ *          NV4 and later, PGRAPH on the RIVA 128), PCRTC START, CONFIG
+ *          and the raster registers, the overlay's buffer interrupts
+ *          (PVIDEO on the NV10 family, PRAMDAC on NV3 to NV5), the cursor
+ *          address and sync registers, and the VGA registers NVIDIA's
+ *          chips extend: locks, the attribute flip-flop, banks, the port
+ *          and memory aliases in BAR0, the second DDC bus; on the RIVA
+ *          128 also BAR1 against the banked window and the standard
+ *          registers' read-back. They cover the pcrtc, pvideo, cursor and
+ *          vga rows of tests/video/guest/nvidia-matrix.tsv that greg owns
+ *          (row ids in each case's comment). Called from
+ *          nvr_run_registers (nvreg.c) with no driver bound, over the
+ *          console's VGA text mode; each case puts back what it changes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 /* Waits until the display is active (3DAh bits 0 and 3 clear), bounded by a count of port reads. */

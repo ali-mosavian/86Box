@@ -1,12 +1,27 @@
 /*
- * 86Box NVIDIA NV3, NV4 and NV5 video overlay (PVIDEO in the PRAMDAC's page).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * One window from two buffers. Each buffer has an in-use bit in OE_STATE (the overlay engine's) and one in SU_STATE
- * (the driver's): the driver hands a buffer over by making them equal, the engine hands it back by making them differ,
- * with a toggle of its notify bit and the interrupt, once it has shown the buffer for a frame. OE_STATE bit 24 is the
- * buffer shown last, the engine's and the driver's to write: the other one is next. The buffer on screen stays there
- * until the next is handed over.
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3, NV4 and NV5 video overlay (PVIDEO in the PRAMDAC's
+ *          page).
+ *
+ *          One window from two buffers. Each buffer has an in-use bit in
+ *          OE_STATE (the overlay engine's) and one in SU_STATE (the
+ *          driver's): the driver hands a buffer over by making them
+ *          equal, the engine hands it back by making them differ, with a
+ *          toggle of its notify bit and the interrupt, once it has shown
+ *          the buffer for a frame. OE_STATE bit 24 is the buffer shown
+ *          last, the engine's and the driver's to write: the other one is
+ *          next. The buffer on screen stays there until the next is
+ *          handed over.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -1,7 +1,22 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg: register-level guest cases for NVIDIA's RIVA 128 to GeForce2 GTS, for the gaps no class object reaches
-   (PMC, PFB, PBUS, CRTC and PGRAPH registers driven directly). The platform layer (nvreg_linux.c) maps BAR0 and
-   BAR1 and gives port access; the cases (nvreg.c) use only what this header declares. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg: register-level guest cases for NVIDIA's RIVA 128 to
+ *          GeForce2 GTS, for the gaps no class object reaches (PMC, PFB,
+ *          PBUS, CRTC and PGRAPH registers driven directly). The platform
+ *          layer (nvreg_linux.c) maps BAR0 and BAR1 and gives port
+ *          access; the cases (nvreg.c) use only what this header
+ *          declares.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef NVREG_H
 #define NVREG_H
 

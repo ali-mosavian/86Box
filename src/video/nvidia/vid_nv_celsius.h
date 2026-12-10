@@ -1,7 +1,18 @@
 /*
- * 86Box NVIDIA NV10 and NV15 Celsius (class 56h/96h) method offsets and values.
- * Also the PGRAPH registers and PIPE words that hold Celsius state.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV10 and NV15 Celsius (class 56h/96h) method offsets
+ *          and values. Also the PGRAPH registers and PIPE words that hold
+ *          Celsius state.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_CELSIUS_H
 #define VIDEO_NV_CELSIUS_H

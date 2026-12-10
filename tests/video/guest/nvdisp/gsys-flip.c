@@ -1,23 +1,45 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-flip: page flips through DirectDraw (matrix rows of the display and PCRTC areas). In an exclusive full-screen
-   640x480x16 mode the program flips a chain of three buffers, each its own colour and carrying the step marker.
-   NVIDIA's drivers point the CRTC at the new buffer for the next frame: PCRTC START 600800h on the TNT and later
-   (XP 29.57 nvFlipPrimary, VBlankUpdateFlip), with CONFIG 600804h bit 1 latching it at horizontal sync instead of
-   vertical sync (45.23 and 71.89 Direct3D flips), and CR0C/CR0D/CR19 on the RIVA 128 (NT4 nv3_mini
-   fbUpdateCrtcStart). Each shot must show one buffer whole.
-
-   Steps (marker program 6, GSYS_SHOT):
-     1  the front buffer, red
-     2  after a flip: the second buffer, green
-     3  after a flip: the third, blue
-     4  after a flip: the first again, still red (only its marker repainted)
-     5  after a flip with DDFLIP_NOVSYNC (the driver may refuse it: then DDFLIP_WAIT), the second again, green
-     7  no flip chain (the log says why)
-
-   Before it frees the chain the program flips back to the first buffer, the one GDI draws on. Left to DirectDraw,
-   the release queues that flip for the next vblank and frees the flip object before it: Windows 98 5.32's RM then
-   drops the flip, and the display stays on a freed back buffer. Each flip waits for two vertical blanks after its
-   flip status: 5.32's status reports a vsync flip done at once. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-flip: page flips through DirectDraw (matrix rows of the
+ *          display and PCRTC areas). In an exclusive full-screen
+ *          640x480x16 mode the program flips a chain of three buffers,
+ *          each its own colour and carrying the step marker. NVIDIA's
+ *          drivers point the CRTC at the new buffer for the next frame:
+ *          PCRTC START 600800h on the TNT and later (XP 29.57
+ *          nvFlipPrimary, VBlankUpdateFlip), with CONFIG 600804h bit 1
+ *          latching it at horizontal sync instead of vertical sync (45.23
+ *          and 71.89 Direct3D flips), and CR0C/CR0D/CR19 on the RIVA 128
+ *          (NT4 nv3_mini fbUpdateCrtcStart). Each shot must show one
+ *          buffer whole.
+ *
+ *          Steps (marker program 6, GSYS_SHOT):
+ *            1  the front buffer, red
+ *            2  after a flip: the second buffer, green
+ *            3  after a flip: the third, blue
+ *            4  after a flip: the first again, still red (only its marker
+ *               repainted)
+ *            5  after a flip with DDFLIP_NOVSYNC (the driver may refuse
+ *               it: then DDFLIP_WAIT), the second again, green
+ *            7  no flip chain (the log says why)
+ *
+ *          Before it frees the chain the program flips back to the first
+ *          buffer, the one GDI draws on. Left to DirectDraw, the release
+ *          queues that flip for the next vblank and frees the flip object
+ *          before it: Windows 98 5.32's RM then drops the flip, and the
+ *          display stays on a freed back buffer. Each flip waits for two
+ *          vertical blanks after its flip status: 5.32's status reports a
+ *          vsync flip done at once.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"

@@ -1,20 +1,46 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-xv: one YUY2 or YV12 picture through an Xv overlay adaptor (gap V4 on Linux; NVIDIA's 71.86 X driver on the
-   TNT has "NV04 Video Overlay"). The picture is gsys-ovl's 128x96 source (stripes, a hard edge both ways, colour
-   bars), shown in a window at (64,64). NVIDIA's resource manager turns the PVIDEO filters on and sets a buffer's
-   OFFSET bit 5 for a source that starts half a line down; the emulator's screen and NV4_TRACE show what the chip did.
-
-   gsys-xv ADAPTOR SRC_Y SRC_H DST_W DST_H [YV12] [ATTRIBUTE=VALUE]: ADAPTOR is part of the adaptor's name; YV12 the
-   planar format (its chroma per 2x2 block) in place of YUY2, which shows whether the driver gives the GeForce's
-   PVIDEO a planar buffer (FORMAT bit 0, UVPLANE 8800h) or packs it; ATTRIBUTE a port attribute set first if the
-   port has it (XV_ITURBT_709=1: the BT.709 matrix, PVIDEO FORMAT bit 24 on the GeForce). Prints "ready" once the
-   image is up, then keeps it there until killed. Xlib and Xv are declared here, so it builds without their headers:
-   gcc -O -o gsys-xv gsys-xv.c /usr/lib/libXv.so.1 /usr/lib/libX11.so.6 (the Linux job builds it in the guest).
-
-   gsys-xv settle: returns once the screen shows what was drawn, for the job's shots. With X up, a GetImage of one
-   root pixel makes the X driver finish its drawing first; then three vertical retraces start (port 3DAh bit 3,
-   as root), so the frame scanned between the second and third began after the drawing. A mode or VT switch can
-   hold the first retrace back by up to a frame of 2048 lines (a VT written below the current line). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-xv: one YUY2 or YV12 picture through an Xv overlay
+ *          adaptor (gap V4 on Linux; NVIDIA's 71.86 X driver on the TNT
+ *          has "NV04 Video Overlay"). The picture is gsys-ovl's 128x96
+ *          source (stripes, a hard edge both ways, colour bars), shown in
+ *          a window at (64,64). NVIDIA's resource manager turns the
+ *          PVIDEO filters on and sets a buffer's OFFSET bit 5 for a
+ *          source that starts half a line down; the emulator's screen and
+ *          NV4_TRACE show what the chip did.
+ *
+ *          gsys-xv ADAPTOR SRC_Y SRC_H DST_W DST_H [YV12]
+ *          [ATTRIBUTE=VALUE]: ADAPTOR is part of the adaptor's name; YV12
+ *          the planar format (its chroma per 2x2 block) in place of YUY2,
+ *          which shows whether the driver gives the GeForce's PVIDEO a
+ *          planar buffer (FORMAT bit 0, UVPLANE 8800h) or packs it;
+ *          ATTRIBUTE a port attribute set first if the port has it
+ *          (XV_ITURBT_709=1: the BT.709 matrix, PVIDEO FORMAT bit 24 on
+ *          the GeForce). Prints "ready" once the image is up, then keeps
+ *          it there until killed. Xlib and Xv are declared here, so it
+ *          builds without their headers: gcc -O -o gsys-xv gsys-xv.c
+ *          /usr/lib/libXv.so.1 /usr/lib/libX11.so.6 (the Linux job builds
+ *          it in the guest).
+ *
+ *          gsys-xv settle: returns once the screen shows what was drawn,
+ *          for the job's shots. With X up, a GetImage of one root pixel
+ *          makes the X driver finish its drawing first; then three
+ *          vertical retraces start (port 3DAh bit 3, as root), so the
+ *          frame scanned between the second and third began after the
+ *          drawing. A mode or VT switch can hold the first retrace back
+ *          by up to a frame of 2048 lines (a VT written below the current
+ *          line).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

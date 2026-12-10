@@ -1,15 +1,35 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-vbe: a DOS program that gsys-desk runs in a full-screen DOS box, so that NVIDIA's video BIOS, not the
-   program, programs the chip: a .COM built with gcc -m16, no C library, BIOS and DOS calls only. It asks VBE for
-   mode 101h (640x480, 8 bits), a logical line of 1024 pixels (4F06h) and the display start (3, 2) (4F07h): the BIOS
-   writes the CRTC start address (CR0C, CR0D, CR19) and the pixel pan (AR13), which the chip applies to extended
-   scanout as whole bytes (matrix rows VGA007, DSP010). It paints the nvdisp step marker (program 7, step 3, shot)
-   at the panned origin and red in the columns and lines the pan hides, waits for a key (the host's F9 after its
-   screenshot) and goes back to text mode 3. Each call's AX goes to GSYS-VBE.LOG in the directory its command line
-   names. Windows takes the box from the desktop into VGA modes and back (rows DSP019, DSP020).
-
-   Sources: VESA BIOS Extension 2.0 (functions 4F00h-4F07h), the IBM VGA BIOS (INT 10h 00h, 1010h), DOS INT 21h
-   (3Ch, 40h, 3Eh, 4Ch, 68h), INT 16h 00h. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-vbe: a DOS program that gsys-desk runs in a full-screen
+ *          DOS box, so that NVIDIA's video BIOS, not the program,
+ *          programs the chip: a .COM built with gcc -m16, no C library,
+ *          BIOS and DOS calls only. It asks VBE for mode 101h (640x480, 8
+ *          bits), a logical line of 1024 pixels (4F06h) and the display
+ *          start (3, 2) (4F07h): the BIOS writes the CRTC start address
+ *          (CR0C, CR0D, CR19) and the pixel pan (AR13), which the chip
+ *          applies to extended scanout as whole bytes (matrix rows
+ *          VGA007, DSP010). It paints the nvdisp step marker (program 7,
+ *          step 3, shot) at the panned origin and red in the columns and
+ *          lines the pan hides, waits for a key (the host's F9 after its
+ *          screenshot) and goes back to text mode 3. Each call's AX goes
+ *          to GSYS-VBE.LOG in the directory its command line names.
+ *          Windows takes the box from the desktop into VGA modes and back
+ *          (rows DSP019, DSP020).
+ *
+ *          Sources: VESA BIOS Extension 2.0 (functions 4F00h-4F07h), the
+ *          IBM VGA BIOS (INT 10h 00h, 1010h), DOS INT 21h (3Ch, 40h, 3Eh,
+ *          4Ch, 68h), INT 16h 00h.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 
 typedef unsigned char  u8;
 typedef unsigned short u16;

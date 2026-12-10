@@ -1,7 +1,19 @@
 /*
- * 86Box NVIDIA NV10 and NV15 Celsius vertex pipeline: transform, lighting, texture coordinates, fog, vertex colour,
- * culling and clipping, into the window vertices gfx3d draws. It computes vertices and draws no pixels.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV10 and NV15 Celsius vertex pipeline: transform,
+ *          lighting, texture coordinates, fog, vertex colour, culling and
+ *          clipping, into the window vertices gfx3d draws. It computes
+ *          vertices and draws no pixels.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stdint.h>

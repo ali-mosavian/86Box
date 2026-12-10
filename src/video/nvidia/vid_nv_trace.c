@@ -1,15 +1,27 @@
 /*
- * 86Box NVIDIA device input recording and replay.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * A recording is two gzip streams. The host stream holds accesses, timer and
- * vblank events in the order the device saw them, each with its TSC. The
- * device stream holds what the device itself asked for, in its own order:
- * DMA read data and digests.
+ *          This file is part of the 86Box distribution.
  *
- * NV_TRACE_REBASELINE=<prefix> replays a recording and writes its device
- * stream anew as <prefix>.device.gz: the DMA reads as recorded, and the
- * digests this device takes in place of the recorded ones.
+ *          NVIDIA device input recording and replay.
+ *
+ *          A recording is two gzip streams. The host stream holds
+ *          accesses, timer and vblank events in the order the device saw
+ *          them, each with its TSC. The device stream holds what the
+ *          device itself asked for, in its own order: DMA read data and
+ *          digests.
+ *
+ *          NV_TRACE_REBASELINE=<prefix> replays a recording and writes
+ *          its device stream anew as <prefix>.device.gz: the DMA reads as
+ *          recorded, and the digests this device takes in place of the
+ *          recorded ones.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdarg.h>
 #include <stdint.h>

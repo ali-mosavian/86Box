@@ -1,18 +1,38 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-pwr: standby and resume (gap F2). XP 29.57's resource manager (mcPowerEnterL1/L2/L3, from NVSetPowerState
-   for VideoPowerStandBy, Suspend and Off) ends with PCI power state D3 written through BAR0's mirror of
-   configuration space (1864h |= 3), and mcPowerResume works through BAR0 until it clears those bits last. The program
-   logs the system's sleep states, then asks for standby: SetSuspendState(FALSE, TRUE, FALSE) from powrprof.dll
-   (SE_SHUTDOWN_NAME enabled first on NT), else SetSystemPowerState(TRUE, TRUE). The host wakes the machine once it
-   sleeps; the call then returns and the program shows the next step, unless the resume hung. XP shows its Welcome
-   screen over the program after a resume while the global power policy asks for a password (EnablePasswordLogon),
-   so the program clears that flag first (powrprof.dll ReadGlobalPwrPolicy / WriteGlobalPwrPolicy). XP with the
-   Welcome screen on still shows it after a resume, so there the "back from standby" log line is the evidence.
-
-   Steps (marker program 4):
-     1  GSYS_SLEEP: before standby; F9 asks for it
-     2  GSYS_SHOT: back from standby
-     7  GSYS_SHOT: the system refused standby (the log says how) */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-pwr: standby and resume (gap F2). XP 29.57's resource
+ *          manager (mcPowerEnterL1/L2/L3, from NVSetPowerState for
+ *          VideoPowerStandBy, Suspend and Off) ends with PCI power state
+ *          D3 written through BAR0's mirror of configuration space (1864h
+ *          |= 3), and mcPowerResume works through BAR0 until it clears
+ *          those bits last. The program logs the system's sleep states,
+ *          then asks for standby: SetSuspendState(FALSE, TRUE, FALSE)
+ *          from powrprof.dll (SE_SHUTDOWN_NAME enabled first on NT), else
+ *          SetSystemPowerState(TRUE, TRUE). The host wakes the machine
+ *          once it sleeps; the call then returns and the program shows
+ *          the next step, unless the resume hung. XP shows its Welcome
+ *          screen over the program after a resume while the global power
+ *          policy asks for a password (EnablePasswordLogon), so the
+ *          program clears that flag first (powrprof.dll
+ *          ReadGlobalPwrPolicy / WriteGlobalPwrPolicy). XP with the
+ *          Welcome screen on still shows it after a resume, so there the
+ *          "back from standby" log line is the evidence.
+ *
+ *          Steps (marker program 4):
+ *            1  GSYS_SLEEP: before standby; F9 asks for it
+ *            2  GSYS_SHOT: back from standby
+ *            7  GSYS_SHOT: the system refused standby (the log says how)
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "gsys.h"
 #include <powrprof.h>
 

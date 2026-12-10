@@ -1,6 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Core of the guest class tests: logging, objects, method submission, notifier syncs, targets, comparison and BMP
-   output. It uses no C library so the Windows builds run on Windows 98 and XP alike. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Core of the guest class tests: logging, objects, method
+ *          submission, notifier syncs, targets, comparison and BMP
+ *          output. It uses no C library so the Windows builds run on
+ *          Windows 98 and XP alike.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 /* ---- formatting and memory ---- */

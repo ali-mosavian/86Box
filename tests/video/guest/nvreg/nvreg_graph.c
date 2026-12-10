@@ -1,8 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's PGRAPH cases: interrupt enables, the DEBUG_3 checks (data, DMA, state, forced failure, alternate classes),
-   the context registers and the NV10 family's status and queue registers, and the RIVA 128's PGRAPH registers. They
-   cover the pgraph and common rows of tests/video/guest/nvidia-matrix.tsv that greg owns (row ids in each case's
-   comment). Called from nvr_run_registers (nvreg.c); each case puts back what it changes. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's PGRAPH cases: interrupt enables, the DEBUG_3 checks
+ *          (data, DMA, state, forced failure, alternate classes), the
+ *          context registers and the NV10 family's status and queue
+ *          registers, and the RIVA 128's PGRAPH registers. They cover the
+ *          pgraph and common rows of tests/video/guest/nvidia-matrix.tsv
+ *          that greg owns (row ids in each case's comment). Called from
+ *          nvr_run_registers (nvreg.c); each case puts back what it
+ *          changes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 #define I_CLIP 0x12000u

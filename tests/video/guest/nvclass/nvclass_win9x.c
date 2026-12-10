@@ -1,9 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Windows 95/98 front end for NV4 and later: the RM calls Detonator and ForceWare make through NvIoControl in
-   nvarch32.dll (function number, parameter block; the RM writes its status into the block). The sequence copies
-   the OpenGL driver's start-up: root, device, frame buffer memory, context DMAs over a VirtualAlloc push buffer,
-   a DMA channel (class 6Eh, else 6Ch) and objects allocated in it. The two-channel cases get a second channel in
-   the same client. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Windows 95/98 front end for NV4 and later: the RM calls
+ *          Detonator and ForceWare make through NvIoControl in
+ *          nvarch32.dll (function number, parameter block; the RM writes
+ *          its status into the block). The sequence copies the OpenGL
+ *          driver's start-up: root, device, frame buffer memory, context
+ *          DMAs over a VirtualAlloc push buffer, a DMA channel (class
+ *          6Eh, else 6Ch) and objects allocated in it. The two-channel
+ *          cases get a second channel in the same client.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <windows.h>
 #include <ddraw.h>
 #include "nvclass.h"

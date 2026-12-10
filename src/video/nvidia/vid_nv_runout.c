@@ -1,11 +1,23 @@
 /*
- * 86Box NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) PFIFO runout: the RAMRO
- * ring of refused PIO accesses, its pointers, RUNOUT_STATUS and the entries
- * it writes to instance memory. The entry format is envytools' NV1_RAMRO
- * (rnndb/fifo/nv1_pfifo.xml, checked by hwtest/pfifo.cc on NV1 and NV3);
- * NVIDIA's Linux 71.86 runout handler (nv-kernel) decodes the same words on
- * NV4 to NV15, and nv4ref.h gives NV4's pointer widths.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) PFIFO runout: the
+ *          RAMRO ring of refused PIO accesses, its pointers,
+ *          RUNOUT_STATUS and the entries it writes to instance memory.
+ *          The entry format is envytools' NV1_RAMRO
+ *          (rnndb/fifo/nv1_pfifo.xml, checked by hwtest/pfifo.cc on NV1
+ *          and NV3); NVIDIA's Linux 71.86 runout handler (nv-kernel)
+ *          decodes the same words on NV4 to NV15, and nv4ref.h gives
+ *          NV4's pointer widths.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

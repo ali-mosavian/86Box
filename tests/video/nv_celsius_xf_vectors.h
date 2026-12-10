@@ -1,6 +1,20 @@
-/* NV.CelsiusXf vectors: { seed, refused, line, triangles, lines, hash of what was drawn }. Recorded from
-   the C++ Celsius vertex pipeline and again where a fix changed what it draws; see
-   vid_nv_celsius_xf_test.c. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NV.CelsiusXf vectors: { seed, refused, line, triangles, lines,
+ *          hash of what was drawn }. Recorded from the C++ Celsius vertex
+ *          pipeline and again where a fix changed what it draws; see
+ *          vid_nv_celsius_xf_test.c.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 static const nv_xf_vector_t nv_xf_vectors[] = {
     { 0x8e608da5, 0, 1, 0, 1, 0xc2751ce7926b2a84ull },
     { 0x65582baf, 0, 0, 0, 0, 0xcbf29ce484222325ull },

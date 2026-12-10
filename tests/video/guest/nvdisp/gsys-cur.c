@@ -1,16 +1,38 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-cur: inverting mouse pointers (gap V1). A monochrome pointer's pixels with AND = 1 and XOR = 1 invert the
-   screen. XP 29.57's nv4_disp.dll (Nv1BppToHw16BppCursor, from NVSetPointerShapeOn16BppHwMode for cursor classes
-   46h, 49h and 67h, and from NVSetPointerShapeOn32BppHwMode for class 7Ch when a pointer has such pixels) writes
-   them as A1R5G5B5 7FFFh with the alpha bit clear; AND = 1, XOR = 0 becomes 0000h (transparent), AND = 0 becomes
-   8000h | colour (opaque). The pointer sits at the screen's centre throughout; the host's screenshots show it.
-
-   Steps (marker program 1, all GSYS_SHOT):
-     1  white screen, the system I-beam (IDC_IBEAM): on white its inverting pixels must show black
-     2  white screen, a 32x32 pointer, hot spot top left: rows 0-15 inverting (black on white), rows 16-31 opaque
-        black in columns 0-15 (shows the pointer is there), transparent in columns 16-31
-     3  black screen, the same pointer: rows 0-15 must show white, the rest black
-     4  as 1, with XP's pointer shadow (SPI_SETCURSORSHADOW) off, where the system has it */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-cur: inverting mouse pointers (gap V1). A monochrome
+ *          pointer's pixels with AND = 1 and XOR = 1 invert the screen.
+ *          XP 29.57's nv4_disp.dll (Nv1BppToHw16BppCursor, from
+ *          NVSetPointerShapeOn16BppHwMode for cursor classes 46h, 49h and
+ *          67h, and from NVSetPointerShapeOn32BppHwMode for class 7Ch
+ *          when a pointer has such pixels) writes them as A1R5G5B5 7FFFh
+ *          with the alpha bit clear; AND = 1, XOR = 0 becomes 0000h
+ *          (transparent), AND = 0 becomes 8000h | colour (opaque). The
+ *          pointer sits at the screen's centre throughout; the host's
+ *          screenshots show it.
+ *
+ *          Steps (marker program 1, all GSYS_SHOT):
+ *            1  white screen, the system I-beam (IDC_IBEAM): on white its
+ *               inverting pixels must show black
+ *            2  white screen, a 32x32 pointer, hot spot top left: rows
+ *               0-15 inverting (black on white), rows 16-31 opaque black
+ *               in columns 0-15 (shows the pointer is there), transparent
+ *               in columns 16-31
+ *            3  black screen, the same pointer: rows 0-15 must show
+ *               white, the rest black
+ *            4  as 1, with XP's pointer shadow (SPI_SETCURSORSHADOW) off,
+ *               where the system has it
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "gsys.h"
 
 const char gsys_name[]  = "gsys-cur";

@@ -1,31 +1,64 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-mode: mode sets through ChangeDisplaySettings and what the driver shows in them (matrix rows of the display,
-   PRAMDAC, VGA and cursor areas). NVIDIA's resource managers set a mode through CR28 (1, 2, 3: 8, 16, 32 bits), the
-   PRAMDAC's GENERAL_CONTROL 680600h (bit 20 the 8-bit DAC, bit 12 RGB565, bits 5:4 pixels through the palette) and
-   PLL_COEFF_SELECT 68050Ch, and the CRTC (XP 29.57 dacSetModeMulti, dacProgramCRTC). A gamma ramp loads the palette
-   as three per-component tables (29.57 nvSetDeviceGammaRamp, dacProgramLUT). A double-scanned mode sets CR09 bit 7
-   and the cursor's double-scan bit, CR31 bit 1 or CURSOR_CONFIG 600810h bit 4 (29.57 dacProgramCRTC; nouveau's
-   crtc.c and xf86-video-nv's nv_dac.c set the same bits for a V_DBLSCAN mode and give the cursor position in the
-   mode's lines). The host's screenshots show the result, NV4_TRACE the register writes.
-
-   First the program logs the modes the driver lists and the monitor's EDID as the system stored it: XP keeps it in
-   Enum\DISPLAY\<monitor>\<instance>\Device Parameters\EDID (VideoPortDDCMonitorHelper reads it through the
-   driver's CR3F/CR3E bus), Windows 98 under Enum\MONITOR.
-
-   Steps (marker program 5, GSYS_SHOT; a step whose mode the driver does not list is logged and left out):
-     1  640x480, 8 bits: 32 grey bars 80h-9Fh, then red 81h, green 82h, blue 83h and greys 1, 2, 3 from a logical
-        palette: an 8-bit DAC shows each value, a 6-bit one only multiples of 4
-     2  640x480, 16 bits: 64 green bars 4k+2 (each 6-bit green of RGB565; X1R5G5B5 shows 32 levels), 32 red and 32
-        blue bars 8k+4, 16 grey bars 16k+8, a grey 128 field below
-     3  the same with the gamma ramp out = in * in / 255 (black and white stay, so the marker does), and a pointer on
-        the field: rows 0-15 inverting, 16-31 white. The cursor goes on after the palette (the chip reference's model
-        choice): its inverting rows show 255 minus the ramped grey, its white stays 255
-     4  640x480, 32 bits: as 3
-     5  a double-scanned mode (the first listed of 320x240, 400x300, 320x200, 512x384 and 640x400, at 16 then 8 bits),
-        white, gsys-cur's block pointer (rows 0-15 inverting, 16-31 black on the left) at the mode's centre: with the
-        double-scan bit the cursor covers 32 of the mode's lines from there
-     6  1280x1024, 16 bits, as 2 (CR1A bit 2, LARGE_SCREEN, is clear at widths of 1280 and more)
-     7  back in the desktop mode */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-mode: mode sets through ChangeDisplaySettings and what
+ *          the driver shows in them (matrix rows of the display, PRAMDAC,
+ *          VGA and cursor areas). NVIDIA's resource managers set a mode
+ *          through CR28 (1, 2, 3: 8, 16, 32 bits), the PRAMDAC's
+ *          GENERAL_CONTROL 680600h (bit 20 the 8-bit DAC, bit 12 RGB565,
+ *          bits 5:4 pixels through the palette) and PLL_COEFF_SELECT
+ *          68050Ch, and the CRTC (XP 29.57 dacSetModeMulti,
+ *          dacProgramCRTC). A gamma ramp loads the palette as three
+ *          per-component tables (29.57 nvSetDeviceGammaRamp,
+ *          dacProgramLUT). A double-scanned mode sets CR09 bit 7 and the
+ *          cursor's double-scan bit, CR31 bit 1 or CURSOR_CONFIG 600810h
+ *          bit 4 (29.57 dacProgramCRTC; nouveau's crtc.c and
+ *          xf86-video-nv's nv_dac.c set the same bits for a V_DBLSCAN
+ *          mode and give the cursor position in the mode's lines). The
+ *          host's screenshots show the result, NV4_TRACE the register
+ *          writes.
+ *
+ *          First the program logs the modes the driver lists and the
+ *          monitor's EDID as the system stored it: XP keeps it in
+ *          Enum\DISPLAY\<monitor>\<instance>\Device Parameters\EDID
+ *          (VideoPortDDCMonitorHelper reads it through the driver's
+ *          CR3F/CR3E bus), Windows 98 under Enum\MONITOR.
+ *
+ *          Steps (marker program 5, GSYS_SHOT; a step whose mode the
+ *          driver does not list is logged and left out):
+ *            1  640x480, 8 bits: 32 grey bars 80h-9Fh, then red 81h,
+ *               green 82h, blue 83h and greys 1, 2, 3 from a logical
+ *               palette: an 8-bit DAC shows each value, a 6-bit one only
+ *               multiples of 4
+ *            2  640x480, 16 bits: 64 green bars 4k+2 (each 6-bit green of
+ *               RGB565; X1R5G5B5 shows 32 levels), 32 red and 32 blue
+ *               bars 8k+4, 16 grey bars 16k+8, a grey 128 field below
+ *            3  the same with the gamma ramp out = in * in / 255 (black
+ *               and white stay, so the marker does), and a pointer on the
+ *               field: rows 0-15 inverting, 16-31 white. The cursor goes
+ *               on after the palette (the chip reference's model choice):
+ *               its inverting rows show 255 minus the ramped grey, its
+ *               white stays 255
+ *            4  640x480, 32 bits: as 3
+ *            5  a double-scanned mode (the first listed of 320x240,
+ *               400x300, 320x200, 512x384 and 640x400, at 16 then 8
+ *               bits), white, gsys-cur's block pointer (rows 0-15
+ *               inverting, 16-31 black on the left) at the mode's centre:
+ *               with the double-scan bit the cursor covers 32 of the
+ *               mode's lines from there
+ *            6  1280x1024, 16 bits, as 2 (CR1A bit 2, LARGE_SCREEN, is
+ *               clear at widths of 1280 and more)
+ *            7  back in the desktop mode
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "gsys.h"
 
 const char gsys_name[]  = "gsys-mode";

@@ -1,10 +1,21 @@
 /*
- * 86Box NVIDIA RIVA 128 (NV3) PGRAPH: its registers, object contexts,
- * traps, interrupts, notifiers and DMA objects, and the guest time its work
- * takes. Register masks, resets and method processing follow envytools
- * (hwtest/pgraph_state.cc, hwtest/pgraph_mthd.cc, nvhw/pgraph.c); the classes'
- * methods are vid_nv3_classes.c's.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 (NV3) PGRAPH: its registers, object contexts,
+ *          traps, interrupts, notifiers and DMA objects, and the guest
+ *          time its work takes. Register masks, resets and method
+ *          processing follow envytools (hwtest/pgraph_state.cc,
+ *          hwtest/pgraph_mthd.cc, nvhw/pgraph.c); the classes' methods
+ *          are vid_nv3_classes.c's.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -1,10 +1,28 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's class cases: the 2D classes no NVIDIA resource manager gives a client, driven through a PIO channel of
-   nvreg's own (chan_open). The TNT's patchcord operation classes (10h, 11h, 13h, 15h, 64h-67h; every RM refuses
-   them), NV15's swizzled surface 9Eh (refused by every RM) and the NV10 family's alternative class IDs 82h, 67h, 87h
-   and 79h under DEBUG_3 bit 16 (refused too). They cover rows C2D001-C2D016, C2D057-C2D059 and C2D332-C2D335 of
-   tests/video/guest/nvidia-matrix.tsv. The expected results are envytools' hardware tests (hwtest/pgraph_class_op.cc,
-   pgraph_class_surf.cc, pgraph_mthd.h, pgraph_mthd_misc.cc, nvhw/pgraph_class.c); called from nvr_run_registers. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's class cases: the 2D classes no NVIDIA resource manager
+ *          gives a client, driven through a PIO channel of nvreg's own
+ *          (chan_open). The TNT's patchcord operation classes (10h, 11h,
+ *          13h, 15h, 64h-67h; every RM refuses them), NV15's swizzled
+ *          surface 9Eh (refused by every RM) and the NV10 family's
+ *          alternative class IDs 82h, 67h, 87h and 79h under DEBUG_3 bit
+ *          16 (refused too). They cover rows C2D001-C2D016, C2D057-C2D059
+ *          and C2D332-C2D335 of tests/video/guest/nvidia-matrix.tsv. The
+ *          expected results are envytools' hardware tests
+ *          (hwtest/pgraph_class_op.cc, pgraph_class_surf.cc,
+ *          pgraph_mthd.h, pgraph_mthd_misc.cc, nvhw/pgraph_class.c);
+ *          called from nvr_run_registers.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 #define I_DMA   0x12000u /* VRAM, base 0 */

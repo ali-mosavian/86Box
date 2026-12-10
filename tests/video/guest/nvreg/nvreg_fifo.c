@@ -1,8 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's PFIFO cases: the PIO pusher's refusals and the RAMRO runout ring, interrupt enables, CACHE1 registers, the
-   timeslice and the USER area, on the RIVA 128 (its own PFIFO) and on NV4 to NV15. They cover the pfifo rows of
-   tests/video/guest/nvidia-matrix.tsv (row ids in each case's comment) and the greg side of gap F4. Called from
-   nvr_run_registers (nvreg.c); each case puts back what it changes. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's PFIFO cases: the PIO pusher's refusals and the RAMRO
+ *          runout ring, interrupt enables, CACHE1 registers, the
+ *          timeslice and the USER area, on the RIVA 128 (its own PFIFO)
+ *          and on NV4 to NV15. They cover the pfifo rows of
+ *          tests/video/guest/nvidia-matrix.tsv (row ids in each case's
+ *          comment) and the greg side of gap F4. Called from
+ *          nvr_run_registers (nvreg.c); each case puts back what it
+ *          changes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 /* A channel's USER page: 64 KiB per channel, 8 KiB per subchannel. */

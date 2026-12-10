@@ -1,9 +1,20 @@
 /*
- * 86Box NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) PFIFO runout: the ring in
- * instance memory (RAMRO) where the PIO pusher logs each access it refuses.
- * NV3's PFIFO (vid_nv3_pfifo.c) and NV4's (vid_nv_pfifo.c) keep one each and
- * decide the reason; vid_nv_runout.c keeps the ring.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) PFIFO runout: the
+ *          ring in instance memory (RAMRO) where the PIO pusher logs each
+ *          access it refuses. NV3's PFIFO (vid_nv3_pfifo.c) and NV4's
+ *          (vid_nv_pfifo.c) keep one each and decide the reason;
+ *          vid_nv_runout.c keeps the ring.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_RUNOUT_H
 #define VIDEO_NV_RUNOUT_H

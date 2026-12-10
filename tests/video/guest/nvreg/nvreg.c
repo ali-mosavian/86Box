@@ -1,11 +1,30 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's cases: register-level checks of what NVIDIA's chips do where no class object reaches, each against a
-   stated source (envytools rnndb and hwtest, NVIDIA's own code: the board ROMs and riva_hw.c, nouveau). One RESULT
-   line per case: PASS, FAIL, INFO (the source leaves the outcome open; the value is logged) or SKIP.
-
-   Rows of the gap list: F3 (the DMA pusher's TLB), F5 (INTR_LN), F6 (PRAMIN_WR_PROT), F7 (NV15 128-bit DDR tile
-   swizzle), F8 (PBUS 1080h-10FFh), F9 (DEBUG_0 reset), F10 (NV5 DEBUG_3 bit 31 and PATCH_VALID), F11 (CR1C bit 7:
-   the ROM copy POST leaves at PRAMIN 0), V2 (TNT/TNT2 cursor in instance memory, nvr_cursor). Everything a case changes is put back before the next one. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's cases: register-level checks of what NVIDIA's chips do
+ *          where no class object reaches, each against a stated source
+ *          (envytools rnndb and hwtest, NVIDIA's own code: the board ROMs
+ *          and riva_hw.c, nouveau). One RESULT line per case: PASS, FAIL,
+ *          INFO (the source leaves the outcome open; the value is logged)
+ *          or SKIP.
+ *
+ *          Rows of the gap list: F3 (the DMA pusher's TLB), F5 (INTR_LN),
+ *          F6 (PRAMIN_WR_PROT), F7 (NV15 128-bit DDR tile swizzle), F8
+ *          (PBUS 1080h-10FFh), F9 (DEBUG_0 reset), F10 (NV5 DEBUG_3 bit
+ *          31 and PATCH_VALID), F11 (CR1C bit 7: the ROM copy POST leaves
+ *          at PRAMIN 0), V2 (TNT/TNT2 cursor in instance memory,
+ *          nvr_cursor). Everything a case changes is put back before the
+ *          next one.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 void

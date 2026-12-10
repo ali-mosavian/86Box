@@ -1,23 +1,48 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-desk: the display paths that gsys-ovl and gsys-mode have no marker steps left for (matrix rows of the PVIDEO,
-   VGA and display areas). A planar YV12 overlay: the GeForce's PVIDEO reads its chroma through UVPLANE_BASE, LIMIT
-   and OFFSET_BUFF (8800h-880Ch, 29.57 videoKickOffOverlay_NV10); the TNT drivers offer YV12 too and convert it. An
-   HD-sized YUY2 overlay: a driver that picks the ITU-R BT.709 matrix for HD video sets PVIDEO FORMAT bit 24. A
-   1600x1200 mode: its horizontal timings pass 255 characters, so the driver sets their bit 8 in CR2D (29.57
-   dacProgramCRTC). A full-screen DOS box: gsys-vbe.com asks the video BIOS's VBE for a mode wider than the screen
-   and pans it (CRTC start address and AR13), the box takes the chip into VGA modes and Windows gives it back to the
-   driver's mode when the box ends (Windows 98's display VxD, XP's NTVDM full screen).
-
-   Steps (marker program 7, GSYS_SHOT; a step the driver refuses is logged and left out):
-     1  a YV12 overlay of gsys_yuv.c's picture at twice its size at (64,64), as gsys-ovl's step 1 without a pointer
-     2  1600x1200, 16 bits: a white frame round a grey field
-     3  gsys-vbe.com's own marker, in VBE mode 101h panned to (3,2) of a 1024-pixel line (see gsys-vbe.c)
-     4  back on the desktop, in the driver's mode, after the DOS box
-     5  a 1280x720 YUY2 overlay of the picture scaled up, shown at (64,64) at half size (640x360), or narrower to
-        fit the screen (512x288 at 640x480)
-   On the RIVA 128 (vendor 12D2h) steps 1 and 5 are skipped, and the log says so: its overlay is the TNT's
-   (nvidia-nv3.md "Video overlay"), with neither the GeForce's UV plane nor its BT.709 bit, the two things they look
-   for. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-desk: the display paths that gsys-ovl and gsys-mode have
+ *          no marker steps left for (matrix rows of the PVIDEO, VGA and
+ *          display areas). A planar YV12 overlay: the GeForce's PVIDEO
+ *          reads its chroma through UVPLANE_BASE, LIMIT and OFFSET_BUFF
+ *          (8800h-880Ch, 29.57 videoKickOffOverlay_NV10); the TNT drivers
+ *          offer YV12 too and convert it. An HD-sized YUY2 overlay: a
+ *          driver that picks the ITU-R BT.709 matrix for HD video sets
+ *          PVIDEO FORMAT bit 24. A 1600x1200 mode: its horizontal timings
+ *          pass 255 characters, so the driver sets their bit 8 in CR2D
+ *          (29.57 dacProgramCRTC). A full-screen DOS box: gsys-vbe.com
+ *          asks the video BIOS's VBE for a mode wider than the screen and
+ *          pans it (CRTC start address and AR13), the box takes the chip
+ *          into VGA modes and Windows gives it back to the driver's mode
+ *          when the box ends (Windows 98's display VxD, XP's NTVDM full
+ *          screen).
+ *
+ *          Steps (marker program 7, GSYS_SHOT; a step the driver refuses
+ *          is logged and left out):
+ *            1  a YV12 overlay of gsys_yuv.c's picture at twice its size
+ *               at (64,64), as gsys-ovl's step 1 without a pointer
+ *            2  1600x1200, 16 bits: a white frame round a grey field
+ *            3  gsys-vbe.com's own marker, in VBE mode 101h panned to
+ *               (3,2) of a 1024-pixel line (see gsys-vbe.c)
+ *            4  back on the desktop, in the driver's mode, after the DOS
+ *               box
+ *            5  a 1280x720 YUY2 overlay of the picture scaled up, shown
+ *               at (64,64) at half size (640x360), or narrower to fit the
+ *               screen (512x288 at 640x480)
+ *          On the RIVA 128 (vendor 12D2h) steps 1 and 5 are skipped, and
+ *          the log says so: its overlay is the TNT's (nvidia-nv3.md
+ *          "Video overlay"), with neither the GeForce's UV plane nor its
+ *          BT.709 bit, the two things they look for.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"

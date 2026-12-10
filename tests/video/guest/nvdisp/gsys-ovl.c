@@ -1,30 +1,59 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* gsys-ovl: a DirectDraw YUY2 overlay shown at twice its size (gap V4, the TNT's PVIDEO overlay). NVIDIA's resource
-   managers turn the overlay's filters on (XP 29.57 videoInit_NV04: CONTROL_Y 680204h = 1, CONTROL_X 680208h = 110h,
-   CSC_ADJUST 68028Ch = 10000h) and set a buffer's OFFSET bit 5 (68021Ch, 680220h) when the source starts half a line
-   down (class047KickoffBuffer_NV04, point-in t with its 0.5 bit; of the drivers run, only XP 72.14 set it, and only
-   in the progressive steps). The host's screenshots show the overlay; NV4_TRACE shows the register writes.
-   IDirectDrawColorControl's brightness reaches the chip only as the three CSC offsets (680280h-680288h): 29.57's
-   ColourControl turns lBrightness into them on NV4 and NV5 and keeps contrast, hue and saturation in the driver.
-   Step 5 logs what the driver reports before the first Set: DirectDraw writes that back when the overlay hides.
-   A destination colour key (DDOVER_KEYDESTOVERRIDE) shows the overlay only where the screen holds the key: on the
-   GeForce PVIDEO FORMAT bit 20 with COLOR_KEY 008B00h, on the TNT OVERLAY 680244h bit 4 with KEY 680240h, the key
-   in the screen's pixel format (the chip references).
-
-   The source is the 128x96 test picture of gsys_yuv.c, shown at (64,64), 256x192.
-
-   Steps (marker program 3, GSYS_SHOT):
-     1  progressive, the whole source, and a pointer at screen (258,242), on the blue bar: rows 0-7 white, 8-15
-        black, the rest clear. The cursor goes on top of the overlay (the chip reference's model choice): those rows
-        show white and black there, not blue
-     2  progressive, the source from line 1 (a whole line down)
-     3  bob of the interleaved fields, even field (DDOVER_BOB | DDOVER_INTERLEAVED, Flip DDFLIP_EVEN)
-     4  the same, odd field (DDFLIP_ODD)
-     5  progressive again, IDirectDrawColorControl brightness 750 (DirectDraw's default)
-     6  the same, brightness 10000
-     7  (after 4, at the driver's first brightness) the window teal (0,128,128) on the overlay's left half and white
-        on its right, the overlay keyed to teal: it shows on the left half only (skipped at 8 bits)
-     0  no overlay (the log says why) */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          gsys-ovl: a DirectDraw YUY2 overlay shown at twice its size
+ *          (gap V4, the TNT's PVIDEO overlay). NVIDIA's resource managers
+ *          turn the overlay's filters on (XP 29.57 videoInit_NV04:
+ *          CONTROL_Y 680204h = 1, CONTROL_X 680208h = 110h, CSC_ADJUST
+ *          68028Ch = 10000h) and set a buffer's OFFSET bit 5 (68021Ch,
+ *          680220h) when the source starts half a line down
+ *          (class047KickoffBuffer_NV04, point-in t with its 0.5 bit; of
+ *          the drivers run, only XP 72.14 set it, and only in the
+ *          progressive steps). The host's screenshots show the overlay;
+ *          NV4_TRACE shows the register writes. IDirectDrawColorControl's
+ *          brightness reaches the chip only as the three CSC offsets
+ *          (680280h-680288h): 29.57's ColourControl turns lBrightness
+ *          into them on NV4 and NV5 and keeps contrast, hue and
+ *          saturation in the driver. Step 5 logs what the driver reports
+ *          before the first Set: DirectDraw writes that back when the
+ *          overlay hides. A destination colour key
+ *          (DDOVER_KEYDESTOVERRIDE) shows the overlay only where the
+ *          screen holds the key: on the GeForce PVIDEO FORMAT bit 20 with
+ *          COLOR_KEY 008B00h, on the TNT OVERLAY 680244h bit 4 with KEY
+ *          680240h, the key in the screen's pixel format (the chip
+ *          references).
+ *
+ *          The source is the 128x96 test picture of gsys_yuv.c, shown at
+ *          (64,64), 256x192.
+ *
+ *          Steps (marker program 3, GSYS_SHOT):
+ *            1  progressive, the whole source, and a pointer at screen
+ *               (258,242), on the blue bar: rows 0-7 white, 8-15 black,
+ *               the rest clear. The cursor goes on top of the overlay
+ *               (the chip reference's model choice): those rows show
+ *               white and black there, not blue
+ *            2  progressive, the source from line 1 (a whole line down)
+ *            3  bob of the interleaved fields, even field (DDOVER_BOB |
+ *               DDOVER_INTERLEAVED, Flip DDFLIP_EVEN)
+ *            4  the same, odd field (DDFLIP_ODD)
+ *            5  progressive again, IDirectDrawColorControl brightness 750
+ *               (DirectDraw's default)
+ *            6  the same, brightness 10000
+ *            7  (after 4, at the driver's first brightness) the window
+ *               teal (0,128,128) on the overlay's left half and white on
+ *               its right, the overlay keyed to teal: it shows on the
+ *               left half only (skipped at 8 bits)
+ *            0  no overlay (the log says why)
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define COBJMACROS
 #include <ddraw.h>
 #include "gsys.h"

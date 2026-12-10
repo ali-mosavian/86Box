@@ -1,12 +1,29 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's Linux front end: a static i386 binary with raw system calls and no C library, so one binary runs on every
-   guest kernel. Run as root with no NVIDIA driver bound to the board (before nvidia.ko, an fbdev driver or nouveau
-   load), or, for the cursor case, with nvidiafb or rivafb up:
-
-       greg RESOURCE0 RESOURCE1 [-o LOG] [-cursor on|off]
-
-   RESOURCE0/1 are the board's /sys/bus/pci/devices/<slot>/resource0 and resource1 (BAR0 registers, BAR1 video
-   memory). iopl(3) gives the VGA ports and port E9h (every log line also goes there, for the host's runner). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's Linux front end: a static i386 binary with raw system
+ *          calls and no C library, so one binary runs on every guest
+ *          kernel. Run as root with no NVIDIA driver bound to the board
+ *          (before nvidia.ko, an fbdev driver or nouveau load), or, for
+ *          the cursor case, with nvidiafb or rivafb up:
+ *
+ *              greg RESOURCE0 RESOURCE1 [-o LOG] [-cursor on|off]
+ *
+ *          RESOURCE0/1 are the board's
+ *          /sys/bus/pci/devices/<slot>/resource0 and resource1 (BAR0
+ *          registers, BAR1 video memory). iopl(3) gives the VGA ports and
+ *          port E9h (every log line also goes there, for the host's
+ *          runner).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 #include <stdarg.h>

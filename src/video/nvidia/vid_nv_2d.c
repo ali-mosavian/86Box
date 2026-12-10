@@ -1,9 +1,20 @@
 /*
- * 86Box NVIDIA NV3 to NV15 2D executor: fills, lines, triangles, blits,
- * monochrome expansion, image and texel uploads, scaled and resampled
- * images and memory-to-memory copies, each drawn as gfx3d fills and blits
- * on the chip's renderer, with NV's refusals and PGRAPH time.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 2D executor: fills, lines, triangles,
+ *          blits, monochrome expansion, image and texel uploads, scaled
+ *          and resampled images and memory-to-memory copies, each drawn
+ *          as gfx3d fills and blits on the chip's renderer, with NV's
+ *          refusals and PGRAPH time.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <limits.h>
 #include <stdint.h>

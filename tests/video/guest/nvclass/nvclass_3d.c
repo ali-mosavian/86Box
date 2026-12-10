@@ -1,8 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* 3D class scripts: Celsius (96h on NV15, 56h on NV10), the legacy triangle classes 54h/55h with surface 53h, and
-   NV3's 48h. Methods, words and expected pixels follow doc/hardware/nvidia-nv15-celsius.md (method tables, worked
-   examples, lighting and blending equations, legacy fields). Where that chapter lists the arithmetic as an open
-   hardware check, the scripts compare only what any reading of it agrees on and say so in the log. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          3D class scripts: Celsius (96h on NV15, 56h on NV10), the
+ *          legacy triangle classes 54h/55h with surface 53h, and NV3's
+ *          48h. Methods, words and expected pixels follow
+ *          doc/hardware/nvidia-nv15-celsius.md (method tables, worked
+ *          examples, lighting and blending equations, legacy fields).
+ *          Where that chapter lists the arithmetic as an open hardware
+ *          check, the scripts compare only what any reading of it agrees
+ *          on and say so in the log.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 #define OBJ  0

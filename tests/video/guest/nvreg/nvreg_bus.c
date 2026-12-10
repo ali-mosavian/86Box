@@ -1,8 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nvreg's bus cases: PMC, PBUS, PMEDIA, PTIMER, the PCI header, PROM and the RAMIN windows, the straps and PFB. They
-   cover the pmc, pbus, ptimer, pci, pramin, pextdev and pfb rows of tests/video/guest/nvidia-matrix.tsv (row ids in
-   each case's comment), and the greg side of gaps F5 (PBUS and PMEDIA interrupts) and F6 (PFB registers). Called
-   from nvr_run_registers (nvreg.c); each case puts back what it changes. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          nvreg's bus cases: PMC, PBUS, PMEDIA, PTIMER, the PCI header,
+ *          PROM and the RAMIN windows, the straps and PFB. They cover the
+ *          pmc, pbus, ptimer, pci, pramin, pextdev and pfb rows of
+ *          tests/video/guest/nvidia-matrix.tsv (row ids in each case's
+ *          comment), and the greg side of gaps F5 (PBUS and PMEDIA
+ *          interrupts) and F6 (PFB registers). Called from
+ *          nvr_run_registers (nvreg.c); each case puts back what it
+ *          changes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvreg.h"
 
 /* ---- PMC001: BOOT_0 ---- */

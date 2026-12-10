@@ -1,7 +1,18 @@
 /*
- * 86Box NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the CPU's accesses to the card, and for the card's
- * own transfers to and from system memory as a bus master.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the
+ *          CPU's accesses to the card, and for the card's own transfers
+ *          to and from system memory as a bus master.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stdint.h>

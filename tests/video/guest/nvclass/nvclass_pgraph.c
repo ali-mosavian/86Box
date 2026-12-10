@@ -1,19 +1,43 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* PGRAPH and PFIFO cases of the test matrix (tests/video/guest/nvidia-matrix.tsv, rows CMNxxx, PGRxxx, PFIxxx): the
-   methods every class has (NOTIFY, WAIT_FOR_IDLE, PATCH, PM_TRIGGER, DMA_NOTIFY and the context binds), the errors
-   PGRAPH raises for a method or value a class does not take, and PFIFO's push-buffer commands and REF counter.
-   Phase 0 holds what NVIDIA's drivers send, phase 1 the error paths.
-
-   An error case draws a rectangle before the refused method and one after it where the channel goes on, so the
-   pixels show whether PGRAPH kept the refused value out. What the RM does with the error (an error status in the
-   notifier, the channel stopped, or nothing) is its own choice and is only logged; the emulator's trace
-   (NV4_TRACE: "NV4 PGRAPH ERROR") shows the NSOURCE bits PGRAPH raised. NVIDIA's drivers set DEBUG_3's data, DMA and
-   state checks (bits 20, 23, and 28 on the TNT family or 24 on the NV10 family; nvidia-nv5.md, nvidia-nv15-pgraph.md).
-
-   Sources: envytools hwtest (pgraph_mthd_misc.cc MthdNotify, MthdPatch, MthdPmTrigger, MthdSync;
-   pgraph_mthd_grobj.cc MthdDmaNotify, MthdOperation; pgraph_mthd.cc ClassInvalidTests; pgraph_mthd.h;
-   nvhw nv04_pgraph_blowup), MIT, Marcelina Kościelnicka and the envytools contributors; doc/hardware/
-   nvidia-nv15-pgraph.md and nvidia-nv15-2d.md; nouveau nvkm/engine/fifo for the push-buffer commands and REF_CNT. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          PGRAPH and PFIFO cases of the test matrix
+ *          (tests/video/guest/nvidia-matrix.tsv, rows CMNxxx, PGRxxx,
+ *          PFIxxx): the methods every class has (NOTIFY, WAIT_FOR_IDLE,
+ *          PATCH, PM_TRIGGER, DMA_NOTIFY and the context binds), the
+ *          errors PGRAPH raises for a method or value a class does not
+ *          take, and PFIFO's push-buffer commands and REF counter. Phase
+ *          0 holds what NVIDIA's drivers send, phase 1 the error paths.
+ *
+ *          An error case draws a rectangle before the refused method and
+ *          one after it where the channel goes on, so the pixels show
+ *          whether PGRAPH kept the refused value out. What the RM does
+ *          with the error (an error status in the notifier, the channel
+ *          stopped, or nothing) is its own choice and is only logged; the
+ *          emulator's trace (NV4_TRACE: "NV4 PGRAPH ERROR") shows the
+ *          NSOURCE bits PGRAPH raised. NVIDIA's drivers set DEBUG_3's
+ *          data, DMA and state checks (bits 20, 23, and 28 on the TNT
+ *          family or 24 on the NV10 family; nvidia-nv5.md,
+ *          nvidia-nv15-pgraph.md).
+ *
+ *          Sources: envytools hwtest (pgraph_mthd_misc.cc MthdNotify,
+ *          MthdPatch, MthdPmTrigger, MthdSync; pgraph_mthd_grobj.cc
+ *          MthdDmaNotify, MthdOperation; pgraph_mthd.cc
+ *          ClassInvalidTests; pgraph_mthd.h; nvhw nv04_pgraph_blowup),
+ *          MIT, Marcelina Kościelnicka and the envytools contributors;
+ *          doc/hardware/ nvidia-nv15-pgraph.md and nvidia-nv15-2d.md;
+ *          nouveau nvkm/engine/fifo for the push-buffer commands and
+ *          REF_CNT.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 #define OBJ        0    /* the drawing object */

@@ -1,9 +1,23 @@
 /*
- * 86Box NVIDIA NV4 to NV15 PGRAPH XY state: the vertex RAM, XY_A and the MISC24 and MISC32 registers, where the 2D
- * classes keep their points, sizes, steps, colours and an image's progress (envytools' pgraph_state.cc and
- * pgraph_mthd_xy.cc). NVIDIA's resource managers save these words with a channel and write them back when it returns
- * (nvHalGrUnloadChannelContext_NV04 and _NV10), so each channel's drawing goes on from its own state.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 PGRAPH XY state: the vertex RAM, XY_A and
+ *          the MISC24 and MISC32 registers, where the 2D classes keep
+ *          their points, sizes, steps, colours and an image's progress
+ *          (envytools' pgraph_state.cc and pgraph_mthd_xy.cc). NVIDIA's
+ *          resource managers save these words with a channel and write
+ *          them back when it returns (nvHalGrUnloadChannelContext_NV04
+ *          and _NV10), so each channel's drawing goes on from its own
+ *          state.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

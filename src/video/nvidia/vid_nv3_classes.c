@@ -1,14 +1,26 @@
 /*
- * 86Box NVIDIA RIVA 128 (NV3) PGRAPH classes: the state objects (beta, ROP,
- * chroma, plane, clip, pattern and surface), rectangles, points, lines, LIN
- * and triangles, GDI rectangles and text, blits, images from the CPU,
- * bitmaps and stretched images, scaled images from memory, images to
- * memory, memory to memory copies and Z points. The draw-time checks follow
- * envytools nvhw/pgraph.c pgraph_prep_draw. The pixels are vid_nv_2d.c
- * operations on gfx3d through NV3's pipeline: colours at 10 bits a channel,
- * dithered into 15, the raster operation's result keyed and its high bit
- * from the context, and beta blends at 5 bits.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 (NV3) PGRAPH classes: the state objects (beta,
+ *          ROP, chroma, plane, clip, pattern and surface), rectangles,
+ *          points, lines, LIN and triangles, GDI rectangles and text,
+ *          blits, images from the CPU, bitmaps and stretched images,
+ *          scaled images from memory, images to memory, memory to memory
+ *          copies and Z points. The draw-time checks follow envytools
+ *          nvhw/pgraph.c pgraph_prep_draw. The pixels are vid_nv_2d.c
+ *          operations on gfx3d through NV3's pipeline: colours at 10 bits
+ *          a channel, dithered into 15, the raster operation's result
+ *          keyed and its high bit from the context, and beta blends at 5
+ *          bits.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -1,8 +1,19 @@
 /*
- * 86Box NVIDIA NV4 to NV15 PGRAPH held streams: the streamed image data a
- * class module holds until its rows complete, and drawing it before
- * anything else uses PGRAPH or reads the VRAM it writes.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 PGRAPH held streams: the streamed image
+ *          data a class module holds until its rows complete, and drawing
+ *          it before anything else uses PGRAPH or reads the VRAM it
+ *          writes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

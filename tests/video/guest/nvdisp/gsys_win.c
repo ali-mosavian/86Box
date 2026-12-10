@@ -1,7 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The nvdisp programs' Windows layer (gsys.h): entry point, log, the full-screen window, the step marker, monochrome
-   pointers and the host's F9. Formatting is user32's wvsprintfA, so there is no C runtime and the same binary runs on
-   98 and XP. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The nvdisp programs' Windows layer (gsys.h): entry point, log,
+ *          the full-screen window, the step marker, monochrome pointers
+ *          and the host's F9. Formatting is user32's wvsprintfA, so there
+ *          is no C runtime and the same binary runs on 98 and XP.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdarg.h>
 #include "gsys.h"
 

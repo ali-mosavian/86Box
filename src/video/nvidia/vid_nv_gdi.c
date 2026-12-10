@@ -1,6 +1,17 @@
 /*
- * 86Box NVIDIA NV4 to NV15 GDI rectangle and text (class 4Ah), and NV3's (class 4Bh) on NV4 and NV5.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 GDI rectangle and text (class 4Ah), and
+ *          NV3's (class 4Bh) on NV4 and NV5.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

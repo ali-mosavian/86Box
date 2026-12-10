@@ -1,22 +1,45 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* RIVA 128 (NV3) front end and class scripts, for NVIDIA's 3.37 driver on Windows 95/98 and the 3.43 driver Windows
-   XP ships. Their RM (nv3rm.vxd, the nv3.sys miniport) keeps
-   the NV1 object model: objects live in a PIO channel (class 6Ah) and are joined by patchcord objects (0Eh image,
-   33h ROP, 46h zeta) whose handles go into one object's output slot (200h) and another's input slots (204h and
-   up), the way nv3ogl.dll and nv3dd32.dll wire theirs. The RM programs PGRAPH once a patch runs from a source to a
-   surface. Class numbers are the RM's (1Eh rectangle, 3Eh surface, 48h Direct3D 5), not PGRAPH's.
-
-   NOTIFY (104h) arms an object whose patch is complete; when its next drawing method completes, the RM writes the
-   16-byte notifier with the status byte (0Fh) last, 0 for success. A sync draws an empty rectangle with NOTIFY on
-   a rectangle of its own patch, after everything sent before it, as nv3ogl does.
-
-   RM calls go to the VxD with DeviceIoControl code 15h, as nv3ogl makes them, else through nv3api.dll. On Windows
-   2000/XP, nv3.dll takes them as ExtEscape 7022h-7029h and passes the same blocks to nv3.sys as IOCTL
-   8000_2000h | function << 16 (the selector words are not used there).
-
-   The phase-1 suites notify, chan and fifo test what the RM's interrupt handlers do with the state the chip
-   leaves (grService, grDmaService, fifoService of nv3_mini; their 9x counterparts in nv3rm.vxd): notify styles
-   and events, a second PIO channel, cache errors and FIFO overruns. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          RIVA 128 (NV3) front end and class scripts, for NVIDIA's 3.37
+ *          driver on Windows 95/98 and the 3.43 driver Windows XP ships.
+ *          Their RM (nv3rm.vxd, the nv3.sys miniport) keeps the NV1
+ *          object model: objects live in a PIO channel (class 6Ah) and
+ *          are joined by patchcord objects (0Eh image, 33h ROP, 46h zeta)
+ *          whose handles go into one object's output slot (200h) and
+ *          another's input slots (204h and up), the way nv3ogl.dll and
+ *          nv3dd32.dll wire theirs. The RM programs PGRAPH once a patch
+ *          runs from a source to a surface. Class numbers are the RM's
+ *          (1Eh rectangle, 3Eh surface, 48h Direct3D 5), not PGRAPH's.
+ *
+ *          NOTIFY (104h) arms an object whose patch is complete; when its
+ *          next drawing method completes, the RM writes the 16-byte
+ *          notifier with the status byte (0Fh) last, 0 for success. A
+ *          sync draws an empty rectangle with NOTIFY on a rectangle of
+ *          its own patch, after everything sent before it, as nv3ogl
+ *          does.
+ *
+ *          RM calls go to the VxD with DeviceIoControl code 15h, as
+ *          nv3ogl makes them, else through nv3api.dll. On Windows
+ *          2000/XP, nv3.dll takes them as ExtEscape 7022h-7029h and
+ *          passes the same blocks to nv3.sys as IOCTL 8000_2000h |
+ *          function << 16 (the selector words are not used there).
+ *
+ *          The phase-1 suites notify, chan and fifo test what the RM's
+ *          interrupt handlers do with the state the chip leaves
+ *          (grService, grDmaService, fifoService of nv3_mini; their 9x
+ *          counterparts in nv3rm.vxd): notify styles and events, a second
+ *          PIO channel, cache errors and FIFO overruns.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <windows.h>
 #include "nvclass.h"
 

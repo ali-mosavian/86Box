@@ -1,21 +1,32 @@
 /*
- * 86Box NVIDIA device input recording and replay.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * NV_TRACE_RECORD=<prefix> records every input of an NVIDIA device: host
- * accesses, timer and vblank events, and the data its DMA reads return.
- * At flips and notifiers it also records digests of VRAM and of what the
- * device wrote to system memory.
+ *          This file is part of the 86Box distribution.
  *
- * NV_TRACE_REPLAY=<prefix> feeds a recording back into a freshly
- * initialized device with the same board and machine, without running the
- * guest, and compares every digest. It reports PASS or FAIL with the host
- * time it took, then exits the emulator.
+ *          NVIDIA device input recording and replay.
  *
- * With NV_TRACE_FRAMES=<directory> a replay goes on past a digest that does
- * not match: it writes the frames there, named by the digest's number, and
- * reports how many differed. NV_TRACE_FRAMES_AT=<n>,<n>,... writes them at
- * those digests too.
+ *          NV_TRACE_RECORD=<prefix> records every input of an NVIDIA
+ *          device: host accesses, timer and vblank events, and the data
+ *          its DMA reads return. At flips and notifiers it also records
+ *          digests of VRAM and of what the device wrote to system memory.
+ *
+ *          NV_TRACE_REPLAY=<prefix> feeds a recording back into a freshly
+ *          initialized device with the same board and machine, without
+ *          running the guest, and compares every digest. It reports PASS
+ *          or FAIL with the host time it took, then exits the emulator.
+ *
+ *          With NV_TRACE_FRAMES=<directory> a replay goes on past a
+ *          digest that does not match: it writes the frames there, named
+ *          by the digest's number, and reports how many differed.
+ *          NV_TRACE_FRAMES_AT=<n>,<n>,... writes them at those digests
+ *          too.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_TRACE_H
 #define VIDEO_NV_TRACE_H

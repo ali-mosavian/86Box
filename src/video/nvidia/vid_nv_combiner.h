@@ -1,7 +1,18 @@
 /*
- * 86Box NVIDIA register combiners: NV10's registers as the Celsius class holds them, NV4's two cascaded Direct3D
- * stages, and what they compute.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA register combiners: NV10's registers as the Celsius
+ *          class holds them, NV4's two cascaded Direct3D stages, and what
+ *          they compute.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_COMBINER_H
 #define VIDEO_NV_COMBINER_H

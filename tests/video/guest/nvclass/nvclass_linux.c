@@ -1,8 +1,22 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Linux front end for NVIDIA's legacy driver (71.86.15, 96.43.23): the RM ioctls of /dev/nvidiactl and /dev/nvidia0
-   that libGL and libGLcore make. Static i386 binary with raw system calls and no C library, so the one binary runs on
-   every guest kernel. Run as root with nvidia.ko loaded. The two-channel cases get a second channel in the same
-   client. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Linux front end for NVIDIA's legacy driver (71.86.15,
+ *          96.43.23): the RM ioctls of /dev/nvidiactl and /dev/nvidia0
+ *          that libGL and libGLcore make. Static i386 binary with raw
+ *          system calls and no C library, so the one binary runs on every
+ *          guest kernel. Run as root with nvidia.ko loaded. The
+ *          two-channel cases get a second channel in the same client.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 typedef unsigned long size_t;

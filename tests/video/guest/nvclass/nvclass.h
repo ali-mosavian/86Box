@@ -1,13 +1,32 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Guest programs that create NVIDIA PGRAPH objects through the installed driver's resource manager (RM), push their
-   methods, read the pixels back and compare them with a CPU reference built from doc/hardware/nvidia-*.md.
-
-   The core (nvclass_core.c, the CPU reference in nvclass_ref.c and the class scripts in nvclass_2d.c,
-   nvclass_3d.c and nvclass_chan.c) is shared. Each front end gives it a channel, context DMAs and an RM allocator:
-     nvclass_win9x.c  Windows 9x, nvarch32.dll (Detonator and ForceWare for NV4 and later)
-     nvclass_nv3.c    Windows 9x, nv3api.dll and nv3rm.vxd (RIVA 128 3.37)
-     nvclass_xp.c     Windows XP, the RM escape of nv4_disp.dll
-     nvclass_linux.c  Linux, /dev/nvidiactl and /dev/nvidia0 of the 71.86 and 96.43 legacy drivers */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Guest programs that create NVIDIA PGRAPH objects through the
+ *          installed driver's resource manager (RM), push their methods,
+ *          read the pixels back and compare them with a CPU reference
+ *          built from doc/hardware/nvidia-*.md.
+ *
+ *          The core (nvclass_core.c, the CPU reference in nvclass_ref.c
+ *          and the class scripts in nvclass_2d.c, nvclass_3d.c and
+ *          nvclass_chan.c) is shared. Each front end gives it a channel,
+ *          context DMAs and an RM allocator:
+ *            nvclass_win9x.c  Windows 9x, nvarch32.dll (Detonator and
+ *                             ForceWare for NV4 and later)
+ *            nvclass_nv3.c    Windows 9x, nv3api.dll and nv3rm.vxd (RIVA
+ *                             128 3.37)
+ *            nvclass_xp.c     Windows XP, the RM escape of nv4_disp.dll
+ *            nvclass_linux.c  Linux, /dev/nvidiactl and /dev/nvidia0 of
+ *                             the 71.86 and 96.43 legacy drivers
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef NVCLASS_H
 #define NVCLASS_H
 

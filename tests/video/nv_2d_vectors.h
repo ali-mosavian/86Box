@@ -1,7 +1,23 @@
-/* NV.2D oracle vectors: { operation, memory seed, data seed, { parameters }, memory digest before, after,
-   charges, result, cursor }. Recorded from the CPU 2D executor but for the scaled images into a swizzled surface, the
-   stretched images' results, recorded again under pixel centres, and the overlapped blits of two pitches, recorded
-   again from their walk; see vid_nv_2d_test.c. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NV.2D oracle vectors: { operation, memory seed, data seed, {
+ *          parameters }, memory digest before, after, charges, result,
+ *          cursor }. Recorded from the CPU 2D executor but for the scaled
+ *          images into a swizzled surface, the stretched images' results,
+ *          recorded again under pixel centres, and the overlapped blits
+ *          of two pitches, recorded again from their walk; see
+ *          vid_nv_2d_test.c.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 // clang-format off
 static const nv_2d_vector_t nv_2d_vectors[] = {
     { 0, 0xe3866ad8, 0xf572cb76, { 0x11300, 1563, 92, 3747, 1, 0, 0, 0, 0xd28ef23, 51, 0, 0, -17, 39, 74, 154 }, 0x02eab10a45b8801cull, 0x02eab10a45b8801cull, 0x811c9dc5, 0, 0x0 },

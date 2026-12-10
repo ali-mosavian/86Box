@@ -1,7 +1,19 @@
 /*
- * 86Box NVIDIA NV10 and NV15 Celsius 3D (classes 56h and 96h): the methods' state, the gfx3d state it translates
- * to, and the assembly of the primitives it draws through the vertex pipeline (vid_nv_celsius_xf.c).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV10 and NV15 Celsius 3D (classes 56h and 96h): the
+ *          methods' state, the gfx3d state it translates to, and the
+ *          assembly of the primitives it draws through the vertex
+ *          pipeline (vid_nv_celsius_xf.c).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stddef.h>
 #include <stdint.h>

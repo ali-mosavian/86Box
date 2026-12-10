@@ -1,7 +1,21 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* 2D class scripts. Method numbers, formats and the expected pixels come from doc/hardware/nvidia-nv15-2d.md (class
-   tables, color formats, operations, ROP3, patterns, clipping, lines, triangles, images); NV3 surfaces and the
-   NV1/NV3-style classes follow the same chapter's NV1/NV3-style rows. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          2D class scripts. Method numbers, formats and the expected
+ *          pixels come from doc/hardware/nvidia-nv15-2d.md (class tables,
+ *          color formats, operations, ROP3, patterns, clipping, lines,
+ *          triangles, images); NV3 surfaces and the NV1/NV3-style classes
+ *          follow the same chapter's NV1/NV3-style rows.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "nvclass.h"
 
 #define OBJ  0 /* the drawing object */

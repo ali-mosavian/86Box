@@ -1,11 +1,21 @@
 /*
- * 86Box NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) media engine (PMEDIA,
- * 200000h-200FFFh): a register file the drivers and the BIOS keep values in,
- * and its interrupt, PMC_INTR_0 bit 4 (envytools pmc.xml, NV3 on). INTR
- * (200100h, write 1 to clear) and INTR_EN (200140h) are the pair NVIDIA's
- * 45.23 media port code acknowledges and enables. No emulated source raises
- * one.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 to GeForce2 (NV3 to NV15) media engine
+ *          (PMEDIA, 200000h-200FFFh): a register file the drivers and the
+ *          BIOS keep values in, and its interrupt, PMC_INTR_0 bit 4
+ *          (envytools pmc.xml, NV3 on). INTR (200100h, write 1 to clear)
+ *          and INTR_EN (200140h) are the pair NVIDIA's 45.23 media port
+ *          code acknowledges and enables. No emulated source raises one.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>

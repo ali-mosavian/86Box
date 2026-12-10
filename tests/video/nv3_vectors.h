@@ -1,4 +1,18 @@
-/* Oracle vectors of the RIVA 128 PGRAPH classes; vid_nv3_vectors_test.c describes them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Oracle vectors of the RIVA 128 PGRAPH classes;
+ *          vid_nv3_vectors_test.c describes them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 // clang-format off
 static const uint32_t nv3_vector_ops[] = {
 0x20400630,0x204d0,0x20400650,0x290,0x20400634,0x21110,0x20400654,0x380,0x20400638,0x15f0,0x20400658,0x240,0x2040063c,0xa7b0,0x2040065c,0x110,

@@ -1,13 +1,30 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Shared layer of the nvdisp Windows programs (gsys-cur, -dpm, -ovl, -pwr, -mode, -flip): a log file, one full-screen
-   window and the step marker the host's runner reads from the screen. They drive the display, cursor, overlay and
-   power paths of NVIDIA's own drivers through plain Win32 and DirectDraw calls; the emulator's screen and its
-   NV4_TRACE log show what the chip did. No C runtime (kernel32, user32 and gdi32 only), so one binary runs on
-   Windows 98 and XP.
-
-   The marker: four 16x16 squares at the top left. The first is magenta; the others give the program, the step and
-   what the host does (GSYS_SHOT and so on), each as one of eight colours (black, red, green, blue, yellow, cyan,
-   magenta, white). Each step waits for F9 from the host before it goes on. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Shared layer of the nvdisp Windows programs (gsys-cur, -dpm,
+ *          -ovl, -pwr, -mode, -flip): a log file, one full-screen window
+ *          and the step marker the host's runner reads from the screen.
+ *          They drive the display, cursor, overlay and power paths of
+ *          NVIDIA's own drivers through plain Win32 and DirectDraw calls;
+ *          the emulator's screen and its NV4_TRACE log show what the chip
+ *          did. No C runtime (kernel32, user32 and gdi32 only), so one
+ *          binary runs on Windows 98 and XP.
+ *
+ *          The marker: four 16x16 squares at the top left. The first is
+ *          magenta; the others give the program, the step and what the
+ *          host does (GSYS_SHOT and so on), each as one of eight colours
+ *          (black, red, green, blue, yellow, cyan, magenta, white). Each
+ *          step waits for F9 from the host before it goes on.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef GSYS_H
 #define GSYS_H
 

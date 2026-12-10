@@ -1,6 +1,17 @@
 /*
- * 86Box NVIDIA register combiners: NV10's, and NV4's Direct3D stages on the same combiner.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA register combiners: NV10's, and NV4's Direct3D stages
+ *          on the same combiner.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <string.h>

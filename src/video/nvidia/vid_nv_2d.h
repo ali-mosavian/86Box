@@ -1,8 +1,18 @@
 /*
- * 86Box NVIDIA NV3 to NV15 2D operations: what the 2D classes decode their
- * methods into, and the executor in vid_nv_2d.c that draws them through
- * gfx3d.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 2D operations: what the 2D classes decode
+ *          their methods into, and the executor in vid_nv_2d.c that draws
+ *          them through gfx3d.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_2D_H
 #define VIDEO_NV_2D_H
