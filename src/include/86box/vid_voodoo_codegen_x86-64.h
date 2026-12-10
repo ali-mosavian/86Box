@@ -110,15 +110,9 @@ codegen_table_disp(const void *table)
 static inline int
 codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *params, int tmu, int reg)
 {
-    addbyte(0x8b); /*MOV EDX, state->lod*/
+    addbyte(0x8b); /*MOV EDX, state->calculated_lod[tmu]*/
     addbyte(0x97);
-    addlong(offsetof(voodoo_state_t, lod));
-    addbyte(0xc1); /*SHL EDX, 8*/
-    addbyte(0xe2);
-    addbyte(8);
-    addbyte(0x0b); /*OR EDX, state->lod_frac[tmu]*/
-    addbyte(0x97);
-    addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+    addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, calculated_lod, tmu));
     addbyte(0xb8 | reg); /*MOV reg, the detail bias*/
     addlong(voodoo_detail_bias(params, tmu));
     addbyte(0x29); /*SUB reg, EDX*/
@@ -144,15 +138,35 @@ codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *param
     return block_pos;
 }
 
+/*The calculated LOD of a W <= 0, past every detail bias as the interpreter's is: its detail factor is 0.*/
+#define VOODOO_LOD_PAST_DETAIL (1 << 30)
+
+/*Stores the LOD in EAX or R8D (r8), with its bias and before its clamp, as the TMU's calculated LOD: less the bias.*/
+static inline int
+codegen_calculated_lod(uint8_t *code_block, int block_pos, voodoo_params_t *params, int tmu, int r8)
+{
+    if (r8)
+        addbyte(0x44);
+    addbyte(0x89); /*MOV state->calculated_lod[tmu], EAX or R8D*/
+    addbyte(0x87);
+    addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, calculated_lod, tmu));
+    addbyte(0x81); /*SUB state->calculated_lod[tmu], the LOD bias*/
+    addbyte(0xaf);
+    addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, calculated_lod, tmu));
+    addlong(voodoo_lod_bias(params, tmu));
+    return block_pos;
+}
+
 static inline int
 codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int block_pos, int tmu)
 {
-    /*The TMU's combine reads the LOD for trilinear filtering and the detail factor, the LOD fraction for its factor
-      and the detail factor*/
+    /*The TMU's combine reads the LOD for trilinear filtering, the LOD fraction for its factor and the calculated LOD
+      for the detail factor*/
     int tc_mselect_tmu  = (params->textureMode[tmu] >> 14) & 7;
     int tca_mselect_tmu = (params->textureMode[tmu] >> 23) & 7;
-    int lod_read        = (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR) || tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
-    int lod_frac_read   = tc_mselect_tmu == TC_MSELECT_LOD_FRAC || tca_mselect_tmu == TCA_MSELECT_LOD_FRAC || tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
+    int lod_read        = params->textureMode[tmu] & TEXTUREMODE_TRILINEAR;
+    int lod_frac_read   = tc_mselect_tmu == TC_MSELECT_LOD_FRAC || tca_mselect_tmu == TCA_MSELECT_LOD_FRAC;
+    int detail_read     = tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
 
     if (params->textureMode[tmu] & 1) {
         int w_not_positive_jump_pos;
@@ -298,6 +312,8 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0x03); /*ADD EAX, state->lod*/
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY_MEMBER(voodoo_state_t, tmu, tmu, lod));
+        if (detail_read)
+            block_pos = codegen_calculated_lod(code_block, block_pos, params, tmu, 0);
         addbyte(0x3b); /*CMP EAX, state->lod_min*/
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_min, tmu));
@@ -342,6 +358,12 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
 
         /*w_not_positive:*/
         *(uint32_t *) &code_block[w_not_positive_jump_pos] = (block_pos - w_not_positive_jump_pos) - 4;
+        if (detail_read) {
+            addbyte(0xc7); /*MOV state->calculated_lod[tmu], an LOD past every detail bias*/
+            addbyte(0x87);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, calculated_lod, tmu));
+            addlong(VOODOO_LOD_PAST_DETAIL);
+        }
         addbyte(0x44); /*MOV R8D, state->lod_max*/
         addbyte(0x8b);
         addbyte(0x87);
@@ -391,6 +413,8 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0x8b);
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY_MEMBER(voodoo_state_t, tmu, tmu, lod));
+        if (detail_read)
+            block_pos = codegen_calculated_lod(code_block, block_pos, params, tmu, 1);
         addbyte(0x44); /*CMP R8D, state->lod_min*/
         addbyte(0x3b);
         addbyte(0x87);

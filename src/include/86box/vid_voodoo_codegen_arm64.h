@@ -1082,6 +1082,7 @@ arm64_codegen_check_branch_offset(const char *kind, int32_t off, int imm_bits)
 #define STATE_chroma_fail  604
 #define STATE_z_fail       608
 #define STATE_a_fail       612
+#define STATE_calculated_lod 616 /* [2] array, stride 4 */
 
 /* voodoo_params_t offsets (base register: x1) */
 #define PARAMS_dBdX         48  /* base of {dB,dG,dR,dA,dZ}dX block */
@@ -1111,6 +1112,7 @@ arm64_codegen_check_branch_offset(const char *kind, int32_t off, int imm_bits)
 #define STATE_tex_a_n(tmu)       (STATE_tex_a + (tmu) * 4)
 #define STATE_tex_n(tmu)         (STATE_tex + (tmu) * 72)
 #define STATE_lod_frac_n(tmu)    (STATE_lod_frac + (tmu) * 4)
+#define STATE_calculated_lod_n(tmu) (STATE_calculated_lod + (tmu) * 4)
 #define STATE_tex_lod_n(tmu)     (STATE_tex_lod + (tmu) * 8)
 
 #define PARAMS_tmu_dSdX(tmu)     ((tmu) ? PARAMS_tmu1_dSdX : PARAMS_tmu0_dSdX)
@@ -1156,6 +1158,7 @@ VOODOO_ASSERT_OFFSET(voodoo_state_t, x_tiled,    STATE_x_tiled);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, w_depth,    STATE_w_depth);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, ebp_store,  STATE_ebp_store);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, lod_frac[0], STATE_lod_frac);
+VOODOO_ASSERT_OFFSET(voodoo_state_t, calculated_lod[0], STATE_calculated_lod);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, tex_lod[0],  STATE_tex_lod);
 VOODOO_ASSERT_OFFSET(voodoo_state_t, tex_lod[1],  STATE_tex_lod_n(1));
 VOODOO_ASSERT_OFFSET(voodoo_state_t, stipple,     STATE_stipple);
@@ -1313,9 +1316,7 @@ codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *param
 {
     const uint32_t bias = (uint32_t) voodoo_detail_bias(params, tmu);
 
-    addlong(ARM64_LDR_W(10, 0, STATE_lod));
-    addlong(ARM64_LDR_W(11, 0, STATE_lod_frac_n(tmu)));
-    addlong(ARM64_ADD_REG_LSL(10, 11, 10, 8)); /* the 8.8 LOD */
+    addlong(ARM64_LDR_W(10, 0, STATE_calculated_lod_n(tmu)));
     addlong(ARM64_MOVZ_W(reg, bias & 0xFFFF));
     if (bias >> 16)
         addlong(ARM64_MOVK_W_16(reg, bias >> 16));
@@ -1327,6 +1328,21 @@ codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *param
     addlong(ARM64_MOVZ_W(11, params->detail_max[tmu]));
     addlong(ARM64_CMP_REG(reg, 11));
     addlong(ARM64_CSEL(reg, 11, reg, COND_GE));
+    return block_pos;
+}
+
+/* Stores the LOD in w<reg>, with its bias and before its clamp, as the TMU's calculated LOD: less the bias; w10 and
+   w11 are clobbered. */
+static inline int
+codegen_calculated_lod(uint8_t *code_block, int block_pos, voodoo_params_t *params, int tmu, int reg)
+{
+    const uint32_t bias = (uint32_t) voodoo_lod_bias(params, tmu);
+
+    addlong(ARM64_MOVZ_W(11, bias & 0xFFFF));
+    if (bias >> 16)
+        addlong(ARM64_MOVK_W_16(11, bias >> 16));
+    addlong(ARM64_SUB_REG(10, reg, 11));
+    addlong(ARM64_STR_W(10, 0, STATE_calculated_lod_n(tmu)));
     return block_pos;
 }
 
@@ -1348,6 +1364,9 @@ codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *param
 static inline int
 codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int block_pos, int tmu)
 {
+    /* the TMU's combine reads the calculated LOD for the detail factor */
+    const int detail_read = (((params->textureMode[tmu] >> 14) & 7) == TC_MSELECT_DETAIL) || (((params->textureMode[tmu] >> 23) & 7) == TCA_MSELECT_DETAIL);
+
     (void) voodoo;
 
     if (params->textureMode[tmu] & 1) {
@@ -1469,6 +1488,8 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         /* ADD w4, w4, state->tmu[tmu].lod */
         addlong(ARM64_LDR_W(10, 0, STATE_tmu_lod(tmu)));
         addlong(ARM64_ADD_REG(4, 4, 10));
+        if (detail_read)
+            block_pos = codegen_calculated_lod(code_block, block_pos, params, tmu, 4);
 
         /* Clamp LOD to [lod_min, lod_max] */
         addlong(ARM64_LDR_W(10, 0, STATE_lod_min_n(tmu)));
@@ -1512,6 +1533,10 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
 
         /* LSR x4, x4, #28 */
         addlong(ARM64_LSR_IMM_X(4, 4, 28));
+        if (detail_read) {
+            addlong(ARM64_LDR_W(5, 0, STATE_tmu_lod(tmu)));
+            block_pos = codegen_calculated_lod(code_block, block_pos, params, tmu, 5);
+        }
         /* LDR w5, [x0, #STATE_lod_min_n(tmu)] */
         addlong(ARM64_LDR_W(5, 0, STATE_lod_min_n(tmu)));
         /* LSR x6, x6, #28 */

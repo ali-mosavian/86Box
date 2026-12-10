@@ -495,13 +495,15 @@ test_tmu1_alpha_combine_takes_texel_alpha(voodoo_t *voodoo)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
 }
 
-/* The tmu's white texel less itself weighed by the complement of its detail factor, at a LOD held to
-   lod (4.2): the colour and the aux alpha grow with the factor. TMU0 passes TMU1's on, the colour
-   by a combine that is not a pass-through (its alocal is 255), so that TMU1 combines at all, and the
-   alpha as it is. */
+/* The tmu's white texel less itself weighed by the complement of its detail factor, the TMUs' LOD calculated as lod
+   (4.2) from S and T gradients of 2^lod texels a pixel, under a clamp of LOD 0 to 8 and no bias: the colour and the
+   aux alpha grow with the factor. TMU0 passes TMU1's on, the colour by a combine that is not a pass-through (its
+   alocal is 255), so that TMU1 combines at all, and the alpha as it is. */
 static void
 params_detail(voodoo_params_t *params, int tmu, int bias, int scale, int max, int lod)
 {
+    const int64_t gradient = (int64_t) ldexp(1.0, 32 + lod / 4) * pow(2.0, (lod & 3) / 4.0); /*32 fraction bits*/
+
     params_triangle(params);
     params->fbzColorPath = CC_LOCALSELECT_TEX | (1 << 2) | FBZCP_TEXTURE_ENABLED; /*cc_aselect: texture alpha*/
     params->fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
@@ -509,17 +511,23 @@ params_detail(voodoo_params_t *params, int tmu, int bias, int scale, int max, in
         const uint32_t blend = (t == tmu) ? TMU_DETAIL_BLEND : ((t == 0) ? TMU_PASS_OTHER : 0);
 
         params->textureMode[t]  = 1 | (blend << 12) | ((t == tmu) ? (blend << 21) : 0); /*perspective*/
-        params->tLOD[t]         = (uint32_t) (lod | (lod << 6));
+        params->tLOD[t]         = (uint32_t) (32 << 6);                                 /*LOD 0 to 8.0*/
+        params->tmu[t].dSdX     = gradient;
+        params->tmu[t].dTdX     = 0;
+        params->tmu[t].dSdY     = 0;
+        params->tmu[t].dTdY     = params->tmu[t].dSdX;
         params->detail_bias[t]  = bias;
         params->detail_scale[t] = scale;
         params->detail_max[t]   = max;
     }
 }
 
-/* The detail factor runs from the detail bias, a signed LOD, down to the clamped LOD in all its 8.8
-   precision, shifted by the detail scale and held to the detail max; from the bias on it is 0, as
-   MAME has it. Both pipelines took the LOD's integer part and the bias unsigned, and went negative
-   past the bias, blending by garbage. */
+/* The detail factor runs from the detail bias, a signed LOD, down to the LOD the TMU calculates, before its bias and
+   its clamp (Glide's references at grTexDetailControl: "the calculated LOD before grTexLodBiasValue is added"; tLOD
+   adds the bias and then clamps), in all its 8.8 precision, shifted by the detail scale and held to the detail max;
+   from the bias on it is 0, as MAME has it. Both pipelines took the LOD's integer part and the bias unsigned, and went
+   negative past the bias, blending by garbage; then they took the biased and clamped LOD, as MAME does, so a magnified
+   detail map faded by its smallest level's LOD. */
 static void
 test_detail_factor(voodoo_t *voodoo)
 {
@@ -532,6 +540,7 @@ test_detail_factor(voodoo_t *voodoo)
         { 2,    2, 16, 2, 2, 8,  0xff }, /*past the bias as at it: 0*/
         { 0x3e, 0, 0,  0, 0, 0,  0xff }, /*a bias of -2 at LOD 0: 0*/
         { 8,    7, 0,  8, 6, 0,  0x90 }, /*held to the max*/
+        { 6,    4, 8,  7, 4, 12, 0xff }, /*a level nearer the bias as a level further from it, at LOD 2 and 3: 64*/
     };
     voodoo_params_t a;
     voodoo_params_t b;
@@ -551,6 +560,16 @@ test_detail_factor(voodoo_t *voodoo)
             params_detail(&a, tmu, 4, 7, 0xff, 12);
             params_detail(&b, tmu, 4, 6, 0xff, 12);
             CHECK(drawn_differently(voodoo, &a, &b, recompiled) != 0);
+            /*neither the clamp (here to LOD 5) nor the LOD bias (+2) moves it, at LOD 2: 64*/
+            params_detail(&a, tmu, 6, 4, 0xff, 8);
+            params_detail(&b, tmu, 6, 4, 0xff, 8);
+            b.tLOD[tmu] = 20 | (20 << 6);
+            CHECK(drawn_differently(voodoo, &a, &b, recompiled) == 0);
+            CHECK(recompiled_mismatches(voodoo, &b) == 0);
+            params_detail(&b, tmu, 6, 4, 0xff, 8);
+            b.tLOD[tmu] |= 8 << 12;
+            CHECK(drawn_differently(voodoo, &a, &b, recompiled) == 0);
+            CHECK(recompiled_mismatches(voodoo, &b) == 0);
         }
     for (int tmu = 0; tmu < 2; tmu++)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);

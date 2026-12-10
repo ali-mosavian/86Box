@@ -98,6 +98,10 @@ typedef struct voodoo_state_t {
     /* the pixel counters kept for a span, as pixel_count: the pixels written, and those the chroma key, the depth
        test and the alpha test drop */
     int pixels_out, chroma_fail, z_fail, a_fail;
+
+    /* each TMU's 8.8 LOD as its gradients give it, before its bias, dither and clamp: its detail factor counts from
+       it */
+    int calculated_lod[2];
 } voodoo_state_t;
 
 #ifdef ENABLE_VOODOO_RENDER_LOG
@@ -595,6 +599,8 @@ voodoo_perspective_coord(int64_t iterator, int64_t w_reciprocal, int inexact)
 static inline void
 voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x, int y)
 {
+    int lod;
+
     if (params->textureMode[tmu] & 1) {
         const uint64_t w       = (uint64_t) (tmu ? state->tmu1_w : state->tmu0_w);
         int64_t        _w      = 0;
@@ -609,7 +615,7 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
 
         int w_reciprocal_log2 = fastlog(_w);
 
-        state->lod = state->tmu[tmu].lod + (w_reciprocal_log2 - (W_RECIPROCAL_LOG2_OFFSET << 8));
+        lod = state->tmu[tmu].lod + (w_reciprocal_log2 - (W_RECIPROCAL_LOG2_OFFSET << 8));
     } else {
         if (tmu) {
             state->tex_s = (int32_t) (state->tmu1_s >> (14 + 14));
@@ -618,8 +624,10 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
             state->tex_s = (int32_t) (state->tmu0_s >> (14 + 14));
             state->tex_t = (int32_t) (state->tmu0_t >> (14 + 14));
         }
-        state->lod = state->tmu[tmu].lod;
+        lod = state->tmu[tmu].lod;
     }
+    state->calculated_lod[tmu] = lod - voodoo_lod_bias(params, tmu);
+    state->lod                 = lod;
     if (params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER)
         state->lod += voodoo_lod_dither(x, y);
 
@@ -633,17 +641,17 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
     voodoo_get_texture(voodoo, params, state, tmu, x);
 }
 
-/*The detail factor at the TMU's clamped 8.8 LOD: below the detail bias the distance to it shifted by the detail
-  scale and held to the detail max, 0 from the bias on*/
+/*The detail factor at the TMU's calculated 8.8 LOD, before its bias and clamp (Glide's grTexDetailControl): below the
+  detail bias the distance to it shifted by the detail scale and held to the detail max, 0 from the bias on*/
 static inline int
 voodoo_detail_factor(const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
 {
-    const int distance = voodoo_detail_bias(params, tmu) - ((state->lod << 8) | state->lod_frac[tmu]);
-    int       factor;
+    const int64_t distance = (int64_t) voodoo_detail_bias(params, tmu) - state->calculated_lod[tmu]; /*W <= 0 is far*/
+    int           factor;
 
     if (distance <= 0)
         return 0;
-    factor = (distance << params->detail_scale[tmu]) >> 8;
+    factor = (int) ((distance << params->detail_scale[tmu]) >> 8);
     return (factor > params->detail_max[tmu]) ? params->detail_max[tmu] : factor;
 }
 
@@ -733,11 +741,13 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
     }
 }
 
-/*Register state the recompilers bake into a block besides the mode registers, part of the block cache key.*/
+/*Register state the recompilers bake into a block besides the mode registers, part of the block cache key: tDetail,
+  and tLOD's LOD bias, which they take off the LOD for the detail factor.*/
 static inline uint32_t
 voodoo_codegen_detail_key(const voodoo_params_t *params, int tmu)
 {
-    return params->detail_max[tmu] | (params->detail_bias[tmu] << 8) | (params->detail_scale[tmu] << 14);
+    return params->detail_max[tmu] | (params->detail_bias[tmu] << 8) | (params->detail_scale[tmu] << 14)
+        | (((uint32_t) voodoo_lod_bias(params, tmu) & 0x7fff) << 17);
 }
 
 static inline int
