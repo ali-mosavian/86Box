@@ -261,8 +261,8 @@ cpu_clock_control_check(void)
     }
 }
 
-/* STPCLK# held: time passes to the next timer event (or the end of the
-   slice) without an instruction. */
+/* STPCLK# held, or halted with nothing to wake it: time passes to the next
+   timer event (or the end of the slice) without an instruction. */
 static __inline void
 cpu_stpclk_idle(void)
 {
@@ -1382,6 +1382,15 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                 }
             }
 
+            /* Halted, and what a timer event may have raised does not wake
+               it: the HLT would run again, 100 cycles at a time, to find the
+               same. */
+            if (cpu_halted && !cpu_init && !smi_line && !NMI_TAKEABLE() && !hlt_reset_pending
+                && !((cpu_state.flags & I_FLAG) && x86_external_interrupt_pending())) {
+                cpu_stpclk_idle();
+                goto ran;
+            }
+
             cpu_halted      = 0;
             oldcs           = CS;
             oldcpl          = CPL;
@@ -1536,6 +1545,7 @@ exec386_dynarec_common(int32_t cycs, const int dbg)
                     timer_process();
             }
 
+ran:
 #    ifdef USE_GDBSTUB
             if (gdbstub_instruction())
                 return;
