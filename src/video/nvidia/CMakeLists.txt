@@ -15,7 +15,6 @@ add_library(nvidia OBJECT
     vid_nv_bus.c
     vid_nv3.c
     vid_nv3_prm.c
-    vid_nv3_pme.c
     vid_nv3_pfifo.c
     vid_nv3_classes.c
     vid_nv3_pgraph.c
@@ -28,6 +27,7 @@ add_library(nvidia OBJECT
     vid_nv_pmc.c
     vid_nv_ptimer.c
     vid_nv_pfb.c
+    vid_nv_pmedia.c
     vid_nv_vga.c
     vid_nv_pcrtc.c
     vid_nv_pramdac.c
@@ -35,6 +35,7 @@ add_library(nvidia OBJECT
     vid_nv_pvideo.c
     vid_nv4_pvideo.c
     vid_nv_pfifo.c
+    vid_nv_runout.c
     vid_nv_ramht.c
     vid_nv_held.c
     vid_nv_bind.c
@@ -44,6 +45,7 @@ add_library(nvidia OBJECT
     vid_nv_ctx.c
     vid_nv_surface.c
     vid_nv_2d.c
+    vid_nv_xy.c
     vid_nv_shape.c
     vid_nv_gdi.c
     vid_nv_image.c

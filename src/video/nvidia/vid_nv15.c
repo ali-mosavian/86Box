@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA GeForce2 GTS (NV15).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA GeForce2 GTS (NV15).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -91,26 +101,26 @@ const nv_chip_t nv15_chip = {
     .pci_latency_timer   = 1,
     .pci_min_grant       = 0,
     .pci_max_latency     = 0,
-    .pci_subsystem_alias = 0,
+    .pci_subsystem_alias = 0x40,
     .pci_rom_shadow      = 1,
+    .pci_vga_enable      = 1,
     .pci_status          = 0x02b0,
     .pci_pm              = 1,
     .pci_agp_version     = 0x20,
     .pci_agp_status      = 0x1f000017,
     .pbus_mirror_size    = 0x100,
-    .pbus_post           = 1,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x111,
     .prom_base           = 0x300000,
     .prom_window         = 0x10000,
     .bar1_ramin          = 0,
     .bar0_lanes          = 0,
+    .kept                = nv10_kept,
     .bar0_clear_on_write = NULL,
     .vga_aliases         = nv4_vga_aliases,
 
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv10_pmc_interrupts,
     .pmc_soft_intr         = 1,
-    .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
     .pmc_resets            = 1,
     .strap                 = 0,
@@ -123,19 +133,24 @@ const nv_chip_t nv15_chip = {
     .pfb_config_reset      = 0,
     .pfb_cstatus           = 1,
     .pfb_refctrl           = 1,
+    .pfb_wr_prot           = 1,
 
     /* Display */
-    .crtc_lock              = 0,
+    .crtc_lock              = NV_CRTC_LOCK_CR1F,
+    .vga_ramin_window       = 1,
+    .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
+    .pcrtc_gpio             = NV_PCRTC_GPIO_REGISTER,
     .pcrtc_config_mask      = 3,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
+    .pll_locked             = 0xe0000000, /* VPLL, MPLL, NVPLL (bits 31-29) */
     .pramdac_general        = 0x201f1130,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 0,
     .flat_panel             = 1,
     .cursor                 = 1,
@@ -163,14 +178,16 @@ const nv_chip_t nv15_chip = {
     .graph_ctx_user              = 0x148,
     .graph_ctx_current           = 0x14c,
     .graph_ctx_cache             = 0x160,
-    .graph_saved_words           = 1,
+    .graph_ctx_cache_a_mask      = 0x7fb3f0ff,
+    .graph_ctx_user_bits         = 0x80000000,
+    .graph_state3d_mask          = 0x631fffff,
     .graph_trap_channel_shift    = 20,
     .graph_trap_subchannel_shift = 16,
     .graph_status                = 0x710,
     .graph_notify_mask           = 0x73110101,
     .graph_intr_mask             = 0x01113711,
     .graph_dma_pitch             = 0x770,
-    .graph_color_registers       = 1,
+    .graph_clip_vertex           = 9,
     .graph_busy                  = 0, /* off: see nvidia-nv15-pgraph.md */
     .graph_pipes                 = 4,
     .graph_tmus_per_pipe         = 2,
@@ -179,16 +196,24 @@ const nv_chip_t nv15_chip = {
     .graph_surface_type_mask     = NV15_SURFACE_FLIP_MASK | 3,
     .graph_surface_pitch_mask    = 0xfff0,
     .graph_surface2d_bound       = 0x03000000,
+    .graph_patch_check           = 0,
     .graph_fifo_access_reset     = 1,
     .graph_m2mf_fault_notify     = 1,
     .graph_m2mf_format_reserved  = 0xfffff8f8,
     .graph_2d_formats            = 1,
     .graph_debug_mask            = { 0, 0xfe11f701, 0xffffffff, 0xffffff78, 0x00ffffff },
+    .graph_saved                 = nv10_graph_saved,
+    .graph_xy_a_mask             = 0xf113ffff,
+    .graph_volatile_debug        = 3,
+    .graph_volatile_enable       = NV10_PGRAPH_DEBUG_3_VOLATILE_RESET,
+    .graph_volatile_valid        = 0x50000000,
+    .graph_volatile_clip         = 1,
     .graph_debug_1_swapped       = 1,
     .graph_alt_classes           = 1,
     .graph_2d_rop3               = 1,
     .graph_hw_classes            = nv15_hw_classes,
     .graph_methods               = nv15_methods,
+    .graph_traps                 = nv15_traps,
     .graph_error_intr            = NV10_PGRAPH_ERROR,
     .graph_nstatus_shift         = 12,
     .graph_nv1_chroma            = 0x17,
@@ -197,8 +222,11 @@ const nv_chip_t nv15_chip = {
     .graph_sifm_format_mask      = 0xf,
     .graph_dma_fault_skip        = NV_DMA_FAULT_SKIP_NULL,
     .tiling                      = 1,
+    .tile_ddr_swap               = 1,
     .celsius                     = 1,
     .celsius_blend_mask          = 0x1ffff,
+    .celsius_line_width_mask     = 0x1ff,
+    .celsius_legacy_nv15         = 1,
 };
 
 static void *

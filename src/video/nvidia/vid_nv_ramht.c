@@ -1,6 +1,17 @@
 /*
- * 86Box NVIDIA NV4 to NV15 instance memory (RAMIN) and hash table (RAMHT).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 instance memory (RAMIN) and hash table
+ *          (RAMHT).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -24,18 +35,17 @@ nv_ramin_readl(nv_t *d, uint32_t offset)
 uint32_t
 nv_ramht_lookup(nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle)
 {
-    const unsigned bits = 9 + ((ramht >> 16) & 3);
-    const unsigned mask = (1u << bits) - 1;
-    const unsigned base = (ramht & 0x1f0) << 8;
+    const unsigned bits   = 9 + ((ramht >> 16) & 3);
+    const unsigned mask   = (1u << bits) - 1;
+    const unsigned base   = (ramht & 0x1f0) << 8;
     const unsigned search = 16u << ((ramht >> 24) & 3);
-    unsigned index = channel << (bits - 4);
+    unsigned       index  = channel << (bits - 4);
     for (uint32_t chunk = handle; chunk; chunk >>= bits)
         index ^= chunk & mask;
     for (unsigned n = 0; n < search; n++) {
-        const unsigned entry = base + ((index + n) & mask) * 8;
+        const unsigned entry   = base + ((index + n) & mask) * 8;
         const uint32_t context = nv_ramin_readl(d, entry + 4);
-        if ((context & 0x80000000u) && ((context >> 24) & d->channel_mask) == channel &&
-            nv_ramin_readl(d, entry) == handle)
+        if ((context & 0x80000000u) && ((context >> 24) & d->channel_mask) == channel && nv_ramin_readl(d, entry) == handle)
             return context;
     }
     return 0;

@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA NV3 to NV15 PCI configuration and PBUS.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 PCI configuration and PBUS.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +42,7 @@ nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
 int
 nv_pbus_pending(const nv_t *d)
 {
-    return (d->pbus_intr & d->pbus_intr_enable & 1) != 0;
+    return (d->pbus_intr & d->pbus_intr_enable) != 0;
 }
 
 uint32_t
@@ -44,13 +54,13 @@ nv_pbus_read(nv_t *d, uint32_t addr, int completes)
             data |= (uint32_t) nv_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
         return data;
     }
-    if (d->chip->pbus_post && addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
         return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
     if (d->chip->pbus_intr && addr == NV3_PBUS_INTR)
         return d->pbus_intr;
     if (d->chip->pbus_intr && addr == NV3_PBUS_INTR_ENABLE)
         return d->pbus_intr_enable;
-    return 0;
+    return nv_kept_read(d, addr);
 }
 
 void
@@ -61,15 +71,16 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
         return;
     }
-    if (d->chip->pbus_post && addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
         d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
     else if (d->chip->pbus_intr && (addr == NV3_PBUS_INTR || addr == NV3_PBUS_INTR_ENABLE)) {
         if (addr == NV3_PBUS_INTR)
             d->pbus_intr &= ~value;
         else
-            d->pbus_intr_enable = value & 1;
+            d->pbus_intr_enable = value & d->chip->pbus_intr;
         nv_pmc_update_irq(d);
-    }
+    } else
+        nv_kept_write(d, addr, value);
 }
 
 /* The capability list: PM at 60h, then AGP at 44h, each when the chip has it. */
@@ -115,16 +126,29 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         return;
     }
     switch (addr) {
-        case PCI_REG_COMMAND_L: value &= d->chip->pci_command_mask; break;
-        case PCI_REG_BAR0_BYTE3: d->bar[0] = (uint32_t) value << 24; break;
+        case PCI_REG_COMMAND_L:
+            value &= d->chip->pci_command_mask;
+            break;
+        case PCI_REG_BAR0_BYTE3:
+            d->bar[0] = (uint32_t) value << 24;
+            break;
         case PCI_REG_BAR1_BYTE3:
             value &= (uint8_t) (~(d->chip->bar1_size - 1u) >> 24);
             d->bar[1] = (uint32_t) value << 24;
             break;
-        case PCI_REG_ROM_BAR_BYTE0: value &= 1; break;
-        case PCI_REG_ROM_BAR_BYTE1: value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8); break;
+        case PCI_REG_ROM_BAR_BYTE0:
+            value &= 1;
+            break;
+        case PCI_REG_ROM_BAR_BYTE1:
+            value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8);
+            break;
         case NV4_PCI_ROM_SHADOW:
             if (!d->chip->pci_rom_shadow)
+                return;
+            value &= 1;
+            break;
+        case NV4_PCI_VGA_ENABLE:
+            if (!d->chip->pci_vga_enable)
                 return;
             value &= 1;
             break;
@@ -142,7 +166,8 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         case PCI_REG_ROM_BAR_BYTE3:
         case PCI_REG_INT_LINE:
             break;
-        default: return;
+        default:
+            return;
     }
     d->pci[addr] = value;
     nv_device_update_mappings(d);

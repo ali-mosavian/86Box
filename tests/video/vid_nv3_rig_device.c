@@ -27,7 +27,7 @@ struct nv3_rig_t {
 };
 
 static const nv_chip_t *const chips[] = { &nv3_chip, &nv3t_chip, &nv3_ct6730_chip, &nv4_chip, &nv5_chip,
-                                         &nv10_chip, &nv15_chip };
+                                          &nv10_chip, &nv15_chip };
 
 static nv3_rig_t *
 rig_open(const nv_chip_t *chip, int timed)
@@ -135,6 +135,12 @@ nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned siz
     rig_map_write(&rig->d->linear, rig->d->bar[1] + offset, value, size);
 }
 
+void
+nv3_rig_vga_write(nv3_rig_t *rig, uint32_t address, uint32_t value, unsigned size)
+{
+    rig_map_write(&rig->d->svga.mapping, address, value, size);
+}
+
 uint8_t
 nv3_rig_in(nv3_rig_t *rig, uint16_t port)
 {
@@ -194,6 +200,12 @@ nv3_rig_vblank(nv3_rig_t *rig, uint32_t scanout_offset, uint32_t scanout_size)
 }
 
 void
+nv3_rig_set_line(nv3_rig_t *rig, int line)
+{
+    rig->d->svga.vc = line;
+}
+
+void
 nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
 {
     svga_t *s = &rig->d->svga;
@@ -207,29 +219,33 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->offset_high = (uint32_t) s->rowoffset & ~0xffu;
     display->pixel_clock = (uint32_t) (cpuclock * (double) (1ull << 32) / s->clock + 0.5);
     if (s->crtc[0x28] & 3)
-        display->depth = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2 : s->bpp == 32 ? 3 : 0;
-    display->rgb565      = !nv_pramdac_rgb555(rig->d);
-    display->dac8        = (rig->d->ramdac_general & NV10_PRAMDAC_DAC_8BIT) != 0;
-    display->cursor      = s->hwcursor.ena;
-    display->htotal      = (unsigned) s->htotal;
-    display->hdisp       = (unsigned) s->hdisp_time;
-    display->vtotal      = (unsigned) s->vtotal;
-    display->dispend     = (unsigned) s->dispend;
-    display->vsyncstart  = (unsigned) s->vsyncstart;
+        display->depth = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2
+            : s->bpp == 32                                                ? 3
+                                                                          : 0;
+    display->rgb565       = !nv_pramdac_rgb555(rig->d);
+    display->dac8         = (rig->d->ramdac_general & NV10_PRAMDAC_DAC_8BIT) != 0;
+    display->cursor       = s->hwcursor.ena;
+    display->htotal       = (unsigned) s->htotal;
+    display->hdisp        = (unsigned) s->hdisp_time;
+    display->vtotal       = (unsigned) s->vtotal;
+    display->dispend      = (unsigned) s->dispend;
+    display->vsyncstart   = (unsigned) s->vsyncstart;
     display->vblankstart  = (unsigned) s->vblankstart;
     display->line_compare = (unsigned) s->split;
     /* as the svga core compares: seven bits when the end has bit 6 or above set, else six */
     const uint32_t mask   = (s->hblank_end_val & ~0x3fu) ? s->hblank_end_mask : 0x3fu;
     display->hblank_start = (unsigned) s->hblankstart;
     display->hblank_end   = (unsigned) (s->hblank_end_val & mask);
-    display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6 : 0;
+    display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6
+                                                            : 0;
     display->pel_panning  = s->attrregs[0x13];
     s->memaddr = s->memaddr_backup = s->memaddr_latch << 2;
     nv_vga_frame_start(s);
-    display->frame_start  = (uint32_t) s->memaddr;
-    display->dpms         = s->dpms;
-    display->width        = (unsigned) s->hdisp;
-    display->linear       = s->fb_only;
+    display->frame_start = (uint32_t) s->memaddr;
+    display->dpms        = s->dpms;
+    display->width       = (unsigned) s->hdisp;
+    display->linear      = s->fb_only;
+    display->interlace   = s->interlace;
 }
 
 uint32_t
@@ -254,6 +270,13 @@ int
 nv3_rig_agp_timings(const nv3_rig_t *rig)
 {
     return rig->video_bus == VIDEO_AGP;
+}
+
+int
+nv3_rig_decodes(const nv3_rig_t *rig, unsigned space)
+{
+    const mem_mapping_t *maps[] = { &rig->d->mmio, &rig->d->linear, &rig->d->svga.mapping };
+    return space < 3 && maps[space]->enable;
 }
 
 void
@@ -326,13 +349,39 @@ nv3_rig_cursor_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width)
     const int         row    = y - cursor->y;
 
     if (cursor->ena && row >= 0 && row < cursor->cur_ysize)
-        nv_gfx3d_compose_cursor(rig->d, &rig->d->cursor.composite, row, line, 0, (int) width);
+        nv_gfx3d_compose_cursor(rig->d, &rig->d->cursor.composite, nv10_cursor_row(cursor, row), line, 0, (int) width);
 }
 
 void
 nv3_rig_frame(nv3_rig_t *rig)
 {
     nv_vga_frame_start(&rig->d->svga);
+}
+
+void
+nv3_rig_scan_line(nv3_rig_t *rig, uint32_t *line, unsigned width)
+{
+    svga_t   *s      = &rig->d->svga;
+    bitmap_t *buffer = calloc(1, sizeof(bitmap_t));
+    uint32_t *store  = calloc(BITMAP_GUARD + 2048 + 64, sizeof(uint32_t));
+
+    buffer->w     = 2048 + 64;
+    buffer->h     = 1;
+    buffer->guard = BITMAP_GUARD;
+    buffer->dat = buffer->line[0] = store + BITMAP_GUARD;
+    s->monitor->target_buffer     = buffer;
+    s->displine = s->y_add = 0;
+    s->lastline_draw       = 0;
+    s->scrollcache         = 0; /* the svga core's latch of AR13 in extended scanout */
+    s->x_add               = s->left_overscan;
+    nv_gfx3d_finish(rig->d); /* video memory as scanout reads it */
+    nv_vga_scanout_line(s);  /* the remap and the pel pan, as each line has them */
+    s->render(s);
+    memcpy(line, buffer->line[0], width * sizeof(uint32_t));
+    s->monitor->target_buffer = NULL;
+    s->scrollcache            = 0;
+    free(store);
+    free(buffer);
 }
 
 void
@@ -351,11 +400,32 @@ nv3_rig_irq(const nv3_rig_t *rig)
     return nv_test_irq;
 }
 
+void
+nv3_rig_pbus_event(nv3_rig_t *rig, uint32_t bits)
+{
+    rig->d->pbus_intr |= bits & rig->d->chip->pbus_intr;
+    nv_pmc_update_irq(rig->d);
+}
+
+void
+nv3_rig_pmedia_event(nv3_rig_t *rig, uint32_t bits)
+{
+    rig->d->pmedia[0x100 >> 2] |= bits;
+    nv_pmc_update_irq(rig->d);
+}
+
 uint8_t *
 nv3_rig_vram(nv3_rig_t *rig)
 {
     nv_gfx3d_finish(rig->d);
     return rig->d->svga.vram;
+}
+
+uint32_t
+nv3_rig_window_vram(nv3_rig_t *rig, uint32_t offset)
+{
+    svga_t *s = &rig->d->svga;
+    return s->translate_address ? s->translate_address(offset, s) : offset;
 }
 
 int

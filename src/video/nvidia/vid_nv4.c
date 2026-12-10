@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA RIVA TNT (NV4).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA TNT (NV4).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -20,18 +30,20 @@ const nv_engines_t nv4_engines = {
     .fifo_timer   = nv_pfifo_dma_start,
     .graph_reset  = nv_pgraph_reset,
     .graph_timer  = nv_pgraph_finish_work,
-    .graph_vblank = NULL,
+    .graph_vblank = nv_surface_flip_vblank,
     .service      = NULL,
     .close        = NULL
 };
 
-/* PMC_INTR_0 on NV4 and NV5: PFIFO, PGRAPH, the video overlay, PTIMER and PCRTC. */
+/* PMC_INTR_0 on NV4 and NV5: PMEDIA, PFIFO, PGRAPH, the video overlay, PTIMER, PCRTC and PBUS. */
 const nv_interrupt_t nv4_pmc_interrupts[] = {
+    { 0x10,             0,                 nv_pmedia_pending        },
     { 0x100,            0,                 nv_pfifo_pending         },
     { 0x1000,           0,                 nv_pgraph_pending        },
     { NV10_PVIDEO_IRQ,  0,                 nv_pramdac_video_pending },
     { NV4_PTIMER_IRQ,   NV4_PTIMER_ENABLE, nv_ptimer_pending        },
     { NV4_PCRTC_ENABLE, 0,                 nv_pcrtc_pending         },
+    { 0x10000000,       0,                 nv_pbus_pending          },
     { 0,                0,                 NULL                     }
 };
 
@@ -43,6 +55,8 @@ const nv_register_block_t *const nv4_bar0[] = {
     &nv_ptimer_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
+    &nv_pmedia_registers,
+    &nv_prmvga_registers,
     &nv_pgraph_registers,
     &nv_pcrtc_registers,
     &nv_pramdac_registers,
@@ -52,13 +66,14 @@ const nv_register_block_t *const nv4_bar0[] = {
 };
 
 /* The classes the TNT and the TNT2 share. */
-#define NV4_FAMILY_CLASSES                                                                                             \
-    &nv_ctx_clip_class, &nv_dvd_class, &nv_m2mf_class, &nv_surface_2d_class, &nv_ctx_rop_class,                        \
-        &nv_ctx_pattern_class, &nv1_ctx_pattern_class, &nv_gdi_class, &nv3_gdi_4b_class, &nv_surface_swizzled_class,   \
-        &nv_surface_3d_class, &nv_d3d5_class, &nv_d3d6_class, &nv_ctx_chroma_class, &nv1_ctx_chroma_class,             \
-        &nv1_ctx_beta_class, &nv4_line_class, &nv4_triangle_class, &nv4_rect_class, &nv3_surface_destination_class,    \
-        &nv3_surface_source_class, &nv3_surface_color_class, &nv3_surface_zeta_class, &nv_blit_class, &nv_iifc_class,  \
-        &nv_ifc_class, &nv_ctx_beta4_class, &nv_sifc76_class, &nv_sifm_class, &nv1_line_class, &nv1_triangle_class,  \
+#define NV4_FAMILY_CLASSES                                                                                            \
+    &nv_ctx_clip_class, &nv_dvd_class, &nv_m2mf_class, &nv_surface_2d_class, &nv_ctx_rop_class,                       \
+        &nv_ctx_pattern_class, &nv1_ctx_pattern_class, &nv_gdi_class, &nv3_gdi_4b_class, &nv_surface_swizzled_class,  \
+        &nv_surface_3d_class, &nv_d3d5_class, &nv_d3d6_class, &nv4_d3d0_class, &nv_ctx_chroma_class,                  \
+        &nv1_ctx_chroma_class,                                                                                        \
+        &nv1_ctx_beta_class, &nv4_line_class, &nv4_triangle_class, &nv4_rect_class, &nv3_surface_destination_class,   \
+        &nv3_surface_source_class, &nv3_surface_color_class, &nv3_surface_zeta_class, &nv_blit_class, &nv_iifc_class, \
+        &nv_ifc_class, &nv_ctx_beta4_class, &nv_sifc76_class, &nv_sifm_class, &nv1_line_class, &nv1_triangle_class,   \
         &nv1_rect_class, &nv1_blit_class, &nv1_ifc_class, &nv1_sifc_class, &nv1_sifm_class
 
 /* NV4 classes: the shared ones and the TNT's patchcord operations (envytools' pgraph.cc, chipset 4). */
@@ -85,10 +100,12 @@ const nv_class_t *const nv5_classes[] = {
 };
 
 /* The classes the TNT and the TNT2 have, from envytools' hardware test of invalid classes (nv04_pgraph.cc,
-   test_invalid_class): the TNT alone has the patchcord operations 10h, 11h, 13h, 15h and 67h. */
-const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES,       NV1_OP_CLIP_CLASS,          NV1_OP_BLEND_AND_CLASS,
-                                   NV1_OP_ROP_AND_CLASS, NV1_OP_CHROMA_CLASS,        NV4_OP_BLEND_PREMULT_CLASS, 0 };
-const uint8_t nv5_hw_classes[] = { NV4_HW_CLASSES, 0 };
+   test_invalid_class): NV3's D3D0 48h, which the GeForce2 GTS drops, and the TNT alone the patchcord operations 10h,
+   11h, 13h, 15h and 67h. */
+const uint8_t nv4_hw_classes[] = { NV4_HW_CLASSES, NV3_TEXTURED_TRIANGLE_CLASS, NV1_OP_CLIP_CLASS,
+                                   NV1_OP_BLEND_AND_CLASS, NV1_OP_ROP_AND_CLASS, NV1_OP_CHROMA_CLASS,
+                                   NV4_OP_BLEND_PREMULT_CLASS, 0 };
+const uint8_t nv5_hw_classes[] = { NV4_HW_CLASSES, NV3_TEXTURED_TRIANGLE_CLASS, 0 };
 
 /* Creative's AGP TNT. Straps (the TNT datasheet's TVD[10:0], NVIDIA's nv4ref.h): 66 MHz bus, subsystem IDs from the
    BIOS, 1024K 2-bank memory 128 bits wide, AGP, 13.5 MHz crystal, no TV, AGP 2x pipelined, which the BIOS turns into
@@ -116,28 +133,28 @@ const nv_chip_t nv4_chip = {
     .pci_latency_timer   = 1,
     .pci_min_grant       = 0,
     .pci_max_latency     = 0,
-    .pci_subsystem_alias = 0,
+    .pci_subsystem_alias = 0x40,
     .pci_rom_shadow      = 1,
+    .pci_vga_enable      = 1,
     .pci_status          = 0x0230,
     .pci_pm              = 1,
     .pci_agp_version     = 0x10,
     .pci_agp_status      = 0x04000203,
     .pbus_mirror_size    = 0x100,
-    .pbus_post           = 1,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x1, /* BUS_ERROR (envytools pbus.xml, NV4:G80) */
     .prom_base           = 0x300000,
     .prom_window         = 0x8000,
     .bar1_ramin          = 0,
     .bar0_lanes          = 0,
+    .kept                = nv4_kept,
     .bar0_clear_on_write = NULL,
     .vga_aliases         = nv4_vga_aliases,
 
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv4_pmc_interrupts,
     .pmc_soft_intr         = 1,
-    .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
-    .pmc_resets            = 0,
+    .pmc_resets            = 1,
     .strap                 = 0x5bf,
     .strap_override        = 1,
     .ptimer_memory_clock   = 0,
@@ -149,19 +166,24 @@ const nv_chip_t nv4_chip = {
     .pfb_cstatus           = 0,
     .pfb_boot_writable     = 1,
     .pfb_refctrl           = 0,
+    .pfb_wr_prot           = 0,
+    .pfb_scramble          = 1,
 
     /* Display */
-    .crtc_lock              = 0,
+    .crtc_lock              = NV_CRTC_LOCK_CR1F,
+    .vga_ramin_window       = 1,
+    .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
     .pcrtc_config_mask      = 7,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
+    .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */
     .pramdac_general        = 0x11131113,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 1,
     .flat_panel             = 0,
     .cursor                 = 0,
@@ -190,14 +212,14 @@ const nv_chip_t nv4_chip = {
     .graph_ctx_user              = 0x174,
     .graph_ctx_current           = 0x160,
     .graph_ctx_cache             = 0x180,
-    .graph_saved_words           = 0,
+    .graph_ctx_cache_a_mask      = 0x0303f0ff,
     .graph_trap_channel_shift    = 24,
     .graph_trap_subchannel_shift = 13,
     .graph_status                = 0x70c,
     .graph_notify_mask           = 0x00110101,
     .graph_intr_mask             = 0x00011311,
     .graph_dma_pitch             = 0x760,
-    .graph_color_registers       = 0,
+    .graph_clip_vertex           = 13,
     .graph_busy                  = 0, /* off: see the doc */
     .graph_pipes                 = 2,
     .graph_tmus_per_pipe         = 1,
@@ -206,8 +228,14 @@ const nv_chip_t nv4_chip = {
     .graph_surface_type_mask     = 3,
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x01000000,
+    .graph_patch_check           = 1,
     .graph_methods               = nv4_methods,
     .graph_debug_mask            = { 0x1337f000, 0x72113101, 0x11d7fff1, 0x11ffff33, 0 },
+    .graph_saved                 = nv4_graph_saved,
+    .graph_xy_a_mask             = 0xf013ffff,
+    .graph_volatile_debug        = 2,
+    .graph_volatile_enable       = NV4_PGRAPH_DEBUG_2_VOLATILE_RESET,
+    .graph_volatile_valid        = 0xf0000000,
     .graph_debug_0_resets        = 1,
     .graph_surface_limit_reset   = 0x80ffffff,
     .graph_fifo_access_reset     = 1,

@@ -1,6 +1,17 @@
 /*
- * 86Box NVIDIA NV3 to NV15 master control (PMC): enables and interrupts.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 master control (PMC): enables and
+ *          interrupts.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -54,12 +65,19 @@ uint32_t
 nv_pmc_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
-        case NV3_PMC_BOOT_0: return d->chip->pmc_boot;
-        case NV3_PMC_INTR: return nv4_pmc_intr(d);
-        case NV3_PMC_INTR_ENABLE: return d->pmc_intr_enable;
-        case NV3_PMC_INTR_LINE: return d->chip->pmc_intr_line ? !nv4_pmc_asserted(d) : 0;
-        case NV3_PMC_ENABLE: return d->pmc_enable;
-        default: return 0;
+        case NV3_PMC_BOOT_0:
+            return d->chip->pmc_boot;
+        case NV3_PMC_INTR:
+            return nv4_pmc_intr(d);
+        case NV3_PMC_INTR_ENABLE:
+            return d->pmc_intr_enable;
+        // envytools pmc.rst, INTR_LINE_HOST: on NV1 to GF100, 0 while INTA is driven, 1 while it is not
+        case NV3_PMC_INTR_LINE:
+            return !nv4_pmc_asserted(d);
+        case NV3_PMC_ENABLE:
+            return d->pmc_enable;
+        default:
+            return 0;
     }
 }
 
@@ -78,24 +96,26 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
             d->pmc_intr_enable = value & 3;
             nv_pmc_update_irq(d);
             break;
-        case NV3_PMC_ENABLE: {
-            nv_ptimer_update(d);
-            const uint32_t disabled = d->pmc_enable & ~value;
-            d->pmc_enable = value;
-            nv_ptimer_schedule(d);
-            if (d->chip->pmc_resets) {
-                if ((disabled & NV4_PFIFO_ENABLE) && engines->fifo_reset)
-                    engines->fifo_reset(d);
-                if ((disabled & NV10_PVIDEO_ENABLE) && d->chip->pvideo)
-                    d->chip->pvideo->reset(d);
-                if ((disabled & NV4_PGRAPH_ENABLE) && engines->graph_reset)
-                    engines->graph_reset(d);
+        case NV3_PMC_ENABLE:
+            {
+                nv_ptimer_update(d);
+                const uint32_t disabled = d->pmc_enable & ~value;
+                d->pmc_enable           = value;
+                nv_ptimer_schedule(d);
+                if (d->chip->pmc_resets) {
+                    if ((disabled & NV4_PFIFO_ENABLE) && engines->fifo_reset)
+                        engines->fifo_reset(d);
+                    if ((disabled & NV10_PVIDEO_ENABLE) && d->chip->pvideo)
+                        d->chip->pvideo->reset(d);
+                    if ((disabled & NV4_PGRAPH_ENABLE) && engines->graph_reset)
+                        engines->graph_reset(d);
+                }
+                if (engines->fifo_service)
+                    engines->fifo_service(d);
+                break;
             }
-            if (engines->fifo_service)
-                engines->fifo_service(d);
+        default:
             break;
-        }
-        default: break;
     }
 }
 

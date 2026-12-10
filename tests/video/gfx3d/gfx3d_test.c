@@ -8200,7 +8200,7 @@ test_jit_detail_factor(void)
     st.combiner.color.rgb.a       = operand_of(GFX3D_SOURCE_TEXTURE);
     st.combiner.color.rgb.c       = one();
     st.combiner.color.alpha       = st.combiner.color.rgb;
-    st.combiner.detail[0]         = (gfx3d_detail_t) { 0x100, 6, 0xc0 }; /* 64 at the first level */
+    st.combiner.detail[0]         = (gfx3d_detail_t) { 0x100, 6, 0xc0 }; /* the max: coordinates that stay put are at -16 */
 
     v[0] = vertex(0, 0, 0.5f, 0xff20c040);
     v[1] = vertex(48, 3, 0.5f, 0xff40a020);
@@ -9532,8 +9532,9 @@ test_combine_units(void)
     CHECK(((gfx3d_combine_pixel(&c, 0, &in) >> 16) & 0xff) == 0x20);
 }
 
-/* A 3dfx TMU's detail factor: from the detail level of detail down to the stage's, shifted by the scale and held to
-   the max; 0 from the detail level of detail on. Each stage reads its own. */
+/* A 3dfx TMU's detail factor: from the detail level of detail down to the stage's before its bias and bounds, in
+   256ths rounded down, shifted by the scale and held to the max; 0 from the detail level of detail on and at a NaN.
+   Each stage reads its own. */
 static void
 test_detail_factor(void)
 {
@@ -9541,16 +9542,20 @@ test_detail_factor(void)
         int32_t      lod;
         unsigned int scale;
         uint8_t      max;
-        unsigned int level;
-        unsigned int fraction;
+        float        at;
         uint32_t     factor;
     } cases[] = {
-        { 0x400,  7, 0xff, 3, 0x80, 64   }, /* (0x400 - 0x380) << 7 >> 8 */
-        { 0x400,  6, 0xff, 3, 0x00, 64   }, /* (0x400 - 0x300) << 6 >> 8 */
-        { 0x400,  7, 0xff, 4, 0x00, 0    }, /* at the detail level of detail */
-        { 0x200,  2, 0xff, 4, 0x00, 0    }, /* beyond it */
-        { -0x200, 0, 0xff, 0, 0x00, 0    }, /* below the first level */
-        { 0x800,  7, 0x90, 0, 0x00, 0x90 }, /* held to the max */
+        { 0x400,  7, 0xff, 3.5f,          64   }, /* (0x400 - 0x380) << 7 >> 8 */
+        { 0x400,  6, 0xff, 3.0f,          64   }, /* (0x400 - 0x300) << 6 >> 8 */
+        { 0x401,  7, 0xff, 2.998046875f,  129  }, /* 0x2ff and a half, rounded down: 0x102 << 7 >> 8 */
+        { 0x101,  7, 0xff, -0.001953125f, 129  }, /* a half below 0, rounded down to -1 */
+        { 0x400,  7, 0xff, 4.0f,          0    }, /* at the detail level of detail */
+        { 0x200,  2, 0xff, 4.0f,          0    }, /* beyond it */
+        { -0x200, 0, 0xff, -2.5f,         0    }, /* below the first level, beyond it */
+        { 0x100,  6, 0xff, -2.0f,         192  }, /* below the first level: (0x100 + 0x200) << 6 >> 8 */
+        { 0x800,  7, 0x90, 0.0f,          0x90 }, /* held to the max */
+        { 0x100,  7, 0xff, -INFINITY,     0xff }, /* no footprint */
+        { 0x100,  7, 0xff, NAN,           0    },
     };
     gfx3d_combiner_t c;
     gfx3d_inputs_t   in;
@@ -9565,9 +9570,8 @@ test_detail_factor(void)
     c.color.rgb.c    = one();
     c.color.alpha    = c.color.rgb;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        c.detail[0]    = (gfx3d_detail_t) { cases[i].lod, cases[i].scale, cases[i].max };
-        in.level[0]    = cases[i].level;
-        in.fraction[0] = cases[i].fraction;
+        c.detail[0] = (gfx3d_detail_t) { cases[i].lod, cases[i].scale, cases[i].max };
+        in.lod[0]   = cases[i].at;
         wrong += gfx3d_combine_pixel(&c, 1, &in) != cases[i].factor * 0x01010101u;
     }
     CHECK(wrong == 0);
@@ -9578,11 +9582,42 @@ test_detail_factor(void)
     c.stage[0].alpha = c.stage[0].rgb;
     c.detail[0]      = (gfx3d_detail_t) { 0, 0, 0xff };
     c.detail[1]      = (gfx3d_detail_t) { 0x400, 7, 0xff };
-    in.level[0]      = 0;
-    in.fraction[0]   = 0;
-    in.level[1]      = 3;
-    in.fraction[1]   = 0x80;
+    in.lod[0]        = 0.0f;
+    in.lod[1]        = 3.5f;
     CHECK(gfx3d_combine_pixel(&c, 2, &in) == 64 * 0x01010101u);
+}
+
+/* A stage's detail factor counts from its level of detail before its bias and bounds, which it derives from its
+   coordinates though its sampling needs none: a 4x4 map of one level, unfiltered, across 16x16 pixels is at level
+   of detail -2, so a detail level of detail of 1 at scale 6 gives ((256 + 512) << 6) >> 8 = 192, under a bias of 3 as
+   without. Counted from the level sampled, the biased one held to level 0, it was 64. */
+static void
+test_detail_factor_lod(void)
+{
+    gfx3d_state_t st;
+
+    for (int biased = 0; biased < 2; biased++) {
+        int wrong = 0;
+
+        state_rgb565(&st);
+        memset(vram, 0, sizeof(vram));
+        st.textures = 1;
+        small_texture(&st.texture[0], PITCH * HEIGHT);
+        st.texture[0].lod_bias     = biased ? 3.0f : 0.0f;
+        st.combine                 = 1;
+        st.combiner.product        = GFX3D_PRODUCT_SHIFT;
+        st.combiner.stage[0].rgb.d = operand_of(GFX3D_SOURCE_DETAIL); /* 0 * 0 + detail */
+        st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
+        st.combiner.color.rgb.a    = operand_of(GFX3D_SOURCE_TEXTURE);
+        st.combiner.color.rgb.c    = one();
+        st.combiner.color.alpha    = st.combiner.color.rgb;
+        st.combiner.detail[0]      = (gfx3d_detail_t) { 0x100, 6, 0xff };
+        draw_square(&st, 0, 1.0f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                wrong += pixel(x, y) != 0xc618; /* 192 in each channel */
+        CHECK(wrong == 0);
+    }
 }
 
 /* Direct3D's and OpenGL's combines, on the rounding product: doubled and quadrupled products, a signed add,
@@ -14732,6 +14767,7 @@ main(void)
     test_fog_preset();
     test_combine_units();
     test_detail_factor();
+    test_detail_factor_lod();
     test_jit_detail_factor();
     test_jit_alpha_in_depth();
     test_jit_dither_subtract();

@@ -1,14 +1,26 @@
 /*
- * 86Box NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer over
- * VRAM, the guard of the CPU's access to it, and every draw the chip makes
- * through it, 2D and 3D, with the PGRAPH time Celsius drawing takes.
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * System memory and AGP bytes move through the chip's DMA engine, the
- * traced bus functions of vid_nv_dma.c, which fetch and store them as they
- * are: no pixel conversion or ROP happens on their way. gfx3d moves them
- * between that staging memory, host data in caller memory, and VRAM, and
- * does all the conversion. No gfx3d memory is laid over guest RAM.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer
+ *          over VRAM, the guard of the CPU's access to it, and every draw
+ *          the chip makes through it, 2D and 3D, with the PGRAPH time
+ *          Celsius drawing takes.
+ *
+ *          System memory and AGP bytes move through the chip's DMA
+ *          engine, the traced bus functions of vid_nv_dma.c, which fetch
+ *          and store them as they are: no pixel conversion or ROP happens
+ *          on their way. gfx3d moves them between that staging memory,
+ *          host data in caller memory, and VRAM, and does all the
+ *          conversion. No gfx3d memory is laid over guest RAM.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stdint.h>
@@ -49,7 +61,7 @@ nv_gfx3d_vram_written(void *priv, uint32_t offset, uint32_t size)
 static void
 nv_gfx3d_drawn(void *priv, uint32_t offset, uint32_t size)
 {
-    nv_t          *d     = priv;
+    nv_t           *d     = priv;
     const uint32_t *pages = d->gfx3d.vram.pages;
 
     if (!pages) {
@@ -57,7 +69,7 @@ nv_gfx3d_drawn(void *priv, uint32_t offset, uint32_t size)
         return;
     }
     for (uint64_t at = offset; at < (uint64_t) offset + size && at <= d->svga.vram_mask; at = (at | 0xff) + 1)
-        nv_gfx3d_changed(d, pages[at >> NV10_TILE_BLOCK_SHIFT], NV10_TILE_BLOCK);
+        nv_gfx3d_changed(d, pages[at >> NV10_TILE_BLOCK_SHIFT] & ~(NV10_TILE_BLOCK - 1), NV10_TILE_BLOCK);
 }
 
 /* Maps each VRAM block back to its PGRAPH address, for reads of VRAM after tiling. */
@@ -93,7 +105,8 @@ nv_gfx3d_threads(void)
 #else
     const long processors = sysconf(_SC_NPROCESSORS_ONLN);
 #endif
-    return processors < 1 ? 1 : processors > 6 ? 6 : (int) processors;
+    return processors < 1 ? 1 : processors > 6 ? 6
+                                               : (int) processors;
 }
 
 /* Creates the chip's renderer over VRAM as PGRAPH addresses it, on the backend nv_gfx3d_backend picks, software
@@ -228,7 +241,7 @@ nv_gfx3d_complete(nv_gfx3d_t *gfx3d)
     run->done.fragments += run->queued.fragments;
     run->done.bytes += run->queued.bytes;
     run->queued = (gfx3d_coverage_t) { 0, 0 };
-    run->draws = 0;
+    run->draws  = 0;
 }
 
 /* Charges the time of the Celsius batches completed. */
@@ -324,10 +337,15 @@ nv_gfx3d_pgraph_addresses(const nv_t *d, uint32_t address, uint32_t size, void *
         return;
     }
     for (uint64_t at = address, end = MIN((uint64_t) address + size, gfx3d->vram.size); at < end;) {
-        const uint32_t offset = at & (NV10_TILE_BLOCK - 1);
-        const uint32_t count  = MIN(end - at, NV10_TILE_BLOCK - offset);
+        const uint32_t offset  = at & (NV10_TILE_BLOCK - 1);
+        const uint32_t count   = MIN(end - at, NV10_TILE_BLOCK - offset);
+        const uint32_t logical = gfx3d->logical[at >> NV10_TILE_BLOCK_SHIFT];
 
-        pgraph(priv, gfx3d->logical[at >> NV10_TILE_BLOCK_SHIFT] | offset, count);
+        // A block whose parts swap (NV15's 128-bit DDR) is taken whole: its bytes are not in PGRAPH's order.
+        if (gfx3d->vram.pages[logical >> NV10_TILE_BLOCK_SHIFT] & (NV10_TILE_BLOCK - 1))
+            pgraph(priv, logical, NV10_TILE_BLOCK);
+        else
+            pgraph(priv, logical | offset, count);
         at += count;
     }
 }
@@ -382,7 +400,7 @@ static void
 nv_gfx3d_complete_over(nv_gfx3d_t *gfx3d, uint32_t address, uint32_t size)
 {
     const nv_gfx3d_run_t *run = &gfx3d->run;
-    const uint64_t end = (uint64_t) address + size;
+    const uint64_t        end = (uint64_t) address + size;
     if (run->draws && ((address < run->color[1] && run->color[0] < end) || (address < run->depth[1] && run->depth[0] < end)))
         nv_gfx3d_complete(gfx3d);
 }
@@ -530,7 +548,7 @@ nv_gfx3d_texture_fetch(nv_t *d, uint32_t size)
         if (!fetch)
             return NULL;
         fetch->capacity = size;
-        gfx3d->fetch = fetch;
+        gfx3d->fetch    = fetch;
     }
     return gfx3d->fetch->bytes;
 }
@@ -549,11 +567,11 @@ nv_gfx3d_retire(nv_gfx3d_t *gfx3d, nv_gfx3d_staged_t *old)
         return;
     }
     if (gfx3d->retired_count == gfx3d->retired_capacity) {
-        const unsigned capacity = gfx3d->retired_capacity ? 2 * gfx3d->retired_capacity : 16;
-        nv_gfx3d_staged_t **retired = realloc(gfx3d->retired, capacity * sizeof(*retired));
+        const unsigned      capacity = gfx3d->retired_capacity ? 2 * gfx3d->retired_capacity : 16;
+        nv_gfx3d_staged_t **retired  = realloc(gfx3d->retired, capacity * sizeof(*retired));
         if (!retired)
             fatal("NVIDIA: no memory for DMA textures\n");
-        gfx3d->retired = retired;
+        gfx3d->retired          = retired;
         gfx3d->retired_capacity = capacity;
     }
     gfx3d->retired[gfx3d->retired_count++] = old;
@@ -570,14 +588,14 @@ nv_gfx3d_retire(nv_gfx3d_t *gfx3d, nv_gfx3d_staged_t *old)
 static const gfx3d_memory_t *
 nv_gfx3d_stage(nv_gfx3d_t *gfx3d, nv_gfx3d_staged_t **slot, uint32_t size, uint64_t *id)
 {
-    nv_gfx3d_staged_t *old = *slot;
+    nv_gfx3d_staged_t *old   = *slot;
     nv_gfx3d_staged_t *fetch = gfx3d->fetch;
 
     if (!old || old->memory.size != size || memcmp(old->bytes, fetch->bytes, size)) {
         fetch->memory = (gfx3d_memory_t) { fetch->bytes, size };
-        fetch->id = ++gfx3d->staged_id;
-        *slot = fetch;
-        gfx3d->fetch = NULL;
+        fetch->id     = ++gfx3d->staged_id;
+        *slot         = fetch;
+        gfx3d->fetch  = NULL;
         nv_gfx3d_retire(gfx3d, old);
     }
     *id = (*slot)->id;
@@ -606,7 +624,7 @@ nv_gfx3d_uncache(nv_gfx3d_t *gfx3d, nv_gfx3d_cached_t *cached)
         gfx3d->cached_bytes -= cached->staged->capacity;
     nv_gfx3d_retire(gfx3d, cached->staged);
     cached->staged = NULL;
-    cached->used = 0;
+    cached->used   = 0;
 }
 
 /* The DMA texture fetched under this key, or the free or least recently used entry made over to it, with nothing
@@ -681,27 +699,34 @@ nv_gfx3d_run_vram(nv_gfx3d_t *gfx3d, const uint32_t *pages, unsigned kind, uint6
     nv_gfx3d_run_vram_t *last = &gfx3d->run_vram[kind];
     if (!last->valid || last->begin != begin || last->end != end) {
         const uint64_t blocks = gfx3d->vram.size >> NV10_TILE_BLOCK_SHIFT;
-        last->vram[0] = gfx3d->vram.size;
-        last->vram[1] = 0;
+        last->vram[0]         = gfx3d->vram.size;
+        last->vram[1]         = 0;
         for (uint64_t block = begin >> NV10_TILE_BLOCK_SHIFT;
              block <= ((end - 1) >> NV10_TILE_BLOCK_SHIFT) && block < blocks; block++) {
-            last->vram[0] = MIN(last->vram[0], (uint64_t) pages[block]);
-            last->vram[1] = MAX(last->vram[1], (uint64_t) pages[block] + NV10_TILE_BLOCK);
+            const uint64_t at = pages[block] & ~(NV10_TILE_BLOCK - 1);
+            last->vram[0]     = MIN(last->vram[0], at);
+            last->vram[1]     = MAX(last->vram[1], at + NV10_TILE_BLOCK);
         }
         last->begin = begin;
-        last->end = end;
+        last->end   = end;
         last->valid = 1;
     }
     out[0] = last->vram[0];
     out[1] = last->vram[1];
 }
 
-/* The PGRAPH addresses a draw of `state` writes in its color buffer, or in its depth buffer, across its clip. */
+/* The PGRAPH addresses a draw of `state` writes in its color buffer, or in its depth buffer, across its clip; all of
+   a buffer in Morton order. */
 static void
 nv_gfx3d_run_rows(const gfx3d_state_t *state, int depth, uint64_t out[2])
 {
     const gfx3d_buffer_t *buffer = depth ? &state->depth_buffer : &state->color_buffer;
-    const unsigned bytes = depth ? (state->depth_bits == 16 ? 2 : 4) : gfx3d_bytes_per_pixel(state->color_format);
+    const unsigned        bytes  = depth ? (state->depth_bits == 16 ? 2 : 4) : gfx3d_bytes_per_pixel(state->color_format);
+    if (gfx3d_layout_morton(buffer->layout)) {
+        out[0] = buffer->offset;
+        out[1] = buffer->offset + ((uint64_t) bytes << (buffer->log2_width + buffer->log2_height));
+        return;
+    }
     out[0] = buffer->offset + (uint64_t) state->clip_top * buffer->pitch + (uint64_t) state->clip_left * bytes;
     out[1] = buffer->offset + (uint64_t) (state->clip_bottom - 1) * buffer->pitch + (uint64_t) state->clip_right * bytes;
 }
@@ -717,7 +742,7 @@ static int
 nv_gfx3d_run_apart(const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels)
 {
     const int depth_used = state->depth_test || state->depth_write || state->stencil_test;
-    uint64_t color[2], depth[2];
+    uint64_t  color[2], depth[2];
     nv_gfx3d_run_rows(state, 0, color);
     nv_gfx3d_run_rows(state, 1, depth);
     if (!texels->apart || (depth_used && nv_gfx3d_run_overlap(color, depth)))
@@ -728,46 +753,47 @@ nv_gfx3d_run_apart(const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels)
     return 1;
 }
 
+/* Whether two buffers lie alike: at one offset, in rows of one pitch or in one Morton order. */
+static int
+nv_gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return a->offset == b->offset && a->pitch == b->pitch && a->layout == b->layout && a->log2_width == b->log2_width && a->log2_height == b->log2_height;
+}
+
 /* Adds a draw of `state` that covers `covered` to the batch; one to other buffers, or past the batch's 512 draws,
    starts the next. */
 static void
 nv_gfx3d_run_add(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered, unsigned draws)
 {
-    nv_gfx3d_t *gfx3d = &d->gfx3d;
-    nv_gfx3d_run_t *run = &gfx3d->run;
-    const uint32_t *pages = nv_pfb_graph_blocks(d);
-    const nv_gfx3d_run_t key = {
-        .pages = pages,
-        .color_buffer = state->color_buffer,
-        .depth_buffer = state->depth_buffer,
-        .color_format = state->color_format,
-        .depth_bits = state->depth_bits,
-        .depth_shift = state->depth_shift,
-        .depth_test = state->depth_test,
-        .depth_write = state->depth_write,
-        .stencil = state->stencil_test,
-        .stencil_write_mask = state->stencil_write_mask,
-        .clip = { state->clip_left, state->clip_top, state->clip_right, state->clip_bottom },
+    nv_gfx3d_t          *gfx3d = &d->gfx3d;
+    nv_gfx3d_run_t      *run   = &gfx3d->run;
+    const uint32_t      *pages = nv_pfb_graph_blocks(d);
+    const nv_gfx3d_run_t key   = {
+          .pages              = pages,
+          .color_buffer       = state->color_buffer,
+          .depth_buffer       = state->depth_buffer,
+          .color_format       = state->color_format,
+          .depth_bits         = state->depth_bits,
+          .depth_shift        = state->depth_shift,
+          .depth_test         = state->depth_test,
+          .depth_write        = state->depth_write,
+          .stencil            = state->stencil_test,
+          .stencil_write_mask = state->stencil_write_mask,
+          .clip               = { state->clip_left, state->clip_top, state->clip_right, state->clip_bottom },
     };
-    if (run->draws && (run->pages != key.pages || run->color_buffer.offset != key.color_buffer.offset ||
-                       run->color_buffer.pitch != key.color_buffer.pitch || run->color_format != key.color_format ||
-                       run->depth_buffer.offset != key.depth_buffer.offset ||
-                       run->depth_buffer.pitch != key.depth_buffer.pitch || run->depth_bits != key.depth_bits ||
-                       run->depth_shift != key.depth_shift || run->stencil != key.stencil ||
-                       run->stencil_write_mask != key.stencil_write_mask || run->depth_test != key.depth_test ||
-                       run->depth_write != key.depth_write || memcmp(run->clip, key.clip, sizeof(key.clip))))
+    if (run->draws && (run->pages != key.pages || !nv_gfx3d_same_buffer(&run->color_buffer, &key.color_buffer) || run->color_format != key.color_format || !nv_gfx3d_same_buffer(&run->depth_buffer, &key.depth_buffer) || run->depth_bits != key.depth_bits || run->depth_shift != key.depth_shift || run->stencil != key.stencil || run->stencil_write_mask != key.stencil_write_mask || run->depth_test != key.depth_test || run->depth_write != key.depth_write || memcmp(run->clip, key.clip, sizeof(key.clip))))
         nv_gfx3d_complete(gfx3d);
     if (!run->draws) {
         uint64_t rows[2];
-        run->pages = key.pages;
-        run->color_buffer = key.color_buffer;
-        run->depth_buffer = key.depth_buffer;
-        run->color_format = key.color_format;
-        run->depth_bits = key.depth_bits;
-        run->depth_shift = key.depth_shift;
-        run->depth_test = key.depth_test;
-        run->depth_write = key.depth_write;
-        run->stencil = key.stencil;
+        run->pages              = key.pages;
+        run->color_buffer       = key.color_buffer;
+        run->depth_buffer       = key.depth_buffer;
+        run->color_format       = key.color_format;
+        run->depth_bits         = key.depth_bits;
+        run->depth_shift        = key.depth_shift;
+        run->depth_test         = key.depth_test;
+        run->depth_write        = key.depth_write;
+        run->stencil            = key.stencil;
         run->stencil_write_mask = key.stencil_write_mask;
         memcpy(run->clip, key.clip, sizeof(key.clip));
         nv_gfx3d_run_rows(state, 0, rows);
@@ -793,8 +819,8 @@ nv_gfx3d_run_add(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered, 
 int
 nv_gfx3d_celsius_begin(nv_t *d, int dma)
 {
-    const uint32_t *blocks = nv_pfb_graph_blocks(d);
-    const int batches = !dma && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !nv10_pfb_graph_aliased(d));
+    const uint32_t *blocks  = nv_pfb_graph_blocks(d);
+    const int       batches = !dma && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !nv10_pfb_graph_aliased(d));
     if (batches)
         d->gfx3d.run.exists = 1;
     else
@@ -808,38 +834,42 @@ uint64_t
 nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
                  const nv10_celsius_primitive_t *primitive)
 {
-    nv_gfx3d_t *gfx3d = &d->gfx3d;
-    gfx3d_coverage_t now = { 0, 0 }, covered;
-    uint64_t fragments = 0;
+    nv_gfx3d_t      *gfx3d     = &d->gfx3d;
+    gfx3d_coverage_t now       = { 0, 0 }, covered;
+    uint64_t         fragments = 0;
     switch (primitive->kind) {
         case NV10_CELSIUS_POINT:
-            if (!primitive->count)
-                break;
-            covered = gfx3d_point(gfx3d->renderer, state, &primitive->vertex[0][0], primitive->size, 0.5f);
-            if (gfx3d->holds) {
-                const gfx3d_vertex_t *v = &primitive->vertex[0][0];
-                const float half = primitive->size * 0.5f;
-                gfx3d_guard_drew(gfx3d->guard, state, (int) floorf(v->y - half) - 1, (int) ceilf(v->y + half) + 1);
-            }
-            nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(primitive->size * primitive->size));
-            fragments += covered.fragments;
-            covered = nv_gfx3d_weigh(d, state, covered);
-            if (batches && nv_gfx3d_run_apart(state, texels)) {
-                nv_gfx3d_run_add(d, state, covered, 2);
-            } else {
-                nv_gfx3d_complete(gfx3d);
-                now = covered;
+            for (unsigned i = 0; i < primitive->count; i++) {
+                const gfx3d_vertex_t *v    = &primitive->vertex[i][0];
+                const float           size = primitive->size[i];
+                covered                    = gfx3d_point(gfx3d->renderer, state, v, size, 0.5f);
+                if (gfx3d->holds) {
+                    const float half = size * 0.5f;
+                    gfx3d_guard_drew(gfx3d->guard, state, (int) floorf(v->y - half) - 1, (int) ceilf(v->y + half) + 1);
+                }
+                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(size * size));
+                fragments += covered.fragments;
+                covered = nv_gfx3d_weigh(d, state, covered);
+                if (batches && nv_gfx3d_run_apart(state, texels)) {
+                    nv_gfx3d_run_add(d, state, covered, 2);
+                } else {
+                    nv_gfx3d_complete(gfx3d);
+                    now.fragments += covered.fragments;
+                    now.bytes += covered.bytes;
+                }
             }
             break;
         case NV10_CELSIUS_LINE:
             nv_gfx3d_complete(gfx3d);
-            if (primitive->count) {
-                const gfx3d_vertex_t *v = primitive->vertex[0];
-                now = gfx3d_wide_line(gfx3d->renderer, state, &v[0], &v[1], primitive->size, 0.5f);
-                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(hypotf(v[1].x - v[0].x, v[1].y - v[0].y) *
-                                                                  primitive->size));
-                fragments += now.fragments;
-                now = nv_gfx3d_weigh(d, state, now);
+            for (unsigned i = 0; i < primitive->count; i++) {
+                const gfx3d_vertex_t *v     = primitive->vertex[i];
+                const float           width = primitive->size[i];
+                covered                     = gfx3d_wide_line(gfx3d->renderer, state, &v[0], &v[1], width, 0.5f);
+                nv_gfx3d_charge_texels(d, state, (uint64_t) ceilf(hypotf(v[1].x - v[0].x, v[1].y - v[0].y) * width));
+                fragments += covered.fragments;
+                covered = nv_gfx3d_weigh(d, state, covered);
+                now.fragments += covered.fragments;
+                now.bytes += covered.bytes;
             }
             break;
         case NV10_CELSIUS_TRIANGLE:
@@ -869,12 +899,17 @@ nv_gfx3d_surface_format(unsigned format)
 {
     switch (format) {
         case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_Z1R5G5B5:
-        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5: return GFX3D_FMT_XRGB1555;
-        case NV4_PGRAPH_SURF_FORMAT_R5G6B5: return GFX3D_FMT_RGB565;
+        case NV4_PGRAPH_SURF_FORMAT_X1R5G5B5_X1R5G5B5:
+            return GFX3D_FMT_XRGB1555;
+        case NV4_PGRAPH_SURF_FORMAT_R5G6B5:
+            return GFX3D_FMT_RGB565;
         case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_Z8R8G8B8:
-        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8: return GFX3D_FMT_XRGB8888;
-        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8: return GFX3D_FMT_ARGB8888;
-        default: return -1;
+        case NV4_PGRAPH_SURF_FORMAT_X8R8G8B8_X8R8G8B8:
+            return GFX3D_FMT_XRGB8888;
+        case NV4_PGRAPH_SURF_FORMAT_A8R8G8B8:
+            return GFX3D_FMT_ARGB8888;
+        default:
+            return -1;
     }
 }
 
@@ -885,7 +920,7 @@ nv_gfx3d_write_image(const nv_t *d, const char *path, int scanout, uint32_t offs
                      int height, int format)
 {
     const unsigned bytes = format < 0 ? 1 : gfx3d_bytes_per_pixel(format);
-    FILE *file;
+    FILE          *file;
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || !bytes || !(file = fopen(path, "wb")))
         return;
     fprintf(file, "P6\n%d %d\n255\n", width, height);
@@ -894,12 +929,11 @@ nv_gfx3d_write_image(const nv_t *d, const char *path, int scanout, uint32_t offs
             uint32_t pixel = 0;
             for (unsigned i = 0; i < bytes; i++) {
                 const uint32_t address = (offset + (uint32_t) y * pitch + (uint32_t) x * bytes + i) & d->svga.vram_mask;
-                const uint32_t mapped = scanout ? nv_pfb_aperture_address(d, address) :
-                                                  nv10_pfb_map_address(&d->graph_map, address);
+                const uint32_t mapped  = scanout ? nv_pfb_aperture_address(d, address) : nv10_pfb_map_address(&d->graph_map, address);
                 pixel |= (uint32_t) d->svga.vram[mapped] << (8 * i);
             }
-            const uint32_t argb = format < 0 ? d->svga.map8[pixel & 0xff] : gfx3d_unpack_color(format, pixel, NULL);
-            const uint8_t rgb[3] = { argb >> 16, argb >> 8, argb };
+            const uint32_t argb   = format < 0 ? d->svga.map8[pixel & 0xff] : gfx3d_unpack_color(format, pixel, NULL);
+            const uint8_t  rgb[3] = { argb >> 16, argb >> 8, argb };
             fwrite(rgb, 1, sizeof(rgb), file);
         }
     fclose(file);
@@ -911,11 +945,13 @@ void
 nv_gfx3d_write_frames(nv_t *d, const char *prefix)
 {
     const svga_t *s = &d->svga;
-    char path[1100];
+    char          path[1100];
     nv_gfx3d_finish(d);
     if (s->crtc[0x28] & 3) {
-        const int format = s->bpp == 15 ? GFX3D_FMT_XRGB1555 : s->bpp == 16 ? GFX3D_FMT_RGB565 :
-                           s->bpp == 24 ? GFX3D_FMT_RGB888 : s->bpp == 32 ? GFX3D_FMT_XRGB8888 : -1;
+        const int format = s->bpp == 15 ? GFX3D_FMT_XRGB1555 : s->bpp == 16 ? GFX3D_FMT_RGB565
+            : s->bpp == 24                                                  ? GFX3D_FMT_RGB888
+            : s->bpp == 32                                                  ? GFX3D_FMT_XRGB8888
+                                                                            : -1;
         snprintf(path, sizeof(path), "%s-scanout.ppm", prefix);
         nv_gfx3d_write_image(d, path, 1, s->memaddr_latch << 2, s->rowoffset << 3, s->hdisp, s->dispend, format);
     }

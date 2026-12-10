@@ -1,12 +1,27 @@
 /*
- * 86Box NVIDIA NV3, NV4 and NV5 video overlay (PVIDEO in the PRAMDAC's page).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * One window from two buffers. Each buffer has an in-use bit in OE_STATE (the overlay engine's) and one in SU_STATE
- * (the driver's): the driver hands a buffer over by making them equal, the engine hands it back by making them differ,
- * with a toggle of its notify bit and the interrupt, once it has shown the buffer for a frame. OE_STATE bit 24 is the
- * buffer shown last, the engine's and the driver's to write: the other one is next. The buffer on screen stays there
- * until the next is handed over.
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3, NV4 and NV5 video overlay (PVIDEO in the PRAMDAC's
+ *          page).
+ *
+ *          One window from two buffers. Each buffer has an in-use bit in
+ *          OE_STATE (the overlay engine's) and one in SU_STATE (the
+ *          driver's): the driver hands a buffer over by making them
+ *          equal, the engine hands it back by making them differ, with a
+ *          toggle of its notify bit and the interrupt, once it has shown
+ *          the buffer for a frame. OE_STATE bit 24 is the buffer shown
+ *          last, the engine's and the driver's to write: the other one is
+ *          next. The buffer on screen stays there until the next is
+ *          handed over.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -16,9 +31,11 @@
 #include <86box/video.h>
 #include "vid_nv.h"
 
-#define NV4_PVIDEO_CURRENT    (1u << 24)                   /* OE_STATE: the buffer shown last */
-#define NV4_PVIDEO_IN_USE(i)  (1u << (16 + 4 * (i)))       /* OE_STATE and SU_STATE */
-#define NV4_PVIDEO_NOTIFY(i)  (1u << (4 * (i)))            /* OE_STATE */
+#define NV4_PVIDEO_CURRENT   (1u << 24)             /* OE_STATE: the buffer shown last */
+#define NV4_PVIDEO_IN_USE(i) (1u << (16 + 4 * (i))) /* OE_STATE and SU_STATE */
+#define NV4_PVIDEO_NOTIFY(i) (1u << (4 * (i)))      /* OE_STATE */
+#define NV4_PVIDEO_BLUR      1u                     /* CONTROL_Y: mix a row with the next */
+#define NV4_PVIDEO_SMOOTHING 0x100u                 /* CONTROL_X: mix a texel with the next */
 
 static uint32_t *
 nv4_pvideo_register(nv_t *d, uint32_t addr)
@@ -29,8 +46,7 @@ nv4_pvideo_register(nv_t *d, uint32_t addr)
 static int
 nv4_pvideo_handed_over(nv_t *d, unsigned buffer)
 {
-    return !((*nv4_pvideo_register(d, NV4_PVIDEO_OE_STATE) ^ *nv4_pvideo_register(d, NV4_PVIDEO_SU_STATE)) &
-             NV4_PVIDEO_IN_USE(buffer));
+    return !((*nv4_pvideo_register(d, NV4_PVIDEO_OE_STATE) ^ *nv4_pvideo_register(d, NV4_PVIDEO_SU_STATE)) & NV4_PVIDEO_IN_USE(buffer));
 }
 
 int
@@ -61,8 +77,9 @@ nv4_pvideo_reset(nv_t *d)
     memset(&d->pvideo, 0, sizeof(d->pvideo));
 }
 
-/* The composite of `buffer`: YUYV or UYVY texels at the steps (11 fraction bits) from its start, by BT.601 moved by
-   what the color offsets differ from their defaults, two levels a unit. */
+/* The composite of `buffer`: YUYV or UYVY texels at the steps (11 fraction bits) from its start, its rows from OFFSET
+   bits 5:4 quarter lines down, mixed along y by CONTROL_Y's blur and along x by CONTROL_X's smoothing (each by the
+   step's fraction), by BT.601 moved by what the color offsets differ from their defaults, two levels a unit. */
 static void
 nv4_pvideo_describe(nv_t *d, unsigned buffer, const hwcursor_t *window)
 {
@@ -70,12 +87,16 @@ nv4_pvideo_describe(nv_t *d, unsigned buffer, const hwcursor_t *window)
     const uint32_t step    = *nv4_pvideo_register(d, NV4_PVIDEO_STEP_SIZE);
     const uint32_t start   = *nv4_pvideo_register(d, NV4_PVIDEO_BUFF0_START_ADDRESS + 4 * buffer);
     const uint32_t pitch   = *nv4_pvideo_register(d, NV4_PVIDEO_BUFF0_PITCH_LENGTH + 4 * buffer) & 0x7ff0;
+    const uint32_t offset  = *nv4_pvideo_register(d, NV4_PVIDEO_BUFF0_OFFSET + 4 * buffer);
     const uint32_t step_x  = (step & 0xffff) << 9;
     const uint32_t step_y  = (step >> 16) << 9;
+    const uint32_t phase_y = ((offset >> 4) & 3) << 18;
     const int      red     = 0x69 - (int) *nv4_pvideo_register(d, NV4_PVIDEO_RED_CSC_OFFSET);
     const int      green   = (int) *nv4_pvideo_register(d, NV4_PVIDEO_GREEN_CSC_OFFSET) - 0x3e;
     const int      blue    = 0x89 - (int) *nv4_pvideo_register(d, NV4_PVIDEO_BLUE_CSC_OFFSET);
-    const int      rows    = window->cur_ysize > 0 ? (int) ((uint64_t) (window->cur_ysize - 1) * step_y >> 20) : 0;
+    const int      rows    = window->cur_ysize > 0
+                ? (int) ((phase_y + (uint64_t) (window->cur_ysize - 1) * step_y) >> 20)
+                : 0;
 
     d->pvideo.composite = (gfx3d_overlay_t) {
         .x      = window->x,
@@ -83,14 +104,15 @@ nv4_pvideo_describe(nv_t *d, unsigned buffer, const hwcursor_t *window)
         .width  = window->cur_xsize,
         .height = UINT16_MAX, /* the window's rows end where scanout stops composing them */
         .source = {
-            .buffer = { .offset = start & d->svga.vram_mask, .pitch = pitch },
-            .format = (control & NV4_PVIDEO_OVERLAY_YUYV) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY,
-        },
+                   .buffer = { .offset = start & d->svga.vram_mask, .pitch = pitch },
+                   .format = (control & NV4_PVIDEO_OVERLAY_YUYV) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY,
+                   },
         .step_x   = { 0, step_x, 1u << 20, (int32_t) (pitch / 2) - 1, 1 },
-        .step_y   = { 0, step_y, 1u << 20, rows, 1 },
+        .step_y   = { phase_y, step_y, 1u << 20, rows, 1 },
+        .filter_x = (*nv4_pvideo_register(d, NV4_PVIDEO_CONTROL_X) & NV4_PVIDEO_SMOOTHING) != 0,
+        .filter_y = (*nv4_pvideo_register(d, NV4_PVIDEO_CONTROL_Y) & NV4_PVIDEO_BLUR) != 0,
         .controls = { .enable = 1, .contrast = 0x1000, .cosine = 0x1000 },
-        .yuv      = { { { 298, 0, 409 }, { 298, -100, -208 }, { 298, 516, 0 } },
-                      { 128 + 512 * red, 128 + 512 * green, 128 + 512 * blue }, 8 },
+        .yuv      = { { { 298, 0, 409 }, { 298, -100, -208 }, { 298, 516, 0 } }, { 128 + 512 * red, 128 + 512 * green, 128 + 512 * blue }, 8 },
     };
     if (control & NV4_PVIDEO_OVERLAY_KEY)
         d->pvideo.composite.key = (gfx3d_color_key_t) {

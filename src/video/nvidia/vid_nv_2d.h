@@ -1,8 +1,18 @@
 /*
- * 86Box NVIDIA NV3 to NV15 2D operations: what the 2D classes decode their
- * methods into, and the executor in vid_nv_2d.c that draws them through
- * gfx3d.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 2D operations: what the 2D classes decode
+ *          their methods into, and the executor in vid_nv_2d.c that draws
+ *          them through gfx3d.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV_2D_H
 #define VIDEO_NV_2D_H
@@ -19,6 +29,7 @@ typedef struct {
     uint32_t bitmap[2];   /* monochrome bits, 8x8 row by row */
     uint32_t colors[64];  /* X8R8G8B8 color pattern */
     unsigned transparent; /* monochrome: 1, the clear bits store nothing; 2, the set ones */
+    unsigned format[2];   /* the monochrome colors' formats as CTX_FORMAT records them, 0 for NV3's */
 } nv_2d_pattern_t;
 
 /* How NV3 makes and stores a pixel beyond a ROP3 of the destination's bytes: in the destination format, at a
@@ -73,36 +84,37 @@ enum {
 };
 
 typedef struct {
-    unsigned               mode; /* NV_2D_ROP, NV_2D_PREMULTIPLY, NV_2D_BLEND or NV_2D_BETA */
-    uint8_t                rop;  /* 0xcc copies the source */
-    uint8_t                beta; /* 0 to FFh */
+    unsigned               mode;          /* NV_2D_ROP, NV_2D_PREMULTIPLY, NV_2D_BLEND or NV_2D_BETA */
+    uint8_t                rop;           /* 0xcc copies the source */
+    int                    alpha_discard; /* SRCCOPY_AND: an image's or a blit's source pixel of alpha 0 stores nothing */
+    uint8_t                beta;          /* 0 to FFh */
     uint32_t               beta4;
     const nv_2d_pattern_t *pattern;
 } nv_2d_combine_t;
 
 /* A solid fill of `color`, already in the surface's format; a blend weighs `argb`, the color as A8R8G8B8. */
 typedef struct {
-    nv_2d_surface_t        surface;
-    uint32_t               color, argb;
-    nv_2d_combine_t        combine;
-    int                    past_pitch; /* fills run past the surface pitch */
+    nv_2d_surface_t surface;
+    uint32_t        color, argb;
+    nv_2d_combine_t combine;
+    int             past_pitch; /* fills run past the surface pitch */
     /* the object cannot fill: a rectangle is refused, and so is a line or a
        triangle with a pixel inside its bounds (current behaviour) */
     int                  refused;
-    int                  idle; /* the object lacks a draw's state: the draw is taken and draws nothing */
+    int                  idle;  /* the object lacks a draw's state: the draw is taken and draws nothing */
     const nv_2d_pixel_t *pixel; /* NULL: a ROP3 of the destination's bytes */
 } nv_2d_fill_t;
 
 /* A copy of `width` x `height` pixels from (source_x, source_y) of `source`
    to (x, y) of `destination`, each surface in its own format. */
 typedef struct {
-    nv_2d_surface_t        source, destination;
-    int                    source_x, source_y, x, y, width, height;
-    nv_2d_combine_t        combine;
-    nv_2d_key_t            key; /* keyed source pixels are not copied */
-    const nv_2d_pixel_t   *pixel;
-    int                    as_copied; /* it reads all its source before it writes; else overlapping rows walk */
-    const gfx3d_memory_t  *source_memory; /* the source's pixels in caller memory from its offset; NULL: VRAM */
+    nv_2d_surface_t       source, destination;
+    int                   source_x, source_y, x, y, width, height;
+    nv_2d_combine_t       combine;
+    nv_2d_key_t           key; /* keyed source pixels are not copied */
+    const nv_2d_pixel_t  *pixel;
+    int                   as_copied;     /* it reads all its source before it writes; else overlapping rows walk */
+    const gfx3d_memory_t *source_memory; /* the source's pixels in caller memory from its offset; NULL: VRAM */
 } nv_2d_blit_t;
 
 /* A monochrome bitmap of `width` x `height` bits, rows `stride` bits apart,
@@ -111,16 +123,16 @@ typedef struct {
    blend weighs. nv_2d_mono draws its bits `from` to before `to`, `words`
    holding its 32-bit words from the one with bit `from`. */
 typedef struct {
-    nv_2d_surface_t        surface;
-    nv_2d_combine_t        combine;
-    uint32_t               colors[2], argb[2];
-    int                    opaque;    /* clear bits draw too */
-    int                    msb_first; /* bit 7 of each byte comes first */
-    unsigned               width, height, stride;
-    unsigned               out_width, out_height; /* bits past these are skipped */
-    int                    x, y;
-    nv_2d_rect_t           clip;
-    const nv_2d_pixel_t   *pixel;
+    nv_2d_surface_t      surface;
+    nv_2d_combine_t      combine;
+    uint32_t             colors[2], argb[2];
+    int                  opaque;    /* clear bits draw too */
+    int                  msb_first; /* bit 7 of each byte comes first */
+    unsigned             width, height, stride;
+    unsigned             out_width, out_height; /* bits past these are skipped */
+    int                  x, y;
+    nv_2d_rect_t         clip;
+    const nv_2d_pixel_t *pixel;
 } nv_2d_mono_t;
 
 /* How the pixels of an image arrive: bytes of Y8, or R5G6B5, X8R8G8B8,
@@ -156,9 +168,9 @@ nv_2d_pixel_bytes(unsigned pixels)
 /* Where image pixels land: a linear surface, through an optional clip,
    color key and combine. */
 typedef struct {
-    nv_2d_surface_t surface;
-    nv_2d_combine_t combine;
-    nv_2d_key_t     key;
+    nv_2d_surface_t      surface;
+    nv_2d_combine_t      combine;
+    nv_2d_key_t          key;
     int                  clipped;
     nv_2d_rect_t         clip;
     unsigned             pixels; /* NV_2D_PIXELS_*: how its pixels arrive */
@@ -175,8 +187,9 @@ typedef struct {
 } nv_2d_cursor_t;
 
 /* A stretched image: pixel (column, row) of the cursor's `in_size` covers
-   the pixels from point + (column * dx_du, row * dy_dv) inside `clip`, with
-   `point` in 12.4 and the steps in 12.20 fixed point. */
+   the pixels from point + (column * dx_du, row * dy_dv) to the next pixel's
+   position inside `clip`, with `point` in 12.4 and the steps in 12.20 fixed
+   point; a negative step covers them leftwards or upwards, a mirror. */
 typedef struct {
     nv_2d_image_t image;
     nv_2d_rect_t  clip;
@@ -188,7 +201,8 @@ typedef struct {
    0Eh X8R8G8B8, 12h Y0 U Y1 V and 13h U Y0 V Y1 pairs, 15h AY8, `bytes`
    each), rows `pitch` apart from `offset`. Destination pixel (x, y) of `rect`
    samples the source at (u + (x - left) * du, v + (y - top) * dv), in 12.20
-   fixed point. */
+   fixed point; 4:2:2 pixels filtered apart (YUV_FILTERED) take their pair's U and V at half the step of its first
+   pixel, from pair floor(u / 2). */
 typedef struct {
     uint16_t      dma;
     uint32_t      offset, pitch;
@@ -215,27 +229,38 @@ typedef struct {
     nv_2d_rect_t          rect;
     int                   src_x, src_y;
     gfx3d_step_t          x, y;
+    gfx3d_step_t          chroma_x; /* 4:2:2 under YUV_FILTERED: the pairs U and V are read at; 0: gfx3d's copy */
 } nv_2d_resample_t;
 
-/* Texels packed into 64-bit words of `source_bytes` texels, written as they
-   are at the cursor into a linear or swizzled surface, inside `clip`. A
-   texel past the surface's limit or the end of VRAM refuses its packet: the
-   texels before it are drawn, and the cursor moves past it.
-   nv_2d_texels_inside says whether `count` texels at the cursor lie inside. */
+/* Texels of colour format `color` (NV_COLOR_*) packed into 64-bit words of
+   `source_bytes` texels, written at the cursor into a linear or swizzled
+   surface, inside `clip`: as they are into a surface of their size or a Y
+   surface, else converted by channels as image pixels are. A texel past the
+   surface's limit or the end of VRAM refuses its packet: the texels before
+   it are drawn, and the cursor moves past it. nv_2d_texels_inside says
+   whether `count` texels at the cursor lie inside. */
 typedef struct {
     nv_2d_surface_t surface;
     unsigned        source_bytes;
+    unsigned        color;
     nv_2d_rect_t    clip;
 } nv_2d_texels_t;
 
 /* A copy of `rows` rows of `width` bytes from DMA object `input` to DMA
    object `output`, with the rows of each `pitch` apart from its `offset`,
    [0] for the input and [1] for the output. A negative pitch walks its rows
-   down through memory. */
+   down through memory. Byte i of a row moves from the input row's start +
+   i x increment[0] to the output row's + i x increment[1] (1, 2 or 4); the
+   bytes between stay. A copy refused for a side's DMA object, its limit or
+   a page it cannot reach says which side in nv_2d_copy's `fault`. */
+enum { NV_2D_COPY_INPUT_FAULT  = 1,
+       NV_2D_COPY_OUTPUT_FAULT = 2 };
+
 typedef struct {
     uint16_t input, output;
     uint32_t offset[2];
     int32_t  pitch[2];
+    unsigned increment[2];
     uint32_t width, rows;
 } nv_2d_copy_t;
 
@@ -243,8 +268,9 @@ typedef struct {
    the operation is refused, which may come after part of it was drawn.
    Lines and triangles draw only inside `bounds`; a line leaves out its
    last pixel. A line or a triangle reaching past the surface's limit or the
-   end of VRAM draws its pixels, or its rows, up to the first that does and
-   is refused there. */
+   end of VRAM draws its pixels, or its rows, up to the first that does; a
+   fill or a blit draws none. From the TNT on that raises LIMIT_COLOR and
+   the operation is done; on the RIVA 128 it is refused. */
 uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
 uint32_t nv_2d_rgb555_to_rgb888(uint16_t color);
 uint16_t nv_2d_rgb888_to_rgb565(uint32_t color);
@@ -259,27 +285,30 @@ int      nv_2d_triangle(struct nv_t *d, const nv_2d_fill_t *fill, const int32_t 
                         const nv_2d_rect_t *bounds);
 int      nv_2d_blit(struct nv_t *d, const nv_2d_blit_t *blit);
 /* The columns of a surface a 2D draw reaches: a swizzled surface's width, or a linear one's pitch in pixels. */
-int      nv_2d_surface_width(const nv_2d_surface_t *surface);
-void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned from, unsigned to);
-void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const void *pixels,
-                      unsigned count);
-void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, const void *pixels,
-                       unsigned count);
-int      nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
-void     nv_2d_resample(struct nv_t *d, const nv_2d_resample_t *resample);
-int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint64_t *packets,
-                      unsigned count);
-int      nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor,
-                             uint64_t count);
-void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
-int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
+int  nv_2d_surface_width(const nv_2d_surface_t *surface);
+void nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned from, unsigned to);
+void nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const void *pixels,
+                  unsigned count);
+void nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, const void *pixels,
+                   unsigned count);
+int  nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
+void nv_2d_resample(struct nv_t *d, const nv_2d_resample_t *resample);
+int  nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint64_t *packets,
+                  unsigned count);
+int  nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor,
+                         uint64_t count);
+void nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
+int  nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy, unsigned *fault);
 
-/* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, VRAM bytes moved as gfx3d
-   copies in the order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or
-   AGP), which the bus time of its system memory bytes depends on. */
+/* Byte copies in pieces, each from system memory or VRAM (a PGRAPH address) to either, moved as gfx3d copies in the
+   order the pieces came, system memory bytes through the bus. Each side is a DMA target (VRAM, PCI or AGP), which the
+   bus time of its system memory bytes depends on. A piece of `length` bytes moves them one apart on each side, or as
+   nv_2d_copier_open_strided's increments say. */
 typedef struct nv_2d_copier_t nv_2d_copier_t;
 
 nv_2d_copier_t *nv_2d_copier_open(unsigned from_target, unsigned to_target);
+nv_2d_copier_t *nv_2d_copier_open_strided(unsigned from_target, unsigned to_target, unsigned input_increment,
+                                          unsigned output_increment);
 void            nv_2d_copier_add(struct nv_t *d, nv_2d_copier_t *copier, uint32_t source, uint32_t destination,
                                  uint32_t length);
 void            nv_2d_copier_close(struct nv_t *d, nv_2d_copier_t *copier);
@@ -368,18 +397,16 @@ void nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *curs
 #define NV3_GDI_MONOCHROME_COLOR01_E_END  0x1600u
 
 /* Class 39h, memory to memory format. */
-#define NV4_M2MF_DMA_BUFFER_IN       0x184u
-#define NV4_M2MF_DMA_BUFFER_OUT      0x188u
-#define NV4_M2MF_OFFSET_IN           0x30cu
-#define NV4_M2MF_OFFSET_OUT          0x310u
-#define NV4_M2MF_PITCH_IN            0x314u
-#define NV4_M2MF_PITCH_OUT           0x318u
-#define NV4_M2MF_LINE_LENGTH_IN      0x31cu
-#define NV4_M2MF_LINE_COUNT          0x320u
-#define NV4_M2MF_FORMAT              0x324u
-#define NV4_M2MF_FORMAT_INPUT_INC_1  0x001u
-#define NV4_M2MF_FORMAT_OUTPUT_INC_1 0x100u
-#define NV4_M2MF_BUF_NOTIFY          0x328u
+#define NV4_M2MF_DMA_BUFFER_IN  0x184u
+#define NV4_M2MF_DMA_BUFFER_OUT 0x188u
+#define NV4_M2MF_OFFSET_IN      0x30cu
+#define NV4_M2MF_OFFSET_OUT     0x310u
+#define NV4_M2MF_PITCH_IN       0x314u
+#define NV4_M2MF_PITCH_OUT      0x318u
+#define NV4_M2MF_LINE_LENGTH_IN 0x31cu
+#define NV4_M2MF_LINE_COUNT     0x320u
+#define NV4_M2MF_FORMAT         0x324u
+#define NV4_M2MF_BUF_NOTIFY     0x328u
 
 /* Class 9Fh, the GeForce2's blit; its other methods are NV3_BLIT_*'s. */
 #define NV15_BLIT_UNK010C 0x10cu /* envytools: untested, no effect seen */

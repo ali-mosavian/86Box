@@ -1,7 +1,17 @@
 /*
- * 86Box NVIDIA RIVA 128 (NV3) real mode blocks: PRM, the real mode access
- * window (PRMA and ports 3D0h-3D3h) and the VGA memory window (PRMFB).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 (NV3) real mode blocks: PRM, the real mode
+ *          access window (PRMA and ports 3D0h-3D3h).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -155,21 +165,3 @@ nv3_rma_out(nv_t *d, uint16_t port, uint8_t value)
     nv3_rma_write(d, (d->svga.crtc[0x38] & 0x0e) * 2 + (port & 3), value);
     nv_pmc_update_irq(d);
 }
-
-/* The VGA memory window, A0000h-BFFFFh of the VGA's address space. */
-static uint32_t
-nv3_prmfb_read(nv_t *d, uint32_t addr, int completes)
-{
-    (void) completes;
-    nv_gfx3d_finish(d);
-    return svga_read(addr, &d->svga);
-}
-
-static void
-nv3_prmfb_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    nv_gfx3d_finish(d);
-    svga_write(addr, (uint8_t) value, &d->svga);
-}
-
-const nv_register_block_t nv3_prmfb_registers = { 0xa0000, 0xbffff, nv3_prmfb_read, nv3_prmfb_write, NULL, 1 };

@@ -21,6 +21,25 @@ if(BUILD_TESTING)
     )
     add_test(NAME S3.Display COMMAND s3_display_tests)
 
+    # The svga renderers drawing a pel-panned line left of its buffer.
+    add_executable(svga_render_tests
+        vid_svga_render_test.c
+        vid_s3_test_stubs.c
+        ../../src/video/vid_svga_render.c
+    )
+    target_include_directories(svga_render_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(svga_render_tests PRIVATE
+        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+    )
+    target_link_options(svga_render_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+    )
+    add_test(NAME SVGA.Render COMMAND svga_render_tests)
+
     add_executable(s3_accel_tests
         vid_s3_accel_test.c
         vid_s3_test_stubs.c
@@ -122,11 +141,14 @@ if(BUILD_TESTING)
     target_link_libraries(nv_combiner_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
-    add_executable(nv_celsius_xf_tests vid_nv_celsius_xf_test.c ../../src/video/nvidia/vid_nv_celsius_xf.c)
+    # gfx3d for the depth step an outline takes (gfx3d_depth_slope_of)
+    add_executable(nv_celsius_xf_tests vid_nv_celsius_xf_test.c ../../src/video/nvidia/vid_nv_celsius_xf.c
+        ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
         set_source_files_properties(../../src/video/nvidia/vid_nv_celsius_xf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
-    target_include_directories(nv_celsius_xf_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+    target_include_directories(nv_celsius_xf_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_celsius_xf_tests PRIVATE Threads::Threads gfx3d)
     if(NOT MSVC)
         target_link_libraries(nv_celsius_xf_tests PRIVATE m)
     endif()
@@ -166,6 +188,7 @@ if(BUILD_TESTING)
     add_test(NAME NV.Bridge COMMAND nv_gfx3d_tests)
 
     add_executable(nv_image_tests vid_nv_image_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_image.c
+        ../../src/video/nvidia/vid_nv_xy.c
         ../../src/video/nvidia/vid_nv_held.c ../../src/video/nvidia/vid_nv_2d.c ../../src/video/nvidia/vid_nv_gfx3d.c
         ../../src/video/nvidia/vid_nv_dma.c ../../src/video/nvidia/vid_nv_ramht.c ../../src/thread.cpp
         gfx3d/gfx3d_test_host.c)
@@ -413,30 +436,54 @@ if(BUILD_TESTING)
     set_tests_properties(NV5.Card NV5.Pfifo NV5.2D NV5.3D NV5.Display PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
     # Those that hold on ASUS's GeForce 256 (NV10), each its own entry: group, then the test's name.
     set(nv10_tests
-        "card:software interrupt" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG"
-        "pfifo:PIO channel DMA_CTL valid" "pfifo:linear pushbuffer PTE" "pfifo:pushbuffer bus time"
-        "pfifo:pushbuffer bus shared"
+        "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state"
+        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers" "pfifo:invalid method"
+        "card:straps override" "card:subsystem alias" "card:PMC engine reset" "card:VGA enable" "card:FIFO stage" "card:kept registers"
+        "pfifo:PIO channel DMA_CTL valid" "pfifo:linear pushbuffer PTE" "pfifo:manual switch DMA_CTL"
+        "pfifo:pushbuffer bus time"
+        "pfifo:pushbuffer bus shared" "pfifo:RAMRO runout" "pfifo:CACHE0 replay"
         "2d:IFC into Y8" "2d:IFC A8R8G8B8 into A8R8G8B8" "2d:IFC X8R8G8B8 into 32 bits" "2d:blit 32 bits"
         "2d:GDI mono 32 bits" "2d:GDI rectangle into Y32" "2d:line" "2d:stretched image (class 76)"
         "2d:stretched image into Y8" "2d:GDI pattern ROP 32 bits" "2d:blit pattern ROP 32 bits"
-        "2d:transparent pattern" "2d:linear notifier PTE" "2d:line into Y8" "2d:polyline" "2d:polyline32" "2d:solid shape forms"
-        "2d:transparent pattern on Y8" "2d:opaque pattern on Y8" "2d:context methods" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:patched surface" "2d:FIFO access at reset" "2d:beta1 class (12h)" "2d:absent class"
+        "2d:transparent pattern" "2d:linear notifier PTE" "2d:line into Y8" "2d:polyline" "2d:polyline32"
+        "2d:line state across a switch" "2d:image cursor across a switch" "2d:solid shape forms"
+        "2d:bitmap across a switch" "2d:GDI bitmap sizes" "2d:blit points across a switch"
+        "2d:stretched image across a switch"
+        "2d:scaled image across a switch" "2d:indexed image across a switch" "2d:mesh across a switch"
+        "2d:image progress registers" "2d:object clip registers" "2d:GDI COLOR0"
+        "2d:XY vertex statuses" "2d:XY image sizes" "2d:XY clip statuses" "2d:XY data words" "2d:bitmap data word" "2d:trapped method" "2d:volatile reset"
+        "2d:transparent pattern on Y8" "2d:opaque pattern on Y8" "2d:context methods" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:patched surface" "2d:FIFO access at reset" "2d:beta1 class (12h)" "2d:absent class" "2d:class 0" "2d:data check forced failure" "2d:trapped data high"
         "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait"
         "2d:indexed A8R8G8B8 palette into R5G6B5"
         "2d:NV1 pattern (class 18)" "2d:NV3 GDI (class 4B)" "2d:NV3 surfaces (58h to 5Bh)" "2d:NV3 surface format"
-        "2d:context notifier binds" "2d:rectangle slots" "2d:drawing takes no time" "2d:texture from CPU formats"
+        "2d:context notifier binds" "2d:rectangle slots" "2d:past the limit" "2d:drawing takes no time" "2d:texture from CPU formats" "2d:texture from CPU conversion"
         "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF negative pitch" "2d:M2MF methods" "2d:scaled image from YUV"
         "2d:scaled image (class 63)"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"
-        "3d:open clip" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
+        "2d:M2MF increments" "3d:vertex format exception" "3d:vertex method count"
+        "2d:Y8 colour key"
+        "2d:mirrored stretched image"
+        "2d:stretched image at the drivers' steps"
+        "2d:DVD across a switch"
+        "2d:DVD columns scaled"
+        "2d:DVD rows scaled"
+        "2d:DVD overlay formats" "2d:DVD negative point" "2d:blit overlap of two pitches"
+        "2d:GDI text"
+        "2d:NV1 pattern on 16-bit"
+        "3d:D3D0 triangle" "3d:D3D0 texel origins" "3d:D3D0 source modes" "3d:D3D staging words"
+        "3d:open clip" "3d:NV10 triangle classes" "3d:D3D state across a switch" "3d:D3D Celsius registers" "3d:D3D methods" "3d:STATE3D check" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:notify in use" "3d:Celsius warning report" "3d:Celsius draws without state" "3d:held across methods" "3d:held across scaled images" "3d:held across texture from CPU"
         "3d:held across surfaces" "3d:held across images" "3d:held across lines and triangles" "3d:held across M2MF"
-        "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods"
+        "3d:held DMA textures" "3d:DMA texture cache" "3d:texture map" "3d:busy time" "3d:Celsius logic op" "3d:Celsius spot methods" "3d:Celsius line width"
         "3d:DMA texture bus time" "3d:vertex array bus time"
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
-        "display:planar banks" "display:cursor address" "display:32-bit cursor"
-        "display:general control" "display:direct palette" "display:DPMS" "display:VGA depth"
+        "display:planar banks" "display:cursor address" "display:32-bit cursor" "display:inverting cursor"
+        "display:double-scanned cursor" "display:attribute state"
+        "display:general control" "display:direct palette" "display:DPMS" "display:screen-off width"
+        "display:PCRTC GPIO" "display:DAC power-down"
+        "display:VGA depth"
         "display:extended pel panning" "display:extended linear" "display:extended byte panning"
-        "display:half dot clock")
+        "display:half dot clock" "display:PLL lock" "display:interlace"
+        "display:CRTC lock" "display:PRMVGA" "display:window tiles" "display:tiled byte panning" "display:CURSYNC" "display:raster position" "display:crystal strap")
     foreach(entry IN LISTS nv10_tests)
         string(FIND "${entry}" ":" colon)
         string(SUBSTRING "${entry}" 0 ${colon} group)
@@ -449,15 +496,35 @@ if(BUILD_TESTING)
     # Those that hold on ASUS's GeForce2 GTS (NV15), the same way.
     set(nv15_tests
         "display:extended timing" "display:start and offset" "display:long horizontal blank"
-        "display:planar banks"
-        "2d:patched surface"
-        "card:software interrupt" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "2d:FIFO access at reset"
+        "display:planar banks" "display:inverting cursor" "display:double-scanned cursor" "display:PLL lock"
+        "display:interlace" "display:attribute state" "display:CRTC lock" "display:PCRTC GPIO" "display:DAC power-down"
+        "display:PRMVGA" "display:window tiles" "display:tiled byte panning" "display:CURSYNC" "display:raster position" "display:crystal strap"
+        "2d:patched surface" "2d:line state across a switch" "2d:image cursor across a switch"
+        "2d:bitmap across a switch" "2d:GDI bitmap sizes" "2d:blit points across a switch"
+        "2d:stretched image across a switch"
+        "2d:scaled image across a switch" "2d:indexed image across a switch" "2d:mesh across a switch"
+        "2d:image progress registers" "2d:object clip registers" "2d:GDI COLOR0"
+        "2d:XY vertex statuses" "2d:XY image sizes" "2d:XY clip statuses" "2d:XY data words" "2d:bitmap data word" "2d:trapped method" "2d:volatile reset"
+        "card:software interrupt" "card:interrupt line" "card:PRAMIN write protect" "card:VGA window onto RAMIN" "card:bus timing" "card:bus wait" "card:PGRAPH DEBUG" "card:power state" "2d:FIFO access at reset"
+        "card:PBUS and PMEDIA interrupts" "card:PFB registers" "card:PGRAPH state registers"
+        "card:straps override" "card:subsystem alias" "card:PMC engine reset" "card:VGA enable" "card:FIFO stage" "card:kept registers"
         "pfifo:timeslice FLIP_WAIT" "pfifo:timeslice one channel" "pfifo:pushbuffer bus time"
-        "pfifo:pushbuffer bus shared"
+        "pfifo:pushbuffer bus shared" "pfifo:manual switch DMA_CTL" "pfifo:RAMRO runout" "pfifo:CACHE0 replay"
         "2d:M2MF bus time" "2d:palette bus time" "2d:notifier bus time"
         "2d:NV1 pattern (class 18)" "2d:NV3 GDI (class 4B)" "2d:NV3 surfaces (58h to 5Bh)" "2d:NV3 surface format"
-        "2d:context notifier binds" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:rectangle slots" "3d:NV10 triangle classes" "3d:D3D methods" "3d:Celsius state methods" "3d:Celsius draws without state" "2d:beta1 class (12h)" "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait" "2d:flip values" "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF methods" "2d:scaled image (class 63)" "2d:drawing takes no time" "2d:solid shape forms"
-        "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:DMA texture bus time" "3d:vertex array bus time")
+        "2d:context notifier binds" "2d:wrong-class binds" "2d:invalid methods" "2d:notify errors" "2d:notify without object" "2d:pattern R5G5B5 colours" "2d:context object formats" "2d:data check forced failure" "2d:trapped data high" "2d:format methods" "2d:draws without state" "2d:surface methods" "2d:operation values" "3d:3D surface clip" "2d:rectangle slots" "2d:past the limit" "3d:NV10 triangle classes" "3d:D3D state across a switch" "3d:D3D Celsius registers" "3d:D3D staging words" "3d:D3D methods" "3d:STATE3D check" "3d:Celsius state methods" "3d:Celsius warnings ignore the value" "3d:notify in use" "3d:Celsius warning report" "3d:Celsius draws without state" "2d:beta1 class (12h)" "2d:class 0" "2d:hardware class lists" "2d:NV5 images" "2d:alternative class IDs" "2d:WAIT_FOR_IDLE" "2d:NV3 GDI binds" "2d:NV1 solid classes" "2d:NV1 blit" "2d:NV1 IFC" "2d:NV1 SIFC" "2d:NV1 SIFM" "2d:GDI fonts" "2d:15-bit images" "2d:solid color formats" "2d:image surface formats" "2d:blit surface formats" "2d:swizzled destinations" "2d:SIFM values" "2d:blend operations" "2d:methods never wait" "2d:flip values" "2d:DVD subpicture" "2d:DVD methods" "2d:M2MF methods" "2d:scaled image (class 63)" "2d:drawing takes no time" "2d:solid shape forms" "3d:vertex format exception" "3d:vertex method count"
+        "2d:M2MF increments"
+        "2d:Y8 colour key"
+        "2d:mirrored stretched image"
+        "2d:stretched image at the drivers' steps"
+        "2d:DVD across a switch"
+        "2d:DVD columns scaled"
+        "2d:DVD rows scaled"
+        "2d:DVD overlay formats" "2d:DVD negative point" "2d:blit overlap of two pitches"
+        "2d:GDI text"
+        "2d:NV1 pattern on 16-bit"
+        "2d:flip at vblank"
+        "3d:Celsius 96h logic op" "3d:Celsius spot methods" "3d:Celsius line width" "3d:DMA texture bus time" "3d:vertex array bus time")
     foreach(entry IN LISTS nv15_tests)
         string(FIND "${entry}" ":" colon)
         string(SUBSTRING "${entry}" 0 ${colon} group)

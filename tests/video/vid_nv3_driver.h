@@ -26,6 +26,7 @@
 #define PMC_INTR_LINE          0x000160u
 #define PMC_ENABLE             0x000200u
 #define PMC_INTR_PFIFO         (1u << 8)
+#define PMC_INTR_PGRAPH_DMA    (1u << 13)
 #define PMC_INTR_PTIMER        (1u << 20)
 #define PMC_INTR_VBLANK        (1u << 24)
 #define PMC_INTR_SOFT          (1u << 31)
@@ -36,6 +37,7 @@
 #define PFIFO_RAMHT            0x002210u
 #define PFIFO_RAMFC            0x002214u
 #define PFIFO_RAMRO            0x002218u
+#define PFIFO_CACHE_ERROR      0x002080u
 #define PFIFO_RUNOUT_STATUS    0x002400u
 #define PFIFO_RUNOUT_PUT       0x002410u
 #define PFIFO_RUNOUT_GET       0x002420u
@@ -109,6 +111,7 @@
 #define PGRAPH_BETA            0x400640u
 #define PGRAPH_SURF_PITCH      0x400650u
 #define PGRAPH_CTX_SWITCH_B    0x400680u
+#define PGRAPH_NOTIFY          0x400684u
 #define PGRAPH_CTX_SWITCH_I    0x400688u
 #define PGRAPH_CLIPRECT_CTRL   0x4006a0u
 #define PGRAPH_FIFO            0x4006a4u
@@ -118,7 +121,9 @@
 #define PGRAPH_TRAPPED_DATA    0x4006b8u
 #define PGRAPH_TRAPPED_INST    0x4006bcu
 #define PGRAPH_DMA_INTR        0x401100u
+#define PGRAPH_DMA_INTR_EN     0x401140u
 #define PGRAPH_DMA_CONTINUE    0x401200u
+#define PGRAPH_DMA_INTR_NOTIFY (1u << 16)
 #define PGRAPH_INTR_INVALID    (1u << 0)
 #define PGRAPH_INTR_CTX_SWITCH (1u << 4)
 #define PGRAPH_INTR_VBLANK     (1u << 8)

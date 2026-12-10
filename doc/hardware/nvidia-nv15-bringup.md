@@ -58,6 +58,7 @@ The register map, architecture and programming sequences are in the
 | Bus-master DMA | `nv4_bus_read*/write*` | `NV DMA R addr=083fd480 size=4 value=00048300` |
 | Interrupt line | `nv4_update_irq` | `NV IRQ INTA level=1 pending=01000000` |
 | Rejected methods | `NV4_TRACE=errors` | `NV4 PGRAPH BLOCKED class=96 ... method=0e00 data=...` |
+| PGRAPH errors | `NV4_TRACE=errors` | `NV4 PGRAPH ERROR nsource=00000002 addr=0000410c data=00000002`, `NV4 PGRAPH MISSING_HW addr=... data=...` |
 
 - `BOX_VIDEO_TRACE=1` enables all taps from power-on and turns off DMA
   and AGP fast paths so nothing bypasses the log. `NV4_TRACE=1` adds

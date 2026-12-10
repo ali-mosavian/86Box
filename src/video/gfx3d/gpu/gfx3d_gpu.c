@@ -1628,15 +1628,18 @@ unit_bits(const gfx3d_combine_t *c)
 }
 
 static void
-fill_stage(const gfx3d_texture_t *tex, unsigned int i, draw_t *d)
+fill_stage(const gfx3d_state_t *st, unsigned int i, draw_t *d)
 {
+    const gfx3d_texture_t *tex = &st->texture[i];
+
     d->sampling[i][0]     = (int32_t) tex->wrap_s;
     d->sampling[i][1]     = (int32_t) tex->wrap_t;
     d->borders[i]         = tex->border_color;
     d->sampling[i][2]     = (int32_t) tex->mag_filter;
     d->sampling[i][3]     = (int32_t) tex->min_filter;
     d->stage_mode[i][0]   = (int32_t) tex->mip_filter;
-    d->stage_mode[i][1]   = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    d->stage_mode[i][1]   = !tex->fixed_lod
+        && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter) || gfx3d_stage_reads_detail(st, i));
     d->stage_mode[i][2]   = tex->fixed_lod;
     d->stage_mode[i][3]   = (int32_t) tex->weight_bits;
     d->stage_lod[i][0]    = tex->lod;
@@ -1756,7 +1759,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->alpha_mask     = (int32_t) st->texel_alpha_mask;
     d->diffuse_texel  = st->diffuse_texel;
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_GPU_TEXTURES); i++)
-        fill_stage(&st->texture[i], i, d);
+        fill_stage(st, i, d);
     d->textures = (int32_t) st->textures;
     gfx3d_combiner_of(st, &combiner);
     d->product        = (int32_t) combiner.product;

@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA GeForce 256 (NV10).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA GeForce 256 (NV10).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -12,13 +22,15 @@
 
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 
-/* PMC_INTR_0 on NV10 and NV15: PFIFO, PGRAPH, the video overlay, PTIMER and PCRTC. */
+/* PMC_INTR_0 on NV10 and NV15: PMEDIA, PFIFO, PGRAPH, the video overlay, PTIMER, PCRTC and PBUS. */
 const nv_interrupt_t nv10_pmc_interrupts[] = {
+    { 0x10,             0,                  nv_pmedia_pending   },
     { 0x100,            0,                  nv_pfifo_pending    },
     { 0x1000,           0,                  nv_pgraph_pending   },
     { NV10_PVIDEO_IRQ,  NV10_PVIDEO_ENABLE, nv10_pvideo_pending },
     { NV4_PTIMER_IRQ,   NV4_PTIMER_ENABLE,  nv_ptimer_pending   },
     { NV4_PCRTC_ENABLE, 0,                  nv_pcrtc_pending    },
+    { 0x10000000,       0,                  nv_pbus_pending     },
     { 0,                0,                  NULL                }
 };
 
@@ -31,6 +43,8 @@ const nv_register_block_t *const nv10_bar0[] = {
     &nv_ptimer_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
+    &nv_pmedia_registers,
+    &nv_prmvga_registers,
     &nv_pgraph_registers,
     &nv_pcrtc_registers,
     &nv_pramdac_registers,
@@ -40,13 +54,13 @@ const nv_register_block_t *const nv10_bar0[] = {
 };
 
 /* The classes the GeForce 256 has (envytools' hardware test of invalid classes, nv04_pgraph.cc test_invalid_class);
-   the GeForce2 GTS adds 96h, 9Eh and 9Fh. */
-#define NV10_HW_CLASSES \
-    NV4_HW_CLASSES, NV10_3D_CLASS, NV10_SURFACE_2D_CLASS, NV5_SIFM_CLASS, NV5_SIFM_ALT_CLASS,                         \
-    NV10_TEXUPLOAD_ALT_CLASS, NV10_TEXUPLOAD_CLASS, NV10_SURFACE_2D_ALT_CLASS, NV10_3D_ALT_CLASS,                     \
-    NV10_SIFM_ALT_CLASS, NV10_DVD_SUBPICTURE_CLASS, NV10_SIFM_CLASS, NV10_IFC_CLASS, NV10_SURFACE_3D_CLASS,           \
-    NV10_TEXTURED_TRIANGLE_CLASS, NV10_MULTITEX_TRIANGLE_CLASS
-const uint8_t nv10_hw_classes[] = { NV10_HW_CLASSES, 0 };
+   the GeForce2 GTS adds 96h, 9Eh and 9Fh and drops NV3's D3D0 48h. */
+#define NV10_HW_CLASSES                                                                                         \
+    NV4_HW_CLASSES, NV10_3D_CLASS, NV10_SURFACE_2D_CLASS, NV5_SIFM_CLASS, NV5_SIFM_ALT_CLASS,                   \
+        NV10_TEXUPLOAD_ALT_CLASS, NV10_TEXUPLOAD_CLASS, NV10_SURFACE_2D_ALT_CLASS, NV10_3D_ALT_CLASS,           \
+        NV10_SIFM_ALT_CLASS, NV10_DVD_SUBPICTURE_CLASS, NV10_SIFM_CLASS, NV10_IFC_CLASS, NV10_SURFACE_3D_CLASS, \
+        NV10_TEXTURED_TRIANGLE_CLASS, NV10_MULTITEX_TRIANGLE_CLASS
+const uint8_t nv10_hw_classes[] = { NV10_HW_CLASSES, NV3_TEXTURED_TRIANGLE_CLASS, 0 };
 const uint8_t nv15_hw_classes[] = { NV10_HW_CLASSES, NV15_3D_CLASS, NV15_SURFACE_SWZ_CLASS, NV15_BLIT_CLASS, 0 };
 
 /* NV10 classes. */
@@ -64,6 +78,7 @@ static const nv_class_t *const nv10_classes[] = {
     &nv_surface_3d_class,
     &nv_d3d5_class,
     &nv_d3d6_class,
+    &nv4_d3d0_class,
     &nv10_d3d5_class,
     &nv10_d3d6_class,
     &nv10_celsius_class,
@@ -125,26 +140,26 @@ const nv_chip_t nv10_chip = {
     .pci_latency_timer   = 1,
     .pci_min_grant       = 0,
     .pci_max_latency     = 0,
-    .pci_subsystem_alias = 0,
+    .pci_subsystem_alias = 0x40,
     .pci_rom_shadow      = 1,
+    .pci_vga_enable      = 1,
     .pci_status          = 0x02b0,
     .pci_pm              = 1,
     .pci_agp_version     = 0x20,
     .pci_agp_status      = 0x1f000017,
     .pbus_mirror_size    = 0x100,
-    .pbus_post           = 1,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x111, /* BUS_ERROR, GPIO 0 rising and falling (envytools pbus.xml, NV10:NV31) */
     .prom_base           = 0x300000,
     .prom_window         = 0x10000,
     .bar1_ramin          = 0,
     .bar0_lanes          = 0,
+    .kept                = nv10_kept,
     .bar0_clear_on_write = NULL,
     .vga_aliases         = nv4_vga_aliases,
 
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv10_pmc_interrupts,
     .pmc_soft_intr         = 1,
-    .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
     .pmc_resets            = 1,
     .strap                 = 0,
@@ -157,19 +172,24 @@ const nv_chip_t nv10_chip = {
     .pfb_config_reset      = 0,
     .pfb_cstatus           = 1,
     .pfb_refctrl           = 1,
+    .pfb_wr_prot           = 1,
 
     /* Display */
-    .crtc_lock              = 0,
+    .crtc_lock              = NV_CRTC_LOCK_CR1F,
+    .vga_ramin_window       = 1,
+    .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
+    .pcrtc_gpio             = NV_PCRTC_GPIO_ALIAS,
     .pcrtc_config_mask      = 3,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
+    .pll_locked             = 0xe0000000, /* VPLL, MPLL, NVPLL (bits 31-29) */
     .pramdac_general        = 0x201f1130,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 0,
     .flat_panel             = 1,
     .cursor                 = 1,
@@ -197,14 +217,15 @@ const nv_chip_t nv10_chip = {
     .graph_ctx_user              = 0x148,
     .graph_ctx_current           = 0x14c,
     .graph_ctx_cache             = 0x160,
-    .graph_saved_words           = 1,
+    .graph_ctx_cache_a_mask      = 0x7f33f0ff,
+    .graph_state3d_mask          = 0x1100ffff,
     .graph_trap_channel_shift    = 20,
     .graph_trap_subchannel_shift = 16,
     .graph_status                = 0x710,
     .graph_notify_mask           = 0x73110101,
     .graph_intr_mask             = 0x01113711,
     .graph_dma_pitch             = 0x770,
-    .graph_color_registers       = 1,
+    .graph_clip_vertex           = 9,
     .graph_busy                  = 0, /* off: see nvidia-nv10.md */
     .graph_pipes                 = 4,
     .graph_tmus_per_pipe         = 1,
@@ -213,16 +234,24 @@ const nv_chip_t nv10_chip = {
     .graph_surface_type_mask     = 3,
     .graph_surface_pitch_mask    = 0xfff0,
     .graph_surface2d_bound       = 0x03000000,
+    .graph_patch_check           = 0,
     .graph_fifo_access_reset     = 1,
     .graph_m2mf_fault_notify     = 1,
     .graph_m2mf_format_reserved  = 0xfffff8f8,
     .graph_2d_formats            = 1,
     .graph_debug_mask            = { 0, 0xfe11f701, 0xffffffff, 0xfffffc70, 0x00ffffff },
+    .graph_saved                 = nv10_graph_saved,
+    .graph_xy_a_mask             = 0xf113ffff,
+    .graph_volatile_debug        = 3,
+    .graph_volatile_enable       = NV10_PGRAPH_DEBUG_3_VOLATILE_RESET,
+    .graph_volatile_valid        = 0x50000000,
+    .graph_volatile_clip         = 1,
     .graph_debug_1_swapped       = 1,
     .graph_alt_classes           = 1,
     .graph_2d_rop3               = 1,
     .graph_hw_classes            = nv10_hw_classes,
     .graph_methods               = nv10_methods,
+    .graph_traps                 = nv10_traps,
     .graph_error_intr            = NV10_PGRAPH_ERROR,
     .graph_nstatus_shift         = 12,
     .graph_nv1_chroma            = 0x17,
@@ -234,6 +263,7 @@ const nv_chip_t nv10_chip = {
     .celsius                     = 1,
     .celsius_blend_mask          = 0xfff,
     .celsius_short_min_zero      = 1,
+    .celsius_line_width_mask     = 0xff,
 };
 
 static void *

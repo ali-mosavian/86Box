@@ -280,7 +280,11 @@ class's method table in the [2D chapter](nvidia-nv15-2d.md) or the
 | Celsius `56h`, `96h` | NOTIFY, WFI, WARNING, DMA_NOTIFY, DMA_TEX_A, DMA_TEX_B, DMA_VTX, DMA_STATE, DMA_SURF_COLOR, DMA_SURF_ZETA, CLIP_HV, SURF_3D_FORMAT, SURF_PITCH_2, SURF_OFFSET_COLOR, SURF_OFFSET_ZETA, TEX_OFFSET, TEX_FORMAT, TEX_CONTROL, TEX_PITCH, TEX_UNK238, TEX_RECT, TEX_FILTER, TEX_PALETTE, RC_IN_ALPHA, RC_IN_COLOR, RC_FACTOR, RC_OUT_ALPHA, RC_OUT_COLOR, RC_FINAL_0, RC_FINAL_1, CONFIG, LIGHT_MODEL |
 
 nouveau writes zero to `+0Ch`, so no method traps through this mechanism under
-nouveau.
+nouveau. Neither do NVIDIA's drivers: traced, 3.68, 5.32, 6.50, 71.84, 71.86 and
+71.89 write 0 to word T of every graphics object they create. The trap applies
+to methods the class takes; an invalid method raises ILLEGAL_MTHD whatever its
+bit. Which method has which bit, per class and chip, comes from envytools'
+hwtest method tests (their `trapbit`), generated into `vid_nv_methods.c`.
 
 ### Subchannels, the active context and the cache
 
@@ -315,9 +319,11 @@ PRAMIN on every subchannel switch, not only on method `0000h`.
 
 A method that changes an object (a DMA bind, a context attach, an operation or
 format method) updates the active words, the cache entry and the object in
-PRAMIN together, so the three stay consistent. envytools reports that MMIO
-writes to the cache registers are ignored while FIFO access (`MMIO 400720h`
-bit 0) is set; restore the cache with FIFO access off.
+PRAMIN together, so the three stay consistent. MMIO writes to the cache
+registers are ignored while FIFO access (`MMIO 400720h` bit 0) is set
+(envytools' `CtxCacheRegister`; the TNT family's cache at `400180h`–`4001FCh`
+too); restore the cache with FIFO access off. NVIDIA's drivers do: 6.50 clears
+FIFO access before it rewrites a cache word in a software method.
 
 ### How the class selects behaviour
 
@@ -335,6 +341,10 @@ For every method except `0000h`, PGRAPH decodes the class in
   checks ownership of the 3D state through `STATE3D` at `MMIO 40077Ch`.
 - A method the class does not define, or data out of range, raises `INTR` bit
   20 with the reason in `NSOURCE`.
+- A class the chip lacks raises ILLEGAL_MTHD for every method but `0000h`
+  and `0100h` (envytools' `test_invalid_class`, which covers class 0 too and
+  leaves NOP out). The model takes NOP there. An object whose words read 0, as
+  after a load of a cleared context, is class 0.
 
 The class number alone decides the interface. Two classes with the same role
 but different numbers, such as `5Fh` and `9Fh`, share hardware and differ in
@@ -391,17 +401,23 @@ registers DEBUG_A–DEBUG_E, so its DEBUG_D is `DEBUG_3` (`MMIO 40008Ch`).
 | `400080h` | DEBUG_0 | RW | ? | Bit 0 RESET. Drivers pulse it to reset PGRAPH's internal units: nouveau writes `FFFFFFFFh` then `00000000h`. NVIDIA's drivers write 1 then 0 at init and pulse it again before every context restore: 1 then 0 (45.23), or `00030008h` then 0, each followed by a read (71.84, 71.89). Other fields (envytools NV4 names): 18:12, 21:20, 25:24 and 28, all unknown. |
 | `400084h` | DEBUG_1 | RW | ? | Mask `FE11F701h` (NV11 and later `FE71F701h`). A write swaps bits 30 and 31 before storing (envytools). Bit 0 LAST_VOLATILE_RESET: set when the last object switch did a volatile reset. Bit 20 loads the active words from the cache on a subchannel switch. The other bits are unnamed in envytools except bit 15 (CTX_ALWAYS_RELOAD in its NV5 description). nouveau writes `00118700h`; NVIDIA's drivers write 1, set bit 4 by read-modify-write, then write `00118700h`. |
 | `400088h` | DEBUG_2 | RW | ? | Mask `FFFFFFFFh`. envytools NV4 names: bit 0, 18:4, bit 20, 24:22, bit 28 VOLATILE_RESET_ENABLE (on the NV10 family envytools uses `DEBUG_3` bit 19 instead). nouveau writes `25F92AD9h`; NVIDIA's drivers (45.23, 71.84, 71.89) write `25FD2AD9h`, which also sets bit 18. |
-| `40008Ch` | DEBUG_3 | RW | ? | Mask `FFFFFF78h` on NV15 (`FFFFFC70h` on NV10, `FBFFFF73h` on NV5, `11FFFF33h` on NV4; envytools' register test). Bits used by envytools' NV10-family model: 9 checks the `STATE3D` channel (NV15, not NV10); 12 enables the synchronising form of method `0100h` (see [How the class selects behaviour](#how-the-class-selects-behaviour)); 13 disables the per-class `STATE3D` flags; 14 reloads the object from PRAMIN on every subchannel switch; 15 allows method `0140h` (PM_TRIGGER), which otherwise raises ERROR with `NSOURCE` ILLEGAL_MTHD in every NV15 class; 16 selects the alternate class numbers; 19 allows the volatile reset of `CTX_SWITCH_A` bit 31; 20 DATA_CHECK_ENABLE: an invalid method value raises ERROR with `NSOURCE` DATA_ERROR; 21 DATA_CHECK_FORCE_FAIL: with bit 20 set, every method except `0000h` raises DATA_ERROR; 22 enables format checks; 23 DMA_CHECK_ENABLE: a DMA or context-object bind whose object has the wrong class raises ERROR with `NSOURCE` DATA_ERROR (with the bit clear PGRAPH accepts the bind as if the class were right); 24 STATE_CHECK_ENABLE: a method that arrives without the state it needs, such as `0104h` with no notifier DMA object, raises ERROR with `NSOURCE` STATE_INVALID (envytools' pgraph_state_error reads bit 24 on the NV10 family and bit 28 on NV4/NV5); with the bit clear PGRAPH takes the method; 27 enables the `STATE3D` ownership check; 29 CTX_METHODS: the context-object bind methods (for example `5Fh:0184h`–`019Ch`) run in hardware, and with the bit clear they are invalid methods; 30 OP_METHODS: the same for the OPERATION method. envytools NV4/NV5 names for other bits: 24 PATTERN_COLOR_READ_ENABLE, 25 SURF3D_CLIP_METHODS (gates the 3D clip methods on NV4/NV5; the NV10 family accepts them regardless), 28 STATE_CHECK_ENABLE (missing state raises STATE_INVALID), 31 IGNORE_PATCHVALID. nouveau writes `F5DE0830h` (`55DE0830h` with bits 29 and 31); NVIDIA's drivers (45.23, 71.84, 71.89) write the same `F5DE0830h`, so bits 20, 22, 23, 24, 29, 30 and 31 are set and bits 12, 16 and 27 clear. Bit 8: NVIDIA's drivers set it to stop PGRAPH ([Interrupts](#interrupts), bit 24). |
+| `40008Ch` | DEBUG_3 | RW | ? | Mask `FFFFFF78h` on NV15 (`FFFFFC70h` on NV10, `FBFFFF73h` on NV5, `11FFFF33h` on NV4; envytools' register test). Bits used by envytools' NV10-family model: 9 checks the `STATE3D` channel (NV15, not NV10); 12 enables the synchronising form of method `0100h` (see [How the class selects behaviour](#how-the-class-selects-behaviour)); 13 disables the per-class `STATE3D` flags; 14 reloads the object from PRAMIN on every subchannel switch; 15 allows method `0140h` (PM_TRIGGER), which otherwise raises ERROR with `NSOURCE` ILLEGAL_MTHD in every NV15 class; 16 selects the alternate class numbers; 19 allows the volatile reset of `CTX_SWITCH_A` bit 31; 20 DATA_CHECK_ENABLE: an invalid method value raises ERROR with `NSOURCE` DATA_ERROR; 21 DATA_CHECK_FORCE_FAIL: with bit 20 set, every method except `0000h` raises DATA_ERROR; 22 enables format checks: a `54h`/`55h`/`94h`/`95h` vertex's last word (V, V1) without a 3D colour format raises ERROR with `NSOURCE` FORMAT_EXCEPTION (envytools' `MthdD3D56TlvUv`); 23 DMA_CHECK_ENABLE: a DMA or context-object bind whose object has the wrong class raises ERROR with `NSOURCE` DATA_ERROR (with the bit clear PGRAPH accepts the bind as if the class were right); 24 STATE_CHECK_ENABLE: a method that arrives without the state it needs, such as `0104h` with no notifier DMA object, raises ERROR with `NSOURCE` STATE_INVALID (envytools' pgraph_state_error reads bit 24 on the NV10 family and bit 28 on NV4/NV5); with the bit clear PGRAPH takes the method; 27 enables the `STATE3D` ownership check; 29 CTX_METHODS: the context-object bind methods (for example `5Fh:0184h`–`019Ch`) run in hardware, and with the bit clear they are invalid methods; 30 OP_METHODS: the same for the OPERATION method. envytools NV4/NV5 names for other bits: 24 PATTERN_COLOR_READ_ENABLE, 25 SURF3D_CLIP_METHODS (gates the 3D clip methods on NV4/NV5; the NV10 family accepts them regardless), 28 STATE_CHECK_ENABLE (missing state raises STATE_INVALID), 31 IGNORE_PATCHVALID. nouveau writes `F5DE0830h` (`55DE0830h` with bits 29 and 31); NVIDIA's drivers (45.23, 71.84, 71.89) write the same `F5DE0830h`, so bits 20, 22, 23, 24, 29, 30 and 31 are set and bits 12, 16 and 27 clear. Bit 8: NVIDIA's drivers set it to stop PGRAPH ([Interrupts](#interrupts), bit 24). |
 | `400090h` | DEBUG_4 | RW | ? | Mask `00FFFFFFh` (NV17 `1FFFFFFFh`). nouveau and NVIDIA's drivers write 0 on NV10 and NV15. On NV17 nouveau sets bit 8 for LMA, an NV17-only mode it switches on with class `99h` method `1658h`; no public source says what LMA does or what the letters stand for, and NV15 does not have it. |
 
 The model keeps each register's writable bits and reads them back; DEBUG_0
 keeps none on the NV10 family. On the TNT and TNT2 the masks are DEBUG_0
 `1337F000h`, DEBUG_1 `72113101h` (TNT2 `F2FFB701h`) and DEBUG_2 `11D7FFF1h`,
 there is no DEBUG_4, and a DEBUG_0 write resets state (envytools'
-`Nv4DebugARegister`): bit 0 or 1 clears the valid bits (`400508h`), bit 0 or 4
-resets the surfaces (offset, base, pitch and swizzle 0, the limit the offset
-mask). What DEBUG_0 resets on the NV10 family is not documented (envytools has
-no model of it) and is not modelled; drivers reprogram PGRAPH after it.
+`Nv4DebugARegister`). Bit 0 or 1 resets the
+[vertex state](#2d-vertex-and-clip-state): XY_A keeps only bit 20, XY_B, both
+VALID words and the three MISC24 words clear, XY_C loses bits 8 and 12, XY_D
+its low byte, and the four clip-code words read `55555555h`. Bit 0 or 4 resets
+the surfaces (offset, base, pitch and swizzle 0, the limit the offset mask).
+Bit 0 or 8 also clears bit 12 of two DMA engine flag words, which the model
+does not have. On every chip a DEBUG_1 write with bit 4 clears XY_B[0] bit 0
+(envytools' `DebugBRegister`). What DEBUG_0 resets on the NV10 family is not
+documented (envytools has no model of it) and is not modelled; drivers
+reprogram PGRAPH after it.
 
 ### Interrupts
 
@@ -432,17 +448,17 @@ no model of it) and is not modelled; drivers reprogram PGRAPH after it.
 | 1 | DATA_ERROR | The method's data is invalid, for example `0104h` with a value above 1. |
 | 2 | PROTECTION_ERROR | Access violation: a surface DMA object whose base is off the surface's alignment or outside VRAM (envytools' MthdDmaSurf). `NSTATUS` INVALID_STATE on the NV10 family, PROTECTION_FAULT on NV4/NV5. |
 | 3 | RANGE_EXCEPTION | A value is out of range. |
-| 4 | LIMIT_COLOR | Drawing exceeded the color surface limit. |
+| 4 | LIMIT_COLOR | Drawing exceeded the color surface limit: a 2D draw past it (see [Model choices](#model-choices)); `NSTATUS` PROTECTION_FAULT. |
 | 5 | LIMIT_ZETA | Drawing exceeded the zeta surface limit. |
 | 6 | ILLEGAL_MTHD | The class has no such method, or the method is reserved for software. |
-| 7 | DMA_R_PROTECTION | A read through a DMA object violated it. |
-| 8 | DMA_W_PROTECTION | A write through a DMA object violated it. |
-| 9 | FORMAT_EXCEPTION | Inconsistent formats. |
+| 7 | DMA_R_PROTECTION | A read through a DMA object violated it. The model raises it on the TNT and TNT2 for an M2MF copy past its input object ([2D](nvidia-nv15-2d.md), `39h`); no `NSTATUS` bit (nvhw `nv04_pgraph_blowup` maps none). |
+| 8 | DMA_W_PROTECTION | A write through a DMA object violated it; the same for the M2MF output. |
+| 9 | FORMAT_EXCEPTION | A Direct3D vertex (`54h`/`55h`/`94h`/`95h`, its last word) finished without a 3D colour format (`SURF_FORMAT` bits 11:8 = 0), under `DEBUG_3` bit 22; `NSTATUS` INVALID_STATE (envytools' `MthdD3D56TlvUv`, nvhw `nv04_pgraph_blowup`). |
 | 10 | PATCH_EXCEPTION | The object's contexts do not form a valid patch. |
 | 11 | STATE_INVALID | Required state was not set. |
 | 12 | DOUBLE_NOTIFY | `0104h` arrived while a notifier was already armed. |
-| 13 | NOTIFY_IN_USE | The notifier was still in use. |
-| 14 | METHOD_CNT | Method count error. |
+| 13 | NOTIFY_IN_USE | `0180h` (DMA_NOTIFY) arrived while a Celsius WARNING (`0108h` 1 or 2, `NOTIFY` bit 24) was armed: PRAMIN takes the new notifier, the context cache keeps the old one; `NSTATUS` STATE_IN_USE (envytools' MthdDmaNotify, nvhw `nv04_pgraph_blowup`). |
+| 14 | METHOD_CNT | A Direct3D vertex's last word (`54h`/`55h`/`94h`/`95h`) arrived with some of the vertex's words missing while the vertex `VALID1` bits 19:16 name is not valid (see `VALID2`); `NSTATUS` INVALID_STATE (envytools' `MthdD3D56TlvUv`, nvhw `nv04_pgraph_blowup`). |
 | 15 | BFR_NOTIFICATION | Buffer notification. |
 | 16 | DMA_VTX_PROTECTION | A vertex fetch through the vertex DMA object violated it (NV10 family). |
 | 17 | DMA_WIDTH_A | DMA A width error (NV10 family). |
@@ -472,7 +488,7 @@ no model of it) and is not modelled; drivers reprogram PGRAPH after it.
 | `400150h` | CTX_SWITCH_B | RW | ? | Active word B. Mask `FFFF3F03h`. |
 | `400154h` | CTX_SWITCH_C | RW | ? | Active word C. Mask `FFFFFFFFh`. |
 | `400158h` | CTX_SWITCH_I | RW | ? | Active object instance. Mask `0000FFFFh`. |
-| `40015Ch` | CTX_SWITCH_T | RW | ? | Active trap word. Mask `FFFFFFFFh`. |
+| `40015Ch` | CTX_SWITCH_T | RW | ? | Active trap word. Mask `FFFFFFFFh`. NVIDIA's RMs (3.68 to 71.89, Linux 71.86) only write 0 here, so no driver raises MISSING_HW (nvclass traces). |
 | `400160h + 4*s` | CTX_CACHE_A[s] | RW | ? | Word A of subchannel `s`, 0–7. Mask `7FB3F0FFh` on NV15 (`7F33F0FFh` on NV10). Writes are ignored while FIFO access is set. |
 | `400180h + 4*s` | CTX_CACHE_B[s] | RW | ? | Word B. Mask `FFFF3F03h`. |
 | `4001A0h + 4*s` | CTX_CACHE_C[s] | RW | ? | Word C. Mask `FFFFFFFFh`. |
@@ -489,27 +505,27 @@ volatile: a volatile reset (see below) clears it.
 
 | MMIO | Name (nouveau / envytools) | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. |
+| `400400h + 4*i` | ABS_X_RAM / VTX_X[i] | RW | ? | Absolute X of 2D vertex `i`. envytools counts 10 entries (`i` 0–9) on the NV10 family; nouveau saves all 32 words up to `40047Ch`. Vertices 0–2 are the solid classes' points, at the index `XY_A` names: lines take 0 and 1 in turn, triangles and meshes 0–2, rectangles and GDI group A 0, GDI group B and blits 0 and 1 (`POINT_IN` 0); a rectangle's or group A's size adds into 1, the far corner it fills to, held at the 32-bit limits, and a blit's into 2 and 3 (`MthdRect`). Vertices 3–7 hold an image's sizes and point (envytools' `MthdIfcSize`, `MthdVtxXy`, `MthdSifcXy`): SIZE_IN at 3 (the width; Y the height negated) and the height again at 7's Y, POINT at 4 (a stretched image's 12.4 point in the high halves), SIZE_OUT at 5. A joint size (GDI group C, `7Bh`) is SIZE_IN and SIZE_OUT at once; a stretched image keeps DX_DU and DY_DV at 5. Vertex 3 is the image's progress: SIZE_IN loads the counters its units run down, X reloaded from `MISC24_0` (vertex 5's X for a joint size) at each row's end, Y up to 0. The last SIZE_IN method decides which, not the data method: XP's drivers draw GDI group C's data through group E's sizes (see the [2D chapter](nvidia-nv15-2d.md), GDI). No register envytools lists keeps which kind it was, so the model keeps it beside them. envytools leaves the draws untested, so the model keeps its progress in that form, X = width − column and Y = row − height, and the resource manager's save of the vertex RAM keeps an image's place. A scaled image keeps its output X at 0, its Y at 4's Y, its far X and height at 1 and DV_DY at 3's Y (`pgraph_class_sifm.cc`). Vertex 13 (9 on the NV10 family) is the clip vertex both clips go through (`nv04_pgraph_set_clip`). |
 | `400480h + 4*i` | ABS_Y_RAM / VTX_Y[i] | RW | ? | Absolute Y, as above, up to `4004FCh`. |
-| `400500h` | X_MISC / XY_D[0] | RW | ? | Mask `300000FFh`. X coordinate state. |
-| `400504h` | Y_MISC / XY_D[1] | RW | ? | Mask `300000FFh`. Y coordinate state. |
-| `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17. |
-| `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation. Write sets `VALID1` bit 16. |
-| `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. |
-| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh`. nouveau's initial channel value is `0001FFFFh`. |
-| `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. |
-| `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. |
-| `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes. A volatile reset writes `55555555h`. |
+| `400500h` | X_MISC / XY_D[0] | RW | ? | Mask `300000FFh`. X status the XY logic derives (envytools' hwtest, `pgraph_set_xy_d` and `pgraph_vtx_cmp`). Bits 3:0 and 7:4: for vertex `i` of 0–3, the carry out of its last X sum and its X out of 16-bit signed range; only the classes envytools calls new render classes keep them (`1Ch`, `1Dh`, `1Fh`, `21h`, `36h`, `37h`, `4Ah`, `4Bh`, `5Ch`, `5Dh`, `5Fh`–`61h`, `64h`–`66h` from NV5, `76h`, `77h`, `63h`, `7Bh`, `89h` and `8Ah` on the NV10 family (under the alternative classes `67h`, `79h` and `87h`, not `8Ah`), `9Fh` on NV15; the DVD classes `38h` and `88h` too, whose XY effects are not modelled), and the stretched image keeps the sum's signed overflow as the out-of-range bit. Bits 29:28: the sign of the last coordinate compared, 1 negative, 2 positive: a SIZE_OUT's width, SIZE_IN's width, a stretched point's vertex 3, a rectangle's or blit's vertex 8 doubled, the unclipped GDI rectangle's vertex 2 X less 20h, a scaled image's width doubled. A clip point's, far point's or size's carry goes to vertex 0's or 1's bits. |
+| `400504h` | Y_MISC / XY_D[1] | RW | ? | Mask `300000FFh`. The same for Y; bits 29:28 from SIZE_OUT's height, SIZE_IN's height (vertex 7's Y), the unclipped GDI rectangle's vertex 2 Y. |
+| `400508h` | VALID1 / VALID[0] | RW | ? | Mask `F07FFFFFh`. Validity flags of volatile 2D state. A write to `SURF_PITCH` sets bit 2, to `SURF_OFFSET` bit 3, to `SOURCE_COLOR` bit 16 and to `MONO_COLOR0` bit 17; `MISC32_1`'s colour methods set bit 18, a palette offset or font bit 22, the object clip bit 20. A vertex method's X sets bit `i` and its Y bit 8 + `i` of the vertex `i` it writes (an image's point 4 and 12), but a polyline's or mesh's, which clears bit 21 once any of bits 3:0 and 11:8 is set; a line's or triangle's vertex also sets bits 4 + `i` and 12 + `i`, and a shape's first vertex clears bits 15:0 and sets bit 21: bits 6:4 are the vertices a mesh has (envytools' `MthdVtxXy`). The unclipped GDI rectangle's point sets bit 19 and every other vertex clears it. A rectangle's size sets bits 1 and 9, a blit's bits 2, 3, 10 and 11 (`MthdRect`). |
+| `40050Ch` | SOURCE_COLOR / MISC32[0] | RW | ? | Solid or source color of the current operation: COLOR of the solid classes and of GDI groups A and B. Write sets `VALID1` bit 16. Each image data word passes through it (a pair's low word, waiting for the high one), a bitmap's as PGRAPH expands it: under the object's CGA6 bitmap format each byte's bits reversed (envytools' `pgraph_expand_mono`, `MthdBitmapData`). A scaled image keeps DU_DX in it. |
+| `400510h` | MISC24_0 | RW | ? | Mask `00FFFFFFh`. An image's width from a SIZE_IN sent alone, the row counter's reload value; a scaled image's source width. |
+| `400514h` | XY_LOGIC_MISC0 / XY_A | RW | ? | Mask `F113FFFFh` (TNT family `F013FFFFh`). Bits 31:28 name the vertex the next point goes to (envytools' `pgraph_vtxid`): a pair's first point sets 0, lines then toggle 0 and 1, triangle meshes run 0 to 2. nouveau's initial channel value is `0001FFFFh`. |
+| `400518h`, `40051Ch` | XY_LOGIC_MISC1, _2 / XY_B | RW | ? | Mask `00111031h`. Flags the XY logic derives, one word for each clip (envytools' `xy_misc_1`). A vertex sets `XY_B[1]` bit 0 and clears `XY_B[0]`'s, as a rectangle's or blit's size sets the first; an image size does both, but the stretched image's clears `XY_B[1]` bit 0 and 8Ah's under the alternative classes keeps `XY_B[0]`'s; the stretched image's steps and point clear both. A clip point sets `XY_B[1]` bit 0 (the stretched image's clears it), a point or far point clears `XY_B[0]` bit 0, a far point or size clears bits 9:8 and 5:4 of that clip's word, and any of them its bits 12, 16 and 20; `CLIP_HORIZONTAL` and `CLIP_VERTICAL` clear bit 4 or 5 and bits 12, 16 and 20 of their clip's word, clear `XY_B[0]` bit 0 and set `XY_B[1]`'s; `93h`/`53h`'s `CLIP_SIZE` clears bits 5:4, 12, 16 and 20 of `XY_B[0]`. A DEBUG_1 write with bit 4 clears `XY_B[0]` bit 0. |
+| `400520h` | XY_LOGIC_MISC3 / XY_C | RW | ? | Mask `7F7F1111h`. More flags (envytools' `xy_misc_3`): bit 12 is set by a bitmap's SIZE_IN narrower than 20h, unless `XY_A` bit 24 (NV10 family) is set, and cleared by a wider one; the stretched image's SIZE_IN leaves it. A data word that draws clears bit 4, a bitmap's only while bit 12 is clear, the stretched image's never. Vertices, sizes, clip points, `CLIP_HORIZONTAL` and `_VERTICAL` and the stretched and scaled images' points clear bit 8. With bit 12 set the unclipped GDI rectangle compares vertex 2's X less 4 (envytools takes 1 for the bytes of a pixel in), else less 20h. |
+| `400524h`–`400530h` | CLIPX_0, CLIPX_1, CLIPY_0, CLIPY_1 | RW | ? | Per-vertex clip codes, a nibble a vertex (vertex `i` of 0–7 in bits `4i+3`:`4i` of `CLIPX_0` and `CLIPY_0`): bits 17:0 of the coordinate, signed, against the clip, bit 0 below its minimum, 1 at it, 2 above its maximum, 3 at it (`nv04_pgraph_clip_status`). The object clip's classes (`36h`, `37h`, `4Ah`, `4Bh`, `66h` from NV5, `76h`, `77h`, and `63h`, `7Bh`, `89h` on the NV10 family) compare with the object clip, the others with the user clip. A vertex keeps its X and Y; a stretched image's point its 12.4 integer parts under vertex 0; a clip method its coordinate against the clip as it was, a point under vertex 0 and a far point or size under vertex 1. On the TNT and TNT2 `CLIP_HORIZONTAL` also keeps its right edge under vertex 1 in both nibbles. A volatile reset writes `55555555h`. |
 | `400534h`, `400538h` | ABS_ICLIP_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Implicit clip. |
 | `40053Ch`, `400540h` | ABS_UCLIP_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. User clip minimum, written by class `19h`. |
 | `400544h`, `400548h` | ABS_UCLIP_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. User clip maximum; right and bottom are exclusive. Class `93h:0304h` writes the 3D clip size here. |
 | `400550h`, `400554h` | Celsius target clip XMIN, YMIN / UCLIP_MIN[2] | RW | ? | Mask `0000FFFFh`. NV10 family only. The third user-clip set in envytools, written by Celsius `0200h` (RT_HORIZ, X) and `0204h` (RT_VERT, Y): min = data[15:0], which must have bit 15 clear. nouveau saves `400550h`, `400558h`, `400554h`, `40055Ch` in that order. |
 | `400558h`, `40055Ch` | Celsius target clip XMAX, YMAX / UCLIP_MAX[2] | RW | ? | Mask `0003FFFFh`. Written by the same methods: max = data[15:0] + data[31:16] (origin plus size, exclusive). |
-| `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. |
+| `400560h`, `400564h` | ABS_UCLIPA_XMIN, _YMIN | RW | ? | Mask `0000FFFFh`. Per-operation (object) clip minimum; a volatile reset writes 0. Set by the GDI's clip methods (a second point is the far corner), the stretched and scaled images' and the texture upload's (by axis), through the clip vertex as the user clip; each sets `VALID1` bit 20, on NV5 only while bit 29 is set (`nv04_pgraph_set_clip`). |
 | `400568h`, `40056Ch` | ABS_UCLIPA_XMAX, _YMAX | RW | ? | Mask `0003FFFFh`. Object clip maximum; a volatile reset writes `FFFFh`. |
-| `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. |
-| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh`. |
-| `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. |
+| `400570h`, `400574h` | MISC24_1, MISC24_2 | RW | ? | Mask `00FFFFFFh`. A scaled image's source size in `MISC24_1`: the width in 10:0, the height in 21:11 (`MthdSifmSrcSize`). |
+| `400578h` | VALID2 / VALID[1] | RW | ? | Mask `DFFFFFFFh` (TNT family `1FFFFFFFh`). A Direct3D vertex word (`54h`, `55h`, `94h`, `95h`) sets its bit: X 5, Y 4, Z 3, RHW 2, COLOR 1, SPECULAR 0, U (U0) 6, and for `55h`/`95h` V0 7 and U1 8; every word but the last also clears vertex `i`'s `VALID1` bit `i`. The last word (V, V1) completes the vertex when bits 6:0 (8:0 for `55h`/`95h`) are all set: `VALID1` bit `i` set, `VALID1` bits 19:16 = `i`, those `VALID2` bits clear. Otherwise, if the vertex bits 19:16 name is not valid, it raises METHOD_CNT. The vertex is taken either way (envytools' `MthdD3D56TlvUv`). |
+| `40057Ch`–`400584h` | PASSTHRU_0–2 / MISC32[1–3] | RW | ? | Mask `FFFFFFFFh`. `MISC32_1`: the GDI's set-bit colour (COLOR1_C to _G, `VALID1` bit 18), a pair's high data word, a scaled image's POINT. |
 | `400588h` | DIMX_TEXTURE | RW | ? | Mask `0000FFFFh`. Class `7Bh` state. |
 | `40058Ch` | WDIMX_TEXTURE | RW | ? | Mask `0001FFFFh`. Class `7Bh` state. |
 
@@ -518,15 +534,26 @@ A volatile reset, per envytools' NV10-family model, sets `XY_LOGIC_MISC0` to 0,
 `SOURCE_COLOR` and `DVD_COLORFMT`, clears bits 0 and 4 of `XY_LOGIC_MISC3`,
 clears `X_MISC` and `Y_MISC`, keeps only bits 30 and 28 of `VALID1` and bits
 31:30 of `VALID2`, writes `55555555h` to the four clip-code registers, resets
-the object clip to 0..`FFFFh` and clears `NOTIFY` bit 16. It happens when
-`CTX_SWITCH_A` is written with bit 31 and `DEBUG_3` bit 19 is set; `DEBUG_1`
-bit 0 records it.
+the object clip to 0..`FFFFh` and clears `NOTIFY` bit 16. The TNT and TNT2 do
+the same but keep `VALID1` bits 31:28 and the object clip. It happens at every
+object switch, method 0 or a method of another subchannel than the last
+(hwtest `nv04_pgraph_mthd`), and on a `CTX_SWITCH_A` write with bit 31, while
+`DEBUG_3` bit 19 is set (`DEBUG_2` bit 28 on the TNT and TNT2); `DEBUG_1` bit 0
+says whether the last switch did it. NVIDIA's resource managers set the bit
+(`DEBUG_3` `F5DE0830h`, the TNT's `DEBUG_2` `11D5F071h`) and never write
+`CTX_SWITCH_A` bit 31, so their channels lose this state at each switch: a
+colour, clip or vertex has to be sent again on the subchannel that draws. The
+model does the reset. Two parts it leaves: `DVD_COLORFMT`, whose register goes
+with the DVD classes' state, and, at a method's switch, `NOTIFY` bit 16: a
+notifier armed before the switch is completed by the method that switches.
+envytools' method tests start with no notifier armed, so they leave that
+order untested.
 
 ### Pattern, ROP, beta and chroma
 
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
-| `400600h` | MONO_COLOR0 / BITMAP_COLOR[0] | RW | ? | Monochrome color 0 of GDI bitmaps. Write sets `VALID1` bit 17. |
+| `400600h` | MONO_COLOR0 / BITMAP_COLOR[0] | RW | ? | Monochrome color 0 of GDI bitmaps. Write sets `VALID1` bit 17. `4Bh`'s COLOR0 stores the colour widened by its format (see the 2D doc's GDI table). |
 | `400604h` | ROP3 | RW | ? | Mask `000000FFh`. Raster operation from `43h:0300h`; truth-table index `P*4 + S*2 + D` for pattern, source and destination bits. |
 | `400608h` | BETA_AND / BETA1 | RW | ? | Mask `7F800000h`. Beta factor in bits 30:23, from class `12h`. A write with bit 31 set stores 0. |
 | `40060Ch` | BETA_PREMULT / BETA4 | RW | ? | Mask `FFFFFFFFh`. Per-component factor from `72h:0300h`. |
@@ -536,7 +563,7 @@ bit 0 records it.
 | `400808h`, `40080Ch` | PATTERN[0], [1] | RW | ? | 64-bit monochrome pattern bitmap (`44h:0318h/031Ch`). |
 | `400810h` | PATTERN_SHAPE | RW | ? | Mask `00000013h`. Bits 1:0 pattern shape (`44h:0308h`); bit 4 selects the color pattern instead of the monochrome one (`44h:030Ch` value 2). |
 | `400814h` | CHROMA | RW | ? | Color key from `57h:0304h`. |
-| `400830h` | STORED_FMT | RW | ? | Mask `3F3F3F3Fh`. Four 6-bit color-format codes of context objects. The emulator keeps the pattern format in 13:8 and 21:16 and the chroma format in 29:24. |
+| `400830h` | STORED_FMT | RW | ? | Mask `3F3F3F3Fh`. Four 6-bit color-format codes of context objects. The emulator keeps the GDI's COLOR0 format in 7:0, the pattern format in 13:8 and 21:16 and the chroma format in 29:24. |
 | `400900h + 4*n` | PATT_COLORRAM[n] | RW | ? | Mask `00FFFFFFh`, `n` 0–63. Color pattern pixel `n` as 24-bit RGB, written by `44h:0400h`–`07FCh`. |
 
 ### Surfaces
@@ -631,7 +658,7 @@ tile translation.
 | `40070Ch` | TRAPPED_DATA_HIGH | R | ? | The high data word of the stage-2 entry (`400768h`/`40076Ch` pair). |
 | `400710h` | SURFACE / SURF_TYPE | RW | ? | Surface type and flip indices (see [Surfaces](#surfaces)). |
 | `400714h` | STATE / CTX_VALID | RW | ? | Surface and pattern validity (see [Surfaces](#surfaces)). |
-| `400718h` | NOTIFY | RW | ? | Mask `73110101h`. Bit 16 AR (ARMED): a notifier write is pending. Bit 20 AW: the pending write also raises the NOTIFY interrupt (WRITE_AND_AWAKEN). Completion clears bit 16 and keeps bit 20. Bit 0 B: a buffer notifier is pending (envytools). Bit 24 W: set when Celsius `0108h` (WARNING) has nonzero data, that is when it requests a warning notifier (envytools). Bit 25 W2: set when the `0108h` data is 2; meaning not documented. Bits 30:28 warn: the first warning since the last `0108h`, which clears the field. A Celsius method that ignores a bad value writes its warning bits here only while the field is zero: 1 (bit 28) an invalid value, 2 (bit 29) a value out of range, 4 (bit 30) a state change while a primitive is open, possibly several at once; see the [Celsius chapter](nvidia-nv15-celsius.md#method-rules). Bit 8: unknown. |
+| `400718h` | NOTIFY | RW | ? | Mask `73110101h`. Bit 16 AR (ARMED): a notifier write is pending. Bit 20 AW: the pending write also raises the NOTIFY interrupt (WRITE_AND_AWAKEN). Completion clears bit 16 and keeps bit 20. Bit 0 B: a buffer notifier is pending (envytools). Bit 24 W: set when Celsius `0108h` (WARNING) has nonzero data, that is when it requests a warning notifier (envytools). Bit 25 W2: set when the `0108h` data is 2. The next warning clears bit 24 and, with bit 25, raises NOTIFY with NSOURCE NOTIFICATION (the model's reading of WARNING 2 as WRITE_AND_AWAKEN; envytools tests warnings only with bit 24 clear). Bits 30:28 warn: the first warning since the last `0108h`, which clears the field. A Celsius method that ignores a bad value writes its warning bits here only while the field is zero: 1 (bit 28) an invalid value, 2 (bit 29) a value out of range, 4 (bit 30) a state change while a primitive is open, possibly several at once; see the [Celsius chapter](nvidia-nv15-celsius.md#method-rules). Bit 8: unknown. |
 | `40071Ch` | flip read increment | W | — | NV15. A write with bit 1 set advances the Celsius bank's read index; bit 0 advances the 2D bank's read index. Each increment wraps to 0 at the bank's modulus. No public register name. NVIDIA's drivers read it and write the value with bit 1 set; they never set bit 0 ([Flip indices](#flip-indices)). |
 | `400720h` | FIFO | RW | 1 on NV4 (`nv4ref.h`; nouveau's NV04 init relies on it), else ? | Bit 0: FIFO access. While set, PGRAPH takes methods from its input queue. PGRAPH clears it when it raises CONTEXT_SWITCH, MISSING_HW or ERROR. The driver writes 1 after servicing; nouveau does so after every PGRAPH interrupt. NVIDIA's drivers (45.23, 71.84, 71.89) never rely on the reset value: they write 0 early in PGRAPH init and 1 at its end, write 1 at the end of every PGRAPH interrupt, and clear bit 0 by read-modify-write before they patch cache words, save the input queue or stop PGRAPH. |
 | `400724h` | BPIXEL / SURF_FORMAT | RW | ? | Surface formats (see [Surfaces](#surfaces)). |
@@ -642,10 +669,10 @@ tile translation.
 | `400764h` | FFINTFC_ST2 | RW | ? | Mask `3FF71FFCh`. Stage-2 method: 12:2 method, 18:16 subchannel, 24:20 channel, 26 V (valid). Bits 25 and 27–29 store values with unknown meaning; nouveau writes `08000000h` at init and clears bits 29:28 after loading a context. See [The staged method](#the-staged-method). |
 | `400768h` | FFINTFC_ST2_DL | RW | ? | Stage-2 data. For methods `0180h`–`01FCh` it is the resolved instance, not the handle, because the stage sits after PFIFO's RAMHT lookup. |
 | `40076Ch` | FFINTFC_ST2_DH | RW | ? | Stage-2 high data word. |
-| `400770h` | DMA_PITCH | RW | ? | M2MF pitches: input in 15:0, output in 31:16 (NV4/NV5 had it at `400760h`). Shared with `39h:0314h/0318h`. |
-| `400774h` | DVD_COLORFMT | RW | ? | Mask `0000033Fh`. Class `38h`/`88h` format state (envytools): 5:0 the input image's color-format code (`12h` or `13h`, from `031Ch`), 9:8 the overlay format value 1–3 from `0334h`. |
-| `400778h` | SCALED_FORMAT | RW | ? | Mask `01030000h`. Class `63h`/`77h`/`89h` mode state. |
-| `40077Ch` | STATE3D | RW | ? | Mask `631FFFFFh`. Owner of the Celsius state; see below. NVIDIA's drivers never access it and leave `DEBUG_3` bit 27 clear. |
+| `400770h` | DMA_PITCH | RW | ? | M2MF pitches: input in 15:0, output in 31:16 (NV4/NV5 had it at `400760h`). Shared with `39h:0314h/0318h`; a scaled image's PITCH writes its pitch to both halves (`MthdSifmPitch`). |
+| `400774h` | DVD_COLORFMT | RW | ? | Mask `0000033Fh` (`400764h` on NV4/NV5). Class `38h`/`88h` format state (envytools): 5:0 the input image's color-format code (`12h` or `13h`, from `031Ch`), 9:8 the overlay format value 1–3 from `0334h`. An indexed image's INDEX_FORMAT writes 5:0, bit 0 for 4-bit indices (`MthdIndexFormat`). |
+| `400778h` | SCALED_FORMAT / SIFM_MODE | RW | ? | Mask `01030000h` (`400768h` on NV4/NV5). A scaled image's ORIGIN in 17:16 and FILTER in 24, from its PITCH method (`37h` leaves them). |
+| `40077Ch` | STATE3D | RW | ? | Mask `631FFFFFh` on NV15; on NV10 `0100FFFFh` plus bit 28, which sets bits 30:28 (envytools' `MMIOWriteControlNv4Test`). Owner of the Celsius state; see below. NVIDIA's drivers never access it and leave `DEBUG_3` bit 27 clear. |
 
 ```text
  40077Ch STATE3D
@@ -742,7 +769,7 @@ PIPE ranges on NV15, with the word counts envytools reads and nouveau saves:
 | `0000h`–`003Fh` | vertex buffers | 16 words | Offset and format of vertex arrays 0–7, interleaved (the state of methods `0D00h`–`0D3Ch`) |
 | `0040h`–`004Fh` | vertex state | 4 words | Primitive (begin/end), edge flag, a control word, vertex state |
 | `0200h`–`02BFh` | XVTX | 3 × 16 words | Vertices being assembled |
-| `0800h`–`0BFFh` | OVTX | 16 × 16 words | Output vertices (envytools reads them; nouveau does not save them) |
+| `0800h`–`0BFFh` | OVTX | 16 × 16 words | Output vertices, the legacy classes' vertex slots (envytools reads them; nouveau does not save them; 6.50 saves them for a `94h`/`95h` channel) |
 | `4400h`–`446Fh` | VTX | 28 words | Current vertex attributes; `4470h`–`447Fh` follow (4 more words, saved by nouveau) |
 | `6400h`–`67BFh` | XFRM | 60 × 4 words | Transform constants: matrices, viewport, fog plane, eye position. nouveau saves `6400h`–`67AFh` (236 words). |
 | `6800h`–`6AFFh` | LIGHT_V | 48 × 3 words, stride 10h | Light vectors. nouveau saves `6800h`–`6AEFh` (188 words). |
@@ -932,9 +959,17 @@ does the same, in this order:
 5. `NSOURCE` DATA_ERROR from Celsius `0230h`/`0234h` (classes `56h`,
    `96h`) whose data has any of bits 31:19 set: write data[31:16] into
    bits 31:16 of `MMIO 400E20h`/`400E24h`, keeping bits 15:0, and drop the
-   error.
+   error. 3.68, 5.32 and 6.50 have no such step: the method is dropped.
 6. Write every remaining bit back to `INTR`, report other `NSOURCE` causes
    to the client, handle BUFFER_NOTIFY, then write 1 to `MMIO 400720h`.
+
+What the client sees of a reported error differs by driver (nvclass pgraph
+suite on every chip, traced): under 3.68, 5.32 and 6.50 its channel goes on,
+under 71.84, 71.89, 72.14 and Linux 71.86.15 the RM stops it. BUFFER_NOTIFY
+is cleared (`INTR` = `10000h`) and the channel goes on under all of them.
+3.68, 5.32 and 6.50 write back `INTR` bit 10 with bit 20 (`00100400h`) when
+a Celsius vertex DMA bind of a context object raises both (nvclass
+`pg-celsius-vtx-dma`).
 
 ### Software methods
 
@@ -944,11 +979,28 @@ as ILLEGAL_MTHD and the driver performs them. Known cases on the NV10 family:
 | Class | Methods | Driver action |
 | --- | --- | --- |
 | `56h`, `96h` | `072Ch`–`0734h` | NVIDIA's NV10 driver writes the three data words to PIPE `6A80h`–`6A88h` through `PIPE_ADDRESS`/`PIPE_DATA`. |
-| `56h`, `96h` | `1638h`–`1644h` | Listed with the above in NVIDIA's NV10 software method tables. On NV17 (`99h`), nouveau stores them as the LMA window and loads it into PIPE `6790h` on `1644h`. |
+| `56h`, `96h` | `1638h`–`1644h` | NVIDIA's RM keeps the four words and on `1644h` loads them into PIPE `6790h`, the viewport translation, as `1648h` does below (`nvHalGrSetViewportOffset_NV10`). On NV17 (`99h`), nouveau stores them as the LMA window and loads it into PIPE `6790h` on `1644h`. |
+| `56h`, `96h` | `1648h`–`1654h` | `nvHalGrSetViewportOffsetBased_NV10` keeps the four words and on `1654h` loads them into PIPE `64D0h`, the bypass offset (transform row `0Dh`), then moves the vertices under assembly (PIPE `0200h`) by the change and pushes them again in bypass, saving and restoring PIPE `0040h`, `4400h`, `64C0h`, `6A80h` and `6AB0h` around it. The 45.23 GL ICD sends them. |
+| `56h` | `1628h`–`1630h` | `nvHalGrSetMaterialEmission_NV10` writes each word to PIPE `6AA0h`–`6AA8h`, the material factor (light row `2Ah`); class `56h`'s own `03A8h`–`03B0h` are warnings. The 3.68 and 45.23 GL ICDs send them. |
+| `56h`, `96h` | `010Ch` | Data 6 (1 with a DMA object) saves `MMIO 400E70h`–`400E78h`, `400E80h`, `400F48h` and PIPE `4400h` (32 words), `0200h` (48), `0040h` (4), `0000h` (16) and `653Ch` to the RM's memory; 7 (2) writes them back (`nvHalGrGetState_NV10`, `nvHalGrPutState_NV10`). The GL ICDs send 6 and 7. |
 | `99h` (NV17 only) | `1658h` | nouveau sets `DEBUG_4` bit 8 and `MMIO 4006B0h` bit 27 (LMA enable). |
 
 A driver can also make any method a software method by setting its trap bit in
 the object's word T; that raises MISSING_HW instead of ERROR.
+
+Which methods an RM performs is its own table, a class and method ranges.
+The 5.32 (Windows 98) and 6.50 (Windows 2000/XP) RMs list only `010Ch` and
+`072Ch` for `56h`, `96h` and `1196h`, and `1628h` for `56h`: no `1638h` or
+`1648h`, which neither version's drivers send. Both read the trap as
+hardware reports it (`INTR` bit 20, `NSOURCE` bit 6, `TRAPPED_ADDR`/`DATA`,
+the class from `40014Ch` and the instance from `400158h`). 6.50 then
+acknowledges an unlisted method and drops it. 5.32 looks the object's class
+up in its own method table and sends the method back through PFIFO CACHE0
+(`3004h`, `3010h`, `3058h`, `3080h`, `3100h`/`3104h`, `PULL0` on) and waits
+for `3014h` bit 4 (empty), with PGRAPH's FIFO access (`400720h`) still off.
+The emulation does not model the NV4-family CACHE0, so the RM waits for
+ever; on hardware the entry would trap again if it reached PGRAPH at all
+(not measured). Of the traced Windows 98 runs only this one writes `3100h`.
 
 ## Context switching
 
@@ -1038,6 +1090,11 @@ Rules for the restore:
 - Global state is not per channel: `INTR`, `INTR_EN`, `DEBUG_0`–`_4` and the
   tile registers stay as they are.
 
+6.50 keeps a freed channel's saved context: a channel opened next on the same
+ID gets it back. After nvclass `pg-notify-in-use` left a Celsius warning
+armed and the channel was freed, the new channel's first switch wrote
+`NOTIFY = 01000000h`, and its notifier binds raised NOTIFY_IN_USE.
+
 PIPE is saved and restored separately; NVIDIA's 71.84 driver uses the same
 ranges, order and restore steps as nouveau. nouveau saves, in order: `4400h` (32
 words), `0200h` (48), `6400h` (236), `6800h` (188), `6C00h` (12), `7000h` (76),
@@ -1058,6 +1115,45 @@ A new channel starts from nouveau's defaults: `MMIO 400E88h = 08000000h`,
 constants in `6400h`–`6C2Fh` and `7000h`–`712Fh` (`nv10_gr_create_pipe`).
 NVIDIA's 45.23 driver seeds a new channel with the same `400E88h`, `400E9Ch`,
 `400E10h`/`14h` and `400E30h`/`34h` values but leaves `XY_LOGIC_MISC0` at 0.
+
+### The resource manager's copy of a channel
+
+NVIDIA's RMs keep each channel's context in their own memory (5244 bytes on
+3.68, 5144 on 5.32 and 6.50) and save and load it at every switch, the PIPE
+ranges only for a channel that holds a 3D object. Making a 3D object (`56h`,
+`96h`; `94h` and `95h` on the NV10 family) clears that copy and seeds the
+class's defaults in it (`nvHalGrInitCelsius_NV10`, `nvHalGrInitDx5_NV10`):
+for Celsius the PIPE values of
+[nouveau's initial context](nvidia-nv15-celsius.md#pipe-map), among them
+transform rows `35h`–`37h` and `3Ah`, which no method writes.
+
+6.50's copy holds `400E00h`–`400EA8h`, `400F40h`–`400F4Ch` and, of PIPE,
+`4400h` (32 words), `6400h`–`7800h`, `0040h` and `0000h` for every channel
+with a 3D object, and `0200h` (48 words) or, for a channel with a `94h` or
+`95h` object, `0800h` (256 words), where those classes keep their vertices.
+An XP 6.50 trace addresses `0800h` at about half the switches and writes
+its 256 words back on the load.
+
+3.68, 5.32 and 6.50 leave the copy for the channel's next load. If the channel
+holds PGRAPH when the object is made, the next save reads the PIPE over the
+seeds first, and the channel keeps what PGRAPH held: the last loaded channel's
+PIPE, or with none the chip's contents. Traced on 3.68, 5.32 and 6.50 (nvclass
+with 2D cases before the Celsius ones on the same channel): the save after the
+`96h` object reads 0 for transform rows `34h`–`38h` and `3Ah`, every later load
+writes 0 back, and fog from a plane (factor `k0 × row 36h Z` lost) and vertex
+weighting (`k` = 0) come out wrong. The 71.84 RM saves, resets and reloads a
+channel that holds PGRAPH right away, so the seeds reach the chip either way.
+
+The clear covers the whole copy, and 6.50's load writes all of it back: the
+subchannel cache (`CTX_CACHE1`–`5`), `CTX_SWITCH1`–`5` and the 2D state. A
+channel whose copy reaches the chip finds every object bound before the 3D
+object at class 0 and its surfaces reset. Traced on 3.68 and 6.50: with a
+`94h` object made while another channel held PGRAPH, the next methods on the
+`5Eh` subchannel bound before it raised ILLEGAL_MTHD one by one. The model
+held the NOP of the case's sync in CACHE1 with no interrupt, and 3.68's guest
+hung on it (8166 interrupts, all vblank); it now takes the NOP.
+A program that needs the seeds makes its 3D objects while another channel holds
+PGRAPH, then binds and sets what it uses; nvclass does for `56h` and `96h`.
 
 ### The staged method
 
@@ -1117,7 +1213,7 @@ CPU round trip.
 | `0128h` | Set the modulus. |
 | `012Ch` | Write index + 1, wrapping to 0 when it reaches the modulus. |
 | `0130h` | With data 0, stall the FIFO while read index equals write index. |
-| `0134h` (`9Fh`) | With data 0, read index + 1 with the same wrap. |
+| `0134h` (`9Fh`) | With data 0 (head 0), read index + 1 with the same wrap at the head's next vertical blank. |
 
 envytools names `0120h` FLIP_WRITE and `0124h` FLIP_READ, but its model sets the
 same bit fields as the table above: `0120h` writes bits 26:24 (Celsius bank),
@@ -1133,9 +1229,14 @@ loaded, the resource manager instead sets bits 26:24 of its saved `SURF_TYPE` to
 (bits 26:24 + 1) mod bits 30:28, leaving them unchanged when the modulus is 0.
 So the CPU advances bits 26:24, the field envytools' model writes with
 `0120h`: bits 26:24 are the read index, as the table above says, and
-envytools' two names are swapped. No traced driver sends `0134h`, sends
-`012Ch`/`0130h` on `9Fh`, or sets `40071Ch` bit 0, so the 2D bank's roles rest
-on symmetry with the Celsius bank.
+envytools' two names are swapped. No traced driver sets `40071Ch` bit 0.
+Linux 71.86's X driver syncs an Xv blit to the vertical blank on `9Fh`
+(`_nv000906X` sets `0120h`–`0128h` to 0, 1, 2; `_nv000487X` sends `012Ch`,
+`0134h = 0`, `0100h`, `0130h` before each blit), and Win98 5.32's OpenGL
+swaps by blit the same way (`sub_696461A0`). After `012Ch` the indices are
+equal, so `0130h` holds until `0134h`'s advance: a wait for the next vblank,
+which the attribute's name (XV_SYNC_TO_VBLANK) asks for. envytools leaves
+`0134h` untested, so the vblank timing rests on those drivers.
 
 ```text
  driver                      PGRAPH (96h or 9Fh)             PCRTC
@@ -1146,7 +1247,8 @@ on symmetry with the Celsius bank.
  0130h = 0 ---------------> FIFO waits while read == write
  START = shown buffer -----------------------------------> latched (HSYNC mode)
  40071Ch = 2 (Celsius) or
- 9Fh 0134h = 0 (2D) ------> read index + 1, waiter retires
+ 9Fh 0134h = 0 (2D), at
+ the next vblank ---------> read index + 1, waiter retires
 ```
 
 NVIDIA's drivers write START before advancing the read index, as drawn.
@@ -1300,35 +1402,71 @@ where no NV15 measurement exists:
   (`nv10_graph.c`); with access off its kernel channel stopped at the 127th
   method on the GeForce2 GTS, fbcon logged "GPU lockup" and X hung.
 
-- It decodes PGRAPH at `MMIO 400000h`–`40100Fh` and keeps these registers:
-  `INTR`, `NSTATUS` and `NSOURCE` (read only), `INTR_EN`, `CTX_CONTROL`,
+- It decodes PGRAPH at `MMIO 400000h`–`4010A3h` and keeps these registers:
+  `DEBUG_0`–`DEBUG_4` (their writable bits), `INTR`, `NSTATUS` and `NSOURCE`
+  (read only), `INTR_EN`, `CTX_CONTROL`,
   `CTX_USER`, the active and cached context words, `MMIO 400434h`/`4004B4h` (a
   clip vertex kept at vertex index 13), `VALID1`, the user and object clip,
   `ROP3`, `BETA_PREMULT`, the surface registers `MMIO 400640h`–`4006A0h`,
   `STATUS` bit 0, `TRAPPED_ADDR`/`DATA`, `SURF_TYPE`, `CTX_VALID`, `NOTIFY`,
   `MMIO 40071Ch`, `FIFO`, `BPIXEL`, `FFINTFC_ST2`/`_DL`, `DMA_PITCH`, the
   pattern registers `MMIO 400800h`–`400814h`, `STORED_FMT`, `PATT_COLORRAM`, the
-  tile registers, the bundle registers `MMIO 400E00h`–`400E6Ch`, `MMIO 400E80h`,
-  `MMIO 400E84h`, `MMIO 400F4Ch`, PIPE, `MMIO 401000h`–`40100Ch`, the Celsius
+  tile registers, the bundle registers `MMIO 400E00h`–`400E84h`, the transform
+  mode words and `CONFIG_C` `MMIO 400F40h`–`400F48h`, `MMIO 400F4Ch`, PIPE,
+  `MMIO 401000h`–`40100Ch`, the Celsius
   target clip `MMIO 400550h`–`40055Ch`, and the 2D context words the driver
-  saves with each channel: the vertex RAM, `MMIO 400500h`–`400538h`,
-  `400570h`–`40058Ch`, `400600h`, `400608h`, `400774h` and `400778h`, with the
-  masks in the register tables. `SOURCE_COLOR` and `MONO_COLOR0` set their
-  `VALID1` bits; `SOURCE_COLOR` is the colour the 2D classes draw with. Every
-  other offset, including `DEBUG_0`–`DEBUG_4`, `STATE3D`, the bundle words
-  `MMIO 400E70h`–`400E7Ch` and `400E88h`–`400EA8h`, and
-  `MMIO 400F00h`–`400F48h`, reads 0 and ignores writes.
-- The model keeps Celsius state per channel (indexed by `CTX_USER[28:24]`)
-  instead of in one set of registers. NVIDIA's resource manager restores a
-  channel while `CTX_USER` names channel 31, so its MMIO restore of
-  Celsius words reaches channel 31's copy, and the channel it switches to
-  runs with the state its own methods left. That matches hardware for
-  drivers that resend their state by methods, as NVIDIA's do (for example
-  `0394h`/`0398h` depth range), but a new channel does not get the seed
-  `400E88h = 08000000h`, `400E9Ch = 4B7FFFFFh`. `DEBUG_1`, `DEBUG_3` and
-  `DEBUG_4` reads only feed single-bit read-modify-writes in NVIDIA's
-  drivers, and they never access `STATE3D`, so reading 0 there does not
-  change what they do.
+  saves with each channel: the vertex RAM, `MMIO 400500h`–`400584h`,
+  `400600h`–`40060Ch` and `DMA_PITCH`, `DVD_COLORFMT` and `SCALED_FORMAT`
+  (`400760h`–`400768h` on NV4 and NV5), with the masks in the register
+  tables. Storage only, with envytools' masks: `LIMIT_VIOL_PIX` and `400614h`,
+  the input queue `400730h`–`400760h`, `FFINTFC_ST2_DH` (each method copies it
+  to `TRAPPED_DATA_HIGH`, as envytools' `nv04_pgraph_mthd` has it for a method
+  staged through the registers; PFIFO's methods leave `ST2_DH` as it is, which
+  no source confirms), `STATE3D` (on NV10 a write's bit 28 sets bits 30:28;
+  envytools' `MMIOWriteControlNv4Test`), `MMIO 401020h`/`401024h` and the DMA
+  translation units `401040h`–`4010A0h`. `CTX_CACHE_A`/`_B` keep their masks and
+  ignore writes while FIFO access is set, and `CTX_USER` keeps bit 31 on NV15.
+  Before, these read 0 (the cache took every bit at any time); a greg case
+  checks each (`greg-pgraph-*`). Every 2D class keeps its methods' values in
+  the context words, as envytools' hwtest models them: the solid colour in
+  `SOURCE_COLOR` (which sets its `VALID1` bit, as `MONO_COLOR0` does), points,
+  sizes and an image's progress in the vertex RAM, `XY_A` and `MISC24`, the
+  GDI's bitmap colours in `MONO_COLOR0` and `MISC32_1`, the object clip, a
+  font's or palette's offset in `MMIO 401000h`, an index width in
+  `DVD_COLORFMT`, a scaled image's source in `MISC24`, `DMA_PITCH` and
+  `SCALED_FORMAT`, a mesh's vertices in `VALID1`, and the DVD subpicture's
+  values where `Dvd::mthds` maps them.
+  So the resource manager's save and restore moves all 2D state with the
+  channel, on NV4 and NV5 too. Before, each class kept a copy of its own for
+  all channels: a polyline went on from another channel's point, an image's
+  rows landed where another channel's image ended, and a bitmap, blit,
+  stretched, scaled or indexed image or mesh went on with the other channel's
+  values (nvclass two-channel cases). Now those cases draw as on one channel
+  under 71.89 (XP) on NV10 and 6.50 (XP), 5.32 (Win98) and 71.x (Linux) on
+  NV15, traced on `4Ah`, `5Ch`–`5Fh`, `61h`, `64h`, `66h` (refused by the
+  71.x RMs) and `77h`. `X_MISC`, `Y_MISC`, `XY_B`, `XY_C` and
+  `CLIPX`/`CLIPY` are status the XY logic derives from the vertices and clips:
+  each method computes them as envytools' hwtest models the TNT and GeForce
+  (`MthdVtxXy`, `MthdRect`, `MthdIfcSize`, the clip, stretched and scaled
+  methods). The model still clips from the vertices and clips themselves when
+  it draws, and a draw, which envytools leaves untested, leaves them as its
+  method set them. Every
+  other offset reads 0 and ignores writes.
+- The Celsius registers and PIPE are one set, as on the chip, whatever
+  channel `CTX_USER` names: methods and MMIO reach the same state, and only
+  the RM's saves and loads switch it. Classes `54h`/`55h` and `94h`/`95h`
+  write the same set ([legacy classes](nvidia-nv15-celsius.md#legacy-state-and-vertices)). A word a load leaves alone keeps the
+  last channel's value (6.50's load, nouveau's `nv10_gr_load_context`). One
+  part stays per channel: the open primitive's vertices and the words of an
+  inline vertex not yet complete. The chip keeps them transformed in PIPE
+  `0200h` and the current vertex, which every RM saves and restores; the
+  model keeps them untransformed, past `0200h`'s 48 words, so it parks them
+  with the channel whose methods left them. Before, the model kept all
+  Celsius state per channel and held register writes made with
+  `CTX_CONTROL` bit 16 clear for the channel loaded next, so a channel
+  whose load skipped a row saw its own old value where the chip shows the
+  last channel's, and `400E88h`–`400EA8h` read 0 and dropped writes, so a
+  load did not set them. NVIDIA's drivers never access `STATE3D`.
 - Power-on and a PMC bit 12 reset set every PGRAPH register, the Celsius state
   and the PGRAPH tile map to 0. That includes FIFO access, so PGRAPH takes no
   method until a driver writes `FIFO = 1`. NVIDIA's drivers write FIFO access
@@ -1354,8 +1492,9 @@ where no NV15 measurement exists:
   deferred notifier.
 - The context-switch check uses `CTX_CONTROL` bit 16 and `CTX_USER[28:24]`; a
   failure sets `INTR` bit 12 and clears FIFO access.
-- `CTX_SWITCH_*` and `CTX_CACHE_*` store all 32 bits except word I (16 bits),
-  and cache writes are accepted while FIFO access is set. Method `0000h` loads
+- `CTX_SWITCH_*` and `CTX_CACHE_*` store all 32 bits except word I (16 bits)
+  and cache words A and B (their masks above); a cache write with FIFO access
+  set is dropped. Method `0000h` loads
   word A with mask `7F33F0FFh` and word B with `FFFF3F03h`. `CTX_CONTROL` keeps
   `11010103h`; `CTX_USER` keeps `1F00E000h`. NVIDIA's drivers clear FIFO
   access before writing cache words, read back only the class and the
@@ -1367,28 +1506,87 @@ where no NV15 measurement exists:
   `NSTATUS` PROTECTION_FAULT, and clears FIFO access; the
   [software methods](#software-methods) are such methods. Methods envytools models as missing hardware raise
   MISSING_HW (`INTR` bit 4) and clear FIFO access. The context-object binds
-  need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15.
-  Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and `NSTATUS`.
-- The trap word T is loaded and saved only: its bits raise no MISSING_HW.
-  `INTR` bit 13 is not raised. `PATCH_VALID` is not checked.
-- A valid method the model does not implement, an invalid `0104h` (value above 1,
-  already armed, or no notifier DMA) and an invalid flip method stay at the
-  head of the queue instead of raising an error. NVIDIA's drivers set
-  `DEBUG_3` bit 20 (data checks), and their handler reports such errors to the
-  client and continues; in the traced workloads they send `0104h` only with 0
-  or 1 and flip data 0–3, so the stalls are not exercised by them.
+  need `DEBUG_3` bit 29, OPERATION bit 30 and PM_TRIGGER (`0140h`) bit 15;
+  PM_TRIGGER is then taken without effect, as no performance counter is
+  modelled. Writing the ERROR or NOTIFY bit to `INTR` clears `NSOURCE` and
+  `NSTATUS`. Each error is logged under `NV4_TRACE=errors` ("NV4 PGRAPH ERROR"
+  with `NSOURCE`, the trapped address and data; "NV4 PGRAPH MISSING_HW").
+- An object switch does the volatile reset of
+  [2D vertex and clip state](#2d-vertex-and-clip-state) under `DEBUG_3` bit 19
+  (`DEBUG_2` bit 28 on the TNT family), as NVIDIA's resource managers enable
+  it, except `DVD_COLORFMT` and, at a method's switch, `NOTIFY` bit 16. Before,
+  the state outlived the switch: a colour set before it drew after it (nvclass
+  `pg-volatile-color`).
+- A method whose [trap bit](#trap-bits) is set in the object's word T raises
+  MISSING_HW and does not run (envytools' hwtest). It fails no data check, and
+  a trapped bind at `0180h`–`01FFh` gets no `STATE3D` exemption. Before, the
+  word was loaded and saved only. The NV10 family does not check
+  `PATCH_VALID`; the TNT family's check is in [NV4](nvidia-nv4.md).
+- With `DEBUG_3` bit 27 set, a 3D class's method outside `0180h`–`01FFh` from
+  an object that does not own `STATE3D` (see `STATE3D` above) waits in the
+  queue and raises `INTR` bit 13 with FIFO access off (envytools'
+  `pgraph_state3d_ok`). The object's bind is not checked. No driver sets bit
+  27. Before, `INTR` bit 13 was never raised (`greg-pgraph-state3d-check`).
+- An invalid `0104h` raises DATA_ERROR (value above 1, under `DEBUG_3` bit 20),
+  DOUBLE_NOTIFY (already armed) or STATE_INVALID (no notifier DMA, under the
+  state check), as envytools' `MthdNotify`; the TNT's `010Ch` above 1 raises
+  DATA_ERROR. A valid method the model does not implement and an invalid flip
+  method stay at the head of the queue instead of raising an error; in the
+  traced workloads NVIDIA's drivers send flip data 0–3 only, so the stalls are
+  not exercised by them. Not raised: `NSOURCE` RANGE_EXCEPTION and
+  LIMIT_ZETA (the model clips a 3D draw to the surface), DMA_R/W_PROTECTION,
+  BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and
+  `INTR` bits 8 and 9 (TLB_PRESENT_A/B): see
+  [Open hardware checks](#open-hardware-checks).
+- A 2D fill, line, triangle, blit or texel upload whose pixels reach past its
+  colour surface's limit or the end of video memory raises LIMIT_COLOR
+  (`NSOURCE` bit 4, `NSTATUS` PROTECTION_FAULT) with FIFO access off, and the
+  method is taken. nouveau logs this for blits on NV25, NV31 and G71 (class
+  `9Fh` at SIZE, `308h`; freedesktop bugs 16911, 40485 and 48954). NVIDIA's
+  RMs take it as any error they do not handle: 3.68, 5.32 and 6.50 (and
+  29.57's handler) acknowledge it and go on; 71.84, 72.14 and Linux 71.86
+  write `DEAD000Dh` to the channel's error notifier and stop the channel
+  (nvclass `pg-limit-color`, traced on each). A fill or a blit draws nothing;
+  a line, a triangle or a texel upload draws its pixels up to the first one
+  past the limit. No source shows which pixels the hardware draws. Images and
+  GDI text still clip at the limit. Before, the method stayed in CACHE1 with
+  no interrupt, which also held up the display driver's channel: freeing the
+  channel hung Windows 98's 3.68 and 5.32, and XP at times restarted.
+- With `DEBUG_3` bits 20 and 21 set, every method but `0000h` raises DATA_ERROR
+  before it runs, and a method that checks its value stores nothing
+  (envytools' `MthdTest::mutate`; no driver sets bit 21). Before, bit 21 was
+  kept and did nothing (`greg-pgraph-data-force-fail`).
 - A DMA, context or 2D surface bind of the wrong class is taken as if the class
   were right, or raises ERROR with `NSOURCE` DATA_ERROR and `NSTATUS`
   BAD_ARGUMENT when `DEBUG_3` bit 23 is set, the context cache unchanged
   (envytools' `nv04_pgraph_set_ctx`, `MthdCtxSurf2D`, `MthdDmaNotify`). The
   TNT2 writes the object's word to PRAMIN before it raises the error; the TNT
   and the NV10 family do not. A swizzled `52h` sets bit 14 also where the class
-  takes no swizzled surface, which counts as a wrong class.
-- Celsius bundle and PIPE registers address a separate copy of Celsius state per
-  channel, selected by `CTX_USER[28:24]`. PIPE covers the vertex buffers
-  (`0000h`–`004Fh`), `653Ch`, light positions `6640h`–`66BFh`, half vectors from
-  `6830h`, `6C10h`, local ranges `7030h`–`70A0h`, eye position `6740h`, fog
-  plane `6780h`, viewport `6790h` and `6A80h`–`6A88h`; other PIPE words read 0.
+  takes no swizzled surface, which counts as a wrong class. A notifier bind
+  while a Celsius warning is armed raises NOTIFY_IN_USE after writing PRAMIN
+  (unless the class check failed first) and leaves the cache alone.
+- Celsius bundle and PIPE registers address the one Celsius state described
+  above. PIPE covers the vertex arrays and vertex state
+  (`0000h`–`004Fh`), the current attributes `4400h`–`446Fh`, the transform
+  staging row `4470h`–`447Fh` (the light position and spot direction
+  methods' words before their last), transform rows
+  `00h`–`3Ah`, light rows `00h`–`2Eh` and the scalars the class methods set
+  ([PIPE map](nvidia-nv15-celsius.md#pipe-map)); `653Ch` holds the arrays'
+  component counts. The current colours are kept as bytes: they read as
+  byte / 255 and a write converts as LT does (below 0 gives 0, 1 or more 255,
+  else rounded). Other PIPE words, among them the vertices under assembly
+  (`0200h`–`02BFh`) and the output ring, read 0 and ignore writes: the
+  hardware keeps transformed vertices and the rasterizer's command words there
+  (envytools' `pgraph_celsius_raw_icmd`), which the resource manager pushes
+  through bypass again after a `010Ch` restore or a `1648h` offset change; the
+  model keeps the vertices untransformed, so a primitive left open across
+  such a restore goes on from the vertices it last assembled.
+- `MMIO 400E70h`–`400E7Ch`, `400E88h`–`400EA8h` and `400F40h`–`400F48h`
+  read as the method state packed into their bits
+  ([bundle encoding](nvidia-nv15-celsius.md#bundle-encoding)), and a write sets
+  that state, so the resource manager's `010Ch` save and restore and its
+  context switch move it. `400F48h` bit 8 is BEGIN_END's open flag, which the
+  state methods' warning 4 tests, apart from the primitive in PIPE `0040h`.
 - `MMIO 40071Ch` bit 0 advances the 2D bank's read index; the hardware use of
   bit 0 is not confirmed, and NVIDIA's drivers only set bit 1. The model wraps
   an index when it reaches the modulus; NVIDIA's resource manager, updating a
@@ -1398,10 +1596,10 @@ where no NV15 measurement exists:
 - Methods `0000h`, `0104h` and `0180h` do not complete an armed notifier; every
   other method does.
 - An M2MF DMA fault writes notifier status `4000h`.
-- Classes without method handling in the model: `12h` (except as an attached
-  context), `17h`, `18h`, `1Ch`–`1Fh`, `21h`, `36h`, `37h`, `4Bh`, `58h`–`5Bh`
-  (NV4 and NV5 take `18h`, `4Bh` and `58h`–`5Bh`), `63h`, `9Eh`. Class `88h`
-  accepts its bind methods only.
+- Every class the chips list has method handling, the NV1- and NV3-style
+  classes (`12h`, `17h`, `18h`, `1Ch`–`1Fh`, `21h`, `36h`, `37h`, `4Bh`,
+  `58h`–`5Bh`, `63h`) and NV15's `9Eh` included. Class `88h` accepts its bind
+  methods only.
 
 ## Open hardware checks
 
@@ -1411,13 +1609,15 @@ where no NV15 measurement exists:
 | Tiles | `TSTATUS` (`MMIO 400B0Ch`) for an invalid pitch and for a disabled region; envytools checked only valid pitches on the PFB copy. |
 | Error reporting | Whether acknowledging ERROR clears `NSOURCE` and `NSTATUS` (the emulator clears them; envytools does not model it). The `INTR` bit (20) and `NSTATUS` follow envytools' NV10-family model and nouveau. NVIDIA's NV10-family handler accepts `NSOURCE` bit 6 under `INTR` bit 0 or 20 and never writes `NSOURCE`, so its drivers do not settle this. |
 | Interrupt bits | Causes of `INTR` bits 8, 9, 10, 13 and 24 on NV15 (for bit 24, what exactly `DEBUG_3` bit 8 makes PGRAPH do before NVIDIA's drivers see `INTR = 01000000h`); `NOTIFY` bits 8 and 25; `CTX_USER` bit 31; `CTX_SWITCH_A` bit 23 (SINGLE_STEP). |
-| `STATUS` | Per-bit meanings of `MMIO 400700h`. |
+| `STATUS` | Per-bit meanings of `MMIO 400700h`, and how long each bit stays set after a method. NVIDIA's drivers (3.68 and 45.23 for Windows 98, 29.57 for XP, 71.86 for Linux) poll it until it reads 0 before touching PGRAPH state; the model finishes each method before the next, so it reads 0 (searched: envytools `nv4_pgraph.xml`, nouveau's idle wait, those drivers). |
+| Context switch timer | Whether `CTX_CONTROL` MINIMUM_TIME (bits 1:0) counts and sets TIME (bit 8), and what sets CHANGE_AVAILABLE (bit 20) and SWITCHING_BUSY (bit 24). NVIDIA's 3.68, 29.57 and 71.86 drivers write only `10000000h`, `10000100h` and `10010100h` (3.68 also sets bit 16 by read-modify-write) and test only bit 16 of a read (71.86), so the model stores the register (searched: envytools `nv4_pgraph.xml` names, those drivers). |
 | Flip | `MMIO 40071Ch` bit 0 on the 2D bank, what a read returns, and a write with both bits set (NVIDIA's drivers only set bit 1); whether `0120h`–`0128h` reject data above 7 (drivers send 0–3). |
 | Stage 2 | Meaning of `MMIO 400764h` bits 25 and 27–29; whether the stage runs with `CTX_CONTROL` bit 16 clear. |
 | Queue | Use of the second data word (`FIFO_DATA` high, `ST2_DH`, `TRAPPED_DATA_HIGH`); `FIFO_MTHD` bits 20 and 24. |
-| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults; CTXSW_NOTIFY reporting on NV15. |
-| `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check); no traced workload creates a `53h` or `93h` object, so NVIDIA's drivers do not exercise it. |
-| Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26). |
+| Notifiers | Timing of the record and interrupt relative to drawing; behaviour of `0104h` when the record's DMA object faults or is too small for the record (envytools' `MthdNotify` leaves it untested). nvclass `notify-small` binds an 8-byte notifier object: 5.32 and 6.50 keep its limit 7, and the model writes no record and goes on; 71.84, 71.89, 72.14 and Linux 71.86 make the limit 107h, so the record fits. CTXSW_NOTIFY reporting on NV15. |
+| Errors never raised | What raises `NSOURCE` RANGE_EXCEPTION and LIMIT_ZETA, DMA_R/W_PROTECTION, BFR_NOTIFICATION, DMA_VTX_PROTECTION and DMA_WIDTH_A/B, and `INTR` bits 8 and 9 (TLB_PRESENT_A/B). Searched: envytools' hwtest (`pgraph_mthd*.cc`, `pgraph_class_*.cc`) and the callers of nvhw's `nv04_pgraph_blowup` raise none of them, except RANGE_EXCEPTION (with METHOD_CNT) in its model of the M2MF trigger, which it marks "XXX do it right" and which NVIDIA's working transfers contradict; rnndb `nv4_pgraph.xml` and nouveau's decode tables only name them; NVIDIA's TNT handler (29.57 `nvHalGrService_NV04`) acknowledges TLB_PRESENT and does nothing else with it. The model raises none of them. It clips a 3D draw at the surface's limit. LIMIT_COLOR is raised for a 2D draw past the colour surface's limit ([Model choices](#model-choices)); which of its pixels the hardware draws is open. |
+| `53h`/`93h` `02F8h`/`02FCh` | The emulator sets the clip as envytools' `MthdClipHv` does (without its data check). NVIDIA's drivers' own 3D paths never send them; nvclass `pg-surf3d-clip` sends both to `53h` through the RMs: the NV10 family, and the TNT2 under 71.84 and 72.14 (`DEBUG_3` bit 25 set), take them without an error; the TNT, whose `DEBUG_3` has no bit 25, reports ILLEGAL_MTHD and its RM goes on. What the clip does to a draw is not checked. |
+| Sync form of `0100h` | envytools' model of `0100h` data 0–3 for the synchronising classes (`DEBUG_3` bit 12 or `CTX_SWITCH_A` bit 26), and what `DEBUG_3` bit 14 (reload the object on a subchannel switch) changes. NVIDIA's drivers leave both `DEBUG_3` bits clear, so the model stores them only. |
 | Patch | Whether NV15 computes PATCH_VALID itself, with which rule, and what `DEBUG_1` bit 20 and `DEBUG_3` bit 14 change on NV15. |
 | Registers | Meaning of `MMIO 400610h`/`400614h`, `MMIO 401030h`, `MMIO 4006BCh` (an NV3 trap register in envytools), and the `DEBUG_0`–`DEBUG_4` fields. |
 | Context switching | Physical timing of the context-switch interrupt, and the PIPE ranges a complete NV15 restore needs. |

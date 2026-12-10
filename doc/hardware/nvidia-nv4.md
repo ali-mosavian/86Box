@@ -91,10 +91,10 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | Register | Holds |
 | --- | --- |
 | `680200h` STEP_SIZE | Source texels a pixel in 2048ths, x in 15:0, y in 31:16. 71.86 writes `03FB0400h` for 320×240 in 640×480 |
-| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters (not modelled) |
+| `680204h`, `680208h` CONTROL_Y, CONTROL_X | Filters. CONTROL_Y bit 0 mixes each row with the next, CONTROL_X bit 8 each texel with the next, by the step's fraction. NVIDIA's drivers write `1` and `110h` and nothing else (29.57 `videoInit_NV04`, 71.86, Win98 3.68, NT4's NV3 `class63VideoInit`), nouveau `1` and `111h`; their kickoffs clear CONTROL_Y bit 4. Bit names from nouveau's comments, read from bit 0 up (CONTROL_Y `1` is "BLUR_ON, LINE_HALF"): CONTROL_Y bit 0 BLUR, bit 4 LINE; CONTROL_X bit 0 WEIGHT, bit 4 SHARPENING, bit 8 SMOOTHING. What LINE, WEIGHT and SHARPENING do is not known (not modelled): no driver path varies them, NVIDIA's never sets LINE or WEIGHT and always SHARPENING |
 | `68020Ch`, `680210h` | Each buffer's start, a byte offset in video memory |
 | `680214h`, `680218h` | Each buffer's pitch |
-| `68021Ch`, `680220h` | Each buffer's OFFSET; 71.86 sets bit 5 for a source that starts half a line down (not modelled) |
+| `68021Ch`, `680220h` | Each buffer's OFFSET. Bits 5:4 start its rows that many quarter lines down: 29.57's `class047KickoffBuffer_NV04` and 71.86 set bit 5 for a source half a line down (POINT_IN's t, bit 3), `class63KickoffBuffer_NV04` both from the low bits of the class's pitch. Of the drivers run under nvdisp's gsys-ovl, only XP 72.14 set bit 5. The other bits are not modelled (none seen) |
 | `680224h` OE_STATE | The overlay engine's state: notify bits 0 and 4, in-use bits 16 and 20 (buffers 0 and 1), bit 24 the buffer shown last |
 | `680228h` SU_STATE | The driver's in-use bits 16 and 20 |
 | `68022Ch` RM_STATE | The interrupt handler's copies of the notify bits |
@@ -102,8 +102,8 @@ TNT2's and the RIVA 128's are the same). Interrupt status `680100h` and enable `
 | `680238h`, `68023Ch` | FIFO threshold and burst |
 | `680240h` KEY | The color key, in the screen's pixel format |
 | `680244h` OVERLAY | Bit 0 on, bit 4 where the key matches, bit 8 Y0 U Y1 V (clear: U Y0 V Y1) |
-| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h` |
-| `68028Ch` CSC_ADJUST | 71.86 writes `10000h`, nouveau 0 (not modelled) |
+| `680280h`–`680288h` | Red, green and blue offsets of the YUV conversion; NVIDIA's defaults `69h`, `3Eh`, `89h`, BT.601's constant terms at about two levels a unit. A unit moves its channel two levels, red and blue down and green up as the offset grows. They carry brightness. XP 29.57's `ColourControl` writes `69h`+t, `3Eh`−t, `89h`+t for `IDirectDrawColorControl` brightness; its `GetTranslatedOffset`, as compiled, gives t = 62 for 749–750 (DirectDraw's default), 0 for 751–10000 and 1 below (the intent, from `GetOffsetTranslated`: 10000 at t = −105, 750 at 0, 0 at 62). When a program has set brightness and then hides the overlay, DirectDraw puts back the brightness the driver first reported (0, `GetOffsetTranslated` of `69h`) through the same callback, and 29.57 writes t = 1 (`6Ah`, `3Dh`, `8Ah`), one unit off its defaults (the program does not call it; `ColourControl` is the only writer of these registers). Contrast, hue and saturation stay in the driver (`vppColourControl` filters the surface). XP 6.50 and 72.14, Win98 3.68 and 71.84 offer no `IDirectDrawColorControl`; Linux 71.86's NV04 Xv adaptor has no colour attributes. nouveau's `XV_BRIGHTNESS` b writes `69h`−62b/512, `3Eh`+62b/512, `89h`−62b/512 |
+| `68028Ch` CSC_ADJUST | NVIDIA's drivers write `10000h` once, at initialisation (29.57 `videoInit_NV04`, 71.86, Win98 3.68 and 45.23, W2K 3.75, NT4's NV3 `class63VideoInit`), nouveau 0. No driver path writes anything else, brightness included, so what it adjusts cannot be read from the drivers (not modelled) |
 
 A buffer is free while its OE_STATE and SU_STATE bits differ. The driver hands it over by toggling its SU_STATE bit.
 When the engine has shown it, it toggles the buffer's OE_STATE in-use and notify bits and raises the interrupt; the
@@ -127,7 +127,16 @@ DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
 PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
 below). A linear DMA object's PTE needs no present bit, for the pusher and
 for PGRAPH's DMA alike: nouveau's NV04 pushbuffers and notifiers leave it
-clear.
+clear. Its puller knows no method below `0100h` but the bind at `0000h`, not
+REF_CNT (`0050h`): a data word for any other stops the pusher with
+INVALID_MTHD (envytools' puller documentation). Its pusher reads no VRAM
+(envytools `dma-pusher.rst`: on NV4 the pushbuffer object is in PCI or AGP
+memory): a target-0 object raises DMA_PUSHER with MEM_FAULT (6), suspends
+the pusher and leaves GET at 0 (`greg-pfifo-dma-tlb-vram-nv4`). CACHE0
+holds one method that software hands to PGRAPH, which takes it with FIFO
+access off; 3.68's PGRAPH interrupt handler replays methods through it
+([PFIFO](nvidia-nv15-pfifo.md#cache0)). Before, CACHE0 read 0 and such a
+replay polled its STATUS for good.
 
 ## 2D
 
@@ -137,7 +146,10 @@ draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there,
 A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
 rectangles into a Y32 pair (class 42 format 11) for its clears, and indexed
-images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. Detonator
+images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. 29.57's
+text is GDI group C's transparent data under group E's SIZE_IN, SIZE_OUT
+and POINT, rows padded to SIZE_IN's width; before, group C took SIZE_OUT's
+width as its row's, which scrambled every XP desktop's text. Detonator
 3.68 at 32 bpp fills GDI rectangles with pattern ROPs (ROP object class 43,
 pattern class 44, operation ROP_AND), and at 8 bpp draws X8R8G8B8 lines into
 a Y8 surface pair.
@@ -170,7 +182,38 @@ three inputs), raise the missing-hardware interrupt (`PGRAPH_INTR` bit 4)
 and turn FIFO access off. Any other method raises ILLEGAL_MTHD. NV5 has
 none of them: there `64h`–`66h` are images ([NV5](nvidia-nv5.md)), and the
 others are absent. Neither chip has NV10's `62h`, `7Bh` or `89h` (envytools'
-`pgraph.cc`); the model took their binds and format methods before.
+`pgraph.cc`); the model took their binds and format methods before. Class 0,
+the class of an object whose words read 0, is absent on every chip; the model
+held its NOP in CACHE1 with no interrupt before, and now takes it.
+
+Two channels drawing 2D share PGRAPH; the resource manager keeps them apart.
+On the context-switch interrupt 29.57's `nvHalGrUnloadChannelContext_NV04`
+reads 322 words of the outgoing channel and `nvHalGrLoadChannelContext_NV04`
+writes the incoming one's back. Its 2D words are the vertex RAM
+(`400400h`–`4004FCh`), `400500h`–`400584h` (the XY logic, `VALID1`,
+`SOURCE_COLOR`, `MISC24`, `MISC32` and both clips), `400600h`–`40060Ch`, the
+DMA registers `401000h`–`40100Ch`, and `DMA_PITCH`, `DVD_COLORFMT` and
+`SCALED_FORMAT` at `400760h`–`400768h`. The model keeps them and draws every
+2D class from them as on NV10 ([PGRAPH](nvidia-nv15-pgraph.md)); the clip
+vertex is 13. Before, the TNT and TNT2 read 0 there and dropped the restore,
+so a second channel's drawing changed the first's colour, its polyline's start
+and its image's next row, and every class kept a copy of its own. With the words kept, two
+channels' rectangles, GDI rectangles and bitmaps (groups A, C and E),
+polylines, blits, triangle meshes and images (`61h`, the stretched `76h`,
+the scaled `77h` and the indexed `60h`, the TNT2's `64h`) interleaved across
+switches draw as on one channel under 3.68 (Win98), 6.50 and 29.57 (XP) on
+the TNT and 71.84 and 72.14 on the TNT2 (nvclass two-channel cases, traced;
+those RMs refuse `66h` and the TNT2's `76h`).
+
+Under SRCCOPY_AND (operation 0) an image's source pixels of alpha 0, and an
+A8R8G8B8 pair's in a blit, store nothing (envytools' class list, `64h`;
+[2D chapter](nvidia-nv15-2d.md), Operations). Solid and GDI colours come in
+X formats and never drop. Before, every pixel stored. On the TNT PGRAPH
+answers the OPERATION methods with ILLEGAL and the RM sets the operation in
+the object (traced). The nvclass `and0` cases (`5Fh` from an A8R8G8B8 pair,
+`76h`, `77h`, `60h` with an A8R8G8B8 palette), `61h`'s op-0 cases and the
+NV1-style `21h`, `36h` and `37h`, whose plain copy is operation 0, went from
+PIXELS-DIFFER to PASS under 3.68 on the TNT and 6.50 (XP) on the TNT2.
 
 ## Direct3D
 
@@ -202,13 +245,191 @@ family `pgraph_class_emu_d3d56.cc`):
   objects are not set up, is taken and draws nothing, as the 2D draws
   without their state ([2D chapter](nvidia-nv15-2d.md)). So is a `55h`
   triangle naming a vertex past its eight. envytools leaves draws untested.
-- Not drawn yet, and held in CACHE1: X1A7R8G8B8 targets, swizzled targets
-  and `55h`'s stencil test.
+- `55h`'s stencil test draws on a 32-bit target's Z24S8 zeta
+  ([Celsius chapter](nvidia-nv15-celsius.md)).
+- Vertices: the TNT holds SX and SY to signed 12.4 fixed point (truncated
+  toward zero, held to −2048..2047.9375) and clears the low 6 bits of TU,
+  TV and RHW; SZ stays a float (envytools' `pgraph_class_d3d56.cc`). The
+  model converts the words so as it draws; the NV10 family keeps the floats.
+- State: on the TNT family the methods write PGRAPH's Direct3D registers,
+  each keeping envytools' bits (`pgraph_d3d56_regs`): the combiners
+  (`400590h`–`40059Ch`), texture formats and filters (`4005A8h`–`4005B4h`),
+  the TLV words (`4005C0h`–`4005E0h`), CONFIG, STENCIL_FUNC, STENCIL_OP and
+  BLEND (`400818h`–`400824h`). The texture offsets go to MISC32_0 and _1,
+  `54h`'s colour key to MISC32_2, `55h`'s combine factor to MISC32_3, the
+  fog colour to MISC24_0 and CONTROL bit 13 to DVD_FORMAT bit 0. FORMAT
+  loses bits 0, 3, 4, 6 and 11 (bit 1 picks B) and `54h`'s Y8 is stored as
+  colour 0. A vertex's last word stores it: X, Y and the colour in XY vertex
+  n, Z and the specular word in vertex 16 + n (`55h`: 8 + n, with U1 and
+  V1), U, V and RHW in the vertex RAM at `400D00h`, `400D40h`, `400D80h`.
+  Under `DEBUG_3` bit 5, which NVIDIA's drivers set, the second half goes to
+  the vertex `VALID1` bits 19:16 name. An MMIO write of a combiner, CONFIG,
+  STENCIL or BLEND word sets its method's `VALID2` bit. NVIDIA's resource
+  managers save and load all of these with a channel (6.50
+  `nvHalGrLoadChannelContext_NV04`). The volatile reset clears MISC32_0, the
+  texture 0 offset, at each object switch, and the 2D classes write the
+  MISC words too (a solid colour into MISC32_0). NVIDIA's Direct3D drivers
+  send a state word only when it changed, with `53h` and 2D methods on other
+  subchannels between draws (`nvSetDx6MultiTextureState`, XP 29.57; the
+  RMs set `DEBUG_2` bit 28, so each switch is a volatile reset), so the 3D
+  engine must keep its own copy. The model keeps one of each of these six
+  words: a 3D method and an MMIO write (a resource manager's load) set it,
+  the 2D and DVD methods and the volatile reset do not, and a draw reads it
+  (`3d:D3D state across subchannels`). Before, the draw read the registers:
+  nvclass's `53-clip-hv` and `53-target-*` cases, which send `53h` methods
+  between the `55h` state and the draw, sampled the texel at 0. Whether the
+  chip's copy takes an MMIO write is not known. The RMs move the registers
+  alone (29.57 `nvHalGrUnloadChannelContext_NV04` reads MISC32_0–3 and
+  MISC24_0 with the rest of PGRAPH, `nvHalGrLoadChannelContext_NV04` writes
+  them back, nothing else), and XP's Direct3D shares the display driver's
+  channel and sends every state word again once subchannel 7 held another
+  object (`nvSetDx6MultiTextureState`), so a traced Direct3D 7–9 run on 6.50
+  drew nothing after a load before a new offset. The model's copy takes the
+  load: in nvclass's `55-chan-texture-offset` a `5Eh` colour leaves the red
+  texture's offset in MISC32_0, a second channel takes PGRAPH, the RM loads
+  the colour back (`BAR0 WRITE 40050Ch`), and the next draw, vertices only,
+  is red where a copy that kept the method's offset gives green (3.68, 6.50,
+  71.84, 72.14 and Linux 71.86 on NV4 and NV5). On hardware the case tells
+  the two apart.
+- W buffer (CONTROL bit 23): the depth is 1/RHW, not SZ, in unsigned fixed
+  point over the zeta's range, held to 1. For D3DZB_USEW `nvSetDX6State`
+  and `nvSetDx5TriangleState` (XP 29.57; 3.68 `sub_B00DC170`) set bit 23
+  with Z format FIXED at 16 bpp and FLOAT at 32 (registry defaults), and
+  `nvCalcRWFar` has the inner loop scale RHW by the far W, so 1/RHW is 1 on
+  the far plane; only with both formats FLOAT does it scale by far W / 256
+  at 16 bpp and by 1 at 32. A far W of 0 becomes 65536 at 16 bpp and 2^24
+  at 32 (`nvSetWRange`). `nvClear2` (3.68 alike) fills the zeta with depth
+  × FFFFh, or × FFFFFFh << 8, whatever the format.
+- FLOAT Z (CONTROL bits 31:30 = 2): how the chip encodes the depth is not
+  known; the model stores it as FIXED, which keeps the order. Searched:
+  the drivers above (their clears and W setup treat it as FIXED), envytools
+  (the name; NV10 moves bit 31 to RASTER `400E88h` bit 29). The one layout
+  found is
+  [xemu's NV2A](https://github.com/xemu-project/xemu/blob/v0.7.0/hw/xbox/nv2a/pgraph.c)
+  (`convert_f16_to_float`, `convert_f24_to_float`): no sign, 0 only at 0;
+  16 bits a 4-bit exponent biased by 7 over a 12-bit mantissa (largest
+  511.9375), 24 bits the IEEE single's bits 30:7. It fits the drivers'
+  ranges (far W / 256 stays under 512) but is not checked on the TNT.
+- A swizzled target (`53h` FORMAT type 2, log2 width and height in bits
+  23:16 and 31:24) draws in Morton order as the swizzled 2D surfaces lie,
+  clipped to its size; it draws only if all of it lies inside its limit
+  and video memory. Its zeta is taken as swizzled alike, which is not
+  checked. `nvSetRenderTargetDX7` (XP 29.57, W9x 3.68 and 5.32) makes a
+  texture target swizzled when it has no Z buffer or one of its depth, and
+  `nvSetD3DSurfaceState` then sends type 2; 30.82 always sends type 1.
+- X1A7R8G8B8 targets (`53h` color 6 and 7) draw their colour into the low
+  24 bits and keep the top byte: gfx3d has no format for the 7-bit alpha
+  under the X bit, so alpha writes and DST_ALPHA reads are not modelled.
+  NVIDIA's Direct3D driver gives color 6 only to a 32-bit surface whose
+  alpha mask is `7F000000h` (`nvCalculateSurfaceParams`,
+  `nvSetD3DSurfaceState`, XP 29.57) and never sets `55h`'s alpha write.
+- Y8 and Y16 targets, which no `53h` color code selects and only a
+  register write sets, draw as the Celsius class draws its B8 and `0Ah`
+  targets: a byte of blue, and green and blue bytes, with a Z24S8 and a Z16
+  zeta. No driver or test shows the TNT's own; Y32 does not draw.
+
+Class 48h, NV3's Direct3D 5 triangles, is on the TNT, the TNT2 and the
+GeForce 256, not on the GeForce2 GTS (envytools' `test_invalid_class`).
+PGRAPH takes its methods into 54h's state, for both textures (envytools'
+`EmuD3D0`; `EmuEmuD3D0` on the GeForce 256 agrees):
+
+- `304h` takes any texture offset. `308h` FORMAT gives NV3's colour format
+  (bits 23:20) as 54h's 2-5, the colour key bit, the levels from bits
+  31:28 down to 27:24 and a 2^(bits 31:28) square, and clears bit 1, so the
+  texture comes through DMA object A; the TNT keeps the word in MISC32_2.
+  `30Ch` FILTER keeps bits 4:1 and 12:9 and the LOD bias of bits 23:17.
+  `310h` is the fog colour.
+- `314h` CONFIG sets the origin, filters and address modes (0 becomes 9)
+  of both textures, BLEND's shading and factors, and CONTROL's Z test and
+  write, compare, cull, dithering and colour writes; CONTROL1 and 2 become
+  `80h` and `222h`; the TNT keeps the word in MISC32_3. BLEND's texture map
+  (bits 3:0) stays as it was (envytools' hwtest `MthdEmuD3D0Config`), and a
+  `48h` draw does not read it (`3d:D3D0 texture map`). Before, the model
+  wrote 4 there. The source mode
+  (bits 11:10) reaches no register but MISC32_3, so a draw reads it there:
+  mode 1 inverts the colour and alpha, 2 the alpha, 3 makes the alpha 1, as
+  NV3's source colour stage (rnndb `nv3_3d.xml` names) and NV10's combiners
+  ([Celsius chapter](nvidia-nv15-celsius.md#legacy-state-and-vertices)) do
+  (`3d:D3D0 source modes`, nvclass's `48-source-*`). Before, the TNT drew
+  every mode as mode 0. Where the TNT applies it against fog and the alpha
+  test is NV3's order (after the test, before fog), a model choice: no
+  hardware test covers the TNT's drawing.
+  `318h` ALPHA sets CONTROL bits 11:0 and the alpha test.
+- The vertex words (`1000h` on, `20h` each) go to the TLV registers;
+  FOG_TRI is 54h's specular word with the fog byte inverted. The last word
+  stores them in slot FOG_TRI bits 3:0, its bits 23:0 in MISC24_1, and
+  draws the triangles of its bits 23:0, two of three indices as 54h's draw
+  word.
+- `188h`-`190h` bind the clip, the colour surface (`5Ah`, word A bit 25,
+  bit 14 for a swizzled `52h`) and the zeta (`5Bh`, bit 26) where PGRAPH
+  runs context methods. On the TNT they trap and the RM runs them (29.57
+  `class048SetContextSurfaceColor`, `...Zeta`, `...Clip`);
+  `class048Validate` sets PATCH_VALID once both surfaces are bound, the
+  rule nouveau's NV4 code keeps.
+- Model choices, as envytools leaves the draw untested: the texture blend
+  is the class's MODULATEALPHA, not BLEND's map (NV10's emulation
+  combines texture times diffuse, `08040000h`, as NV3 draws the class),
+  and the surfaces are 5Ah's and 5Bh's in rows, swizzled only under word A
+  bit 14, whatever 53h's SURFACE_TYPE holds. CONFIG bit 8 is open: NV10's
+  emulation multiplies the texel alpha by the vertex's only with it set,
+  the TNT model always does.
+- Before, the class was missing and its methods raised ILLEGAL_MTHD; the
+  nvclass `48-flat` case stopped its channel on every TNT and GeForce 256
+  driver.
+
+Open hardware checks for the legacy fields. Searched: envytools' rnndb
+`graph/nv4_3d.xml` (names only), `pgraph_class_d3d56.cc` (value checks, no
+drawing) and `pgraph_class_emu_d3d56.cc` (what NV10 makes of each word),
+and what 3.68's DX5 state (`sub_B00DC170`) and XP 29.57's
+`nvSetDX6TextureState` send. None shows how the TNT draws these,
+so the guest cases (`tnt-matrix` suite) compare what every reading agrees
+on and log the rest:
+
+- Center origins (FORMAT bits 5:4 and 7:6 = 1): how far the texel grid
+  moves. ORIGIN_ZOH applies to nearest sampling, ORIGIN_FOH to bilinear.
+  Corner (2) is Direct3D's and OpenGL's grid, texel i centred at
+  u × size = i + 0.5 ([nearest-point sampling](https://learn.microsoft.com/en-us/windows/win32/direct3d9/nearest-point-sampling)).
+  NVIDIA's drivers send it: Direct3D unless TEXELALIGNMENT clears a bit
+  (5.32's default 3; 3.68 `sub_B00DC170`, 29.57 `nvSetDX6TextureState`),
+  and the OpenGL ICDs in Celsius TEX_FORMAT, where NV10 puts these bits.
+  The model takes center as half a texel on, texel i centred at i (gfx3d's
+  texel offset 0.5), by rnndb's names; 3.68's one centred draw
+  (`sub_B00D3500`, a nearest copy on whole pixels) samples in place under
+  that reading, not under one half a texel the other way. No source draws
+  it; `*-origin-center` compares it. gfx3d takes one offset a texture, so
+  with mixed filters and origins the magnify filter's decides.
+  PGRAPH keeps one bit an origin, bit 5 (ZOH) and bit 7 (FOH), CENTER 0
+  and CORNER 1 (NVIDIA's NV4 reference, FORMAT0/1); the FORMAT method
+  stores the word less bits 0, 3, 4 and 6 (`pgraph_class_d3d56.cc`), so
+  the class's 1 leaves the bit clear and 2 sets it. `48h`'s CONFIG writes 2
+  for ZOH_MS (0) and 0 for ZOH (1) and FOH (2), and its TEXTURE_FORMAT
+  clears bit 7; NV10's translation does the same to its bits 4 and 6
+  (`pgraph_class_emu_d3d56.cc`). So `48h` draws ZOH_MS on the corner grid
+  and ZOH and FOH centred, as NV3 does
+  ([NV3 model choices](nvidia-nv3.md#model-choices)). In the traced nvclass
+  runs no driver sends `48h` itself. `48-origin-*` compare the three.
+- Address mode 4 (border): what the TNT takes outside the map; the classes
+  have no border color. NV10 translates it to clamp, and so does the model.
+  No driver sends it.
+- MIPMAP_DITHER (FILTER bit 15): the pattern that picks one of two levels.
+  3.68 sends it; NV10 drops it; the model blends the levels.
+- Kernel sizes (FILTER bits 14:0) and the anisotropic bits 27 and 31. 3.68
+  sends `1F1Fh` with both bits for anisotropic filtering; NV10 drops them;
+  the model filters bilinear.
+- `55h` argument 7 (TEXTURELOD) in stage 0: what it reads. No driver sends
+  it; NV10 reads zero (and refuses it in `95h`); so does the model.
+- BLEND MASK_BIT 1: rnndb names it LSB, but every driver sends MSB. The
+  model tests the MSB either way: gfx3d's combiner mux has no LSB select.
 
 ## Driver behaviour
 
 Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).
 
+- **Classes**: every RM's NV4 class list leaves out the TNT2's `63h`-`66h`
+  and NV15's `7Ch`, so no driver makes them on the TNT (3.68's one table
+  holds `63h`-`66h` and it refuses them with 5; otherwise the RM's
+  unknown-class status). The NV5 lists hold `63h`-`65h`, and `66h` up to 45.23 only. How the
+  lists were read: [2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold).
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
   with CR1F = `57h` and writes CR2C; it never writes PCRTC `START` or
   `CONFIG`, so VGA and VBE modes scan out from the VGA start address.
@@ -243,6 +464,22 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   that is why the TNT raises ILLEGAL_MTHD for them whatever `DEBUG_3` holds
   ([NV5](nvidia-nv5.md#model-choices)).
   3.68 on Win98 and 72.14 on XP write `10D4FF31h` on the TNT too.
+- **Classes `80h`-`87h` on XP** (72.14; 29.57 and later): `nv4_disp`'s
+  allocation escape takes them as devices and writes through the caller's
+  parameter pointer; with none, Windows stops (`1000008Eh`). With one, 72.14
+  refuses them (`1Dh`)
+  ([2D](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
+- **Class `48h`** (3.68 and 71.84 on Win98, 6.50 and 72.14 on XP; nvclass
+  `48` suite): the RM runs the binds `188h`-`190h` that PGRAPH traps,
+  writing word A bit 13 for the clip and PATCH_VALID (bit 24) once both
+  surfaces are bound (29.57 `class048Validate`; 3.68 at the zeta bind).
+  The RMs after 3.68 give a channel one of `5Ah` and `5Bh` at a time; with
+  `5Ah` freed once bound and `5Bh` made after it, both stay bound and `48h`
+  draws under 71.84, 6.50 and 72.14 too. 72.14 set PATCH_VALID at the colour
+  bind alone in two of four traced runs of the same case, so a draw cannot
+  count on it. On the MISSING_HW of `200h` and the PATCH_EXCEPTION of a
+  draw, 71.84 and 72.14 write `DEAD000Bh` or `DEAD000Dh` into instance
+  memory and stop the channel; 3.68 and 6.50 go on. Found with `NV4_TRACE`.
 - **Overlays on Win98** (3.68 traced; the TNT2's 30.82 and 71.84 the same): the display driver scales a YUY2 overlay
   vertically through class `38h` (DVD subpicture, [2D chapter](nvidia-nv15-2d.md#38h-and-88h-dvd-subpicture)) into the
   buffer the overlay shows. Its DirectDraw asks the resource manager whether the overlay
@@ -328,6 +565,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 
 ## Model choices
 
+- Clearing PMC_ENABLE bit 8, 12 or 28 resets PFIFO, PGRAPH or the overlay, as on the NV10 family and the RIVA 128
+  (envytools `pmc.xml`: disabling a block resets it; nouveau and NVIDIA's drivers pulse the bits to reset the
+  engines). Before, the TNT and the TNT2 only stopped the engine and kept its state.
 - Host accesses to video memory are priced in AGP clocks (86Box's `VIDEO_AGP` timings, as its other AGP cards):
   the board has an AGP capability (`pci_agp_version`). They were priced in PCI clocks before, twice as long;
   XP's in-box miniport on the GeForce2 GTS clears 4 MB through the banked `A0000h` window with byte writes at
@@ -351,7 +591,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   buffer is done at the vertical blank that ends its first frame. Whether the chip frees it there or at the window's
   end is not known. The conversion is BT.601, with the color offsets moving each channel by two levels a unit from
   their defaults: the defaults fit coefficients near BT.601's at that scale only. A picture's pixels are taken
-  nearest, as NV10's are. A 15- or 16-bit screen's key is compared as scanout expands it. Without the overlay Xv
+  nearest unless CONTROL_Y bit 0 and CONTROL_X bit 8 mix them linearly, from OFFSET bits 5:4 quarter lines down
+  (see Video overlay). With both ignored, a DirectDraw overlay at twice its size showed its one-texel stripes with no
+  shade between black and white under every driver (nvdisp's gsys-ovl). A 15- or 16-bit screen's key is compared as scanout expands it. Without the overlay Xv
   showed its blue color key.
 - Class `77h` draws into linear surfaces too, with any of its operations, and
   from 4:2:2 pixels. It took only the swizzled copy of the
@@ -366,10 +608,65 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   ([PGRAPH](nvidia-nv15-pgraph.md)); before, it stayed in CACHE1. PATCH
   (`10Ch`) with data 1, or 0 with `DEBUG_1` bit 8 clear, raises MISSING_HW;
   data 0 with the bit set clears PATCH_VALID (word A bit 24) in the context
-  cache. Unless it raised MISSING_HW, RAMIN's word A takes the cached word's
-  bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch`; its data error
-  for values above 1 under `DEBUG_3` bit 20 is not modelled). The TNT2
-  raises MISSING_HW for PATCH whatever the data.
+  cache. Data above 1 raises DATA_ERROR under `DEBUG_3` bit 20. Unless it
+  raised MISSING_HW or DATA_ERROR, RAMIN's word A takes the cached word's
+  bits 31–25 with PATCH_VALID clear (envytools' `MthdPatch` and its
+  `is_valid_val`). The TNT2 raises MISSING_HW for PATCH whatever the data.
+- A `54h`/`55h` vertex's last word (V, V1) without a 3D colour format
+  (`SURF_FORMAT` bits 11:8 = 0) raises FORMAT_EXCEPTION (`NSOURCE` `200h`,
+  `NSTATUS` `1000h`) under `DEBUG_3` bit 22, which NVIDIA's drivers set; the
+  vertex is taken (envytools' `MthdD3D56TlvUv`).
+- Classes `54h` and `55h` keep their state in PGRAPH's Direct3D registers
+  (see Direct3D), which the resource managers' context save and load move.
+  Before, the model kept it by channel ID outside them: the registers read
+  0, and a channel's draw after a switch took no state the RM loaded
+  (`3d:D3D state across a switch`). The NV10 family keeps the same classes'
+  state in the Celsius registers and PIPE
+  ([Celsius](nvidia-nv15-celsius.md#legacy-state-and-vertices)). Not
+  modelled, as NVIDIA's drivers leave
+  both bits clear: the X and Y shift under `DEBUG_0` bit 14 and NV5's RHW
+  clamp under `DEBUG_2` bit 9. `48h`'s vertex words keep no `VALID` bits,
+  as envytools leaves its last word untested.
+- A `54h`/`55h` vertex's last word with some of the vertex's words missing
+  (`VALID2` bits 6:0, 8:0 for `55h`) raises METHOD_CNT (`NSOURCE` `4000h`,
+  `NSTATUS` `1000h`) when the vertex `VALID1` bits 19:16 name is not valid; a
+  whole vertex sets its `VALID1` bit and names itself there (envytools'
+  `MthdD3D56TlvUv`). See `VALID2` in [PGRAPH](nvidia-nv15-pgraph.md).
+- With `DEBUG_2` bit 28, which NVIDIA's drivers set (`11D5F071h`), every object
+  switch (method 0, or a method of another subchannel) does a volatile reset:
+  `XY_A`, `XY_B[0]`, `X_MISC`, `Y_MISC` and `MISC32_0` clear, `VALID` keeps
+  bits 31:28 and `VALID2` none, the clip codes become `55555555h`; `DEBUG_1`
+  bit 0 says whether the last switch did it (envytools' hwtest
+  `nv04_pgraph_mthd`, `pgraph_volatile_reset`). See
+  [2D vertex and clip state](nvidia-nv15-pgraph.md#2d-vertex-and-clip-state).
+- A 2D draw by an object without PATCH_VALID (word A bit 24) raises
+  PATCH_EXCEPTION (`INTR` bit 0, `NSOURCE` `400h`, `NSTATUS` `1000h`
+  INVALID_STATE), clears FIFO access and draws nothing (envytools rnndb
+  `nv4_pgraph.xml`; greg's `greg-pgraph-patch-nv4-*`). The TNT has no
+  IGNORE_PATCHVALID: `DEBUG_3` bit 31 does not store. Before, such a draw
+  was dropped with no interrupt.
+- PGRAPH's vertex state (`400500h`–`400538h`, `400570h`–`400584h`) keeps
+  the TNT family's bits (envytools' `pgraph_vstate_regs`): XY_A `F013FFFFh`,
+  VALID[1] `1FFFFFFFh`, DVD_FORMAT and SIFM_MODE at `400764h`–`400768h`. A
+  DEBUG_0 write with bit 0 or 1 resets it, the clip codes to `55555555h`
+  ([PGRAPH](nvidia-nv15-pgraph.md#debug-and-configuration)); NVIDIA's
+  drivers pulse DEBUG_0 before every context restore. Before, the TNT kept
+  the NV10 family's XY_A and VALID[1] bits and those two words at
+  `400774h`–`400778h`, and the pulse cleared only VALID[0]. Found by greg's
+  `greg-pgraph-debug0-reset` on NV4 and NV5.
+- PRAMDAC TEST_CONTROL keeps bits 12 and 16; bit 16 (DAC power-down)
+  blanks the screen, as on the GeForce boards ([display](nvidia-nv15-display.md#model-choices)).
+  71.84 writes `10000h` for standby. Before, the picture stayed.
+- PBUS ROM_TIMINGS (bits 5:0, envytools `pbus.xml`), PRAMDAC
+  TESTPOINT_DATA and the TV block `680700h`–`68073Ch` keep what is
+  written, with no effect: 29.57's `initDac` sets `680714h` bits 31:30 by
+  read-modify-write. Before, they read 0.
+- FFINTFC_ST2 (`400754h`, the method staged after the input queue) keeps
+  bits 19:0 and its data (`400758h`) every bit (envytools' register test).
+  The resource managers write `80000h` there at start-up (29.57
+  `nvHalGrControl_NV04`) and save and restore both with each channel. The
+  model never runs a staged method on the TNT family: no source gives the
+  TNT's field layout. Before, both read 0.
 - Class 76h draws, with NV5's class 66h methods less colour conversion.
   Before, it took only its context binds: 29.57's SIZE_IN stayed in CACHE1,
   the pushbuffer stopped with 1.5 MB to go, and the resource manager spun
@@ -383,8 +680,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (`nv_device_reset`, all NV boards): PMC, PFIFO, PGRAPH, PCRTC, PRAMDAC,
   the extended CRTC registers and PCI configuration. The rig tests check the
   reset itself; sampled frames of 72.14 on XP showed no difference between
-  builds with and without it. XP's VGA boot logo drawn as a 1280×480 frame
-  in two grey levels, seen after a restart, is still open.
+  builds with and without it. XP's Restart goes through the BIOS screen
+  back to the desktop on every chip (nvdrv restart cells: NV3 3.43, NV4 and
+  NV5 29.57, NV10 and NV15 71.89). XP's VGA boot logo drawn as a 1280×480
+  frame in two grey levels, seen after a restart, is still open.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV3. With PCRTC `CONFIG` set
   (`START_ADDRESS_NON_VGA`), extended scanout starts at PCRTC `START` and the
@@ -424,6 +723,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `44h` (`pci_pm`), as on NV10. Without it NVIDIA's Windows drivers ran the
   board as PCI (see Driver behaviour); NVIDIA's drivers decide over the
   datasheet draft, which ends the list at `44h`.
+- D3hot in `PMCSR` leaves BAR0 decoding (BAR1, the VGA memory and ports go
+  off). 29.57 enters standby and suspend with D3 at `1864h` and resumes
+  through BAR0, writing D0 there last (`mcPowerEnterL1/L2/L3`,
+  `mcPowerResume`). With BAR0 off as well, XP 29.57 stayed asleep.
 - PBUS mirrors 256 bytes of configuration space (`pbus_mirror_size`), as
   on NV3 and NV10. With 64, the AGP capability read 0 through `1844h` and
   `1848h`.
@@ -442,6 +745,11 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   as on NV10. Without it XP's in-box driver timed out after 6 s, enabled
   interrupts with the 3 s PTIMER alarm pending, and bugchecked
   (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
+  A DMA channel reloads it with the pusher off too: 29.57 (XP) frees a
+  client with commands pending by switching to its channel by hand and
+  polls DMA_CTL bit 31 with no bound
+  ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)). Before, the free
+  never returned.
 - NV4's 2D takes NV10's surface formats (`graph_2d_formats`): X8R8G8B8
   sources into 8-, 16- and 32-bit surfaces, 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
   (`NV_CLASS_FORMATS_2D`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
@@ -505,9 +813,32 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   on both boards, CR2F `00h` on the TNT (16 MB) and `01h` on the TNT2 (32 MB),
   CR31 `B9h` to `F9h`, at steps 8 (4 KB) apart, `680300h` exactly the cursor's
   position. Without it no cursor showed on Win98. A clear alpha bit XORs the
-  colour and channels widen as on NV3: inferred (no image was read). An image in instance memory (CR30 bit 7 clear) is not modelled: no
-  driver seen uses it. The cursor registers reset before the cursor does, or
-  a warm restart left it shown.
+  colour and channels widen as on NV3: inferred (no image was read). With
+  CR30 bit 7 clear the same address is an instance memory offset, whose
+  16-byte blocks run down video memory as PRAMIN's do. NVIDIA's Linux code
+  puts the image there: nvidiafb's `nv_hw.c` (CR30 `00h`, CR31 `BCh`,
+  PRAMIN `17800h`) and rivafb's `riva_hw.c` (CR31 `FCh`, PRAMIN `1F800h`).
+  The cursor registers reset before the cursor does, or a warm restart left
+  it shown.
+- CR31 bit 1 double-scans the cursor: each row on two lines, its `680300h` Y
+  in mode lines (29.57's `dacProgramCRTC` sets it with CR09 bit 7; nouveau
+  and xf86-video-nv). XP 29.57 on a TNT writes CR31 `02h` in its 320×240
+  mode set and keeps the bit in each later write (`7Bh` shown, `7Ah`
+  hidden; traced, gsys-mode). Ignored before, XP's pointer showed at half height
+  and half way up in 320×240. Where the svga core draws a 320-wide mode on
+  400 lines or more twice as wide, the cursor and the overlay cover two
+  columns a pixel (`nv_pixel_shift`).
+- CR24 bit 7 reads the attribute flip-flop and CR26 the attribute index with
+  bit 5 (`crtc_attribute_state`, envytools `nv_vga.xml`); before, both read
+  back the last write.
+- `680514h` reads the PLL lock bits (`pll_locked`), bit 31 the VPLL's, set:
+  the model's PLLs lock at once. After a VPLL write with a smaller P,
+  NVIDIA's mode set waits for bit 31 to read set twice running, up to 100
+  reads (29.57's `nvHalDacProgramPClk_NV04`; its MPLL and NVPLL routines do
+  not wait). Read as 0, each wait ran out: three runs of 100 reads in a
+  Linux 71.86 mode set on the TNT and the TNT2 (traced). 71.84 (Windows
+  98) and 29.57 (XP) poll it too, on both: four to six polls of two reads
+  in nvdisp's mode sets (nvdrv `drv-pll-lock`).
 - `PRAMDAC_GENERAL_CONTROL` takes its bits (`pramdac_general`): the DAC
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour
@@ -539,16 +870,32 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   white vertex colour and SRCALPHA/INVSRCALPHA blending. 72.14 and
   3.68 using it is inferred from their frames. With the
   vertex alpha, every puff drew as an opaque white square; the fix was checked
-  in a guest on Vulkan only. MODULATEMASK and ADD keep the vertex alpha through the class
-  `55h` combiner. The mask modes ignore the mask; no traced driver uses
-  them. Found by logging each new 54h/55h state with its fetched texels
-  during 3DMark's helicopter test.
+  in a guest on Vulkan only. Found by logging each new 54h/55h state with its
+  fetched texels during 3DMark's helicopter test. DECALMASK (5),
+  MODULATEMASK (6) and ADD keep the vertex alpha through the class `55h`
+  combiner. 3.68's DX5 state passes TEXTUREMAPBLEND's function through with
+  the mask bit MSB (BLEND low byte `A0h`, `sub_B00DC170`); the mask modes mux
+  on the texel alpha's MSB, as NV10 translates them, between the diffuse
+  colour and the texel or its product with the diffuse colour. MASK_BIT 1
+  (BLEND bit 5 clear) muxes on the alpha's LSB, in class `55h`'s MAP 5 too,
+  as NV10 copies bit 5 into its combiner's mux select (envytools
+  `pgraph_class_emu_d3d56`; rnndb `nv4_3d.xml` names the values). The TNT's
+  own reading is not checked.
+- Classes 54h and 55h draw on the TNT family with SX and SY as 12.4 fixed
+  point and TU, TV and RHW without their low 6 bits (see Direct3D). Before,
+  the floats were drawn: a vertex at x 4000 put its edge where the float
+  lies, not at 2047.9375 (`54-vertex-fixed`, `55-vertex-fixed`).
 - M2MF's pitches (class 39h, `314h` and `318h`) are signed 16-bit values
   ([2D chapter](nvidia-nv15-2d.md)). NVIDIA's Linux 71.86 reads OpenGL's back
   buffer bottom-up with PITCH_IN `FFFFFB00h` (−1280) for `glReadPixels`.
   Masked to `7FFFh`, every line read 31488 bytes on instead of 1280 back, and
   Quake III's screenshots came out black with bands of unrelated VRAM. Found
   by tracing the class 39h methods (`NV4_TRACE`) of a screenshot.
+- An M2MF copy past its input or output DMA object is a PGRAPH error,
+  `NSOURCE` DMA_R_PROTECTION or DMA_W_PROTECTION, with no record; the NV10
+  family writes `4000h` to the record instead ([2D chapter](nvidia-nv15-2d.md)).
+  Before, the copy waited in CACHE1, and XP 6.50 restarted the guest when
+  the client freed the channel.
 - PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
   (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
   value). nouveau's NV04 PGRAPH init never writes it: with access off, its
@@ -590,12 +937,23 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   same mode (`NV4_TRACE`).
 - `CR1A` bits 7:6 (sync off) put the display in DPMS: a black frame of
   the screen's last size ([display chapter](nvidia-nv15-display.md)), and
-  extended scanout with the screen off keeps the mode's width. nouveau's DPMS
+  a mode with the screen off keeps its width (text modes too). nouveau's DPMS
   off (Debian 7, `xset dpms force off`) writes `SR01` bit 5, then `CR17` bit
   7 clear and `CR1A` = `C4h`. Before, the stopped CRTC left the old 640×480
   picture on screen, and the screen-off width, in character clocks, made it
   80 pixels wide. Found by reading the VGA registers before and after through
-  `/dev/port`.
+  `/dev/port`. Detonator 6.50 for 2000/XP writes nothing for `SC_MONITORPOWER`
+  1 (low power), so the TNT's and the TNT2's screens stay lit, as the
+  GeForce boards' do (driver behaviour; display chapter).
+- `CR39` other than `FFh` interlaces: the CRTC's vertical timings count a
+  frame's lines and each field scans half, the odd field a row on (nouveau,
+  xf86-video-nv and rivafb write half the horizontal total there, `FFh` for
+  "interlace off"; 29.57's `ActivateInterlacedStereo` doubles every vertical
+  timing as it sets it). Its reset value is `FFh`, as every BIOS traced
+  writes at POST. Linux 71.86 offers 1200×900i: `CR39` = `3Ah`, VT `3FFh`,
+  VDE `383h` (traced); ignored, every field scanned the whole frame. NVIDIA's
+  Windows drivers offer no interlaced mode and write only `FFh`. `CR41`
+  (nouveau's extra vertical bits) is never written by them.
 - Without an extended pixel format (CR28 bits 1:0 clear) the VGA's renderer
   goes by 8 bits a pixel, whatever the mode before left. The svga core kept
   the extended depth: Win98's shutdown splash, a 320×400 VGA mode in 256
@@ -627,3 +985,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - The Creative BIOS's disassembly and traces of it.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.
+- envytools `hwtest/pgraph_state.cc`: the vertex state's masks and what
+  DEBUG_0 and DEBUG_1 writes reset; `hwtest/pgraph_class_d3d56.cc` and
+  `pgraph_class_emu_d3d56.cc`: class 48h's methods (`EmuD3D0`,
+  `EmuEmuD3D0`).
+- Linux rivafb `riva_hw.c` (NVIDIA, 1993-1999) and nvidiafb `nv_hw.c`
+  and `nv_setup.c` (NVIDIA, 1993-2003): the NV_ARCH_04 cursor in instance
+  memory.
+- nouveau `nv04_xv_ovl.c`: the overlay's register names, bit names and
+  brightness.
+- NVIDIA XP 29.57 `nv4_disp.dll` and `nv4_mini.sys`, Linux 71.86
+  `nvidia_drv.o` and `nv-kernel.o`, read in a disassembler: the overlay's
+  initialisation and colour control, standby and resume; with W9x 3.68
+  `nvdd32.dll`, the W buffer's formats, RHW scale and clears.
+- xemu `hw/xbox/nv2a/pgraph.c` (v0.7.0): the NV2A's float depth layouts.

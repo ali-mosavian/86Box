@@ -83,15 +83,15 @@ base and at +31 MiB, and falls through to smaller sizes on a mismatch.
 The tested VBE controller query reports 512 blocks of 64 KiB and sets
 640x480x8. The firmware trace records initial NVPLL/MPLL writes
 0002A30Bh, then NVPLL 00012502h and MPLL 00006409h. The latter decode to
-124.875/150 MHz with the current 13.5 MHz crystal assumption. These are
+124.875/150 MHz with the 13.5 MHz crystal the straps pick (bit 6 clear). These are
 values from this emulator's POST trace. Physical Ultra strap/PLL
 readback and emulated memory bandwidth remain to be verified.
 
 ## Driver behaviour
 
 What the drivers do on the TNT2 as on the TNT is under [NV4](nvidia-nv4.md#driver-behaviour): the resource managers, the
-classes' methods, the textures of 72.14 and 71.84 and the overlay on Win98. NFS III's menus under 72.14 and 71.84 and
-3DMark2000 under 71.84 fail here too; 71.84's failures come at the same addresses as on the TNT (its exception record, its
+classes' methods, 72.14's device classes on XP, the textures of 72.14 and 71.84 and the overlay on Win98. NFS III's
+menus under 72.14 and 71.84 and 3DMark2000 under 71.84 fail here too; 71.84's failures come at the same addresses as on the TNT (its exception record, its
 434 client-memory Blts). The Linux drivers' gaps are in [Linux drivers](nvidia-linux-drivers.md). Classes each driver used, from `NV4_TRACE` of a boot to DxDiag's DirectDraw and
 Direct3D tests (Windows) or to the X desktop and glxgears (71.86):
 
@@ -111,6 +111,10 @@ NV10 family on only; on the TNT2 it is an invalid method. `38h` got its DMA bind
 the Win98 overlays ([NV4](nvidia-nv4.md#driver-behaviour)).
 
 - **Context methods**: every Windows driver above and 71.86 set `DEBUG_3` bits 29 and 30 here ([below](#model-choices)).
+- **3D clip methods**: 71.84 and 72.14 also set `DEBUG_3` bit 25, so PGRAPH runs `53h`'s `02F8h`/`02FCh` (nvclass
+  `pg-surf3d-clip`, no error in the trace). The TNT has no such bit and reports them as ILLEGAL_MTHD.
+- **Class `48h`**: PGRAPH runs its binds here, and it draws under every RM (after 3.68 with `5Ah` freed once bound before `5Bh` is made); 71.84 and
+  72.14 stop the channel on `200h`'s MISSING_HW as on the TNT (nvclass `48` suite, `NV4_TRACE`).
 - **AGP**: all run the board as AGP ("RIVA TNT2/AGP"; DxDiag's AGP Texture Acceleration is Enabled).
 - **OpenGL**: Quake III names OpenGL 1.1.4 (3.68), 1.2.1 (6.50), 1.3.1 (29.57, 30.82), 1.4.0 (45.23) and 1.5.3 (71.84, 72.14). XP's
   in-box driver has no ICD: Quake III finds 35 pixel formats and none accelerated, and quits.
@@ -156,6 +160,8 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
 
 ## Model choices
 
+- Clearing PMC_ENABLE bit 8, 12 or 28 resets PFIFO, PGRAPH or the overlay, as on the TNT
+  ([TNT](nvidia-nv4.md#model-choices)). Before, the engine only stopped and kept its state.
 - Host accesses to video memory are priced in AGP clocks (86Box's `VIDEO_AGP` timings, as its other AGP cards):
   the board has an AGP capability (`pci_agp_version`). They were priced in PCI clocks before, twice as long;
   XP's in-box miniport on the GeForce2 GTS clears 4 MB through the banked `A0000h` window with byte writes at
@@ -188,9 +194,28 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   72.14; Win98 3.68, 30.82, 71.84). With neither bit set the methods raise
   ILLEGAL_MTHD. Trapped, Xv hung X under `nv`, and Debian 6's nouveau, which
   handles no bind of class `4Ah`, locked up at its first console text. Object
-  word A keeps bits 20–22 and 24–30 (`graph_ctx_class_mask`), and a surface
-  counts as bound with bit 24 (`nv` patches it into its objects) or 25; that
-  `DEBUG_3` bit 31 chooses which one the chip checks is not modelled.
+  word A keeps bits 20–22 and 24–30 (`graph_ctx_class_mask`).
+- With `DEBUG_3` bit 31 (IGNORE_PATCHVALID) clear, a 2D draw by an object
+  without PATCH_VALID (word A bit 24) raises PATCH_EXCEPTION (`INTR` bit 0,
+  `NSOURCE` `400h`, `NSTATUS` `1000h` INVALID_STATE), clears FIFO access
+  and draws nothing, whatever bit 25 says (envytools rnndb
+  `nv4_pgraph.xml`: "PATCH_EXCEPTION never happens" with bit 31 set).
+  xf86-video-nv runs with bit 31 clear and patches bit 24 into its
+  objects; NVIDIA's Windows drivers and 71.86 set bit 31 (`FAD4xx31h`).
+  With bit 31 set no bit of word A gates a draw: bits 25–30 record the
+  binds (envytools' `MthdCtxSurf2D` and the other bind methods set them),
+  so an object with no surface bound draws on the surface pair PGRAPH holds
+  (nvclass `pg-no-surface` on 3.68, 6.50, 71.84, 72.14 and Linux 71.86;
+  the TNT's RM sets PATCH_VALID only with a surface bound),
+  and the RMs of 6.50, 71.84 and 72.14 clear bit 25 whenever they rewrite
+  word A with `DEBUG_3` bits 29–31 set (29.57's
+  `nvHalGrSetObjectContext_NV04`). They do so for the colour conversion of
+  `63h`, `65h` and `66h` (`63h`'s handler, `class063SetColorConversion`,
+  sets word A bits 21:20), and 71.84 and 72.14 for `21h`'s colour key: 71.84
+  reads `02000061h` and writes `00200061h`, and the object draws. Before,
+  a draw from bit 25 alone went ahead with bit 31 clear, and one with
+  neither bit drew nothing with bit 31 set, so those RMs' converted images
+  and keyed `21h` images were lost.
 
 - Drawing takes no emulated time (`graph_busy` 0), an open question. The
   charge is there and tested (`NV4.3D` busy time, `NV.Bridge`): a fragment
@@ -210,6 +235,9 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   wait for all of it later. NV10 showed the same in 3DMark2000's fill-rate
   test and has the charge off too ([NV10](nvidia-nv10.md#model-choices));
   NV15 still charges.
+- The 2D classes keep their state in the PGRAPH registers the resource manager saves with a channel, as on NV4
+  ([NV4](nvidia-nv4.md)); the clip vertex is 13. Unlike NV4's, the object clip sets `VALID1` bit 20 only while
+  bit 29 is set (envytools' `nv04_pgraph_set_clip`).
 - The stretched image from the CPU (class 76h) takes X8R8G8B8 words into a
   Y8 surface pair as four 8-bit pixels, as class 61h does. Detonator 30.82
   for Win9x draws its 1024×768×8 desktop that way (COLOR_FORMAT 5, surface
@@ -251,6 +279,16 @@ The video overlay is the TNT's ([NV4](nvidia-nv4.md#video-overlay)).
   as on the TNT (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds
   after logon: its resource manager polls DMA_CTL bit 31 of the PIO channel it
   loads by hand ([NV4 driver behaviour](nvidia-nv4.md#driver-behaviour)).
+  A DMA channel reloads it with the pusher off too: 71.84 (Win98) and 72.14
+  (XP) free a client with commands pending by switching to its channel by
+  hand and poll bit 31 200,000 times
+  ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)); before, each free
+  took the whole poll.
+
+- The 2D colour registers (`SOURCE_COLOR`, `MONO_COLOR0`, `BETA_AND`) and the
+  2D context words switch with each channel as on NV4
+  ([NV4 2D](nvidia-nv4.md#2d)); before, they read 0 and the resource
+  manager's restore was dropped.
 
 - `PMC_INTR_0` bit 31 is the software interrupt, which `PMC_INTR_EN_0` = 2
   lets reach INTA (`pmc_soft_intr`), as on NV4 (`nv4ref.h`; not isolated on a

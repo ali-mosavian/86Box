@@ -185,6 +185,30 @@ CACHE0 holds one entry. Envytools describes it, for NV1 and NV3, as the place
 where software injects a single PGRAPH method while it executes a software
 method. Its registers mirror CACHE1's.
 
+NVIDIA's 3.68 and 5.32 (Windows 98) use it from NV4 on. A method that raises
+PGRAPH's ERROR with NSOURCE ILLEGAL_MTHD goes to the object's software method
+table; for a method the table gives to the hardware, they replay it through
+CACHE0 from the interrupt handler, with FIFO access (`400720h`) still off. They
+wait for PGRAPH STATUS 0, write GET 0, PUT 4, PUSH1 the channel, HASH the
+object's instance with VALID, ENGINE the subchannel's engine, DATA, METHOD and
+PULL0 1. Then they poll STATUS until EMPTY and write PULL0 0 (9x `nvcore`
+`C002593Dh` in 3.68, `C0021F8Eh` in 5.32). The handler turns FIFO access on
+after the replay, so the puller must hand CACHE0's method to PGRAPH with the
+access off. The subchannel comes from word 3 of the RM's object record,
+which neither RM writes (the records come from `_HeapAllocate` without
+zeroing), so the replay lands on whatever subchannel the heap held (traces:
+words `6DF8h`, `1037Fh` and `28B56h` on 3.68, `1` and `ADh` on 5.32). 6.50,
+29.57 and the 71.x RMs only disable CACHE0 (`nvHalFifoControl_NV04`).
+
+The model pulls CACHE0's entry before CACHE1's, through the same RAMHT, engine
+and error rules, for the channel in PUSH1. PGRAPH takes it without FIFO access
+and checks it as any other method, so an illegal method raises the error again.
+GET then equals PUT. PUT and GET keep bit 2; METHOD keeps `FFFCh`; PULL0, PULL1,
+HASH and ENGINE take CACHE1's masks. STATUS reads EMPTY (`10h`) when PUT
+equals GET and FULL (`100h`) otherwise. DEBUG_0 reads bit 0 when CACHE0's
+puller holds the cache error. Real hardware may also queue the method until the
+access comes back on; nothing seen so far tells the two apart.
+
 | MMIO | Name | Access | Reset | Fields and behaviour |
 | --- | --- | --- | --- | --- |
 | `3000h` | CACHE0_PUSH0 | RW | ? | Bit 0 ACCESS: CACHE0 accepts an entry. |
@@ -206,12 +230,13 @@ method. Its registers mirror CACHE1's.
 | `3200h` | PUSH0 | RW | ? | Bit 0 ACCESS: CACHE1 accepts PIO writes and pusher output. |
 | `3204h` | PUSH1 | RW | ? | [4:0] CHID: the channel that owns CACHE1. Bit 8 MODE: 1 DMA, 0 PIO. |
 | `3210h` | PUT | RW | ? | CACHE1 producer pointer in bytes, four per slot. The next entry goes to slot PUT / 4. |
-| `3214h` | STATUS | R | ? | Bit 0 RANOUT, bit 4 EMPTY (`10h`), bit 8 FULL (`100h`). |
+| `3214h` | STATUS | R | ? | Bit 4 EMPTY (`10h`), bit 8 FULL (`100h`). Envytools also puts RANOUT in bit 0; NVIDIA's NV4 header (`nv4ref.h`) puts it in `3218h`. |
+| `3218h` | STATUS1 | R | ? | Bit 0 RANOUT: the channel that owns CACHE1 has run out, so its writes go to RAMRO (`nv4ref.h`). |
 | `3220h` | DMA_PUSH | RW | ? | Bit 0 ACCESS: the pusher may fetch. Bit 4 BUSY. Bit 8 EMPTY: DMA GET equals PUT. Bit 12 SUSPENDED: an error stopped the pusher. |
 | `3224h` | DMA_FETCH | RW | ? | [7:3] TRIG: (TRIG + 1) × 8 bytes. [15:13] SIZE: (SIZE + 1) × 32 bytes. [20:16] MAX_REQS: outstanding requests. Fetch tuning; the exact use of each field is undocumented. Bit 31 (byte order) exists from NV1A on. |
 | `3228h` | DMA_STATE | RW | ? | Pusher decoder state. Bit 0 NONINC, [12:2] METHOD, [15:13] SUBCHANNEL, [28:18] METHOD_COUNT, [31:29] ERROR. See [Pushbuffer commands](#pushbuffer-commands). |
 | `322Ch` | DMA_INSTANCE | RW | ? | [15:0] instance of the pushbuffer DMA object. |
-| `3230h` | DMA_CTL | RW | ? | The pusher's copy of the DMA object. [11:2] ADJUST, bit 12 PT_PRESENT, bit 13 PT_LINEAR, [17:16] TARGET, bit 31 VALID (nouveau: AT_INFO), set while the copy is current. NVIDIA's drivers clear bit 31 (writing 0, or by read-modify-write) whenever they set PUSH1 or DMA_INSTANCE by hand, and never touch this register otherwise. |
+| `3230h` | DMA_CTL | RW | ? | The pusher's copy of the DMA object. [11:2] ADJUST, bit 12 PT_PRESENT, bit 13 PT_LINEAR, [17:16] TARGET, bit 31 VALID (nouveau: AT_INFO), set while the copy is current. The chip reloads the copy whenever bit 31 is clear, with the pusher off too. NVIDIA's drivers clear bit 31 (writing 0, `21000h`, or by read-modify-write) whenever they set PUSH1 or DMA_INSTANCE by hand, and some wait for it to set again. |
 | `3234h` | DMA_LIMIT | RW | ? | The copy's inclusive limit. |
 | `3238h` | DMA_TLB_TAG | RW | ? | Tag of the cached page-table entry. |
 | `323Ch` | DMA_TLB_PTE | RW | ? | The cached page-table entry. |
@@ -480,9 +505,11 @@ RAMRO is a ring of 8-byte entries between RUNOUT_GET and RUNOUT_PUT. PFIFO adds
 an entry when it refuses a PIO write, and raises RUNOUT; when the ring is full
 it drops the write and raises RUNOUT_OVERFLOW. The entry format below comes
 from envytools' hardware test for NV1 and NV3. NV15 keeps the same registers,
-but its entry format is unverified. NVIDIA's XP 71.89 runout handler for its
-pre-NV40 chips decodes word 0 the same way and also tests bit 23, dropping
-such entries; see [Handle each interrupt cause](#handle-each-interrupt-cause).
+but its entry format is unverified. NVIDIA's runout handler for its pre-NV40
+chips (XP 71.89; Linux 71.86 `nv004595rm`) decodes word 0 the same way and
+also tests bit 23, dropping such entries; see
+[Handle each interrupt cause](#handle-each-interrupt-cause). `nv4ref.h` gives
+RUNOUT_PUT bits 12:3 and RUNOUT_GET bits 13:3.
 
 ```text
  RAMRO entry word 0 (NV1/NV3); word 1 is the data written
@@ -501,7 +528,8 @@ such entries; see [Handle each interrupt cause](#handle-each-interrupt-cause).
 | 4 | CACHE1 full although the credit promised space |
 | 5 | Reserved access: write to a reserved offset |
 
-Bits [22:0] of word 0 are the USER address of the refused write.
+Bits [22:0] of word 0 are the USER address of the refused write, bits
+[27:24] the inverted byte mask and bit 23 a read.
 
 ### DMA objects
 
@@ -639,9 +667,16 @@ either a command or one of the data words that follow a method command.
   DMA_STATE. Each data word becomes one CACHE1 entry with that subchannel,
   method and flag. If CACHE1 is full, the pusher waits.
 - A data word for a method below `0100h` other than `0000h` and `0050h` raises
-  INVALID_MTHD: the pusher only passes PFIFO methods that the puller knows.
+  INVALID_MTHD: the pusher only passes PFIFO methods that the puller knows
+  (envytools' DMA pusher and puller documentation). The TNT family's puller
+  knows only `0000h`, so there `0050h` raises it too.
 - Every word must lie within the object's limit. Jump targets are byte offsets
   in the same object.
+- 71.84, 71.89, 72.14 and Linux 71.86 give a client's DMA object a limit 100h
+  bytes past the one asked; 3.68, 5.32 and 6.50 keep the limit asked (nvclass
+  `notify-small`, traced). 71.89 maps the extra bytes of a push buffer with
+  one more PTE, a copy of the first, so a JUMP to the buffer's end runs it
+  again from its start.
 - Header formula: `(count << 18) | (subchannel << 13) | method`, plus
   `40000000h` for non-incrementing. Examples: `000C2300h` sends three words to
   subchannel 1 starting at method `0300h`; `40084400h` sends two words to
@@ -663,6 +698,12 @@ in the pushbuffer can instead raise DMA_PTE (INTR bit 16); see
 
 Codes 1 and 3 report call and return errors on NV1A and later; code 5 is for
 later chips' indirect-buffer mode.
+
+The RMs answer a MEM_FAULT past the limit in two ways (nvclass
+`pf-past-limit`, traced on NV4-NV15). 3.68, 5.32 and 6.50 write DMA_GET 4
+bytes on and restart the pusher, a word per fault until GET reaches PUT: a
+JUMP far past the limit faulted millions of times under 5.32. 71.84, 71.89,
+72.14 and Linux 71.86.15 stop the channel.
 
 ## The puller
 
@@ -705,6 +746,27 @@ equals the trapped subchannel's ENGINE nibble. It writes PULL0 = 0, HASH = 0
 and INTR = 1, clears the subchannel's ENGINE nibble after a software bind,
 writes GET + 4, HASH = 0 again and PULL0 = 1. It resolves handles itself,
 never reads HASH and leaves the pusher running.
+
+The RMs' software classes answer by version. 3.68, 5.32 and 6.50 record an
+armed notifier only for `0100h` and methods from `0200h`; 29.57 and the 71.x
+RMs record every method but `0104h` and `0180h`. 6.50's `67h` answers
+`0220h` and `0334h` with `0114h`. 71.86 takes `0220h` after a SET_DAC but
+panics the kernel on one sent before any mode set
+([nvidia-linux-drivers.md](nvidia-linux-drivers.md)). Where 29.57
+(`class067*`, `class07A*`) takes the 71.84 client's words, Win98 3.68
+answers SET_IMAGE (`0300h`) with `0800h`, and 3.68 and 5.32 answer SET_DAC's
+second word (`0344h`) with `2000h` (2D matrix runs; their handlers are
+unnamed in the decompiles).
+
+A `7Ah` SET_CONTEXT_DMA_NOTIFIES (`0180h`) sent right after a kick, while
+the buffer is the hardware's, is refused by the 71.x RMs: a GET_OFFSET
+after it writes its record through the DMA bound before. The RMs before
+them take it, and the record goes to the DMA it named. 29.57's
+`class07ASetNotifyCtxDma` refuses only while a NOTIFY is pending, and
+`class07aMethod_NV10` only while a buffer's State is set, which only class
+`47h`'s stop sets. 6.50's two handlers are the same, and an XP 6.50 trace
+shows `0180h` trapped with the second DMA's context and the record there;
+3.68 and 5.32 leave no record in the DMA bound before either.
 
 ## Channels and switching
 
@@ -769,10 +831,22 @@ bit 31 cleared.
  read 3240h ... 3254h into RAMFC[old] ---> state saved
  write RAMFC[new] into 3240h ... 3254h --> state loaded
  3204h = 100h | new, 3270h = 3210h = 0 --> new channel owns CACHE1
- 3230h bit 31 = 0 -----------------------> DMA object reloaded on fetch
+ 3230h bit 31 = 0 -----------------------> DMA object reloaded, bit 31 set
  3220h = 1, 3200h = 1, 3250h = 1 --------> running
  2500h = 1 ------------------------------> automatic switching again
 ```
+
+NVIDIA's resource managers from 29.57 on switch by hand when they free a
+client whose channel still holds commands (`RmFreeClient`, `RmIdleClient`,
+`nvHalFifoIdleChannel_NV04`/`_NV10`, then `nvHalFifoContextSwitch_NV04`/`_NV10`).
+Traced on 71.89 (NV10) and the same on 29.57 (NV4), 71.84 and 72.14 (NV5)
+and 71.86 for Linux (NV15): `2500h` = 0, PUSH0 = 0, DMA_PUSH = `100h`, PULL0
+= 0; the old channel's RAMFC words saved; PUSH1 = `1Fh`; the new channel's
+words loaded (DMA_PUT, DMA_GET, DMA_INSTANCE, ...); PUSH1 = channel, then
+`100h` | channel; DMA_CTL read, written `21000h`, then polled for bit 31 with
+the pusher still off. 29.57 polls with no bound. The 71.xx managers give up
+after 200,000 reads and turn DMA_PUSH, PULL0 and PUSH0 back on. The copy
+must therefore reload without the pusher.
 
 ## Interrupts
 
@@ -1021,6 +1095,31 @@ Nouveau's CACHE_ERROR handler, in order:
 | 7 | `3258h` = 0 | Drop the lookup result |
 | 8 | `3220h` bit 0 = 1, `3250h` = 1 | Restart pusher and puller |
 
+NVIDIA's resource managers run the RM's own classes this way, for example
+`67h` (LUT, cursor and DAC) and `7Ah` (overlay). The method goes to the
+class's handler (29.57 `classSoftwareMethod`), and `notifyMethodComplete`
+then writes the notifier that `0104h` armed. `180h` takes a notifier DMA of
+at least 90h bytes for `67h` (`class046SetNotifyCtxDma`) and 30h for `7Ah`
+(`class07ASetNotifyCtxDma`). A smaller DMA, such as a 20h-byte one, is
+refused with status 2000h, and no notifier follows. Which methods complete
+an armed notifier differs by RM: 3.68, 5.32 and 6.50 (Win9x `nvcore`, W2K
+`nv4_mini`, unnamed functions) complete it only for `0100h` and methods
+from `0200h`, so `7Ah:0120h` STOP_OVERLAY and `67h`'s stops below `0200h`
+write none and the notifier stays armed for the next such method; 29.57
+(`notifyMethodComplete`) and Linux 71.86 (`_nv002903rm`) complete every
+method but `0104h` and `0180h`. The 71.x RMs write that
+notifier only through the context DMA's kernel mapping: Linux 71.86's
+`_nv002906rm` asks the DMA engine's `_nv005266rm` for it and writes nothing
+when that fails. A context DMA on a client's frame-buffer memory (class
+`40h`) has no kernel mapping, so 71.84, 71.89 and 71.86 never complete a
+`67h` or `7Ah` notifier there. 3.68, 5.32 and 6.50 do. XP 71.89 maps a
+context DMA over a client's system memory only when its flags ask (bit 20,
+NVOS03 MAPPING_KERNEL), as NVIDIA's X driver asks for its notifier DMAs
+(71.86 `nvidia_drv`, flags `100002h`); Win98 71.84 and Linux 71.86 complete
+these notifiers in system memory without it. The class programs keep them
+in system memory, and on XP ask for the mapping. XP 6.50 refuses the bit
+(status 5, on NV4 to NV15), so there they ask without it.
+
 Nouveau's DMA_PUSHER handler reads DMA_GET, DMA_PUT, DMA_PUSH and DMA_STATE,
 discards the rest of the stream with DMA_GET = DMA_PUT when they differ, then
 writes DMA_STATE = 0, DMA_PUSH = 1 and acknowledges INTR bit 12. To resume
@@ -1139,7 +1238,7 @@ The worked control example above runs as a scratch probe; the
   `01FCh`, RAMRO `2218h` `000101FEh`. `3280h` keeps bit 0 of each nibble for
   graphics-engine binding. DELAY keeps bits 9:0, `2044h/2048h` bits 16:0 and
   24, and `204Ch` reads back the written 18-bit value. `2080h` bit 4 is set
-  while a CACHE1 error is pending. After reset, `3230h` bit 31 reads set with
+  while a CACHE1 error is pending, bit 0 while a CACHE0 one is. After reset, `3230h` bit 31 reads set with
   the pusher stopped.
 - Further masks: RAMHT `2210h` `030301F0h`, PUSH1 `0000011Fh`, DMA_PUSH
   `00001001h`, DMA_STATE `FFFCFFFDh`, DMA_INSTANCE `FFFFh`, HASH `1FFFFh`,
@@ -1149,8 +1248,9 @@ The worked control example above runs as a scratch probe; the
   the documented 20:16.
 - Reset: power-up and clearing PMC bit 8 set all PFIFO state to 0 except
   `3230h`, which reads `80000000h`; `3214h` then reads `10h` and `3220h` reads
-  `100h`. `2400h` always reads `10h`. `2050h`, `2410h`, `2420h`, `250Ch`,
-  `2800h`, CACHE0, `3238h` and `32A0h`–`32ACh` read 0 and ignore writes.
+  `100h`. CACHE0 STATUS `3014h` reads `10h` too. `2050h`, `250Ch`, `2800h`,
+  `3238h` and `32A0h`–`32ACh` read 0 and ignore writes; RUNOUT_STATUS, PUT and GET follow RAMRO (see
+  the runout bullet below).
 - Channel switching saves the active state to RAMFC. Reassignment needs
   `2500h[0]=1`, the pusher enabled, an empty CACHE1, no CACHE error and a
   drained active DMA stream. The next pending DMA channel is found by
@@ -1178,9 +1278,12 @@ The worked control example above runs as a scratch probe; the
   The DMA TLB tag is not implemented. A pushbuffer requires PCI bus mastering,
   even in VRAM. On the PIO path, methods below `0100h` other than method 0 are
   ignored. The notifier record has zero in bytes 8–13.
-- The pusher never raises INVALID_MTHD: data for methods `0004h`–`00FCh` other
-  than `0050h` goes to PGRAPH. On INVALID_CMD and MEM_FAULT, GET stays on the
-  faulting word.
+- A data word for a method `0004h`–`00FCh` the puller does not know stops the
+  pusher with INVALID_MTHD before CACHE1, as the envytools documentation has
+  it; before, it went to PGRAPH. On INVALID_MTHD, INVALID_CMD and MEM_FAULT,
+  GET stays on the faulting word ([Open hardware checks](#open-hardware-checks)).
+  `NV4_TRACE` logs each pusher error
+  ("NV4 PUSHER ERROR").
 - A paged pushbuffer object's PTE with bit 0 clear raises DMA_PTE; a linear
   object's one PTE needs no present bit. Other fetch faults raise
   DMA_PUSHER. Both set error 6 and SUSPENDED. An object with P clear or
@@ -1193,8 +1296,12 @@ The worked control example above runs as a scratch probe; the
   linear pushbuffer objects, and their channels run on the hardware
   (nouveau stopped at `PFIFO_INTR 00010000h` on the TNT while linear PTEs
   needed it).
-- DMA_CTL VALID is set when the pusher loads the DMA object, which it does even
-  with GET equal to PUT while VALID is clear. A DMA_INSTANCE write that
+- DMA_CTL VALID is set when PFIFO loads the DMA object
+  (`nv4_fifo_load_dma_object`), which it does whenever VALID is clear in a
+  DMA channel while PFIFO is enabled, with GET equal to PUT and with the
+  pusher and CACHE1 off. Before, only a running pusher loaded it, and the
+  resource managers' manual switch on a client free polled in vain: 29.57
+  for good, 71.84 to 72.14 200,000 times. A DMA_INSTANCE write that
   changes the value and a channel switch clear it. While PFIFO is enabled, a
   PIO channel selected in PUSH1 reads VALID set.
 - The pusher starts fetching 2 µs after a USER DMA PUT write. For an
@@ -1205,8 +1312,15 @@ The worked control example above runs as a scratch probe; the
 - PIO credit is ((GET − PUT − 1) mod 128) × 4 for the PIO channel that owns
   CACHE1, `1FCh` for another channel when a switch is allowed, and 0 while
   PUSH0 is off, a CACHE error is pending, the ring is full or the channel is in
-  DMA mode. A PIO write without credit is dropped; RAMRO and the runout
-  interrupts are not modelled. CHANNEL_SIZE has no effect.
+  DMA mode. CHANNEL_SIZE has no effect.
+- Runout follows NV3's rules and RAMRO format. A PIO write goes to RAMRO
+  when its offset is reserved (`04h`–`FCh`, reason 5), PUSH0 is off or
+  another channel cannot take CACHE1 (1), the owner has already run out (2),
+  or CACHE1 is full (3). A pending CACHE error does not refuse a write. The
+  entry raises RUNOUT; a full ring drops the write and raises
+  RUNOUT_OVERFLOW. The owner stays refused (`3218h` bit 0) until RUNOUT_GET
+  drains the ring or CACHE1 PUT is written. Reads and partial writes do not
+  run out.
 - After a trap, PULL0 reads `10h` for a missing handle or `100h` for a
   software engine, with bit 0 clear. PULL1 after a software trap reports the
   engine already bound to the subchannel and is unchanged after a missing
@@ -1222,15 +1336,30 @@ The worked control example above runs as a scratch probe; the
 ## Open hardware checks
 
 - Runout: RAMRO execution, DMA spill, and the RUNOUT and CACHE0 queues. The
-  RAMRO entry format and reason codes on NV15 (NVIDIA's handler decodes the
-  NV1/NV3 format plus bit 23), and how CACHE0 entries are injected and
-  arbitrated against CACHE1.
+  RAMRO entry format and reason codes on NV4 to NV15 (NVIDIA's handler
+  decodes the NV1/NV3 format plus bit 23), whether a USER read of a method
+  or a partial write runs out as on NV3, where RANOUT reads (`3214h` bit 0
+  in envytools, `3218h` in `nv4ref.h`), and how CACHE0 entries are injected
+  and arbitrated against CACHE1.
 - Scheduling: timer progression, arbitration and NEXT_CHANNEL behavior. The
   meaning of DMA_SUSPEND_BUSY, DEVICE and the timeslice SELECT and TIMEOUT
-  fields.
-- DMA_FETCH field and `3238h` TLB tag readback; precise fault restart semantics.
-  Where GET points after INVALID_CMD (envytools' pseudocode advances it before
-  decoding; NVIDIA's XP skip branch assumes it stays on the faulting word),
+  fields, and whether NV4 and NV5 count DMA_TIMESLICE at all: Detonator 3.68
+  (Windows 98) and 3.75 (Windows 2000) write `0101FFFFh` at PFIFO start and
+  0 before they drain a channel, as on NV10, but no source gives the unit or
+  the NV4 switcher's rule, so the model drops the writes on those chips.
+- The pusher's TLB tag (`3238h`): what it holds, and whether the pusher
+  fetches a new PTE for each word or only when the tag misses. The drivers
+  give no hint: NVIDIA's 29.57 for XP (`nvHalFifoFree_NV04` and `_NV10`)
+  writes 0 to `323Ch` when it frees the active DMA channel, the Linux 71.86
+  resource manager reads `323Ch` in a FIFO dump, and neither reads or
+  writes `3238h`. envytools names no fields of either register and its NV4
+  register test leaves both out. The model reads `3238h` as 0 and fetches
+  the PTE for every word, keeping it at `323Ch`; NV3's pusher keeps a tag
+  (`1230h`) and refetches on a page change.
+- DMA_FETCH field; precise fault restart semantics.
+  Where GET points after INVALID_CMD and INVALID_MTHD (envytools' pseudocode
+  advances it before decoding; NVIDIA's XP skip branch assumes it stays on the
+  faulting word after INVALID_CMD),
   whether clearing DMA_STATE or INTR bit 12 also clears DMA_PUSH bit 12, and
   whether a missing pushbuffer page raises DMA_PTE or DMA_PUSHER with
   MEM_FAULT.
@@ -1248,9 +1377,9 @@ The worked control example above runs as a scratch probe; the
   access field [15:14] is enforced. What PFIFO and PGRAPH do with a DMA
   object whose bit 12 (P) is clear; NVIDIA's drivers never create one.
 - Whether a DMA_INSTANCE write clears DMA_CTL VALID by itself (NVIDIA's
-  drivers clear it themselves), and whether the pusher loads the DMA object
-  while GET equals PUT. A channel switch must reload it; see
-  [Channels and switching](#channels-and-switching).
+  drivers clear it themselves), and how long the reload takes. That it
+  reloads with the pusher off follows from the resource managers' manual
+  switch; see [Channels and switching](#channels-and-switching).
 - Whether REF waits for PGRAPH to finish earlier methods.
 - PIO writes to `0004h`–`00FCh`, including `0050h`; reads of DMA PUT and of
   method offsets in the USER window. NVIDIA's drivers submit by DMA only and
@@ -1266,6 +1395,7 @@ The worked control example above runs as a scratch probe; the
 - [Envytools puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html): puller methods, RAMHT use, software engine, REF and handle translation.
 - [Envytools NV1:NV4 PFIFO](https://envytools.readthedocs.io/en/latest/hw/fifo/nv1-pfifo.html): CACHE0's purpose, interrupt meanings and RAMRO sizes on NV1 and NV3.
 - [Envytools PFIFO hardware test](https://github.com/envytools/envytools/blob/master/hwtest/pfifo.cc): PIO acceptance checks, runout reasons, RAMRO entries and FREE on NV1 and NV3.
+- [NVIDIA nv4ref.h (Linux 2.6.15)](https://github.com/torvalds/linux/blob/v2.6.15/drivers/video/riva/nv4ref.h): RAMRO, RUNOUT_STATUS, RUNOUT_PUT and GET widths, and RANOUT in CACHE1 STATUS1 (`3218h`) on NV4.
 - [Envytools GPU list](https://envytools.readthedocs.io/en/latest/hw/gpu.html): chip order for ranges such as "NV1A and later".
 - [Envytools graph objects](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html): names of DMA classes `02h`, `03h`, `3Dh` and null class `30h`.
 - [Nouveau NV04 FIFO](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c): initialization values, channel stop and save, interrupt recovery, RAMHT engine 0 for DMA objects.
@@ -1282,4 +1412,5 @@ The worked control example above runs as a scratch probe; the
 - [Linux rivafb tables](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/riva/riva_tbl.h): NV10 PIO channel setup and RAMHT slots.
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc): cross-check of command decoding and the RAMFC word order for its NV15 model.
 - [Emulator FIFO](../../src/video/nvidia/vid_nv_pfifo.c), [DMA objects](../../src/video/nvidia/vid_nv_dma.c) and [RAMHT](../../src/video/nvidia/vid_nv_ramht.c): the behaviour in Model choices.
-- NVIDIA's Windows drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98) and 71.89 (XP): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.
+- NVIDIA's 3.68 and 5.32 Windows 98 resource managers (`nvcore.vxd`), by static analysis: CACHE0's method replay and the PGRAPH interrupt handler around it.
+- NVIDIA's drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98), 71.89 (XP) and 71.86 (Linux): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code and the Linux 71.86 kernel module's runout handler. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.

@@ -82,6 +82,61 @@ Versions:
 - **Emulator:** the RMA ports read `FFh` while the chip is locked since 75c145fb28.
 - **Report:** none needed.
 
+### RIVA 128 console background after X: AR00 = 20h
+
+- **Linux:** the RIVA path reaches the VGA ports at PRMCIO plus the X server's `IOBase`, which only the mode save
+  sets. The first `vgaHWSave` saves the colormap first, so `RivaDisablePalette` reads `60100Ah`, not Input Status 1
+  (`6013DAh`), then writes `20h` to the attribute port. The console left the flip-flop on data (its last write was
+  index `20h`), so `20h` lands in AR00; X saves it and restores it at each VT switch and at exit. The console's
+  background is then DAC entry `20h` (`15h,0,0`): dark red.
+- **Windows:** no such path.
+- **Hardware (inferred):** the same, unless a read of `60100Ah` resets the flip-flop (open: nvidia-nv3.md "Open
+  hardware checks").
+- **Evidence:** 2.1.17 `src/riva_setup.c:116-123`. `gsys-lx-nv.sh` on `nv3_pci`: the only `60100Ah` read, then
+  `W 6013C0 20h`; the save reads AR00 as `20h`; shots `vt-text` and `x-exit` show the background (85,0,0).
+- **Emulator:** a PRMCIO read outside `3B0h`-`3DFh` does nothing.
+- **Report:** `nv`: call `vgaHWGetIOBase` before the first save.
+
+### RIVA 128 PGRAPH DEBUG_0 written as one fixed value
+
+- **Linux:** each state load writes `1230001Fh` to PGRAPH DEBUG_0 (`400080h`): bits 4:0 set together, from the
+  fixed NV3 PGRAPH table. It never pulses bits 3 and 2 on their own and never reads the register back.
+- **Windows:** NVIDIA's RM pulses bits 3 and 2 at each channel context load (`12300018h`, `12300014h`, then
+  `12300010h`; NT4 `nv3_mini` `grLoadChannelContext`), and reads the register back.
+- **Hardware (inferred):** runs; bits 3:0 do not read back (envytools `hwtest/pgraph_state.cc`, mask `13311110h`).
+- **Evidence:** 2.1.17 `src/riva_tbl.h:80-82` (`nv3TablePGRAPH`, entry `20h` = `1230001Fh`), loaded by
+  `src/riva_hw.c:725` (`LOAD_FIXED_STATE(nv3,PGRAPH)`). Debian 5's 2.1.10 on `nv3_pci`: 11 writes, all
+  `W 400080 1230001F`, no read; case `drv-pgraph-nv3-debug0` covers NVIDIA's drivers only.
+- **Emulator:** bit 0 resets the drawing state; the write takes either sequence.
+- **Report:** none needed.
+
+### RIVA 128 gamma: no palette outside 8 bpp
+
+- **Linux:** the RIVA path's `RivaDACLoadPalette` returns at every depth but 8, and its NV3 state writes
+  `GENERAL_CONTROL` = `00100100h` (bits 5:4 clear). At depth 24 `xgamma -gamma 0.5` succeeds and changes nothing.
+- **Windows:** XP's in-box driver sets bits 5:4 and loads each ramp; 3.37 loads the ramp but leaves them clear
+  ([display chapter](nvidia-nv15-display.md#dac-ports-and-palette)).
+- **Hardware (inferred):** no gamma above 8 bpp.
+- **Evidence:** 2.1.10 `src/riva_dac.c:203`, `src/riva_hw.c:672`; the NV4 path sets them (`src/nv_hw.c:921-922`).
+  `gsys-lx-nv.sh` on `nv3_pci`: no DAC write between the gamma shots, the grey root 128 before and under the ramp.
+- **Emulator:** nothing to model.
+- **Report:** `nv`: load the palette at every depth on NV3 and set bits 5:4, as the NV4 path does.
+
+### RIVA 128 left lit through ACPI standby
+
+- **Linux:** no kernel driver takes the RIVA 128 under `nv`, and X gives the console its text mode back before the
+  suspend. Nothing turns a sync, the screen or the DAC off, so the monitor shows the console through
+  `echo standby > /sys/power/state`.
+- **Windows:** before standby XP's in-box driver writes `CR1A` = `7Ch` (vertical sync off) and `SR01` bit 5; 3.37
+  (98) writes `CR1A` = `FDh`. Both go black.
+- **Hardware (inferred):** the board stays in D0 and keeps scanning out in S1.
+- **Evidence:** `gsys-lx-nv.sh` on `nv3_pci`: from `SLEEP standby` to the sleep, the last `CR1A` is `06h`, `SR01`
+  `01h` and `CR17` `C3h`. The only configuration-space writes there come before X's text-mode restore: the
+  command register, the BARs and the ROM base, rewritten with the values they hold, none above `3Ch`. The asleep
+  shot shows the kernel's "Suspending console(s)". `gsys-pwr` under 3.43 and 3.37 on the same board.
+- **Emulator:** nothing to model.
+- **Report:** none needed.
+
 ## nouveau (DRM; DDX on top)
 
 ### Linear DMA objects without the PTE present bit
@@ -427,6 +482,30 @@ Versions:
   bytes on, still without pixel panning.
 - **Report:** none needed.
 
+### Interlaced modes
+
+- **Linux:** the X driver offers interlaced modes; its 1200×900i on the TNT writes `CR39` = `3Ah` (half the
+  horizontal total), VT `3FFh` (1025 lines) and VDE `383h`: frame values, each field scanning half.
+- **Windows:** no interlaced mode offered (25 to 391 modes per driver, none interlaced; XP refuses `DM_INTERLACED`
+  with `CDS_TEST`); `CR39` stays `FFh`.
+- **Hardware (inferred):** runs; nouveau and rivafb program the same way.
+- **Evidence:** NV4_TRACE of nvdisp's gsys-lx job; gsys-dpm's mode lists under 3.68, 6.50, 29.57, 71.84 and 71.89.
+- **Emulator:** interlaces on `CR39` since `fix(nvidia): interlace on CR39`; before, every field scanned the frame.
+- **Report:** none needed.
+
+### Standby: D3 through configuration space, D0 through BAR0
+
+- **Linux:** on the TNT and TNT2, `echo standby > /sys/power/state` writes D3 to `PMCSR` through configuration
+  space (`64h`); on resume the resource manager reads `1864h` (3) and writes 0 there through BAR0. Nothing writes D0
+  through configuration space.
+- **Windows:** XP 29.57 on the TNT writes both D3 and D0 at `1864h` through BAR0 (`mcPowerEnterL1/L2/L3`,
+  `mcPowerResume`). On the GeForce boards XP's PCI driver writes D3 and D0 through `64h`, and 71.89 adds `1864h` = 0.
+- **Hardware (inferred):** BAR0 keeps decoding in D3; both drivers depend on it to wake the chip.
+- **Evidence:** nvdisp's gsys-lx and gsys-pwr recordings (`NV_TRACE_RECORD`). With BAR0 off in D3, 71.86 spun in
+  the kernel for 300 s with no access reaching the card, and XP 29.57 never returned from `SetSuspendState`.
+- **Emulator:** BAR0 decodes in D3 since `fix(nvidia): keep BAR0 decoding in PCI power state D3`.
+- **Report:** none needed.
+
 ### Software-interrupt test at start-up
 
 - **Linux:** the RM sets `PMC_INTR_EN_0` = 2 and writes `80000000h` to `PMC_INTR_0`, then expects INTA. Without it:
@@ -481,12 +560,49 @@ Versions:
   enough).
 - **Report:** none: not a Linux gap; the model lacked the capability.
 
+### Class 67h's pan offset before a mode set panics the kernel
+
+- **Linux:** on a console without X, a client's `67h` SET_PAN_OFFSET (`0220h`) sent before any SET_DAC reaches the
+  RM's handler in the interrupt bottom half, which divides the offset by the head's pitch through a mode record no
+  mode set has filled: "Fatal exception in interrupt", kernel panic (GeForce 256). After a SET_DAC the RM took, the
+  same method completes.
+- **Windows:** 3.68, 5.32 and 6.50 have no `0220h` on `67h` (6.50 answers `0114h`); 29.57 takes it
+  (`class046SetPanOffset`).
+- **Hardware (inferred):** the same panic; the fault is in the RM's own state, not the chip's.
+- **Evidence:** 2D matrix runs under 71.86.15: three boots each ended about 4,700 trace lines after the only `0220h`
+  software trap, the stack `rm_isr_bh` → `_nv007843rm+0x6d`; nv-kernel's `_nv007843rm` reads the pitch through the
+  head's record. With the case sent after `67-dac`, every `67h` case passed.
+- **Emulator:** nothing to model.
+- **Report:** NVIDIA; the 71.x legacy branch is retired.
+
+### Context DMA over a client pointer: only the module's own pages
+
+- **Linux:** `NV_ESC_RM_ALLOC_CONTEXT_DMA` (`24h`, NVOS03 with a pointer) looks each page of the range up in the
+  calling process's page tables and then in the module's own allocations (`nv_find_nv_mapping`,
+  `nv_find_dma_mapping` in `nv.c`); memory the process allocated itself, or a page not present, fails the call with
+  status FFFFFFFFh, the RM's internal -1 passed through. Over mapped class `3Eh` memory it works and, as 71.x on
+  Windows, adds 100h bytes to the limit (an 8-byte notifier gets 107h).
+- **Windows:** 3.68 to 72.14 take NVOS03 over the process's own memory (`VirtualAlloc`) and refuse a range with a
+  page reserved only with 1 or 01020106h.
+- **Hardware (inferred):** the same; the check is in the RM.
+- **Evidence:** nv-kernel's escape `24h` handler and its system-memory lookup; nvclass `notify-small` (DMA object
+  word 1 = 107h in the trace) and `pg-dma-hole` (status FFFFFFFFh, no RAMHT entry) on the five 71.86 cells.
+- **Emulator:** nothing to model.
+- **Report:** none: a client buffer must come from the module.
+
 ## Test notes (not driver gaps)
 
 - Debian 5's coreutils 6.10 has no `timeout` or `stdbuf`. A missing `timeout` made a working 71.86 X server look
   wedged, and glxgears printed nothing into a file. The job library falls back to its own timeout and to a pty
   (`script -f`).
+- `gsys-lx-ctl.sh`, the standby control without a display driver, leaves the TNT's console lit while asleep: only
+  vgacon's cursor writes reach the chip after `SLEEP standby`, so its asleep shot shows the console by design.
 - nvidiafb's `noaccel=1` sets only the first mode: `nvidiafb_set_par` follows `var.accel_flags`, which `fbset` turns
   back on (`nvidia.c:671-687`, `:1179`).
 - xscreensaver's `-fps` overlay triggers the Utah-GLX state gaps above, so GL hack verdicts on Utah use runs without
   it.
+- A shot straight after a VT switch or a root fill can show an old frame. 71.86's LeaveVT on the GeForce writes the
+  text mode's vertical total (449 lines) at line 786 of the 1024x768 frame, so the line counter runs on to 2048 before
+  the first text frame: about 50 ms with no new frame (PCRTC vblank in the trace). X's drawing also lands mid-frame
+  (xsetroot's grey over the old blue: the top of the gamma shot on NV10, a band on NV15). The X client's shots wait
+  for `gsys-xv settle`: a one-pixel GetImage, then three vertical retraces on port `3DAh`.

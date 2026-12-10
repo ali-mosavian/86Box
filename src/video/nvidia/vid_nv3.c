@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA RIVA 128 and RIVA 128ZX (NV3).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 and RIVA 128ZX (NV3).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -24,13 +34,13 @@ static const nv_engines_t nv3_engines = {
     .graph_timer  = nv3_pgraph_timer,
     .graph_vblank = nv3_pgraph_vblank,
     .service      = nv3_pgraph_service,
-    .close        = nv3_classes_close
+    .close        = NULL
 };
 
 /* PMC_INTR_0 on NV3: PME, PFIFO, PGRAPH, PDMA, the video interrupt, PTIMER, the vertical blank PGRAPH raises, and
    PBUS. */
 static const nv_interrupt_t nv3_pmc_interrupts[] = {
-    { 0x10,       0, nv3_pme_pending           },
+    { 0x10,       0, nv_pmedia_pending         },
     { 0x100,      0, nv3_pfifo_pending         },
     { 0x1000,     0, nv3_pgraph_pending        },
     { 0x2000,     0, nv3_pgraph_dma_pending    },
@@ -62,10 +72,10 @@ static const nv_register_block_t *const nv3_bar0[] = {
     &nv3_prm_registers,
     &nv3_prma_registers,
     &nv_ptimer_registers,
-    &nv3_prmfb_registers,
+    &nv_prmvga_registers,
     &nv_pfb_registers,
     &nv_pextdev_registers,
-    &nv3_pme_registers,
+    &nv_pmedia_registers,
     &nv3_pgraph_registers,
     &nv_pramdac_registers,
     &nv3_user_registers,
@@ -83,7 +93,7 @@ static const nv_class_t *const nv3_classes[] = {
 /* What a trace logs as the board closes: PFIFO's interrupt and CACHE1 state, PGRAPH's interrupts, context, VALID,
    notifier and FIFO, the DMA interrupt, and the surfaces. */
 static const uint32_t nv3_trace_registers[] = {
-    0x2100,   0x2140,   0x3280,   0x3284,   0x3210,   0x3270,   0x3240,   0x400100, 0x400104, 0x400140, 0x400190,
+    0x2100, 0x2140, 0x3280, 0x3284, 0x3210, 0x3270, 0x3240, 0x400100, 0x400104, 0x400140, 0x400190,
     0x400194, 0x400508, 0x400684, 0x4006a4, 0x401100, 0x400630, 0x400634, 0x400638, 0x40063c, 0x400650, 0x400654,
     0x400658, 0x40065c, 0x4006a8, 0
 };
@@ -104,8 +114,8 @@ static const uint32_t nv3_trace_registers[] = {
     .pci_max_latency     = 1,                             \
     .pci_subsystem_alias = 0x40,                          \
     .pci_rom_shadow      = 0,                             \
+    .pci_vga_enable      = 0,                             \
     .pbus_mirror_size    = 0x100,                         \
-    .pbus_post           = 0,                             \
     .pbus_intr           = 1,                             \
     .prom_base           = 0x110000,                      \
     .prom_window         = 0x10000,                       \
@@ -116,7 +126,6 @@ static const uint32_t nv3_trace_registers[] = {
                                                           \
     .pmc_interrupts        = nv3_pmc_interrupts,          \
     .pmc_soft_intr         = 1,                           \
-    .pmc_intr_line         = 1,                           \
     .pmc_enable_reset      = 0x11111111,                  \
     .pmc_resets            = 1,                           \
     .strap_override        = 0,                           \
@@ -128,9 +137,11 @@ static const uint32_t nv3_trace_registers[] = {
     .pfb_config_reset      = 0x1114,                      \
     .pfb_cstatus           = 0,                           \
     .pfb_refctrl           = 0,                           \
+    .pfb_wr_prot           = 0,                           \
     .pfb_boot_writable     = 1,                           \
                                                           \
-    .crtc_lock              = 1,                          \
+    .crtc_lock              = NV_CRTC_LOCK_SR06,          \
+    .vga_ramin_window       = 0,                          \
     .crtc_timing_extensions = 1,                          \
     .crtc_scanline          = 1,                          \
     .ddc                    = 1,                          \
@@ -138,7 +149,6 @@ static const uint32_t nv3_trace_registers[] = {
     .rma_in                 = nv3_rma_in,                 \
     .rma_out                = nv3_rma_out,                \
     .pcrtc_config_mask      = 0,                          \
-    .crystal                = 14318180,                   \
     .core_from_mpll         = 1,                          \
     .pll_reset              = { 0, 0x17e09, 0x23f09, 0 }, \
     .pll_select_vpll        = 1,                          \
@@ -151,8 +161,8 @@ static const uint32_t nv3_trace_registers[] = {
     .pvideo                 = &nv4_pvideo,                \
     .trace_registers        = nv3_trace_registers,        \
                                                           \
-    .graph_pipes            = 1,                          \
-    .graph_tmus_per_pipe    = 1,                          \
+    .graph_pipes         = 1,                             \
+    .graph_tmus_per_pipe = 1,                             \
                                                           \
     .fifo_channels    = 128,                              \
     .fifo_cache1_free = 31

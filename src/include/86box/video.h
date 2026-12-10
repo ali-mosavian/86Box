@@ -111,12 +111,18 @@ typedef struct video_timings_t {
     void                  *wait_states_priv;
 } video_timings_t;
 
+/* The pixels a line can start left of its buffer: a VGA pel pan draws its first pixels there (svga x_add =
+   left_overscan - scrollcache, with no left overscan), 8 at most in a 9-dot text mode, doubled at the half dot clock.
+   create_bitmap keeps that many before line 0, so the first line has them too. */
+#define BITMAP_GUARD 16
+
 // All bitmaps (including buffer32 and target_buffer) follow the 0xXXRRGGBB format, DWORD-wise.
 typedef struct bitmap_t {
     int       w;
     int       h;
     uint32_t *dat;
     uint32_t *line[2112];
+    int       guard; /* pixels writable before line 0: BITMAP_GUARD from create_bitmap, 0 in one made elsewhere */
 } bitmap_t;
 
 typedef struct rgb_t {

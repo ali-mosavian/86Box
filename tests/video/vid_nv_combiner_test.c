@@ -87,7 +87,7 @@ test_fields(void)
     regs.final[1]        = 0x02030480;
     nv10_combiner_decode(&regs, &rc);
 
-    CHECK(rc.stages == GFX3D_RC_STAGES, "stages %u from 3", rc.stages);
+    CHECK(rc.stages == 2, "stages %u from 3, NV10 having two", rc.stages);
     CHECK(same_input(rc.stage[1].rgb.a, GFX3D_RC_SECONDARY, 0, GFX3D_RC_SIGNED_NEGATE), "A");
     CHECK(same_input(rc.stage[1].rgb.b, GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_INVERT), "B");
     CHECK(same_input(rc.stage[1].rgb.c, GFX3D_RC_ZERO, 0, GFX3D_RC_EXPAND_NORMAL), "C, no register 6");
@@ -110,6 +110,10 @@ test_fields(void)
     CHECK(same_input(rc.final.f, GFX3D_RC_FOG, 0, GFX3D_RC_UNSIGNED_IDENTITY), "final F");
     CHECK(same_input(rc.final.g, GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY), "final G");
     CHECK(rc.final.clamp_sum, "clamp sum");
+    CHECK(rc.mux_lsb, "RC_OUT_RGB(1) bit 27 clear: the mux tests the lowest bit");
+    regs.output_color[1] |= 1u << 27;
+    nv10_combiner_decode(&regs, &rc);
+    CHECK(!rc.mux_lsb, "bit 27 set: the mux tests the top bit");
 }
 
 /* A stage writes no constant, fog or zero register, nor one NV10 lacks. */
@@ -126,13 +130,12 @@ test_unwritable_registers(void)
     CHECK(rc.stage[0].rgb.sum_out == GFX3D_RC_ZERO, "register 11 written");
 }
 
-/* The primary colour (200, 100, 50) times constant 0 (255, 128, 0) into spare 0, drawn with the primary alpha. */
-static void
-test_draw(void)
+/* A pixel of `regs` drawn over primary colour (200, 100, 50), alpha 255, and specular colour (10, 20, 30). */
+static uint32_t
+draw_pixel(const nv10_combiner_t *regs)
 {
     static uint8_t       vram[SIZE * SIZE * 4];
-    const gfx3d_memory_t mem  = { vram, sizeof(vram), NULL, 0, NULL, NULL };
-    nv10_combiner_t      regs = { 0 };
+    const gfx3d_memory_t mem = { vram, sizeof(vram), NULL, 0, NULL, NULL };
     gfx3d_state_t        st;
     gfx3d_vertex_t       v[3];
     static const float   corner[3][2] = {
@@ -142,31 +145,69 @@ test_draw(void)
     };
     uint32_t pixel;
 
-    regs.input_color[0]  = 0x04010000;
-    regs.output_color[0] = 0xc0;
-    regs.output_color[1] = 1u << 28;
-    regs.constant[0]     = 0x00ff8000;
-    regs.final[0]        = 0x0c;
-    regs.final[1]        = 0x1400;
     gfx3d_state_reset(&st);
     st.color_format       = GFX3D_FMT_ARGB8888;
     st.color_buffer.pitch = SIZE * 4;
     st.clip_right         = SIZE;
     st.clip_bottom        = SIZE;
     st.register_combine   = 1;
-    nv10_combiner_decode(&regs, &st.register_combiner);
+    nv10_combiner_decode(regs, &st.register_combiner);
     memset(v, 0, sizeof(v));
     for (int i = 0; i < 3; i++) {
-        v[i].x      = corner[i][0];
-        v[i].y      = corner[i][1];
-        v[i].attr.a = 255.0f;
-        v[i].attr.r = 200.0f;
-        v[i].attr.g = 100.0f;
-        v[i].attr.b = 50.0f;
+        v[i].x       = corner[i][0];
+        v[i].y       = corner[i][1];
+        v[i].attr.a  = 255.0f;
+        v[i].attr.r  = 200.0f;
+        v[i].attr.g  = 100.0f;
+        v[i].attr.b  = 50.0f;
+        v[i].attr.sr = 10.0f;
+        v[i].attr.sg = 20.0f;
+        v[i].attr.sb = 30.0f;
     }
     gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
     memcpy(&pixel, vram, sizeof(pixel));
+    return pixel;
+}
+
+/* The primary colour times constant 0 (255, 128, 0) into spare 0, drawn with the primary alpha. */
+static void
+test_draw(void)
+{
+    nv10_combiner_t regs = { 0 };
+    uint32_t        pixel;
+
+    regs.input_color[0]  = 0x04010000;
+    regs.output_color[0] = 0xc0;
+    regs.output_color[1] = 1u << 28;
+    regs.constant[0]     = 0x00ff8000;
+    regs.final[0]        = 0x0c;
+    regs.final[1]        = 0x1400;
+    pixel                = draw_pixel(&regs);
     CHECK(pixel == 0xffc83200, "pixel %08x", pixel);
+}
+
+/* RC_FINAL1 bit 5, spare 0's colour inverted for the final stage: read alone, and in the sum with the specular
+   colour (input 0Eh), where PGRAPH puts 55h's last complement (pgraph_celsius_icmd) and the TNT adds the specular
+   colour to the complemented colour. The primary colour into spare 0. */
+static void
+test_spare0_inverted(void)
+{
+    nv10_combiner_t regs = { 0 };
+    uint32_t        pixel;
+
+    regs.input_color[0]  = 0x04200000;
+    regs.output_color[0] = 0xc0;
+    regs.output_color[1] = 1u << 28;
+    regs.final[0]        = 0x0c;
+    regs.final[1]        = 0x1420;
+    pixel                = draw_pixel(&regs);
+    CHECK(pixel == 0xff379bcd, "spare 0 alone: pixel %08x", pixel);
+    regs.final[0] = 0x0e;
+    pixel         = draw_pixel(&regs);
+    CHECK(pixel == 0xff41afeb, "spare 0 plus the specular colour: pixel %08x", pixel);
+    regs.final[0] = 0x2c;
+    pixel         = draw_pixel(&regs);
+    CHECK(pixel == 0xffc86432, "spare 0 read inverted, inverted again: pixel %08x", pixel);
 }
 
 int
@@ -176,6 +217,7 @@ main(void)
     test_fields();
     test_unwritable_registers();
     test_draw();
+    test_spare0_inverted();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? 1 : 0;

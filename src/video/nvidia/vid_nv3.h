@@ -1,12 +1,24 @@
 /*
- * 86Box NVIDIA RIVA 128 (NV3) state and prototypes: the engines only NV3 has.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA 128 (NV3) state and prototypes: the engines only
+ *          NV3 has.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_NV3_H
 #define VIDEO_NV3_H
 
 #include <stdint.h>
 #include <86box/gfx3d.h>
+#include "vid_nv_runout.h"
 
 struct nv_t;
 
@@ -104,13 +116,21 @@ enum {
 #define NV3_INTR_INVALID        (1u << 0)
 #define NV3_INTR_CONTEXT_SWITCH (1u << 4)
 #define NV3_INTR_VBLANK         (1u << 8)
+#define NV3_INTR_XY_RANGE       (1u << 12)
+#define NV3_INTR_MISSING        (1u << 16)
+#define NV3_INTR_FORMAT         (1u << 20)
+#define NV3_INTR_CLIP_SW        (1u << 24)
 #define NV3_INTR_NOTIFY         (1u << 28)
-#define NV3_INVALID_METHOD      (1u << 0)
-#define NV3_INVALID_DATA        (1u << 4)
-#define NV3_INVALID_DOUBLE      (1u << 12)
-#define NV3_INVALID_SWITCH      (1u << 16) /* a notify was pending at an object switch */
-#define NV3_STATUS_BUSY         (1u << 0)
-#define NV3_STATUS_NOTIFY       (1u << 8)
+/* The interrupts of the checks before a draw, which suppress it */
+#define NV3_INTR_DRAW_CHECK (NV3_INTR_XY_RANGE | NV3_INTR_MISSING | NV3_INTR_FORMAT | NV3_INTR_CLIP_SW)
+#define NV3_DMA_INTR_NOTIFY (1u << 16) /* an M2MF buffer notify that awakens */
+#define NV3_DMA_CONTINUE    0x1200     /* written 1, PGRAPH goes on after a buffer notify's interrupt */
+#define NV3_INVALID_METHOD  (1u << 0)
+#define NV3_INVALID_DATA    (1u << 4)
+#define NV3_INVALID_DOUBLE  (1u << 12)
+#define NV3_INVALID_SWITCH  (1u << 16) /* a notify was pending at an object switch */
+#define NV3_STATUS_BUSY     (1u << 0)
+#define NV3_STATUS_NOTIFY   (1u << 8)
 
 /* PGRAPH classes, as RAMHT contexts name them */
 #define NV3_CLASS_BETA     0x01u
@@ -268,16 +288,16 @@ enum {
 /* vid_nv3_pfifo.c: the caches, the error log in RAMRO and the channel contexts in RAMFC, the DMA pusher feeding
    CACHE1. CACHE1's pointers are Gray codes. */
 typedef struct {
-    uint32_t wait_retry, intr, intr_enable, config_0;
-    uint32_t ramht, ramfc, ramro, runout_put, runout_get;
-    uint32_t caches, cache_error;
-    uint32_t cache0_push0, cache0_channel, cache0_put, cache0_get, cache0_pull0;
-    uint32_t cache0_context, cache0_address, cache0_data;
-    uint32_t cache1_push0, cache1_push1, cache1_put, cache1_get, cache1_pull0, cache1_pull1;
-    uint32_t cache1_context[8];
-    uint32_t cache1_address[NV3_CACHE1_ENTRIES], cache1_data[NV3_CACHE1_ENTRIES];
-    uint32_t cache1_dma[9]; /* 3218h-3238h: DMA state, control, count, get, target, TLB tag and PTE, page table */
-    int      cache1_runout; /* the current channel ran out into RAMRO */
+    uint32_t    wait_retry, intr, intr_enable, config_0;
+    uint32_t    ramht, ramfc;
+    nv_runout_t runout; /* RAMRO */
+    uint32_t    caches;
+    uint32_t    cache0_push0, cache0_channel, cache0_put, cache0_get, cache0_pull0;
+    uint32_t    cache0_context, cache0_address, cache0_data;
+    uint32_t    cache1_push0, cache1_push1, cache1_put, cache1_get, cache1_pull0, cache1_pull1;
+    uint32_t    cache1_context[8];
+    uint32_t    cache1_address[NV3_CACHE1_ENTRIES], cache1_data[NV3_CACHE1_ENTRIES];
+    uint32_t    cache1_dma[9]; /* 3218h-3238h: DMA state, control, count, get, target, TLB tag and PTE, page table */
 } nv3_fifo_t;
 
 /* A DMA object: its instance, flags and limit; ok unless the instance is 0. */
@@ -286,11 +306,19 @@ typedef struct {
     int      ok;
 } nv3_dma_t;
 
+/* The interrupt a notifier raises once written: none (write only), PGRAPH's NOTIFY for a 104h notify, or DMA_INTR
+   bit 16 for an M2MF buffer notify. */
+typedef enum {
+    NV3_AWAKEN_NONE,
+    NV3_AWAKEN_NOTIFY,
+    NV3_AWAKEN_BUFFER
+} nv3_awaken_t;
+
 /* A notifier PGRAPH writes once its work completes. */
 typedef struct {
-    uint32_t instance;
-    unsigned slot;
-    int      interrupt;
+    uint32_t     instance;
+    unsigned     slot;
+    nv3_awaken_t awaken;
 } nv3_completion_t;
 
 /* vid_nv3_pgraph.c: the register file, and work that takes guest time: PGRAPH is busy until `deadline` and holds
@@ -298,45 +326,25 @@ typedef struct {
 typedef struct {
     uint32_t         regs[0x800];
     uint32_t         previous_context; /* CTX_SWITCH before the current method's object switch */
-    unsigned         vertices;         /* since the start of a polyline or mesh */
-    int              line_end;         /* a LINE or LINE32 pair ended in vertex 1 */
     uint64_t         deadline;         /* ns; 0: idle */
     uint32_t         busy;             /* STATUS bits */
     nv3_completion_t completions[2];   /* a method may complete an M2MF buffer and its object */
     unsigned         completion_count;
-    double           now; /* ns of guest time */
+    int              notify_trapped; /* the pending notify went with a trapped method: the next one drops it */
+    int              buffer_wait;    /* a buffer notify's interrupt holds PGRAPH until DMA_CONTINUE */
+    double           now;            /* ns of guest time */
     uint64_t         now_tsc;
     int              untimed; /* the work takes no time, as tests run it */
 } nv3_graph_t;
 
-/* vid_nv3_classes.c: how an image streams in: its pixels, or its bits, at the cursor (cx, cy) of w_in x h_in from
-   (x, y), those inside w_out drawn; a stretched image is held whole until its last pixel. */
+/* vid_nv3_classes.c: how an image's data words draw: as pixels, as bits (clear ones drawn or not), or stretched.
+   The image streams in through PGRAPH's registers. */
 enum {
-    NV3_IMAGE_NONE,
     NV3_IMAGE_COLOR,
     NV3_IMAGE_MONO_TRANSPARENT,
     NV3_IMAGE_MONO_OPAQUE,
     NV3_IMAGE_STRETCHED
 };
-
-typedef struct {
-    unsigned  kind;
-    int       x, y;
-    int       w_in, h_in, w_out, h_out;
-    int       cx, cy;
-    int       noclip;
-    int32_t   dx_du, dy_dv; /* stretched: 12.20 */
-    int32_t   fx, fy;       /* and 12.4 */
-    uint32_t *pixels;
-    unsigned  pixel_count, pixel_capacity;
-} nv3_image_t;
-
-/* The parameters of the classes that reach memory, which have no registers of their own. */
-typedef struct {
-    uint32_t out_point, out_size, du_dx, dv_dy;
-    uint32_t src_size, src_pitch, src_offset[3], src_point;
-    uint32_t itm_point, itm_size, itm_pitch;
-} nv3_transfer_t;
 
 /* vid_nv_d3d.c: the gfx3d state of D3D0 (class 17h) but for its surfaces and texels, translated again when a
    register it comes from changes. */
@@ -348,20 +356,12 @@ typedef struct {
     uint32_t      level_offset[GFX3D_MAX_LEVELS]; /* from the texture's first texel */
 } nv3_d3d_t;
 
+/* NV3's own engines; PRM is a register file the driver and BIOS keep values in. */
 typedef struct {
-    uint32_t       color0; /* the bitmap and GDI colour 0 as written */
-    nv3_image_t    image;
-    nv3_transfer_t transfer;
-} nv3_classes_t;
-
-/* NV3's own engines; PRM and PME are register files the driver and BIOS keep values in. */
-typedef struct {
-    uint32_t      prm[0x400]; /* PRM, 4000h-4FFFh */
-    uint32_t      pme[0x400]; /* PME, 200000h-200FFFh; 200100h is its interrupt, 200140h the enable */
-    nv3_fifo_t    fifo;
-    nv3_graph_t   graph;
-    nv3_classes_t classes;
-    nv3_d3d_t     d3d;
+    uint32_t    prm[0x400]; /* PRM, 4000h-4FFFh */
+    nv3_fifo_t  fifo;
+    nv3_graph_t graph;
+    nv3_d3d_t   d3d;
 } nv3_state_t;
 
 #endif

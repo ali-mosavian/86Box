@@ -1,6 +1,17 @@
 /*
- * 86Box NVIDIA NV3 to NV15 RAMDAC (PRAMDAC): PLLs, general control and NV3's video interrupt.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 RAMDAC (PRAMDAC): PLLs, general control and
+ *          NV3's video interrupt.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -12,12 +23,15 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
+/* The PLLs' reference, from the straps: 14.318 MHz with bit 6 set, 13.5 MHz clear (envytools pstraps.rst;
+   xf86-video-nv nv_setup.c reads it so). */
 static double
 nv_pramdac_pll_frequency(const nv_t *d, uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
-    const unsigned p = (coefficients >> 16) & 7;
-    return m ? (double) d->chip->crystal * n / (m << p) : 0.0;
+    const unsigned p       = (coefficients >> 16) & 7;
+    const double   crystal = (d->strap & NV3_PEXTDEV_STRAP_CRYSTAL) ? 14318180.0 : 13500000.0;
+    return m ? crystal * n / (m << p) : 0.0;
 }
 
 /* NVPLL, or MPLL on a chip without one: the core clock in Hz, or 0 while the PLL is unset. */
@@ -66,10 +80,18 @@ nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->pvideo == &nv4_pvideo && nv4_pvideo_owns(addr))
         return nv4_pvideo_read(d, addr);
     switch (addr) {
-        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
-        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
-        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
-        default: return 0;
+        case NV4_PRAMDAC_PLL_LOCK:
+            return d->chip->pll_locked;
+        case NV10_PRAMDAC_GENERAL:
+            return d->ramdac_general;
+        case NV4_PRAMDAC_TEST_CONTROL:
+            return d->ramdac_test_control;
+        case NV10_PRAMDAC_FP_TG_CONTROL:
+            return d->fp_tg_control;
+        case NV10_PRAMDAC_FP_DEBUG_0:
+            return d->fp_debug_0;
+        default:
+            return nv_kept_read(d, addr);
     }
 }
 
@@ -107,6 +129,13 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
                 nv_vga_recalctimings(d);
             }
             break;
+        case NV4_PRAMDAC_TEST_CONTROL:
+            // Bit 16 powers the DAC down: no picture (nouveau nvreg.h). Bit 28, the test-level sense, reads 0.
+            if (d->chip->pramdac_test_control) {
+                d->ramdac_test_control = value & d->chip->pramdac_test_control;
+                nv_vga_recalctimings(d);
+            }
+            break;
         case NV10_PRAMDAC_FP_TG_CONTROL:
             if (d->chip->flat_panel)
                 d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
@@ -115,7 +144,9 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
             if (d->chip->flat_panel)
                 d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
             break;
-        default: break;
+        default:
+            nv_kept_write(d, addr, value);
+            break;
     }
 }
 

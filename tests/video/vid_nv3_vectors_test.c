@@ -28,10 +28,27 @@
  *
  *          30 line and LIN vectors draw a polyline point after a LINE or
  *          LINE32 pair, which the oracle took as a new start; they hold
- *          what this core draws from the pair's end on.
+ *          what this core draws from the pair's end on. Since the vertex
+ *          index and the slots holding a vertex follow envytools (a
+ *          polyline or mesh vertex draws only with VALID bit 21 and the
+ *          other slots held, else the missing-data interrupt; a mesh goes
+ *          on from a triangle), 82 line, LIN and triangle vectors hold
+ *          what this core draws; and one bitmap vector, whose Y16 colour
+ *          0 now comes from BITMAP_COLOR_0.
  *          The state digests were regenerated ("states" mode) when the
  *          core clock moved from a fixed 100 MHz to MPLL's 100.227 MHz:
- *          the run checks that no drawing digest changed.
+ *          the run checks that no drawing digest changed. They were
+ *          regenerated again when M2MF's buffer notify moved to DMA_INTR
+ *          bit 16, which the replay acknowledges as grDmaService does,
+ *          when SIFM and ITM moved their parameters into PGRAPH's
+ *          registers, when ITM's size moved to vertex 3, and when the
+ *          image stream moved into PGRAPH's registers. Four line, LIN
+ *          and triangle vectors hold no notify record where the draw
+ *          check refused a draw (left pending for grService).
+ *          16 Direct3D targets, point sampled with CONFIG's interpolator
+ *          0 or 1, hold what this core draws since ZOH_MS (0) moved to
+ *          Direct3D's texel grid and ZOH (1) to the centred one; the
+ *          oracle had them the other way round.
  *          The vectors (nv3_vectors.h) were recorded from the C++ NV3
  *          core that drew every pixel itself, from seeded random method
  *          streams of every 2D class: rectangles, points, lines,
@@ -168,6 +185,13 @@ settle(nv3_rig_t *r, uint64_t *state)
     *state = mix(*state, wakeup);
     if (wakeup)
         nv3_rig_run_to(r, nv3_rig_now(r) + wakeup);
+    // A buffer notify that awakens: grDmaService acks DMA_INTR bit 16 and lets PGRAPH go on.
+    if (rd(r, PGRAPH_DMA_INTR) & PGRAPH_DMA_INTR_NOTIFY) {
+        *state = mix(*state, PGRAPH_DMA_INTR_NOTIFY);
+        *state = mix(*state, rd(r, PGRAPH_TRAPPED_ADDR));
+        wr(r, PGRAPH_DMA_INTR, PGRAPH_DMA_INTR_NOTIFY);
+        wr(r, PGRAPH_DMA_CONTINUE, 1);
+    }
     if (intr) {
         *state = mix(*state, intr);
         *state = mix(*state, rd(r, PGRAPH_INVALID));
@@ -363,7 +387,8 @@ main(int argc, char **argv)
 {
     states         = argc > 1 && !strcmp(argv[1], "states");
     const int d3d0 = argc > 1 && !strcmp(argv[1], "d3d0");
-    const int ran  = states ? run_2d() + run_d3d0() : d3d0 ? run_d3d0() : run_2d();
+    const int ran  = states ? run_2d() + run_d3d0() : d3d0 ? run_d3d0()
+                                                           : run_2d();
 
     if (failures)
         fprintf(stderr, "%d of %d vectors failed\n", failures, ran);

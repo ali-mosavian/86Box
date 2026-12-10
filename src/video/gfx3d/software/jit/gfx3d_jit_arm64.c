@@ -375,8 +375,8 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     color_unit = !gfx3d_jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
     nunits     = gfx3d_jit_pixel_units(st, &comb, units);
     for (unsigned int i = 0; i < nunits; i++) {
-        reads_depth |= gfx3d_jit_unit_reads(units[i], GFX3D_SOURCE_DEPTH);
-        reads_fog |= gfx3d_jit_unit_reads(units[i], GFX3D_SOURCE_FOG);
+        reads_depth |= gfx3d_unit_reads(units[i], GFX3D_SOURCE_DEPTH);
+        reads_fog |= gfx3d_unit_reads(units[i], GFX3D_SOURCE_FOG);
     }
     /* the attribute vectors a pixel reads: z r g b and a sr sg sb, fog s0 t0 w0 for fog or a stage, s1 t1 w1 */
     vectors = (st->textures > 1) ? 4 : ((st->textures || reads_fog) ? 3 : 2);

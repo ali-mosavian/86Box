@@ -49,8 +49,11 @@ Binding copies no state. PGRAPH keeps one copy of each piece of 2D state: one
 user clip rectangle, one ROP, one pattern, one beta, one BETA4, one chroma key
 and one set of surfaces. A context object's methods write that copy directly.
 Two ROP objects therefore share the ROP register: the last `43h:0300h`
-written wins, whichever object is bound. Context switching between channels
-saves and restores the copy (PGRAPH chapter).
+written wins, whichever object is bound. The source classes keep their own
+methods' values (colours, points, sizes, clips, an image's progress) in PGRAPH
+registers too, not in the object: two objects of a class in one channel share
+them ([Where the shared state lives](#where-the-shared-state-lives)). Context
+switching between channels saves and restores all of it (PGRAPH chapter).
 
 NV15 accepts two styles of source object. NV1/NV3-style classes (`1Ch`–`1Fh`,
 `21h`, `36h`, `37h`, `4Bh`) bind separate destination and source surface
@@ -110,6 +113,88 @@ Bind offsets of the NV5-style source objects, DVD and M2MF:
 | `39h` | `0180h` | — | — | — | — | — | — | — | `0184h` input, `0188h` output |
 
 The NV1/NV3-style binds are listed with each class below.
+
+### What the resource managers let a channel hold
+
+NVIDIA's resource managers refuse some classes in a channel that already
+holds another, whatever PGRAPH could do with both. XP 29.57's `grCreateObj`
+keeps a bit per channel for a slot that a class's declaration names, and
+refuses a class whose slot is taken. The class programs (nvclass, one channel)
+saw these, with the status each RM returns:
+
+| Refused | While the channel holds | 3.68 | 5.32 | 6.50 | 71.84, 71.86, 71.89, 72.14 |
+| --- | --- | --- | --- | --- | --- |
+| `58h` | `42h` | 5 | 5 | 6 | `02010106h` |
+| `17h`, `18h` | `57h`, `44h` | — | — | 6 | `02010106h` |
+| `5Bh` | `42h` and `5Ah` | taken | — | 6 | `02010106h` |
+| `88h` | `38h` | — | 5 | 6 | `02010106h` |
+| a second `38h` | `38h` | 5 | — | — | — |
+| `93h` | `5Ah` | — | 5 | 6 | `02010106h` |
+| `53h` | `93h` | — | 5 | 6 | `02010106h` |
+
+The last column holds what any of those RMs returned (`17h` and `18h` were
+tried on 71.84 and 72.14 only). Those RMs keep, per channel, one bit for each
+kind of context object and refuse a second object of a kind with
+`02010106h`, whatever its handle; the free clears the bit (Linux 71.86
+`nv004150rm`, `nv004152rm`, with one class-to-kind map per chip family,
+`nv004046rm`-`nv004048rm`). The kinds: `12h`; `72h`; `17h`, `57h`; `18h`,
+`44h`; `19h`; `43h`; `38h`, `88h`; `42h`, `58h`, `59h`, `62h`; `53h`, `5Ah`,
+`5Bh`, `93h`; `52h`, `9Eh`. It is not a resource running out: each of the 91
+`02010106h` refusals of a full class-program run (NV4 to NV15, Win98, XP and
+Linux) came while the channel held an object of the same kind, and with each
+case's objects freed when it ends only cases that ask for two of a kind are
+refused (`1Fh` blits with `58h` and `59h`, `48h` with `5Ah` and `5Bh`). Those
+cases now free the first surface once it is bound: the bind and the surface's
+PGRAPH state stay, the free clears the kind bit, and none is refused. On
+the GeForce 256, 3.68 gives `93h` beside `5Ah` and `5Bh`, and `53h` beside
+`93h`. `42h` is refused once `58h` exists, too
+(3.68, status 5). The 71.x and 72.x RMs refuse `66h`
+and `76h` with `0Bh`, as they refuse every class their lists leave out
+(below); 3.68, 5.32 and 6.50 allocate them. A case that needs
+the NV1-style surfaces or the other DVD class runs in a channel of its own
+or frees the conflicting object first.
+
+No RM grants classes `80h`-`87h` in a channel: to the RMs they are devices
+(NV01_DEVICE_0-7). 3.37, 3.43, 3.68, 5.32 and 6.50 refuse them with 4, 71.84 with
+`0Bh` and Linux 71.86 with `08010108h`. On XP, 29.57 and later rewrite them
+before their RM sees the call: the display driver's allocation escape
+(`702Bh`) changes the class to `FFh` and writes its device reference through
+the caller's parameter pointer (`nv4_disp` 72.14 `38DE3h`-`38DFBh`, 71.89
+`38DC3h`-`38DDBh`). A null pointer stops Windows there: stop `1000008Eh`,
+`C0000005h` at `nv4_disp`+`28DF9h` with ECX 0 on 72.14, from the minidump. With a
+pointer, 72.14 and 71.89 return `1Dh`. So `85h`, `82h` and `87h`, the alternate IDs
+of `DEBUG_3` bit 16 ([PGRAPH](nvidia-nv15-pgraph.md#how-the-class-selects-behaviour)),
+cannot be reached through NVIDIA's drivers.
+
+The slots are per channel: two channels each hold a `38h` on every RM tried
+(3.68 and 6.50 on NV4, 71.84 on NV5, 71.89 on NV10, 5.32, 6.50 and 71.86 on
+NV15). A channel's DVD methods sent before another channel's DVD draw, and
+its `033Ch` OVERLAY_POINT sent after, still draw its own picture: the DVD state
+goes with the channel through the context switch (nvclass
+`38-chan-split-dvd`).
+
+Which classes a channel can hold at all is a list per chip family in each RM:
+32-bit words with the class in bits 15:0, the slot kind in 23:16 and the
+engine in 31:24 (29.57's `classBuildDB` builds its class database from them;
+its PDB names the HAL module descriptors that point at them). The lists were
+read from the 5.32, 6.50, 29.57, 30.82, 45.23 and 71.84 binaries and Linux
+71.86. 3.68 keeps one table of 20-byte records for every chip, which ends at
+`95h`. A class missing from the list is refused with the status each RM gives
+a class it does not know: 4 (3.68, 5.32), 5 (6.50), `0Bh` (71.84, 71.86; 71.89
+and 72.14 return the same, their binaries were not read). 3.68 refuses a class
+its table holds but the chip lacks with 5 (`56h` and `63h`-`66h` on NV4,
+`56h` on NV5). The nvclass `rm` census matches the lists on every cell:
+
+| Class | Left out of | Refused on |
+| --- | --- | --- |
+| `10h`, `11h`, `13h`, `15h` | every list | NV4-NV15, every RM |
+| `79h`, `98h`, `99h` | every list | NV4-NV15, every RM |
+| `9Eh` | every NV4-NV15 list: only the NV20 and later lists hold it (beside `97h` on NV20); NV10 and NV15 get `52h` | NV4-NV15, every RM |
+| `7Ch`, `96h`, `9Fh` | the NV4, NV5 and NV10 lists and 3.68's table; NV15's and later lists hold them | NV4, NV5, NV10 |
+| `63h`-`66h` | the NV4 lists; NV5's and later hold them | NV4 |
+| `36h`, `66h`, `76h` | every 71.84 and 71.86 list; 3.68 to 45.23 hold them | NV4-NV15 under 71.x and 72.x |
+
+The 71.x lists also drop `50h` and `51h`, which the census does not ask for.
 
 ### Object context words
 
@@ -330,7 +415,7 @@ Another value is a data error, and PGRAPH stores its bits 2:0 in word A bits
 
 | Value | Name | Inputs that must be bound | Result |
 | --- | --- | --- | --- |
-| 0 | SRCCOPY_AND | Surface | Source copy that discards source pixels whose alpha is 0. |
+| 0 | SRCCOPY_AND | Surface | Source copy that discards source pixels whose alpha is 0: an image's or a blit's. Solid and GDI colours have no alpha. |
 | 1 | ROP_AND | Surface, ROP, pattern | ROP3 of pattern, source and destination, then the chroma key test. |
 | 2 | BLEND_AND | Surface, beta | Source and destination mixed by the beta factor. |
 | 3 | SRCCOPY | Surface | Plain source copy. |
@@ -384,6 +469,15 @@ Under ROP_AND a monochrome pattern's BITMAP_COLOR whose alpha is 0 in the
 pattern's color format (`0300h`) stores nothing, whether or not the ROP reads
 P; into Y8 surfaces an A8R8G8B8 color's alpha is bits 15–8 (see [Model choices](#model-choices)).
 
+On a 16-bit surface a monochrome color reaches the pixel by the format
+`400830h` records for it (bits 13:8 for color 0, 21:16 for color 1), as a
+solid color does: an A8R8G8B8 color by its channels' top bits, R5G6B5 or
+X1R5G5B5; an A16R5G6B5 or X16A1R5G5B5 color into a surface of its own layout
+as it is. NVIDIA's drivers send `44h` colors that way, formats 1 and 2 at 16
+and 15 bits. `18h` widens its colors to A8R8G8B8 and records the object's
+format (envytools' `nv04_pgraph_set_pattern_mono_color_nv01`), so its format 3
+colors convert too. Into Y8 and 32-bit surfaces the color is stored as it is.
+
 ### Beta and BETA4
 
 Beta (`12h:0300h`) is a signed fixed-point number with one sign bit and 31
@@ -411,7 +505,7 @@ pipeline order. Binding NULL turns keying off.
 | Rectangle | Loaded by | MMIO | Applies to |
 | --- | --- | --- | --- |
 | User clip | `19h:0300h/0304h` | `40053Ch` X min, `400540h` Y min, `400544h` X max, `400548h` Y max | Source objects with `19h` bound (word A bit 13) |
-| Object clip | GDI CLIP_POINT methods, SIFC `0310h/0314h`, SIFM `0308h/030Ch` | `400560h`–`40056Ch` in the same order | That object's own drawing |
+| Object clip | GDI CLIP_POINT methods, SIFC `0310h/0314h`, SIFM `0308h/030Ch`, `7Bh` `030Ch/0310h` | `400560h`–`40056Ch` in the same order | That object's own drawing |
 | Surface bounds | PGRAPH; not documented for NV5-style classes | `400534h`, `400538h` (X and Y max) | All drawing |
 
 Each clip method first moves the current maximum corner into the minimum
@@ -420,7 +514,11 @@ size method adds the size to it. Sending POINT then SIZE gives the rectangle
 `[x, x+w) × [y, y+h)`; sending two points gives `[x0, x1) × [y0, y1)`. A
 pixel passes when `min <= coordinate < max` on both axes: the right and
 bottom edges are exclusive. Minimum registers hold signed 16-bit values and
-maximum registers signed 18-bit values.
+maximum registers signed 18-bit values. Both clips go through one clip vertex
+of the vertex RAM, 13 on NV4 and NV5 and 9 on the NV10 family, which keeps
+the corner a size adds to (envytools' `nv04_pgraph_set_clip`). `7Bh`'s clip
+methods load an axis each: data[15:0] the minimum, plus data[31:16] the
+maximum.
 
 ### Coordinates and fixed-point formats
 
@@ -485,8 +583,15 @@ while a notify is pending.
 | Color pattern | `44h:0400h`–`07FCh` | `400900h`–`4009FCh` |
 | Clips | see [Clipping](#clipping) | `400534h`–`40056Ch` |
 | Surfaces | surface objects | `400640h`–`4006A0h`, `400710h`, `400714h`, `400724h` |
-| M2MF | `39h:030Ch`–`0324h` | `401000h` offset in, `401004h` offset out, `401008h` line length, `40100Ch` line count and format, `400770h` pitches |
-| Scaled image and DVD formats | SIFM, DVD | `400778h`, `400774h` (nouveau register names) |
+| M2MF | `39h:030Ch`–`0324h` | `401000h` offset in, `401004h` offset out, `401008h` line length, `40100Ch` line count and format, `400770h` pitches (`400760h` on NV4 and NV5) |
+| Scaled image and DVD formats | SIFM, DVD | `400778h`, `400774h` (nouveau register names; `400768h`, `400764h` on NV4 and NV5) |
+| Solid colour | COLOR of `5Ch`–`5Eh`, `4Ah` groups A and B | `40050Ch` (`MISC32_0`) |
+| Points, sizes, image progress | point and size methods | the vertex RAM `400400h`–`4004FCh`, `400514h` (`XY_A`), `400510h`, `400570h` (`MISC24_0`, `_1`) |
+| Mesh vertices | `5Dh` vertices | `400508h` (`VALID1`) bits 6:4 |
+| Bitmap colours | `4Ah` COLOR0_E; COLOR1_C to _G | `400600h`; `40057Ch` (`MISC32_1`) |
+| Font, palette | `4Ah` FONT_F, FONT_G; `60h`/`64h:03F0h` | `401000h`, `401008h` (the font's glyph size) |
+| Index width | `60h`/`64h:03ECh` | `400774h` bits 5:0 |
+| Scaled image | SIFM `0310h`–`0408h` | vertices 0, 1, 3 and 4, `MISC32_0`, `MISC24_0`, `_1`, `400770h`, `400778h`, `401000h` |
 
 The [PGRAPH chapter](nvidia-nv15-pgraph.md) gives their fields, reset values
 and context-switch handling. A driver that restores a channel writes these
@@ -641,11 +746,14 @@ and destination may be the same memory: bind one `3Dh` object to both.
 
 Only IIFC (`60h`, `64h`), TFC (`7Bh`) and SIFM (`77h`, `63h`, `89h`) accept a
 swizzled surface at their SURFACE input; binding one sets word A bit 14.
-Other 2D classes raise DATA_ERROR for it only under DEBUG_3 bit 23 and set
-bit 14 all the same (envytools' MthdCtxSurf2D). An object with bit 14 draws
-into the swizzled surface, in its format (`400724h` bits 23:20) and inside
-its width and height: solids, lines, GDI, IFC, IIFC, SIFC, SIFM and blits
-alike, SIFM at any scale and filter.
+Other 2D classes take it, bit 14 too, only while DEBUG_3 bit 23 is clear;
+with the bit set it is a DATA_ERROR and the context cache keeps its word
+(NV5 has already written RAMIN's word A) (envytools' MthdCtxSurf2D). Every
+traced RM sets bit 23 (3.68 on NV5 `FAD4FF31h`, 6.50 on NV10 `F5DE0030h`),
+so there a `5Eh` bound to `52h` draws nothing (2D matrix runs). An object
+with bit 14 draws into the swizzled surface, in its format (`400724h` bits
+23:20) and inside its width and height: solids, lines, GDI, IFC, IIFC, SIFC,
+SIFM and blits alike, SIFM at any scale and filter.
 envytools does not model these draws and no traced driver makes them, so
 this is the model's choice; `2d:swizzled destinations` covers each class.
 envytools' model of `9Eh` stores format 0 on chips before NV20, and the
@@ -774,7 +882,7 @@ y + height)`.
 | `07FCh` | POINT_C | X `[15:0]`, Y `[31:16]` | Top-left. |
 | `0800h + 4*i`, i < 128 | MONOCHROME_COLOR1_C | 32 bits | 1 bits draw COLOR1_C; 0 bits leave the destination. |
 | `0BE4h`, `0BE8h` | CLIP_POINT0_E, CLIP_POINT1_E | As group B | Group E: opaque bitmap. |
-| `0BECh` | COLOR0_E | Color | Color of 0 bits. |
+| `0BECh` | COLOR0_E | Color | Color of 0 bits, into `MMIO 400600h`; sets VALID1 bit 17 and writes the object's format into `400830h` bits 7:0, but on NV5, where COLOR_FORMAT writes it. `4Bh`'s (`13ECh`) is widened by the format as the NV1 classes' colours: X24Y8 repeats Y and X17R5G5B5 moves each component to the top of 8, both with alpha 1, and X8R8G8B8 keeps 23:0 with alpha 1 (envytools' `MthdBitmapColor0`, `nv04_pgraph_set_bitmap_color_0_nv01`). |
 | `0BF0h` | COLOR1_E | Color | Color of 1 bits. |
 | `0BF4h` | SIZE_IN_E | W `[15:0]`, H `[31:16]` | Size of the bitmap in the data stream. |
 | `0BF8h` | SIZE_OUT_E | W `[15:0]`, H `[31:16]` | Size drawn. |
@@ -814,12 +922,22 @@ object's monochrome bit order. In group E, SIZE_IN gives the bitmap's row
 length in the stream and SIZE_OUT the drawn area; bits beyond SIZE_OUT are
 consumed but not drawn. Linux's driver pads each glyph row to a multiple of 8
 bits in SIZE_IN, sets SIZE_OUT to the real width, and sends the total rounded
-up to whole 32-bit words. Groups F and G read glyphs from DMA_FONTS starting
-at the FONT offset (envytools' MthdFont, MthdCharXyc and MthdCharCode). The
-layout of a glyph is not known: envytools leaves the character draws
-untested, and no traced driver sends them. A character without the state a
-draw needs (surface bound and set, a color format, VALID1 bit 22) draws
-nothing.
+up to whole 32-bit words. Group C's data draws through whichever size methods
+came last: NVIDIA's XP drivers (29.57, 6.50, 71.89) send group E's SIZE_IN,
+SIZE_OUT and POINT, then group C's data, the same padded rows, transparent,
+and never SIZE_C; the Windows 98 drivers (3.68, 5.32, 71.84) send SIZE_C and
+POINT_C (traced desktop boots). Groups F and G read glyphs from DMA_FONTS starting
+at the FONT offset (envytools' MthdFont, MthdCharXyc and MthdCharCode):
+glyph `i` at offset + (`i` << n), n FONT bits 31:28, a word of its width |
+its height << 16 and then its rows of width bits end to end, in the object's
+monochrome bit order. Set bits draw COLOR1 through the object's clip, as
+group C's do. envytools leaves the character draws untested; the layout is
+the one the NT4 driver's `_NV4_DrawFastGlyphs` writes (slots of 128 bytes,
+FONT `7xxxxxxxh`, the width rounded up to 8, GDI's glyph bits copied after
+the word) and `NV4DmaPushTextOut` draws from with FONT_F and
+CHARACTER_COLOR1_F, the clip and color sent through group C's methods. A
+character without the state a draw needs (surface bound and set, a color
+format, VALID1 bit 22) draws nothing.
 
 ### `5Fh`, `9Fh` and `1Fh` blit
 
@@ -834,7 +952,7 @@ A blit copies a rectangle between two surfaces of the bound surface pair.
 | `0128h` | FLIP_MAX (`9Fh`) | 0–7 | Number of buffers (modulus), bits 18:16. |
 | `012Ch` | FLIP_INCR_WRITE (`9Fh`) | Any | Write index + 1, wrapping to 0 at the modulus. |
 | `0130h` | FLIP_WAIT (`9Fh`) | Any | Holds the FIFO while the read index equals the write index. |
-| `0134h` | FLIP_HEAD_INCR_READ (`9Fh`) | Head | Head 0: read index + 1, wrapping at the modulus. Another head: no effect. |
+| `0134h` | FLIP_HEAD_INCR_READ (`9Fh`) | Head | Head 0: read index + 1, wrapping at the modulus, at the head's next vertical blank. Another head: no effect. |
 | `0184h` | COLOR_KEY | `5Fh`, `9Fh`: `57h`; `1Fh`: `17h` | On the TNT and TNT2, `1Fh` binds `57h` (envytools' MthdCtxChroma). |
 | `0188h` | CLIP | `19h` | User clip applies to destination pixels. |
 | `018Ch` | PATTERN | `5Fh`, `9Fh`: `44h`; `1Fh`: `18h` | |
@@ -953,13 +1071,38 @@ SIFC has no CLIP input: it clips with its own CLIP_POINT and CLIP_SIZE.
 X8R8G8B8 words into a Y8 surface carry four 8-bit pixels, as for IFC:
 Detonator 30.82 for Win9x draws its 8 bpp desktop that way on the TNT2.
 Source pixel `(u, v)` covers the destination region from
-`POINT + (u*DX_DS, v*DY_DT)` to `POINT + ((u+1)*DX_DS, (v+1)*DY_DT)`. For 2×
-horizontal and 1× vertical, write `00200000h` and `00100000h`.
+`POINT + (u*DX_DS, v*DY_DT)` to `POINT + ((u+1)*DX_DS, (v+1)*DY_DT)`: the
+pixels whose centres lie from the lesser end to before the greater. The
+drivers write DX_DS and DY_DT as `(dst << 20) / src + 1` (XP 29.57's
+`bltSlowStoVBlt`, Win9x 30.82's DirectDraw, 3DMark2000's `00100001h`), so
+an unstretched blit steps a little over 1.0; under the centres each pixel
+lands in place, where the left edges took two columns and rows for the
+first pixel and moved the image right and down by one. The NV.2D stretch
+vectors were recorded again for this rule: run under both rules, 194 of
+300 changed (47735 pixels), each pixel where a texel boundary lies in its
+left half and nowhere else; mirrored on both axes at the drivers' steps,
+none changes. For 2×
+horizontal and 1× vertical, write `00200000h` and `00100000h`. A negative
+step mirrors: the pixels run leftwards or upwards from POINT, so with
+`FFF00000h` and POINT at the right edge (exclusive) the image comes out
+reversed in place. A step of 0 covers nothing. XP 29.57's
+`bltSlowStoVBlt` mirrors blits from system memory that way
+(DDBLTFX_MIRRORLEFTRIGHT and _MIRRORUPDOWN): DX_DS `-((dstW << 20) / srcW
++ 1)` and POINT one past the right edge (the bottom edge for DY_DT), the
+clip the destination rectangle, the pixels sent to `0400h` in runs of up
+to 63 words. Where that point puts the first column on hardware is open:
+under the model's rule it shifts the image right by one pixel, the
+first column clipped and the last left as it was.
 
 #### `7Bh` texture from CPU (TFC)
 
 TFC uploads texels into a swizzled surface (`52h`) or a linear surface pair
-(`62h`). It has no pixel operations: texels are stored as given.
+(`62h`). It has no pixel operations: texels are stored as given into a
+surface of their size or a Y surface, and convert by channels as image pixels
+do into a surface of the other size (16-bit texels into a 32-bit surface or
+back). envytools' `nv04_pgraph_formats` gives `7Bh` on the NV10 family the
+source and surface format pair of the IFC classes; its TFC tests stop at the
+methods, so the converted values are the model's, as for images.
 
 | Method | Name | Data | Effect |
 | --- | --- | --- | --- |
@@ -1026,7 +1169,7 @@ index 4.
 | `0184h` | DMA_OVERLAY | Handle of `02h`, `3Dh`, `30h` | Subpicture memory. |
 | `0188h` | DMA_IMAGEIN | Handle of `02h`, `3Dh`, `30h` | Input image memory. |
 | `018Ch` | DMA_IMAGEOUT | Handle of `03h`, `3Dh`, `30h` | Output memory (surface index 4). |
-| `0300h` | IMAGEOUT_POINT | Point; X even | |
+| `0300h` | IMAGEOUT_POINT | Point; X even | A negative point is clipped at the surface's origin, as SIFM's: the two take the point through one method (envytools' MthdSifmXy stores it with its clip status). |
 | `0304h` | IMAGEOUT_SIZE | Size; W even | |
 | `0308h` | IMAGEOUT_FORMAT | Pitch `[15:0]`, color `[31:16]`: 1 V8YB8U8YA8, 2 YB8V8YA8U8 | `88h`: pitch a multiple of 64. `38h`: a multiple of 32 below `2000h`. |
 | `030Ch` | IMAGEOUT_OFFSET | Byte offset, 32-byte aligned | |
@@ -1046,6 +1189,15 @@ index 4.
 A value outside these ranges is a data error under DEBUG_3 bit 20 and is stored all the same (envytools'
 `pgraph_class_sifm.cc`).
 
+PGRAPH keeps each value in a context word (envytools' `Dvd::mthds`): IMAGEOUT_POINT at vertex 0's X and vertex 4's Y,
+IMAGEOUT_SIZE as vertex 1 (the right edge, the height), IMAGEOUT_FORMAT and _OFFSET as surface 4's pitch, offset and
+SURFACE_FORMAT bits 19:16 (`Eh`, `Fh`), the DU_DX steps in `40050Ch` and `400584h`, the DV_DY steps at vertex 3 (Y the
+input's, X the overlay's), the sizes in MISC24 (`400510h`, `400570h`, `400574h`), the points in `40057Ch` and `400580h`,
+the pitches in DMA_PITCH's halves, the offsets in `401000h` and `401004h`, and the colour formats in DVD_FORMAT
+(`400764h`; `400774h` on the NV10 family). The resource managers save and restore all of them with a channel
+(`nvHalGrUnloadChannelContext_NV04` and `_NV10`), so a channel switched out between its setup and OVERLAY_POINT draws
+its own picture when it returns.
+
 Detonator 3.68, 30.82 and 71.84 for Win98 send one `38h` draw for a YUY2 overlay on the TNT and TNT2 (`NV4_TRACE`):
 IMAGEIN is the application's 320×240 surface (`031Ch` `00010280h`), IMAGEOUT the buffer the overlay then shows (`0304h`
 `01E00140h`, 480 rows; 3.68 322 wide), DU_DX 1.0, and OVERLAY the same buffer, size and steps as IMAGEIN with format 3 and
@@ -1053,7 +1205,8 @@ OVERLAY_POINT 0, so there is nothing to blend. DV_DY is 3.68's `(((H − 1) << 1
 `7F330h`, and 30.82's and 71.84's `((H − 1) << 20) / (N − 1)`, `7FBB9h`: 239 rows over 479. IMAGEIN_POINT is 0 (3.68), −½
 and −½ (30.82, `FFF8FFF8h`) and x −½, y −¼ (71.84, `FFFCFFF8h`, minus half a step each way). Not seen from them: another
 overlay format, or columns scaled (3.68's code scales them when the source is wider than the window by more than the
-overlay's own reduction). The model draws that case only ([model choices](#model-choices)).
+overlay's own reduction; XP 29.57's `vppPreScale` with DU_DX `((W − 1) << 20) / (N − 1)` and IMAGEIN_POINT −½, −½). The
+model draws format 3 with columns scaled and either 4:2:2 order ([model choices](#model-choices)).
 
 ### `39h` memory to memory format (M2MF)
 
@@ -1071,13 +1224,22 @@ DMA object with a limit of at least `1Fh` even when the driver never polls.
 | `0310h` | OFFSET_OUT | Byte offset | Start of the first destination line. |
 | `0314h` | PITCH_IN | Signed, 16 bits kept | Bytes from one source line to the next. |
 | `0318h` | PITCH_OUT | Signed, 16 bits kept | Bytes between destination lines. |
-| `031Ch` | LINE_LENGTH_IN | Below `400000h` | Bytes per line. |
+| `031Ch` | LINE_LENGTH_IN | Below `400000h` | Bytes moved per line. |
 | `0320h` | LINE_COUNT | Below `800h` | Lines. |
-| `0324h` | FORMAT | Input increment `[2:0]`, output increment `[10:8]`; each 1, 2 or 4; other bits 0 | `0101h` copies bytes. |
+| `0324h` | FORMAT | Input increment `[2:0]`, output increment `[10:8]`; each 1, 2 or 4; other bits 0 | Bytes between those moved; `0101h` copies bytes. |
 | `0328h` | BUFFER_NOTIFY | Any; bit 0 set also interrupts | Starts the transfer. |
 
-Line `n` copies `LINE_LENGTH_IN` bytes from `OFFSET_IN + n*PITCH_IN` to
-`OFFSET_OUT + n*PITCH_OUT`. NVIDIA's headers declare the pitches signed,
+Line `n` moves `LINE_LENGTH_IN` bytes: byte `i` from `OFFSET_IN +
+n*PITCH_IN + i*in` to `OFFSET_OUT + n*PITCH_OUT + i*out`, `in` and `out`
+FORMAT's increments (rnndb's INPUT_INC and OUTPUT_INC); the bytes between
+stay. XP 29.57's `vppConvert` (from `VppDoFlip`) packs YV12, YVU9 and the
+like into a YUY2 work surface with `0201h` (luma) and `0401h` (chroma),
+LINE_LENGTH_IN the plane's width in samples; `vppColourControl` (TNT, TNT2)
+takes the luma out with `0102h` and back with `0202h`, and `vppFSMirror`
+and `nvMoComp` send `0201h`; 3.68, 5.32 and 30.82 send the same. The model
+moves the bytes of a line as gfx3d byte copies, each side's bytes its
+increment apart, and reads the system memory bytes between those it writes
+first. NVIDIA's headers declare the pitches signed,
 and the pitch register keeps 16 bits of each: NVIDIA's Linux 71.86 reads
 OpenGL's back buffer bottom-up on the TNT with PITCH_IN `FFFFFB00h`
 (−1280). envytools makes a pitch past `7FFFh` a data error; the model
@@ -1255,7 +1417,10 @@ being shown. With two buffers at `VRAM 0` and `VRAM 96000h`:
 
 A held `0130h` blocks every later method of its channel. A driver that
 advances the read index from the command stream with `9Fh:0134h=0` must
-queue it before the `0130h` it is meant to release.
+queue it before the `0130h` it is meant to release; the index then advances
+at the next vertical blank, so the `0130h` waits for it. Linux 71.86's X
+driver syncs Xv blits to the vblank that way (`_nv000487X`: `012Ch`,
+`0134h = 0`, `0100h`, `0130h`), and Win98 5.32's OpenGL its blit swaps.
 
 | Step | Write | Read | Result |
 | --- | --- | --- | --- |
@@ -1434,7 +1599,7 @@ The emulator (the class files in [`src/video/nvidia/`](../../src/video/nvidia/),
 where no NV15 measurement exists.
 
 - A 2D object's surface counts as bound with bit 24 or bit 25 of word A
-  (`graph_surface2d_bound`), as on NV5 and NV10. Linux 2.6.32's `nvidiafb`
+  (`graph_surface2d_bound`), as on NV10. Linux 2.6.32's `nvidiafb`
   objects carry the TNT's bit 24 on the GeForce2 GTS (`0100804Ah`), as
   xf86-video-nv's do on the GeForce 256; with bit 25 alone `nvidiafb`'s glyph
   blits (class `4Ah`, method `0C00h`) were refused (`NV4_TRACE=errors`), it
@@ -1449,8 +1614,8 @@ where no NV15 measurement exists.
 - NV1's beta class (`12h`) is on the GeForce2 GTS's list too, as on the TNT
   and NV10. nouveau's DDX (Debian 6 and 7) creates it and sets `BETA_1D31`
   (`300h` = `7F800000h`); without it that method stayed in CACHE1
-  (`NV4_TRACE=errors`: BLOCKED `class=12 method=0300`) and X stopped. Its
-  factor is stored, not used (as on NV4).
+  (`NV4_TRACE=errors`: BLOCKED `class=12 method=0300`) and X stopped.
+  BLEND_AND weighs by its factor (as on NV4).
 - NV5's scaled image from memory (class `63h`) is `77h` with `89h`'s colour
   conversion (`02FCh`), on the GeForce2 GTS as on NV10. NVIDIA's Linux 71.86
   creates it and sets the conversion first; refused there (`NV4_TRACE=errors`:
@@ -1472,20 +1637,27 @@ where no NV15 measurement exists.
   GeForce 256 and GeForce2 GTS have none of NV4's operation classes; the
   GeForce2 GTS has no `48h`.
 - Draws without their state: a draw method of an object with no destination
-  surface bound (context word A bits 24 or 25) or set up (`CTX_VALID` bits 0
+  surface bound (context word A bits 24 or 25; the TNT2 under IGNORE_PATCHVALID
+  checks no bind, [NV5](nvidia-nv5.md)) or set up (`CTX_VALID` bits 0
   and 8, and 1 and 9 for the blit's source), with the invalid color format 0,
   or with a GDI bitmap format other than 1 or 2, is taken and draws nothing.
   envytools leaves draws untested on NV4 and later ("XXX test me"), so whether
   hardware raises STATE_INVALID for them under the DEBUG_3 state check is not
   known; NVIDIA's drivers set the state before drawing.
+- `18h` FORMAT 2 colors on a 16-bit surface: PGRAPH widens them and records
+  X16A1R5G5B5 (8), the code of `44h`'s colors it stores as sent. The emulator
+  reads them by that code, as envytools reads a new class's chroma alpha by
+  `CTX_FORMAT` (`nv04_pgraph_formats`). No driver traced sends them; hardware
+  is not checked.
 - Unimplemented work: a valid method the model does not implement, of a class
   the chip has, stays queued in CACHE1, which stalls the channel;
-  `NV4_TRACE=errors` logs it as BLOCKED.
-  Not implemented: `4Ah` groups F and G's character draws (FONT, clip, color
-  and points are stored); and `38h` and `88h` draws with an overlay format other than 3 or
-  with DU_DX other than 1.0. Neither is used by NVIDIA's drivers in the traced
-  workloads (45.23, 71.84, 71.89: desktop, DirectDraw, Direct3D, OpenGL): they
-  bind `88h` without further methods and use operations 0, 1, 3, 4 and 5 only. Every other method leaves CACHE1 or
+  `NV4_TRACE=errors` logs it as BLOCKED. When the client frees the stalled
+  channel, XP 6.50 on the TNT restarts the guest. Windows 98 3.68 on the TNT
+  and NV5 frees it after about 3 s late in a run, but about a minute after
+  boot, with the Welcome window half drawn, it hung: after the free call the
+  RM made no access but its vblank handler's. XP 6.50 on NV5 restarted
+  there. NV10 under 3.68, NV15 under 5.32, the NV10 family under 6.50 and
+  71.86 free it each time (2D matrix runs). Every method leaves CACHE1 or
   raises an interrupt: the test `2d:methods never wait` sends every method
   `0100h`–`1FFCh` of every class, with no surface bound, on each board.
 - Context and operation methods of the NV4-style 2D classes (`4Ah`, `5Ch`–`5Fh`,
@@ -1502,9 +1674,18 @@ where no NV15 measurement exists.
   the bits clear they raise ILLEGAL_MTHD (envytools). The clip, chroma
   and other binds of `76h` and `77h`, and `5Dh`–`5Fh`'s, follow from the same
   rule; no NV10 trace was taken of `60h`, `76h` or `77h`.
-- Operations: 0 (SRCCOPY_AND) behaves as SRCCOPY without an alpha test.
-  SRCCOPY_PREMULT multiplies each 8-bit component and the alpha by the BETA4
-  component with `(s*f + 127)/255`; BLEND_PREMULT then adds
+- Operations: 0 (SRCCOPY_AND) drops a source pixel of alpha 0 before the
+  colour key and the ROP (envytools' class list: `64h`, "source copy with
+  0-alpha discard"). An image pixel takes the alpha of its format (A8R8G8B8,
+  A1R5G5B5, an indexed image's palette entry, SIFM's AY8 byte); a filtered SIFM
+  pixel takes its nearest texel's; a blit pixel has alpha only from an A8R8G8B8
+  pair. X8R8G8B8, R5G6B5, Y8 and YUV pixels, and X8R8G8B8 and Y32 surfaces,
+  count as alpha FFh. Solid shapes and GDI bitmaps (`4Ah`, `4Bh`) take their
+  colours in X formats only (envytools' MthdSolidFormat in
+  `hwtest/pgraph_class_solid.cc`: X16R5G6B5, X17R5G5B5, X8R8G8B8, NV1's X24Y8
+  and X16Y16), so they never drop. Covered by `2d:SRCCOPY_AND alpha 0`;
+  before, every pixel stored. SRCCOPY_PREMULT multiplies each 8-bit component
+  and the alpha by the BETA4 component with `(s*f + 127)/255`; BLEND_PREMULT then adds
   `(d*(255 - alpha) + 127)/255` and saturates. BLEND_AND weighs by
   `f = (alpha*beta + 127)/255`: each component is `(s*f + 127)/255 +
   (d*(255 - f) + 127)/255`, the alpha's `s` being `f`. A 16-bit destination is
@@ -1541,8 +1722,9 @@ where no NV15 measurement exists.
   in every channel. ROPs and color keys act on the converted pixel, the key
   in the destination's format. A surface without a format draws nothing.
   The model's choice again; `2d:blit surface formats` covers every pair and
-  a Y16 ROP. TFC writes R5G6B5 or X8R8G8B8 texels to R5G6B5 or
-  X8R8G8B8_Z8R8G8B8, or the low byte of each texel to Y8. BETA4 operations
+  a Y16 ROP. TFC writes texels of a surface's size as they are, the low
+  byte of each texel to Y8, and converts 16-bit texels into a 32-bit surface
+  or back by channels as images do (`2d:texture from CPU conversion`). BETA4 operations
   apply to IFC, IIFC, SIFC and SIFM; solid shapes, GDI and blits accept
   operations 0, 1 and 3 only.
 - Tested coverage: the `5Fh` key and ROP paths and `60h`/`64h` indexed
@@ -1551,24 +1733,30 @@ where no NV15 measurement exists.
   ROP. On 16-bit surfaces a `57h` A16R5G6B5 key uses its low 16 bits, an
   X16A1R5G5B5 key is widened to R5G6B5 and an A8R8G8B8 key is narrowed; the
   key is active when its alpha (bit 15 for X16A1R5G5B5, bits 31:24 otherwise)
-  is nonzero. On 32-bit surfaces the low 24 bits are compared, on Y8 the low
-  8 bits.
+  is nonzero. On 32-bit surfaces the low 24 bits are compared and the alpha is
+  bits 31:24. On Y8 the low 8 bits are compared and the alpha is bits 15:8,
+  where a one-byte colour (X16A8Y8) holds it, whatever the FORMAT: XP
+  29.57's `bltSetSurfaces2D` sets `57h` FORMAT 3 at one and four bytes a
+  pixel and 1 at two, and `bltSetBltState` sends COLOR = the key ORed with
+  `FF00h`, `FFFF0000h` or `FF000000h` by bytes a pixel, 0 for no key.
 - Canvas: drawing is limited to `0 <= x < pitch/bytes_per_pixel` and
   `y >= 0` (raw Y32 rectangles excepted) and to the surface limit. A shape
   that would exceed the limit is refused and stays queued.
 - Lines: the minor coordinate is `minor0 + (rise*i + length/2)/length` and
   the final endpoint is excluded. Triangles use the shared gfx3d edge walker.
-- Blits: negative points are clipped to 0. Overlapping copies with equal
-  pitches copy rows and pixels backwards when the destination starts at a
-  higher address than the source; overlapping copies with different pitches
-  are refused.
+- Blits: negative points are clipped to 0. Overlapping copies, of equal
+  pitches or different ones, are walked pixel by pixel, each pixel reading
+  what those before it wrote, rows and pixels backwards when the destination
+  starts at a higher address than the source. No source gives the hardware's
+  draw for different pitches (see Open hardware checks).
 - GDI bitmaps: group C rows follow each other bit by bit; group E rows are
   padded to a multiple of 8 bits of SIZE_IN width. GDI object clip maxima are
   exclusive.
 - IIFC: INDEX_FORMAT 0 is 8-bit indices and 1 is 4-bit indices, high nibble
   of each byte first. Tested coverage is R5G6B5 palettes.
 - SIFC (`66h`): each source sample maps to an output box whose edges round
-  up: `ceil(x)` to `ceil(x + DX_DS)`. The box is intersected with the clip
+  to the nearest pixel centre: `ceil(x - 0.5)` to `ceil(x + DX_DS - 0.5)`,
+  as NV3's model does. The box is intersected with the clip
   and the surface and every remaining pixel is written. The clip and stretch
   state is kept inside the model, not in the object clip registers.
 - SIFM (`89h`): point sampling adds 0.5 to the source position for CENTER;
@@ -1585,27 +1773,36 @@ where no NV15 measurement exists.
   `7Bh`, `89h`, `8Ah`). A FLIP_SET value from 8 is a data error, stored
   masked to three bits (envytools' MthdFlipSet). `010Ch`, `0134h` for a head
   other than 0 and the data of `0130h` have no effect: envytools leaves them
-  untested. NVIDIA's drivers send FLIP_SET data 0–3, `0130h` only on `96h`,
-  and never `010Ch` or `0134h`.
-- `39h`: only FORMAT `0101h` is implemented; other valid increments wait.
-  BUFFER_NOTIFY without its notifier, input or output DMA object is a state
+  untested. NVIDIA's drivers send FLIP_SET data 0–3, `0134h` only for head
+  0 (Linux 71.86's `_nv000487X`, Win98 5.32's OpenGL), and never `010Ch`.
+- `39h`: BUFFER_NOTIFY without its notifier, input or output DMA object is a state
   error and copies nothing, as with a FORMAT taken only as a data error; a
   record the notifier object cannot take is not written. The whole transfer
   is checked against both DMA limits before any write, so a limit fault
-  copies nothing; an invalid page entry stops the copy where it occurs. Either fault writes
-  status `4000h` to the transfer notifier. The model keeps `40100Ch` as
+  copies nothing; an invalid page entry stops the copy where it occurs. On
+  the NV10 family either fault writes status `4000h` to the transfer
+  notifier. On the TNT and TNT2 it is a PGRAPH error with no record:
+  `NSOURCE` DMA_R_PROTECTION (bit 7) for the input, DMA_W_PROTECTION (bit 8)
+  for the output, FIFO access off, the method taken (rnndb's
+  `nv4_pgraph.xml` and nouveau's `nv04_gr_nsource` name the bits; NVIDIA's
+  `grService` and nouveau's `nv04_gr_intr` acknowledge the error and turn
+  FIFO access on again, writing a record only for a pending NOTIFY). The model keeps `40100Ch` as
   line count `[15:0]`, input increment `[18:16]` and output increment
   `[22:20]`. Binding `0184h` clears word C bits 31:16.
-- DVD, `38h` with overlay format 3 (TRANSPARENT): IMAGEIN's rows are scaled into IMAGEOUT, its 4:2:2 pixels taken as
-  their pairs, which step 1.0 copies column for column. The geometry is traced (3.68, 30.82, 71.84). The filter and
-  sample origin are class `77h`'s (bilinear rows, centre origin: `v` = IMAGEIN_POINT + y × DV_DY, held to the image), and
-  the point's x is rounded to a pixel. None of the three is established: the drivers' points disagree by half a step and
-  half a texel. 30.82's and 71.84's last row comes to 238.999, which shows row 239 only where rows are interpolated. A
+- DVD, `38h` with overlay format 3 (TRANSPARENT): output pixel (x, y) takes IMAGEIN's Y at (x0 + x × DU_DX, y0 + y ×
+  DV_DY), and its pair the U and V of IMAGEIN's pairs at half its first pixel's x, each bilinear with class `77h`'s
+  centre origin and held to the image (gfx3d's YUV_FILTERED, which splits Y from U and V as the ATI Mach64's scaler
+  does). x0 is IMAGEIN_POINT's x rounded to a pixel, y0 its y. They are stored in IMAGEOUT's 4:2:2 order, so an input
+  of the other order comes out swapped. The geometry is traced (3.68, 30.82, 71.84). None of the filter, the sample
+  origin and the chroma siting is established: the drivers' points disagree by half a step and half a texel. 30.82's and 71.84's last row comes to 238.999, which shows row 239 only where rows are interpolated. A
   capture of the output buffer from a real TNT2 with rows of alternating values would settle them, and chroma with them.
   A draw without the output surface bound, or with a value the methods take only as a data error, is taken and draws
-  nothing. Overlay formats 1 and 2, a format change, columns scaled, an odd input x or a negative output point are not
-  drawn yet and wait. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung while an overlay showed, and
-  71.84's window stayed black.
+  nothing. An overlay of format 1 or 2 (XP 29.57's `vppSubPictureEx`, format 1 as `nvAlphaBlendCombination` sets it)
+  is sampled at its own steps from OVERLAY_POINT the same way and blended over the scaled input by its alpha, overlay
+  × a + input × (1 − a), each product rounded to the nearest 255th; format 2's 6-bit values and 4-bit alphas widen by
+  their top bits again, the low half's alpha the first pixel's, by the name's order. A negative output point is
+  clipped at the surface's origin, as SIFM's is. Without this one `0300h` stayed in CACHE1: 3.68 and 30.82 hung
+  while an overlay showed, and 71.84's window stayed black.
 - DVD (`38h`, `88h`): `0184h` stores the overlay DMA in word C bits 31:16 and
   `0188h` the input DMA in bits 15:0; `018Ch` binds surface index 4 with
   64-byte base alignment on `88h` and 32-byte on `38h`.
@@ -1633,19 +1830,21 @@ where no NV15 measurement exists.
 | Area | Evidence needed |
 | --- | --- |
 | Format and ROP cross-products | Every source and surface format pair with every operation, including the `_Z` and `_X` surface variants (zeroed or preserved high bits). |
-| Operations | SRCCOPY_AND alpha discard, BLEND_AND and BETA4 arithmetic and rounding, dither patterns. |
+| Operations | SRCCOPY_AND's discard on NV4 and later is drawn from envytools' class list alone ("source copy with 0-alpha discard", class `64h`); its pixel model covers NV1 and NV3 only, where every operation drops a pixel of source alpha 0 first (`nv01_pgraph_rop`, `nv03_pgraph_rop`), and its rop tests stop below NV4 (`hwtest/pgraph_rop.cc`). Whether ROP_AND (1) and BLEND_AND (2) drop too: rnndb only names them (`nv1_2d.xml`), the class list describes `11h` and `13h` as blending and raster operation, and `hwtest/pgraph_class_op.cc` tests those classes' methods only. The model leaves them: BLEND_AND weighs by the alpha, so alpha 0 leaves the destination either way, and ROP_AND stores the pixel. A filtered source's alpha: the model takes the nearest texel's. BLEND_AND and BETA4 arithmetic and rounding. |
+| COLOR_CONVERSION | DITHER (0) on NV4 and later: envytools has only NV1/NV3's dither (`nv01_pgraph_dither_10to5`) and leaves NV4's ("Dithering") as a todo; nouveau, Mesa and xf86-video-nv send TRUNCATE or nothing. The model stores 0–2 and truncates. The matrix's `-dither` cases draw colours every format holds exactly, so dither and truncate agree. |
+| Patterns | A `44h` monochrome color whose 16-bit format is not the surface's (A16R5G6B5 or X16A1R5G5B5 on a 32-bit or Y8 surface, or on the other 16-bit layout): envytools stores the word (`hwtest/pgraph_class_ctx.cc`) and has no NV4-or-later pixel model; NVIDIA's drivers send the surface's own format. The model stores the word as it is; the cases send the drivers' formats. |
 | Chroma key | Compare value (source or ROP result), the enable rule and format conversion on NV15. |
 | Clipping | Surface bounds (`400534h`, `400538h`) on NV5-style classes; inclusive or exclusive GDI object clip maxima. |
 | Lines and triangles | Edge, tie and diamond-exit rules, polyline and mesh chaining, 32-bit coordinates beyond the signed 16-bit range. |
-| Blits | Overlapping copies, negative points, copies across tile regions. |
+| Blits | Overlapping copies, negative points, copies across tile regions. An overlapped copy whose source and destination pitches differ: no source gives the draw (envytools' blit tests stop at the methods); the model walks it by address as it does equal pitches, and `5F`/`9F-blit-overlap-pitch` compare the destination with that walk. |
 | GDI | Row padding of groups C and E, glyph addressing for groups F and G (`FONT` pitch 3–9). |
 | IIFC | INDEX_FORMAT value names and nibble order. |
 | SIFC and SIFM | Stretch and scale rounding, CENTER and CORNER origin, bilinear weights and edges, YUV source formats. |
-| TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. |
-| DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. |
+| TFC | envytools' hardware test rejects POINT and SIZE values with bits 2:0 set; confirm the alignment rule. Linear-target behaviour. The values of texels of another size than the surface's: the model converts them as images do (`7B-tfc-texel-size-convert`); envytools gives the format pair, not the pixels. |
+| DVD | The blending arithmetic of `38h` and `88h`; the scaling's sample origin, filter and chroma; the A4V6YB6A4U6YA6 bit layout and which alpha belongs to which pixel; what overlay format 3 (TRANSPARENT) does. The input sampled for pixels a negative IMAGEOUT point clips: the model steps the input from the point as SIFM does (`2d:DVD negative point`, `38`/`88-dvd-negative-out`). |
 | AY8 | How SIFM `89h` value 9 (code `15h`) turns its byte into alpha and color. |
-| M2MF | Increments 2 and 4, notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. |
-| `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). NVIDIA's drivers use `0130h` only on `96h` and never send `0134h`. |
+| M2MF | Bus time of increments 2 and 4 (the model charges the bytes each side's run reaches), notifier and interrupt behaviour on a DMA protection fault, the `40100Ch` field layout. Which NSOURCE bit a TNT fault raises comes from the bits' names alone, and envytools' trigger test leaves the DMA untested ("XXX do it right"); `39-m2mf-limit-fault` traces it. |
+| `9Fh` flips | `0130h` and `0134h` semantics (envytools leaves them untested). The model advances the read index at head 0's next vertical blank, the timing Linux 71.86's Xv and Win98 5.32's OpenGL swaps rely on (`0134h = 0` before `0130h`). |
 | Methods | `0108h` semantics, `0140h` on NV15, and which classes accept `62h` at SURFACE (`60h`, `77h`). NVIDIA's drivers send none of these. |
 | Surface validity | Which `400714h` bits NV15 requires before drawing, and the error it raises. |
 | `9Eh` | Whether NV15 stores its format; envytools' NV10-family model writes code 0 to `BPIXEL` slot 5. |
@@ -1677,6 +1876,7 @@ where no NV15 measurement exists.
 - [envytools M2MF tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_m2mf.cc): M2MF limits.
 - [envytools object words](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_grobj.c): word A and word B bit positions.
 - [envytools NV1/NV3 pixel model](https://github.com/envytools/envytools/blob/master/nvhw/pgraph.c): ROP evaluation, pattern index, NV1 chroma rule.
+- [envytools NV4 formats](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_xy4.c): `nv04_pgraph_formats`, the source and surface format pair each class draws with (TFC's is IFC's on the NV10 family).
 - [NVIDIA class 0039h](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/memory-to-memory-format/cl0039.h): M2MF fields and notifier status codes.
 - [NVIDIA 2D classes](https://github.com/NVIDIA/open-gpu-doc/tree/master/classes/twod): `65h`, `66h`, `77h` and `7Bh` field formats.
 - [Nouveau NV04 graphics](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv04.c): objects each operation needs, object word layout.

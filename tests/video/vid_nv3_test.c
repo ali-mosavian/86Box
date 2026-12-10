@@ -65,8 +65,14 @@ test_card_probe_reads(void)
 static void
 test_card_bus_timing(void)
 {
-    static const struct { nv3_rig_board_t board; const char *name; int agp; } boards[] = {
-        { NV3_RIG_RIVA128, "RIVA 128", 0 }, { NV3_RIG_RIVA128ZX, "RIVA 128ZX", 0 }, { NV3_RIG_CT6730, "CT6730", 1 }
+    static const struct {
+        nv3_rig_board_t board;
+        const char     *name;
+        int             agp;
+    } boards[] = {
+        { NV3_RIG_RIVA128,   "RIVA 128",   0 },
+        { NV3_RIG_RIVA128ZX, "RIVA 128ZX", 0 },
+        { NV3_RIG_CT6730,    "CT6730",     1 }
     };
 
     for (size_t i = 0; i < sizeof(boards) / sizeof(boards[0]); i++) {
@@ -82,16 +88,17 @@ test_card_bus_timing(void)
 static void
 test_card_bus_wait(void)
 {
-    static const nv3_rig_bus_t bus = { .read_b  = 11, .read_w  = 13, .read_l  = 17,
-                                       .write_b = 3,  .write_w = 5,  .write_l = 7 };
-    static const uint32_t offset[] = { PGRAPH_INVALID_EN, 0x100000 }; /* a BAR0 register, BAR1 video memory */
-    nv3_rig_t            *r        = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+    static const nv3_rig_bus_t bus      = { .read_b = 11, .read_w = 13, .read_l = 17, .write_b = 3, .write_w = 5, .write_l = 7 };
+    static const uint32_t      offset[] = { PGRAPH_INVALID_EN, 0x100000 }; /* a BAR0 register, BAR1 video memory */
+    nv3_rig_t                 *r        = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
 
     nv3_rig_set_bus(r, &bus);
     for (unsigned bar = 0; bar < 2; bar++)
         for (unsigned size = 1; size <= 4; size *= 2) {
-            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w : bus.read_b;
-            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w : bus.write_b;
+            const int read_timing  = size == 4 ? bus.read_l : size == 2 ? bus.read_w
+                                                                        : bus.read_b;
+            const int write_timing = size == 4 ? bus.write_l : size == 2 ? bus.write_w
+                                                                         : bus.write_b;
             const int read_clocks  = nv3_rig_bus_wait(r, bar, 0, offset[bar], size);
             const int write_clocks = nv3_rig_bus_wait(r, bar, 1, offset[bar], size);
             CHECK(read_clocks == read_timing && write_clocks == write_timing,
@@ -148,6 +155,22 @@ test_card_bios_memory_config(void)
     r = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
     wr(r, PFB_BOOT_0, 0x06);
     CHECK(rd(r, PFB_BOOT_0) == 0x06, "PFB_BOOT_0 after the ELSA BIOS: %08x", rd(r, PFB_BOOT_0));
+    nv3_rig_destroy(r);
+}
+
+/* envytools nv3_pfb.xml lists DEBUG_0 (100080h) and the unknown 044h, 0C0h and 100h as NV3 registers; they keep what
+   is written, as the PFB registers of later chips do. */
+static void
+test_card_pfb_registers(void)
+{
+    nv3_rig_t     *r       = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+    const uint32_t regs[]  = { 0x100044, 0x100080, 0x1000c0, 0x100100 };
+    const uint32_t value[] = { 0x00000101, 0x00020002, 0x12345678, 0x0000a5a5 };
+
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        wr(r, regs[i], value[i]);
+        CHECK(rd(r, regs[i]) == value[i], "PFB %06x %08x", regs[i], rd(r, regs[i]));
+    }
     nv3_rig_destroy(r);
 }
 
@@ -328,6 +351,23 @@ test_card_pbus_mirror(void)
     CHECK((rd(r, PBUS_PCI) & 0xffff) == 0x12d2, "vendor %08x", rd(r, PBUS_PCI));
     wr(r, PBUS_PCI + 0x10, 0xe1000000);
     CHECK(nv3_rig_config_read(r, 0x13, 1) == 0xe1, "BAR0 %02x", nv3_rig_config_read(r, 0x13, 1));
+    nv3_rig_destroy(r);
+}
+
+/* PBUS 1080h-10FFh keep what is written on the RIVA 128 too: nv3rm 3.37 clears 1084h bits 4:3 by read-modify-write,
+   and its PBUSOverride registry value goes to 1084h (both decompiled; NT4's nv3_mini does the same). Before, the
+   block read 0 on the RIVA 128. */
+static void
+test_card_pbus_registers(void)
+{
+    nv3_rig_t *r = nv3_rig_create(0, MB4, 0);
+
+    wr(r, 0x1084, 0x18);
+    wr(r, 0x10fc, 0x12345678);
+    CHECK(rd(r, 0x1084) == 0x18 && rd(r, 0x10fc) == 0x12345678, "1084h %08x, 10FCh %08x", rd(r, 0x1084),
+          rd(r, 0x10fc));
+    wr(r, 0x1084, rd(r, 0x1084) & ~0x18u);
+    CHECK(rd(r, 0x1084) == 0, "1084h after clearing bits 4:3: %08x", rd(r, 0x1084));
     nv3_rig_destroy(r);
 }
 
@@ -637,7 +677,7 @@ test_ramdac_rma_follows_lock(void)
     lock(r, 0x99);
     const unsigned probe = nv3_rig_in(r, 0x3d0) | (unsigned) nv3_rig_in(r, 0x3d1) << 8;
     CHECK(probe == 0xffff, "3D0h reads %04x while locked", probe);
-    if (probe == 0xffff) {                             /* the BIOS's two branches, as it takes them */
+    if (probe == 0xffff) { /* the BIOS's two branches, as it takes them */
         nv3_rig_out(r, 0x3c4, 0x06);
         nv3_rig_out(r, 0x3c5, 0x57);
     } else {
@@ -821,6 +861,36 @@ test_pfifo_unknown_handle(void)
     nv3_rig_destroy(r);
 }
 
+/* CACHE_ERROR (2080h), which no write reaches, shows the pullers that hold an error: CACHE1 in bit 4, CACHE0 in bit 0,
+   which mcService loops on. Each clears when the handler writes the cache's PULL0 again, as fifoService does for
+   CACHE1 and a CACHE0 resend does at its end. */
+static void
+test_pfifo_cache_error_clears(void)
+{
+    nv3_rig_t     *r       = driven(0, MB4, 0, 1);
+    const uint32_t context = (CLASS_M2MF << 16) | 0x500; /* without the engine bit */
+
+    method(r, 0, 0, 0x12345678);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0x10, "CACHE1's error: %08x", rd(r, PFIFO_CACHE_ERROR));
+    object(r, 0x12345678, CLASS_RECT, 0x370, 0x17100003, 0);
+    wr(r, PFIFO_CACHE1_PULL0, 0);
+    wr(r, PFIFO_INTR_0, PFIFO_INTR_CACHE_ERROR);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0, "cleared with CACHE1_PULL0: %08x", rd(r, PFIFO_CACHE_ERROR));
+    wr(r, PFIFO_CACHE1_PULL0, 1);
+    CHECK(free_count(r) == 0x7c, "free %x", free_count(r));
+
+    wr(r, PFIFO_CACHE0_CTX, context);
+    wr(r, PFIFO_CACHE0_ADDR, 0xe30c);
+    wr(r, PFIFO_CACHE0_DATA, 0x6414);
+    wr(r, PFIFO_CACHE0_PUT, 4);
+    wr(r, PFIFO_CACHE0_PULL0, 1);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0x01, "CACHE0's error: %08x", rd(r, PFIFO_CACHE_ERROR));
+    wr(r, PFIFO_CACHE0_PULL0, 0);
+    wr(r, PFIFO_INTR_0, PFIFO_INTR_CACHE_ERROR);
+    CHECK(rd(r, PFIFO_CACHE_ERROR) == 0, "cleared with CACHE0_PULL0: %08x", rd(r, PFIFO_CACHE_ERROR));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_pfifo_partial_write_runs_out(void)
 {
@@ -917,11 +987,11 @@ test_pfifo_dma_pusher_bus_time(void)
         uint32_t        target, agp_command;
         uint64_t        ns;
     } cases[] = {
-        { "AGP 2x",     NV3_RIG_CT6730,  3, 0x00000102, (3 + (252 + 7) / 8) * 15       },
-        { "AGP 1x",     NV3_RIG_CT6730,  3, 0x00000101, (3 + 252 / 4) * 15             },
-        { "AGP off",    NV3_RIG_CT6730,  3, 0x00000002, (8 * 3 + 252 / 4) * 15         },
-        { "PCI target", NV3_RIG_CT6730,  2, 0x00000102, (8 * 3 + 252 / 4) * 15         },
-        { "PCI board",  NV3_RIG_RIVA128, 2, 0,          (8 * 3 + 252 / 4) * 30         },
+        { "AGP 2x",     NV3_RIG_CT6730,  3, 0x00000102, (3 + (252 + 7) / 8) * 15 },
+        { "AGP 1x",     NV3_RIG_CT6730,  3, 0x00000101, (3 + 252 / 4) * 15       },
+        { "AGP off",    NV3_RIG_CT6730,  3, 0x00000002, (8 * 3 + 252 / 4) * 15   },
+        { "PCI target", NV3_RIG_CT6730,  2, 0x00000102, (8 * 3 + 252 / 4) * 15   },
+        { "PCI board",  NV3_RIG_RIVA128, 2, 0,          (8 * 3 + 252 / 4) * 30   },
     };
     uint32_t words[63];
 
@@ -1219,6 +1289,86 @@ test_pgraph_notify(void)
     nv3_rig_destroy(r);
 }
 
+/* The notify interrupt leaves its style in NOTIFY bits 23:20: grService (NT4 nv3_mini, 9x nv3rm.vxd) reads them on
+   INTR bit 28 to pick the client's event, after the pending bit went. */
+static void
+test_pgraph_notify_keeps_style(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x104, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY, "INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK((rd(r, PGRAPH_NOTIFY) & 0x00f10000) == 0x00100000, "style 1, no longer pending: NOTIFY %08x",
+          rd(r, PGRAPH_NOTIFY));
+    nv3_rig_destroy(r);
+}
+
+/* A trapped method takes the pending notify with it. grService reads NOTIFY bit 16 while it handles the trap, marks
+   the object and delivers the notification with the software method; it never writes NOTIFY back. The method after
+   the trap completes without one. grForceContext writes NOTIFY pending again before it resends a method, and that
+   method notifies. */
+static void
+test_pgraph_trap_spends_notify(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    memset(vram(r) + 0x200000, 0xff, 0x10);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x300, 1); /* the colour format, which the resource manager takes */
+    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_INVALID, "the method traps: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK(rd(r, PGRAPH_NOTIFY) & 0x10000, "the handler sees the notify pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_INVALID, 0xffffffff);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0xff, "no notifier after the trap");
+    CHECK(!(rd(r, PGRAPH_NOTIFY) & 0x10000), "nothing pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x300, 1);
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_INVALID, 0xffffffff);
+    wr(r, PGRAPH_NOTIFY, 0x10000 | 0x380);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0, "the notify armed again is written");
+    nv3_rig_destroy(r);
+}
+
+/* A draw the draw check refuses keeps the pending notify for grService: on INTR bit 16 it reads NOTIFY bit 16, marks
+   the object and notifies the client itself with 06010113h (NT4 nv3_mini, 9x nv3rm.vxd). PGRAPH writes no record of
+   its own, and the method after the refused one completes without one, as after a trap. */
+static void
+test_pgraph_draw_check_keeps_notify(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    dma_object(r, 0x380, 0x200000, 4096);
+    object(r, 0x80000031, CLASS_RECT, 0x356, 0x17100003, 0x380u << 16);
+    memset(vram(r) + 0x200000, 0xff, 0x10);
+    method(r, 0, 0, 0x80000031);
+    method(r, 0, 0x400, 0x00020002);
+    method(r, 0, 0x104, 0);
+    method(r, 0, 0x404, 0x00040004); /* no colour since the bind: VALID bit 16 is clear */
+    CHECK(rd(r, PGRAPH_INTR) & (1u << 16), "the draw check refuses: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK(rd(r, PGRAPH_NOTIFY) & 0x10000, "grService sees the notify pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    CHECK(vram(r)[0x20000f] == 0xff, "PGRAPH wrote no notifier");
+    wr(r, PGRAPH_INTR, 0xffffffff);
+    wr(r, PGRAPH_VALID, 0x33);
+    wr(r, PGRAPH_FIFO, 1);
+    method(r, 0, 0x304, 0x12);
+    CHECK(vram(r)[0x20000f] == 0xff, "no notifier after the refused draw");
+    CHECK(!(rd(r, PGRAPH_NOTIFY) & 0x10000), "nothing pending: NOTIFY %08x", rd(r, PGRAPH_NOTIFY));
+    nv3_rig_destroy(r);
+}
+
 /* A 100 x 100 fill, a pixel a core clock: the RIVA 128's core runs from MPLL, 17E09h at reset (100.227 MHz, as ELSA's
    BIOS programs 1C40Eh). */
 #define FILL_NS 99774u
@@ -1278,9 +1428,9 @@ fill_ns(nv3_rig_board_t board, uint32_t size, uint32_t mpll)
 static void
 test_pgraph_core_clock(void)
 {
-    const uint64_t elsa = fill_ns(NV3_RIG_RIVA128, MB4, 0x0001c40e);
+    const uint64_t elsa   = fill_ns(NV3_RIG_RIVA128, MB4, 0x0001c40e);
     const uint64_t ct6730 = fill_ns(NV3_RIG_CT6730, MB8, 0x0001920b);
-    const double ratio = (double) ct6730 / (double) elsa;
+    const double   ratio  = (double) ct6730 / (double) elsa;
     CHECK(ratio > 1.050 && ratio < 1.060, "CT6730 %llu ns against ELSA %llu ns: %.4f, not 100.2/95",
           (unsigned long long) ct6730, (unsigned long long) elsa, ratio);
 }
@@ -1402,15 +1552,26 @@ test_pgraph_m2mf_readback(void)
     CHECK(system[0x400f] == 0, "the buffer notifier is written");
     CHECK(rd(r, PGRAPH_DMA_INTR) == 0, "DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
 
+    /* Write then awaken: grDmaService (PMC bit 13) takes DMA_INTR bit 16 with the method in TRAPPED_*, writes the
+       record again for 328h and signals the event, acks the bit and writes 401200h = 1, which lets PGRAPH go on. */
     nv3_rig_scanout_bandwidth(r, 16000000);
     system[0x400f] = 0xff;
+    wr(r, PGRAPH_DMA_INTR_EN, 0x11111);
     method(r, 7, 0x328, 1);
     CHECK(nv3_rig_wakeup(r) == 76, "scanout takes memory cycles: wakeup %llu",
           (unsigned long long) nv3_rig_wakeup(r));
-    CHECK(!(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY), "no interrupt yet");
+    CHECK(!rd(r, PGRAPH_DMA_INTR), "no interrupt yet: DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
     nv3_rig_run_to(r, nv3_rig_now(r) + 76);
     CHECK(system[0x400f] == 0, "the buffer notifier is written");
-    CHECK(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY, "the notify interrupt");
+    CHECK(rd(r, PGRAPH_DMA_INTR) == PGRAPH_DMA_INTR_NOTIFY, "DMA_INTR %08x", rd(r, PGRAPH_DMA_INTR));
+    CHECK(rd(r, PMC_INTR_0) & PMC_INTR_PGRAPH_DMA, "PMC_INTR_0 %08x", rd(r, PMC_INTR_0));
+    CHECK(!(rd(r, PGRAPH_INTR) & PGRAPH_INTR_NOTIFY), "not PGRAPH's notify: INTR %08x", rd(r, PGRAPH_INTR));
+    CHECK((rd(r, PGRAPH_TRAPPED_ADDR) & 0x1ffc) == 0x328, "TRAPPED_ADDR %08x", rd(r, PGRAPH_TRAPPED_ADDR));
+    method(r, 7, 0x320, 1);
+    CHECK(free_count(r) == 0x78, "PGRAPH waits for 401200h: free %x", free_count(r));
+    wr(r, PGRAPH_DMA_INTR, PGRAPH_DMA_INTR_NOTIFY);
+    wr(r, PGRAPH_DMA_CONTINUE, 1);
+    CHECK(free_count(r) == 0x7c, "then goes on: free %x", free_count(r));
     nv3_rig_destroy(r);
 }
 
@@ -1491,6 +1652,312 @@ test_pgraph_sifm_bus_time(void)
     CHECK(px8(r, 4, 3) == 0x40 && px8(r, 19, 4) == 0x5f, "pixels %02x %02x", px8(r, 4, 3), px8(r, 19, 4));
     CHECK(nv3_rig_bus_free(r) == start + (3 + 32 / 4) * 30, "the bus free %llu ns on",
           (unsigned long long) (nv3_rig_bus_free(r) - start));
+    nv3_rig_destroy(r);
+}
+
+/* The registers of the resource manager's channel switch (grUnloadCurrentChannelContext saves them,
+   grLoadChannelContext restores them) that the classes keep their parameters and the image stream in: the
+   vertices, the XY and clip state with MISC32 and MISC24, the outer clip, the colour registers, and the DMA offsets
+   and pitch. */
+static const uint32_t rm_context[][2] = {
+    { 0x400400, 0x400550 },
+    { 0x400560, 0x400574 },
+    { 0x400600, 0x400660 },
+    { 0x401800, 0x401834 }
+};
+
+#define RM_CONTEXT_WORDS 128
+
+static void
+rm_context_switch(nv3_rig_t *r, uint32_t *saved, int load)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < sizeof(rm_context) / sizeof(rm_context[0]); i++)
+        for (uint32_t offset = rm_context[i][0]; offset < rm_context[i][1]; offset += 4, n++) {
+            if (load)
+                wr(r, offset, saved[n]);
+            else
+                saved[n] = rd(r, offset);
+        }
+}
+
+/* A channel's SIFM parameters survive another channel's SIFM across the resource manager's channel switches
+   (37-sifm-two-channels): they are PGRAPH registers. */
+static void
+test_pgraph_sifm_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t handle = 0x1030;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_SIFM, 0x500, 0x17100003, 0x472);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned i = 0; i < 64; i++)
+        system[0x4000 + i] = (uint8_t) (0x40 + i);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x308, 0);
+    method(r, 7, 0x30c, 256u << 16 | 256u);
+    method(r, 7, 0x310, 3u << 16 | 4u);
+    method(r, 7, 0x314, 2u << 16 | 16u);
+    method(r, 7, 0x318, 0x100000);
+    method(r, 7, 0x31c, 0x100000);
+    method(r, 7, 0x400, 2u << 16 | 16u);
+    method(r, 7, 0x404, 16);
+    method(r, 7, 0x408, 0);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x310, 20u << 16 | 40u);
+    method(r, 7, 0x314, 1u << 16 | 8u);
+    method(r, 7, 0x318, 0x200000);
+    method(r, 7, 0x31c, 0x200000);
+    method(r, 7, 0x400, 1u << 16 | 16u);
+    method(r, 7, 0x404, 32);
+    method(r, 7, 0x408, 0x10);
+    method(r, 7, 0x40c, 0);
+    CHECK(px8(r, 41, 20) == 0x52, "the second channel's image: %02x", px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x40c, 0);
+    CHECK(px8(r, 5, 3) == 0x41 && px8(r, 19, 4) == 0x5f, "the first channel's image: %02x %02x", px8(r, 5, 3),
+          px8(r, 19, 4));
+    nv3_rig_destroy(r);
+}
+
+/* As SIFM's, a channel's image-to-memory point, size and pitch survive another channel's (25-itm-two-channels). */
+static void
+test_pgraph_itm_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t handle = 0x1040;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_ITM, 0x500, 0x17100003, 0x472);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++)
+            vram(r)[y * PITCH + x] = (uint8_t) (y << 4 | x);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x30c, 2u << 16 | 4u);
+    method(r, 7, 0x310, 8);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x308, 5u << 16 | 10u);
+    method(r, 7, 0x30c, 1u << 16 | 2u);
+    method(r, 7, 0x310, 4);
+    method(r, 7, 0x314, 0x100);
+    CHECK(system[0x4100] == 0x5a && system[0x4101] == 0x5b, "the second channel's copy: %02x %02x", system[0x4100],
+          system[0x4101]);
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x314, 0x40);
+    CHECK(system[0x4040] == 0x12 && system[0x4043] == 0x15 && system[0x4048] == 0x22 && system[0x404b] == 0x25,
+          "the first channel's copy: %02x %02x %02x %02x", system[0x4040], system[0x4043], system[0x4048],
+          system[0x404b]);
+    nv3_rig_destroy(r);
+}
+
+/* ITM keeps its size in vertex 3 and its far corner in vertex 2 (envytools' hwtest), so a rectangle between the size
+   and the store, which moves vertices 0 and 1, leaves the size alone; only the point needs sending again. */
+static void
+test_pgraph_itm_size_outlives_rect(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    uint8_t       *system = nv3_rig_system(r);
+    const uint32_t itm = 0x1040, rect = 0x1050;
+
+    object(r, itm, CLASS_ITM, 0x500, 0x17100003, 0x472);
+    object(r, rect, CLASS_RECT, 0x510, 0x17100003, 0);
+    ramin_write(r, 0x4720, 0x02010000);
+    ramin_write(r, 0x4724, 0xfff);
+    ramin_write(r, 0x4728, 0x4003);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++)
+            vram(r)[y * PITCH + x] = (uint8_t) (y << 4 | x);
+    method(r, 7, 0, itm);
+    method(r, 6, 0, rect);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x30c, 2u << 16 | 4u);
+    method(r, 7, 0x310, 8);
+    method(r, 6, 0x304, 0);
+    method(r, 6, 0x400, 0);
+    method(r, 6, 0x404, 0);
+    method(r, 7, 0x308, 1u << 16 | 2u);
+    method(r, 7, 0x314, 0x40);
+    CHECK(system[0x4040] == 0x12 && system[0x4043] == 0x15 && system[0x4048] == 0x22 && system[0x404b] == 0x25,
+          "the copy: %02x %02x %02x %02x", system[0x4040], system[0x4043], system[0x4048], system[0x404b]);
+    nv3_rig_destroy(r);
+}
+
+/* An image from CPU split between two channels: the first sends its point, sizes and first row of an 8x2 Y8 image,
+   the second a whole image of its own, the first then the rest. Its second row lands under its first: the image
+   stream in flight (sizes, point, cursor) is PGRAPH state the resource manager's channel switch saves (R4). */
+static void
+test_pgraph_ifc_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1060;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_IFC, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x304, 3u << 16 | 4u);
+    method(r, 7, 0x308, 2u << 16 | 8u);
+    method(r, 7, 0x30c, 2u << 16 | 8u);
+    method(r, 7, 0x400, 0x13121110);
+    method(r, 7, 0x404, 0x17161514);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x304, 20u << 16 | 40u);
+    method(r, 7, 0x308, 1u << 16 | 4u);
+    method(r, 7, 0x30c, 1u << 16 | 4u);
+    method(r, 7, 0x400, 0x53525150);
+    CHECK(px8(r, 40, 20) == 0x50 && px8(r, 43, 20) == 0x53, "the second channel's image: %02x %02x",
+          px8(r, 40, 20), px8(r, 43, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x408, 0x23222120);
+    method(r, 7, 0x40c, 0x27262524);
+    CHECK(px8(r, 4, 3) == 0x10 && px8(r, 11, 3) == 0x17 && px8(r, 4, 4) == 0x20 && px8(r, 11, 4) == 0x27,
+          "the first channel's image: %02x %02x %02x %02x", px8(r, 4, 3), px8(r, 11, 3), px8(r, 4, 4),
+          px8(r, 11, 4));
+    nv3_rig_destroy(r);
+}
+
+/* As the image from CPU, a stretched one at 1:1 split between two channels: the first channel's first row, the
+   second channel's image, then the first channel's second row, which lands under its first. */
+static void
+test_pgraph_sifc_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1070;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_SIFC, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x304, 2u << 16 | 4u);
+    method(r, 7, 0x308, 1u << 20);
+    method(r, 7, 0x30c, 1u << 20);
+    method(r, 7, 0x310, 0);
+    method(r, 7, 0x314, 64u << 16 | 64u);
+    method(r, 7, 0x318, (3u * 16) << 16 | 4u * 16);
+    method(r, 7, 0x400, 0x13121110);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x304, 1u << 16 | 4u);
+    method(r, 7, 0x318, (20u * 16) << 16 | 40u * 16);
+    method(r, 7, 0x400, 0x53525150);
+    CHECK(px8(r, 40, 20) == 0x50 && px8(r, 43, 20) == 0x53, "the second channel's image: %02x %02x",
+          px8(r, 40, 20), px8(r, 43, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x404, 0x23222120);
+    CHECK(px8(r, 4, 3) == 0x10 && px8(r, 7, 3) == 0x13 && px8(r, 4, 4) == 0x20 && px8(r, 7, 4) == 0x23,
+          "the first channel's image: %02x %02x %02x %02x", px8(r, 4, 3), px8(r, 7, 3), px8(r, 4, 4),
+          px8(r, 7, 4));
+    nv3_rig_destroy(r);
+}
+
+/* A GDI type D monochrome image (set bits colour 1, clear bits nothing; bit 0 leftmost) split between two channels
+   as the image from CPU is. */
+static void
+test_pgraph_gdi_image_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1080;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_GDI, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0xfe8, 0);
+    method(r, 7, 0xfec, 64u << 16 | 64u);
+    method(r, 7, 0xff0, 0x77);
+    method(r, 7, 0xff4, 2u << 16 | 32u);
+    method(r, 7, 0xff8, 2u << 16 | 32u);
+    method(r, 7, 0xffc, 3u << 16 | 4u);
+    method(r, 7, 0x1000, 0x5);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0xff4, 1u << 16 | 8u);
+    method(r, 7, 0xff8, 1u << 16 | 8u);
+    method(r, 7, 0xffc, 20u << 16 | 40u);
+    method(r, 7, 0x1000, 0x1);
+    CHECK(px8(r, 40, 20) == 0x77 && px8(r, 41, 20) == 0, "the second channel's image: %02x %02x", px8(r, 40, 20),
+          px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x1004, 0x3);
+    CHECK(px8(r, 4, 3) == 0x77 && px8(r, 5, 3) == 0 && px8(r, 6, 3) == 0x77 && px8(r, 4, 4) == 0x77
+              && px8(r, 5, 4) == 0x77 && px8(r, 6, 4) == 0,
+          "the first channel's image: %02x %02x %02x, %02x %02x %02x", px8(r, 4, 3), px8(r, 5, 3), px8(r, 6, 3),
+          px8(r, 4, 4), px8(r, 5, 4), px8(r, 6, 4));
+    nv3_rig_destroy(r);
+}
+
+/* GDI type E's colour 0 lives in BITMAP_COLOR_0 only (envytools hwtest MthdBitmapColor0): an opaque image's clear
+   bits after another channel's own colour 0 take the first channel's. */
+static void
+test_pgraph_gdi_color0_context(void)
+{
+    nv3_rig_t     *r      = driven(0, MB4, 0, 1);
+    const uint32_t handle = 0x1080;
+    uint32_t       first[RM_CONTEXT_WORDS];
+
+    object(r, handle, CLASS_GDI, 0x500, 0x17100003, 0);
+    method(r, 7, 0, handle);
+    method(r, 7, 0x13e4, 0);
+    method(r, 7, 0x13e8, 64u << 16 | 64u);
+    method(r, 7, 0x13ec, 0x11);
+    method(r, 7, 0x13f0, 0x77);
+    method(r, 7, 0x13f4, 2u << 16 | 32u);
+    method(r, 7, 0x13f8, 2u << 16 | 32u);
+    method(r, 7, 0x13fc, 3u << 16 | 4u);
+    method(r, 7, 0x1400, 0x5);
+    rm_context_switch(r, first, 0);
+
+    method(r, 7, 0x13ec, 0x22);
+    method(r, 7, 0x13f4, 1u << 16 | 8u);
+    method(r, 7, 0x13f8, 1u << 16 | 8u);
+    method(r, 7, 0x13fc, 20u << 16 | 40u);
+    method(r, 7, 0x1400, 0x1);
+    CHECK(px8(r, 40, 20) == 0x77 && px8(r, 41, 20) == 0x22, "the second channel's image: %02x %02x", px8(r, 40, 20),
+          px8(r, 41, 20));
+
+    rm_context_switch(r, first, 1);
+    method(r, 7, 0x1404, 0x3);
+    CHECK(px8(r, 4, 4) == 0x77 && px8(r, 5, 4) == 0x77 && px8(r, 6, 4) == 0x11,
+          "the first channel's second row: %02x %02x %02x", px8(r, 4, 4), px8(r, 5, 4), px8(r, 6, 4));
+    nv3_rig_destroy(r);
+}
+
+/* A polyline goes on after another channel started a line of its own: the vertex index and the slots that hold a
+   vertex are PGRAPH registers (XY_MISC_0 bits 31:28, VALID), so its next point draws from its last one. */
+static void
+test_pgraph_polyline_context(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+    uint32_t   first[RM_CONTEXT_WORDS];
+
+    method(r, 0, 0, H_LIN);
+    method(r, 0, 0x304, 0x33);
+    method(r, 0, 0x400, 0u << 16 | 1u);
+    method(r, 0, 0x404, 0u << 16 | 5u);
+    method(r, 0, 0x500, 4u << 16 | 5u);
+    rm_context_switch(r, first, 0);
+
+    method(r, 0, 0x304, 0x44);
+    method(r, 0, 0x400, 30u << 16 | 30u);
+    rm_context_switch(r, first, 1);
+    method(r, 0, 0x500, 4u << 16 | 9u);
+    for (unsigned x = 5; x < 9; x++)
+        CHECK(px8(r, x, 4) == 0x33, "5,4 to 9,4 at %u: %02x", x, px8(r, x, 4));
     nv3_rig_destroy(r);
 }
 
@@ -1807,7 +2274,7 @@ test_d3d0_morton_texels(void)
     nv3_rig_t *r = d3d_setup(0, 0, 0);
 
     method(r, 0, 0x308, 0x22000000); /* one 4x4 ARGB1555 level */
-    method(r, 0, 0x314, 0x04081001); /* ZOH_MS */
+    method(r, 0, 0x314, 0x04081000); /* ZOH_MS */
     /* (1,1) is texel 3 in Morton order and texel 5 in row-major order. */
     vram(r)[0x100006] = vram(r)[0x100007] = 0xff;
     vram(r)[0x10000b]                     = 0x80; /* opaque black at the linear address */
@@ -1888,24 +2355,35 @@ test_d3d0_texture_bus_time(void)
     nv3_rig_destroy(r);
 }
 
+/* CONFIG bits 1:0 against a 4x4 texture, opaque blue at Morton (1,1), opaque green at (2,2), the rest transparent.
+   ZOH_MS (0) is Direct3D's grid, the one 48h's translation gives CORNER: 1.5 texels reads texel 1. ZOH (1) and FOH
+   (2) centre texel i at i, half a texel on: nearest at 1.5 reads texel 2, bilinear at 1 reads texel 1 alone. */
 static void
 test_d3d0_texel_origin(void)
 {
-    nv3_rig_t *r = d3d_setup(0, 0, 0);
+    static const struct {
+        uint32_t    config;
+        float       uv;
+        uint16_t    pixel;
+        const char *name;
+    } cases[] = {
+        { 0x04081000, 0.375f, 0x001f, "ZOH_MS" },
+        { 0x04081001, 0.375f, 0x03e0, "ZOH"    },
+        { 0x04081002, 0.25f,  0x001f, "FOH"    },
+    };
 
-    method(r, 0, 0x308, 0x22000000);
-    vram(r)[0x100018] = vram(r)[0x100019] = 0xff; /* Morton (2,2) */
-    d3d_vertices(r, 0, 0.375f, 0xffff0000, 0.5f, 1.0f);
-    CHECK(px16(r, 6, 6) == 0x7c00, "nearest: %04x", px16(r, 6, 6));
-    nv3_rig_destroy(r);
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nv3_rig_t *r = d3d_setup(0, 0, 0);
 
-    r = d3d_setup(0, 0, 0);
-    method(r, 0, 0x308, 0x22000000);
-    method(r, 0, 0x314, 0x04081002);              /* FOH */
-    vram(r)[0x100006] = vram(r)[0x100007] = 0xff; /* Morton (1,1) */
-    d3d_vertices(r, 0, 0.25f, 0xffff0000, 0.5f, 1.0f);
-    CHECK(px16(r, 6, 6) == 0x7c00, "linear: %04x", px16(r, 6, 6));
-    nv3_rig_destroy(r);
+        method(r, 0, 0x308, 0x22000000);
+        method(r, 0, 0x314, cases[i].config);
+        vram16_write(r, 0x100006, 0x801f); /* Morton (1,1) */
+        vram16_write(r, 0x100018, 0x83e0); /* Morton (2,2) */
+        d3d_vertices(r, 0, cases[i].uv, 0xffffffff, 0.5f, 1.0f);
+        CHECK(px16(r, 6, 6) == cases[i].pixel, "%s at %g texels: %04x, not %04x", cases[i].name, cases[i].uv * 4.0f,
+              px16(r, 6, 6), cases[i].pixel);
+        nv3_rig_destroy(r);
+    }
 }
 
 static void
@@ -1914,7 +2392,7 @@ test_d3d0_coordinates_weighted_once(void)
     nv3_rig_t *r = d3d_setup(0, 0, 0);
 
     method(r, 0, 0x308, 0x22000000);
-    method(r, 0, 0x314, 0x04081001); /* ZOH_MS */
+    method(r, 0, 0x314, 0x04081000); /* ZOH_MS */
     vram(r)[0x100000] = 0;
     vram(r)[0x100001] = 0x80;                     /* opaque black at the origin */
     vram(r)[0x100006] = vram(r)[0x100007] = 0xff; /* Morton (1,1) */
@@ -2095,8 +2573,7 @@ test_ramdac_overlay(void)
     for (unsigned x = 0; x < 16; x++)
         line[x] = x == 4 ? 0x123456 : 0x0101fe;
     nv3_rig_overlay_line(r, 3, line, 16);
-    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff &&
-              line[10] == 0x0101fe,
+    CHECK(line[1] == 0x0101fe && line[2] == 0xffffff && line[4] == 0x123456 && line[6] >> 16 == 0xff && line[10] == 0x0101fe,
           "line %06x %06x %06x %06x %06x", line[1], line[2], line[4], line[6], line[10]);
     nv3_rig_vblank(r, 0, 0);
     CHECK(rd(r, 0x680224) == 0x00010001 && (rd(r, 0x680100) & 1) && (rd(r, 0x100) & 0x10000) && nv3_rig_irq(r),
@@ -2116,6 +2593,7 @@ static const test_t card_tests[] = {
     { "bus wait",                     test_card_bus_wait                          },
     { "CT6730 AGP",                   test_card_ct6730_agp                        },
     { "BIOS memory config",           test_card_bios_memory_config                },
+    { "PFB registers",                test_card_pfb_registers                     },
     { "driver init idle",             test_card_driver_init_idle                  },
     { "timer counts",                 test_card_timer_counts                      },
     { "timer alarm",                  test_card_timer_alarm                       },
@@ -2124,28 +2602,29 @@ static const test_t card_tests[] = {
     { "reset",                        test_card_reset                             },
     { "real mode access",             test_card_real_mode_access                  },
     { "real mode access high half",   test_card_real_mode_access_high_half_first  },
-    { "instance memory",             test_card_instance_memory                   },
+    { "instance memory",              test_card_instance_memory                   },
     { "PBUS mirror",                  test_card_pbus_mirror                       },
+    { "PBUS registers",               test_card_pbus_registers                    },
     { "byte writes clear their bits", test_card_byte_writes_clear_only_their_bits },
     { "cursor position",              test_card_cursor_position_changes_display   },
     { NULL,                           NULL                                        }
 };
 
 static const test_t ramdac_tests[] = {
-    { "lock",             test_ramdac_lock             },
-    { "direct palette",   test_ramdac_direct_palette   },
-    { "start and offset", test_ramdac_start_and_offset },
-    { "extended timing",  test_ramdac_extended_timing  },
-    { "CRTC banks",       test_ramdac_crtc_banks       },
-    { "planar banks",     test_ramdac_planar_banks     },
-    { "line compare 3FFh", test_ramdac_line_compare_off },
-    { "horizontal blank", test_ramdac_horizontal_blank },
+    { "lock",                 test_ramdac_lock             },
+    { "direct palette",       test_ramdac_direct_palette   },
+    { "start and offset",     test_ramdac_start_and_offset },
+    { "extended timing",      test_ramdac_extended_timing  },
+    { "CRTC banks",           test_ramdac_crtc_banks       },
+    { "planar banks",         test_ramdac_planar_banks     },
+    { "line compare 3FFh",    test_ramdac_line_compare_off },
+    { "horizontal blank",     test_ramdac_horizontal_blank },
     { "RMA follows the lock", test_ramdac_rma_follows_lock },
-    { "DDC EDID",         test_ramdac_ddc_edid         },
-    { "pixel clock",      test_ramdac_pixel_clock      },
-    { "cursor",           test_ramdac_cursor           },
-    { "overlay",          test_ramdac_overlay          },
-    { NULL,               NULL                         }
+    { "DDC EDID",             test_ramdac_ddc_edid         },
+    { "pixel clock",          test_ramdac_pixel_clock      },
+    { "cursor",               test_ramdac_cursor           },
+    { "overlay",              test_ramdac_overlay          },
+    { NULL,                   NULL                         }
 };
 
 static const test_t pfifo_tests[] = {
@@ -2155,6 +2634,7 @@ static const test_t pfifo_tests[] = {
     { "ZX free count",              test_pfifo_zx_free_count              },
     { "unknown handle",             test_pfifo_unknown_handle             },
     { "partial write runs out",     test_pfifo_partial_write_runs_out     },
+    { "cache error clears",         test_pfifo_cache_error_clears         },
     { "channel switch saves RAMFC", test_pfifo_channel_switch_saves_ramfc },
     { "DMA pusher",                 test_pfifo_dma_pusher                 },
     { "DMA pusher from AGP",        test_pfifo_dma_pusher_agp             },
@@ -2175,6 +2655,9 @@ static const test_t pgraph_tests[] = {
     { "RGB555 overlapping copy",         test_pgraph_rgb555_overlapping_copy     },
     { "invalid method traps",            test_pgraph_invalid_method_traps        },
     { "notify",                          test_pgraph_notify                      },
+    { "notify keeps its style",          test_pgraph_notify_keeps_style          },
+    { "trap spends the notify",          test_pgraph_trap_spends_notify          },
+    { "draw check keeps the notify",     test_pgraph_draw_check_keeps_notify     },
     { "timed fill holds the FIFO",       test_pgraph_timed_fill_holds_fifo       },
     { "core clock",                      test_pgraph_core_clock                  },
     { "alarm during work",               test_pgraph_alarm_during_work           },
@@ -2183,6 +2666,14 @@ static const test_t pgraph_tests[] = {
     { "M2MF readback",                   test_pgraph_m2mf_readback               },
     { "M2MF upload",                     test_pgraph_m2mf_upload                 },
     { "SIFM bus time",                   test_pgraph_sifm_bus_time               },
+    { "SIFM context",                    test_pgraph_sifm_context                },
+    { "ITM context",                     test_pgraph_itm_context                 },
+    { "ITM size outlives a rect",        test_pgraph_itm_size_outlives_rect      },
+    { "IFC context",                     test_pgraph_ifc_context                 },
+    { "SIFC context",                    test_pgraph_sifc_context                },
+    { "GDI image context",               test_pgraph_gdi_image_context           },
+    { "GDI colour 0 context",            test_pgraph_gdi_color0_context          },
+    { "polyline context",                test_pgraph_polyline_context            },
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },

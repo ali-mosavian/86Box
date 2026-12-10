@@ -61,11 +61,16 @@ static uint32_t
 nv_xf_maybe_odd(uint32_t *seed, uint32_t bits)
 {
     switch (nv_xf_below(seed, 256)) {
-        case 0: return 0x7fc00000u; /* NaN */
-        case 1: return 0x7f800000u; /* +inf */
-        case 2: return 0xff800000u; /* -inf */
-        case 3: return nv_xf_bits(1.0e30f);
-        default: return bits;
+        case 0:
+            return 0x7fc00000u; /* NaN */
+        case 1:
+            return 0x7f800000u; /* +inf */
+        case 2:
+            return 0xff800000u; /* -inf */
+        case 3:
+            return nv_xf_bits(1.0e30f);
+        default:
+            return bits;
     }
 }
 
@@ -88,9 +93,9 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
     seed = seed ? seed : 1;
 
     /* a quarter are triangles in perspective that the target planes clip, none culled */
-    const int clipped = nv_xf_below(&seed, 4) == 0;
-    in->count = clipped || nv_xf_below(&seed, 5) >= 2 ? 3 : 1 + nv_xf_below(&seed, 2);
-    r->tl_mode = !clipped && nv_xf_below(&seed, 3) == 0;
+    const int clipped     = nv_xf_below(&seed, 4) == 0;
+    in->count             = clipped || nv_xf_below(&seed, 5) >= 2 ? 3 : 1 + nv_xf_below(&seed, 2);
+    r->tl_mode            = !clipped && nv_xf_below(&seed, 3) == 0;
     const int perspective = clipped || nv_xf_below(&seed, 2);
     nv_xf_matrix(&seed, r->projection, 1);
     if (perspective) {
@@ -109,11 +114,11 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
         r->texture_matrix_enable[m] = nv_xf_below(&seed, 3) == 0;
     }
 
-    r->lighting = nv_xf_below(&seed, 2);
-    r->light_model = nv_xf_below(&seed, 2) ? 4 : 0;
+    r->lighting       = nv_xf_below(&seed, 2);
+    r->light_model    = nv_xf_below(&seed, 2) ? 4 : 0;
     r->color_material = nv_xf_below(&seed, 8);
-    r->normalize = nv_xf_below(&seed, 2);
-    r->lights = 0;
+    r->normalize      = nv_xf_below(&seed, 2);
+    r->lights         = 0;
     for (unsigned i = 0; i < 8; i++) {
         const uint32_t mode = nv_xf_below(&seed, 40) == 0 ? 3 : nv_xf_below(&seed, 3);
         r->lights |= mode << (i * 2);
@@ -126,39 +131,39 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
     for (unsigned i = 0; i < 8; i++) {
         nv10_celsius_light_t *light = &r->light[i];
         for (unsigned c = 0; c < 3; c++) {
-            light->ambient[c] = nv_xf_float(&seed, 64, 7);
-            light->diffuse[c] = nv_xf_float(&seed, 128, 7);
+            light->ambient[c]     = nv_xf_float(&seed, 64, 7);
+            light->diffuse[c]     = nv_xf_float(&seed, 128, 7);
             light->half_vector[c] = nv_xf_float(&seed, 64, 6);
-            light->direction[c] = nv_xf_float(&seed, 64, 6);
-            light->position[c] = nv_xf_float(&seed, 256, 5);
+            light->direction[c]   = nv_xf_float(&seed, 64, 6);
+            light->position[c]    = nv_xf_float(&seed, 256, 5);
         }
         light->local_range = nv_xf_float(&seed, 256, 3);
     }
 
     static const uint32_t fog_modes[] = { 0x2601, 0x0800, 0x0801, 0x0802, 0x0803, 0x1234 };
-    r->fog_enable = nv_xf_below(&seed, 2);
-    r->fog_mode = fog_modes[nv_xf_below(&seed, 6)];
-    r->fog_source = nv_xf_below(&seed, 4);
+    r->fog_enable                     = nv_xf_below(&seed, 2);
+    r->fog_mode                       = fog_modes[nv_xf_below(&seed, 6)];
+    r->fog_source                     = nv_xf_below(&seed, 4);
     for (unsigned c = 0; c < 3; c++)
         r->fog_coeff[c] = nv_xf_float(&seed, 64, 6);
     for (unsigned c = 0; c < 4; c++)
         r->fog_plane[c] = nv_xf_float(&seed, 64, 6);
 
-    r->shade_model = nv_xf_below(&seed, 2) ? 0x1d00 : 0x1d01;
-    r->provoking_vertex = nv_xf_below(&seed, 2);
+    r->shade_model                = nv_xf_below(&seed, 2) ? 0x1d00 : 0x1d01;
+    r->provoking_vertex           = nv_xf_below(&seed, 2);
     static const uint32_t faces[] = { 0x0404, 0x0405, 0x0408 };
-    r->cull_enable = !clipped && nv_xf_below(&seed, 2);
-    r->cull_face = faces[nv_xf_below(&seed, 3)];
-    r->front_face = nv_xf_below(&seed, 2) ? 0x0900 : 0x0901;
-    r->point_size = nv_xf_below(&seed, 0x200);
-    r->line_width = nv_xf_below(&seed, 0x100);
+    r->cull_enable                = !clipped && nv_xf_below(&seed, 2);
+    r->cull_face                  = faces[nv_xf_below(&seed, 3)];
+    r->front_face                 = nv_xf_below(&seed, 2) ? 0x0900 : 0x0901;
+    r->point_size                 = nv_xf_below(&seed, 0x200);
+    r->line_width                 = nv_xf_below(&seed, 0x100);
 
     nv10_celsius_window_t *w = &in->window;
-    w->clip[0] = (int32_t) nv_xf_below(&seed, 100);
-    w->clip[1] = (int32_t) nv_xf_below(&seed, 100);
-    w->clip[2] = w->clip[0] + 1 + (int32_t) nv_xf_below(&seed, 300);
-    w->clip[3] = w->clip[1] + 1 + (int32_t) nv_xf_below(&seed, 300);
-    w->depth_max = nv_xf_below(&seed, 2) ? 65535.0f : 16777215.0f;
+    w->clip[0]               = (int32_t) nv_xf_below(&seed, 100);
+    w->clip[1]               = (int32_t) nv_xf_below(&seed, 100);
+    w->clip[2]               = w->clip[0] + 1 + (int32_t) nv_xf_below(&seed, 300);
+    w->clip[3]               = w->clip[1] + 1 + (int32_t) nv_xf_below(&seed, 300);
+    w->depth_max             = nv_xf_below(&seed, 2) ? 65535.0f : 16777215.0f;
     for (unsigned unit = 0; unit < 2; unit++) {
         /* a rectangular texture now and then */
         const int rectangular = nv_xf_below(&seed, 3) == 0;
@@ -182,7 +187,7 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
             vertex->position[c] = nv_xf_maybe_odd(&seed, vertex->position[c]);
         for (unsigned c = 0; c < 3; c++)
             vertex->normal[c] = nv_xf_float(&seed, 64, 6);
-        vertex->color = nv_xf_next(&seed);
+        vertex->color     = nv_xf_next(&seed);
         vertex->secondary = nv_xf_next(&seed);
         for (unsigned unit = 0; unit < 2; unit++)
             for (unsigned c = 0; c < 4; c++)
@@ -190,6 +195,28 @@ nv_xf_input(uint32_t seed, nv_xf_input_t *in)
         if (nv_xf_below(&seed, 2))
             vertex->texture[0][3] = nv_xf_bits(1.0f);
         vertex->fog = nv_xf_float(&seed, 1024, 6);
+    }
+
+    /* Set after the draws above, which keeps each seed's sequence as it was recorded: the PIPE words no method sets,
+       as NVIDIA's resource manager starts a channel (_nvHalGrInitCelsius_NV10), and bypass rows 0Ch and 0Dh that
+       keep the recorded window, X and Y as submitted and Z normalized depth, exact for these inputs. */
+    static const float constants[3][4] = {
+        { 2,    2,    2, 2 },
+        { 0,    0,    1, 0 },
+        { 0.5f, 0.5f, 0, 0 }
+    };
+    for (unsigned row = 0; row < 3; row++)
+        for (unsigned c = 0; c < 4; c++)
+            r->xf_constant[row][c] = nv_xf_bits(constants[row][c]);
+    for (unsigned c = 0; c < 4; c++)
+        r->weight_base[c] = nv_xf_bits(1.0f);
+    r->eye_position[3] = r->distant_eye[2] = nv_xf_bits(1.0f);
+    r->depth_range[0]                      = nv_xf_bits(-3.0e38f); /* a depth range that clips nothing */
+    r->depth_range[1]                      = nv_xf_bits(3.0e38f);
+    if (r->tl_mode) {
+        const float rows[8] = { 1.0f, 1.0f, w->depth_max, 1.0f, -2048.0f, -2048.0f, 0.0f, 0.0f };
+        for (unsigned i = 0; i < 8; i++)
+            r->modelview[1][i] = nv_xf_bits(rows[i]);
     }
 }
 

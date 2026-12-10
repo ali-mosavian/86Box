@@ -20,7 +20,13 @@
  *          edge of the line, and YUYV and UYVY overlays at their scales,
  *          source points, limits, colour keys, BT.601 and BT.709 and
  *          video controls. Composition keeps the line's top byte, which
- *          the digests leave out.
+ *          the digests leave out. The A1R5G5B5 cursors' digests were
+ *          recorded again when a pixel with A = 0 came to XOR its colour:
+ *          the code before still gave every old digest, and each pixel
+ *          that moved had been the line's and became it XOR a widened
+ *          15-bit colour. The ten overlay lines that moved when POINT_IN
+ *          Y went from three unsigned fraction bits to signed 12.4 were
+ *          recorded again.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -234,8 +240,8 @@ key_16bpp(void)
 {
     svga_t *svga = &nv.svga;
 
-    svga->bpp          = 16;
-    svga->conv_16to32  = conv_16to32;
+    svga->bpp         = 16;
+    svga->conv_16to32 = conv_16to32;
     nv10_pvideo_reset(&nv);
     nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_LIMIT * 8, VRAM_SIZE - 1);
     nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_IN * 8, 0x00080008);
@@ -248,6 +254,232 @@ key_16bpp(void)
     nv10_pvideo_latch(&nv);
     svga->bpp = 0;
     return nv.pvideo.composite.key.key != 0xf800f8;
+}
+
+/* Composes line `row` of an 8x8 YUYV overlay at (x, 0), each source row its own grey, with POINT_IN and DT_DY, over a
+   line of 11111111h; doubled, in a 320-pixel mode the svga core draws on 640 columns; in a line the svga core pans by
+   `pan` pixels. */
+static void
+overlay_line(uint32_t point_in, uint32_t dt_dy, int x, int row, int doubled, int pan)
+{
+    svga_t *svga = &nv.svga;
+
+    seed_world(0x9017);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < LINE_W; i++)
+        line[i] = 0x11111111;
+    for (int r = 0; r < 8; r++)
+        for (int i = 0; i < 16; i += 2) {
+            vram[0x1000 + r * 16 + i]     = (uint8_t) (32 + 24 * r); /* Y */
+            vram[0x1000 + r * 16 + i + 1] = 128;                     /* U, V */
+        }
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_OFFSET * 8, 0x1000);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_IN * 8, 0x00080008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_POINT_IN * 8, point_in);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DS_DX * 8, 1u << 20);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_DT_DY * 8, dt_dy);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_POINT_OUT * 8, (uint32_t) x);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_SIZE_OUT * 8, 0x00100008);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BASE + PVIDEO_FORMAT * 8, NV10_PVIDEO_FORMAT_YUYV | 16);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    svga->overlay_latch = svga->overlay;
+    svga->x_add         = -pan;
+    svga->scrollcache   = pan;
+    svga->y_add         = 0;
+    svga->hdisp         = doubled ? 640 : LINE_W;
+    nv.line_pixels      = doubled ? 320 : 0;
+    target.w            = LINE_W;
+    target.h            = 2048;
+    nv10_pvideo_draw(svga, row);
+    nv.line_pixels    = 0;
+    svga->x_add       = 0;
+    svga->scrollcache = 0;
+}
+
+/* The first pixel of line `row` of that overlay at (0, 0). */
+static uint32_t
+overlay_row(uint32_t point_in, uint32_t dt_dy, int row)
+{
+    overlay_line(point_in, dt_dy, 0, row, 0, 0);
+    return line[0] & 0xffffff;
+}
+
+/* POINT_IN Y is 12.4 fixed point, as X is, and signed: xf86-video-nv and nouveau's X driver write (y << 4) in 31:16,
+   29.57 class177aUpdatePointIn_NV10 a 12.3 Y at bit 17, and 71.89 starts an overlay scaled 2x a quarter line up
+   (FFFC0000h). The model took Y unsigned with three fraction bits: XP's overlay under 71.89 was not drawn. */
+static unsigned
+point_in_rows(void)
+{
+    static const struct {
+        uint32_t point_in, dt_dy;
+        int      rows[6]; /* the source row of lines 0-5 */
+    } cases[] = {
+        { 0xfffc0000, 1u << 19, { 0, 0, 0, 1, 1, 2 } }, /* -0.25 + 0.5 j, the rows before 0 held to it */
+        { 0x00080000, 1u << 20, { 0, 1, 2, 3, 4, 5 } }, /* 0.5 + j */
+        { 0x00200000, 1u << 20, { 2, 3, 4, 5, 6, 7 } }, /* 2 + j */
+    };
+    uint32_t grey[8];
+    unsigned failed = 0;
+
+    for (int r = 0; r < 8; r++)
+        grey[r] = overlay_row(0, 1u << 20, r);
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+        for (int j = 0; j < 6; j++) {
+            const uint32_t got = overlay_row(cases[c].point_in, cases[c].dt_dy, j);
+
+            if (got != grey[cases[c].rows[j]]) {
+                fprintf(stderr, "POINT_IN %08x DT_DY %08x line %d: %06x, row %d is %06x\n", cases[c].point_in,
+                        cases[c].dt_dy, j, got, cases[c].rows[j], grey[cases[c].rows[j]]);
+                failed++;
+            }
+        }
+    return failed;
+}
+
+/* Whether columns [from, to) of the line, of the first 96, hold the colour `inside` (the others still `outside`);
+   counts the columns that do not. */
+static unsigned
+columns_hold(const char *what, unsigned from, unsigned to, uint32_t inside, uint32_t outside)
+{
+    unsigned failed = 0;
+
+    for (unsigned x = 0; x < 96; x++) {
+        const uint32_t want = x >= from && x < to ? inside : outside;
+
+        if ((line[x] & 0xffffff) != (want & 0xffffff) && failed++ < 4)
+            fprintf(stderr, "%s: column %u is %08x, not %06x\n", what, x, line[x], want & 0xffffff);
+    }
+    return failed;
+}
+
+/* The svga core draws a 320-wide mode on 400 lines or more twice as wide (vid_svga.c, "keeping 4:3"); the chip scans
+   320 pixels, so its cursor and its overlay cover two columns a pixel from twice their X. The model drew them at
+   their X and width in columns: XP's pointer in 320x240 under 71.89 showed half way across and half as wide. Returns
+   the failures. */
+static unsigned
+doubled_line(void)
+{
+    svga_t  *svga   = &nv.svga;
+    unsigned failed = 0;
+
+    seed_world(0x320);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        vram[0x2000 + 2 * i]     = 0x1f; /* row 0: A1R5G5B5 801Fh, opaque blue */
+        vram[0x2000 + 2 * i + 1] = 0x80;
+    }
+    nv10_cursor_write(&nv, NV10_CURSOR_OFFSET, 0x2000);
+    nv10_cursor_write(&nv, NV10_CURSOR_POSITION, 8);
+    nv10_cursor_write(&nv, NV10_CURSOR_CONFIG, 0x02000101);
+    svga->hwcursor_latch = svga->hwcursor;
+    svga->hwcursor_on    = 32;
+    svga->x_add          = 0;
+    svga->hdisp          = 640;
+    nv.line_pixels       = 320;
+    target.w             = LINE_W;
+    target.h             = 2048;
+    for (unsigned x = 0; x < LINE_W; x++)
+        line[x] = 0x11111111;
+    nv10_cursor_draw(svga, 0);
+    failed += columns_hold("a cursor at 8 in a doubled line", 16, 80, 0x0000ff, 0x11111111);
+    nv.line_pixels = 0;
+    overlay_line(0, 1u << 20, 8, 0, 1, 0);
+    failed += columns_hold("an overlay at 8 in a doubled line", 16, 32, line[16], 0x11111111);
+    failed += line[16] == 0x11111111;
+    return failed;
+}
+
+/* A pel pan moves the picture, not the cursor or the overlay, which the chip places on the screen: the svga core
+   draws a line panned 3 pixels from x_add -3. The model placed them from x_add, 3 columns left. Returns the
+   failures. */
+static unsigned
+panned_line(void)
+{
+    svga_t  *svga   = &nv.svga;
+    unsigned failed = 0;
+
+    seed_world(0x3a9);
+    nv.fb_map.active = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        vram[0x2000 + 2 * i]     = 0x1f; /* row 0: A1R5G5B5 801Fh, opaque blue */
+        vram[0x2000 + 2 * i + 1] = 0x80;
+    }
+    nv10_cursor_write(&nv, NV10_CURSOR_OFFSET, 0x2000);
+    nv10_cursor_write(&nv, NV10_CURSOR_POSITION, 8);
+    nv10_cursor_write(&nv, NV10_CURSOR_CONFIG, 0x02000101);
+    svga->hwcursor_latch = svga->hwcursor;
+    svga->hwcursor_on    = 32;
+    svga->x_add          = -3;
+    svga->scrollcache    = 3;
+    svga->hdisp          = 640;
+    target.w             = LINE_W;
+    target.h             = 2048;
+    for (unsigned x = 0; x < LINE_W; x++)
+        line[x] = 0x11111111;
+    nv10_cursor_draw(svga, 0);
+    svga->x_add       = 0;
+    svga->scrollcache = 0;
+    failed += columns_hold("a cursor at 8 in a line panned 3", 8, 40, 0x0000ff, 0x11111111);
+    overlay_line(0, 1u << 20, 8, 0, 0, 3);
+    failed += columns_hold("an overlay at 8 in a line panned 3", 8, 16, line[8], 0x11111111);
+    failed += line[8] == 0x11111111;
+    return failed;
+}
+
+/* An overlay stop ends the buffer shown at the next vblank and raises its interrupt: the RMs' videoStopOverlay_NV10
+   writes STOP while BUFFER says a buffer is in use and holds the overlay (PvideoStopActive) until the PVIDEO interrupt
+   that follows clears it (videoGetEventStatus_NV10, videoServiceEvent_NV10, XP 29.57). Before, STOP dropped the
+   buffer with no interrupt, and the RM refused the client's overlay from then on. Win98 3.68 writes 10h for the
+   same stop (and 11h for the other kind, as 29.57) and waits the same way. Returns 1 on a failure. */
+static unsigned
+stop_interrupt(uint32_t stop)
+{
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR_ENABLE, 0x11);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv); /* shown from this frame */
+    nv10_pvideo_latch(&nv); /* the frame ends: buffer 0's interrupt */
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR, 0x11);
+    const uint32_t shown = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_STOP, stop);
+    const uint32_t stopping = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    const uint32_t intr = nv10_pvideo_read(&nv, NV10_PVIDEO_INTR, 1), after = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    if (shown != 1 || stopping != 1 || intr != 1 || after || !nv10_pvideo_pending(&nv)) {
+        fprintf(stderr, "overlay stop %x: BUFFER %x, %x at the stop, %x after; INTR %x after the vblank\n", stop, shown,
+                stopping, after, intr);
+        return 1;
+    }
+    return 0;
+}
+
+/* A stop of a buffer kicked but not yet shown raises its interrupt too: XP 6.50 and Win98 5.32 write STOP 0, kick
+   buffer 0 again and stop it before the next vblank, with BUFFER reading 1, then wait for that buffer's interrupt.
+   Before, the queued buffer was dropped silently and the client got 800h from the object from then on. Returns 1 on
+   a failure. */
+static unsigned
+stop_queued_interrupt(uint32_t stop)
+{
+    nv10_pvideo_reset(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR_ENABLE, 0x11);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_latch(&nv);
+    nv10_pvideo_latch(&nv);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_INTR, 0x11);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_STOP, 0);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_BUFFER, 1);
+    const uint32_t queued = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    nv10_pvideo_write(&nv, NV10_PVIDEO_STOP, stop);
+    nv10_pvideo_latch(&nv);
+    const uint32_t intr = nv10_pvideo_read(&nv, NV10_PVIDEO_INTR, 1), after = nv10_pvideo_read(&nv, NV10_PVIDEO_BUFFER, 1);
+    if (queued != 1 || intr != 1 || after || !nv10_pvideo_pending(&nv)) {
+        fprintf(stderr, "overlay stop %x of a queued buffer: BUFFER %x at the stop, %x after; INTR %x after the vblank\n",
+                stop, queued, after, intr);
+        return 1;
+    }
+    return 0;
 }
 
 static void
@@ -295,6 +527,13 @@ main(void)
     if (key_16bpp()) {
         fprintf(stderr, "a 16 bpp color key is %06x\n", nv.pvideo.composite.key.key);
         failed++;
+    }
+    failed += point_in_rows();
+    failed += doubled_line();
+    failed += panned_line();
+    for (uint32_t stop = 1; stop <= 0x11; stop += 0xf) {
+        failed += stop_interrupt(stop);
+        failed += stop_queued_interrupt(stop);
     }
     for (unsigned kind = 0; kind < SCANOUTS; kind++)
         printf("%-8s %4u vectors, %u failed\n", scanout_names[kind], cases[kind], failures[kind]);

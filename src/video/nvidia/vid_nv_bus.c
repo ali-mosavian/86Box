@@ -1,7 +1,18 @@
 /*
- * 86Box NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the CPU's accesses to the card, and for the card's
- * own transfers to and from system memory as a bus master.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA NV3 to NV15 host bus: the time PCI or AGP takes for the
+ *          CPU's accesses to the card, and for the card's own transfers
+ *          to and from system memory as a bus master.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
 #include <stdint.h>
@@ -16,10 +27,8 @@
 
 /* Host access timings in bus clocks: PCI boards count PCI clocks, AGP boards (an AGP capability) AGP clocks, as 86Box's
    other AGP cards. */
-static const video_timings_t nv_timings_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
-                                                .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
-static const video_timings_t nv_timings_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2,
-                                                .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+static const video_timings_t nv_timings_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+static const video_timings_t nv_timings_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
 /* Gives 86Box the board's host access timings, which it works out in CPU clocks for the bus the board sits on. */
 void
@@ -37,10 +46,12 @@ nv_bus_wait(const nv_t *d, int write, unsigned size)
 
     if (write)
         cycles -= (size == 4) ? m->mon_video_timing_write_l
-                              : (size == 2) ? m->mon_video_timing_write_w : m->mon_video_timing_write_b;
+            : (size == 2)     ? m->mon_video_timing_write_w
+                              : m->mon_video_timing_write_b;
     else
         cycles -= (size == 4) ? m->mon_video_timing_read_l
-                              : (size == 2) ? m->mon_video_timing_read_w : m->mon_video_timing_read_b;
+            : (size == 2)     ? m->mon_video_timing_read_w
+                              : m->mon_video_timing_read_b;
 }
 
 /* A bus transaction takes 3 bus clocks before its data, 4 for one data phase as 86Box counts an access that does not
@@ -59,7 +70,8 @@ nv_bus_agp_rate(const nv_t *d)
     if (!d->chip->pci_agp_version || !(d->pci[NV10_PCI_AGP_COMMAND + 1] & 1))
         return 0;
     const uint8_t rate = d->pci[NV10_PCI_AGP_COMMAND] & 7;
-    return (rate & 4) ? 4 : (rate & 2) ? 2 : 1;
+    return (rate & 4) ? 4 : (rate & 2) ? 2
+                                       : 1;
 }
 
 /* The bus clocks of a transfer of `bytes` through DMA target `target`: `latency` from its request to its first data,

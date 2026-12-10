@@ -262,15 +262,27 @@ enabling stencil on Z16.
   ignored and a warning code is stored in NOTIFY (`MMIO 400718h`) bits 30:28 if
   that field is zero: 1 invalid value, 2 value out of range, 4 state change
   while a primitive is open. Method `96h:0108h` arms and clears this report.
+  An armed report completes at the next warning as a notifier does: bit 24
+  clears, and with bit 25 (WARNING 2) NOTIFY rises with NSOURCE NOTIFICATION
+  after the method is taken. envytools tests warnings only with the report
+  disarmed, so this follows NOTIFY's bits 16 and 20; the resource managers
+  take the interrupt as a notification with those bits clear
+  (`nvHalGrGetNotifyData_NV10`, XP 29.57; the same test in Linux 71.86). What
+  follows differs: the 3.68, 5.32 and 6.50 RMs ack it and the channel goes on; the
+  71.x RMs (71.84, 71.86, 71.89, traced) log a graphics exception (Linux: Xid
+  13 with the trapped method and NSOURCE), dump CACHE1, reset PFIFO and PGRAPH
+  through `PMC_ENABLE` and lose the channel. No NVIDIA driver sends `0108h` to
+  Celsius.
 - A nonzero BEGIN_END sets an "open primitive" flag (`MMIO 400F48h` bit 8) and
   0 clears it. While it is set, methods marked **W** in the tables below are
   ignored with warning 4. Methods marked ok are accepted. Texture and combiner
   methods have no such check. NVIDIA's drivers never write `96h:0108h` and
   send no state methods inside a primitive, so they never rely on warnings.
-- The emulation warns on `0108h`, `02ACh`/`02B0h`, `03ECh`–`03F8h`,
-  `06F8h`–`0714h`, `0CF0h`/`0CF4h`, `0D40h`/`0D44h` and BEGIN_END; the other
-  W methods still take their value inside a primitive. It stores the texture
-  color keys and point parameters, but draws do not use them yet.
+- The emulation applies these rules to every W method and every value check
+  in the tables (envytools' `can_warn` methods): the method warns and the
+  state stays as it was. `03F0h` and `03F4h` raise their data error first,
+  then warn. Not modelled: VTXBUF_FMT's value warnings (`0D04h + 8a`), and
+  ENABLED_LIGHTS' data error for lights that are not contiguous.
 - Vectors are staged and committed together: a matrix row on its fourth word,
   an RGB or XYZ triple on its third word, an XYZW vector on its fourth word.
   Writing only part of a vector leaves the PIPE unchanged. NVIDIA's drivers
@@ -377,12 +389,25 @@ the stored value; methods and bundles order the words differently.
 | `0218h/021Ch` | TEX_OFFSET | Byte offset in the selected DMA; bits 6:0 must be 0 (128-byte aligned) | `400E00h/04h` | ok |
 | `0220h/0224h` | TEX_FORMAT | Format word, below | `400E10h/14h` (bits 0, 3, 5 dropped) | ok |
 | `0228h/022Ch` | TEX_ENABLE (control A) | Enable word, below; bit 31 and bit 5 must be 0 | `400E18h/1Ch` | ok |
-| `0230h/0234h` | TEX_NPOT_PITCH (control B) | [31:16] rectangle pitch in bytes; [15:0] must be 0 and bits 29:19 not all 0. When the method raises DATA_ERROR, NVIDIA's resource manager writes data[31:16] to `400E20h/24h` itself. | `400E20h/24h` | ok |
+| `0230h/0234h` | TEX_NPOT_PITCH (control B) | [31:16] rectangle pitch in bytes; [15:0] must be 0 and bits 29:19 not all 0. When the method raises DATA_ERROR, 29.57, 45.23 and the 71.x resource managers write data[31:16] to `400E20h/24h` themselves; 3.68, 5.32 and 6.50 drop it. | `400E20h/24h` | ok |
 | `0238h/023Ch` | control C | 32 bits stored; meaning unknown | `400E28h/2Ch` | ok |
 | `0240h/0244h` | TEX_NPOT_SIZE | [10:0] height, [26:16] width; each 1–`7FFh`, width even (bit 16 = 0) | `400E30h/34h` | ok |
 | `0248h/024Ch` | TEX_FILTER | Filter word, below | `400E38h/3Ch` | ok |
-| `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 stored, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
-| `02ACh/02B0h` | TEX_COLOR_KEY | 32-bit key | `400EA0h/A4h` | W |
+| `0250h/0254h` | TEX_PALETTE | [31:6] palette offset, bit 0 DMA B, bits 5:1 must be 0 | `400E08h/0Ch` | ok |
+| `02ACh/02B0h` | TEX_COLOR_KEY | The keyed texel as its format stores it: `nvCalculateColorKey` sends the DirectDraw key, 16 bits for 16-bit formats, 15 for X1R5G5B5, and for INDEX8 the palette entry | `400EA0h/A4h` | W |
+
+A value outside the rules of `0218h`–`0254h` (and the format word's, below) is a
+data error, DATA_ERROR under DEBUG_3 bit 20, which NVIDIA's resource managers
+set (`F5DE0830h` on NV15, `F5DE0030h` on NV10), and stores nothing; without the bit it is stored as the
+MMIO column says (envytools' MthdCelsiusTexOffset to TexPalette). TEX_FORMAT
+stores a level count past the larger side's as that side's (LEVELS below).
+29.57, 45.23 and the 71.x resource managers handle the `0230h` error
+(matrix case `texture-pitch-error`). 3.68, 5.32 and 6.50 have none (no test of method
+`230h` in their decompiles; 6.50 traced: `INTR` cleared, `400E20h` not
+written) and drop the method, the pitch left as it was, as 5.32 and 6.50
+drop a TEX_FORMAT one (`texture-format-error`); the 71.x ones (71.84, 71.86,
+71.89) have no handler for the latter: Xid 13 with the method and data on Linux, then PFIFO
+and PGRAPH reset through `PMC_ENABLE`, losing the channel.
 
 ```text
  TEX_FORMAT (0220h/0224h)
@@ -396,32 +421,32 @@ the stored value; methods and bundles order the words differently.
 | --- | --- | --- |
 | 1:0 | DMA | 1 = DMA A (`0184h`), 2 = DMA B (`0188h`); 0 and 3 invalid. The bundle keeps bit 1. |
 | 2 | CUBE_MAP | 1 = cube map. Needs log2 U = log2 V ≤ `0Ah`, and at `0Ah` not format `06h`, `07h`, `0Bh`, `0Eh` or `0Fh`. |
-| 4:3 | — | 1 or 2; 0 and 3 invalid. The bundle keeps bit 4. NVIDIA's drivers, Mesa and nouveau write 2. |
-| 6:5 | — | 1 or 2; 0 and 3 invalid. The bundle keeps bit 6. NVIDIA's drivers, Mesa and nouveau write 2. |
+| 4:3 | ORIGIN_ZOH | 1 or 2; 0 and 3 invalid. The bundle keeps bit 4, where NV10's translation puts the legacy ORIGIN_ZOH's corner bit. NVIDIA's drivers, Mesa and nouveau write 2 (corner), the grid the model draws; 1 is not applied. |
+| 6:5 | ORIGIN_FOH | As 4:3, for bilinear; the bundle keeps bit 6. |
 | 11:7 | FORMAT | Texture format code ([table](#texture-formats-and-layouts)). `0Dh` and `19h` or above are invalid on `56h/96h`. |
 | 15:12 | LEVELS | Mipmap level count 1–12. The bundle stores min(count, max(log2 U, log2 V) + 1). rnndb calls bit 15 MIPMAP, but NVIDIA's drivers (Direct3D 45.23, OpenGL 66.94 and 71.89) write the texture's level count here: 1 without mipmaps, 7 for a full 64×64 chain, 9 for 256×256. |
 | 19:16 | BASE_SIZE_U | log2 width, 0–11 |
 | 23:20 | BASE_SIZE_V | log2 height, 0–11 |
 | 26:24 | WRAP_S | 1–5 ([wrap modes](#texture-formats-and-layouts)) |
-| 27 | — | Stored, not checked |
+| 27 | WRAP_S cylindrical | Not checked. S takes the short way round between a primitive's vertices (D3DRS_WRAPn: `nvSetCelsiusTextureState`, XP 29.57); the legacy classes' FORMAT bit 27, which NV10 carries here |
 | 30:28 | WRAP_T | 1–5 |
-| 31 | — | Stored, not checked |
+| 31 | WRAP_T cylindrical | Not checked. As bit 27, for T |
 
 Formats `10h` and above are rectangle formats: bit 2 must be 0, both wraps 3
 (clamp to edge) and LEVELS 1.
 
 | TEX_ENABLE bits | Field | Values |
 | --- | --- | --- |
-| 3:0 | CULL (rnndb) | 0 disabled, 3 TEST_ALL, 4 TEST_ALPHA; behaviour undocumented |
+| 3:0 | CULL (rnndb) | 0 disabled; 3 TEST_ALL: a texel equal to TEX_COLOR_KEY reads as 0 and a pixel whose texels all are is not drawn. `nvSetCelsiusTextureState` writes 3 for D3DRS_COLORKEYENABLE. 4 TEST_ALPHA: not modelled, no driver seen writing it |
 | 5:4 | ANISOTROPY | log2 of the maximum anisotropy; bit 5 must be 0, so 1× or 2× |
 | 17:14 | MAX_LOD | Coarsest mipmap level used (Mesa: min(GL max LOD, last level)). NVIDIA's Direct3D driver (45.23) writes the level count − 1; its OpenGL ICD (66.94, 71.89) writes 15 for every mipmapped texture, so MAX_LOD alone does not bound its chains. |
-| 29:26 | MIN_LOD | Finest mipmap level used |
+| 29:26 | MIN_LOD | Finest mipmap level used: the level of detail is at least MIN_LOD (Mesa: GL_TEXTURE_MIN_LOD; `nvSetCelsiusTextureState`, XP 29.57: D3DSAMP_MAXMIPLEVEL) |
 | 30 | ENABLE | Unit enable. Also enables the unit's texture coordinate output in XF. |
 | 31 | — | Must be 0 |
 
 | TEX_FILTER bits | Field | Values |
 | --- | --- | --- |
-| 12:0 | LOD bias and other | Stored. rnndb names bits 11:8 LOD_BIAS; Mesa writes an integer bias 0–15 there. |
+| 12:0 | LOD_BIAS | Signed, in 256ths of a level. `nvTranslateLODBias` (XP 29.57) sends round(bias × 256), held to −4096…4095, for Celsius (eighths for the NV4 classes); rnndb names bits 11:8 and Mesa writes an integer bias there, the same levels. |
 | 23:13 | — | Must be 0 |
 | 27:24 | MINIFY | 1 NEAREST, 2 LINEAR, 3 NEAREST_MIPMAP_NEAREST, 4 LINEAR_MIPMAP_NEAREST, 5 NEAREST_MIPMAP_LINEAR, 6 LINEAR_MIPMAP_LINEAR |
 | 31:28 | MAGNIFY | 1 NEAREST, 2 LINEAR |
@@ -474,14 +499,14 @@ texture unit 0's environment color and constant 1 for unit 1's.
 | Dot products | Bit 13 makes AB a dot product, bit 12 CD; RGB only (0 in RC_OUT_ALPHA). |
 | Mux | Bit 14: SUM = spare0 alpha < 0.5 ? AB : CD. |
 | Bias, scale | Bit 15 subtracts 0.5; bits 17:16 scale by 1, 2, 4 or 1/2. Bias with scale 4 or 1/2 is invalid. |
-| Stage count | `0284h` bits 29:28: number of general stages, 1 or 2. Bit 27 is stored; NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau set it, NVIDIA's Direct3D driver (45.23, 71.84) clears it, and neither NVIDIA driver sets the mux bit. In `0280h` bits 29:27 must be 0. |
-| Clamp | RC_FINAL1 bit 7 clamps spare0 + secondary to [0, 1]. Bits 6:5 are stored, meaning unknown; bits 4:0 must be 0. |
+| Stage count | `0284h` bits 29:28: number of general stages, 1 or 2. Bit 27 is the mux select: set, the mux tests spare0 alpha's top bit, clear its lowest, as PGRAPH copies the legacy classes' BLEND MASK_BIT MSB into it (envytools `pgraph_class_emu_d3d56`). NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau set it, NVIDIA's Direct3D driver (45.23, 71.84) clears it, and neither NVIDIA driver sets the mux bit. In `0280h` bits 29:27 must be 0. |
+| Clamp | RC_FINAL1 bit 7 clamps spare0 + secondary to [0, 1]. Bits 6:5 are stored; bits 4:0 must be 0. The model reads bit 5 as spare0's colour inverted where the final combiner reads it, `0Eh` included (a stage after the general ones inverts it): `48h` sets it with bit 13 (G inverted) for source mode 1, NV3's COLOR_INVERSE (rnndb `nv3_3d.xml`), and PGRAPH sets it where `95h`'s last stage complements its colour (envytools' `pgraph_celsius_icmd`). No hardware test covers it. |
 
 ### Configuration, lighting model and fog methods
 
 | Method | Name | Data | Effect | B/E |
 | --- | --- | --- | --- | --- |
-| `0290h` | CONFIG (rnndb UNK0290) | Only bits 0, 8–11, 12, 16, 20, 24; bit 8 needs bit 16 | Bit 0 → `MMIO 400E70h` bit 25, bit 16 → `MMIO 400E70h` bit 23, bits 11:8 → `MMIO 400E7Ch[13:10]`, bit 20 → `MMIO 400E7Ch` bit 6, bit 24 → `MMIO 400E7Ch` bit 2, bit 12 → `MMIO 400E88h` bit 29. Meaning not documented; NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau write `00100001h`, NVIDIA's Direct3D driver (45.23, 71.84) `00100000h`. | ok |
+| `0290h` | CONFIG (rnndb UNK0290) | Only bits 0, 8–11, 12, 16, 20, 24; bit 8 needs bit 16 | Bit 0 → `MMIO 400E70h` bit 25, bit 16 → `MMIO 400E70h` bit 23, bits 11:8 → `MMIO 400E7Ch[13:10]`, bit 20 → `MMIO 400E7Ch` bit 6, bit 24 → `MMIO 400E7Ch` bit 2, bit 12 → `MMIO 400E88h` bit 29. Bit 16 is the W buffer ([depth tests](#depth-stencil-and-alpha-tests)); the other bits' meaning is not documented. NVIDIA's OpenGL ICD (66.94, 71.89), Mesa and nouveau write `00100001h`, NVIDIA's Direct3D driver (45.23, 71.84) `00100000h`, and 30.82's (`sub_B02D1100`) adds bit 16 for D3DZB_USEW, bit 8 with it under a capability flag, bit 0 for stencil and bit 28 on NV17. | ok |
 | `0294h` | LIGHT_MODEL | Bit 0 VERTEX_SPECULAR, 1 SEPARATE_SPECULAR, 2 attenuation mode, 16 LOCAL_VIEWER; others invalid | `MMIO 400F40h` bits 19, 20, 18; `MMIO 400F44h` bit 28 | ok |
 | `0298h` | COLOR_MATERIAL | Bit 0 emission, 1 ambient, 2 diffuse, 3 specular from the vertex color; other bits warning 1 | `MMIO 400F40h[24:21]` | ok |
 | `029Ch` | FOG_MODE | `2601h` linear, `0800h`, `0801h`, `0802h`, `0803h` | Code 0, 1, 3, 5, 7 in `MMIO 400F48h[2:0]`; other values warning 1 | W |
@@ -489,9 +514,9 @@ texture unit 0's environment color and constant 1 for unit 1's.
 | `02A4h` | FOG_ENABLE | 0 or 1 | `MMIO 400E7Ch` bit 8, `MMIO 400F44h` bit 31 | W |
 | `02A8h` | FOG_COLOR | R [7:0], G [15:8], B [23:16], A [31:24] | `MMIO 400E8Ch` stores the same color with B in [7:0] and R in [23:16] | W |
 | `02ACh/02B0h` | TEX_COLOR_KEY | See [texture methods](#texture-methods) | | W |
-| `02B4h` | VIEWPORT_CLIP_MODE | 0 or 1 | `MMIO 400F48h` bit 4 | ok |
-| `02C0h + 4i` | VIEWPORT_CLIP_HORIZ(i) | [11:0] left, [27:16] right, 12-bit signed, left ≤ right, other bits 0 | Writes rectangles i to 7 (`MMIO 400F00h + 4j`) | ok |
-| `02E0h + 4i` | VIEWPORT_CLIP_VERT(i) | [11:0] top, [27:16] bottom | Writes rectangles i to 7 (`MMIO 400F20h + 4j`) | ok |
+| `02B4h` | VIEWPORT_CLIP_MODE | 0 or 1 | `MMIO 400F48h` bit 4. The emulation takes 0 as drawing inside the rectangles and 1 as drawing outside them. | ok |
+| `02C0h + 4i` | VIEWPORT_CLIP_HORIZ(i) | [11:0] left, [27:16] right, 12-bit signed, left ≤ right, other bits 0; otherwise a data error that stores nothing | Writes rectangles i to 7 (`MMIO 400F00h + 4j`) | ok |
+| `02E0h + 4i` | VIEWPORT_CLIP_VERT(i) | [11:0] top, [27:16] bottom, same rules | Writes rectangles i to 7 (`MMIO 400F20h + 4j`) | ok |
 
 The eight window clip rectangles use the biased window space described in
 [Transform and window math](#transform-and-window-math): pixel x = value + 2048.
@@ -532,7 +557,7 @@ All take 0 or 1; other values give warning 1. All are **W**.
 
 ### Raster state methods
 
-All are **W**.
+All are **W**. A value the Data column does not list gives warning 1.
 
 | Method | Name | Data | MMIO |
 | --- | --- | --- | --- |
@@ -558,8 +583,8 @@ All are **W**.
 | `0388h` | POLYGON_OFFSET_UNITS | float | `400E94h` |
 | `038Ch` | POLYGON_MODE_FRONT | `1B00h` POINT, `1B01h` LINE, `1B02h` FILL | `400E88h[1:0]` = 1, 2, 0 |
 | `0390h` | POLYGON_MODE_BACK | Same values | `400E88h[3:2]` |
-| `0394h` | DEPTH_RANGE_NEAR | float, in depth units | `400E98h` |
-| `0398h` | DEPTH_RANGE_FAR | float, in depth units | `400E9Ch` |
+| `0394h` | DEPTH_RANGE_NEAR | float, in depth units: the view volume's near plane in window Z | `400E98h` |
+| `0398h` | DEPTH_RANGE_FAR | float, in depth units: its far plane | `400E9Ch` |
 | `039Ch` | CULL_FACE | `0404h` FRONT, `0405h` BACK, `0408h` FRONT_AND_BACK | `400E88h[22:21]` = 1, 2, 3 |
 | `03A0h` | FRONT_FACE | `0900h` CW, `0901h` CCW | `400E88h` bit 23 = data bit 0 |
 | `03A4h` | NORMALIZE_ENABLE | 0 or 1 | `400F44h` bit 30 |
@@ -752,7 +777,7 @@ All are ok inside a primitive except `96h:0CF0h` and `96h:0CF4h`.
 | `0CB8h`–`0CDCh` | VERTEX_TX1_* | Same layout as unit 0, from `0CB8h` | Texture 1 |
 | `0CE0h` | VERTEX_FOG_1F | float | Fog value (stored as the secondary color's alpha) |
 | `0CE4h` | VERTEX_WGH_1F | float | Vertex weight |
-| `0CECh` | EDGEFLAG | Bit 0 | Edge flag for the following vertices |
+| `0CECh` | EDGEFLAG | Bit 0 | Edge flag for the following vertices: LINE and POINT polygon modes draw the edge from a vertex with it set, and that vertex |
 | `0CF0h` | VTXBUF_VALIDATE | 0 | No state change; Mesa writes it before each batch. **W** |
 | `0CF4h` | (envytools unkcf4) | ? | No state change seen. **W** |
 | `0CF8h` | XF_NOP | any | Copied to the PIPE staging words (`PIPE 4478h/447Ch`) |
@@ -857,7 +882,7 @@ read back as 6, short types as 5, and color types 0 and 4 unchanged.
 | Code | rnndb name | Texel | Layout |
 | --- | --- | --- | --- |
 | `00h` | L8 | 8-bit luminance (Y8) | swizzled |
-| `01h` | I8 | 8-bit intensity (Y8, also alpha) | swizzled |
+| `01h` | I8 | 8-bit intensity: the byte as color and alpha. The 5.32 GL ICD gives it GL_ALPHA and GL_INTENSITY textures, Mesa A8 and I8 | swizzled |
 | `02h` | A1R5G5B5 | 16 bits | swizzled |
 | `03h` | — (X1R5G5B5 in Bochs) | 16 bits | swizzled |
 | `04h` | A4R4G4B4 | 16 bits | swizzled |
@@ -873,7 +898,7 @@ read back as 6, short types as 5, and color types 0 and 4 unchanged.
 | `10h` | A1R5G5B5_RECT | 16 bits | pitched |
 | `11h` | R5G6B5_RECT | 16 bits | pitched |
 | `12h` | A8R8G8B8_RECT | 32 bits | pitched |
-| `13h` | I8_RECT | 8 bits | pitched |
+| `13h` | I8_RECT | 8 bits, as `01h` | pitched |
 | `14h`–`18h` | — | accepted, unknown | |
 
 The format field holds the code shifted left by 7: nouveau writes `280h` for
@@ -898,9 +923,17 @@ TEX_NPOT_SIZE instead, addressed as offset + y × pitch + x × bytes, and takes
 unnormalized texel coordinates (Mesa's rectangle path and nouveau's
 compositing pass texel coordinates). Normalized and rectangular coordinates are
 different driver paths. Cube maps store six faces with the same size; Bochs
-places the faces one after another, each with its mip chain, at 128-byte
-alignment. INDEX8 texels index a 256-entry palette of 32-bit A8R8G8B8 entries
-at the TEX_PALETTE offset (Bochs model).
+places the faces one after another, each with its stored chain (TEX_FORMAT's
+level count, not MAX_LOD's) at 128-byte alignment, in OpenGL's and Direct3D's
+order +X, −X, +Y, −Y, +Z, −Z. The 5.32 GL ICD sets TEX_FORMAT bit 2 for
+GL_TEXTURE_CUBE_MAP. A cube unit reads (S, T, R) after its matrix as the
+direction, not divided by Q, and picks the face as OpenGL does. INDEX8 texels index a 256-entry palette of 32-bit A8R8G8B8 entries
+at TEX_PALETTE bits 31:6, in DMA A, or in DMA B with bit 0 set (Bochs model).
+`nvSetCelsiusTexturePalette` writes the palette's offset with its DMA in the
+low bits, and the 5.32 GL ICD the offset with bit 0 clear for DMA A. Each draw
+reads the palette. The Direct3D driver sends an INDEX8 texture's colour key as
+the keyed index's palette entry (`nvCalculateColorKey`), so the texels' palette
+colours, not their indices, are compared with it (gfx3d's `key_color`).
 
 | Wrap | Value |
 | --- | --- |
@@ -909,6 +942,13 @@ at the TEX_PALETTE offset (Bochs model).
 | CLAMP_TO_EDGE | 3 |
 | CLAMP_TO_BORDER | 4 |
 | CLAMP (OpenGL GL_CLAMP) | 5 |
+
+Mesa's `nv10_state_tex.c` sends each GL wrap mode as its value here; no
+NVIDIA driver was seen sending 4 or 5. Both clamp the coordinate to the map,
+and both are drawn as CLAMP_TO_EDGE: what the border colour is, which
+CLAMP_TO_BORDER samples outside the map and GL_CLAMP blends at its edges when
+filtering linearly, is not known (no border colour method or register is
+known on the NV10 family).
 
 The filter values are the OpenGL filters of the same names: minify 3 and 4 use
 one mipmap level, 5 and 6 blend two, and 2, 4 and 6 filter bilinearly within a
@@ -966,11 +1006,21 @@ on. nouveau's compositing passes spare0 with `96h:0288h = 300C0000h` and
 
 With blending enabled the color written is `src × Fs ⊕ dst × Fd`, where ⊕ is
 the equation in `MMIO 400E80h[2:0]`: ADD, SUBTRACT (src − dst), REVERSE_SUBTRACT
-(dst − src), or MIN/MAX, which ignore the factors. The factors follow the
+(dst − src), or MIN/MAX, which ignore the factors. BLEND_EQUATION stores only
+those five; codes 5 and 6 come only from a register write, and Kelvin's
+BLEND_EQUATION stores FUNC_REVERSE_SUBTRACT_SIGNED (`F005h`) and FUNC_ADD_SIGNED
+(`F006h`) as 5 and 6 ([Kelvin method tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_kelvin.cc)). The factors follow the
 OpenGL definitions; SRC_ALPHA_SATURATE is min(As, 1 − Ad), and the CONSTANT
 factors use BLEND_COLOR. On class `96h`, `96h:0D40h/0D44h` enable one of the 16
 OpenGL logic operations (`1500h` CLEAR to `150Fh` SET) on the color bits.
 Mesa requires class `96h` or later for logic op.
+
+The logic op replaces the blend, as OpenGL orders them: Mesa's
+`nv10_emit_blend_equation` keeps BLEND_FUNC_ENABLE at GL's blend enable while
+`nv10_emit_logic_opcode` turns the logic op on, so GL's rule that a logic op
+skips blending is the chip's. The result goes through COLOR_MASK like any
+color. GL's nibble names the result for each source and destination bit:
+bit `3 − (2s + d)`, so AND is 1, COPY 3 and NOOP 5.
 
 ### Depth, stencil and alpha tests
 
@@ -983,6 +1033,12 @@ Mesa requires class `96h` or later for logic op.
   neither tested nor written.
 - Z16 stores depth in 16 bits. Z24S8 stores depth in bits 31:8 and stencil in
   bits 7:0. On NV15 the zeta pixel follows the color format (see `96h:0208h`).
+- W buffer (`0290h` bit 16, CONFIG_A bit 23, the bit the legacy CONTROL's bit 23
+  sets): the depth is 1/win.w, not window Z, in unsigned fixed point over the
+  zeta's range, held to 1, as on the TNT
+  ([NV4 chapter](nvidia-nv4.md#direct3d)). 30.82's Direct3D sets it for
+  D3DZB_USEW; where it sets the W range was not found. The stored word is not
+  documented; the `*-wbuffer-s*` class cases log it.
 
 For example, write mask `F0h`, read mask `0Fh` and masked EQUAL against
 reference `4Dh` separate the pass, depth-fail and stencil-fail cases.
@@ -998,18 +1054,27 @@ coordinates; rows are transform rows ([PIPE map](#transform-and-lighting-rows)).
    E0 = M0 . p   (rows 00h-03h)          E1 = M1 . p   (rows 0Ch-0Fh)
    unweighted:  eye = E0,                clip = P . p   (rows 08h-0Bh)
    weighted:    eye.xyz = w*E0 + (k - w)*E1, eye.w = E0.w,  clip = P . eye
-                (k = row 3Ah, 1.0 after nouveau's initialization)
+                (k = row 3Ah, per component; 1.0 after nouveau's and the RM's
+                 initialization)
    rhw     = 1 / clip.w
    win.xyz = clip.xyz * rhw + T.xyz      (T = viewport translation, row 39h)
    win.w   = rhw
    normal  = N0 . n (rows 04h-06h), or w*(N0 . n) + (k - w)*(N1 . n),
              then divided by its length if 03A4h = 1
  bypass (03E8h bit 0 = 1)
-   win.xyz = p.xyz * S.xyz + O.xyz       (S = row 0Ch, O = row 0Dh)
+   win.xyz = p.xyz * S.xyz + O.xyz       (S = row 0Ch, O = row 0Dh, or 0Eh
+                                          with 400F40h bit 29)
    win.w   = p.w * S.w
 ```
 
-In T&L mode window X and Y are biased by −2048: pixel x = win.x + 2048 and
+The eye-space position feeds lighting, fog, point size and texgen. NVIDIA's
+Direct3D driver writes `0328h` = 1 for D3DRS_VERTEXBLEND other than DISABLE and
+0WEIGHTS when no vertex shader runs (`nvSetCelsiusMiscState`), and modelview 1
+as World1 × View in `0440h` with its inverse in `04C0h`
+(`nvSetCelsiusTransform`); its resource manager writes row `3Ah` (`PIPE 67A0h`)
+as 1.0 four times (`_nvHalGrInitCelsius_NV10`).
+
+In both modes window X and Y are biased by −2048: pixel x = win.x + 2048 and
 pixel y = win.y + 2048. Mesa subtracts 2048 from the viewport translation and
 nouveau's compositing writes `VIEWPORT_TRANSLATE = (-2048, -2048, 0, 0)` with an
 identity projection, so vertex (x, y) lands on pixel (x, y); Bochs models the
@@ -1027,12 +1092,23 @@ transform is:
 
 The Z line gives window Z as a fraction of the depth range. Drivers produce Z
 in depth units: Mesa folds the depth scale into the projection matrix and
-writes DEPTH_RANGE 0 and 16777216.0 (2^24) for Z24, nouveau 0 and 65536.0. XF
-truncates window X and Y toward zero to a multiple of 1/16 and returns 0 for
-|value| < 1/16. The hardware defines finite-value conversion and fixed-point
+writes DEPTH_RANGE 0 and 16777216.0 (2^24) for Z24, nouveau 0 and 65536.0.
+Nothing whose window Z lies outside DEPTH_RANGE is drawn, in T&L and bypass:
+the projection folds the viewport in, so DEPTH_RANGE is the only near and far
+plane the chip has. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`) writes
+the viewport's MinZ and MaxZ times the Z scale in T&L, and 0 and the Z scale in
+bypass or when MinZ equals MaxZ. XF truncates window X and Y toward zero to a
+multiple of 1/16 and returns 0 for |value| < 1/16. The hardware defines finite-value conversion and fixed-point
 behaviour that plain floating point does not reproduce. In bypass XF applies
-only the row `0Ch` scale and row `0Dh` offset to the submitted screen X/Y, depth
-and RHW. Perspective interpolation of an attribute `a` uses
+only the row `0Ch` scale and row `0Dh` offset (`0Eh` with `MMIO 400F40h`
+bit 29) to the submitted screen X/Y, depth and RHW. NVIDIA's Direct3D driver (`nvSetCelsiusTransform`, XP 29.57; the
+same words traced from XP 71.89 under Need for Speed) writes `0440h` = (1, 1,
+Z scale, 1) and `0450h` = (−2047.53125, −2047.53125, 0, 0), so a vertex lands
+0.46875 pixel right of and below its submitted position; with Z off the Z scale
+is 0. For a flipped Z24 buffer `0440h.z` is −0.5 × the Z scale and `0450h.z`
+the Z scale; with 2x antialiasing X and Y scale by the amplifier and the offset
+is −(0.5 / amplifier + 2047.03125) plus the application's offset. Perspective
+interpolation of an attribute `a` uses
 `sum(lambda*a*RHW) / sum(lambda*RHW)`.
 
 Texture coordinates, per unit u with TEX_ENABLE bit 30 set:
@@ -1061,20 +1137,24 @@ vertex's primary and secondary colors, mode bits come from `96h:0294h` and
 ```text
  base0 = (0298h bit 1) ? c0 * scene_ambient + material_factor
                        : scene_ambient + ((0298h bit 0) ? c0 : 0)
- base1 = light row 2Ch (0 after nouveau's initialization)
+ base1 = light row 2Ch (0 after nouveau's and the RM's initialization)
  for each enabled light i:
    nonpositional: L = direction_i (row 5i+4), att = 1
    positional:    v = position_i - eye/eye.w, d = length(v), L = v / d
                   a = k0 + k1*d + k2*d*d   (row 5i+3)
                   att = (0294h bit 2) ? a : 1 / a
                   att = 0 if d * SA[1] + local_range_i < 0
+   spot:          as positional, then att *= power(min(L.D + w, 1), K)
+                  D, w = 084Ch-0858h (row 2Ch+i), K = 0840h-0848h
    base0 += att * ambient_i          (* c0 if 0298h bit 1)
    base0 += att * max(N.L, 0) * diffuse_i   (* c0 if 0298h bit 2)
-   spec   = att * s * specular_i     (* c0 or c1 if 0298h bit 3)
-   add spec to base1 if 0294h bit 1, else to base0
+   spec   = att * s * specular_i     (* c1 if 0294h bit 0, else c0, if 0298h bit 3)
+   add spec to base1 if 0294h bit 1, else to base0; spec = 0 if N.L < 0
  alpha = (0298h bit 2) ? c0.alpha : material alpha (03B4h)
 ```
 
+`power(x, k)` is LT's power curve on three words, `(x + k0) / (x*k1 + k2)`,
+0 if `x + k0 < 0`.
 `scene_ambient` is `96h:06C4h`–`06CCh` and `material_factor` is
 `96h:03A8h`–`03B0h`.
 Mesa writes the scene ambient as the material's base color and the per-light
@@ -1087,7 +1167,7 @@ coefficients:
 ```text
  nonpositional light, no local viewer (0294h bit 16 clear):
    x = N . H_i (half vector 0828h)
-   s = (x + k0) / (x*k1 + k2),  0 if x + k0 < 0
+   s = power(x, k0..k2) = (x + k0) / (x*k1 + k2),  0 if x + k0 < 0
  otherwise:
    H = V' + L, V' = unit eye vector (local viewer) or light row 28h
    h = |H|^2,  x = max(N . H, 0)
@@ -1095,12 +1175,37 @@ coefficients:
  k0..k5 = 06A0h..06B4h (SB[1], SC[1], SD[2], SA[2], SC[2], SC[3])
 ```
 
+LT's reciprocal and reciprocal square root give +inf for 0, and its products
+give 0 when a factor is 0, also against infinity. NVIDIA's Direct3D driver
+(`nvSetCelsiusLights`, XP 29.57) writes `0294h` = 2, plus `10000h` for
+D3DRS_LOCALVIEWER, when lit with D3DRS_SPECULARENABLE and 0 without; unlit, 3
+with specular and 0 without; and `03B8h` = specular enable.
+`nvCelsiusSetSpecularParams` writes `06A0h`–`06A8h` = (a, b, a + 1 − b) from a
+table of the material power and `06ACh`–`06B4h` the same for half the power.
 Mesa derives the six coefficients from the OpenGL shininess by interpolating a
 table, and the seven spot coefficients from the spot exponent and cutoff; the
-envytools model leaves the spot cone unimplemented. Without lighting, c1 passes
+envytools model leaves the spot cone unimplemented. NVIDIA's Direct3D driver
+(`nvLightSetLight`, `nvSetCelsiusLights`, XP 29.57) gives a spot light mode 3,
+its range, position and attenuation as a point light's, `0840h`–`0848h` =
+(a, b, a + 1 − b) from the power table for the falloff, `084Ch`–`0854h` = the
+negated, normalized eye-space direction times s = 1 / (cos(θ/2) − cos(φ/2)),
+and `0858h` = −s·cos(φ/2), with 0.999·cos(θ/2) for a cos(φ/2) not below
+cos(θ/2). With L the unit
+vector from the vertex to the light, t = L · `084Ch` + `0858h` is then 1 at the
+inner cone and 0 at the outer. Mesa (`nv10_get_spot_coeff`) sends the same t,
+1 on the axis and 0 at the cutoff: `084Ch`–`0854h` = −c × the axis and
+`0858h` = 1 − c, c = max(0.9 + 0.278e, 1 / (1 − cos cutoff)), with
+`0840h`–`0848h` fitted to the exponent e and c in the specular slots' pattern.
+Both encodings fit the power curve on t: under it Mesa's words follow
+cos^e (cos α = 0.99, 90° cutoff: e = 8 gives 0.934 against 0.923, e = 128
+0.292 against 0.276).
+NVIDIA's (a, b, a + 1 − b) gives exactly 1 at t = 1 and can fail past it, so
+t is held at 1, which gives Direct3D's 1 inside the inner cone; no measurement
+confirms the hold.
+Without lighting, c1 passes
 through only when `96h:0294h` bits 0 and 1 are both set; otherwise it is light row
-`2Ch`. Lit colors convert to bytes: negative gives 0, 1.0 or more gives 255,
-otherwise round(x × 255). LT arithmetic uses floats with a 13-bit fraction.
+`2Ch`; bypass passes it on. Lit colors convert to bytes: negative gives 0,
+1.0 or more, infinity and LT's NaN give 255, otherwise round(x × 255). LT arithmetic uses floats with a 13-bit fraction.
 
 ### Fog equations
 
@@ -1121,27 +1226,59 @@ k0, k1, k2 (`96h:0680h`–`0688h`):
 ```
 
 The rasterizer interpolates v and the fog mode turns it into the fog factor in
-combiner register 3's alpha. Mesa writes linear fog as
-k0 = 2 + start/(end − start), k1 = −1/(end − start), EXP as k0 = 1.5,
-k1 = −0.09·density and EXP2 as k0 = 1.5, k1 = −0.21·density, all with k2 = 0.
-On passthrough vertices, source 2 takes the distance from the incoming RHW.
-Modes are linear `2601h`, exponential `0800h/0802h` and squared exponential
-`0801h/0803h`. Put fog into the final combiner once.
+combiner register 3's alpha: linear `2601h` v − 1, exponential `0800h/0802h`
+2^(16·(v − 1.5)), squared exponential `0801h/0803h` 2^(−32·(v − 1.5)²). Both
+drivers' constants make these Direct3D's and GL's (end − d)/(end − start),
+e^(−density·d) and e^(−(density·d)²):
+
+| Driver | Mode | Words |
+| --- | --- | --- |
+| Mesa (`get_fog_coeff`, nv10_state_tnl.c) | linear | k0 = 2 + start/(end − start), k1 = −1/(end − start) |
+| | EXP, EXP2 | k0 = 1.5; k1 = −0.09·density, −0.21·density |
+| NVIDIA Direct3D (`nvCelsiusSetFogMode`), T&L | any | `0680h` = (bias, k, 0); source 1 with range fog, else 2 with plane `068Ch` = (0, 0, 1, 0) |
+| NVIDIA Direct3D, bypass | any | `0680h` = (k, k, k), `06C4h` = (bias, 0, 0); source 1 (Z) or 2 (W) |
+| | linear | k = −1/(end − start), bias = end/(end − start) + 1 |
+| | EXP, EXP2 | bias 1.5; k = −0.090168074·density, −density/(2·√5.5452) |
+| | vertex fog | `0680h` = (1, 1, 1), source 0, row `28h` = (0, 0, 1) through `072Ch` |
+
+With W buffering the bypass k is also scaled by 1/Zscale × far. Put fog into
+the final combiner once.
 
 ### Points and lines
 
 POINT_SIZE and LINE_WIDTH are in 1/8 pixel (Mesa writes size × 8; nouveau and
-Mesa initialize both to 8). With point parameters enabled (`96h:0318h`), XF
-computes a per-vertex size:
+Mesa initialize both to 8). LINE_WIDTH keeps nine bits from NV15 on and eight on
+NV10, whose RASTER still takes nine by MMIO (envytools' MthdCelsiusLineWidth).
+nvclass's `56-line-width-110` and `96-line-width-110` draw 110h eighths 34
+pixels wide on NV15 and 2 on NV10, and as wide again after a second channel
+made the RM save RASTER and load it back. With point parameters enabled (`96h:0318h`), T&L
+computes a per-vertex size (envytools' LT model; bypass keeps POINT_SIZE):
 
 ```text
  s = clamp(1/sqrt(P0 + P1*d + P2*d*d) + P6, 0, 1) * P3 + (row 2Ch.x + P7)
  d = eye distance;  P0-P2 = 06F8h-0700h, P3 = 0704h, P6 = 0710h, P7 = 0714h
 ```
 
+A negative clamp term gives 0 and NaN 1; LT's reciprocal square root of 0 or
+less is +inf. The size reaches the rasteriser in the nine bits of eighths that
+POINT_SIZE uses. NVIDIA's Direct3D driver
+(`nvSetCelsiusMiscState`, XP 29.57) writes D3D's point scale this way:
+`06F8h`–`0700h` = (A, B, C) × (range / (size × height))², `0704h`–`070Ch` =
+range three times, `0710h` = −min / range, `0714h` = min, `03ECh` = size × 8
+and `0318h` = D3DRS_POINTSCALEENABLE, with range = max − min, sizes clamped
+to 63.87 and height the viewport's. While size < 32 and height > 2 it doubles
+size and halves height first, which changes only `03ECh`.
+
 Smoothing (`96h:031Ch`–`0324h`), polygon modes, polygon offset and the edge flag use
-the OpenGL meanings of their enums. Mesa passes glPolygonOffset's factor and
-units unchanged.
+the OpenGL meanings of their enums. Polygon offset adds FACTOR (`0384h`) times
+the triangle's greater depth step, along a row or down a column, and UNITS
+(`0388h`) stored depth steps to a polygon's depth, under the enable of how the
+polygon is drawn: `0338h` filled, `0334h` as lines, `0330h` as points; drawn
+as lines or points, FACTOR weighs the polygon's step, as glPolygonOffset's
+does. Line and point primitives take none. Mesa passes glPolygonOffset's factor and units
+unchanged, and the 5.32 GL ICD sends them with the three enables
+(`sub_69630CB0`); `nvSetCelsiusMiscState` sends D3DRS_ZBIAS as all three
+enables, FACTOR = −bias / 4 and UNITS = −bias.
 
 ### Clipping and rasterization
 
@@ -1151,7 +1288,12 @@ units unchanged.
 - SHADE_MODEL FLAT takes the color of the provoking vertex (`96h:03F4h`: 0 last,
   1 first); SMOOTH interpolates.
 - Celsius has no user clip plane methods; Mesa's clip-plane hook writes
-  nothing.
+  nothing. NVIDIA's Direct3D driver makes up to two planes on a free texture
+  unit (`nvSetCelsiusTextureState`, XP 29.57): EYE_LINEAR S and T from the
+  planes (transformed by the inverse view), a texture matrix whose rows add
+  0.5 to S and T, a clamped 2x2 texture whose texel (1,1) alone is not 0
+  (`nvTextureDefaultAlloc`), and TEX_ENABLE CULL 3 with TEX_COLOR_KEY 0. A
+  pixel outside either plane samples only keyed texels and is not drawn.
 
 ## Surface classes 53h and 93h
 
@@ -1253,15 +1395,15 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | FORMAT | 1:0 | DMA: 1 A, 2 B (0 and 3 invalid) |
 | | 2 | `54h`: color key enable; `55h`: 0 |
 | | 3 | 0 |
-| | 5:4, 7:6 | ORIGIN_ZOH, ORIGIN_FOH: 1 center, 2 corner |
+| | 5:4, 7:6 | ORIGIN_ZOH, ORIGIN_FOH: 1 center, 2 corner. NV10 keeps the corner bits in TEX_FORMAT bits 4 and 6. The model draws center half a texel on ([NV4 chapter](nvidia-nv4.md#direct3d)) |
 | | 11:8 | Color: 1 Y8, 2 A1R5G5B5, 3 X1R5G5B5, 4 A4R4G4B4, 5 R5G6B5, 6 A8R8G8B8, 7 X8R8G8B8; bit 11 must be 0 |
 | | 15:12 | Mipmap levels, nonzero |
 | | 19:16, 23:20 | log2 width, height, at most `0Bh` |
 | | 26:24, 30:28 | ADDRESSU/V: 1 wrap, 2 mirror, 3 clamp, 4 border |
-| | 27, 31 | WRAPU, WRAPV (cylindrical wrapping) |
+| | 27, 31 | WRAPU, WRAPV, cylindrical wrapping: the coordinate takes the short way round between vertices; NV10 keeps each only with its address mode 1 |
 | FILTER | 7:0, 14:8 | Kernel size X, Y (bits 7:5 and 14:13 must be 0) |
 | | 15 | Mipmap dither enable |
-| | 23:16 | Mipmap LOD bias |
+| | 23:16 | Mipmap LOD bias, signed, in eighths of a level |
 | | 26:24, 30:28 | Minify and magnify filter, each 1–6 (Celsius numbering) |
 | | 27, 31 | Anisotropic minify, magnify enable |
 | BLEND | 3:0 | `54h` texture function: 1 DECAL, 2 MODULATE, 3 DECALALPHA, 4 MODULATEALPHA, 5 DECALMASK, 6 MODULATEMASK, 7 COPY, 8 ADD |
@@ -1280,9 +1422,17 @@ color/zeta offsets at `53h:030Ch/0310h`.
 | | 31:30 | Z format: 1 fixed, 2 float |
 | CONTROL1 | 0, 7:4 | Stencil enable, function 1–8 (bits 3:1 zero) |
 | | 15:8, 23:16, 31:24 | Reference, read mask, write mask |
-| CONTROL2 | 3:0, 7:4, 11:8 | Fail, Z-fail, Z-pass operations, each 1–8 |
+| CONTROL2 | 3:0, 7:4, 11:8 | Fail, Z-fail, Z-pass operations, each 1–8: KEEP, ZERO, REPLACE, INCRSAT, DECRSAT, INVERT, INCR, DECR |
 | COMBINE | per argument n = 0–3 | INVERSE bit 8n, ALPHA bit 8n + 1 (color only), ARGUMENT bits 8n + 4:8n + 2 (nonzero); for n = 0–2 bits 8n + 7:8n + 5 must be 0 |
-| | 31:29 | MAP, nonzero: 1 identity, 2 ×2, 3 ×4, 4 bias, 5 mux, 6 unknown, 7 bias then ×2 |
+| | 31:29 | MAP, nonzero: 1 identity, 2 ×2, 3 ×4, 4 bias, 5 mux, 6 complement, 7 bias then ×2 |
+
+The `55h` stencil test uses a 32-bit target's Z24S8 zeta, depth in bits 31:8
+and stencil in 7:0; the model gives a 16-bit target's Z16 no stencil. NVIDIA's
+Direct3D driver enables it only with a Z24S8 buffer (`nvStencilBufferInUse`,
+false at 16 bpp), then builds the state for `55h` and sets CONTROL0 bit 25,
+CONTROL1 and CONTROL2 from the render states (`nvSetDX6State`, XP 29.57; the
+same in W9x 3.68, 5.32, 30.82). `nvClear2` fills the zeta with depth << 8 |
+stencil.
 
 Combine arguments are 1 ZERO, 2 CONSTANT (`55h:0334h`), 3 PRIMARY_COLOR, 4 PREVIOUS
 (the stage 0 result), 5 TEXTURE0, 6 TEXTURE1, 7 TEXTURELOD (class `55h` stage 0
@@ -1291,12 +1441,84 @@ COLOR in a vertex is B [7:0], G [15:8], R [23:16], A [31:24]; SPECULAR holds
 B, G, R and the fog factor in [31:24]. Write every word of a vertex slot;
 `54h:041Ch + 20h*n` (TV) or `55h:0424h + 28h*n` (TV1) completes the slot.
 NV4 PGRAPH stores TU, TV and RHW with the low 6 bits cleared; envytools' NV10
-model stores them unchanged.
+model stores them unchanged. NV4 PGRAPH keeps the state and vertices in its own
+registers ([NV4](nvidia-nv4.md#direct3d)); NV10 keeps them in the Celsius
+registers and PIPE (below).
 
 A draw word holds two index triples in its low 24 bits (I0 [3:0] to I5
 [23:20]). The least significant nibble of each 12-bit group is the first vertex.
 A repeat within a triple makes it degenerate, so `00000210h` draws only slots
 0, 1, 2. Legacy texture offsets align to 256 bytes.
+
+### Legacy state and vertices
+
+The NV10 family has no registers of its own for these classes. Each state
+method writes the Celsius registers the translation names, in their bundle
+encoding (`400E00h + 4 × command`, envytools' `pgraph_class_emu_d3d56.cc`),
+and sets its `VALID2` bit; with a data error it writes nothing. After `95h`
+stage 0 argument 7, 3.68, 5.32 and 6.50 clear the error and go on, so the next
+draw takes the stage's earlier words; the 71.x RMs stop the channel (nvclass
+`95-combine-texturelod`).
+
+| Method | Registers |
+| --- | --- |
+| TEX_OFFSET, TEX_FORMAT, TEX_FILTER | TEX_OFFSET, TEX_FORMAT, TEX_CONTROL_A, TEX_FILTER of the unit (`54h` OFFSET and FILTER unit 0; FORMAT both units, texture 1 bound off); XF mode A bit 28 and B bits 2/16 (perspective without cylindrical wrap); CONFIG_C bits 16–19 |
+| COMBINE_*, COMBINE_FACTOR | RC_IN_ALPHA/RGB, RC_OUT_ALPHA/RGB of the stage, both constant colors; RC_OUT_RGB(1) bits 27 and 29:28; CONFIG_C bits 20–23 (MAP 6) |
+| BLEND | BLEND, CONFIG_B, RC_FINAL0/1 |
+| CONTROL, CONTROL1/2 | CONFIG_A, RASTER (cull, Z format), XF mode A bit 29 (origin), STENCIL_A/B |
+| TEX_COLOR_KEY, FOG_COLOR | Color key 0, FOG_COLOR |
+
+A vertex word goes to the current vertex (PIPE `4400h`), and the vertex's
+last word stores it in its ring slot (PIPE `0800h + 40h × slot`, layout in
+the [PIPE map](#pipe-map)): position words 12–15, colors 10 and 11, fog in
+word 9 as a float, texture 0 in 4, 5, 7 and texture 1 in 0, 1, 3. `48h`
+takes vertex slot `fog_tri & 15`. The RM moves the registers and both PIPE
+ranges with the channel ([PGRAPH](nvidia-nv15-pgraph.md#the-resource-managers-copy-of-a-channel)).
+
+The model writes the same registers and PIPE rows; a draw reads them back
+into the TNT's word layout and translates as [NV4](nvidia-nv4.md#direct3d)
+does, with the Celsius remaps (magnify filter 4 as linear, border address
+as clamp), but for the colour: the register combiners compute it, fog and
+specular in the final stage, as the methods set them. `55h` and `95h`
+words pass on as `pgraph_celsius_icmd` changes them with CONFIG_C: stage
+1's spare0 inputs inverted where stage 0 complements and stage 1 runs,
+RC_FINAL1 bits 13 and 5 where the last stage that runs complements; the
+registers keep the words as sent. The inversion holds in the sum with the
+specular color (final input `0Eh`) too, as the TNT adds the specular color
+to the complemented color (`NV10.Combiner`). Combiners no method or load
+set, all 0, leave the colour to the texture function, as the
+model's own Celsius draws do. So `48h`'s source mode 3 (RC_IN_ALPHA
+`20200000h`) draws alpha 1, modes 2 and 1 invert the alpha (RC_FINAL1 bit
+13), mode 1 the colour too (bit 5), and `48h` draws without fog on NV10:
+its final combiner reads spare0 alone (`3d:D3D0 source modes`; nvclass's
+`48-source-*` under 3.68, 6.50, 71.84, 71.89 and Linux 71.86). Before,
+mode 3 matched no `54h` texture function and drew nothing, and modes 1 and
+2 drew as mode 0.
+
+Before that, the model kept the methods' words by channel ID outside
+PGRAPH, so the registers read 0 and a channel's draw after a switch took
+the other channel's state (`3d:D3D state across a switch`, `3d:D3D Celsius
+registers`). Not modelled:
+
+- The bypass rows' arithmetic: the ring keeps the method's words. envytools
+  leaves the legacy vertices' completion untested, and the RMs' rows do not
+  fit its bypass. 29.57's `nvHalGrInitDx5_NV10` sets a `94h`/`95h` channel's
+  rows `0Ch`–`0Eh` (`64C0h`) to (1, 1, FFFFFFh, 0), (−2048, −2048, 0, 0) and
+  (−2047.5, −2047.5, 0, 0); 6.50, 71.84, 71.89 and Linux 71.86 load them,
+  3.68 and 5.32 load zeros. With those rows X and Y come out as the model
+  draws them (half a pixel on by XF mode A bit 29, CONTROL bit 13 clear), but
+  W and the texture coordinates would be 0 and Z scaled for a 24-bit zeta;
+  with zeros nothing would be drawn.
+
+Each bundle command a legacy method sends leaves its number × 4 and its
+word as passed on in PIPE `4470h` and `4474h` (envytools'
+`pgraph_celsius_raw_icmd`), and TEXTURE_FORMAT, BLEND, CONTROL and `48h`'s
+CONFIG end with XF mode A and B in `4478h` and `447Ch`; the model sends
+each method's commands in envytools' order, so the last is theirs: BLEND
+ends with BLEND, CONTROL with RASTER, and `55h`/`95h` COMBINE with RC_FINAL1
+as CONFIG_C passes it on (`3d:D3D staging words`). The current vertex's
+colors read as floats, a byte each (`4410h`, `4420h`). The RMs move the
+row with the channel; no guest reads it.
 
 ### Legacy arithmetic on NV15
 
@@ -1305,6 +1527,18 @@ method checks (envytools). NV10-family PGRAPH, NV15 included, has no separate
 NV4 pipeline: it translates each legacy method into class `96h` state, which
 envytools' NV10 tests record. The arithmetic below follows from that
 translation and the [combiner arithmetic](#combiner-arithmetic).
+
+Cylindrical wrapping comes from D3DRENDERSTATE_WRAPU/V and WRAPn
+(`nvSetDX6TextureState`, XP 29.57; 3.68's DX5 state). The model shifts the
+second and third vertices' coordinates by whole maps to within half a map
+of the first's; which vertex the chip measures from is not known.
+
+The LOD bias is in eighths of a level: `nvTranslateLODBias` (XP 29.57) sends
+the bias × 8, rounded and held to −128..127, and adds 4 for the nearest-level
+filters 3 and 4 in `54h` (3.68) and for filters 3–6 in `55h`
+(`nvSetDX6TextureState`, 30.82). NV10 moves the byte to `96h` FILTER bits
+12:5 (envytools). Whether the chip rounds or truncates to the nearest
+level is not known; the model rounds.
 
 Texture functions (`54h` BLEND bits 3:0). Cv and Av are the interpolated
 COLOR, Ct and At the texel. The color and alpha columns match the DirectX 5
@@ -1322,8 +1556,9 @@ TEXTUREMAPBLEND definitions, which test the LSB in both mask modes.
 
 Both RC_OUT words are `00000C00h` (SUM to spare0), or `00004C00h` for functions
 5 and 6, where the mux picks CD when spare0 alpha, which starts as the texel
-alpha, is at least 0.5: the alpha MSB. PGRAPH also writes `96h:0284h` bits
-29:28 = 1 (one stage) and copies BLEND bit 5 into bit 27. The final combiner
+alpha, is at least 0.5 (the alpha MSB) under MASK_BIT 2, or odd (its LSB)
+under MASK_BIT 1. PGRAPH also writes `96h:0284h` bits 29:28 = 1 (one stage)
+and copies BLEND bit 5 into bit 27, the mux select. The final combiner
 comes from BLEND bits 12 (specular) and 16 (fog): RC_FINAL0 = R, or
 `13000300h | R << 16` with fog, where R is `0Ch` (spare0) or `0Eh` (spare0 +
 SPECULAR); RC_FINAL1 = `00001C80h` (alpha = spare0 alpha, sum clamped). With
@@ -1339,14 +1574,20 @@ arguments 0–3 as a, b, c, d:
  result = clamp((a*b + c*d + bias) * scale, -1, 1)
           MAP 1: x1, 2: x2, 3: x4, 4: bias -0.5, 7: bias -0.5 then x2
           MAP 5: spare0 alpha < 0.5 ? a*b : c*d
+          MAP 6: 1 - clamp(a*b + c*d, 0, 1)
 ```
 
 NV10 maps the sources to combiner registers: ZERO 0, CONSTANT 2
 (COMBINE_FACTOR writes both constant colors), PRIMARY_COLOR 4, PREVIOUS
 texture 0 (8) in stage 0 and spare0 in stage 1, TEXTURE0 8, TEXTURE1 9 and
 TEXTURELOD 0 (zero). Each stage writes its result to spare0, which stage 1
-reads as PREVIOUS. MAP 6 acts as MAP 1 and sets a CONFIG_C bit whose effect is
-unknown. If both stage 1 words masked with `1F1F1F1Fh` equal `04040510h`
+reads as PREVIOUS. NVIDIA's Direct3D driver sends D3DTA_CURRENT in stage 0
+as PRIMARY_COLOR (`nvSetMultiTextureHardwareState`, XP 29.57), never PREVIOUS. NV10 runs MAP 6 as MAP 1 with a CONFIG_C bit (20–23) that
+complements the result. NVIDIA's Direct3D drivers send MAP 6 for
+D3DTOP_SUBTRACT: `nvSetMultiTextureHardwareState` (XP 29.57; the same
+`F1400140h` << 2 in W9x 3.68, 5.32 and 71.84) builds a = arg1 inverted, b = 1,
+c = arg2, d = 1, so `C508050Dh` is DIFFUSE − TFACTOR; no traced driver sends
+MAP 5. If both stage 1 words masked with `1F1F1F1Fh` equal `04040510h`
 (a = PREVIOUS, b = inverted ZERO, c = d = ZERO), only stage 0 runs; otherwise
 both do. `55h:0338h` sets the final combiner and blend as `54h` BLEND does.
 What TEXTURELOD meant on NV4 is not documented.
@@ -1364,7 +1605,9 @@ the bypass offset from transform row `0Eh` instead of `0Dh`.
 On NV10 the CONTROL word becomes CONFIG_A (`MMIO 400E70h`): bits masked with
 `3FCF5FFFh`, both comparison codes minus 1 and, for `54h`, bits 29:25 = `1Eh`.
 Z format bit 31 (FLOAT) goes to RASTER (`MMIO 400E88h`) bit 29, which
-`96h:0290h` bit 12 also sets. How FLOAT Z is stored is not documented.
+`96h:0290h` bit 12 also sets; bit 23, the W buffer, stays in CONFIG_A
+bit 23, which `96h:0290h` bit 16 also sets, and both draw by W. How FLOAT Z is stored is not
+documented ([NV4 chapter](nvidia-nv4.md#direct3d), W buffer and FLOAT Z).
 [NV4 3D class fields](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv4_3d.xml) · [D3D5/D3D6 method tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_d3d56.cc) · [NV10 translation tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_emu_d3d56.cc) · [TEXTUREMAPBLEND](https://techshelps.github.io/MSDN/DXFOUND/devdoc/good/directx/d3dimref_7fs4.htm)
 
 ## PIPE and bundle state
@@ -1418,6 +1661,16 @@ pipeline as bundle command (address − `MMIO 400E00h`) / 4, as the methods do.
 A write to `MMIO 400F44h` also copies both XF mode words into the PIPE staging
 words at `PIPE 4478h/447Ch`.
 
+Enumerated fields hold codes, not method values (envytools'
+`pgraph_class_celsius.cc`): a comparison the low nibble of `0200h`–`0207h`,
+stencil ops as in their table, texgen modes 0, EYE_LINEAR, OBJECT_LINEAR,
+SPHERE_MAP, NORMAL_MAP, REFLECTION_MAP and EMBOSS as codes 0–6, fog modes as
+codes 0, 1, 3, 5, 7, SHADE_MODEL FLAT 0 and SMOOTH 1. `03E8h` bits 0, 1 and 2
+go to XF mode A bit 28 and XF mode B bits 2 and 16, and TEX_CONTROL_A bit 30
+also to XF mode B bit 0 or 14. NVIDIA's resource manager saves `400E70h`–
+`400E78h`, `400E80h` and `400F48h` for `010Ch` = 6 and writes them back for 7;
+its context switch moves all of them.
+
 ### PIPE map
 
 | PIPE | Contents |
@@ -1428,7 +1681,7 @@ words at `PIPE 4478h/447Ch`.
 | `0048h` | Control word (meaning unknown) |
 | `004Ch` | Vertex state: [4:0] last active attribute, [12:8] inline position, [30:28] position within the primitive |
 | `0200h`–`02BFh` | Three vertices under assembly, 16 words each |
-| `0800h`–`0BFFh` | Ring of 16 transformed vertices, 16 words each |
+| `0800h`–`0BFFh` | Ring of 16 transformed vertices, 16 words each: the legacy classes' vertex slots |
 | `4400h`–`446Fh` | Current attributes, four words each: position, primary color, secondary color (fog in its fourth word), texture 0, texture 1, normal, weight |
 | `4470h`–`447Fh` | Staging words: last bundle command × 4, last bundle value, two staging words |
 | `6400h + 10h*r` | Transform row r (`00h`–`3Bh`), four floats |
@@ -1486,7 +1739,11 @@ nouveau initializes a new context's PIPE to zero except: transform row `34h`
 word 3 = 1.0, row `35h` = (2, 2, 2, 2), row `36h` = (0, 0, 1, 0), row `37h` =
 (0.5, 0.5, 0, 0), row `38h` = (0, 0, 1, 0), row `3Ah` = (1, 1, 1, 1); light row
 `28h` = (0, 0, 1); SA[1] = −1.0; SB[3]–SB[10] = `7149F2CAh` (about 10^30, a
-very large light range).
+very large light range). NVIDIA's RMs seed the same values in their copy of a
+channel's context each time a `56h` or `96h` object is made
+(`_nvHalGrInitCelsius_NV10`); the chip gets them at the channel's next load,
+which before 71.84 they lose when the channel held PGRAPH
+([the resource manager's copy](nvidia-nv15-pgraph.md#the-resource-managers-copy-of-a-channel)).
 [nouveau NV10 PGRAPH context](https://raw.githubusercontent.com/torvalds/linux/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c) · [Envytools Celsius state save and restore](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 
 ### Restore order
@@ -1715,58 +1972,132 @@ blend methods.
 These are choices and limits of the 86Box implementation, not hardware behavior.
 
 - `96h:0D40h`/`0D44h` (COLOR_LOGIC_OP enable and operation) are kept in BLEND bits 16 and 15:12; an operation outside
-  `1500h`–`150Fh` is refused. gfx3d draws COPY only, so a draw with the logic op enabled and any other operation is
-  refused. Mesa 8.0.5's `nouveau_vieux` sends `0D40h` = 0 on the GeForce2 GTS; refused before, glxgears drew one frame
-  in 6 s (`NV4_TRACE=1`: BLOCKED `class=96 method=0d40`).
+  `1500h`–`150Fh` is refused. With bit 16 set a draw takes the operation as gfx3d's raster operation of S and D in
+  place of the blend, after the dither, before the write mask; the blend equation is then not checked.
+- `MMIO 400E70h`–`400E7Ch`, `400E88h`–`400EA8h` and `400F40h`–`400F48h` are
+  the method state packed as [Bundle encoding](#bundle-encoding) gives it, and
+  a write sets that state; PGRAPH has one set, which the RMs' context switch
+  moves. A field two words hold is one value, which the later write
+  sets: fog (`400E7Ch` bit 8, `400F44h` bit 31), point parameters (`400E7Ch`
+  bit 9, `400F40h` bit 25) and a unit's enable (`400F44h` bit 0 or 14,
+  TEX_CONTROL_A bit 30). A code no method value has (stencil op 0 or 9–15, fog
+  codes 2, 4 and 6, texgen code 7, polygon mode code 3, cull face code 0) is
+  kept and draws as KEEP, no fog, the vertex's coordinate, FILL and no cull. `400E7Ch` bit 4 and `400F48h` bits 16–26 and 28 (class
+  `55h`'s) are kept and do nothing. `400F48h` bit 8 is
+  BEGIN_END's open flag, which the state methods' warning 4 tests; the
+  primitive itself is PIPE `0040h`'s. PIPE `0200h`–`02BFh` is not kept: the
+  model keeps the open primitive's vertices untransformed, with the channel
+  whose methods left them ([PGRAPH](nvidia-nv15-pgraph.md#model-choices)).
+  PIPE `4470h`–`447Fh` is the staging row the light position and spot
+  direction methods fill before their last word (envytools'
+  `celsius_pipe_junk`); for `56h` and `96h` the bundle commands and the
+  copies of the XF mode words into it are not kept (the legacy classes'
+  are, [above](#legacy-state-and-vertices)).
 - These body values follow envytools and driver behavior and are not measured
   on an NV15: the `96h:0208h` swizzle exponents (23:16, 31:24), the `104h` 32-bit
-  target with color code 7, the max mip level (17:14) and LOD bias (15:8) bits,
-  the texture pixel codes, the fog sources and modes, the `exp2(16*c0/RHW)` fog
-  formula, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
+  target with color code 7, the max mip level (17:14) bits,
+  the texture pixel codes, the fog sources and modes, combiner registers Eh/Fh, the `PIPE 6C10h` range scale and the window
   transform formulas.
-- Targets: RGB565 (`96h:0208h=103h`) with Z16 and the 32-bit `104h` with Z24S8.
-  Depth precision follows the active target format, also after an MMIO restore.
-  `96h:0208h` with nonzero bits 7:4 is refused, and only color codes 1–8 are
-  accepted, which covers the `103h` and `108h` that NVIDIA's drivers write.
+- Targets: color codes 1–8 draw as the `53h`/`93h` triangles draw them: both
+  X1R5G5B5 layouts, R5G6B5, X8R8G8B8, A8R8G8B8, and X1A7R8G8B8 with its top
+  byte kept; 16-bit targets with Z16, 32-bit ones with Z24S8.
+  `nvSetCelsiusSurfaceFormat` writes code 1 for D3DFMT_X1R5G5B5. Depth
+  precision follows the active target format, also after an MMIO restore.
+  `96h:0208h` with nonzero bits 7:4 is refused. Codes 9 and `0Ah` (Y8, Y16)
+  draw a byte of the colour's blue, and its green and blue bytes, green
+  above (gfx3d's B8 and G8B8), as envytools names code 9 B8; their zeta is
+  Z24S8 for B8 and Z16 for Y16, by the rule for 16-bit targets, which no
+  driver shows, as none writes either code. A refused draw stops the
+  channel at the vertex that would draw, inside its primitive (`400F48h`
+  bit 8 stays set); the next channel with the same number keeps that open
+  primitive (6.50 saves and restores it with the channel's context), and
+  its first triangle takes the stopped primitive's vertices (seen in a
+  replay of a 6.50 run with a Y8 target, before Y8 drew).
 - Class `53h`/`93h` methods `02F8h`/`02FCh` set the clip without envytools'
   data check. Class `53h` pitches and offsets need 32-byte
   alignment. Class `55h` with stencil enabled is unsupported.
 - Methods `96h:072Ch`–`0734h` and `96h:1638h`–`1644h` (and the same `56h`
   methods) raise ERROR with `NSOURCE` ILLEGAL_MTHD, as every method outside
-  envytools' class model does ([PGRAPH](nvidia-nv15-pgraph.md)).
+  envytools' class model does ([PGRAPH](nvidia-nv15-pgraph.md)). The resource
+  managers drop such a method and the channel goes on: 5.32 (NV15) for
+  `96h:0134h`, 6.50 and 71.86 (NV15) for it and `56h:0D40h`, 71.84 and 71.89
+  (NV10) for `56h:0D40h`. 3.68 and 5.32 replay such a method through PFIFO
+  CACHE0 ([PFIFO](nvidia-nv15-pfifo.md#cache0)), `56h:0D40h` and
+  `56h:072Ch`–`0734h` among them, on the subchannel their object record
+  names. On an empty subchannel the replay raises ILLEGAL_MTHD on class 0,
+  the handler finds no object and the channel goes on (traces: subchannel 1
+  or 5 on 5.32, 6 or 7 on 3.68). Neither RM sets that word; when it names
+  the object's own subchannel (0 in one 3.68 NV10 run), the replay raises the
+  same error and the RM replays it for good. The class programs leave out
+  the methods those RMs replay (3.68: `56h:0D40h`, `56h:072Ch`–`0734h`;
+  5.32: `56h:0D40h`, `48h:0304h`). Before CACHE0 was modelled, every replay
+  waited for good.
 - Vertex arrays accept types 0, 1, 2 and 4, with packed types 0 and 4 on
   primary and secondary color only. A format word of 0 is accepted for every
   attribute. Quads split into two triangles and a polygon becomes a fan.
+- The secondary color's fourth component and the vertex fog are one value
+  (`PIPE 442Ch`): `0CE0h`, the fourth float of `0C70h`–`0C7Ch`, and the A byte
+  of `0C8Ch` or of a 4-byte secondary array or inline word all write it
+  (envytools' MthdCelsiusVtxAttrFloat and MthdCelsiusVtxAttrUByte,
+  `celsius_pipe_vtx[11]`); `0C80h`–`0C88h` leave it. Direct3D's fog in the
+  specular alpha needs this: `nvSetCelsiusVertexFormat` (XP 29.57) leaves the
+  fog array off and `nvCelsiusSetFogMode` sets FOG_COORD 0. With the fog array
+  and a 4-component secondary array both on, the arrays end with the fog
+  array's value and the inline stream with the secondary's; which lands last on
+  hardware is not known.
 - `96h:03E8h` bit 0 alone selects bypass, and bits 1 and 2 are ignored. NVIDIA's
   drivers write 0, 1, 2, 3 and 6, with the RHW bit set for every enabled unit,
-  so ignoring the bits matches them. Bypass X and Y are pixel coordinates and Z
-  is normalized depth; transform rows `0Ch`–`0Eh` are not applied. Lighting and
-  normalization are implemented. Vertex weighting (`96h:0328h`), spotlights and their curves,
-  eye-dependent and full specular, and local viewer are not. Light mode 3 is
-  rejected. The spot methods (`0840h`–`0858h + 80h*i`) are stored where the pipe
-  shows them, not used; before, they stayed in CACHE1.
-- Texgen words are stored, but not every coordinate mode is generated. The
+  so ignoring the bits matches them. Bypass applies rows `0Ch` and `0Dh` as in
+  [Transform and window math](#transform-and-window-math), row `0Eh` in place
+  of `0Dh` with `MMIO 400F40h` bit 29 (envytools' `pgraph_celsius_xf_bypass`),
+  which on `56h`/`96h` only that register's write sets. Lighting with both specular forms, local viewer, the secondary color,
+  normalization and vertex weighting (`96h:0328h`) follow
+  [Lighting equations](#lighting-equations), lit colors without the rounding.
+  Spot lights (mode 3) follow the rule derived from the drivers' words in
+  [Lighting equations](#lighting-equations); envytools leaves it out ("XXX
+  spotlight") and no hardware run has measured it.
+- Texgen makes EYE_LINEAR, OBJECT_LINEAR, SPHERE_MAP, NORMAL_MAP and
+  REFLECTION_MAP in T&L as [Transform and window math](#transform-and-window-math)
+  gives them; the emboss map keeps the vertex coordinate. NVIDIA's Direct3D
+  driver (`nvSetCelsiusTextureState`) writes NORMAL_MAP, EYE_LINEAR with planes
+  (1,0,0,0), (0,1,0,0), (0,0,1,0) and REFLECTION_MAP for D3DTSS_TCI
+  CAMERASPACENORMAL, CAMERASPACEPOSITION and CAMERASPACEREFLECTIONVECTOR, and
+  EYE_LINEAR with D3D's user clip planes as planes. The
   selected texture matrix applies before S/T are divided by Q. Transform and
   lighting use host floating point, not the measured fixed-point arithmetic.
   Matrix rows, light vectors, material and viewport commit per word instead of
   per row or triple; only the light position is staged. NVIDIA's drivers write
   whole vectors, except the lone `96h:04FCh` into unused row `13h`.
+- Window primitives are clipped to DEPTH_RANGE with gfx3d's clipper, where Z,
+  colours and fog are linear and texture coordinates are cut
+  perspective-correct; a polygon with a vertex that is not finite is dropped.
 - Transformed triangles are clipped against four homogeneous target planes
   before the W divide, carrying color, fog and texture through edge
   intersections. Unbounded projected vertices never become integer scanline
-  bounds before clipping. The window clip rectangles are stored but not
-  applied, and a write stores only rectangle i, not i to 7; NVIDIA's drivers
-  keep rectangle 0 equal to the target, so this does not change their output.
+  bounds before clipping. The window clip rectangles clip through gfx3d,
+  all eight; equal rectangles clip as one. A rectangle covers pixels 2048 + left to
+  2048 + right inclusive. VIEWPORT_CLIP_MODE 1 is taken as excluding the
+  rectangles, which no traced driver sends.
   The target clip (`96h:0200h/0204h`) takes bit 15 as a sign (no NVIDIA driver
   sets it). It is kept with the channel's Celsius state and is visible at
   `MMIO 400550h`–`40055Ch` for the channel in `CTX_USER`.
-- Textures decode only the listed pixel codes. Indexed (palette) decoding needs
-  more coverage. A disabled unit keeps its own sampler index, so unit 1 alone
+- TEX_FORMAT bits 27 and 31 wrap S and T cylindrically under any wrap mode, on
+  the vertices before clipping, as the legacy classes' bits do with mode 1
+  (one shared rule, `nv_texture_cylindrical`); texture coordinates are taken
+  after the divide by Q.
+- Textures decode only the listed pixel codes. A disabled unit keeps its own
+  sampler index, so unit 1 alone
   still resolves its coordinates and texture. The level count is TEX_FORMAT
-  bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1. The
-  filter's LOD bias is a signed byte in bits 15:8 in
-  sixteenths (NVIDIA's drivers write 0). Texture format words with 0 in bits
-  4:3 and 6:5 are accepted.
+  bits 15:12 (at least 1), limited to the full chain and to MAX_LOD + 1.
+  MIN_LOD, at most the last level, holds the biased level of detail to at
+  least it before the magnify filter is chosen, as GL_TEXTURE_MIN_LOD does
+  (gfx3d's `min_lod`): a magnified draw under MIN_LOD 1 or more samples that
+  level with the minify filter. Whether the chip chooses the filter before
+  or after the hold is not known; Mesa's nouveau sends GL_TEXTURE_MIN_LOD.
+- Stored and not applied: TEX_ENABLE ANISOTROPY (5:4; gfx3d has no
+  anisotropic filter), `0290h` CONFIG bits other than 16 (stencil write, bits
+  8–12, 20 and 24), and XF_NOP/XF_SYNC (`0CF8h`/`0CFCh`), whose PIPE staging words `4478h`
+  and `447Ch` are not mapped.
 - A texture outside VRAM's linear map is fetched through its DMA object into
   memory of its own. That memory stays the same until no held draw samples
   it, so a held draw samples its own texture after later draws fetch others.
@@ -1780,32 +2111,67 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   TNT, and 0.67% of them had changed. While a trace records or replays the
   board's inputs, every draw fetches. Check: `3d:DMA texture cache`, textures
   A, B and A again keep A's copy, and A rewritten is copied anew.
-- Fog: linear fog uses factor = v − 1; `0800h/0802h` use (k0 − 1.5) +
-  2^(16·k1·d) and `0801h/0803h` use (k0 − 1.5) + 2^(−32·(k1·d)^2), with the
-  absolute value for `0802h/0803h`; exponential W fog on passthrough vertices
-  uses 2^(16·k0/RHW). Fog is applied after the combiners only when no combiner
-  method has been written.
+- Fog follows [Fog equations](#fog-equations) in both modes; `0802h/0803h`
+  act as `0800h/0801h`. Fog is applied after the combiners only when no
+  combiner method has been written.
 - Until a combiner method is written, the fragment color is the primary color
-  modulated by the textures. A draw with a blend equation other than ADD, or
-  with a texture format it cannot decode, is refused. The combiner mux always
-  tests spare0 alpha ≥ 0.5 and ignores `96h:0284h` bit 27. NVIDIA's drivers
-  program the combiners at context setup, write only ADD, and never use the mux.
-- Points draw as squares and lines with the programmed width; smoothing is
-  ignored. The flip wait `96h:0130h` succeeds only with data 0 while the read and
-  write indices differ; otherwise PFIFO retries it.
+  modulated by the textures. The blend equations draw as gfx3d's blend
+  operations, MIN and MAX without the factors as in GL; NVIDIA's Direct3D
+  driver (`nvSetCelsiusMiscState`) writes D3DRS_BLENDOP into `0350h` through a
+  table. The constant factors (codes `0Ch`–`0Fh`) weigh by BLEND_COLOR
+  (gfx3d's `blend_color`): the 5.32 GL ICD's glBlendFunc (`sub_69529350`) sends
+  GL's `8001h`–`8004h` and its glBlendColor (`sub_69529090`) `034Ch` as
+  A8R8G8B8, each channel clamped to [0, 1] and taken as c × 255 + 0.5; the
+  Direct3D driver sends no constant factor. BLEND bits 2:0 of 5 and 6 draw as Kelvin's signed equations,
+  gfx3d's signed reverse subtract and add: the source a two's complement byte taken from or added to the
+  destination, the factors unread; no NV10 reading of them is known. A draw with code 7, or with a texture format
+  it cannot decode, is refused. The combiner mux tests spare0 alpha ≥ 0.5 with
+  `96h:0284h` bit 27 set and its lowest bit with it clear (gfx3d's `mux_lsb`).
+  NVIDIA's drivers program the combiners at context setup and never use the
+  mux; the OpenGL ICD sets bit 27, the Direct3D driver clears it.
+- Polygon offset goes to gfx3d's `depth_bias` (UNITS, rounded, one stored
+  depth step each) and `depth_slope_bias` (FACTOR). A polygon drawn as lines
+  or points weighs FACTOR by the polygon's own greater depth step, which its
+  lines and points take as gfx3d's `depth_slope`.
+- Points draw as squares, sized as [Points and lines](#points-and-lines)
+  says, at least one pixel; lines with the programmed width. LINE_SMOOTH and
+  POLYGON_SMOOTH draw through gfx3d's `smooth`: each pixel's alpha weighed by
+  the share of a 4 x 4 grid of samples the line's rectangle or the triangle
+  holds, as OpenGL applies a smoothed primitive's coverage; an outline's lines
+  take LINE_SMOOTH. The grid and the rounding are gfx3d's, not the chip's,
+  which is not known. NVIDIA's OpenGL driver sends GL_LINE_SMOOTH and
+  GL_POLYGON_SMOOTH to `0320h` and `0324h` (5.32), its Direct3D driver
+  EDGEANTIALIAS to `0320h` (`nvSetCelsiusMiscState`, XP 29.57). POINT_SMOOTH
+  is stored and not applied: the OpenGL driver sends GL_POINT_SMOOTH to
+  `031Ch`, the Direct3D driver POINTSPRITEENABLE, so which the chip draws is
+  open. A triangle in POLYGON_MODE LINE or POINT for its facing, after
+  culling, draws the edges or vertices whose edge flag is set as lines or
+  points. Quads hide the diagonal of their two triangles and a POLYGON its
+  fan's inner edges; its last fan triangle draws at END, which closes it.
+  Edges that clipping adds are not drawn (an open check). A new channel's
+  edge flag is 0: nouveau's context zeroes PIPE `0040h`–`004Fh`, the flag at
+  `0044h`. No driver relies on it. NVIDIA's Direct3D driver writes only FILL
+  (`CAAState__CelsiusImageModeTexBlt`). NVIDIA's OpenGL driver (5.32) keeps
+  GL's flag, 1 in a new context, and sends it as EDGEFLAG with the current
+  attributes at its first state validation and with each glEdgeFlag. Mesa
+  writes glPolygonMode and EDGEFLAG 1 at setup.
+- The flip wait `96h:0130h` succeeds only with data 0 while the read and
+  write indices differ; otherwise PFIFO retries it. What nonzero data does is
+  unknown: envytools leaves `0130h` untested and no traced driver sends
+  anything but 0, so no guest can show it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
-  Class `55h` stage 0 reads PREVIOUS as the primary color, not texture 0, and
-  MAP 5 and 6 act as MAP 1. Class `54h` functions 5 and 6 ignore the mask:
-  5 draws Ct and 6 Ct × Cv, both with Av. MODULATE uses Av for a texture
-  without alpha. The other functions follow the table. DECAL once kept Av,
-  and 3DMark2000's smoke puffs (A4R4G4B4 texels fading in alpha) drew as
-  opaque squares on the TNT. MODULATEMASK and ADD go through the class `55h`
-  combiner, which can pair those colours with Av. CONTROL
+  Class `55h` reads PREVIOUS as the translation does, texture 0 in stage 0,
+  on NV4 and NV5 too. A MAP 6 stage writes its sum and the readers of that
+  spare0 part, the stage 1 mux included, take its complement. Class `54h`
+  functions 5 and 6, and a class `55h` MAP 5 mux, test the alpha's MSB or,
+  with BLEND bit 5 clear (MASK_BIT 1), its LSB, as the translation's bit 27
+  does; no traced driver asks for the LSB. MODULATE
+  uses Av for a texture without alpha. The other functions follow the table.
+  DECAL once kept Av, and 3DMark2000's smoke puffs (A4R4G4B4 texels fading
+  in alpha) drew as opaque squares on the TNT. DECALMASK, MODULATEMASK and
+  ADD go through the class `55h` combiner, which can pair those colours with
+  Av. CONTROL
   ORIGIN CORNER puts pixel centres at +0.5, CENTER at integers.
-- Warnings are not modelled. Values that hardware ignores with a warning are
-  stored or refused, and state changes inside a primitive are accepted, except
-  `96h:03ECh` and `96h:03F0h`, which are refused there. `96h:0110h` and
-  `96h:0CF0h` accept only 0.
 - Drawing: triangles go through the gfx3d bridge to gfx3d's software
   pipeline or to the host GPU backend chosen once per board (see
   [Verify](nvidia-nv15.md#verify)); there is no other renderer.
@@ -1818,32 +2184,38 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 
 - How a target selects Z16 or Z24S8 on NV15, and `96h:03E8h` values other than 0
   and 3 (the method controls several XF bits; NVIDIA's drivers also write 1, 2
-  and 6). Bypass behaviour of transform rows `0Ch`–`0Eh` and what the drivers
-  load there.
+  and 6).
 - Window transform footprint, rounding, Z and guard-band clipping, and negative
-  or special W. The meaning of DEPTH_RANGE near/far, the fill convention,
+  or special W. Whether DEPTH_RANGE cuts geometry or pixels, the fill convention,
   winding sign and the pixel center.
-- The per-fragment fog function of each FOG_MODE, the meaning of the
-  `0802h/0803h` variant, and which byte of `96h:02A8h` is red on hardware.
+- The fog functions' precision (the shapes follow from both drivers'
+  constants), the meaning of the `0802h/0803h` variant, and which byte of
+  `96h:02A8h` is red on hardware.
 - Matrix-control combinations, transform and lighting precision, vertex state and
   texgen modes, packed and compressed texture formats, all sampler and blend
   modes, raster edge and dither rules, PIPE save coverage and timing. A completed
   Windows benchmark shows which paths a driver uses, not that each mode matches.
-- Texture format bits 4:3 and 6:5 (compare the DX6 origin fields), bits 27 and
-  31, TEX_CONTROL_C, the TEX_ENABLE CULL field, the exact LOD bias encoding in
-  TEX_FILTER bits 12:0, and the meaning of the level count versus MAX_LOD.
-- Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; I8 versus L8 alpha; DXT block
-  order; palette DMA selection and entry format; cube face order and alignment;
-  border color for CLAMP_TO_BORDER; color-key behaviour (`96h:02ACh`).
-- `96h:0290h` bits, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
-  combiner stage-count bit 27 and RC_FINAL1 bits 6:5, VIEWPORT_CLIP_MODE semantics.
-  The legacy translation suggests meanings: `0290h` bits 0, 16 and 12 fill the
-  CONFIG_A and RASTER bits of CONTROL's stencil write, Z perspective and FLOAT
-  Z, and bit 27 receives the `54h` mask-bit MSB flag, so it may make the mux test
-  the alpha MSB (1) or LSB (0). NVIDIA's drivers never write `03F8h`, `0114h`
-  or `0CF4h`; they write `03F0h` = 3 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
-  mode 0, and never enable the mux.
-- Legacy classes on NV15: what TEXTURELOD and MAP 6 do, how FLOAT Z is stored,
+- Texture format bits 4:3 and 6:5 (compare the DX6 origin fields),
+  TEX_CONTROL_C, the TEX_ENABLE CULL field, and the meaning of the level
+  count versus MAX_LOD. Whether the cylindrical wrap of bits 27 and 31 needs
+  wrap mode 1 on Celsius as the legacy translation does.
+- Texture codes `03h`, `08h`–`0Ah` and `14h`–`18h`; L8's alpha (1 here); DXT block
+  order; palette DMA selection and entry format; cube face alignment;
+  the border color of CLAMP_TO_BORDER and GL_CLAMP; color-key filtering at a keyed texel's edge
+  and TEX_ENABLE CULL 4.
+- `96h:0290h` bits, `96h:0238h`, `96h:03F0h`, `96h:03F8h`, `96h:0114h`, `96h:0CF4h`, the
+  RC_FINAL1 bits 6:5 (bit 5 as the model reads it above), VIEWPORT_CLIP_MODE semantics.
+  The legacy translation suggests meanings: `0290h` bits 0 and 12 fill the
+  CONFIG_A and RASTER bits of CONTROL's stencil write and FLOAT Z (bit 16, Z
+  perspective, is the W buffer). The combiner's bit 27 receives the `54h`
+  mask-bit MSB flag; the model takes it as the mux select, the alpha MSB (1) or
+  LSB (0), which no guest has shown on the chip yet. NVIDIA's drivers never write `03F8h`, `0114h`
+  or `0CF4h`; they write `03F0h` = 3 and `0238h` = 0 (Direct3D), RC_FINAL1 bits 6:5 = 0 and
+  mode 0, and never enable the mux. Searched for `0114h`, `0238h`, `03F0h` and
+  `03F8h`: envytools rnndb (`nv10_3d.xml` names `03F0h` UNK03F0 and `03F8h`
+  ZCLEAR_ENABLE on NV17 only, and has no `0114h` or `0238h`), envytools hwtest
+  (storage and value checks only) and Mesa's nv10 driver (writes none of them).
+- Legacy classes on NV15: what TEXTURELOD does, how FLOAT Z is stored,
   what transform rows `0Dh` and `0Eh` hold for ORIGIN CORNER and CENTER, and
   whether a 2048 bias applies to SX/SY. The texel alpha of a texture format
   without alpha.
@@ -1851,7 +2223,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   Direct3D driver binds a class `03h` object spanning VRAM, the Windows 98
   OpenGL ICD (66.94) a 420-byte class `03h` buffer in system memory, and the
   XP ICD (71.89) none.
-- The spot cone formula and the exact specular approximation on NV15.
+- The spot curve (derived from the drivers' words, with t held at 1) and the exact specular approximation on NV15.
 - Whether NV15 traps `96h:072Ch`–`0734h` and `96h:1638h`–`1644h` as software
   methods. envytools' hwtest expects ILLEGAL_MTHD for them (its `invalid`
   subtest sends every method outside the class model to the chip); on which
@@ -1860,7 +2232,11 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   height as a float in `163Ch`.
 - DMA class and limit rules for `96h:018Ch/0190h`; the batch first-index width
   (rnndb 15:0, Mesa writes up to 23:0).
-- Logic op precedence over blending and dithering.
+- Whether the dither applies before the logic op, as OpenGL orders them.
+- The size of a polygon offset unit (OpenGL's r): taken as one stored depth
+  step, which Mesa's unscaled UNITS imply; not measured.
+- Whether LINE and POINT polygon modes draw the edges and vertices that
+  clipping adds.
 
 ## Sources
 

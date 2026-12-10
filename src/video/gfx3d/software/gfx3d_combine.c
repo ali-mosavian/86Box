@@ -27,7 +27,8 @@ typedef struct values_t {
     uint32_t                texture;  /* stage 0's output */
     uint32_t                color;    /* the colour unit's output */
     unsigned int            fraction; /* the stage's */
-    unsigned int            detail;   /* the stage's detail factor */
+    const gfx3d_detail_t   *detail;   /* the stage's detail factor, at lod */
+    float                   lod;      /* the stage's level of detail before its bias and bounds */
 } values_t;
 
 static inline uint32_t
@@ -36,17 +37,18 @@ channel(uint32_t argb, unsigned int shift)
     return (argb >> shift) & 0xff;
 }
 
-/* A stage's detail factor at its level and fraction of detail. */
+/* A stage's detail factor at its level of detail before its bias and bounds, in 256ths rounded down: 0 from d's on and
+   at a NaN, the distance below it held to 2^16 before the scale. */
 static unsigned int
-detail_factor(const gfx3d_detail_t *d, unsigned int level, unsigned int fraction)
+detail_factor(const gfx3d_detail_t *d, float lod)
 {
-    const int32_t distance = d->lod - (int32_t) ((level << 8) | fraction);
-    int32_t       factor;
+    const float  distance = (float) d->lod - floorf(lod * 256.0f);
+    unsigned int factor;
 
-    if (distance <= 0)
+    if (!(distance > 0.0f))
         return 0;
-    factor = (distance << d->scale) >> 8;
-    return (factor > d->max) ? d->max : (unsigned int) factor;
+    factor = (((distance < 65536.0f) ? (unsigned int) distance : 65536u) << d->scale) >> 8;
+    return (factor > d->max) ? d->max : factor;
 }
 
 static uint32_t
@@ -82,7 +84,7 @@ source(gfx3d_source_t s, const values_t *v)
         case GFX3D_SOURCE_FOG:
             return v->in->fog * 0x01010101u;
         case GFX3D_SOURCE_DETAIL:
-            return v->detail * 0x01010101u;
+            return v->detail ? (detail_factor(v->detail, v->lod) * 0x01010101u) : 0;
         default:
             return 0;
     }
@@ -140,13 +142,14 @@ run_stages(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t 
     for (int i = (int) stages - 1; i >= 0; i--) {
         v->texel    = in->texel[i];
         v->fraction = in->fraction[i];
-        v->detail   = detail_factor(&c->detail[i], in->level[i], in->fraction[i]);
+        v->detail   = &c->detail[i];
+        v->lod      = in->lod[i];
         v->next     = unit(&c->stage[i], c->product, v, flipped(c->stage[i].flip, in->level[i]));
     }
     v->texture  = v->next;
     v->texel    = 0;
     v->fraction = 0;
-    v->detail   = 0;
+    v->detail   = NULL;
 }
 
 uint32_t

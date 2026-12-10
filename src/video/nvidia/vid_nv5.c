@@ -1,6 +1,16 @@
 /*
- * 86Box NVIDIA RIVA TNT2 (NV5).
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          NVIDIA RIVA TNT2 (NV5).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -14,7 +24,7 @@
 
 /* ASUS's AGP-V3800 Ultra. Straps (the RIVA TNT2 datasheet 0.24, section 12: TVD[10:0] and MPD[6:4], a layout of its
    own): normal PCI address pinout, subsystem IDs from the BIOS (ROM 54h), memory type 0 (64 Mbit 2Mx32, 4 banks: the
-   BIOS's table at ROM 4EAh gives PFB_BOOT_0 24h, 32 MB 128 bits wide), 13.5 MHz crystal (the model's), no TV,
+   BIOS's table at ROM 4EAh gives PFB_BOOT_0 24h, 32 MB 128 bits wide), 13.5 MHz crystal, no TV,
    AGP 1x/2x/4x with sideband, device ID bits 1:0 = 1 (0029h), a 32 MB BAR1, and bit 15, which must strap high. The
    BIOS's init script only sets OVERWRITE (bit 31). The datasheet's configuration space: CAP_PTR 60h, power
    management chained to an AGP 2.0 capability at 44h, RQ 32, the rates and sideband from the straps. STATUS is a
@@ -41,28 +51,28 @@ const nv_chip_t nv5_chip = {
     .pci_latency_timer   = 1,
     .pci_min_grant       = 0,
     .pci_max_latency     = 0,
-    .pci_subsystem_alias = 0,
+    .pci_subsystem_alias = 0x40,
     .pci_rom_shadow      = 1,
+    .pci_vga_enable      = 1,
     .pci_status          = 0x02b0,
     .pci_pm              = 1,
     .pci_agp_version     = 0x20,
     .pci_agp_status      = 0x1f000207,
     .pbus_mirror_size    = 0x100,
-    .pbus_post           = 1,
-    .pbus_intr           = 0,
+    .pbus_intr           = 0x1,
     .prom_base           = 0x300000,
     .prom_window         = 0x10000,
     .bar1_ramin          = 0,
     .bar0_lanes          = 0,
+    .kept                = nv4_kept,
     .bar0_clear_on_write = NULL,
     .vga_aliases         = nv4_vga_aliases,
 
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv4_pmc_interrupts,
     .pmc_soft_intr         = 1,
-    .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
-    .pmc_resets            = 0,
+    .pmc_resets            = 1,
     .strap                 = 0xd783,
     .strap_override        = 1,
     .ptimer_memory_clock   = 0,
@@ -74,19 +84,24 @@ const nv_chip_t nv5_chip = {
     .pfb_cstatus           = 0,
     .pfb_boot_writable     = 1,
     .pfb_refctrl           = 0,
+    .pfb_wr_prot           = 0,
+    .pfb_scramble          = 1,
 
     /* Display */
-    .crtc_lock              = 0,
+    .crtc_lock              = NV_CRTC_LOCK_CR1F,
+    .vga_ramin_window       = 1,
+    .crtc_attribute_state   = 1,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
     .pcrtc_config_mask      = 7,
-    .crystal                = 13500000,
     .pll_reset              = { 0, 0, 0, 0 },
     .pll_select_vpll        = 0,
+    .pll_locked             = 0x80000000, /* VPLL (bit 31): see nvidia-nv4.md */
     .pramdac_general        = 0x11131113,
+    .pramdac_test_control   = 0x00011000,
     .pramdac_video_intr     = 1,
     .flat_panel             = 0,
     .cursor                 = 0,
@@ -115,14 +130,15 @@ const nv_chip_t nv5_chip = {
     .graph_ctx_user              = 0x174,
     .graph_ctx_current           = 0x160,
     .graph_ctx_cache             = 0x180,
-    .graph_saved_words           = 0,
+    .graph_ctx_cache_a_mask      = 0x7f73f0ff,
     .graph_trap_channel_shift    = 24,
     .graph_trap_subchannel_shift = 13,
     .graph_status                = 0x70c,
     .graph_notify_mask           = 0x00110101,
     .graph_intr_mask             = 0x00011311,
     .graph_dma_pitch             = 0x760,
-    .graph_color_registers       = 0,
+    .graph_clip_vertex           = 13,
+    .graph_oclip_valid_29        = 1,
     .graph_busy                  = 0, /* off: see the doc */
     .graph_pipes                 = 2,
     .graph_tmus_per_pipe         = 1,
@@ -131,8 +147,14 @@ const nv_chip_t nv5_chip = {
     .graph_surface_type_mask     = 3,
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x03000000,
+    .graph_patch_check           = 1,
     .graph_methods               = nv5_methods,
     .graph_debug_mask            = { 0x1337f000, 0xf2ffb701, 0x11d7fff1, 0xfbffff73, 0 },
+    .graph_saved                 = nv4_graph_saved,
+    .graph_xy_a_mask             = 0xf013ffff,
+    .graph_volatile_debug        = 2,
+    .graph_volatile_enable       = NV4_PGRAPH_DEBUG_2_VOLATILE_RESET,
+    .graph_volatile_valid        = 0xf0000000,
     .graph_debug_0_resets        = 1,
     .graph_bind_stores_first     = 1,
     .graph_surface_limit_reset   = 0x81ffffff,

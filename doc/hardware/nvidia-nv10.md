@@ -220,7 +220,8 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   (envytools' class models). They trapped as software methods before,
   which NVIDIA's drivers complete and nouveau does not.
 - A 2D object's surface counts as bound with bit 24 of word A or bit 25
-  (`graph_surface2d_bound`), as on NV5. xf86-video-nv (Debian 6) patches bit 24
+  (`graph_surface2d_bound`); NV5 checks PATCH_VALID alone, and under
+  IGNORE_PATCHVALID nothing ([NV5](nvidia-nv5.md)). xf86-video-nv (Debian 6) patches bit 24
   into its objects on the GeForce 256 too (`0100804Ah`); with bit 25 alone its
   first rectangle was refused (class `4Ah`, method `404h`) and X hung.
 - NV5's scaled image from memory (class `63h`) is `77h` with `89h`'s colour
@@ -237,13 +238,16 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
 - NV1's beta class (`12h`) is on the GeForce 256's class list, as on the TNT:
   Linux 3.2's NV10 PGRAPH code registers it ("beta1"), and the Debian 7 DDX
   creates it and sets `BETA_1D31` (`300h` = `7F800000h`). Without it that
-  method stayed in CACHE1 and X stopped. Its factor is stored, not used (as on
+  method stayed in CACHE1 and X stopped. BLEND_AND weighs by its factor (as on
   NV4).
 - A method of a class the GeForce 256 does not have raises PGRAPH's ERROR
   interrupt with `NSOURCE` ILLEGAL_MTHD and is taken
   ([2D chapter](nvidia-nv15-2d.md)), as envytools' hardware test finds. Linux
   2.6.32's nouveau binds class `9Fh` (NV15 and later) here; refused into
-  CACHE1, its X server stopped (black screen).
+  CACHE1, its X server stopped (black screen). NVIDIA's RMs never make `9Fh`
+  or `7Ch` on the GeForce 256: their NV10 class lists leave both out, and
+  `9Eh` too, which only the NV20 and later lists hold
+  ([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 - Class `56h` lacks NV15's COLOR_LOGIC_OP (`0D40h`, `0D44h`; envytools gives
   it only to `96h` and later), and those methods raise the same illegal-method
   error, as an invalid method of any class does in envytools' tests (`.illegal`
@@ -283,10 +287,16 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   ([Celsius](nvidia-nv15-celsius.md); envytools' hardware test lists all four on the GeForce 256). Utah-GLX
   (Debian 3.0) creates `94h` on the GeForce 256; its first COLOR_KEY (`300h`) was refused and glxgears stopped at a
   black window.
+- NV3's Direct3D class `48h` is there too (the GeForce2 GTS drops it): PGRAPH takes its methods into `54h`'s state,
+  as on the TNT ([NV4](nvidia-nv4.md#direct3d); envytools' `EmuEmuD3D0`, which feeds the same state to Celsius).
+  Its context methods bind the clip and the `5Ah`/`5Bh` surfaces (word A bits 13, 25 and 26), and a draw needs the
+  colour surface bound. Before, its methods raised ILLEGAL_MTHD.
 - The cursor takes 32-bit A8R8G8B8 images (`cursor_argb`, `600810h` bit 12), as on NV15. NVIDIA's drivers disagree
   here, and the later one decides; no hardware test was made. ForceWare 71.89 (XP), the last driver for the chip,
   draws the pointer as a 64×64 32-bit image (`600810h` = `14011101h`, from the boot desktop on), and turns to
-  64×64 A1R5G5B5 (`04010101h`) only for some shapes; it reads the register before each write, never after.
+  64×64 A1R5G5B5 (`04010101h`) only for shapes with inverting pixels, such as the I-beam; it reads the register
+  before each write, never after. A 16-bit pixel with A = 0 XORs its colour onto the screen, as on NV4 (see
+  nvidia-nv15-display.md); drawn transparent, the I-beam was invisible (nvdisp's gsys-cur).
   Detonator 45.23 and 6.50 (XP) use 32×32 A1R5G5B5 (`02000100h`) on the GeForce 256, though 45.23 uses 32-bit on
   NV15; xf86-video-nv leaves the 32-bit cursor off on `10DE:010x` and nouveau enables it from chipset `11h`. With
   the bit refused, 71.89 showed no pointer at all and XP's D2 session stopped where only the pointer changes.
@@ -313,6 +323,11 @@ Traced in the compatibility runs (`NV4_TRACE`, `NV4_TRACE=errors`, `BOX_VIDEO_TR
   it frees X's channel (fence wait of 3 s, then `PGRAPH_STATUS` idle within 2 s); a context-switch interrupt for a
   channel whose context is gone dereferences null (`nv10_graph_load_context`), so a PGRAPH still busy then panics the
   kernel (seen with the drawing charge on, [Model choices](#model-choices)).
+- **Class `48h`** (nvclass `48` suite, `NV4_TRACE`): it draws under every RM (after 3.68 with `5Ah` freed once bound before `5Bh` is made).
+  71.84, 71.89 and Linux 71.86 stop the channel on `200h`'s MISSING_HW; 3.68 and 6.50 go on. With a `5Ah` object in
+  a channel the RMs but 3.68 refuse `93h` ([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
+- **Classes `80h`-`87h` on XP 71.89**: the display driver's allocation escape takes them as devices, as 72.14's does
+  on the TNT; its RM then refuses them with `1Dh` ([NV4](nvidia-nv4.md#driver-behaviour)).
 - **Detonator 71.84 (Win98)**: 3DMark2000's default run returns to the desktop before its first full-screen frame: a
   general-protection fault at `B0196990h` in `nvdd32.dll` with EAX 0, the null link found on NV4 and NV5
   ([NV4](nvidia-nv4.md)).
@@ -1363,8 +1378,11 @@ interrupt traces on the emulated card. Offsets are relative to BAR0.
    state, the miniport writes zero to DMA_CTL and polls VALID
    again. NV10 emulation supplies a valid reset context and
    restores VALID for selected PIO channels while PFIFO is enabled.
-   PIO channels have no pushbuffer descriptor to fetch. DMA
-   channels update VALID through the descriptor path.
+   PIO channels have no pushbuffer descriptor to fetch. A DMA
+   channel reloads VALID from its pushbuffer object whenever it is
+   clear, the pusher stopped or not: 71.89's manual switch on a
+   client free polls for it
+   ([PFIFO](nvidia-nv15-pfifo.md#channels-and-switching)).
 3. **Complete installation and initialize the desktop.** With both
    waits satisfied, SetupAPI records a successful device install.
    Desktop setup uploads the shared class `44h` color-pattern table

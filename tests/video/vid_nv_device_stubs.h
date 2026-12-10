@@ -27,10 +27,10 @@ extern uint8_t  nv_test_system[NV_TEST_SYSTEM_SIZE];
 extern uint32_t nv_test_bus_reads[NV_TEST_BUS_READS][2]; /* address and size of each block read */
 extern unsigned nv_test_bus_read_count;
 extern int      nv_test_irq;
-extern unsigned nv_test_recalcs; /* svga_recalctimings calls */
+extern unsigned nv_test_recalcs;     /* svga_recalctimings calls */
 extern unsigned nv_test_lut_lookups; /* svga_lookup_lut_ram calls */
-extern int      nv_test_core_bpp; /* the depth svga_recalctimings last picked the renderer by */
-extern int      nv_test_video_bus; /* the bus type of the timings the card last gave video_inform; -1: none */
+extern int      nv_test_core_bpp;    /* the depth svga_recalctimings last picked the renderer by */
+extern int      nv_test_video_bus;   /* the bus type of the timings the card last gave video_inform; -1: none */
 
 /* Back to time 0 with no timers, no system memory contents, no reads logged, no CPU clocks charged, no host access
    timings, and the bus clocks above. */

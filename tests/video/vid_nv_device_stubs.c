@@ -42,15 +42,15 @@ unsigned nv_test_lut_lookups;
 int      nv_test_core_bpp;
 int      nv_test_video_bus = -1;
 
-uint64_t  tsc;
-uint64_t  TIMER_USEC = 1000ull << 32;
-double    cpuclock   = 1000000000.0;
-double    pci_timing;
-double    agp_timing;
-int       monitor_index_global;
+uint64_t    tsc;
+uint64_t    TIMER_USEC = 1000ull << 32;
+double      cpuclock   = 1000000000.0;
+double      pci_timing;
+double      agp_timing;
+int         monitor_index_global;
 cpu_state_t cpu_state; /* only its cycles: what the card's bus accesses charged */
-uint32_t *video_15to32;
-uint32_t *video_16to32;
+uint32_t   *video_15to32;
+uint32_t   *video_16to32;
 
 static pc_timer_t *timers[NV_TEST_TIMERS];
 static unsigned    timer_count;
@@ -504,6 +504,10 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize, void (*re
     svga->miscout           = 1;
     svga->chain4            = 1;
     svga->bpp               = 8;
+    /* the A0000h window, as svga_init maps it for a PCI card, onto the stubs below */
+    svga->read  = svga_read;
+    svga->write = svga_write;
+    mem_mapping_add(&svga->mapping, 0xa0000, 0x20000, svga_read, NULL, NULL, svga_write, NULL, NULL, NULL, 0, svga);
     return 0;
 }
 
@@ -519,25 +523,28 @@ nv_test_recompute(svga_t *svga)
 {
     svga->memaddr_latch = ((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d];
     svga->rowoffset     = svga->crtc[0x13];
-    svga->hdisp_time = 0;
-    svga->htotal = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
-    /* the width as svga_recalctimings leaves it in a graphics mode: character clocks of 8 pixels, 16 with the half dot
-       clock (SR01 bit 3), or, with the screen off (SR01 bit 5) or the CRTC stopped (CR17 bit 7 clear), character
-       clocks */
-    svga->scrblank = svga->seqregs[1] & 0x20;
-    svga->hdisp    = svga->crtc[1] + 1;
+    svga->hdisp_time    = 0;
+    svga->htotal        = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
+    /* the width as svga_recalctimings leaves it: character clocks of 8 pixels in a graphics mode, 9 in a text mode
+       (8 with SR01 bit 0), twice that with the half dot clock (SR01 bit 3), or, with the screen off (SR01 bit 5) or
+       the CRTC stopped (CR17 bit 7 clear), character clocks */
+    svga->scrblank       = svga->seqregs[1] & 0x20;
+    svga->hdisp          = svga->crtc[1] + 1;
+    svga->dots_per_clock = 1;
     if (!svga->scrblank && (svga->crtc[0x17] & 0x80)) {
-        svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+        const int text       = !(svga->gdcreg[6] & 1) && !(svga->attrregs[0x10] & 1);
+        svga->dots_per_clock = (text && !(svga->seqregs[1] & 1) ? 9 : 8) << ((svga->seqregs[1] & 8) ? 1 : 0);
         svga->hdisp *= svga->dots_per_clock;
     }
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
+    svga->interlace                                                     = 0; /* as svga_recalctimings, which leaves it to the card */
     /* the horizontal blank and the line compare, as svga_recalctimings computes them */
     svga->hblankstart     = svga->crtc[2];
     svga->hblank_end_val  = (svga->crtc[3] & 0x1f) | ((svga->crtc[5] & 0x80) ? 0x20 : 0x00);
     svga->hblank_end_mask = 0x3f;
-    svga->split = (svga->crtc[0x18] | ((svga->crtc[7] & 0x10) << 4) | ((svga->crtc[9] & 0x40) << 3)) + 1;
-    svga->clock                                                         = cpuclock * (double) (1ull << 32) / ((svga->miscout & 4) ? 28322000.0 : 25175000.0);
-    nv_test_core_bpp = svga->bpp; /* svga_recalctimings picks the renderer before the card's extensions */
+    svga->split           = (svga->crtc[0x18] | ((svga->crtc[7] & 0x10) << 4) | ((svga->crtc[9] & 0x40) << 3)) + 1;
+    svga->clock           = cpuclock * (double) (1ull << 32) / ((svga->miscout & 4) ? 28322000.0 : 25175000.0);
+    nv_test_core_bpp      = svga->bpp; /* svga_recalctimings picks the renderer before the card's extensions */
     if (svga->recalctimings_ex)
         svga->recalctimings_ex(svga);
 }
@@ -604,11 +611,18 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
             if (svga->seqaddr == 4) /* as svga_out */
                 svga->chain4 = val & 8;
             break;
+        case 0x3ce:
+            svga->gdcaddr = val & 0x0f;
+            break;
+        case 0x3cf:
+            svga->gdcreg[svga->gdcaddr & 0x0f] = val;
+            break;
         case 0x3c0: /* the attribute controller's index and data, as svga_out */
         case 0x3c1:
-            if (!svga->attrff)
-                svga->attraddr = val & 0x1f;
-            else
+            if (!svga->attrff) {
+                svga->attraddr            = val & 0x1f;
+                svga->attr_palette_enable = val & 0x20;
+            } else
                 svga->attrregs[svga->attraddr & 0x1f] = val;
             svga->attrff ^= 1;
             break;
@@ -630,26 +644,44 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
     }
 }
 
+/* The VGA window A0000h-BFFFFh as plain bytes, FFh until written: no planes or modes. */
+static uint8_t vga_window[0x20000];
+static uint8_t vga_window_written[0x20000];
+
 uint8_t
 svga_read(uint32_t addr, void *priv)
 {
-    (void) addr;
     (void) priv;
-    return 0xff;
+    addr &= 0x1ffff;
+    return vga_window_written[addr] ? vga_window[addr] : 0xff;
 }
 
 void
 svga_write(uint32_t addr, uint8_t val, void *priv)
 {
-    (void) addr;
-    (void) val;
     (void) priv;
+    addr &= 0x1ffff;
+    vga_window[addr]         = val;
+    vga_window_written[addr] = 1;
 }
 
+/* As vid_svga_render.c's 8 bpp renderer draws a line: from x_add, which a pel pan (scrollcache) puts left of the
+   screen, hdisp + scrollcache pixels, a dword for each four read through the remap where there is one, each byte its
+   palette index here. */
 void
 svga_render_8bpp_highres(svga_t *svga)
 {
-    (void) svga;
+    if (!svga->monitor->target_buffer || svga->displine + svga->y_add < 0)
+        return;
+    uint32_t *p         = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    svga->lastline_draw = svga->displine;
+    for (int x = 0; x <= svga->hdisp + svga->scrollcache; x += 4) {
+        const uint32_t addr = svga->remap_required ? svga->remap_func(svga, svga->memaddr) : svga->memaddr;
+        const uint32_t dat  = *(const uint32_t *) &svga->vram[addr & svga->vram_display_mask];
+        for (int i = 0; i < 4; i++)
+            *p++ = (dat >> (8 * i)) & 0xff;
+        svga->memaddr += 4;
+    }
 }
 
 void

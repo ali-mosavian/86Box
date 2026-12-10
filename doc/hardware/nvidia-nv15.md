@@ -273,6 +273,10 @@ objects use them.
 | `9Fh` | NV15_BLIT | VRAM-to-VRAM copy with flip methods | native (NV15) | [2D](nvidia-nv15-2d.md) |
 
 NV15 does not accept `48h` (NV3 Direct3D), `98h` (NV11 3D) or `99h` (NV17 3D).
+No NVIDIA RM makes `98h`, `99h`, `79h` or `9Eh` on NV15: its class lists
+leave them out (`9Eh` is in the NV20 and later lists only), so drivers use
+`52h` for swizzled surfaces
+([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 With `DEBUG_3` bit 16 set, `85h`, `82h`, `67h`, `87h` and `79h` stand for `56h`,
 `62h`, `63h`, `89h` and `7Bh` ([PGRAPH](nvidia-nv15-pgraph.md)).
 The envytools prefix names the chip that introduced the interface. nouveau's
@@ -349,7 +353,7 @@ environment switches:
 | Switch | Effect |
 | --- | --- |
 | `NV15_GFX3D` | The gfx3d backend: `software`, `vulkan`, `metal` or `opengl`. Unset, gfx3d picks the host GPU; recorded or replayed inputs draw in software. A board's `gpu` option off also draws in software. |
-| `NV4_TRACE` (or `NV3_TRACE`) | Logs register writes, the first register reads, methods, traps and context switches, the interrupt line's changes, and the chip's trace registers as the board closes; `errors` logs refused methods only. |
+| `NV4_TRACE` (or `NV3_TRACE`) | Logs register writes, the first register reads, methods, traps and context switches, the interrupt line's changes, and the chip's trace registers as the board closes; `errors` logs refused methods and PGRAPH's errors (NSOURCE, trapped address and data) only. |
 | `BOX_VIDEO_TRACE=1` | Logs every bus access and turns off the fast paths that bypass the log. The PCI, AGP and INT 10h lines need a build configured with `-DGPU_TRACING=ON`. |
 | `NV_VRAM_DUMP` (or `NV3_VRAM_DUMP`) | Writes video memory to the named file as the board closes. |
 | `NV_TRACE_RECORD`, `NV_TRACE_REPLAY` | Record a board's host and device inputs under a prefix, or replay them and check the device's digests. |
