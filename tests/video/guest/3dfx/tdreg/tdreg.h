@@ -54,8 +54,19 @@ reg_write(const board_t *b, uint32_t offset, uint32_t v)
     b->regs[offset >> 2] = v;
 }
 
+/* CMDFIFO 0 of the Banshee core (tdreg_cmdfifo.c): open it at a frame buffer base of a whole number of 4 KiB pages,
+   make room for a packet of so many words (jumping back to the base when it would not fit, and counting the
+   wraps), put its words, and wait for the chip to read them all. */
+void     cf_open(const board_t *b, uint32_t base, uint32_t bytes);
+void     cf_room(const board_t *b, unsigned words);
+void     cf_put(const board_t *b, uint32_t v);
+unsigned cf_wraps(void);
+int      cf_drained(const board_t *b);
+void     cf_close(const board_t *b);
+
 extern const suite_t suite_pci;
 extern const suite_t suite_init;
 extern const suite_t suite_2d;
+extern const suite_t suite_2dfifo;
 
 #endif

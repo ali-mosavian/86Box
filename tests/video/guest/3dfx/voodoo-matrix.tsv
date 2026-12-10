@@ -408,17 +408,17 @@ CMD031	cmd	BANSHEE	crc1 (R/W): CRC in control path (for testing purposes only)	B
 CMD032	cmd	BANSHEE	crc2 (R): Video CRC output.	Banshee r1.1 AGP/CMD transfer registers	unverified			cmd:130
 TWC001	2d-cmd	BANSHEE V3	2D command 0: NOP	Banshee r1.1 2D command register	unverified		reg	2d:070=0
 TWC002	2d-cmd	BANSHEE V3	2D command 1: screen-to-screen blit	Banshee r1.1 2D command register	implemented	2d-blt-* 2d-convert-* 2d-key-src 2d-key-dst 2d-key-both	reg	2d:070=1
-TWC003	2d-cmd	BANSHEE V3	2D command 2: screen-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-stretch 2d-stretch-convert	reg	2d:070=2
-TWC004	2d-cmd	BANSHEE V3	2D command 3: host-to-screen blit	Banshee r1.1 2D command register	implemented	2d-host-mono 2d-host-16 2d-host-8-24-32 2d-host-swizzle 2d-host-flip 2d-host-key	reg	2d:070=3
+TWC003	2d-cmd	BANSHEE V3	2D command 2: screen-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-stretch 2d-stretch-convert 2d-stretch-shrink 2d-stretch-row 2d-stretch-btt 2d-stretch-key	reg	2d:070=2
+TWC004	2d-cmd	BANSHEE V3	2D command 3: host-to-screen blit	Banshee r1.1 2D command register	implemented	2d-host-* 2d-glyph-host 2d-gradient*	reg	2d:070=3
 TWC005	2d-cmd	BANSHEE V3	2D command 4: host-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-host-stretch	reg	2d:070=4
 TWC006	2d-cmd	BANSHEE V3	2D command 5: rectangle fill	Banshee r1.1 2D command register	implemented	2d-fill-* 2d-clip 2d-rop-all 2d-pat-* 2d-key-fill	reg	2d:070=5
 TWC007	2d-cmd	BANSHEE V3	2D command 6: line	Banshee r1.1 2D command register	implemented	2d-line 2d-line-stipple	reg	2d:070=6
-TWC008	2d-cmd	BANSHEE V3	2D command 7: polyline	Banshee r1.1 2D command register	implemented	2d-polyline	reg	2d:070=7
+TWC008	2d-cmd	BANSHEE V3	2D command 7: polyline	Banshee r1.1 2D command register	implemented	2d-polyline 2d-line-strip 2d-line-pen 2d-line-styled 2d-line-clipped	reg	2d:070=7
 TWC009	2d-cmd	BANSHEE V3	2D command 8: polygon fill	Banshee r1.1 2D command register	implemented	2d-polyfill*	reg	2d:070=8
 PKT001	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 0: NOP, JSR, RET, JMP local, JMP AGP	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:0
-PKT002	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 1: register writes, one address or consecutive	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:1
-PKT003	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 2: 2D register writes by mask	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:2
+PKT002	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 1: register writes, one address or consecutive	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-* (Banshee, Voodoo3)	reg	pkt:1
+PKT003	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 2: 2D register writes by mask	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-* (Banshee, Voodoo3)	reg	pkt:2
 PKT004	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 3: vertices: independent triangles, strips, fans	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:3
-PKT005	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 4: register writes by mask from a base	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:4
-PKT006	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 5: LFB or texture download	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:5
+PKT005	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 4: register writes by mask from a base	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-pkt4 (Banshee, Voodoo3)	reg	pkt:4
+PKT006	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 5: LFB or texture download	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-pkt5 (Banshee, Voodoo3)	reg	pkt:5
 PKT007	cmdfifo-pkt	BANSHEE V3	CMDFIFO packet 6: AGP to frame buffer (Banshee)	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:6
