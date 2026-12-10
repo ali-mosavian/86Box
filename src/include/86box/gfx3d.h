@@ -1605,11 +1605,18 @@ typedef struct gfx3d_line_walk_t {
     int          step_on_zero;
 } gfx3d_line_walk_t;
 
-/* P along a line, at position: SOLID the foreground; MONO bit c of bits, c = position mod 32 when lsb_first, else
-   c ^ 7 (bytes MSB first), a set bit the foreground, a clear one the background or no store when transparent;
-   COLOR colors[position mod 8]. Every walked pixel, clipped or not, counts in repeated; once that reaches repeat
-   or more, repeated goes back to 0 and position on by one, back to 0 once it reaches length or more. A repeat or
-   length of 0 counts as 1. */
+/* Which operand a line pattern gives: P, or S and K in place of the blit's solid source's value, P then being the
+   blit's pattern at each pixel, as a 2D engine whose line stipple picks the source colour. */
+typedef enum gfx3d_line_operand_t {
+    GFX3D_LINE_PATTERN,
+    GFX3D_LINE_SOURCE
+} gfx3d_line_operand_t;
+
+/* P along a line, or under GFX3D_LINE_SOURCE S and K, at position: SOLID the foreground; MONO bit c of bits,
+   c = position mod 32 when lsb_first, else c ^ 7 (bytes MSB first), a set bit the foreground, a clear one the
+   background or no store when transparent; COLOR colors[position mod 8]. Every walked pixel, clipped or not, counts
+   in repeated; once that reaches repeat or more, repeated goes back to 0 and position on by one, back to 0 once it
+   reaches length or more. A repeat or length of 0 counts as 1. */
 typedef struct gfx3d_line_pattern_t {
     gfx3d_pattern_kind_t kind;
     uint32_t             bits;   /* MONO */
@@ -1622,6 +1629,7 @@ typedef struct gfx3d_line_pattern_t {
     uint32_t             colors[8]; /* COLOR */
     unsigned int         position;
     unsigned int         repeated; /* pixels position has had */
+    gfx3d_line_operand_t operand;  /* GFX3D_LINE_PATTERN (0): P */
 } gfx3d_line_pattern_t;
 
 /* A line's stipple: walked pixel i of a line, from v0's end and clipped or not, is drawn only where bit c of bits is
@@ -1822,10 +1830,12 @@ extern int gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op);
 
 /* Draws a line as gfx3d_blit draws a blit: each pixel of the walk, in its order, that the clip bounds and clip
    rectangles let through is drawn as a rectangle's pixel is, P from the line pattern at its position, or with a
-   NULL pattern from the blit's at the pixel, as a rectangle's. S and K are those of the top left pixel of a rectangle
-   with src_x and src_y 0, the same all along the line, read as memory held them before the line, or at each pixel
-   under GFX3D_BLIT_WALKED. The rectangles and x_reverse and y_reverse go unused. On return the pattern's position and
-   repeated are those past the walk, held or not. */
+   NULL pattern or one that gives S from the blit's at the pixel, as a rectangle's. S and K are those of the top left
+   pixel of a rectangle with src_x and src_y 0, the same all along the line, read as memory held them before the
+   line, or at each pixel under GFX3D_BLIT_WALKED; under GFX3D_LINE_SOURCE, those of the blit's solid source with the
+   pattern's value at the pixel's position for its value, a pixel the pattern stores nothing at drawing nothing. The
+   rectangles and x_reverse and y_reverse go unused. On return the pattern's position and repeated are those past
+   the walk, held or not. */
 extern int gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                            gfx3d_line_pattern_t *pattern);
 
