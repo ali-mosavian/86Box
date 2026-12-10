@@ -851,7 +851,7 @@ Environment switches:
 - `BOX_VIDEO_TRACE=1` logs every register access, and every dword the CP fetches as a `RADEON CP R` line with its MC
   address. With `fb` in the value it also logs video memory accesses. The first access to a register no block
   declares is marked `unclaimed`.
-- `RADEON_GFX3D` names the gfx3d backend the engines draw with (default `software`). `RADEON_JIT` sets the span
+- `RADEON_GFX3D` names the gfx3d backend the engines draw with (default auto, a host GPU (Metal, Vulkan, OpenGL) else `software`). `RADEON_JIT` sets the span
   compiler.
 
 ## Open hardware checks

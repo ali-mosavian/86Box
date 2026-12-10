@@ -903,7 +903,7 @@ driver's traced behaviour:
 | `engine_time_tests`, `trace_tests` | engines taking time; `BOX_VIDEO_TRACE` |
 
 Environment switches: `BOX_VIDEO_TRACE` logs every register and PLL access (with `fb` in its value, video memory
-too); `RADEON_GFX3D` names the gfx3d backend (default `software`); `RADEON_JIT` sets the span compiler (`1`, `0` or
+too); `RADEON_GFX3D` names the gfx3d backend (default auto, a host GPU (Metal, Vulkan, OpenGL) else `software`); `RADEON_JIT` sets the span compiler (`1`, `0` or
 `verify`).
 
 ## Open hardware checks

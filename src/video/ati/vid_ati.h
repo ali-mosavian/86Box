@@ -244,6 +244,11 @@ typedef struct ati_lane_t {
    overrides. */
 gfx3d_jit_mode_t ati_lane_jit_mode(const char *env, int recompiler);
 
+/* The backend a lane draws on: the one the environment variable env, a
+   developer's switch, names, else auto (gfx3d's order: a host GPU, else
+   software). */
+gfx3d_backend_t ati_lane_backend(const char *env);
+
 /* Opens the lane over size bytes of vram on backend, drawing on threads with
    jit; the guard tells drawn(priv) the colour bytes drawn. 0 without
    memory. */

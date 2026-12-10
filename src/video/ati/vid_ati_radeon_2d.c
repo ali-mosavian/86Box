@@ -646,18 +646,16 @@ mark_drawn(void *priv, uint32_t offset, uint32_t size)
     ati_mark_changed(&dev->svga, dev->vram_mask, offset, size);
 }
 
-/* The backend the lane draws on: software, on the render_threads
-   option's threads, or the one RADEON_GFX3D names, a developer's switch;
-   RADEON_JIT the span compiler's. With more than one thread the software
+/* The backend the lane draws on: auto, gfx3d's order of host GPUs then
+   software on the render_threads option's threads, or the one
+   RADEON_GFX3D names, a developer's switch; RADEON_JIT the span
+   compiler's. With more than one thread the software
    renderer batches draws (gfx3d_batch.c), which land at the guarded
    accesses and at the display's frame start. */
 int
 radeon_2d_init(radeon_t *dev)
 {
-    const char *backend = getenv("RADEON_GFX3D");
-
-    if (!ati_lane_open(&dev->lane, dev->svga.vram, dev->vram_size,
-                       gfx3d_backend_named((backend && backend[0]) ? backend : "software"), dev->render_threads,
+    if (!ati_lane_open(&dev->lane, dev->svga.vram, dev->vram_size, ati_lane_backend("RADEON_GFX3D"), dev->render_threads,
                        ati_lane_jit_mode("RADEON_JIT", ATI_HAVE_RECOMPILER), mark_drawn, dev))
         return 0;
     ati_2d_init(&dev->gui, &radeon_2d_chip, dev);

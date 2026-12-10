@@ -33,6 +33,12 @@ ati_lane_jit_mode(const char *env, int recompiler)
     return recompiler ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
 }
 
+gfx3d_backend_t
+ati_lane_backend(const char *env)
+{
+    return gfx3d_backend_named(getenv(env)); /* auto for none or one it does not know */
+}
+
 /* Both chips draw on two threads, the engine's and the CPU's when a guest
    writes the engine's registers: the guard's lock takes them through the
    renderer one at a time, on every backend. A software batch flushed from

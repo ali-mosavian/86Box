@@ -963,7 +963,7 @@ The shared engine also runs under the Rage 128 register harness (`tests/video/ra
 | Switch | Effect |
 | --- | --- |
 | `BOX_VIDEO_TRACE` | Logs every register access; with `fb` in the value, video memory too. A register no block declares is marked `unclaimed` on first use. |
-| `RADEON_GFX3D` | The gfx3d backend the 2D and 3D engines draw on; `software` by default. |
+| `RADEON_GFX3D` | The gfx3d backend the 2D and 3D engines draw on; auto, a host GPU (Metal, Vulkan, OpenGL) else `software` by default. |
 | `RADEON_JIT` | The span compiler: `0` off, non-zero on, `verify` checks it against the interpreter; on by default where the recompiler is built. |
 
 ## Open hardware checks

@@ -290,7 +290,7 @@ guest runs. The model's switches:
 | Switch | Effect |
 | --- | --- |
 | `BOX_VIDEO_TRACE=1` | Logs every register, PLL, I/O, VGA and CP access with the guest's code address; `fb` in the value adds video memory. Repeated loops fold into one line with a count. |
-| `RADEON_GFX3D` | The gfx3d backend the board draws with; `software` when unset. |
+| `RADEON_GFX3D` | The gfx3d backend the board draws with; auto, a host GPU (Metal, Vulkan, OpenGL) else `software` when unset. |
 | `RADEON_JIT` | gfx3d's span compiler: `0` off; `verify` draws through the compiler and the interpreter on one thread, compares the bytes and keeps the interpreter's. |
 | Device option `memory` | 32 or 64 MB of video memory. |
 | Device option `render_threads` | Software renderer threads; more than one batches draws, which land at guarded accesses and at frame start. A read (the aperture, scan-out, the CP's ring, vertices and indices) waits only for held draws writing its bytes; a store also for held draws sampling them. |

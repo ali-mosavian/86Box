@@ -1,5 +1,6 @@
 /* The lane and the page marks the Mach64 and the Rage 128 share
-   (vid_ati_lane.c, vid_ati_vram.c): the span compiler's switch, a lane
+   (vid_ati_lane.c, vid_ati_vram.c): the span compiler's switch, the
+   backend's, a lane
    opened and closed, and the display pages a write marks, a write that
    wraps past the end of video memory among them. */
 #include <stdint.h>
@@ -58,6 +59,31 @@ jit_tests(void)
         CHECK(ati_lane_jit_mode("ATI_LANE_TEST_JIT", cases[i].recompiler) == cases[i].want);
     }
     unsetenv("ATI_LANE_TEST_JIT");
+}
+
+/* A lane draws on auto, gfx3d's order, unless the switch names a backend. */
+static void
+backend_tests(void)
+{
+    static const struct {
+        const char     *env;
+        gfx3d_backend_t want;
+    } cases[] = {
+        { NULL,       GFX3D_BACKEND_AUTO     },
+        { "",         GFX3D_BACKEND_AUTO     },
+        { "software", GFX3D_BACKEND_SOFTWARE },
+        { "vulkan",   GFX3D_BACKEND_VULKAN   },
+        { "opengl",   GFX3D_BACKEND_OPENGL   },
+    };
+
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        if (cases[i].env)
+            setenv("ATI_LANE_TEST_GFX3D", cases[i].env, 1);
+        else
+            unsetenv("ATI_LANE_TEST_GFX3D");
+        CHECK(ati_lane_backend("ATI_LANE_TEST_GFX3D") == cases[i].want);
+    }
+    unsetenv("ATI_LANE_TEST_GFX3D");
 }
 
 static void
@@ -127,6 +153,7 @@ int
 main(void)
 {
     jit_tests();
+    backend_tests();
     open_tests();
     mark_tests();
     printf("ATI lane: %u failures\n", failures);

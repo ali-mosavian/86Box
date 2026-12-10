@@ -1591,7 +1591,7 @@ The 3D functions:
 
 The TCL functions (`tcl_*_tests`) are listed in [TCL](ati-radeon-tcl.md). Switches: `BOX_VIDEO_TRACE` logs every
 register access with the guest's CS:EIP (with `fb` in it, video memory too); `RADEON_GFX3D` picks the gfx3d
-backend (`software`, `opengl`, `vulkan`, `metal`); `RADEON_JIT` turns gfx3d's span compiler on (1), off (0) or
+backend (`software`, `opengl`, `vulkan`, `metal`; auto when unset); `RADEON_JIT` turns gfx3d's span compiler on (1), off (0) or
 `verify` (both, compared).
 
 ## Open hardware checks

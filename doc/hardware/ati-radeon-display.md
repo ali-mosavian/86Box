@@ -1559,7 +1559,7 @@ Per-driver detail is in [Drivers](ati-radeon-drivers.md).
 Environment switches: `BOX_VIDEO_TRACE` logs every register access (MMIO, PLL index, VGA port), marks the first access
 to an undeclared register as unclaimed, and logs the first use of each unmodelled overlay setting; with "fb" in its
 value it logs video memory accesses too. `RADEON_GFX3D` names the gfx3d backend the 2D and 3D engines draw with
-(default `software`); the display lands their pending writes at each frame start and offset take.
+(default auto, a host GPU (Metal, Vulkan, OpenGL) else `software`); the display lands their pending writes at each frame start and offset take.
 
 ## Open hardware checks
 
