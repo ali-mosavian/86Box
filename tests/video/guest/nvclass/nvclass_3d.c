@@ -3903,13 +3903,14 @@ static void tm_origin(nvc *n, u32 surf, u32 cls)
 
 /* Stage 0 argument 7 (TEXTURELOD), which no driver sends. Left half: TEXTURELOD x 0 + diffuse x 1, the diffuse
    whatever argument 7 reads. Right half (55h only): TEXTURELOD x 1 + diffuse, logged, since what the TNT feeds in is
-   undocumented (the model reads zero). On 95h NV10's translation refuses argument 7 as a data error
-   (pgraph_class_emu_d3d56.cc): the RMs after 6.50 then stop the channel, and 6.50 goes on, so only the trace shows
-   the error there. */
+   undocumented (the model reads zero). On 95h NV10's translation refuses argument 7 as a data error and writes
+   nothing (pgraph_class_emu_d3d56.cc, MthdEmuD3D6CombineControl): the RMs after 6.50 then stop the channel, and 6.50
+   goes on, so the left half takes d3d6_state's colour word, texture 0 x primary on tm_begin's green texture. */
 static void t_texturelod(nvc *n, u32 surf, u32 cls)
 {
     static const float left[4] = { -2.0f, -2.0f, 16.0f, 34.0f }, right[4] = { 16.0f, -2.0f, 34.0f, 34.0f };
-    u32                diffuse = 0xFF4080C0u;
+    const u32          diffuse = 0xFF4080C0u;
+    u32                want    = diffuse;
     nvc_case_begin(n, "%02X-combine-texturelod", cls);
     if (!tm_begin(n, surf, cls, NVC_S_A8R8G8B8, tm_control(1, TM_ALWAYS)))
         return;
@@ -3921,14 +3922,15 @@ static void t_texturelod(nvc *n, u32 surf, u32 cls)
             nvc_case_end(n, 0);
             return;
         }
-        nvc_log(n, "  INFO the RM went on: only the trace shows the data error");
+        nvc_log(n, "  INFO the RM went on: the stage keeps its colour word");
+        want = (diffuse & 0xFF000000u) | (tm_function_color(4, 0xFF00FF00u, diffuse) & 0xFFFFFFu);
     } else {
         nvc_m(n, OBJ, 0x324, 0x250C051Cu);
         tm_rect(n, 1, right, 0.5f, diffuse, 0xFF000000u, &tm_whole);
         nvc_sync(n, OBJ, "draw");
         nvc_log(n, "  INFO TEXTURELOD + diffuse read back %08X", nvc_target_get(n, &tnt_t, 25, 16));
     }
-    tm_ref_rect(&tnt_t, left, tm_const, &diffuse);
+    tm_ref_rect(&tnt_t, left, tm_const, &want);
     if (cls != 0x95)
         tm_ref_rect(&tnt_t, right, tm_none, 0);
     nvc_case_end(n, &tnt_t);

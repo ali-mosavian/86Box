@@ -1452,7 +1452,10 @@ A repeat within a triple makes it degenerate, so `00000210h` draws only slots
 The NV10 family has no registers of its own for these classes. Each state
 method writes the Celsius registers the translation names, in their bundle
 encoding (`400E00h + 4 × command`, envytools' `pgraph_class_emu_d3d56.cc`),
-and sets its `VALID2` bit; with a data error it writes nothing.
+and sets its `VALID2` bit; with a data error it writes nothing. After `95h`
+stage 0 argument 7, 3.68, 5.32 and 6.50 clear the error and go on, so the next
+draw takes the stage's earlier words; the 71.x RMs stop the channel (nvclass
+`95-combine-texturelod`).
 
 | Method | Registers |
 | --- | --- |
