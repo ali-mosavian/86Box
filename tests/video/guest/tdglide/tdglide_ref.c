@@ -173,6 +173,7 @@ typedef struct tri {
     outline           at;             /* where the vertices are */
     outline           snapped[SNAPS]; /* on the 1/16 pixel grid: truncated, rounded */
     tdg_stw           stw[3][2];      /* what each unit iterates from each vertex */
+    float             shift_x, shift_y; /* how far the chip's parameters lie along the vertices' plane */
 } tri;
 
 static void
@@ -238,6 +239,26 @@ unit_stw(const tdg_state *s, const tdg_vertex *v, int unit)
     return c;
 }
 
+/* Glide sends the start values at vertex A and the gradients of the plane through the vertices as given; the chip
+   takes those values to lie at A's 12.4 register position (truncated, as MAME converts the fvertex registers) and
+   corrects them from there to the pixel centres (fbzColorPath bit 26). A pixel's parameters are the plane's at the
+   sample moved by what the cut took off A. A is the topmost vertex by the y the chip gets, before the origin flip,
+   the last of a tie: Glide 2's sort (decompiled) and the setup unit's. The Glide guide (ch. 14) has applications
+   snap vertices to the grid, which makes the move nothing. */
+static void
+start_vertex_shift(tri *t, int lower)
+{
+    int a = 0, i;
+
+    for (i = 1; i < 3; i++)
+        if (t->v[i]->y <= t->v[a]->y)
+            a = i;
+    t->shift_x = t->v[a]->x - grid(t->v[a]->x, 0);
+    t->shift_y = t->v[a]->y - grid(t->v[a]->y, 0);
+    if (lower)
+        t->shift_y = -t->shift_y;
+}
+
 static void
 tri_make(tri *t, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, const tdg_vertex *d)
 {
@@ -260,6 +281,7 @@ tri_make(tri *t, const tdg_case *c, const tdg_vertex *a, const tdg_vertex *b, co
     outline_area(&t->at);
     for (i = 0; i < SNAPS; i++)
         outline_area(&t->snapped[i]);
+    start_vertex_shift(t, c->st.origin == GR_ORIGIN_LOWER_LEFT);
     for (i = 0; i < 3; i++) {
         t->stw[i][0] = unit_stw(&c->st, t->v[i], 0);
         t->stw[i][1] = unit_stw(&c->st, t->v[i], 1);
@@ -394,6 +416,8 @@ fragment_at(const tri *t, float x, float y, frag *f)
     float w[3];
     frag  fx, fy;
 
+    x += t->shift_x;
+    y += t->shift_y;
     tri_weights(t, x, y, w);
     interpolate(t, w, f);
     tri_weights(t, x + 1.0f, y, w);
