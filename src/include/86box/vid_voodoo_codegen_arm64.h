@@ -2879,13 +2879,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addlong(ARM64_ADD_V4H(1, 1, 4));
             }
 
-            /* tc_invert_output */
-            if (tc_invert_output) {
-                addlong(ARM64_EOR_V(1, 1, 9));  /* XOR with 0xFF */
-            }
-
-            /* v0 = packed combined RGB */
+            /* v0 = packed combined RGB, clamped */
             addlong(ARM64_SQXTUN_8B_8H(0, 1));
+
+            /* tc_invert_output: after the clamp, the RGB bytes only (v10 = neon_ff_b) */
+            if (tc_invert_output) {
+                addlong(ARM64_EOR_V(0, 0, 10));
+            }
 
             /* ---- TCA (alpha combine for TMU0), w13 = TMU0 alpha ---- */
 

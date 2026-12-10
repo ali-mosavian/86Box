@@ -493,6 +493,9 @@ the layout and both orders.
 - arm64 combined TMU1's alpha from the alpha lane of TMU1's colour
   combine, or from a stale register, and held a negative alpha to 255.
   It now takes the texel's alpha and holds the result to 0-255.
+- arm64 inverted TMU0's colour before the clamp, so a combine past
+  0-255 came out at the wrong end. It now inverts after, as the spec
+  and x86-64 do.
 - Both recompilers counted only the pixels in. They now count the
   pixels written and the chroma key's, depth test's and alpha test's
   drops, as the interpreter does.
