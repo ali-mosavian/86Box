@@ -15,6 +15,9 @@
 #
 #          Usage: trim_icu_data.py [--cc compiler] library
 #
+#          The compiler defaults to cc for Linux and clang for macOS.
+#          macOS libraries also need lipo, nm and otool: Apple's or LLVM's.
+#
 # Authors: RichardG, <richardg867@gmail.com>
 #
 #          Copyright 2026 RichardG.
@@ -120,7 +123,7 @@ def trim_elf(path, cc, workdir):
     replace(path, out)
 
 
-def trim_slice(path, arch, workdir):
+def trim_slice(path, arch, cc, workdir):
     thin = os.path.join(workdir, arch + '.in.dylib')
     if len(run('lipo', '-archs', path).split()) > 1:
         run('lipo', path, '-thin', arch, '-output', thin)
@@ -144,7 +147,7 @@ def trim_slice(path, arch, workdir):
     open(asm, 'w').write('.section %s,%s\n.globl %s\n.p2align 4\n%s:\n.incbin "%s"\n' %
                          (segment, section, symbol, symbol, dat))
     out = os.path.join(workdir, arch + '.out.dylib')
-    args = ['clang', '-arch', arch, '-dynamiclib', '-o', out, asm, '-install_name', install_name,
+    args = [cc, '-arch', arch, '-dynamiclib', '-o', out, asm, '-install_name', install_name,
             '-compatibility_version', versions.group(1), '-current_version', versions.group(2)]
     if minos:
         args.append('-mmacosx-version-min=' + minos.group(1))
@@ -156,15 +159,15 @@ def trim_slice(path, arch, workdir):
 
 def main():
     args = sys.argv[1:]
-    cc = 'cc'
+    cc = None
     if args[:1] == ['--cc']:
         cc, args = args[1], args[2:]
     path = args[0]
     with tempfile.TemporaryDirectory() as workdir:
         if open(path, 'rb').read(4) == b'\x7fELF':
-            trim_elf(path, cc, workdir)
+            trim_elf(path, cc or 'cc', workdir)
         else:
-            slices = [trim_slice(path, arch, workdir) for arch in run('lipo', '-archs', path).split()]
+            slices = [trim_slice(path, arch, cc or 'clang', workdir) for arch in run('lipo', '-archs', path).split()]
             merged = os.path.join(workdir, 'merged.dylib')
             run('lipo', '-create', *slices, '-output', merged)
             replace(path, merged)

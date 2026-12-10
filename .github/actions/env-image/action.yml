@@ -1,0 +1,178 @@
+name: Set up build environment
+description: >-
+  Sets up what build.sh needs, from an image in the repository's container
+  registry (GHCR): the dependencies build.sh installs, plus its cache. An
+  image made from the same inputs is used as is. Without one, the image of
+  main's latest build is brought up to date, or the environment is set up
+  from scratch. Save it with the env-image-save action once build.sh ran.
+
+# Builds run on Linux, in a container, through the command in BUILD_ENV_RUN:
+# build.sh cross-compiles for Windows when MSYSTEM is set, and for macOS
+# when SDKROOT is. macOS builds take MacPorts' libraries from an image of
+# a MacPorts installation, which a macOS runner sets up with this action
+# and the setup-macports action; it is a tarball kept in the registry with
+# ORAS. Their SDK comes from the Actions cache, which only this repository's
+# workflows can read, as Apple's license does not allow sharing it.
+# image.sh names the images.
+
+inputs:
+
+  os:
+    description: Operating system of the build (Linux, Windows or macOS).
+    required: true
+
+  arch:
+    description: Architecture of the build (build.sh's architecture argument).
+    required: true
+
+  msystem:
+    description: MSYS2 environment of Windows builds.
+    default: ""
+
+  token:
+    description: Token to pull images with.
+    default: ${{ github.token }}
+
+outputs:
+
+  image:
+    description: >-
+      The image made from the current inputs. Pass it to build.sh as
+      BUILD_TAG: build.sh then skips setting up what the image holds.
+    value: ${{ steps.image.outputs.image }}
+
+  main-image:
+    description: The image of main's latest build for this platform.
+    value: ${{ steps.image.outputs.main-image }}
+
+  source:
+    description: >-
+      Where the environment came from: "exact" for the image of the same
+      inputs, "main" for main's image, "none" for a setup from scratch.
+    value: ${{ steps.pull.outputs.source }}
+
+  build-cache-dir:
+    description: The directory build.sh keeps its cache in (BUILD_CACHE_DIR).
+    value: ${{ steps.image.outputs.build-cache-dir }}
+
+runs:
+
+  using: composite
+
+  steps:
+    - name: Determine image
+      id: image
+      shell: bash
+      env:
+        OS: ${{ inputs.os }}
+        ARCH: ${{ inputs.arch }}
+        MSYSTEM_INPUT: ${{ inputs.msystem }}
+      run: sh "$GITHUB_ACTION_PATH/image.sh" "$RUNNER_OS" "$OS" "$ARCH" "$MSYSTEM_INPUT" >> "$GITHUB_OUTPUT"
+
+    - name: Install ORAS
+      if: inputs.os == 'macOS'
+      uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      with:
+        version: 1.4.0
+
+    # MacPorts images go to $RUNNER_TEMP/build-env/build-env.tar.zst
+    - name: Pull image
+      id: pull
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        IMAGE: ${{ steps.image.outputs.image }}
+        MAIN_IMAGE: ${{ steps.image.outputs.main-image }}
+        OS: ${{ inputs.os }}
+      run: |
+        if [ "$OS" = macOS ]; then
+          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        fi
+        if [ "$RUNNER_OS" = Linux ]; then
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          pull() { docker pull -q "$1"; }
+        else
+          pull() { oras pull -o "$RUNNER_TEMP/build-env" "$1"; }
+        fi
+
+        if pull "$IMAGE"; then
+          source=exact pulled=$IMAGE
+        elif pull "$MAIN_IMAGE"; then
+          echo "No image for these inputs, bringing main's up to date."
+          source=main pulled=$MAIN_IMAGE
+        else
+          echo "No image to start from, setting up from scratch."
+          source=none pulled=
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+        echo "pulled=$pulled" >> "$GITHUB_OUTPUT"
+
+    # The workspace and the runner's temporary directory (with the compiler
+    # cache) are mounted at the same paths, so paths mean the same inside.
+    # From scratch, the container gets what build.sh takes for granted on a
+    # runner: sudo, which it installs packages with, and non-interactive
+    # package setup. Ubuntu's container images leave out documentation and
+    # translations, which runners have, so that is undone too. Git has to
+    # accept the workspace, which belongs to the runner user. MSYSTEM tells
+    # build.sh to cross-compile for Windows.
+    - name: Start container
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PULLED: ${{ steps.pull.outputs.pulled }}
+        BASE_IMAGE: ubuntu:26.04
+        MSYSTEM_INPUT: ${{ inputs.msystem }}
+      run: |
+        docker run -d --name build-env \
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+          -e LANG=C.UTF-8 "${PULLED:-$BASE_IMAGE}" sleep infinity
+        if [ -z "$PULLED" ]; then
+          docker exec build-env sh -ec '
+            rm -f /etc/dpkg/dpkg.cfg.d/excludes
+            echo "debconf debconf/frontend select Noninteractive" | debconf-set-selections
+            apt-get update
+            apt-get install -y sudo ca-certificates ccache
+            printf "[safe]\n\tdirectory = *\n" > /root/.gitconfig
+          '
+        fi
+        echo "BUILD_ENV_RUN=sh $GITHUB_ACTION_PATH/run-linux.sh" >> "$GITHUB_ENV"
+        if [ -n "$MSYSTEM_INPUT" ]; then
+          echo "MSYSTEM=$MSYSTEM_INPUT" >> "$GITHUB_ENV"
+        fi
+
+    # A container of other inputs gets the MacPorts installation of these,
+    # in place of its own. What MacPorts keeps about its ports is left out.
+    - name: Add MacPorts
+      if: runner.os == 'Linux' && inputs.os == 'macOS' && steps.pull.outputs.source != 'exact'
+      shell: bash
+      env:
+        MACPORTS_IMAGE: ${{ steps.image.outputs.macports-image }}
+      run: |
+        if ! oras pull -o "$RUNNER_TEMP/macports" "$MACPORTS_IMAGE"; then
+          echo "::error::No MacPorts image $MACPORTS_IMAGE, which the MacPorts job makes."
+          exit 1
+        fi
+        docker exec build-env rm -rf /opt/local
+        zstd -dc "$RUNNER_TEMP/macports/build-env.tar.zst" |
+          docker exec -i build-env tar -C / -xf - --exclude opt/local/var/macports opt/local
+        rm -rf "$RUNNER_TEMP/macports"
+
+    - name: Restore macOS SDK
+      if: runner.os == 'Linux' && inputs.os == 'macOS'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: macos-sdk.tar.zst
+        key: ${{ steps.image.outputs.sdk-key }}
+        enableCrossOsArchive: true
+        fail-on-cache-miss: true
+
+    # SDKROOT tells build.sh to cross-compile for macOS
+    - name: Extract macOS SDK
+      if: runner.os == 'Linux' && inputs.os == 'macOS'
+      shell: bash
+      run: |
+        sdk=$RUNNER_TEMP/MacOSX.sdk
+        mkdir -p "$sdk"
+        zstd -dc macos-sdk.tar.zst | tar -C "$sdk" -xf -
+        rm -f macos-sdk.tar.zst
+        echo "SDKROOT=$sdk" >> "$GITHUB_ENV"

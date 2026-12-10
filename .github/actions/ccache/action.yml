@@ -1,0 +1,75 @@
+name: Restore compiler cache
+description: >-
+  Points every CMake build of the job at ccache and restores the newest
+  compiler cache saved for the same build. Save it with the ccache-save
+  action once the build is done.
+
+# A pull request can only use caches saved by its own runs or by main's, so
+# main has to be built too to fill them. On Windows, MSYS2 has to install
+# ccache, as do Linux build containers. The statistics of the build go to a
+# log of their own, as the cache holds those of every build before. ccache
+# tells compilers apart by their content, as a new build environment writes
+# the cross builds' Clang wrappers anew.
+
+inputs:
+
+  name:
+    description: Name of the build the cache is kept for (platform and configuration).
+    required: true
+
+  max-size:
+    description: Size limit of the cache.
+    default: 400M
+
+  install:
+    description: Whether to install ccache on Linux and macOS runners ("true" or "false").
+    default: "true"
+
+outputs:
+
+  key:
+    description: Key to save the cache under.
+    value: ${{ steps.env.outputs.key }}
+
+runs:
+
+  using: composite
+
+  steps:
+    - name: Install ccache
+      if: runner.os != 'Windows' && inputs.install == 'true'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+      run: |
+        case $RUNNER_OS in
+          Linux) sudo apt-get install -y ccache ;;
+          macOS) brew install ccache ;;
+        esac
+
+    # CMake takes the launcher from the environment for every project it
+    # configures, so this has to come before configuring
+    - name: Point CMake at ccache
+      id: env
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        MAX_SIZE: ${{ inputs.max-size }}
+      run: |
+        {
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo "CCACHE_MAXSIZE=$MAX_SIZE"
+          echo "CCACHE_STATSLOG=$RUNNER_TEMP/ccache-stats.log"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+        echo "key=ccache-$NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+    - name: Restore compiler cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ${{ steps.env.outputs.key }}
+        restore-keys: ccache-${{ inputs.name }}-

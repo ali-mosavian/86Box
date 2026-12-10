@@ -7,9 +7,17 @@ name: Pull request builds
 # The label name is also used in the concurrency group below, so keep both
 # in sync when renaming it.
 #
-# The macOS builds use the MacPorts installations cached by the MacPorts
-# cache workflow. Links to the builds are posted by the pull request build
-# links workflow, which can comment on pull requests from forks.
+# Windows and macOS builds are cross-compiled on Linux, against MSYS2's and
+# MacPorts' packages. MacPorts can only be set up on a Mac: the MacPorts job
+# does that when the dependency list changes, and the macOS builds wait for
+# it.
+#
+# Every build starts from an image of its environment in the repository's
+# container registry (see the env-image action): what build.sh installs and
+# its cache. A build that finds none for its inputs sets one up and pushes
+# it, for the builds after it. Links to the builds are posted by the pull
+# request build links workflow, which can comment on pull requests from
+# forks.
 #
 # Branches without a pull request can be built with a manual run, whose
 # builds are only available from the run's page.
@@ -29,7 +37,11 @@ on:
       - "**/CMakeLists.txt"
       - "CMakePresets.json"
       - .ci/**
+      - .github/actions/env-image/**
+      - .github/actions/env-image-save/**
       - .github/actions/setup-macports/**
+      - .github/actions/ccache/**
+      - .github/actions/ccache-save/**
       - .github/workflows/pr_builds.yml
       - vcpkg.json
       - "!**/Makefile*"
@@ -65,7 +77,8 @@ permissions:
 jobs:
 
   # Determine the build ID once, so that it is the same across all builds of
-  # this run (including re-runs of failed builds, which reuse this output)
+  # this run (including re-runs of failed builds, which reuse this output),
+  # and what the MacPorts job has to set up
   prepare:
 
     name: Prepare build ID
@@ -74,8 +87,16 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    # Builds of main point main's MacPorts images at theirs
+    permissions:
+      contents: read
+      packages: write
+
     outputs:
       build_id: ${{ steps.build_id.outputs.build_id }}
+      macports: ${{ steps.macports_jobs.outputs.macports }}
+      sdk-key: ${{ steps.macports.outputs.sdk-key }}
+      sdk-missing: ${{ steps.sdk.outputs.cache-hit != 'true' }}
 
     steps:
       # Manual runs are named after the branch, reduced to characters that
@@ -93,6 +114,158 @@ jobs:
           fi
           echo "build_id=$name.$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
 
+      # The same files as the builds hash to name their images
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: .ci
+          persist-credentials: false
+
+      - name: Checkout actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Find MacPorts images
+        id: macports
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          get() { sed -n "s/^$1=//p"; }
+          image_sh=_workflow/.github/actions/env-image/image.sh
+          targets=
+          for arch in arm64 x86_64; do
+            macports=$(sh "$image_sh" macOS macOS "$arch")
+            cross=$(sh "$image_sh" Linux macOS "$arch")
+            image=$(get image <<< "$macports")
+            if oras manifest fetch "$image" > /dev/null 2>&1; then
+              missing=false
+              if [ "$GITHUB_REF" = refs/heads/main ]; then
+                main_image=$(get main-image <<< "$macports")
+                oras tag "$image" "${main_image##*:}" > /dev/null || echo "::warning::Could not point $main_image at $image."
+              fi
+            else
+              echo "No MacPorts image $image."
+              missing=true
+            fi
+            targets="$targets{\"arch\":\"$arch\",\"runner\":\"$(get macports-runner <<< "$cross")\",\"missing\":$missing},"
+          done
+          echo "targets=[${targets%,}]" >> "$GITHUB_OUTPUT"
+          echo "sdk-key=$(get sdk-key <<< "$cross")" >> "$GITHUB_OUTPUT"
+
+      - name: Look for the macOS SDK
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos-sdk.tar.zst
+          key: ${{ steps.macports.outputs.sdk-key }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
+      # The arm64 job saves the SDK, when it is missing
+      - name: List MacPorts jobs
+        id: macports_jobs
+        shell: bash
+        env:
+          TARGETS: ${{ steps.macports.outputs.targets }}
+          SDK_MISSING: ${{ steps.sdk.outputs.cache-hit != 'true' }}
+        run: |
+          jobs=$(jq -c --argjson sdk "$SDK_MISSING" '[.[] | select(.missing or ($sdk and .arch == "arm64"))]' <<< "$TARGETS")
+          echo "macports=$jobs" >> "$GITHUB_OUTPUT"
+
+  # macOS builds cross-compile against MacPorts' libraries and the SDK of a
+  # Mac's Xcode, which only a Mac can set up. This sets up what the prepare
+  # job found missing: an image of MacPorts with the dependencies, which
+  # only changes along with them, and the SDK.
+  macports:
+
+    name: "macOS ${{ matrix.target.arch }} MacPorts"
+
+    needs: prepare
+
+    if: needs.prepare.outputs.macports != '[]'
+
+    runs-on: ${{ matrix.target.runner }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.macports) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Checkout actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Set up build environment
+        id: env
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/env-image
+        with:
+          os: macOS
+          arch: ${{ matrix.target.arch }}
+
+      - name: Set up MacPorts
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/setup-macports
+        with:
+          arch: ${{ matrix.target.arch }}
+          source: ${{ steps.env.outputs.source }}
+          image: ${{ steps.env.outputs.image }}
+
+      - name: Save build environment
+        if: matrix.target.missing
+        uses: ./_workflow/.github/actions/env-image-save
+        with:
+          image: ${{ steps.env.outputs.image }}
+          push: ${{ steps.env.outputs.source != 'exact' }}
+          main-image: ${{ github.ref == 'refs/heads/main' && steps.env.outputs.main-image || '' }}
+
+      # Apple's license does not allow sharing the SDK, so it goes in the
+      # Actions cache, which only this repository's workflows can read
+      - name: Pack macOS SDK
+        if: needs.prepare.outputs.sdk-missing == 'true' && matrix.target.arch == 'arm64'
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          echo "Packing $(basename "$(cd "$sdk" && pwd -P)")."
+          COPYFILE_DISABLE=1 tar -C "$sdk/" -cf - . | zstd -T0 -10 -q -o macos-sdk.tar.zst
+          ls -lh macos-sdk.tar.zst
+
+      - name: Save macOS SDK
+        if: needs.prepare.outputs.sdk-missing == 'true' && matrix.target.arch == 'arm64'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: macos-sdk.tar.zst
+          key: ${{ needs.prepare.outputs.sdk-key }}
+          enableCrossOsArchive: true
+
   build:
 
     name: "${{ matrix.target.os }} ${{ matrix.target.arch }} ${{ matrix.preset }}"
@@ -101,9 +274,14 @@ jobs:
 
     runs-on: ${{ matrix.target.runner }}
 
+    # Pull requests from forks only get to read the images
+    permissions:
+      contents: read
+      packages: write
+
     defaults:
       run:
-        shell: ${{ matrix.target.shell }}
+        shell: bash
 
     strategy:
       fail-fast: false
@@ -113,149 +291,57 @@ jobs:
           - os: Windows
             arch: "64"
             msystem: UCRT64
-            runner: windows-2022
-            shell: msys2 {0}
+            runner: ubuntu-26.04
           - os: Windows
             arch: ARM64
             msystem: CLANGARM64
-            runner: windows-11-arm
-            shell: msys2 {0}
+            runner: ubuntu-26.04
           - os: Linux
             arch: x86_64
             runner: ubuntu-26.04
-            shell: bash
           - os: Linux
             arch: arm64
             runner: ubuntu-26.04-arm
-            shell: bash
-          # Jenkins makes a single universal build, which requires both a
-          # native and an Intel MacPorts installation on one machine. Build
-          # each architecture on its own runner instead. Keep these in sync
-          # with the MacPorts cache workflow.
-          - os: macOS
-            arch: x86_64
-            runner: macos-15-intel
-            shell: bash
-          - os: macOS
-            arch: arm64
-            runner: macos-15
-            shell: bash
 
-    steps:
+    steps: &build_steps
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
-      # Now and then an Ubuntu runner comes up with only packages.microsoft.com
-      # in its apt sources, which leaves build.sh without any packages. Put the
-      # Ubuntu archive back on those, after showing the sources that were there.
-      - name: Check apt sources
-        if: matrix.target.os == 'Linux'
-        run: |
-          . /etc/os-release
-          has_archive() {
-            grep -q "o=Ubuntu,a=$VERSION_CODENAME,.*c=universe" <<< "$(apt-cache policy)"
-          }
-
-          sudo apt-get update
-          if has_archive; then
-            exit 0
-          fi
-
-          echo "::warning::The Ubuntu archive is missing from the apt sources, adding it."
-          grep -r . /etc/apt/sources.list /etc/apt/sources.list.d 2> /dev/null || true
-
-          case $(dpkg --print-architecture) in
-            amd64|i386) uri=http://archive.ubuntu.com/ubuntu ;;
-            *) uri=http://ports.ubuntu.com/ubuntu-ports ;;
-          esac
-          sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources << EOF
-          Types: deb
-          URIs: $uri
-          Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports $VERSION_CODENAME-security
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          sudo apt-get update
-          has_archive
-
-      # Pull requests can't save caches for other pull requests, and the few
-      # packages installed here are quick to download, so don't cache them
-      - name: Prepare MSYS2 environment
-        if: matrix.target.os == 'Windows'
-        uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884 #v2.32.0
-        with:
-          release: true
-          update: true
-          cache: false
-          msystem: ${{ matrix.target.msystem }}
-          install: >-
-            git
-            make
-          pacboy: >-
-            ccache:p
-
-      # build.sh packages Windows builds with the 7-Zip from Program Files
-      - name: Install 7-Zip
-        if: matrix.target.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
-            choco install 7zip -y --no-progress
-          }
-
       # Local actions are loaded from the checked out pull request, which may
       # be based on a commit without them. Check them out from the commit this
       # workflow runs from instead (the merge commit for pull requests), so
       # that they always match it.
       - name: Checkout actions
-        if: matrix.target.os == 'macOS'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: _workflow
           sparse-checkout: .github/actions
           persist-credentials: false
 
-      - name: Set up MacPorts
-        if: matrix.target.os == 'macOS'
-        uses: ./_workflow/.github/actions/setup-macports
+      - name: Set up build environment
+        id: env
+        uses: ./_workflow/.github/actions/env-image
         with:
+          os: ${{ matrix.target.os }}
           arch: ${{ matrix.target.arch }}
+          msystem: ${{ matrix.target.msystem }}
 
-      # MSYS2 installs ccache above; CMake takes the launcher from the
-      # environment for every project build.sh configures
-      - name: Install ccache
-        env:
-          TARGET_OS: ${{ matrix.target.os }}
-          HOMEBREW_NO_AUTO_UPDATE: 1
-        run: |
-          case $TARGET_OS in
-            Linux) sudo apt-get install -y ccache ;;
-            macOS) brew install ccache ;;
-          esac
-          {
-            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CCACHE_MAXSIZE=400M"
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-          } >> "$GITHUB_ENV"
-
+      # The build containers come with ccache
       - name: Restore compiler cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ccache
+        uses: ./_workflow/.github/actions/ccache
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-
-
-      - name: Clear compiler cache statistics
-        run: ccache --zero-stats
+          name: ${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}
+          install: false
 
       # Only fixed strings and the build ID (made of the pull request number
       # or the sanitized branch name, and a timestamp) end up in the build.sh
-      # arguments, as it evaluates its CMake flags with eval.
+      # arguments, as it evaluates its CMake flags with eval. The image name
+      # as BUILD_TAG makes build.sh skip setting up what the image holds.
+      # BUILD_ENV_RUN runs build.sh in the build container.
       - name: Build
         id: build
         env:
@@ -263,6 +349,8 @@ jobs:
           ARCH: ${{ matrix.target.arch }}
           PRESET: ${{ matrix.preset }}
           BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+          BUILD_CACHE_DIR: ${{ steps.env.outputs.build-cache-dir }}
+          BUILD_TAG: ${{ steps.env.outputs.image }}
         run: |
           case $PRESET in
             Regular)
@@ -281,7 +369,7 @@ jobs:
           mkdir -p _output
           cd _output
           status=0
-          sh ../.ci/build.sh -b "$package" "$ARCH" $preset_flags \
+          $BUILD_ENV_RUN sh ../.ci/build.sh -b "$package" "$ARCH" $preset_flags \
             -D DYNAREC=ON -D QT=ON \
             -D BUILD_TYPE=alpha -D "EMU_BUILD=GitHub build $BUILD_ID" || status=$?
 
@@ -296,14 +384,23 @@ jobs:
       # Saved even when the build fails, as most objects were still compiled
       - name: Save compiler cache
         if: ${{ !cancelled() }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./_workflow/.github/actions/ccache-save
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.ccache.outputs.key }}
 
-      - name: Show compiler cache statistics
-        if: ${{ !cancelled() }}
-        run: ccache --show-stats
+      # Saved when the job had to set its environment up, or bring main's up
+      # to date, so that later builds with the same inputs don't have to.
+      # build.sh installs the dependencies before it compiles anything, so
+      # this happens even when the build fails. Builds of main also point
+      # main's image at theirs.
+      - name: Save build environment
+        if: ${{ !cancelled() && steps.env.outcome == 'success' && (steps.env.outputs.source != 'exact' || github.ref == 'refs/heads/main') }}
+        uses: ./_workflow/.github/actions/env-image-save
+        with:
+          image: ${{ steps.env.outputs.image }}
+          push: ${{ steps.env.outputs.source != 'exact' }}
+          main-image: ${{ github.ref == 'refs/heads/main' && steps.env.outputs.main-image || '' }}
+          build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -311,3 +408,36 @@ jobs:
           path: _output/${{ steps.build.outputs.package }}.*
           archive: false
           if-no-files-found: error
+
+  # The same builds for macOS, once MacPorts is set up
+  build-macos:
+
+    name: "${{ matrix.target.os }} ${{ matrix.target.arch }} ${{ matrix.preset }}"
+
+    needs: [prepare, macports]
+
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.macports.result != 'failure' }}
+
+    runs-on: ${{ matrix.target.runner }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: ${{ fromJSON((contains(github.event.pull_request.labels.*.name, 'dev branch') || inputs.dev) && '["Regular", "Dev"]' || '["Regular"]') }}
+        target:
+          - os: macOS
+            arch: x86_64
+            runner: ubuntu-26.04
+          - os: macOS
+            arch: arm64
+            runner: ubuntu-26.04
+
+    steps: *build_steps

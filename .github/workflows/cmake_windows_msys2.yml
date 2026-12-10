@@ -10,6 +10,8 @@ name: CMake (Windows)
 on:
 
   push:
+    branches:
+      - main
     paths:
       - src/**
       - cmake/**
@@ -17,6 +19,8 @@ on:
       - "CMakePresets.json"
       - "!.github/workflows/**"
       - .github/actions/setup-msys2/**
+      - .github/actions/ccache/**
+      - .github/actions/ccache-save/**
       - .github/workflows/cmake_windows_msys2.yml
       - vcpkg.json
       - "!**/Makefile*"
@@ -37,6 +41,8 @@ on:
       - "CMakePresets.json"
       - "!.github/workflows/**"
       - .github/actions/setup-msys2/**
+      - .github/actions/ccache/**
+      - .github/actions/ccache-save/**
       - .github/workflows/cmake_windows_msys2.yml
       - vcpkg.json
       - "!**/Makefile*"
@@ -51,12 +57,12 @@ on:
         type: boolean
         default: true
 
-# Cancel superseded runs for the same pull request. Pushes to master share
-# a group too, so that while one is building, only the newest of the pushes
+# Cancel superseded runs for the same pull request. Pushes to main share a
+# group too, so that while one is building, only the newest of the pushes
 # after it waits instead of all of them. Other events get a unique group so
 # that they are never cancelled or held back.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/master' && github.event_name == 'push' && 'master') || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -135,8 +141,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore compiler cache
+        id: ccache
+        uses: ./.github/actions/ccache
         with:
-          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
+          name: cmake-${{ matrix.environment.msystem }}${{ matrix.ui.slug }}${{ matrix.build.slug }}
 
       - name: Prepare MSYS2 environment
         uses: ./.github/actions/setup-msys2
@@ -152,6 +162,13 @@ jobs:
 
       - name: Build
         run: cmake --build build
+
+      # Saved even when the build fails, as most objects were still compiled
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ${{ steps.ccache.outputs.key }}
 
       - name: Generate package
         run: cmake --install build

@@ -426,7 +426,7 @@ if(WIN32)
     target_sources(86Box PUBLIC 86Box-qt.rc)
     target_sources(plat PRIVATE win_dynld.c)
     # winmm: qt_main.cpp sets the timer resolution with timeBeginPeriod; RtMidi used to bring it in.
-    target_link_libraries(86Box dwmapi SetupAPI winmm)
+    target_link_libraries(86Box dwmapi setupapi winmm)
 
     # CMake 3.22 messed this up for clang/clang++
     # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
@@ -683,12 +683,13 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     include(InstallRequiredSystemLibraries)
 
     install(CODE "
-        include(BundleUtilities)
         get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-        fixup_bundle(\"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\" \"${RUNTIME_PLUGINS}\" \"${DIRS}\")
-        execute_process(
-            COMMAND ${CMAKE_INSTALL_NAME_TOOL} -add_rpath \"@executable_path/../Frameworks/\"
-            \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/86Box\")
+        set(BUNDLE \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\")
+        set(BUNDLE_PLUGINS \"${RUNTIME_PLUGINS}\")
+        set(BUNDLE_DIRS \"${DIRS}\")
+        set(BUNDLE_EXECUTABLE \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/86Box\")
+        set(INSTALL_NAME_TOOL \"${CMAKE_INSTALL_NAME_TOOL}\")
+        include(\"${PROJECT_SOURCE_DIR}/cmake/MacBundle.cmake\")
         ")
 endif()
 
@@ -768,15 +769,9 @@ endif()
 option(EMBED_QTBASE_TRANSLATIONS "Embed the base Qt translations into the executable" ON)
 
 if (EMBED_QTBASE_TRANSLATIONS)
-    # Get the Qt translations directory
+    include(QtTranslationsDir)
     get_target_property(QT_QMAKE_EXECUTABLE Qt${QT_MAJOR}::qmake IMPORTED_LOCATION)
-    execute_process(COMMAND ${QT_QMAKE_EXECUTABLE} -query QT_INSTALL_TRANSLATIONS OUTPUT_VARIABLE QT_TRANSLATIONS_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(QT_STATIC AND MINGW AND USE_QT6)
-        # Workaround for incorrect translations path of MSYS2's static Qt 6
-        string(REGEX REPLACE "-static/translations$" "-static/share/qt${QT_MAJOR}/translations" QT_TRANSLATIONS_DIR_REAL ${QT_TRANSLATIONS_DIR})
-        set(QT_TRANSLATIONS_DIR "${QT_TRANSLATIONS_DIR_REAL}")
-        unset(QT_TRANSLATIONS_DIR_REAL)
-    endif()
+    qt_translations_dir("${QT_QMAKE_EXECUTABLE}" QT_TRANSLATIONS_DIR)
 endif()
 
 set(QM_FILES)
