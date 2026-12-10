@@ -4,7 +4,7 @@ description: >-
   registry (GHCR): the dependencies build.sh installs, plus its cache. An
   image made from the same inputs is used as is. Without one, the image of
   main's latest build is brought up to date, or the environment is set up
-  from scratch. Save it with the build-env-save action once build.sh ran.
+  from scratch. Save it with the env-image-save action once build.sh ran.
 
 # Linux images are containers, which the build runs in through the command
 # in BUILD_ENV_RUN. macOS and Windows images are tarballs of the MacPorts or
@@ -85,7 +85,7 @@ runs:
         sha256() {
           if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi
         }
-        inputs=$(cat "$GITHUB_ACTION_PATH"/action.yml "$GITHUB_ACTION_PATH"/../build-env-save/* .ci/build.sh $deps | sha256 | cut -c1-16)
+        inputs=$(cat "$GITHUB_ACTION_PATH"/action.yml "$GITHUB_ACTION_PATH"/../env-image-save/* .ci/build.sh $deps | sha256 | cut -c1-16)
         repository=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/build-env
         platform=$(echo "$platform" | tr A-Z a-z)
         {

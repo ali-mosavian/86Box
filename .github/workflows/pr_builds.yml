@@ -8,7 +8,7 @@ name: Pull request builds
 # in sync when renaming it.
 #
 # Every build starts from an image of its environment in the repository's
-# container registry (see the build-env action): what build.sh installs and
+# container registry (see the env-image action): what build.sh installs and
 # its cache. A build that finds none for its inputs sets one up and pushes
 # it, for the builds after it. Links to the builds are posted by the pull
 # request build links workflow, which can comment on pull requests from
@@ -32,8 +32,8 @@ on:
       - "**/CMakeLists.txt"
       - "CMakePresets.json"
       - .ci/**
-      - .github/actions/build-env/**
-      - .github/actions/build-env-save/**
+      - .github/actions/env-image/**
+      - .github/actions/env-image-save/**
       - .github/actions/ccache/**
       - .github/actions/ccache-save/**
       - .github/workflows/pr_builds.yml
@@ -171,7 +171,7 @@ jobs:
 
       - name: Set up build environment
         id: env
-        uses: ./_workflow/.github/actions/build-env
+        uses: ./_workflow/.github/actions/env-image
         with:
           arch: ${{ matrix.target.arch }}
           msystem: ${{ matrix.target.msystem }}
@@ -250,7 +250,7 @@ jobs:
       # main's image at theirs.
       - name: Save build environment
         if: ${{ !cancelled() && steps.env.outcome == 'success' && (steps.env.outputs.source != 'exact' || github.ref == 'refs/heads/main') }}
-        uses: ./_workflow/.github/actions/build-env-save
+        uses: ./_workflow/.github/actions/env-image-save
         with:
           image: ${{ steps.env.outputs.image }}
           push: ${{ steps.env.outputs.source != 'exact' }}

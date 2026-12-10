@@ -20,7 +20,7 @@ runs:
         path: ${{ runner.temp }}/ccache
         key: ${{ inputs.key }}
 
-    # In a Linux build container, if the build-env action started one
+    # In a Linux build container, if the env-image action started one
     - name: Show compiler cache statistics
       if: runner.os != 'Windows'
       shell: bash

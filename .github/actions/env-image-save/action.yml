@@ -1,13 +1,13 @@
 name: Save build environment
 description: >-
-  Pushes the environment the build-env action set up, once build.sh set up
+  Pushes the environment the env-image action set up, once build.sh set up
   its dependencies, as the image for the current inputs. Builds of main also
   point main's image at it, which later builds of other inputs start from.
 
 inputs:
 
   image:
-    description: The image output of the build-env action.
+    description: The image output of the env-image action.
     required: true
 
   push:
@@ -15,11 +15,11 @@ inputs:
     default: "true"
 
   main-image:
-    description: The main-image output of the build-env action, to point at the image; empty to leave it.
+    description: The main-image output of the env-image action, to point at the image; empty to leave it.
     default: ""
 
   build-cache-dir:
-    description: The build-cache-dir output of the build-env action.
+    description: The build-cache-dir output of the env-image action.
     required: true
 
 runs:
