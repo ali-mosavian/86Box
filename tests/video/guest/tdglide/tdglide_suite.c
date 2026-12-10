@@ -917,43 +917,46 @@ suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
 {
     static const named orders[]   = { { GR_MIPMAPLEVELMASK_EVEN, "even0" }, { GR_MIPMAPLEVELMASK_ODD, "odd0" } };
     static const named patterns[] = { { TDG_TEX_LEVELS, "levels" }, { TDG_TEX_NOISE, "noise" } };
-    int                o, pat, filt, lod, quarter, i;
+    int                o, pat, filt, lod, quarter, i, dither;
 
-    for (o = 0; o < N(orders); o++)
-        for (pat = 0; pat < N(patterns); pat++)
-            for (filt = 0; filt < 2; filt++)
-                for (lod = GR_LOD_256; lod < GR_LOD_1; lod++)
-                    for (quarter = 0; quarter < 4; quarter++) {
-                        tdg_case    c = *base;
-                        const float at = (float) lod + 0.25f * (float) quarter;
-                        /* the LOD at per pixel: the cell's quad, smaller from LOD 6 on so s stays in range */
-                        const float px = at > (float) GR_LOD_4 ? 64.0f / (float) pow(2.0, at - (float) GR_LOD_4) : 64.0f;
-                        const float st = px * (float) pow(2.0, at);
+    /* with the LOD dither asked for as well, which Voodoo Graphics' Glide keeps under trilinear and the others drop */
+    for (dither = 0; dither < 2; dither++)
+        for (o = 0; o < N(orders); o++)
+            for (pat = 0; pat < N(patterns); pat++)
+                for (filt = 0; filt < 2; filt++)
+                    for (lod = GR_LOD_256; lod < GR_LOD_1; lod++)
+                        for (quarter = 0; quarter < 4; quarter++) {
+                            tdg_case    c  = *base;
+                            const float at = (float) lod + 0.25f * (float) quarter;
+                            /* the LOD at per pixel: the cell's quad, smaller from LOD 6 on so s stays in range */
+                            const float px = at > (float) GR_LOD_4 ? 64.0f / (float) pow(2.0, at - (float) GR_LOD_4) : 64.0f;
+                            const float st = px * (float) pow(2.0, at);
 
-                        c.tmus = 2;
-                        for (i = 0; i < 2; i++) {
-                            tdg_tmu *u = &c.st.tmu[i];
+                            c.tmus = 2;
+                            for (i = 0; i < 2; i++) {
+                                tdg_tmu *u = &c.st.tmu[i];
 
-                            texture_case(&c, i, GR_TEXFMT_RGB_565, patterns[pat].v);
-                            u->large_lod  = GR_LOD_256;
-                            u->small_lod  = GR_LOD_1;
-                            u->mipmap     = GR_MIPMAP_NEAREST;
-                            u->lod_blend  = 1;
-                            u->min_filter = u->mag_filter = filt;
-                            u->levels     = i ? GR_MIPMAPLEVELMASK_BOTH ^ orders[o].v : orders[o].v;
+                                texture_case(&c, i, GR_TEXFMT_RGB_565, patterns[pat].v);
+                                u->large_lod  = GR_LOD_256;
+                                u->small_lod  = GR_LOD_1;
+                                u->mipmap     = dither ? GR_MIPMAP_NEAREST_DITHER : GR_MIPMAP_NEAREST;
+                                u->lod_blend  = 1;
+                                u->min_filter = u->mag_filter = filt;
+                                u->levels                     = i ? GR_MIPMAPLEVELMASK_BOTH ^ orders[o].v : orders[o].v;
+                            }
+                            c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_BLEND;
+                            c.st.tmu[0].rgb.factor = orders[o].v == GR_MIPMAPLEVELMASK_EVEN
+                                ? GR_COMBINE_FACTOR_LOD_FRACTION
+                                : GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION;
+                            c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
+                            c.st.mip_dither_hint   = dither;
+                            quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, st, st);
+                            tdg_case_id(&c, "trilinear-%s-%s-%s-lod%d.%d%s", orders[o].n, patterns[pat].n,
+                                        filt ? "bilinear" : "point", lod, 25 * quarter, dither ? "-dither" : "");
+                            tdg_case_calls(&c, "grTexSource(%s) grTexMipMapMode(lodBlend) grTexCombine(blend, %s)",
+                                           orders[o].n, orders[o].v == GR_MIPMAPLEVELMASK_EVEN ? "lodfrac" : "1-lodfrac");
+                            emit(t, &c);
                         }
-                        c.st.tmu[0].rgb.func   = GR_COMBINE_FUNCTION_BLEND;
-                        c.st.tmu[0].rgb.factor = orders[o].v == GR_MIPMAPLEVELMASK_EVEN
-                                                     ? GR_COMBINE_FACTOR_LOD_FRACTION
-                                                     : GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION;
-                        c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
-                        quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, st, st);
-                        tdg_case_id(&c, "trilinear-%s-%s-%s-lod%d.%d", orders[o].n, patterns[pat].n,
-                                    filt ? "bilinear" : "point", lod, 25 * quarter);
-                        tdg_case_calls(&c, "grTexSource(%s) grTexMipMapMode(lodBlend) grTexCombine(blend, %s)",
-                                       orders[o].n, orders[o].v == GR_MIPMAPLEVELMASK_EVEN ? "lodfrac" : "1-lodfrac");
-                        emit(t, &c);
-                    }
 }
 
 /* grTexCombine on unit 0, its other input zero or, with two units, unit 1's texture. */

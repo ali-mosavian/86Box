@@ -350,11 +350,13 @@ typedef struct frag_tex {
 typedef struct frag {
     float    r, g, b, a, z, oow; /* iterated, at the sample */
     frag_tex tex[2];             /* each unit's */
-    int   varies;                   /* the iterated colour or alpha differ across the primitive */
-    int   zvaries;                  /* the depth (Z or W) does */
-    int   cpu;                      /* written through the LFB: no reference says which other input the combine
-                                       takes; the iterated one (Glide's "as if from the iterators") or the colour
-                                       written whatever is selected (86Box's note from hardware) */
+    int      varies;             /* the iterated colour or alpha differ across the primitive */
+    int      zvaries;            /* the depth (Z or W) does */
+    int      cpu;                /* written through the LFB: no reference says which other input the combine takes;
+                                    the iterated one (Glide's "as if from the iterators") or the colour written
+                                    whatever is selected (86Box's note from hardware) */
+    int x;                       /* the pixel in the buffer, where the dithers read */
+    int y;                       /* its row, from the top */
 } frag;
 
 /* A field at the weights w, as the iterators form it: the first vertex's value plus the steps to the others, so a
@@ -699,20 +701,44 @@ detail_factor(const tdg_tmu *u, float lod, know *k)
     return f > max255 ? max255 : f;
 }
 
+/* Whether grTexMipMapMode set textureMode bit 4, the LOD dither: for GR_MIPMAP_NEAREST_DITHER under
+   GR_HINT_ALLOW_MIPMAP_DITHER; Voodoo2's and Voodoo3's Glide clear it again for trilinear (each decompile). */
+static int
+lod_dithered(const tdg_board *board, const tdg_state *s, const tdg_tmu *u)
+{
+    return u->mipmap == GR_MIPMAP_NEAREST_DITHER && s->mip_dither_hint && !(u->lod_blend && board->glide != TDG_GLIDE_SST1);
+}
+
+/* What the LOD dither adds at the pixel, before the clamp: a quarter level for each step of the top two bits of the
+   4x4 ordered dither, the colour dither's, 3/8 on average (SST-1 spec, textureMode; the pattern MAME's). */
+static float
+lod_dither(int x, int y)
+{
+    static const u8 matrix[4][4] = {
+        { 0,  8,  2,  10 },
+        { 12, 4,  14, 6  },
+        { 3,  11, 1,  9  },
+        { 15, 7,  13, 5  }
+    };
+
+    return (float) (matrix[y & 3][x & 3] >> 2) * 0.25f;
+}
+
 /* One texture unit: its texel combined with the unit upstream. */
 static rgba
-tmu_run(const tdg_state *s, const tdg_tmu *u, const frag_tex *f, rgba upstream, const tdg_conv *conv, know *k)
+tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rgba upstream, const tdg_conv *conv,
+        know *k)
 {
-    float       lod = fragment_lod(f, k) + u->lod_bias;
-    int         level, frac, filter, bilinear;
-    float       pick;
-    rgba        texel;
-    operands    o;
-    tdg_combine rgb = u->rgb, alpha = u->alpha;
+    const tdg_tmu  *u   = &s->tmu[unit];
+    const frag_tex *f   = &fr->tex[unit];
+    float           lod = fragment_lod(f, k) + u->lod_bias + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
+    int             level, frac, filter, bilinear;
+    float           pick;
+    rgba            texel;
+    operands        o;
+    tdg_combine     rgb = u->rgb, alpha = u->alpha;
 
-    pick = conv->lod_round ? (float) floor(lod + 0.5) : (float) floor(lod);
-    if (u->mipmap == GR_MIPMAP_NEAREST_DITHER && s->mip_dither_hint && fabs(lod - floor(lod + 0.5)) > 0.01)
-        pick += (float) either(k); /* the LOD dither moves the level by up to one */
+    pick  = conv->lod_round ? (float) floor(lod + 0.5) : (float) floor(lod);
     level = u->mipmap == GR_MIPMAP_DISABLE ? u->large_lod : (int) pick;
     if (level < u->large_lod)
         level = u->large_lod;
@@ -950,9 +976,9 @@ pixel(const tdg_case *c, const tdg_board *board, const frag *f, u16 dst_color, u
     /* Texture units, upstream (TMU1) first. */
     tex.r = tex.g = tex.b = tex.a = 0;
     if (board->tmus > 1 && s->tmu[1].on)
-        tex = tmu_run(s, &s->tmu[1], &f->tex[1], tex, conv, k);
+        tex = tmu_run(board, s, 1, f, tex, conv, k);
     if (s->tmu[0].on)
-        tex = tmu_run(s, &s->tmu[0], &f->tex[0], tex, conv, k);
+        tex = tmu_run(board, s, 0, f, tex, conv, k);
 
     /* Colour and alpha combine (5.15). */
     local = s->cc.local == GR_COMBINE_LOCAL_ITERATED ? iter : cst;
@@ -1377,6 +1403,8 @@ evaluate(const tdg_case *c, const tdg_board *board, fragment_fn fragment, const 
     frag f;
 
     if (fragment(source, x, y, sx, sy, k, &f)) {
+        f.x = TDG_X + x;
+        f.y = TDG_Y + y;
         pixel(c, board, &f, dst_color, dst_aux, conv, k, po);
         po->drawn = 1;
         return;
