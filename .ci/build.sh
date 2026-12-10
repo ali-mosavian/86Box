@@ -643,7 +643,7 @@ then
 			;;
 	esac
 	macports=/opt/local
-	if [ ! -d "$macports/libexec/qt5" ]
+	if [ ! -d "$macports/libexec/qt6" ]
 	then
 		echo [!] No MacPorts installation with Qt on [$macports]
 		exit 2
@@ -660,7 +660,7 @@ then
 	then
 		echo [-] Installing host tools through apt
 		sudo apt-get update
-		DEBIAN_FRONTEND=noninteractive sudo apt-get -y install build-essential clang lld llvm cmake ninja-build pkgconf git make curl ca-certificates xz-utils zstd zip file python3 qtbase5-dev-tools qttools5-dev-tools
+		DEBIAN_FRONTEND=noninteractive sudo apt-get -y install build-essential clang lld llvm cmake ninja-build pkgconf git make curl ca-certificates xz-utils zstd zip file python3
 		sudo apt-get clean
 
 		# Save build tag to skip this later. Doing it here (once everything is
@@ -733,16 +733,13 @@ EOF
 	fi
 	ln -s "$clang_rt/libclang_rt.osx.a" "$toolchain_dir/resource/lib/darwin/"
 
-	# Qt's host tools come from Debian, as the target's Qt only has Mac ones.
-	# Qt only defines its tools when they are not defined yet.
-	cat << EOF > "$toolchain_dir/qt5-host-tools.cmake"
-foreach(tool moc rcc uic lconvert lrelease lupdate)
-	if(NOT TARGET Qt5::\${tool})
-		add_executable(Qt5::\${tool} IMPORTED GLOBAL)
-		set_target_properties(Qt5::\${tool} PROPERTIES IMPORTED_LOCATION /usr/lib/qt5/bin/\${tool})
-	endif()
-endforeach()
-EOF
+	# Qt's host tools, of the same version as MacPorts' Qt.
+	qt_version=$(sed -n 's/.*PACKAGE_VERSION "\([0-9.]*\)".*/\1/p' "$macports/libexec/qt6/lib/cmake/Qt6/Qt6ConfigVersion"*.cmake | head -n 1)
+	if ! qt_host_tools "$qt_version"
+	then
+		echo [!] Qt host tools build failed
+		exit 2
+	fi
 
 	# Create CMake cross toolchain file. Everything is found in MacPorts or
 	# the SDK, except for programs.
@@ -767,10 +764,11 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
-set(CMAKE_PREFIX_PATH / /libexec/qt5)
+set(CMAKE_PREFIX_PATH / /libexec/qt6)
 
-set(CMAKE_PROJECT_INCLUDE $toolchain_dir/qt5-host-tools.cmake)
-set(QT_TRANSLATIONS_DIR $macports/libexec/qt5/translations)
+set(QT_HOST_PATH $qt_host)
+set(Qt6LinguistTools_DIR $qt_host/lib/cmake/Qt6LinguistTools)
+set(QT_TRANSLATIONS_DIR $macports/libexec/qt6/translations)
 
 set(ENV{PKG_CONFIG_PATH} "")
 set(ENV{PKG_CONFIG_LIBDIR} "$macports/lib/pkgconfig:$macports/share/pkgconfig")
@@ -981,7 +979,7 @@ then
 	macports="/opt/local"
 	[ -e "/opt/$arch/bin/port" ] && macports="/opt/$arch"
 	[ "$arch" = "x86_64" -a -e "/opt/intel/bin/port" ] && macports="/opt/intel"
-	export PATH="$macports/bin:$macports/sbin:$macports/libexec/qt5/bin:$PATH"
+	export PATH="$macports/bin:$macports/sbin:$macports/libexec/qt6/bin:$PATH"
 
 	# Install dependencies only if we're in a new build and/or MacPorts prefix.
 	if check_buildtag "$(basename "$macports")"
@@ -990,10 +988,10 @@ then
 		echo [-] Installing dependencies through MacPorts
 		sudo "$macports/bin/port" selfupdate
 
-		# Patch Qt to enable Vulkan support.
-		qt5_portfile="$macports/var/macports/sources/rsync.macports.org/macports/release/tarballs/ports/aqua/qt5/Portfile"
-		sudo sed -i -e 's/-no-feature-vulkan/-feature-vulkan/g' "$qt5_portfile"
-		sudo sed -i -e 's/configure.env-append MAKE=/configure.env-append VULKAN_SDK=${prefix} MAKE=/g' "$qt5_portfile"
+		# Patch Qt to enable Vulkan support, finding MacPorts' Vulkan headers.
+		qt6_portfile="$macports/var/macports/sources/rsync.macports.org/macports/release/tarballs/ports/aqua/qt6/Portfile"
+		sudo sed -i -e 's/-no-feature-vulkan/-feature-vulkan/g' "$qt6_portfile"
+		grep -q 'VULKAN_SDK=' "$qt6_portfile" || echo 'configure.env-append VULKAN_SDK=${prefix}' | sudo tee -a "$qt6_portfile" > /dev/null
 
 		# Patch wget to remove libproxy support, as it depends on shared-mime-info which
 		# fails to build for older targets, which we have to do despite wget only being
@@ -1139,9 +1137,6 @@ fi
 # Build macOS builds against MacPorts.
 if is_mac
 then
-	# Stay on Qt 5.
-	cmake_flags_extra="$cmake_flags_extra -D USE_QT6=OFF"
-
 	# Enable MoltenVK.
 	cmake_flags_extra="$cmake_flags_extra -D MOLTENVK=ON -D \"MOLTENVK_INCLUDE_DIR=$macports\""
 
