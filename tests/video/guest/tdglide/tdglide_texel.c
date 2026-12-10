@@ -194,6 +194,13 @@ tdg_level_bytes(const tdg_tmu *tmu, int lod)
     return (u32) w * (u32) h * (u32) (tdg_texel_bits(tmu->format) / 8);
 }
 
+int
+tdg_range_top(int lod)
+{
+    /* GR_TEXBASE_256, _128 and _64 hold a level each, GR_TEXBASE_32_TO_1 the rest */
+    return lod < GR_LOD_32 ? lod : GR_LOD_32;
+}
+
 u32
 tdg_tex_bytes(const tdg_tmu *tmu)
 {

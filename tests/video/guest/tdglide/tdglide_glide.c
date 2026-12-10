@@ -135,7 +135,7 @@ range_of(int lod)
 {
     int r = RANGES - 1;
 
-    while (base_ranges[r].top > lod)
+    while (base_ranges[r].top != tdg_range_top(lod))
         r--;
     return r;
 }

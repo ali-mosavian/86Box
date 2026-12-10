@@ -4,7 +4,9 @@ A DOS guest program that drives a 3dfx board through 3dfx's own Glide 2 library 
 reads the colour and auxiliary buffers and the pixel counters back and compares them with a CPU model of the
 Voodoo pixel pipeline. The model follows 3dfx's specifications (SST-1 r1.61, Voodoo2 r1.16, Voodoo3 r1.0) and the
 Glide 2.4 reference; what Glide writes for each call comes from disassembly of 3dfx's Voodoo Graphics, Voodoo2
-and Voodoo3 Glide 2 libraries. The overlay decides what reaches the chip; the emulator decides what it draws.
+and Voodoo3 Glide 2 libraries. The overlay decides what reaches the chip; the emulator decides what it draws. On
+Voodoo Banshee and Voodoo3, where Glide places the texels itself, the model samples the texture memory Glide's
+writers leave, partial downloads that start off a word included (`tdglide_texmem.c`).
 
 A case is data: a pipeline state, what the buffers hold before it and the primitive drawn. Suites sweep the state
 from a base case with every stage off; nothing below the suites knows a particular case.

@@ -13,7 +13,7 @@ for f in "$GLIDE_SDK"/Src/Sst1/include/*; do
     cp "$f" "$OUT/inc/$(basename "$f" | tr A-Z a-z)"
 done
 OBJS=
-for c in tdglide_core tdglide_glide tdglide_ref tdglide_texel tdglide_lfb tdglide_suite tdglide_dos; do
+for c in tdglide_core tdglide_glide tdglide_ref tdglide_texel tdglide_texmem tdglide_lfb tdglide_suite tdglide_dos; do
     wcc386 -q -bt=dos -zq -w4 -ox -5r -fp5 -i="$OUT/inc" "$SRC/$c.c" -fo="$OUT/obj/$c.obj"
     OBJS="$OBJS file $OUT/obj/$c.obj"
 done

@@ -79,8 +79,8 @@ enum {
     TDG_TEX_PATTERNS
 };
 
-/* How a texture's levels reach texture memory (tdglide_glide.c); the texels the model samples stay the same, but
-   for the rows a board's Glide misplaces (tdglide_ref.c, held_row). */
+/* How a texture's levels reach texture memory (tdglide_glide.c); the texels the model samples are those memory
+   holds after (tdglide_texmem.c). */
 #define TDG_BAND_ROWS 3 /* the rows of a band of TDG_PLACE_BANDS */
 enum {
     TDG_PLACE_MIPMAP,    /* grTexDownloadMipMap: the levels one after the other from grTexMinAddress */
@@ -297,9 +297,16 @@ u32  tdg_expand(const tdg_tmu *tmu, u32 texel);               /* the texel as AR
 u32  tdg_level_bytes(const tdg_tmu *tmu, int lod);            /* one level's size, as Glide's data holds it */
 u32  tdg_tex_bytes(const tdg_tmu *tmu);                       /* the mip map's size, all levels */
 void tdg_tex_build(const tdg_tmu *tmu, u8 *data);             /* all levels, large to small, as Glide wants them */
+int  tdg_range_top(int lod);                                  /* the largest level of grTexMultibase's range of lod */
 void tdg_ncc(int set, GuNccTable *table);                     /* a test NCC table */
 void tdg_palette(int set, GuTexPalette *palette);             /* a test palette */
 u32  tdg_mix(u32 x);                                          /* the hash test values come from */
+
+/* ---- texture memory (tdglide_texmem.c) ---- */
+
+/* The bits of texel (x, y) of level lod as unit's memory holds them after the board's Glide downloads u, and 1, or 0
+   where memory holds something the model does not know. */
+int tdg_texmem_texel(const tdg_board *board, int unit, const tdg_tmu *u, int lod, int x, int y, u32 *bits);
 
 /* ---- linear frame buffer writes (tdglide_lfb.c) ---- */
 

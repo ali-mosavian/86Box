@@ -513,30 +513,11 @@ fragment_lod(const frag_tex *f, know *k)
     return a;
 }
 
-/* The row of level lod's data the unit holds at row y, as the board's Glide downloads it. Voodoo3's Glide 2 sends a
-   16-bit two-texel-wide level's rows from a first row t at 2 bytes a row (_grTexDownload_Default_16_2, decompiled)
-   and the chip takes the word the address lies in, so a band of TDG_PLACE_BANDS from row t lands at row t / 2. The
-   bands go from the last up, a later one over an earlier; a row none reaches holds whatever memory held. */
-static int
-held_row(const tdg_board *board, const tdg_tmu *u, int lod, int y, know *k)
-{
-    int w, h, t, from = -1;
-
-    tdg_level_dims(lod, u->aspect, &w, &h);
-    if (board->glide != TDG_GLIDE_H3 || u->placement != TDG_PLACE_BANDS || w != 2 || tdg_texel_bits(u->format) != 16)
-        return y;
-    for (t = ((h - 1) / TDG_BAND_ROWS) * TDG_BAND_ROWS; t >= 0; t -= TDG_BAND_ROWS)
-        if (y >= t / 2 && y < t / 2 + TDG_BAND_ROWS && t + y - t / 2 < h)
-            from = t + y - t / 2;
-    if (from < 0)
-        k->unsure = 1;
-    return from < 0 ? y : from;
-}
-
 static u32
-fetch(const tdg_board *board, const tdg_tmu *u, int lod, int x, int y, know *k)
+fetch(const tdg_board *board, int unit, const tdg_tmu *u, int lod, int x, int y, know *k)
 {
     int w, h;
+    u32 bits;
 
     tdg_level_dims(lod, u->aspect, &w, &h);
     if (u->clamp_s == GR_TEXTURECLAMP_CLAMP)
@@ -547,7 +528,11 @@ fetch(const tdg_board *board, const tdg_tmu *u, int lod, int x, int y, know *k)
         y = y < 0 ? 0 : (y >= h ? h - 1 : y);
     else
         y &= h - 1;
-    return tdg_expand(u, tdg_texel(u, lod, x, held_row(board, u, lod, y, k)));
+    if (!tdg_texmem_texel(board, unit, u, lod, x, y, &bits)) {
+        k->unsure = 1; /* memory holds what the model does not know */
+        bits      = 0;
+    }
+    return tdg_expand(u, bits);
 }
 
 static int
@@ -579,15 +564,15 @@ truncated(float v, int steps, know *k)
 }
 
 static rgba
-sample(const tdg_board *board, const tdg_tmu *u, int lod, float s, float t, int bilinear, const tdg_conv *conv,
-       know *k)
+sample(const tdg_board *board, int unit, const tdg_tmu *u, int lod, float s, float t, int bilinear,
+       const tdg_conv *conv, know *k)
 {
     float scale_st = (float) (1 << lod);
     float x = s / scale_st, y = t / scale_st;
     rgba  out;
 
     if (!bilinear) {
-        out = from_argb(fetch(board, u, lod, truncated(x, 1, k), truncated(y, 1, k), k));
+        out = from_argb(fetch(board, unit, u, lod, truncated(x, 1, k), truncated(y, 1, k), k));
     } else {
         /* sixteenths: the texel above the weight's four bits */
         int  sx = truncated(conv->bilinear_half ? x - 0.5f : x, 16, k), sy = truncated(conv->bilinear_half ? y - 0.5f : y, 16, k);
@@ -595,10 +580,10 @@ sample(const tdg_board *board, const tdg_tmu *u, int lod, float s, float t, int 
         int  ix = sx - 16 * x0, iy = sy - 16 * y0;
         rgba c00, c10, c01, c11, top, bot;
 
-        c00 = from_argb(fetch(board, u, lod, x0, y0, k));
-        c10 = from_argb(fetch(board, u, lod, x0 + 1, y0, k));
-        c01 = from_argb(fetch(board, u, lod, x0, y0 + 1, k));
-        c11 = from_argb(fetch(board, u, lod, x0 + 1, y0 + 1, k));
+        c00   = from_argb(fetch(board, unit, u, lod, x0, y0, k));
+        c10   = from_argb(fetch(board, unit, u, lod, x0 + 1, y0, k));
+        c01   = from_argb(fetch(board, unit, u, lod, x0, y0 + 1, k));
+        c11   = from_argb(fetch(board, unit, u, lod, x0 + 1, y0 + 1, k));
         top.r = lerp8(c00.r, c10.r, ix, &k->inexact);
         top.g = lerp8(c00.g, c10.g, ix, &k->inexact);
         top.b = lerp8(c00.b, c10.b, ix, &k->inexact);
@@ -821,7 +806,7 @@ tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rg
     if (lod > (float) u->large_lod - 0.01f && lod < (float) u->large_lod + 0.01f && u->min_filter != u->mag_filter)
         filter = either(k) ? u->mag_filter : u->min_filter; /* at LODmin the spec takes the minification filter */
     bilinear = filter == GR_TEXTUREFILTER_BILINEAR;
-    texel    = sample(board, u, level, f->s, f->t, bilinear, conv, k);
+    texel    = sample(board, unit, u, level, f->s, f->t, bilinear, conv, k);
 
     o.local  = texel;
     o.other  = upstream;

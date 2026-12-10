@@ -610,11 +610,13 @@ the layout and both orders.
   largest level. The bases grTexMultibaseAddress writes only take part
   in drawing. Found in each grTexDownloadMipMapLevelPartial and
   grTexMultibaseAddress decompile; the tdglide texmem suite agrees.
-- Voodoo3's Glide 2 sends a 16-bit level two texels wide from a first
-  row t at its base plus 2t bytes, though a row takes 4
-  (_grTexDownload_Default_16_2), so a grTexDownloadMipMapLevelPartial
-  from a row past 0 lands at row t / 2, off a word for an odd t. Found
-  in the decompile; tdglide models it.
+- Voodoo3's Glide 2 sends a level's rows as packet 5 words by a writer
+  for its width (_grTexDownload_Default_8_1 to _16_WIDES). The writers
+  for rows of one or two bytes start a band at its first row's byte
+  address, off a word for a row t not on one, and read whole words past
+  its last row; _16_2 starts at 2t bytes, though a row takes 4. A
+  grTexDownloadMipMapLevelPartial from such a row writes its rows a word
+  early. Found in the decompile; tdglide models the memory they leave.
 - grTexCombine and grTexMipMapMode of every Glide 2 add tLOD's lod_odd
   to what grTexSource's evenOdd set when the unit is trilinear
   (lodBlend) and its colour combine zeroes the other input with a
