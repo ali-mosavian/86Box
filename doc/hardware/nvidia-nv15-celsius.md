@@ -268,7 +268,7 @@ enabling stencil on Z16.
   disarmed, so this follows NOTIFY's bits 16 and 20; the resource managers
   take the interrupt as a notification with those bits clear
   (`nvHalGrGetNotifyData_NV10`, XP 29.57; the same test in Linux 71.86). What
-  follows differs: the 5.32 and 6.50 RMs ack it and the channel goes on; the
+  follows differs: the 3.68, 5.32 and 6.50 RMs ack it and the channel goes on; the
   71.x RMs (71.84, 71.86, 71.89, traced) log a graphics exception (Linux: Xid
   13 with the trapped method and NSOURCE), dump CACHE1, reset PFIFO and PGRAPH
   through `PMC_ENABLE` and lose the channel. No NVIDIA driver sends `0108h` to

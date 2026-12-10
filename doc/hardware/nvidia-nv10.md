@@ -244,7 +244,10 @@ window in `102h`, `104h` and `106h`, as in its packed modes.
   interrupt with `NSOURCE` ILLEGAL_MTHD and is taken
   ([2D chapter](nvidia-nv15-2d.md)), as envytools' hardware test finds. Linux
   2.6.32's nouveau binds class `9Fh` (NV15 and later) here; refused into
-  CACHE1, its X server stopped (black screen).
+  CACHE1, its X server stopped (black screen). NVIDIA's RMs never make `9Fh`
+  or `7Ch` on the GeForce 256: their NV10 class lists leave both out, and
+  `9Eh` too, which only the NV20 and later lists hold
+  ([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 - Class `56h` lacks NV15's COLOR_LOGIC_OP (`0D40h`, `0D44h`; envytools gives
   it only to `96h` and later), and those methods raise the same illegal-method
   error, as an invalid method of any class does in envytools' tests (`.illegal`

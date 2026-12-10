@@ -149,8 +149,8 @@ PGRAPH state stay, the free clears the kind bit, and none is refused. On
 the GeForce 256, 3.68 gives `93h` beside `5Ah` and `5Bh`, and `53h` beside
 `93h`. `42h` is refused once `58h` exists, too
 (3.68, status 5). The 71.x and 72.x RMs refuse `66h`
-and `76h` with `0Bh`, as 71.84 refuses classes it does not offer (`10h`, `11h`,
-`13h`, `15h`); 3.68, 5.32 and 6.50 allocate them. A case that needs
+and `76h` with `0Bh`, as they refuse every class their lists leave out
+(below); 3.68, 5.32 and 6.50 allocate them. A case that needs
 the NV1-style surfaces or the other DVD class runs in a channel of its own
 or frees the conflicting object first.
 
@@ -172,6 +172,29 @@ NV15). A channel's DVD methods sent before another channel's DVD draw, and
 its `033Ch` OVERLAY_POINT sent after, still draw its own picture: the DVD state
 goes with the channel through the context switch (nvclass
 `38-chan-split-dvd`).
+
+Which classes a channel can hold at all is a list per chip family in each RM:
+32-bit words with the class in bits 15:0, the slot kind in 23:16 and the
+engine in 31:24 (29.57's `classBuildDB` builds its class database from them;
+its PDB names the HAL module descriptors that point at them). The lists were
+read from the 5.32, 6.50, 29.57, 30.82, 45.23 and 71.84 binaries and Linux
+71.86. 3.68 keeps one table of 20-byte records for every chip, which ends at
+`95h`. A class missing from the list is refused with the status each RM gives
+a class it does not know: 4 (3.68, 5.32), 5 (6.50), `0Bh` (71.84, 71.86; 71.89
+and 72.14 return the same, their binaries were not read). 3.68 refuses a class
+its table holds but the chip lacks with 5 (`56h` and `63h`-`66h` on NV4,
+`56h` on NV5). The nvclass `rm` census matches the lists on every cell:
+
+| Class | Left out of | Refused on |
+| --- | --- | --- |
+| `10h`, `11h`, `13h`, `15h` | every list | NV4-NV15, every RM |
+| `79h`, `98h`, `99h` | every list | NV4-NV15, every RM |
+| `9Eh` | every NV4-NV15 list: only the NV20 and later lists hold it (beside `97h` on NV20); NV10 and NV15 get `52h` | NV4-NV15, every RM |
+| `7Ch`, `96h`, `9Fh` | the NV4, NV5 and NV10 lists and 3.68's table; NV15's and later lists hold them | NV4, NV5, NV10 |
+| `63h`-`66h` | the NV4 lists; NV5's and later hold them | NV4 |
+| `36h`, `66h`, `76h` | every 71.84 and 71.86 list; 3.68 to 45.23 hold them | NV4-NV15 under 71.x and 72.x |
+
+The 71.x lists also drop `50h` and `51h`, which the census does not ask for.
 
 ### Object context words
 

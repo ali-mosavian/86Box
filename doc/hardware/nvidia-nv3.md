@@ -333,6 +333,23 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (trace: BAR1 writes, no upload class); that the layout is the one class
   `17h` reads follows from Quake III's correct frames. `TEXTURE_OFFSET`
   (`304h`) points at them.
+- **Classes the RMs create** (3.37 and 3.43): the RM's class table runs
+  `01h`-`51h`, one create function each (the NT4 `nv3_mini`'s symbols name
+  them; 3.43's table has the same `nopCreate` entries, and 3.37 refuses the
+  same classes). `nopCreate` fails, so `01h`, `07h`-`09h`, `14h`, `20h`,
+  `23h`, `24h`, `26h`-`30h`, `32h`, `34h`, `35h`, `3Ah`-`3Ch` and `4Ch` are
+  refused with 5. `0Bh` (`grCreateVideoSink`) and `0Fh`
+  (`grCreateImageToVideo`) check the object's name against the video
+  device's (`osValidateVideoSink`, `osValidateImageVideo`) and refuse an
+  unnamed one with 5. `4Eh` (`class04ECreate`, 5) needs the media port
+  device that the RM looks for on I2C (`24h`-`25h`) at start-up, which the
+  boards lack. Classes past `51h` get 4. The nvclass `rm` census matches on
+  both RMs.
+- **Events**: 3.37 allocates a Win32 event (class `79h`) on an object with
+  its call 10 and sets it when a notify completes. 3.43 has no such call: its
+  ioctl dispatch takes RM functions 0-8 and `0Bh`-`0Fh` (`nv3_mini`
+  decompile; the NT4 one takes 0-8 and `0Ch`-`0Fh`), so the nvclass
+  `1E-notify-event` case runs there without the event.
 
 ## Model choices
 

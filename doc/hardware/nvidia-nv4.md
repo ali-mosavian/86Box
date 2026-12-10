@@ -425,6 +425,11 @@ on and log the rest:
 
 Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).
 
+- **Classes**: every RM's NV4 class list leaves out the TNT2's `63h`-`66h`
+  and NV15's `7Ch`, so no driver makes them on the TNT (3.68's one table
+  holds `63h`-`66h` and it refuses them with 5; otherwise the RM's
+  unknown-class status). The NV5 lists hold `63h`-`65h`, and `66h` up to 45.23 only. How the
+  lists were read: [2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold).
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
   with CR1F = `57h` and writes CR2C; it never writes PCRTC `START` or
   `CONFIG`, so VGA and VBE modes scan out from the VGA start address.

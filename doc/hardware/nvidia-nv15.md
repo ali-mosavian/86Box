@@ -273,6 +273,10 @@ objects use them.
 | `9Fh` | NV15_BLIT | VRAM-to-VRAM copy with flip methods | native (NV15) | [2D](nvidia-nv15-2d.md) |
 
 NV15 does not accept `48h` (NV3 Direct3D), `98h` (NV11 3D) or `99h` (NV17 3D).
+No NVIDIA RM makes `98h`, `99h`, `79h` or `9Eh` on NV15: its class lists
+leave them out (`9Eh` is in the NV20 and later lists only), so drivers use
+`52h` for swizzled surfaces
+([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 With `DEBUG_3` bit 16 set, `85h`, `82h`, `67h`, `87h` and `79h` stand for `56h`,
 `62h`, `63h`, `89h` and `7Bh` ([PGRAPH](nvidia-nv15-pgraph.md)).
 The envytools prefix names the chip that introduced the interface. nouveau's
