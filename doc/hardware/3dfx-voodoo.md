@@ -490,6 +490,44 @@ SRCCOPY and SRCINVERT in every direction, host blits of 16 and 32 bits
 onto 16, raster operations with the pattern's row 0, that one stretch,
 and neither key.
 
+3dfx's Banshee drivers (Windows 9x kit 1.04.00, Windows NT 4.0 1.04.00,
+Windows 2000 1.02.02b), read from their code:
+
+- Every 2D command goes through the CMDFIFO: packet 2 for registers,
+  packet 1 into the launch area for host data and into colorPattern,
+  packet 4 for dstSize with a launch, and packet 5 to upload glyphs.
+  Registers are written directly only at a mode set.
+- At 15 bpp the NT 4.0 and 2000 drivers write format code 2. The
+  specification's code table lacks it, though its text and conversion
+  table name 15 bpp. The blitter has no format 2 and draws nothing.
+- Lines: the 9x driver draws two points as an initiated polyline from
+  srcXY to dstXY, and more points through the launch area. Styled pens
+  set lineStipple and lineStyle with command bits 12 and 9. NT and 2000
+  break styles up in software and draw each strip as a polyline with a
+  pattern of all ones. No driver uses command 6 or bresError.
+- A polygon is command 8 without initiate: srcXY and dstXY first, then
+  the vertices of the left and right edges through the launch area.
+- Glyphs are 1 bpp, byte-packed: host blits, and on NT and 2000 cached
+  glyphs as screen-to-screen blits from video memory.
+- Host rows: NT and 2000 pad them to double words with srcXY 0, and
+  start a 1 bpp blit on a byte boundary with clip0Min hiding the extra
+  pixels. The 9x driver sends rows by the stride, srcXY naming the bit,
+  and converts 32 bpp to 16 in a host blit.
+- StretchBlt stretches a row on the CPU, then repeats it by a stretch of
+  one source row. The 2000 driver stretches video memory sources on the
+  chip, with bit 9 when shrinking.
+- The 2000 driver's GradientFill repeats rows by one copy down onto
+  itself (source y, destination y + n), each row reading the rows the
+  copy has just written, and sends dithered rows by host blits with
+  INC_Y.
+- DirectDraw always clips by clip1. A destination key uses ROP0 AAh and
+  the rop register AAAA00h plus the ROP. 4:2:2 sources are YUYV and
+  UYVY.
+- Waits: status bits 11:9 on NT and 2000; on 9x bit 5, then
+  cmdFifoDepth, then bit 9.
+- Unused: command 6, NOP, bresError, commandExtra bit 2 and byte swizzle.
+  Only the 9x driver uses word swizzle.
+
 Where the specification is silent the choice is the model's:
 
 - 4:2:2 becomes red, green and blue by ITU-R BT.601 over the whole of 0
