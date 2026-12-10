@@ -438,6 +438,8 @@ void     svga_write_linear(uint32_t addr, uint8_t val, void *priv);
 void     svga_writeb_linear(uint32_t addr, uint8_t val, void *priv);
 void     svga_writew_linear(uint32_t addr, uint16_t val, void *priv);
 void     svga_writel_linear(uint32_t addr, uint32_t val, void *priv);
+uint32_t svga_writel_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv);
+uint32_t svga_writel_linear_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv);
 
 void svga_add_status_info(char *s, int max_len, void *priv);
 

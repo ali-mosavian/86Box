@@ -4247,6 +4247,21 @@ s3_writel(uint32_t addr, uint32_t val, void *priv)
     svga_writel_linear(addr, val, svga);
 }
 
+/* n calls of s3_writel(), or none of them. */
+static uint32_t
+s3_writel_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv)
+{
+    s3_t          *s3    = (s3_t *) priv;
+    svga_t        *svga  = &s3->svga;
+    const uint32_t first = s3_decode_addr(svga, addr, 1);
+    const uint32_t last  = first + ((n - 1) << 2);
+
+    if (!n || (xga_active && svga->xga) || (first == 0xffffffff) || (s3_decode_addr(svga, addr + ((n - 1) << 2), 1) != last))
+        return 0;
+
+    return svga_writel_linear_run(first, src, n, svga);
+}
+
 static uint8_t
 s3_read(uint32_t addr, void *priv)
 {
@@ -11435,6 +11450,7 @@ s3_init(const device_t *info)
                     svga_read_linear, svga_readw_linear, svga_readl_linear,
                     svga_write_linear, svga_writew_linear, svga_writel_linear,
                     NULL, MEM_MAPPING_EXTERNAL, &s3->svga);
+    mem_mapping_set_write_l_run(&s3->linear_mapping, svga_writel_linear_run);
     /*It's hardcoded to 0xa0000 before the Trio64V+ and expects so*/
     if (chip >= S3_TRIO64V)
         mem_mapping_add(&s3->mmio_mapping, 0, 0,
@@ -11482,6 +11498,7 @@ s3_init(const device_t *info)
     svga->writew = s3_writew;
     svga->writel = s3_writel;
     mem_mapping_set_handler(&svga->mapping, s3_read, s3_readw, s3_readl, s3_write, s3_writew, s3_writel);
+    mem_mapping_set_write_l_run(&svga->mapping, s3_writel_run);
     mem_debug_add(s3_read, s3_write, s3_debug_ptr);
     mem_mapping_set_p(&svga->mapping, s3);
 

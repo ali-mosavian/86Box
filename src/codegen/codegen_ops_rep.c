@@ -282,7 +282,7 @@ rep_run_room(x86seg *seg, int is_stos, int shift, uint32_t mask, uint32_t cnt, u
   returned (0 when the destination is not such a device). The element before
   translated the destination page, and nothing the device does writes guest
   memory, so the translation, and the Accessed and Dirty bits it set, hold
-  for the rest of the page.*/
+  for the rest of the page. The device charges the cycles of its writes.*/
 static __inline uint32_t
 rep_movsl_block(x86seg *seg, uint32_t src, uint32_t dst, uint32_t n)
 {
@@ -321,8 +321,9 @@ rep_movsl_block(x86seg *seg, uint32_t src, uint32_t dst, uint32_t n)
   between them to a device that takes them in one call (rep_movsl_block()),
   all but the last of them, which runs as the others did: the elements on
   each side make the translate steps, so the state after the last one is the
-  same. Returns non-zero if an element faulted, with the registers left at
-  that element.*/
+  same. An element there costs what the one before it did, with the cycles
+  the device charged for its write. Returns non-zero if an element faulted,
+  with the registers left at that element.*/
 #define REP_RUN_OP(name, size, CNT_REG, SRC_REG, DEST_REG, is_stos, shift, mask)                   \
     static int rep_run_##name##_##size(x86seg *seg, int32_t cycles_end)                            \
     {                                                                                              \
@@ -335,6 +336,8 @@ rep_movsl_block(x86seg *seg, uint32_t src, uint32_t dst, uint32_t n)
             uint32_t       left = run ? run : 1;                                                   \
                                                                                                    \
             do {                                                                                   \
+                const int32_t before = cycles;                                                     \
+                                                                                                   \
                 if (rep_##name##_##size(seg, run != 0, pg))                                        \
                     return 1;                                                                      \
                 if (!(is_stos))                                                                    \
@@ -346,7 +349,9 @@ rep_movsl_block(x86seg *seg, uint32_t src, uint32_t dst, uint32_t n)
                     || rep_direct(seg, is_stos, shift, SRC_REG, DEST_REG))                         \
                     return 0;                                                                      \
                 if (!(is_stos) && ((shift) == 2) && run && (step > 0) && (left > 3)) {             \
-                    uint32_t more = (uint32_t) (cycles - cycles_end) / elem_cycles + 1;            \
+                    const int32_t cost = before - cycles;                                          \
+                    uint32_t      more = (uint32_t) (cycles - cycles_end)                          \
+                                         / (uint32_t) MAX(cost, elem_cycles) + 1;                  \
                                                                                                    \
                     if (more > (left - 1))                                                         \
                         more = left - 1;                                                           \

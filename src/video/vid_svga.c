@@ -2080,6 +2080,7 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
                         svga_read, svga_readw, svga_readl,
                         svga_write, svga_writew, svga_writel,
                         NULL, MEM_MAPPING_EXTERNAL, svga);
+        mem_mapping_set_write_l_run(&svga->mapping, svga_writel_run);
     /* The chances of ever seeing a C-BUS (S)VGA card are approximately zero, but you never know. */
     } else if ((info->flags & DEVICE_CBUS) || ((info->flags & machines[machine].bus_flags) & DEVICE_ISA16)) {
         svga->read = svga_read;
@@ -2211,6 +2212,24 @@ svga_write_common(uint32_t addr, uint8_t val, uint8_t linear, void *priv)
 
     if (!(svga->gdcreg[6] & 1))
         svga->fullchange = 2;
+
+    /* Write mode 0 at a byte address, the byte unchanged to the planes the
+       mask enables: what the steps below come to. */
+    if (!svga->adv_flags && !svga->writemode && !svga->chain4 && !svga->chain2_write && !svga->fb_only
+        && !svga->translate_address && (svga->gdcreg[8] == 0xff) && !(svga->gdcreg[3] & 0x1f)
+        && (!svga->gdcreg[1] || svga->set_reset_disabled)) {
+        writemask2 &= 0x0f;
+        addr = (addr << 2) & svga->decode_mask;
+        if (!writemask2 || (addr >= svga->vram_max))
+            return;
+        addr &= svga->vram_mask;
+        svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+        for (i = 0; i < 4; i++) {
+            if (writemask2 & (1 << i))
+                svga->vram[addr | i] = val;
+        }
+        return;
+    }
 
     if ((svga->adv_flags & FLAG_ADDR_BY16) && (svga->writemode == 4 || svga->writemode == 5))
         addr <<= 4;
@@ -3005,6 +3024,51 @@ void
 svga_writel_linear(uint32_t addr, uint32_t val, void *priv)
 {
     svga_writel_common(addr, val, 1, priv);
+}
+
+/* n dword writes of svga_writel_common()'s fast path to video memory that
+   neither wraps nor ends inside them; no write when one would go another
+   way. */
+static uint32_t
+svga_writel_run_common(uint32_t addr, const uint32_t *src, uint32_t n, uint8_t linear, void *priv)
+{
+    svga_t        *svga = (svga_t *) priv;
+    const uint32_t len  = n << 2;
+    uint64_t       end;
+
+    if (!n || !svga->fast || svga->translate_address)
+        return 0;
+    if (!linear) {
+        const uint32_t first = svga_decode_addr(svga, addr, 1);
+
+        if ((xga_active && svga->xga) || (first == 0xffffffff)
+            || (svga_decode_addr(svga, addr + len - 4, 1) != (first + len - 4)))
+            return 0;
+        addr = first;
+    }
+    addr &= svga->decode_mask;
+    end = (uint64_t) addr + len;
+    if ((end > ((uint64_t) svga->decode_mask + 1)) || (end > svga->vram_max) || (end > ((uint64_t) svga->vram_mask + 1)))
+        return 0;
+
+    cycles -= (int) n * svga->monitor->mon_video_timing_write_l;
+    for (uint32_t page = addr >> 12; page <= ((addr + len - 1) >> 12); page++)
+        svga->changedvram[page] = svga->monitor->mon_changeframecount;
+    for (uint32_t i = 0; i < n; i++)
+        *(uint32_t *) &svga->vram[addr + (i << 2)] = src[i];
+    return n;
+}
+
+uint32_t
+svga_writel_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv)
+{
+    return svga_writel_run_common(addr, src, n, 0, priv);
+}
+
+uint32_t
+svga_writel_linear_run(uint32_t addr, const uint32_t *src, uint32_t n, void *priv)
+{
+    return svga_writel_run_common(addr, src, n, 1, priv);
 }
 
 uint8_t

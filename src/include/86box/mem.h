@@ -209,8 +209,8 @@ typedef struct _mem_mapping_ {
     /* Optional: n dword writes at addr, addr + 4, ... of the values at src, in that order, in one
        call. It must do exactly what n calls of write_l would do, and return how many of them it
        did (a prefix, 0 to n); the caller does the rest one by one. It takes only addresses whose
-       write_l leaves the CPU state, the cycle count, the lookup tables and the mappings alone and
-       raises no SMI, interrupt or abort; for any other it returns 0. Set with
+       write_l leaves the CPU state, the lookup tables and the mappings alone, raises no SMI,
+       interrupt or abort and charges each write the same cycles; for any other it returns 0. Set with
        mem_mapping_set_write_l_run(); setting the mapping or its handlers clears it. */
     uint32_t (*write_l_run)(uint32_t addr, const uint32_t *src, uint32_t n, void *priv);
 } mem_mapping_t;
