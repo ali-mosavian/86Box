@@ -34,6 +34,7 @@ on:
       - .ci/**
       - .github/actions/env-image/**
       - .github/actions/env-image-save/**
+      - .github/actions/setup-macports/**
       - .github/actions/ccache/**
       - .github/actions/ccache-save/**
       - .github/workflows/pr_builds.yml
@@ -175,6 +176,15 @@ jobs:
         with:
           arch: ${{ matrix.target.arch }}
           msystem: ${{ matrix.target.msystem }}
+
+      - name: Set up MacPorts
+        if: matrix.target.os == 'macOS'
+        uses: ./_workflow/.github/actions/setup-macports
+        with:
+          arch: ${{ matrix.target.arch }}
+          source: ${{ steps.env.outputs.source }}
+          image: ${{ steps.env.outputs.image }}
+          build-cache-dir: ${{ steps.env.outputs.build-cache-dir }}
 
       # build.sh packages Windows builds with the 7-Zip from Program Files
       - name: Install 7-Zip

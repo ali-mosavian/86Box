@@ -1,0 +1,160 @@
+name: Set up MacPorts
+description: >-
+  Sets up MacPorts as build.sh needs it, after the env-image action: installs
+  MacPorts unless the image it pulled is the one for the current inputs,
+  extracts that image over it, and makes sure Qt is up to date and built
+  with Vulkan support.
+
+inputs:
+
+  arch:
+    description: Architecture to configure MacPorts for (x86_64 or arm64).
+    required: true
+
+  source:
+    description: The source output of the env-image action.
+    required: true
+
+  image:
+    description: The image output of the env-image action.
+    required: true
+
+  build-cache-dir:
+    description: The build-cache-dir output of the env-image action.
+    required: true
+
+  macports-version:
+    description: MacPorts version to install.
+    default: 2.12.7
+
+runs:
+
+  using: composite
+
+  steps:
+    # Unlike on Jenkins, binary archives are allowed (no "buildfromsource
+    # always" and no deployment target override) so that dependencies don't
+    # have to be built from source.
+    #
+    # This also runs before bringing main's image up to date, as the
+    # installer creates the macports user that MacPorts drops privileges to,
+    # which the image does not include. A ready image needs no port command.
+    - name: Install MacPorts
+      if: inputs.source != 'exact'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        MACPORTS_VERSION: ${{ inputs.macports-version }}
+        ARCH: ${{ inputs.arch }}
+      run: |
+        # Pick the installer for the runner's macOS version
+        os_version=$(sw_vers -productVersion | cut -d. -f1)
+        pkg_url=$(gh api "repos/macports/macports-base/releases/tags/v$MACPORTS_VERSION" \
+          | jq -r --arg prefix "MacPorts-$MACPORTS_VERSION-$os_version-" '.assets[] | select(.name | startswith($prefix) and endswith(".pkg")) | .browser_download_url')
+        curl -fsSL -o "$RUNNER_TEMP/macports.pkg" "$pkg_url"
+        sudo installer -pkg "$RUNNER_TEMP/macports.pkg" -target /
+        rm -f "$RUNNER_TEMP/macports.pkg"
+        printf 'build_arch %s\nuniversal_archs\nui_interactive no\n' "$ARCH" | sudo tee -a /opt/local/etc/macports/macports.conf
+
+    # Extract over the fresh installation, if any, replacing it. build.sh's
+    # cache keeps its owner, the runner user, so build.sh can write to it.
+    - name: Extract image
+      if: inputs.source != 'none'
+      shell: bash
+      env:
+        BUILD_CACHE_DIR: ${{ inputs.build-cache-dir }}
+      run: |
+        mkdir -p "$BUILD_CACHE_DIR"
+        zstd -dc "$RUNNER_TEMP/build-env/build-env.tar.zst" | sudo tar -C / -xpf -
+        rm -rf "$RUNNER_TEMP/build-env"
+
+    # build.sh patches Qt to enable Vulkan support, which MoltenVK requires,
+    # but that only takes effect when Qt is built from source. Build qtbase
+    # from source with the same patch, using binary archives for everything
+    # else.
+    #
+    # This also runs on main's image, as its Qt may be outdated after
+    # updating the ports tree. build.sh would then upgrade it to the binary
+    # archive without Vulkan support, since port install upgrades outdated
+    # dependencies.
+    #
+    # Building Qt takes 15 to 45 minutes, so every build is kept in the
+    # registry as a MacPorts archive, named after the qtbase version, and
+    # reused by any later setup that needs the same Qt. MacPorts installs a
+    # port from an archive in incoming/verified as if it had downloaded it.
+    # Bump the "vk" number when the patch changes.
+    - name: Ensure Qt has Vulkan support
+      if: inputs.source != 'exact'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        port=/opt/local/bin/port
+        qt_gui_pri=/opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri
+
+        qt_has_vulkan() {
+          grep -E '^QT\.gui\.enabled_features' "$qt_gui_pri" 2> /dev/null | grep -qw vulkan
+        }
+
+        qt_current() {
+          [ -n "$("$port" -q installed qt5-qtbase)" ] && [ -z "$("$port" -q outdated qt5-qtbase)" ] && qt_has_vulkan
+        }
+
+        # Installs Qt, or replaces the installed one, leaving the
+        # dependencies, which are upgraded below
+        qt_install() {
+          if [ -z "$("$port" -q installed qt5-qtbase)" ]; then
+            sudo "$port" -N "$@" install qt5-qtbase
+          else
+            sudo "$port" -N "$@" -n upgrade --force qt5-qtbase
+          fi
+        }
+
+        qt_build() {
+          if ! qt_install -s; then
+            # The build output only goes to the MacPorts log
+            log=$("$port" logfile qt5-qtbase)
+            echo "::group::Errors in $log"
+            grep -E -B 5 -A 10 'error:|Error [0-9]|\*\*\*' "$log" | head -n 300
+            echo "::endgroup::"
+            echo "::group::End of $log"
+            tail -n 100 "$log"
+            echo "::endgroup::"
+            exit 1
+          fi
+        }
+
+        sudo "$port" -N selfupdate
+        portfile=$("$port" file qt5-qtbase)
+        sudo sed -i '' -e 's/-no-feature-vulkan/-feature-vulkan/g' "$portfile"
+        sudo sed -i '' -e 's/configure.env-append MAKE=/configure.env-append VULKAN_SDK=${prefix} MAKE=/g' "$portfile"
+
+        # Qt's Cocoa plugin includes MoltenVK headers when Vulkan is enabled
+        sudo "$port" -N install vulkan-headers MoltenVK depof:qt5-qtbase
+
+        if qt_current; then
+          echo "Qt is up to date and has Vulkan support."
+        else
+          tag=${IMAGE##*:}
+          version=$("$port" -q info --line --version --revision qt5-qtbase | tr -c 'A-Za-z0-9.\n' _)
+          qt_image="${IMAGE%:*}:${tag%-*}-qt5-qtbase-$version-vk1"
+          if oras pull -o "$RUNNER_TEMP/qt" "$qt_image"; then
+            echo "Installing Qt from $qt_image."
+            sudo mkdir -p /opt/local/var/macports/incoming/verified
+            sudo mv "$RUNNER_TEMP/qt"/* /opt/local/var/macports/incoming/verified/
+            qt_install || true
+          fi
+
+          if ! qt_current; then
+            echo "Building Qt from source."
+            qt_build
+            archive=$("$port" -q location qt5-qtbase | tail -n 1)
+            (cd "$(dirname "$archive")" && oras push "$qt_image" "$(basename "$archive"):application/octet-stream") \
+              || echo "::warning::Could not push $qt_image."
+          fi
+        fi
+
+        if ! qt_has_vulkan; then
+          echo "::error::Qt was built without Vulkan support."
+          exit 1
+        fi
