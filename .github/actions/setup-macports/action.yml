@@ -156,30 +156,37 @@ runs:
 
     # As build.sh does on Macs: wget is patched to leave out libproxy, which
     # fails to build for older targets (MacPorts issue 69406), and a port
-    # that another version of blocks is deactivated or activated.
+    # that another version of blocks is deactivated or activated. Unlike
+    # build.sh, a failed install fails the job, as the image keeps it.
     - name: Install dependencies
       if: inputs.source != 'exact'
       shell: bash
       run: |
         port=/opt/local/bin/port
+        log=$RUNNER_TEMP/macports.log
         portfile=$("$port" file wget)
         sudo sed -i '' -e 's/--enable-libproxy/--disable-libproxy/g' -e 's/port:libproxy//g' "$portfile"
 
         while :; do
-          sudo "$port" -N install $(cat .ci/dependencies_macports.txt) 2>&1 | tee "$RUNNER_TEMP/macports.log"
-          stuck=$(grep " cannot be built while another version of " "$RUNNER_TEMP/macports.log" | cut -d" " -f10)
+          status=0
+          sudo "$port" -N install $(cat .ci/dependencies_macports.txt) 2>&1 | tee "$log" || status=$?
+          stuck=$(grep " cannot be built while another version of " "$log" | cut -d" " -f10) || true
           if [ -n "$stuck" ]; then
             sudo "$port" -N -f deactivate "$stuck"
             continue
           fi
-          stuck=$(grep " Please deactivate this port first, or " "$RUNNER_TEMP/macports.log" | cut -d" " -f5 | tr -d :)
+          stuck=$(grep " Please deactivate this port first, or " "$log" | cut -d" " -f5 | tr -d :) || true
           if [ -n "$stuck" ]; then
             sudo "$port" -N -f activate "$stuck"
             continue
           fi
           break
         done
-        rm -f "$RUNNER_TEMP/macports.log"
+        rm -f "$log"
+        if [ $status -ne 0 ]; then
+          echo "::error::Installing the dependencies failed."
+          exit 1
+        fi
 
         if ! grep -E '^QT\.gui\.enabled_features' /opt/local/libexec/qt5/mkspecs/modules/qt_lib_gui.pri | grep -w vulkan > /dev/null; then
           echo "::error::Installing the dependencies replaced Qt with one without Vulkan support."
