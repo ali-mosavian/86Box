@@ -498,7 +498,7 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
     install_bundle_library("${VDE_LIB}" "libvdeplug.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})
     install_bundle_library("${MOLTENVK_LIB}" "libVulkan.dylib" RUNTIME_PLUGINS ${INSTALL_LIB_DIR})
 
-    # macdeployqt puts the QML modules in Resources/qml
+    # The QML modules go in Resources/qml
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt.conf"
         "[Paths]\nPlugins = PlugIns\nQmlImports = Resources/qml\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/qt.conf"
@@ -523,27 +523,11 @@ if (APPLE AND CMAKE_MACOSX_BUNDLE)
         set(BUNDLE_DIRS \"${DIRS}\")
         set(BUNDLE_EXECUTABLE \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/${INSTALL_RUNTIME_DIR}/86Box\")
         set(INSTALL_NAME_TOOL \"${CMAKE_INSTALL_NAME_TOOL}\")
+        set(QML_IMPORT_SCANNER \"$<TARGET_FILE:Qt6::qmlimportscanner>\")
+        set(QML_SOURCES \"${CMAKE_CURRENT_SOURCE_DIR}/quick\")
+        set(QML_IMPORTS \"${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}\")
         include(\"${PROJECT_SOURCE_DIR}/cmake/MacBundle.cmake\")
         ")
-
-    # The QML modules the Qt Quick UI imports, found by a scan of its
-    # folder, and the libraries they need, after BundleUtilities has done
-    # the rest
-    if(TARGET Qt6::macdeployqt)
-        install(CODE "
-            get_filename_component(CMAKE_INSTALL_PREFIX_ABSOLUTE \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX} ABSOLUTE)
-            execute_process(
-                COMMAND $<TARGET_FILE:Qt6::macdeployqt>
-                \"\${CMAKE_INSTALL_PREFIX_ABSOLUTE}/86Box.app\"
-                \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/quick\"
-                RESULT_VARIABLE deployed)
-            if(NOT deployed EQUAL 0)
-                message(FATAL_ERROR \"macdeployqt failed: \${deployed}\")
-            endif()
-            ")
-    else()
-        message(WARNING "macdeployqt not found: the app bundle will lack the Qt Quick UI's QML modules")
-    endif()
 endif()
 
 if (UNIX AND NOT APPLE AND NOT HAIKU)

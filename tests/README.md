@@ -377,8 +377,8 @@ the QML ones included.
 names is kept.
 
 `Scripts.MacBundle` and `Scripts.TrimIcuData` check that a Linux host copies a
-macOS bundle's libraries into it, and trims ICU's data with the compiler it is
-given.
+macOS bundle's libraries and QML modules into it, and trims ICU's data with
+the compiler it is given.
 
 `Scripts.MacPortsDependencies` and `Scripts.MacPortsImagePack` check that the
 MacPorts dependency step passes, retries a blocked port under `pipefail` and
