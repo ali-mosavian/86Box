@@ -20,6 +20,7 @@
 
 #include "qt_quick_library.hpp"
 #include "qt_vmmanager_picturewatch.hpp"
+#include "qt_vmmanager_settingswatch.hpp"
 
 #include <QIdentityProxyModel>
 
@@ -31,8 +32,9 @@ class VMManagerStore;
 class VMManagerSystem;
 
 /* The VM manager's model with the roles the Library names, each read from
-   the machine's VMManagerSystem, and its picture and screenshots read again
-   when they change in its folder */
+   the machine's VMManagerSystem, its picture and screenshots read again
+   when they change in its folder, and the machine read again when its
+   settings file is written, as by its process putting an image in a drive */
 class VMManagerRows final : public QIdentityProxyModel {
     Q_OBJECT
 
@@ -46,15 +48,18 @@ public:
     void refresh();
     /* The picture or screenshots of the machine in that folder changed */
     void picturesChanged(const QString &folder);
+    /* The settings file of a machine was written */
+    void settingsChanged(const QString &file);
     /* What a machine's row says in those roles changed */
     void changed(const VMManagerSystem *system, const QList<int> &roles);
 
 private:
-    /* Watches the folders of the machines there are now */
+    /* Watches the folders and settings files of the machines there are now */
     void watchFolders();
 
     VMManagerModel *manager;
     PictureWatch    pictures;
+    SettingsWatch   settings;
 };
 
 /* The Library on the VM manager's store: its machines and what the window

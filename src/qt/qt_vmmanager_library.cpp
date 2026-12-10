@@ -174,6 +174,7 @@ VMManagerRows::VMManagerRows(VMManagerModel *manager, QObject *parent)
         connect(this, rowsChanged, this, &VMManagerRows::watchFolders);
     connect(this, &QAbstractItemModel::modelReset, this, &VMManagerRows::watchFolders);
     connect(&pictures, &PictureWatch::changed, this, &VMManagerRows::picturesChanged);
+    connect(&settings, &SettingsWatch::changed, this, &VMManagerRows::settingsChanged);
     watchFolders();
 }
 
@@ -181,9 +182,14 @@ void
 VMManagerRows::watchFolders()
 {
     QStringList folders;
-    for (int row = 0; row < rowCount(); row++)
-        folders << manager->getConfigObjectForIndex(mapToSource(index(row, 0)))->config_dir;
+    QStringList files;
+    for (int row = 0; row < rowCount(); row++) {
+        const VMManagerSystem *system = manager->getConfigObjectForIndex(mapToSource(index(row, 0)));
+        folders << system->config_dir;
+        files << system->config_file.absoluteFilePath();
+    }
     pictures.watch(folders);
+    settings.watch(files);
 }
 
 void
@@ -193,6 +199,16 @@ VMManagerRows::picturesChanged(const QString &folder)
         const VMManagerSystem *system = manager->getConfigObjectForIndex(mapToSource(index(row, 0)));
         if (QDir(system->config_dir).absolutePath() == folder)
             changed(system, { Library::Picture, Library::PictureTime, Library::PictureKind, Library::Screenshots, Library::ScreenshotFiles });
+    }
+}
+
+void
+VMManagerRows::settingsChanged(const QString &file)
+{
+    for (int row = 0; row < rowCount(); row++) {
+        VMManagerSystem *system = manager->getConfigObjectForIndex(mapToSource(index(row, 0)));
+        if (system->config_file.absoluteFilePath() == file)
+            system->configurationChangeReceived();
     }
 }
 

@@ -136,14 +136,14 @@ target_link_libraries(machine_strip_tests PRIVATE bbquick Qt6::Gui Qt6::Test GTe
 add_test(NAME MachineStrip.Base COMMAND machine_strip_tests)
 set_tests_properties(MachineStrip.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# The VM manager's parts, folders, kept window and watch on the machines'
-# pictures, and the ROM folder, which need no emulator
+# The VM manager's parts, folders, kept window and watches on the machines'
+# pictures and settings files, and the ROM folder, which need no emulator
 add_executable(vmmanager_tests vmmanager_test.cpp vmmanager_partsshown_test.cpp vmmanager_keptwindow_test.cpp
-    vmmanager_picturewatch_test.cpp
+    vmmanager_picturewatch_test.cpp vmmanager_settingswatch_test.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_keptwindow.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_drives.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_folders.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_romfolder.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_picturewatch.cpp)
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_picturewatch.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_vmmanager_settingswatch.cpp)
 target_include_directories(vmmanager_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 set_target_properties(vmmanager_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(vmmanager_tests PRIVATE Qt6::Core Qt6::Test GTest::gtest GTest::gtest_main)

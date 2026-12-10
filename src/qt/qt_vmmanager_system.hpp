@@ -144,6 +144,9 @@ public slots:
     void shutdownForceButtonPressed();
     void cadButtonPressed();
     void reloadConfig();
+    /* Its settings file changed, written by its process, the Hardware page
+       or anything else: reads it again and says so */
+    void configurationChangeReceived();
     /* Puts an image in a drive, by its id, or the first that takes it when
        none is named: in the settings of a machine that is off, or by asking
        a running one, which with no image asks with the drive's own
@@ -230,7 +233,6 @@ private:
     void dataReceived();
     void windowStatusChangeReceived(int status);
     void runningStatusChangeReceived(VMManagerProtocol::RunningState state);
-    void configurationChangeReceived();
     void processStatusChanged();
     void statusRefresh();
 };
