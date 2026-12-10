@@ -110,6 +110,18 @@ quad(tdg_case *c, float x0, float y0, float x1, float y1, float s0, float t0, fl
     c->pr.v[5] = v;
 }
 
+/* A quad textured from (s0, t0) to (s1, t1), each sample a third of a sixteenth of a texel of level `level` off the
+   grid of sixteenths, where the bilinear weights turn and texel edges lie. The offset is 2^(level - l) / 3 sixteenths
+   of level l, no whole number, and a twelfth or more for the two levels after `level`: no sample of those levels or
+   the finer ones lies on a step the chip's iterators may fall either side of. */
+static void
+textured_quad(tdg_case *c, int level, float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1)
+{
+    const float off = (float) (1 << level) / 48.0f;
+
+    quad(c, x0, y0, x1, y1, s0 + off, t0 + off, s1 + off, t1 + off);
+}
+
 /* A fan from the cell's centre to points at radius r and the angles turns (degrees, clockwise on screen): vertex 0
    the centre, the base's first vertex otherwise. */
 static void
@@ -405,7 +417,7 @@ suite_chroma(tdg *t, tdg_emit emit, const tdg_case *base)
                 textured(&c);
                 c.st.tmu[0].pattern = pat ? TDG_TEX_CHECKER : TDG_TEX_SOLID;
                 c.st.tmu[0].format  = GR_TEXFMT_RGB_565;
-                quad(&c, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, 256.0f, 256.0f);
+                textured_quad(&c, c.st.tmu[0].large_lod, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, 256.0f, 256.0f);
                 c.st.cc.func  = GR_COMBINE_FUNCTION_SCALE_OTHER;
                 c.st.cc.factor = GR_COMBINE_FACTOR_ONE;
                 c.st.cc.other = others[o].v;
@@ -719,7 +731,7 @@ texture_case(tdg_case *c, int unit, int format, int pattern)
     u->on      = 1;
     u->format  = format;
     u->pattern = pattern;
-    quad(c, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, 256.0f, 256.0f);
+    textured_quad(c, u->large_lod, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, 256.0f, 256.0f);
     c->st.cc.func   = GR_COMBINE_FUNCTION_SCALE_OTHER;
     c->st.cc.factor = GR_COMBINE_FACTOR_ONE;
     c->st.cc.other  = GR_COMBINE_OTHER_TEXTURE;
@@ -766,7 +778,7 @@ suite_texaddr(tdg *t, tdg_emit emit, const tdg_case *base)
                 tdg_case c = *base;
 
                 texture_case(&c, 0, GR_TEXFMT_RGB_565, TDG_TEX_NOISE);
-                quad(&c, 0.0f, 0.0f, 64.0f, 64.0f, -256.0f, -256.0f, 512.0f, 512.0f);
+                textured_quad(&c, c.st.tmu[0].large_lod, 0.0f, 0.0f, 64.0f, 64.0f, -256.0f, -256.0f, 512.0f, 512.0f);
                 c.st.tmu[0].clamp_s = cs;
                 c.st.tmu[0].clamp_t = ct;
                 c.st.tmu[0].min_filter = c.st.tmu[0].mag_filter = filt;
@@ -787,8 +799,8 @@ suite_texaddr(tdg *t, tdg_emit emit, const tdg_case *base)
             c.st.tmu[0].small_lod = lod;
             tdg_level_dims(lod, a, &w, &h);
             /* one texel per pixel's quarter: the s and t that span w and h texels over 64 pixels at most */
-            quad(&c, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, (float) (w < 16 ? w : 16) * (float) (1 << lod) ,
-                 (float) (h < 16 ? h : 16) * (float) (1 << lod));
+            textured_quad(&c, lod, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, (float) (w < 16 ? w : 16) * (float) (1 << lod),
+                          (float) (h < 16 ? h : 16) * (float) (1 << lod));
             tdg_case_id(&c, "texaspect-%d-lod%d", a, lod);
             tdg_case_calls(&c, "grTexSource(aspect=%d,lod=%d)", a, lod);
             emit(t, &c);
@@ -822,7 +834,7 @@ suite_mip(tdg *t, tdg_emit emit, const tdg_case *base)
                     c.st.mip_dither_hint   = modes[m].hint;
                     c.st.tmu[0].lod_bias   = biases[b];
                     c.st.tmu[0].min_filter = c.st.tmu[0].mag_filter = filt;
-                    quad(&c, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, span, span);
+                    textured_quad(&c, c.st.tmu[0].small_lod, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 0.0f, span, span);
                     tdg_case_id(&c, "mip-%s-x%d-bias%d-%s", modes[m].n, 1 << scale, (int) (biases[b] * 4.0f),
                                 filt ? "bilinear" : "point");
                     tdg_case_calls(&c, "grHints(mipdither,%d) grTexMipMapMode(%d) grTexLodBiasValue(%d/4)",
@@ -877,8 +889,8 @@ suite_texmem(tdg *t, tdg_emit emit, const tdg_case *base)
                             u->small_lod = GR_LOD_1;
                             u->mipmap    = GR_MIPMAP_NEAREST;
                             u->levels    = halves[h].v;
-                            quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, px * (float) (1 << level),
-                                 px * (float) (1 << level));
+                            textured_quad(&c, level, 0.0f, 0.0f, px, px, 0.0f, 0.0f, px * (float) (1 << level),
+                                          px * (float) (1 << level));
                             tdg_case_id(&c, "texmem-%s-%s-%s-lod%d-level%d%s", places[p].n, fmts[f].n, aspects[a].n,
                                         larges[l], level, halves[h].n);
                             tdg_case_calls(&c, "%s", places[p].calls);
@@ -950,7 +962,6 @@ suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
                             /* the LOD at per pixel: the cell's quad, smaller from LOD 6 on so s stays in range */
                             const float px = at > (float) GR_LOD_4 ? 64.0f / (float) pow(2.0, at - (float) GR_LOD_4) : 64.0f;
                             const float st = px * (float) pow(2.0, at);
-                            const float off = (float) (1 << lod) / 48.0f;
 
                             c.tmus = 2;
                             for (i = 0; i < 2; i++) {
@@ -970,7 +981,7 @@ suite_trilinear(tdg *t, tdg_emit emit, const tdg_case *base)
                                 : GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION;
                             c.st.tmu[0].alpha      = c.st.tmu[0].rgb;
                             c.st.mip_dither_hint   = dither;
-                            quad(&c, 0.0f, 0.0f, px, px, off, off, st + off, st + off);
+                            textured_quad(&c, lod, 0.0f, 0.0f, px, px, 0.0f, 0.0f, st, st);
                             tdg_case_id(&c, "trilinear-%s-%s-%s-lod%d.%d%s", orders[o].n, patterns[pat].n,
                                         filt ? "bilinear" : "point", lod, 25 * quarter, dither ? "-dither" : "");
                             tdg_case_calls(&c, "grTexSource(%s) grTexMipMapMode(lodBlend) grTexCombine(blend, %s)",
