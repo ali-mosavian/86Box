@@ -10,6 +10,7 @@ if(BUILD_TESTING AND UNIX)
     # The CI build scripts and actions
     add_test(NAME Scripts.ClangWrappers
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/clang_wrappers_test.sh ${PROJECT_SOURCE_DIR}/.ci/clang-wrappers.sh
+                ${PROJECT_SOURCE_DIR}/.github/actions/ccache/action.yml
     )
     add_test(NAME Scripts.QtTranslationsDir
         COMMAND ${CMAKE_COMMAND} -DMODULE=${PROJECT_SOURCE_DIR}/cmake/QtTranslationsDir.cmake

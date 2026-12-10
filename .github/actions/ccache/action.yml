@@ -7,7 +7,9 @@ description: >-
 # A pull request can only use caches saved by its own runs or by main's, so
 # main has to be built too to fill them. On Windows, MSYS2 has to install
 # ccache, as do Linux build containers. The statistics of the build go to a
-# log of their own, as the cache holds those of every build before.
+# log of their own, as the cache holds those of every build before. ccache
+# tells compilers apart by their content, as a new build environment writes
+# the cross builds' Clang wrappers anew.
 
 inputs:
 
@@ -59,6 +61,7 @@ runs:
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
           echo "CCACHE_MAXSIZE=$MAX_SIZE"
           echo "CCACHE_STATSLOG=$RUNNER_TEMP/ccache-stats.log"
+          echo "CCACHE_COMPILERCHECK=content"
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
         } >> "$GITHUB_ENV"

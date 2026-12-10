@@ -3,8 +3,9 @@
 #
 # make_clang_wrappers DIR NAME: writes DIR/NAME.cfg from standard input, and
 # DIR/NAME-clang and DIR/NAME-clang++ that run Clang with it. The compiler
-# cache tells compilers apart by their files' size and time, so the files
-# only change along with Clang or the settings.
+# cache tells compilers apart by their files' size and time, or their
+# content, so the wrappers name Clang's version and the settings, and only
+# change along with them.
 
 # write_if_changed FILE: writes standard input to FILE, unless FILE already
 # holds the same.

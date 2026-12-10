@@ -367,7 +367,8 @@ no Clang, MacPorts or Mac tool runs, and a test whose tools are missing is
 skipped.
 
 `Scripts.ClangWrappers` checks that the Clang wrappers keep their file times
-while Clang and its settings stay the same.
+while Clang and its settings stay the same and, with ccache installed, that
+wrappers written anew hit the compiler cache.
 
 `Scripts.QtTranslationsDir` checks that a Qt translations directory a build
 names is kept.
