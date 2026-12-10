@@ -12146,6 +12146,16 @@ vectors_snapshot(rage128_t *dev)
     wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
 }
 
+/* Packet 31h, then the picture as the CPU reads it: the lane lands what it
+   drew (a host GPU holds the blits), so the harness's direct reads and
+   stores of video memory see the picture. */
+static void
+mpeg_launch(rage128_t *dev, const uint32_t *pl, uint32_t count)
+{
+    rage128_mpeg_packet3(dev, 0x31u << 8, pl, count);
+    rage128_raster_flush(dev);
+}
+
 /* A reference's sample at byte a of a plane pitch bytes a row, at a half-pel in x and y as xh and yh say: the HAL
    executor's rounding, (a + b + 1) / 2 one way and (a + b + c + d + 2) / 4 both (RE: atimcraa.dll @b01045b0). */
 static int
@@ -12223,7 +12233,7 @@ vectors_mpeg_random(rage128_t *dev)
             }
             pl[p++] = 0;
         }
-        rage128_mpeg_packet3(dev, 0x31u << 8, pl, p);
+        mpeg_launch(dev, pl, p);
         for (uint32_t y = 0; y < 18; y++)
             for (uint32_t x = 0; x < 18; x++) {
                 int want = 0x5a;
@@ -12297,7 +12307,7 @@ vectors_mpeg_mb(rage128_t *dev)
     pl[7] = 800u << 16;              /* level 1 = DC 800, level 2 = 0 */
     for (uint32_t i = 0; i < 6; i++)
         pl[8 + i] = 0;               /* six end-of-block records */
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 14);
+    mpeg_launch(dev, pl, 14);
     check32("mpeg: intra DC lands as idct(DC)+128", MC_PX(0, 0), 228);
     check32("mpeg: intra block 0 covers its own 8x8", MC_PX(7, 7), 228);
     check32("mpeg: neighboring block stays at the +128 offset", MC_PX(0, 8), 128);
@@ -12314,7 +12324,7 @@ vectors_mpeg_mb(rage128_t *dev)
     pl[2] = 0xc2000000u | dst;             /* 16x16, prediction, slot 0 */
     for (uint32_t i = 0; i < 6; i++)
         pl[3 + i] = 0;
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
     check32("mpeg: full-pel prediction copies the reference",
             MC_PX(0, 0), 60 + 2);
     check32("mpeg: accumulators are half-pel, so y 2 is row 1",
@@ -12323,7 +12333,7 @@ vectors_mpeg_mb(rage128_t *dev)
     /* Half-pel in X: the two horizontal taps average with +1 rounding. */
     memset(&dev->svga.vram[dst], 0, 16 * pitch);
     wr(dev, RAGE128_MC_SRC1_CNTL, RAGE128_MC_SRC1_IDCT_EN | 1u);
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
     check32("mpeg: half-pel X averages the horizontal pair",
             MC_PX(0, 0), (60 + 61 + 1) / 2);
 
@@ -12334,7 +12344,7 @@ vectors_mpeg_mb(rage128_t *dev)
        RAGE128_MC_SRC1_IDCT_EN | RAGE128_MC_SRC1_SECONDARY_TEX);
     wr(dev, RAGE128_MC_SRC2_CNTL, 0);
     pl[2] = 0xc2000000u | (1u << 26) | dst;
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
     check32("mpeg: bidirectional averages both references",
             MC_PX(0, 0), (60 + 20 + 1) / 2);
 
@@ -12343,7 +12353,7 @@ vectors_mpeg_mb(rage128_t *dev)
     memset(&dev->svga.vram[dst], 0, 16 * pitch);
     wr(dev, RAGE128_MC_SRC1_CNTL, RAGE128_MC_SRC1_IDCT_EN);
     pl[2] = 0x02000000u | dst;
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
     check32("mpeg: 8x4 block writes its last pixel", MC_PX(3, 7), 60 + 7);
     check32("mpeg: 8x4 block writes no ninth column", MC_PX(3, 8), 0);
     check32("mpeg: 8x4 block writes no fifth row", MC_PX(4, 0), 0);
@@ -12352,7 +12362,7 @@ vectors_mpeg_mb(rage128_t *dev)
        validity test, fcn.b0104370), so nothing is written. */
     memset(&dev->svga.vram[dst], 0, 16 * pitch);
     pl[2] = 0x40000000u | dst; /* code 2: no geometry */
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
     check32("mpeg: invalid block-size code launches nothing", MC_PX(0, 0), 0);
 
     /* SECONDARY_SCALE_PITCH is a nine-bit field, [8:0] (RRG:
@@ -12388,7 +12398,7 @@ vectors_mpeg_mb(rage128_t *dev)
                 wr(dev, RAGE128_SECONDARY_SCALE_PITCH, word);
                 wr(dev, RAGE128_MC_SRC2_CNTL,
                    (adj << 30) | ((2u + (hp >> 1)) << 16) | (hp & 1));
-                rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+                mpeg_launch(dev, pl, 9);
                 check32(name, MC_PX(0, 0), (60 + 20 + 1) / 2);
             }
     wr(dev, RAGE128_SECONDARY_SCALE_PITCH, pitch / 8);
@@ -12425,7 +12435,7 @@ vectors_mpeg_mb(rage128_t *dev)
                 wr(dev, RAGE128_MC_SRC1_CNTL,
                    RAGE128_MC_SRC1_IDCT_EN | (adj << 30)
                    | ((2u + (hp >> 1)) << 16) | (hp & 1));
-                rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+                mpeg_launch(dev, pl, 9);
                 check32(name, MC_PX(0, 0), 60);
                 snprintf(name, sizeof(name),
                          "mpeg: src1 pitch %03x adj %u xh %u yh %u row 1",
@@ -12445,7 +12455,7 @@ vectors_mpeg_mb(rage128_t *dev)
     pl[7] = 800u << 16;
     for (uint32_t i = 0; i < 6; i++)
         pl[8 + i] = 0;
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 14);
+    mpeg_launch(dev, pl, 14);
     check32("mpeg: intra launch ignores SCALE_PITCH bit 9", MC_PX(0, 0), 228);
     wr(dev, RAGE128_SCALE_PITCH, pitch / 8);
 #undef MC_PX
@@ -12493,7 +12503,7 @@ vectors_mpeg_scrambled(rage128_t *dev)
             pl[p++] = 0;
         }
     }
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, p);
+    mpeg_launch(dev, pl, p);
     check32("mpeg: scrambled block 0 under the armed key", MC_PX(0, 0), 228);
     check32("mpeg: scrambled block 1 under one step", MC_PX(0, 8), 178);
     check32("mpeg: empty scrambled block at the +128 offset", MC_PX(8, 0), 128);
@@ -12550,7 +12560,7 @@ mg_intra(rage128_t *dev, uint32_t dst, uint32_t dcntl)
     pl[7] = 0;
     for (uint32_t i = 0; i < 6; i++)
         pl[8 + i] = 0;         /* six end-of-block records */
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 14);
+    mpeg_launch(dev, pl, 14);
 }
 
 /* An inter 16x16 launch at dst: full-pel prediction from source slot 0
@@ -12565,7 +12575,7 @@ mg_copy(rage128_t *dev, uint32_t dst)
     pl[2] = 0xc2000000u | dst; /* 16x16, prediction, slot 0 */
     for (uint32_t i = 0; i < 6; i++)
         pl[3 + i] = 0;
-    rage128_mpeg_packet3(dev, 0x31u << 8, pl, 9);
+    mpeg_launch(dev, pl, 9);
 }
 
 static void
