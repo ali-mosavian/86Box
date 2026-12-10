@@ -21,6 +21,8 @@
 #
 # - Run build.sh without parameters to see its usage
 # - Any boolean CMake definitions (-D ...=ON/OFF) must be ON or OFF to ensure correct behavior
+# - Downloaded and self-built libraries are kept in ~/86box-build-cache, or in the directory
+#   named by BUILD_CACHE_DIR
 # - For Windows (MSYS MinGW) builds:
 #   - Packaging requires 7-Zip on Program Files
 #   - Packaging the Ghostscript DLL requires 32-bit and/or 64-bit Ghostscript on Program Files
@@ -138,7 +140,8 @@ download_source() {
 	return 1
 }
 
-cache_dir="$HOME/86box-build-cache"
+cache_dir="${BUILD_CACHE_DIR:-$HOME/86box-build-cache}"
+is_windows && cache_dir=$(cygpath -u "$cache_dir")
 [ ! -d "$cache_dir" ] && mkdir -p "$cache_dir"
 check_buildtag() {
 	[ -z "$BUILD_TAG" -o "$BUILD_TAG" != "$(cat "$cache_dir/buildtag.$1" 2> /dev/null)" ]
@@ -822,16 +825,9 @@ fi
 build_threads=$(cat ~/86box-build-threads.txt 2> /dev/null)
 [ -z "$build_threads" ] && build_threads=$(is_mac && sysctl -n hw.logicalcpu || nproc)
 
-# Build librashader library.
-prefix="$cache_dir/librashader"
-if [ ! -d "$prefix/.git" ]
-then
-	mkdir -p "$prefix"
-	git -C "$prefix" init
-	git -C "$prefix" remote add origin https://github.com/SnowflakePowered/librashader.git
-	git -C "$prefix" fetch origin --depth=1 f810cdf6e856e5a5215b1e84a21c978bc3367f23
-	git -C "$prefix" checkout f810cdf6e856e5a5215b1e84a21c978bc3367f23
-fi
+# Build librashader library, unless this version was already built for this
+# target: its library files are kept in a directory named after both.
+librashader_commit=f810cdf6e856e5a5215b1e84a21c978bc3367f23
 case $arch in
 	64)		arch_rust="x86_64";;
 	arm64 | ARM64)	arch_rust="aarch64";;
@@ -851,8 +847,29 @@ else
 	rustup target add "$arch_rust"
 	export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 fi
-(cd "$prefix" && cargo build -j $build_threads -p librashader-capi --target "$arch_rust" --profile release --no-default-features --features runtime-vulkan) || exit 99
-librashader_target="$prefix/target/$arch_rust/release"
+librashader_target="$cache_dir/librashader-$librashader_commit-$arch_rust"
+if [ ! -d "$librashader_target" ]
+then
+	prefix="$cache_dir/librashader"
+	if [ "$(git -C "$prefix" rev-parse HEAD 2> /dev/null)" != "$librashader_commit" ]
+	then
+		rm -rf "$prefix"
+		mkdir -p "$prefix"
+		git -C "$prefix" init
+		git -C "$prefix" remote add origin https://github.com/SnowflakePowered/librashader.git
+		git -C "$prefix" fetch origin --depth=1 "$librashader_commit"
+		git -C "$prefix" checkout "$librashader_commit"
+	fi
+	(cd "$prefix" && cargo build -j $build_threads -p librashader-capi --target "$arch_rust" --profile release --no-default-features --features runtime-vulkan) || exit 99
+
+	# Keep the library this build uses: Windows links it statically, the
+	# others ship the shared one. Move it into place only once complete.
+	is_windows && librashader_files="liblibrashader_capi.a" || librashader_files="liblibrashader_capi.??*"
+	rm -rf "$cache_dir/librashader-"*"-$arch_rust" # remove old versions
+	tmp_dir=$(mktemp -d "$cache_dir/librashader.XXXXXX") || exit 99
+	(cd "$prefix/target/$arch_rust/release" && cp $librashader_files "$tmp_dir/") &&
+		mv "$tmp_dir" "$librashader_target" || exit 99
+fi
 if is_windows
 then
 	export CMAKE_LIBRARY_PATH="$librashader_target"

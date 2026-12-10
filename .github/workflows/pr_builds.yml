@@ -7,16 +7,18 @@ name: Pull request builds
 # The label name is also used in the concurrency group below, so keep both
 # in sync when renaming it.
 #
-# The macOS builds use the MacPorts installations cached by the MacPorts
-# cache workflow. Links to the builds are posted by the pull request build
-# links workflow, which can comment on pull requests from forks.
+# The macOS builds start from the MacPorts images made by the MacPorts image
+# workflow. The other builds restore build.sh's cache, which holds the
+# libraries it builds besides 86Box. Links to the builds are posted by the
+# pull request build links workflow, which can comment on pull requests from
+# forks.
 #
 # Branches without a pull request can be built with a manual run, whose
 # builds are only available from the run's page.
 #
 # Every build keeps its compiled objects in ccache. A pull request can only
 # use caches saved by its own runs or by main's, so main is built on every
-# push to fill them.
+# push to fill them, and build.sh's cache with them.
 
 on:
 
@@ -29,6 +31,9 @@ on:
       - "**/CMakeLists.txt"
       - "CMakePresets.json"
       - .ci/**
+      - .github/actions/ccache/**
+      - .github/actions/ccache-save/**
+      - .github/actions/save-macports/**
       - .github/actions/setup-macports/**
       - .github/workflows/pr_builds.yml
       - vcpkg.json
@@ -131,7 +136,7 @@ jobs:
           # Jenkins makes a single universal build, which requires both a
           # native and an Intel MacPorts installation on one machine. Build
           # each architecture on its own runner instead. Keep these in sync
-          # with the MacPorts cache workflow.
+          # with the MacPorts image workflow.
           - os: macOS
             arch: x86_64
             runner: macos-15-intel
@@ -146,6 +151,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # Local actions are loaded from the checked out pull request, which may
+      # be based on a commit without them. Check them out from the commit this
+      # workflow runs from instead (the merge commit for pull requests), so
+      # that they always match it.
+      - name: Checkout actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _workflow
+          sparse-checkout: .github/actions
           persist-credentials: false
 
       # Now and then an Ubuntu runner comes up with only packages.microsoft.com
@@ -206,56 +222,42 @@ jobs:
             choco install 7zip -y --no-progress
           }
 
-      # Local actions are loaded from the checked out pull request, which may
-      # be based on a commit without them. Check them out from the commit this
-      # workflow runs from instead (the merge commit for pull requests), so
-      # that they always match it.
-      - name: Checkout actions
-        if: matrix.target.os == 'macOS'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: _workflow
-          sparse-checkout: .github/actions
-          persist-credentials: false
-
       - name: Set up MacPorts
+        id: macports
         if: matrix.target.os == 'macOS'
         uses: ./_workflow/.github/actions/setup-macports
         with:
           arch: ${{ matrix.target.arch }}
+          build-cache-dir: ${{ runner.temp }}/86box-build-cache
 
-      # MSYS2 installs ccache above; CMake takes the launcher from the
-      # environment for every project build.sh configures
-      - name: Install ccache
-        env:
-          TARGET_OS: ${{ matrix.target.os }}
-          HOMEBREW_NO_AUTO_UPDATE: 1
-        run: |
-          case $TARGET_OS in
-            Linux) sudo apt-get install -y ccache ;;
-            macOS) brew install ccache ;;
-          esac
-          {
-            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CCACHE_MAXSIZE=400M"
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-          } >> "$GITHUB_ENV"
+      # Saved once the build succeeds, unless build.sh is unchanged since. The
+      # librashader sources and build files are left out, as build.sh only
+      # needs the library it keeps apart, and so are mdsx and libaaruformat,
+      # which follow their repositories and are cloned anew by every build.
+      # On macOS, the MacPorts image holds build.sh's cache.
+      - name: Restore build.sh's cache
+        if: matrix.target.os != 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/86box-build-cache
+            !${{ runner.temp }}/86box-build-cache/librashader
+            !${{ runner.temp }}/86box-build-cache/mdsx
+            !${{ runner.temp }}/86box-build-cache/libaaruformat
+            !${{ runner.temp }}/86box-build-cache/buildtag.*
+          key: build-cache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ hashFiles('.ci/build.sh') }}
+          restore-keys: build-cache-${{ matrix.target.os }}-${{ matrix.target.arch }}-
 
       - name: Restore compiler cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ccache
+        uses: ./_workflow/.github/actions/ccache
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-
-
-      - name: Clear compiler cache statistics
-        run: ccache --zero-stats
+          name: ${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}
 
       # Only fixed strings and the build ID (made of the pull request number
       # or the sanitized branch name, and a timestamp) end up in the build.sh
-      # arguments, as it evaluates its CMake flags with eval.
+      # arguments, as it evaluates its CMake flags with eval. With a ready
+      # MacPorts image, its name as BUILD_TAG makes build.sh use it as is.
       - name: Build
         id: build
         env:
@@ -263,6 +265,8 @@ jobs:
           ARCH: ${{ matrix.target.arch }}
           PRESET: ${{ matrix.preset }}
           BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+          BUILD_CACHE_DIR: ${{ runner.temp }}/86box-build-cache
+          BUILD_TAG: ${{ steps.macports.outputs.ready == 'true' && steps.macports.outputs.image || '' }}
         run: |
           case $PRESET in
             Regular)
@@ -296,14 +300,21 @@ jobs:
       # Saved even when the build fails, as most objects were still compiled
       - name: Save compiler cache
         if: ${{ !cancelled() }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./_workflow/.github/actions/ccache-save
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.ccache.outputs.key }}
 
-      - name: Show compiler cache statistics
-        if: ${{ !cancelled() }}
-        run: ccache --show-stats
+      # Saved when Qt had to be built, such as for a pull request that
+      # changes the dependencies, so that its later runs don't build it again.
+      # build.sh installs the other dependencies before it compiles anything,
+      # so the image is complete even when the build fails.
+      - name: Save MacPorts image
+        if: ${{ !cancelled() && steps.macports.outcome == 'success' && steps.macports.outputs.qt-built == 'true' }}
+        uses: ./_workflow/.github/actions/save-macports
+        with:
+          image: ${{ steps.macports.outputs.image }}
+          tarball: ${{ steps.macports.outputs.tarball }}
+          build-cache-dir: ${{ runner.temp }}/86box-build-cache
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
