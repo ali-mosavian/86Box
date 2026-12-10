@@ -398,6 +398,19 @@ gpu_place(const gfx3d_memory_t *m, const gfx3d_buffer_t *b, int x, int y, unsign
     return m->pages ? (m->pages[at >> m->page_shift] + (at & ((1u << m->page_shift) - 1))) : at;
 }
 
+/* The bits of 8 that each channel of format drops, b g r a: a step at its precision is 1 << that. */
+static void
+dropped_bits(gfx3d_format_t format, int bits[4])
+{
+    for (unsigned int i = 0; i < 4; i++) {
+        int width = 0;
+
+        for (uint32_t held = gfx3d_pack_color(format, 0xffu << (8 * i)); held; held &= held - 1)
+            width++;
+        bits[i] = (width < 8) ? (8 - width) : 0;
+    }
+}
+
 /* Pixels whose depth differs by more than 1 at 16 bits, whose depth word differs in any other bit, as a stencil's, or
    whose colour differs by more than steps in a channel at the format's precision, between the GPU's buffers of gst in
    its memory gm and software's of st, of one format and depth. The GPU interpolates in single precision where the
@@ -405,16 +418,16 @@ gpu_place(const gfx3d_memory_t *m, const gfx3d_buffer_t *b, int x, int y, unsign
 static int
 differences_between(const gfx3d_memory_t *gm, const gfx3d_state_t *gst, const gfx3d_state_t *st, int steps)
 {
-    const gfx3d_format_t format  = st->color_format;
-    const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
-    const int            bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
-                                     8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
-    const unsigned int   zbytes  = depth_bytes(st);
-    const uint32_t       zmax    = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    const uint32_t       zmask   = zmax << st->depth_shift;
-    const unsigned int   zdrop   = st->depth_bits - 16;
-    int                  count   = 0;
+    const gfx3d_format_t format = st->color_format;
+    const unsigned int   bpp    = gfx3d_bytes_per_pixel(format);
+    const unsigned int   zbytes = depth_bytes(st);
+    const uint32_t       zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    const uint32_t       zmask  = zmax << st->depth_shift;
+    const unsigned int   zdrop  = st->depth_bits - 16;
+    int                  bits[4];
+    int                  count = 0;
 
+    dropped_bits(format, bits);
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++) {
             const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, zbytes);
@@ -1112,6 +1125,39 @@ test_copy_to_a_position(gfx3d_backend_t backend)
     device->release(dev, source);
     device->release(dev, other);
     device->close(dev);
+}
+
+/* The comparison counts steps at each format's own precision. It took only RGB565's, so a pixel of ARGB1555 or
+   RGB332 a step apart counted as 8 or more, and a GPU rounding one edge the other way failed a case. */
+static void
+test_differences_at_precision(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_RGB332,
+                                              GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888 };
+
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++) {
+        const unsigned int bpp = gfx3d_bytes_per_pixel(formats[f]);
+        int                bits[4];
+
+        dropped_bits(formats[f], bits);
+        for (unsigned int i = 0; i < 4; i++)
+            for (uint32_t apart = 1; (apart <= 2) && ((apart << bits[i]) <= 0xff); apart++) {
+                gfx3d_state_t st;
+                int           diff;
+
+                reset_memory();
+                target(&st, formats[f]);
+                store(gpu_vram + gpu_place(&gpu_mem, &st.color_buffer, 3, 2, bpp), bpp,
+                      gfx3d_pack_color(formats[f], (apart << bits[i]) << (8 * i)));
+                store(cpu_vram + gfx3d_address(&st.color_buffer, 3, 2, bpp), bpp, gfx3d_pack_color(formats[f], 0));
+                diff = differences(&st, 1);
+                if (diff != (int) (apart - 1)) {
+                    fprintf(stderr, "format %d, channel %u %u steps apart: %d pixels differ\n", (int) formats[f], i, apart,
+                            diff);
+                    failures++;
+                }
+            }
+    }
 }
 
 /* Draws queued past the queue's first growth, each with its own uniforms: a backend records each draw's uniforms
@@ -3414,6 +3460,7 @@ main(int argc, char **argv)
     gfx3d_state_t         st;
     gfx3d_state_t         other;
 
+    test_differences_at_precision();
     test_queue_growth();
     test_first_draw_beside_small_copies(backend);
     gpu = gfx3d_renderer_create(&gpu_mem, backend);
