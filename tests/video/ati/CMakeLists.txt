@@ -330,6 +330,9 @@ if(UNIX)
 endif()
 add_test(NAME ATI.Radeon COMMAND ati_radeon_tests)
 add_test(NAME ATI.Radeon.JitVerify COMMAND ati_radeon_tests)
-# The board draws on auto by default; the suite pins software, as NV's do
+# The board draws on auto by default; the suite pins software, as NV's do,
+# and runs again on auto: a host GPU where there is one
+add_test(NAME ATI.Radeon.Gpu COMMAND ati_radeon_tests)
 set_tests_properties(ATI.Radeon PROPERTIES ENVIRONMENT RADEON_GFX3D=software)
+set_tests_properties(ATI.Radeon.Gpu PROPERTIES ENVIRONMENT RADEON_GFX3D=auto)
 set_tests_properties(ATI.Radeon.JitVerify PROPERTIES ENVIRONMENT "RADEON_JIT=verify;RADEON_GFX3D=software")

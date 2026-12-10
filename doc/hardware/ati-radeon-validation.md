@@ -142,7 +142,7 @@ documents; each fixed gap added a check that failed before its fix.
 
 `RADEON_JIT=verify` draws through both gfx3d's span compiler and its interpreter, on one thread, compares the bytes
 and keeps the interpreter's; `RADEON_JIT=0` turns the compiler off. `RADEON_GFX3D` picks the gfx3d backend; both
-ctests pin `software`, so a host GPU's presence does not change them. The ctest `ATI.Radeon.JitVerify` runs the suite under `verify`; there the lane draws at once, so the checks that a draw
+ctests pin `software`, and `ATI.Radeon.Gpu` runs the suite on auto, a host GPU where there is one. The ctest `ATI.Radeon.JitVerify` runs the suite under `verify`; there the lane draws at once, so the checks that a draw
 waits in the lane (`threed_threads_tests`, `threed_reads_tests`) check it only when the lane batches.
 
 ## Driver traces

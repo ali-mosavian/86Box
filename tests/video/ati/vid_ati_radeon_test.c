@@ -6938,9 +6938,12 @@ mpeg_inter(unsigned x, unsigned y)
     mpeg_header(at);
 }
 
+/* A byte of the decoded picture as the CPU reads it: the lane lands what it
+   holds first, as the guard does for an aperture read. */
 static uint8_t
 mpeg_px(uint32_t plane, uint32_t pitch, unsigned x, unsigned y)
 {
+    gfx3d_guard_synchronize(dev->lane.guard);
     return dev->svga.vram[plane + y * pitch + x];
 }
 
