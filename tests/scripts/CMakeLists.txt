@@ -12,6 +12,9 @@ if(BUILD_TESTING AND UNIX)
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/clang_wrappers_test.sh ${PROJECT_SOURCE_DIR}/.ci/clang-wrappers.sh
                 ${PROJECT_SOURCE_DIR}/.github/actions/ccache/action.yml
     )
+    add_test(NAME Scripts.QtHostTools
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/qt_host_tools_test.sh ${PROJECT_SOURCE_DIR}/.ci/qt-host-tools.sh
+    )
     add_test(NAME Scripts.QtTranslationsDir
         COMMAND ${CMAKE_COMMAND} -DMODULE=${PROJECT_SOURCE_DIR}/cmake/QtTranslationsDir.cmake
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qt-translations-dir

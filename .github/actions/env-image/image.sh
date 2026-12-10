@@ -22,24 +22,26 @@ sha16() {
 	cat "$@" | { command -v sha256sum > /dev/null && sha256sum || shasum -a 256; } | cut -c1-16
 }
 
-# What every image depends on, and what MacPorts images depend on. How Linux
-# containers start doesn't change MacPorts, so changing it needs no Mac.
+# What every image depends on, what MacPorts images depend on, and build.sh
+# with what it sources. How Linux containers start doesn't change MacPorts,
+# so changing it needs no Mac.
 base="$actions/env-image/action.yml $actions/env-image/image.sh $actions/env-image-save/*"
+build=".ci/build.sh .ci/clang-wrappers.sh .ci/qt-host-tools.sh"
 macports="$actions/env-image/image.sh $actions/env-image-save/* .ci/dependencies_macports.txt $actions/setup-macports/action.yml"
 
 repository=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/build-env
 case $runner_os-$os in
 	Linux-Linux)
 		platform=linux-$arch
-		inputs=$(sha16 $base .ci/build.sh)
+		inputs=$(sha16 $base $build)
 		;;
 	Linux-Windows)
 		platform=cross-windows-$msystem
-		inputs=$(sha16 $base .ci/build.sh .ci/dependencies_msys.txt)
+		inputs=$(sha16 $base $build .ci/dependencies_msys.txt)
 		;;
 	Linux-macOS)
 		platform=cross-macos-$arch
-		inputs=$(sha16 $base $macports .ci/build.sh)
+		inputs=$(sha16 $base $macports $build)
 		macports_inputs=$(sha16 $macports)
 		[ "$arch" = x86_64 ] && runner=macos-$macos_version-intel || runner=macos-$macos_version
 		echo "macports-image=$repository:macos$macos_version-$arch-$macports_inputs"

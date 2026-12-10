@@ -370,6 +370,9 @@ skipped.
 while Clang and its settings stay the same and, with ccache installed, that
 wrappers written anew hit the compiler cache.
 
+`Scripts.QtHostTools` checks that Qt's host tools are built once per version,
+the QML ones included.
+
 `Scripts.QtTranslationsDir` checks that a Qt translations directory a build
 names is kept.
 

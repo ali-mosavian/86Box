@@ -153,6 +153,7 @@ download_source() {
 }
 
 . "$(dirname "$0")/clang-wrappers.sh"
+. "$(dirname "$0")/qt-host-tools.sh"
 
 cache_dir="${BUILD_CACHE_DIR:-$HOME/86box-build-cache}"
 is_windows && ! is_linux_host && cache_dir=$(cygpath -u "$cache_dir")
@@ -492,44 +493,12 @@ EOF
 		echo [-] Not installing dependencies again
 	fi
 
-	# Build Qt's host tools (moc, rcc, uic, lrelease and others), of the same
-	# version as the sysroot's Qt, unless they were already built.
+	# Qt's host tools, of the same version as the sysroot's Qt.
 	qt_version=$(pacman --config "$pacman_conf" -Q "$MINGW_PACKAGE_PREFIX-qt6-static" | cut -d" " -f2 | cut -d- -f1)
-	qt_host="$cache_dir/qt6-host-$qt_version"
-	if [ ! -x "$qt_host/bin/lrelease" ]
+	if ! qt_host_tools "$qt_version"
 	then
-		echo [-] Building Qt [$qt_version] host tools
-		rm -rf "$cache_dir/qt6-host-"* # remove old versions
-		for module in qtbase qttools
-		do
-			prefix="$cache_dir/$module-everywhere-src-$qt_version"
-			[ -d "$prefix" ] || download_source "https://download.qt.io/official_releases/qt/${qt_version%.*}/$qt_version/submodules/$module-everywhere-src-$qt_version.tar.xz" "$prefix" || exit 2
-		done
-		# Only the tools are used, so leave out what the target's Qt does
-		# with the system, and the compiler cache, which they would fill.
-		if ! CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= cmake -G Ninja \
-			-S "$cache_dir/qtbase-everywhere-src-$qt_version" -B "$cache_dir/qtbase-build" \
-			-D CMAKE_BUILD_TYPE=Release -D "CMAKE_INSTALL_PREFIX=$qt_host" \
-			-D QT_BUILD_EXAMPLES=OFF -D QT_BUILD_TESTS=OFF \
-			-D FEATURE_opengl=OFF -D INPUT_opengl=no -D FEATURE_vulkan=OFF -D FEATURE_xcb=OFF -D FEATURE_xlib=OFF \
-			-D FEATURE_dbus=OFF -D FEATURE_glib=OFF -D FEATURE_icu=OFF -D FEATURE_libudev=OFF -D FEATURE_xkbcommon=OFF \
-			-D FEATURE_openssl=OFF -D FEATURE_sql=OFF -D FEATURE_printsupport=OFF ||
-		   ! cmake --build "$cache_dir/qtbase-build" -j $build_threads ||
-		   ! cmake --install "$cache_dir/qtbase-build" ||
-		   ! CMAKE_C_COMPILER_LAUNCHER= CMAKE_CXX_COMPILER_LAUNCHER= cmake -G Ninja \
-			-S "$cache_dir/qttools-everywhere-src-$qt_version" -B "$cache_dir/qttools-build" \
-			-D CMAKE_BUILD_TYPE=Release -D "CMAKE_PREFIX_PATH=$qt_host" -D "CMAKE_INSTALL_PREFIX=$qt_host" \
-			-D QT_BUILD_EXAMPLES=OFF -D QT_BUILD_TESTS=OFF -D FEATURE_linguist=ON \
-			-D FEATURE_assistant=OFF -D FEATURE_designer=OFF -D FEATURE_pixeltool=OFF -D FEATURE_qtdiag=OFF \
-			-D FEATURE_qtplugininfo=OFF -D FEATURE_distancefieldgenerator=OFF -D FEATURE_qdoc=OFF \
-			-D FEATURE_clang=OFF -D FEATURE_qdbus=OFF -D FEATURE_qtattributionsscanner=OFF ||
-		   ! cmake --build "$cache_dir/qttools-build" -j $build_threads ||
-		   ! cmake --install "$cache_dir/qttools-build"
-		then
-			echo [!] Qt host tools build failed
-			exit 2
-		fi
-		rm -rf "$cache_dir/qt"*"-everywhere-src-"* "$cache_dir/qtbase-build" "$cache_dir/qttools-build"
+		echo [!] Qt host tools build failed
+		exit 2
 	fi
 
 	# Set up the cross-compiler. Clang's own headers come with it, and the
