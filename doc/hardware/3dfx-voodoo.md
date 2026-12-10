@@ -463,6 +463,11 @@ with a test:
   alignment of the bitmask"). The blitter started it at the first byte.
   3dfx's Windows 9x driver writes srcXY with the byte-packed srcFormat of
   its glyphs.
+- Format code 2 is 15 bpp, ARRR_RRGG_GGGB_BBBB, in srcFormat and
+  dstFormat: the code table leaves it out, but the text ("8, 15, 16, 24,
+  or 32") and the conversion table have it. No key compares its top bit,
+  and a pixel converted to it has a top bit of 0. The blitter had no
+  code 2 and drew nothing at 15 bpp.
 - A packed host blit's last row is drawn once its pixels have come: its
   padding to the packing is never sent. The blitter counted a row padded
   to words or double words as all its bytes, and waited for that padding.
@@ -497,9 +502,8 @@ Windows 2000 1.02.02b), read from their code:
   packet 1 into the launch area for host data and into colorPattern,
   packet 4 for dstSize with a launch, and packet 5 to upload glyphs.
   Registers are written directly only at a mode set.
-- At 15 bpp the NT 4.0 and 2000 drivers write format code 2. The
-  specification's code table lacks it, though its text and conversion
-  table name 15 bpp. The blitter has no format 2 and draws nothing.
+- At 15 bpp the NT 4.0 and 2000 drivers write format code 2, which the
+  specification's code table lacks (see the fixes above).
 - Lines: the 9x driver draws two points as an initiated polyline from
   srcXY to dstXY, and more points through the launch area. Styled pens
   set lineStipple and lineStyle with command bits 12 and 9. NT and 2000

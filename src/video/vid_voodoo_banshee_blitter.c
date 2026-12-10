@@ -79,6 +79,7 @@
 #define SRC_FORMAT_COL_MASK                      (0xf << 16)
 #define SRC_FORMAT_COL_1_BPP                     (0 << 16)
 #define SRC_FORMAT_COL_8_BPP                     (1 << 16)
+#define SRC_FORMAT_COL_15_BPP                    (2 << 16)
 #define SRC_FORMAT_COL_16_BPP                    (3 << 16)
 #define SRC_FORMAT_COL_24_BPP                    (4 << 16)
 #define SRC_FORMAT_COL_32_BPP                    (5 << 16)
@@ -95,6 +96,7 @@
 #define DST_FORMAT_STRIDE_MASK                   (0x1fff)
 #define DST_FORMAT_COL_MASK                      (0xf << 16)
 #define DST_FORMAT_COL_8_BPP                     (1 << 16)
+#define DST_FORMAT_COL_15_BPP                    (2 << 16)
 #define DST_FORMAT_COL_16_BPP                    (3 << 16)
 #define DST_FORMAT_COL_24_BPP                    (4 << 16)
 #define DST_FORMAT_COL_32_BPP                    (5 << 16)
@@ -143,7 +145,7 @@ src_bits(const voodoo_t *voodoo)
         case SRC_FORMAT_COL_32_BPP:
             return 32;
 
-        default: /* a 4:2:2 pixel among them */
+        default: /* 15 and 16 bpp, and a 4:2:2 pixel */
             return 16;
     }
 }
@@ -216,13 +218,21 @@ end_command(voodoo_t *voodoo)
 }
 
 /* A format of whole pixels as gfx3d names it, by the code srcFormat and dstFormat share for it: indices of 8 bits,
-   RGB565, RGB888 packed in 3 bytes, or 32 bits whose top byte no key compares. 0 for a code that is none of them. */
+   15 bits whose top bit no key compares, RGB565, RGB888 packed in 3 bytes, or 32 bits whose top byte no key
+   compares. 0 for a code that is none of them.
+
+   Code 2 is 15 bpp, ARRR_RRGG_GGGB_BBBB: the specification's code table leaves it out, but its text ("8, 15, 16,
+   24, or 32") and its conversion table have it, and 3dfx's NT 4.0 and 2000 drivers write it for a 15 bpp desktop.
+   A pixel converted to it has a top bit of 0 ("alpha dropped"). */
 static int
 pixel_format(uint32_t code, gfx3d_format_t *format)
 {
     switch (code) {
         case DST_FORMAT_COL_8_BPP:
             *format = GFX3D_FMT_CI8;
+            return 1;
+        case DST_FORMAT_COL_15_BPP:
+            *format = GFX3D_FMT_XRGB1555;
             return 1;
         case DST_FORMAT_COL_16_BPP:
             *format = GFX3D_FMT_RGB565;
@@ -303,6 +313,7 @@ pattern_of(const voodoo_t *voodoo, gfx3d_pattern_t *p)
         case DST_FORMAT_COL_8_BPP:
             pixels = voodoo->banshee_blt.colorPattern8;
             break;
+        case DST_FORMAT_COL_15_BPP:
         case DST_FORMAT_COL_16_BPP:
             pixels = voodoo->banshee_blt.colorPattern16;
             break;

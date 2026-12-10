@@ -2042,6 +2042,50 @@ check_banshee_convert_wider(voodoo_t *voodoo)
     }
 }
 
+/* Format code 2 is 15 bpp, ARRR_RRGG_GGGB_BBBB, which 3dfx's NT 4.0 and 2000 drivers write for a 15 bpp desktop: the
+   specification's code table leaves it out, but its text ("8, 15, 16, 24, or 32") and its conversion table have it.
+   A fill writes the foreground as it is; a blit of 15 bpp onto itself is direct, top bit and all; 16 bpp onto 15
+   drops green's low bit, and 15 onto 16 and 32 widens each channel by its top bits, with a top byte of 0. */
+static void
+check_banshee_15bpp(voodoo_t *voodoo)
+{
+    static const uint8_t pixel15[2] = { 0x10, 0xc2 }; /* the top bit, red 16, green 16, blue 16 */
+    static const uint8_t pixel16[2] = { 0x30, 0x84 }; /* red 16, green 33, blue 16 */
+    const uint32_t       at         = B2D_BASE + 10 * ROW_BYTES + 20 * 4;
+    uint32_t             got;
+
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | (2 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x64, 0xc210);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(2, 1));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_RECTFILL | COMMAND_INITIATE | (0xccu << 24));
+    b2d_expect(voodoo, "a fill at 15 bpp", 21, 10, 0xc210);
+
+    b2d_source(voodoo, 2 << 16, pixel15, sizeof(pixel15), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | (2 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    b2d_expect(voodoo, "15 bpp onto 15 bpp", 20, 10, 0xc210);
+
+    b2d_source(voodoo, SRC_FORMAT_COL_16_BPP, pixel16, sizeof(pixel16), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | (2 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    b2d_expect(voodoo, "16 bpp onto 15 bpp", 20, 10, 0x4210);
+
+    b2d_source(voodoo, 2 << 16, pixel15, sizeof(pixel15), 1);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    b2d_expect(voodoo, "15 bpp onto 16 bpp", 20, 10, 0x8430);
+
+    b2d_source(voodoo, 2 << 16, pixel15, sizeof(pixel15), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    memcpy(&got, voodoo->fb_mem + at, 4);
+    if (got != 0x00848484) {
+        fprintf(stderr, "banshee 2d, 15 bpp onto 32: %08x, expected 00848484\n", got);
+        failures++;
+    }
+}
+
 /* The engine converts neither indices of 8 bits into colours nor colours into indices (the specification's table
    has both "not supported"): such a blit draws nothing. */
 static void
@@ -3552,6 +3596,7 @@ main(int argc, char **argv)
         check_banshee_convert_key(voodoo);
         check_banshee_convert_wider(voodoo);
         check_banshee_convert_indices(voodoo);
+        check_banshee_15bpp(voodoo);
         check_banshee_convert_yuv(voodoo);
         check_banshee_host_row_bound(voodoo);
         check_banshee_host_packed_align(voodoo);
