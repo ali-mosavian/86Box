@@ -444,6 +444,28 @@ TEST_F(LibraryWindow, TheFootNamesEachKeyAsItsCommand)
     EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
 }
 
+/* The foot names a key by what it does to the picked machine: Enter shows
+   a running machine's window, as its button says */
+TEST_F(LibraryWindow, TheFootFollowsThePickedMachine)
+{
+    library.add(machine("a", "Alpha"));
+    library.last         = QStringLiteral("a");
+    QQuickWindow *window = open();
+    ASSERT_NE(window, nullptr);
+
+    QQuickItem *foot = typeItem(window, "FootBar");
+    ASSERT_NE(foot, nullptr);
+    library.setStatus(QStringLiteral("a"), Library::Running);
+    settle(window);
+    EXPECT_TRUE(shownTexts(foot).contains(QStringLiteral("Show window")));
+    EXPECT_FALSE(shownTexts(foot).contains(QStringLiteral("Start")));
+
+    library.setStatus(QStringLiteral("a"), Library::Off);
+    settle(window);
+    EXPECT_TRUE(shownTexts(foot).contains(QStringLiteral("Start")));
+    EXPECT_TRUE(complaints.isEmpty()) << qPrintable(complaints.join('\n'));
+}
+
 /* The View menu has the same switches as the buttons over the list:
    Paused only while a machine is paused, in the list and the table */
 TEST_F(LibraryWindow, TheViewMenuHasTheSameSwitchesAsTheList)

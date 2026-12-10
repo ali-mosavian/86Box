@@ -504,14 +504,14 @@ Window {
         FootBar {
             Layout.fillWidth: true
             visible: !window.firstRun
-            // A command's key is named by the command's own words, as an
-            // off machine has them
+            // A command's key is named by the command's own words for the
+            // picked machine, or for an off one while none is picked
             hints: (window.view === "table" ? [
                 { key: "Space", text: qsTr("Select") },
                 { key: "Shift ↑↓", text: qsTr("Select a range") },
                 { key: "Ctrl A", text: qsTr("Select all") },
             ] : []).concat((window.view === "table" ? [commands.start] : [commands.start, commands.editHardware, commands.duplicate, commands.remove])
-                           .map(command => ({ key: command.hint, text: Phrases.asHint(command.text({ "status": Library.Off })) })))
+                           .map(command => ({ key: command.hint, text: Phrases.asHint(command.text(window.hasSelection ? window.picked : { "status": Library.Off })) })))
                    .concat([{ key: [], text: qsTr("Type a name to jump to it") }])
 
             // How many machines there are, and how many run
