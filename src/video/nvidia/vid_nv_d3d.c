@@ -338,6 +338,10 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
         if (state->texture[0].format & 4)
             nv_texture_key(&st->texture[0], state->key);
     }
+    /* 48h's source mode, CONFIG bits 11:10, which the TNT keeps in MISC32_3 alone (EmuD3D0Config): NV3's source
+       colour stage, as nv3_d3d_translate draws it; NV10's combiners invert the same (MthdEmuEmuD3D0Config) */
+    if (state->d3d0)
+        st->color_op = (gfx3d_color_op_t) ((state->combine_constant >> 10) & 3);
     /* BLEND MASK_BIT (5:4; rnndb nv4_3d.xml) 1, LSB: the mux tests the lowest alpha bit; NV10 copies bit 5 into its
        mux select (envytools pgraph_class_emu_d3d56) */
     st->register_combiner.mux_lsb = !(state->blend & 0x20);

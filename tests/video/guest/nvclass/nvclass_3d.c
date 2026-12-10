@@ -4520,9 +4520,9 @@ static void d48_origin(nvc *n, u32 interpolator)
    the alpha the texel's times the vertex's (bit 8), blended by the source alpha over the pattern, with green fog and
    fog bytes 0. The GeForce 256 draws 48h with the register combiners CONFIG sets (envytools' MthdEmuEmuD3D0Config):
    mode 0 leaves the pattern, mode 3 takes alpha 1 and draws red, mode 2 inverts the alpha, red too, mode 1 the colour
-   as well, cyan; its final combiner reads spare 0 alone, so nothing is fogged. CONFIG turns dithering on, which may
-   move the pattern under mode 0's triangle by one step. The TNT keeps the mode in MISC32_3 alone
-   (pgraph_class_d3d56.cc) and fogs; what it draws is open, so there the triangle is logged, not compared. */
+   as well, cyan; its final combiner reads spare 0 alone, so nothing is fogged. The TNT keeps the mode in MISC32_3
+   alone (pgraph_class_d3d56.cc) and draws it as NV3's source colour stage, the same colours; it fogs, but fog bytes 0
+   fog nothing. CONFIG turns dithering on, which may move the pattern under mode 0's triangle by one step. */
 static void d48_source(nvc *n, u32 mode)
 {
     static const u32 colors[4] = { 0, 0xFF00FFFFu, 0xFFFF0000u, 0xFFFF0000u };
@@ -4554,19 +4554,10 @@ static void d48_source(nvc *n, u32 mode)
     }
     nvc_sync(n, OBJ, "draw");
     nvc_log(n, "  INFO (12, 12): %04X", nvc_target_get(n, &t, 12, 12));
-    if (n->chip == 0x10) {
-        if (mode)
-            ref_inside(&t, tri_main, const_color, &colors[mode]);
-        else
-            t.tolerance = 8; /* one X1R5G5B5 step: the dithered pattern */
-    } else {
-        u32 x, y;
-        for (y = 0; y < t.h; y++)
-            for (x = 0; x < t.w; x++)
-                if (coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f))
-                    t.care[y * t.w + x] = 0;
-        t.note = "the TNT's drawing of the source modes is open: the triangle is not compared";
-    }
+    if (mode)
+        ref_inside(&t, tri_main, const_color, &colors[mode]);
+    else
+        t.tolerance = 8; /* one X1R5G5B5 step: the dithered pattern */
     nvc_case_end(n, &t);
 }
 

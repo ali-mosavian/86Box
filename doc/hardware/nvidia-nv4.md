@@ -346,10 +346,14 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
   (bits 3:0) stays as it was (envytools' hwtest `MthdEmuD3D0Config`), and a
   `48h` draw does not read it (`3d:D3D0 texture map`). Before, the model
   wrote 4 there. The source mode
-  (bits 11:10) reaches no register but MISC32_3, so the model draws every
-  mode as mode 0; what the TNT draws is open (nvclass's `48-source-*` log
-  it). NV10 draws the modes through its combiners
-  ([Celsius chapter](nvidia-nv15-celsius.md#legacy-state-and-vertices)).
+  (bits 11:10) reaches no register but MISC32_3, so a draw reads it there:
+  mode 1 inverts the colour and alpha, 2 the alpha, 3 makes the alpha 1, as
+  NV3's source colour stage (rnndb `nv3_3d.xml` names) and NV10's combiners
+  ([Celsius chapter](nvidia-nv15-celsius.md#legacy-state-and-vertices)) do
+  (`3d:D3D0 source modes`, nvclass's `48-source-*`). Before, the TNT drew
+  every mode as mode 0. Where the TNT applies it against fog and the alpha
+  test is NV3's order (after the test, before fog), a model choice: no
+  hardware test covers the TNT's drawing.
   `318h` ALPHA sets CONTROL bits 11:0 and the alpha test.
 - The vertex words (`1000h` on, `20h` each) go to the TLV registers;
   FOG_TRI is 54h's specular word with the fog byte inverted. The last word

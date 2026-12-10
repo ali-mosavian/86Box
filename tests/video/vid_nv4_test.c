@@ -4059,20 +4059,21 @@ test_3d_d3d0_texture_map(void)
     nv3_rig_destroy(r);
 }
 
-/* 48h's source modes (CONFIG bits 11:10) on the GeForce 256, which draws them with the register combiners CONFIG sets
-   (envytools' MthdEmuEmuD3D0Config): a white A1R5G5B5 texel of alpha 0 times a red vertex of alpha FFh, its alpha the
-   texel's times the vertex's (bit 8), blended by the source alpha over blue. Mode 0 leaves the blue; mode 3 (RC_IN_ALPHA
-   20200000h) takes alpha 1 and draws red; mode 2 (RC_FINAL1 bit 13) inverts the alpha, red too; mode 1 (bits 13 and 5,
-   NV3's COLOR_INVERSE) the colour as well, cyan. The vertex's fog byte, 0, and a green fog colour: the final combiner
-   reads spare 0 alone (RC_FINAL0 Ch), so nothing is fogged. Before, mode 3 matched no 54h texture function and drew
-   nothing, and modes 1 and 2 drew as mode 0. */
+/* 48h's source modes (CONFIG bits 11:10): a white A1R5G5B5 texel of alpha 0 times a red vertex of alpha FFh, its alpha
+   the texel's times the vertex's (bit 8), blended by the source alpha over blue. Mode 0 leaves the blue; mode 3 takes
+   alpha 1 and draws red; mode 2 inverts the alpha, red too; mode 1, NV3's COLOR_INVERSE, the colour as well, cyan.
+   The GeForce 256 draws them with the register combiners CONFIG sets (envytools' MthdEmuEmuD3D0Config: RC_IN_ALPHA
+   20200000h, RC_FINAL1 bit 13, bits 13 and 5), and its final combiner reads spare 0 alone (RC_FINAL0 Ch), so the green
+   fog colour fogs nothing; the TNT and TNT2 from MISC32_3, which alone keeps the mode (pgraph_class_d3d56.cc), with
+   NV3's source colour stage, and fog byte 0, which PGRAPH stores inverted, fogs nothing. Before, the TNT drew every
+   mode as mode 0. */
 static void
 test_3d_d3d0_source_modes(void)
 {
     static const uint16_t want[4] = { 0x001f, 0x03ff, 0x7c00, 0x7c00 };
 
-    if (tnt->board != NV3_RIG_GEFORCE256)
-        return; /* the TNT keeps the mode in MISC32_3 alone (pgraph_class_d3d56.cc); the GeForce2 GTS has no 48h */
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h: "hardware class lists" */
     for (unsigned mode = 0; mode < 4; mode++) {
         nv3_rig_t *r = d3d0_setup();
         for (uint32_t a = 0; a < 64 * 128; a += 4)
