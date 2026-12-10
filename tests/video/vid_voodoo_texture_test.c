@@ -286,6 +286,61 @@ test_small_levels_laid_out(voodoo_t *voodoo)
     set_format(voodoo, TEX_I8);
 }
 
+/* A Voodoo3 split mip map (lod_tsplit) holds its own parity's levels of 16 bytes or more, each side kept at two
+   texels, and every level under 16 bytes, of either parity, packed as unsplit after them: Voodoo3's Glide 2 places
+   a split level so (grTexDownloadMipMapLevelPartial and grTexTextureMemRequired, decompiled). The square 16-bit
+   map's 1x1 level on the even unit lies 8 bytes, the 2x2 level's room, past the 4x4. */
+static void
+test_split_levels_laid_out(voodoo_t *voodoo)
+{
+    static const int formats[] = { TEX_I8, TEX_R5G6B5 };
+    const int        type      = voodoo->type;
+
+    voodoo->type = VOODOO_3;
+    for (int aspect = 0; aspect < 4; aspect++)
+        for (int wider = 0; wider < 2; wider++)
+            for (int f = 0; f < 2; f++)
+                for (int odd = 0; odd < 2; odd++) {
+                    const int bytes  = (formats[f] & 8) ? 2 : 1;
+                    const int width  = wider ? 256 : 256 >> aspect;
+                    const int height = wider ? 256 >> aspect : 256;
+                    int       want   = 0;
+
+                    voodoo->params.tLOD[0] = (aspect << 21) | (wider ? LOD_S_IS_WIDER : 0) | (8 << 8) | LOD_SPLIT
+                        | (odd ? LOD_ODD : 0);
+                    voodoo->params.tformat[0]     = formats[f];
+                    voodoo->params.textureMode[0] = (formats[f] << 8) | TEXTUREMODE_TRILINEAR;
+                    voodoo_recalc_tex3(voodoo, 0);
+                    for (int level = 0; level <= 8; level++) {
+                        const int w     = (width >> level) ? (width >> level) : 1;
+                        const int h     = (height >> level) ? (height >> level) : 1;
+                        const int small = w * h * bytes < 16;
+
+                        if ((level & 1) == odd) {
+                            for (int lod = 0; lod <= 8; lod++) {
+                                const int at = (int) (voodoo->params.tex_base[0][lod] - voodoo->params.texBaseAddr[0]);
+
+                                if ((voodoo->params.tex_lod[0][lod] == level) && (at != want)) {
+                                    fprintf(stderr, "split aspect %d%s format %x %s: level %d at %d, %d wanted\n",
+                                            aspect, wider ? " (s wider)" : "", formats[f], odd ? "odd" : "even", level,
+                                            at, want);
+                                    failures++;
+                                    break;
+                                }
+                            }
+                        }
+                        if (small)
+                            want += w * h * bytes;
+                        else if ((level & 1) == odd)
+                            want += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
+                    }
+                }
+    voodoo->type                  = type;
+    voodoo->params.tLOD[0]        = (8 << 2) | (8 << 8);
+    voodoo->params.textureMode[0] = 0;
+    set_format(voodoo, TEX_I8);
+}
+
 /* A split mip map's unit holds lod_odd's parity alone, and a LOD whose level it lacks reads the next level it holds
    (tLOD lod_tsplit; MAME takes the next LOD it owns), with the trilinear blend on or off: textureMode's trilinear
    bit only turns the blend (spec, textureMode). */
@@ -338,6 +393,7 @@ main(void)
     test_format_changed(voodoo);
     test_level_base_moved(voodoo);
     test_small_levels_laid_out(voodoo);
+    test_split_levels_laid_out(voodoo);
     test_split_levels_read(voodoo);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);

@@ -251,6 +251,23 @@ voodoo_recalc_tex12(voodoo_t *voodoo, int tmu)
     voodoo->params.tex_width[tmu] = width;
 }
 
+/*The room a Voodoo3 mip level takes before the next, as Voodoo3's Glide 2 lays the levels out (its
+  grTexDownloadMipMapLevelPartial and grTexTextureMemRequired, decompiled): its texels, each side kept at a texel.
+  A split map (lod_tsplit) holds its own parity's levels of 16 bytes or more, each side kept at two texels, and every
+  level under 16 bytes, of either parity, packed as unsplit*/
+static int
+voodoo_tex3_level_room(voodoo_t *voodoo, int tmu, int lod, int width, int height)
+{
+    const int bytes = (voodoo->params.tformat[tmu] & 8) ? 2 : 1;
+    const int size  = width * height * bytes;
+
+    if (!(voodoo->params.tLOD[tmu] & LOD_SPLIT) || (size < 16))
+        return size;
+    if ((lod & 1) != !!(voodoo->params.tLOD[tmu] & LOD_ODD))
+        return 0;
+    return (width < 2 ? 2 : width) * (height < 2 ? 2 : height) * bytes;
+}
+
 void
 voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
 {
@@ -287,13 +304,7 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
         if (shifts[lod] < 0)
             shifts[lod] = 0;
 
-        /*a level takes its size with each side kept at a texel at least, as Glide lays the levels out*/
-        if (!(voodoo->params.tLOD[tmu] & LOD_SPLIT) || ((lod & 1) && (voodoo->params.tLOD[tmu] & LOD_ODD)) || (!(lod & 1) && !(voodoo->params.tLOD[tmu] & LOD_ODD))) {
-            if (voodoo->params.tformat[tmu] & 8)
-                offset += widths[lod] * heights[lod] * 2;
-            else
-                offset += widths[lod] * heights[lod];
-        }
+        offset += voodoo_tex3_level_room(voodoo, tmu, lod, widths[lod], heights[lod]);
     }
 
 #if 0

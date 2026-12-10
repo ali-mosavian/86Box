@@ -136,6 +136,16 @@ established.
   bit, so without it a split map read each level with the one before's
   size, and the odd unit's LOD 1 read level 0. tdglide's texmem suite
   showed it with split maps.
+- Voodoo3 split layout. A split map holds its own parity's levels of 16
+  bytes or more, each side kept at two texels, and after them every
+  level under 16 bytes, of either parity, packed as unsplit: Voodoo3's
+  Glide 2 places a split level so (grTexDownloadMipMapLevelPartial and
+  grTexTextureMemRequired, decompiled); grTexSource's base agrees but
+  for a 16-bit 8:1 map's 8x1 level, which it takes a texel high. MAME
+  keeps the own parity's levels alone. The layout left the other
+  parity's small levels out, so a 16-bit square map's 1x1 level on the
+  even unit read 8 bytes early: tdglide's trilinear suite drew it black
+  between LOD 7 and 8.
 - TMU configuration (`trexInit1` bit 18). The TMU sends its configuration
   word in place of its texel, a byte to a channel with blue lowest. Glide
   sets the bit while it probes a board; a Voodoo2's word is 8D1h.
