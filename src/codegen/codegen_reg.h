@@ -531,6 +531,11 @@ typedef struct codegen_lazy_list_t {
 /*The list of the lazy uop being compiled, NULL when it has no stores (its
   exit is then emitted as for any other uop)*/
 extern codegen_lazy_list_t *codegen_lazy_site;
+/*Set when a held immediate is stored to cpu_state.pc, codegen_reg_pc_imm
+  the immediate; cleared by codegen_ir_compile(), so that at an exit it
+  tells that the exit's own flush stored it, with no jump landing since*/
+extern int      codegen_reg_pc_imm_stored;
+extern uint32_t codegen_reg_pc_imm;
 
 /*Hold an immediate for a register not in a host register, in place of
   storing it now*/

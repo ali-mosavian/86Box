@@ -491,10 +491,204 @@ link_set_keep(codegen_link_slot_t *slot)
 codegen_link_slot_t codegen_link_cache[CODEGEN_LINK_CACHE] __attribute__((aligned(64)));
 #    endif
 
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+codegen_link_chain_t codegen_link_chain[BLOCK_SIZE * CODEGEN_LINK_CHAIN_SITES] __attribute__((aligned(64)));
+uint64_t             codegen_link_chains = 0;
+
+/*What an exit with no target tests for its target's dirty bits*/
+static uint64_t link_chain_none = ~0ull;
+
+/*Per exit, indexed as codegen_link_chain[]*/
+static struct {
+    uint32_t pc;   /*cpu_state.pc whenever the exit leaves*/
+    uint32_t next; /*The next exit chained to the same block, + 1*/
+    uint16_t to;   /*The block it is chained to, 0 = none*/
+    uint8_t  ok;   /*The block's current code leaves by the chain at this exit*/
+} link_chain_site[BLOCK_SIZE * CODEGEN_LINK_CHAIN_SITES];
+/*The first exit chained to each block, + 1*/
+static uint32_t link_chain_in[BLOCK_SIZE];
+/*The chain entry of each block's current code, and what it tests*/
+typedef struct link_chain_stub_t {
+    uint8_t  *entry;
+    uint64_t *dirty_mask2;
+    uint64_t  page_mask2;
+} link_chain_stub_t;
+static link_chain_stub_t link_chain_stub[BLOCK_SIZE];
+/*What codegen_link_chain_site() and codegen_link_chain_entry() were told of
+  the block being compiled*/
+static struct {
+    uint32_t pc;
+    uint8_t  ok;
+} link_chain_new[CODEGEN_LINK_CHAIN_SITES];
+static link_chain_stub_t link_chain_new_stub;
+
+void
+codegen_link_chain_site(int site, uint32_t pc)
+{
+    link_chain_new[site].pc = pc;
+    link_chain_new[site].ok = 1;
+}
+
+void
+codegen_link_chain_entry(uint8_t *entry, uint64_t *dirty_mask2, uint64_t page_mask2)
+{
+    link_chain_new_stub.entry       = entry;
+    link_chain_new_stub.dirty_mask2 = dirty_mask2;
+    link_chain_new_stub.page_mask2  = page_mask2;
+}
+
+uint64_t *
+codegen_link_chain_dirty2(const codeblock_t *block)
+{
+    if (!block->page_mask2 || !(block->flags & CODEBLOCK_BYTE_MASK) || (block->phys_2 == -1))
+        return NULL;
+    if ((((block->pc + 0x40) ^ block->pc) & ~0xfff) || ((block->phys_2 ^ block->phys) & ~0xfff))
+        return NULL;
+    /*The words the link routine tests (build_link_routine())*/
+    return block->chk_dirty ? (block->chk_dirty + 1) : block->dirty_mask2;
+}
+
+static codegen_link_slot_t *
+link_chain_slot(uint32_t site)
+{
+    return &codegen_link_slots[site / CODEGEN_LINK_CHAIN_SITES][(site % CODEGEN_LINK_CHAIN_SITES) % CODEGEN_LINK_SLOTS];
+}
+
+static void
+link_chain_clear(uint32_t site)
+{
+    codegen_link_chain[site].entry      = NULL;
+    codegen_link_chain[site].dirty_mask = &link_chain_none;
+    codegen_link_chain[site].page_mask  = ~0ull;
+    link_chain_site[site].to            = 0;
+}
+
+/*Cut an exit's chain*/
+static void
+link_chain_cut(uint32_t site)
+{
+    uint32_t *p;
+
+    if (!link_chain_site[site].to)
+        return;
+    for (p = &link_chain_in[link_chain_site[site].to]; *p != (site + 1); p = &link_chain_site[*p - 1].next) { }
+    *p = link_chain_site[site].next;
+    link_chain_clear(site);
+}
+
+/*Cut every chain to a block. With refill their exits miss in the link
+  routine next time, and the loop chains them again as it runs the block*/
+static void
+link_chain_cut_in(codeblock_t *block, int refill)
+{
+    uint32_t site = link_chain_in[get_block_nr(block)];
+
+    while (site--) {
+        const uint32_t next = link_chain_site[site].next;
+
+        link_chain_clear(site);
+        if (refill)
+            link_chain_slot(site)->entry = NULL;
+        site = next;
+    }
+    link_chain_in[get_block_nr(block)] = 0;
+}
+
+/*The block's code is gone or replaced: none of its exits chains, and it has
+  no chain entry*/
+static void
+link_chain_sites_clear(codeblock_t *block)
+{
+    for (uint32_t c = 0; c < CODEGEN_LINK_CHAIN_SITES; c++) {
+        const uint32_t site = get_block_nr(block) * CODEGEN_LINK_CHAIN_SITES + c;
+
+        link_chain_cut(site);
+        link_chain_site[site].ok = 0;
+    }
+    memset(&link_chain_stub[get_block_nr(block)], 0, sizeof(link_chain_stub[0]));
+}
+
+/*The block's code is what was just compiled*/
+static void
+link_chain_sites_set(codeblock_t *block)
+{
+    for (uint32_t c = 0; c < CODEGEN_LINK_CHAIN_SITES; c++) {
+        const uint32_t site = get_block_nr(block) * CODEGEN_LINK_CHAIN_SITES + c;
+
+        link_chain_cut(site);
+        link_chain_site[site].pc = link_chain_new[c].pc;
+        link_chain_site[site].ok = link_chain_new[c].ok;
+    }
+    link_chain_stub[get_block_nr(block)] = link_chain_new_stub;
+    memset(link_chain_new, 0, sizeof(link_chain_new));
+    memset(&link_chain_new_stub, 0, sizeof(link_chain_new_stub));
+}
+
+/*Chain exit site, from whose slot the loop is about to run block at cs:pc,
+  if the exit and the block qualify (codegen_link.h)*/
+static void
+link_chain_patch_site(uint32_t site, codegen_link_slot_t *slot, codeblock_t *block)
+{
+    const codeblock_t       *from  = &codeblock[site / CODEGEN_LINK_CHAIN_SITES];
+    const link_chain_stub_t *stub  = &link_chain_stub[get_block_nr(block)];
+    uint8_t                 *entry = slot->entry;
+
+    if (!link_chain_site[site].ok || (link_chain_site[site].pc != cpu_state.pc) || (link_chain_site[site].to == get_block_nr(block)))
+        return;
+    link_chain_cut(site);
+    /*The exit's block runs with its CS, at its address, in a state its
+      status allows: so does the target wherever it has the same*/
+    if ((cs != from->_cs) || (((cs + cpu_state.pc) ^ from->pc) & ~0xfff) || ((block->phys ^ from->phys) & ~0xfff) || (block->status != from->status))
+        return;
+    /*Code with more to test than an exit does has a chain entry, good while
+      what it was compiled to test is what the block has*/
+    if (stub->entry) {
+        if ((stub->page_mask2 != block->page_mask2) || (stub->dirty_mask2 != codegen_link_chain_dirty2(block)))
+            return;
+        entry = stub->entry;
+    } else if ((block->flags & CODEBLOCK_STATIC_TOP) || block->page_mask2)
+        return;
+    /*The loop is about to count this run: until it is the last one to
+      count the exit keeps missing, and is chained when it is*/
+    if (block->runs_left > 1) {
+        slot->entry = NULL;
+        return;
+    }
+    codegen_link_chain[site].page_mask  = block->page_mask;
+    codegen_link_chain[site].dirty_mask = block->chk_dirty ? block->chk_dirty : block->dirty_mask;
+    codegen_link_chain[site].entry      = entry;
+    link_chain_site[site].to            = get_block_nr(block);
+    link_chain_site[site].next          = link_chain_in[get_block_nr(block)];
+    link_chain_in[get_block_nr(block)]  = site + 1;
+    codegen_link_chains++;
+}
+
+/*The exits that leave through slot*/
+static void
+link_chain_patch(codegen_link_slot_t *slot, codeblock_t *block)
+{
+    const size_t nr = slot - &codegen_link_slots[0][0];
+
+    if ((slot < &codegen_link_slots[0][0]) || (nr >= (BLOCK_SIZE * CODEGEN_LINK_SLOTS)))
+        return;
+    for (uint32_t c = nr % CODEGEN_LINK_SLOTS; c < CODEGEN_LINK_CHAIN_SITES; c += CODEGEN_LINK_SLOTS)
+        link_chain_patch_site((nr / CODEGEN_LINK_SLOTS) * CODEGEN_LINK_CHAIN_SITES + c, slot, block);
+}
+#    endif
+
 void
 codegen_link_reset(void)
 {
     memset(codegen_link_slots, 0, sizeof(codegen_link_slots));
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    memset(link_chain_site, 0, sizeof(link_chain_site));
+    memset(link_chain_in, 0, sizeof(link_chain_in));
+    memset(link_chain_stub, 0, sizeof(link_chain_stub));
+    for (uint32_t c = 0; c < (BLOCK_SIZE * CODEGEN_LINK_CHAIN_SITES); c++) {
+        link_chain_clear(c);
+        codegen_link_chain[c].slot = link_chain_slot(c);
+    }
+#    endif
 #    ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
     memset(codegen_link_cache, 0, sizeof(codegen_link_cache));
 #    endif
@@ -509,6 +703,9 @@ codegen_link_block_changed(codeblock_t *block)
     if (!codegen_block_link)
         return;
 
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    link_chain_cut_in(block, 0);
+#    endif
     link_gen_last++;
     if (!link_gen_last) {
         /*Wrapped. Empty every slot and renumber every block, so no value
@@ -530,6 +727,9 @@ link_slots_clear(codeblock_t *block)
         link_site_release(get_block_nr(block) * CODEGEN_LINK_SLOTS + c);
 #    endif
     memset(codegen_link_slots[get_block_nr(block)], 0, sizeof(codegen_link_slots[0]));
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    link_chain_sites_clear(block);
+#    endif
 }
 
 uint64_t codegen_link_misses = 0;
@@ -618,6 +818,9 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->entry      = &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET];
 #    ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
     codegen_link_cache[CODEGEN_LINK_CACHE_HASH(virt)] = *slot;
+#    endif
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    link_chain_patch(slot, block);
 #    endif
 }
 #else
@@ -801,6 +1004,9 @@ block_recycle_stale(void)
             continue;
         if (block->used) {
             block->used = 0;
+#ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+            link_chain_cut_in(block, 1);
+#endif
             continue;
         }
         block_clock_hand = (block_nr + 1) & BLOCK_MASK;
@@ -1383,7 +1589,10 @@ codegen_delete_random_block(int required_mem_block)
 
             if (block->valid && block->used) {
                 block->used = 0;
-                block_nr    = (block_nr + 1) & BLOCK_MASK;
+#ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+                link_chain_cut_in(block, 1);
+#endif
+                block_nr = (block_nr + 1) & BLOCK_MASK;
                 continue;
             }
             if (block->valid && (!required_mem_block || block->head_mem_block)) {
@@ -1983,6 +2192,9 @@ codegen_block_end_recompile(codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_block_changed(block);
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    link_chain_sites_set(block);
+#endif
 
 #ifdef CODEGEN_BACKEND_HAS_ENTRY_CHECK
     if (block_version_checked_nr) {
@@ -2093,6 +2305,10 @@ codegen_block_restore_version(codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
         codegen_link_block_changed(block);
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+        /*Its exits are another compile's*/
+        link_chain_sites_clear(block);
+#endif
         return 1;
     }
     return 0;
@@ -2188,6 +2404,9 @@ block_version_put_back(codeblock_t *block)
         block_version_owner_sync(block_nr);
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
         codegen_link_block_changed(block);
+#    endif
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+        link_chain_sites_clear(block);
 #    endif
         return 1;
     }

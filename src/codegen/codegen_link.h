@@ -126,6 +126,47 @@ extern uint16_t codegen_link_site_set[BLOCK_SIZE * CODEGEN_LINK_SLOTS];
 extern codegen_link_slot_t codegen_link_cache[CODEGEN_LINK_CACHE];
 #endif
 
+#ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+/*A chain. An exit whose pc is the same every time it leaves, for a block on
+  the first page of its own, calls a routine of a few tests with its chain
+  in place of the link routine with its slot. The tests are of what the
+  link routine's short way tests that can fail on such an exit: no C since
+  a record last passed every check (cpu_state.link_epoch), cycles above
+  cpu_state.link_cycles_min, no interrupt waiting, and the target's code
+  bytes not written. The rest cannot: its pc and CS are the ones the chain
+  was made for, its target is the block that was at them then as long as
+  codegen_link_block_changed() has not cut the chain, and its page is
+  translated as when the exit's own block was entered. A test failing, the
+  routine goes on into the link routine with the exit's slot. A target
+  with a static TOP, or with code in a second chunk of the page, is entered
+  at its chain entry, which tests those. One with code on a second page is
+  left to the routine, as is one not marked run or with runs still to count,
+  which the routine marks and counts.*/
+typedef struct codegen_link_chain_t {
+    uint8_t                    *entry;      /*Where to enter the target*/
+    uint64_t                   *dirty_mask; /*Its first chunk's dirty word; a word of ones while there is no target*/
+    uint64_t                    page_mask;  /*Its page_mask; ones while there is no target*/
+    struct codegen_link_slot_t *slot;       /*The exit's slot*/
+} codegen_link_chain_t;
+
+/*Exits of a block that can chain, in the order compiled: more than have a
+  slot of their own (exit n uses slot n % CODEGEN_LINK_SLOTS)*/
+#    define CODEGEN_LINK_CHAIN_SITES 6
+
+extern codegen_link_chain_t codegen_link_chain[BLOCK_SIZE * CODEGEN_LINK_CHAIN_SITES];
+/*Chains made*/
+extern uint64_t codegen_link_chains;
+/*The dirty word of a block's second chunk of code where a chain entry can
+  test it: on the block's own page, which is translated as the first is*/
+extern uint64_t *codegen_link_chain_dirty2(const codeblock_t *block);
+/*The backend, as it compiles a block: exit number site of the block leaves
+  by its chain, always with pc in cpu_state.pc*/
+extern void codegen_link_chain_site(int site, uint32_t pc);
+/*And: the block has a chain entry at entry, which tests dirty_mask2 against
+  the block's page_mask2 if that is set, and TOP if the block's is static*/
+extern void codegen_link_chain_entry(uint8_t *entry, uint64_t *dirty_mask2, uint64_t page_mask2);
+#endif
+
 /*Byte offset of the link entry from &block->data[BLOCK_START]: the first
   instruction after the prologue's register saves (and on arm64 after its
   load of &cpu_state too, which the block that links holds already).*/

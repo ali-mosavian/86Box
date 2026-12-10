@@ -161,6 +161,9 @@ codegen_lazy_list_t       *codegen_lazy_site;
 /*Bit r set while IR register r has an entry in lazy_pending[] (one at most)*/
 static uint64_t lazy_pending_mask[2];
 
+int      codegen_reg_pc_imm_stored;
+uint32_t codegen_reg_pc_imm;
+
 /*The tables below never change: codegen_reg_lazy_init() builds them once*/
 /*Registers of the guest's state that a stub can store from the host
   register they are in: no C reached from a lazy uop on its way on reads
@@ -954,6 +957,10 @@ lazy_pending_store(codeblock_t *block, int i)
     ir_reg.reg     = lazy_pending[i].ireg;
     ir_reg.version = 0;
     codegen_reg_write_imm(block, ir_reg, lazy_pending[i].imm);
+    if (lazy_pending[i].ireg == IREG_pc) {
+        codegen_reg_pc_imm_stored = 1;
+        codegen_reg_pc_imm        = lazy_pending[i].imm;
+    }
     lazy_pending_remove(i);
 }
 

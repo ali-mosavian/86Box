@@ -87,6 +87,9 @@ static void *codegen_link_rout;
 static void *codegen_link_dyn_rout;
 /*The block epilogue that returns X0 as it is*/
 static void *codegen_link_miss_rout;
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+static void *codegen_link_chain_rout;
+#        endif
 /*Exits emitted so far for the block being compiled; each gets its own slot*/
 static int link_site;
 int        codegen_link_entry_offset;
@@ -2603,6 +2606,7 @@ _Static_assert(offsetof(codegen_link_slot_t, set) == 86 && offsetof(codegen_link
   The new slot record is stored in pairs where the routine loads pairs, so
   each of the routine's loads reads from one store.*/
 _Static_assert(sizeof(codegen_link_slot_t) == 104, "a cache record's offset is its number times 13 times 8");
+
 /*X1 = the cache's record for W2 = cs + pc, X15 = its entry, and the flags of
   its key against X4 = pc | cs << 32*/
 static void
@@ -2618,6 +2622,51 @@ link_cache_lookup(codeblock_t *block)
     host_arm64_LDP_IMM_X(block, REG_X6, REG_X15, REG_X1, LINK_SLOT(exit_pc));
     host_arm64_CMPX_REG(block, REG_X6, REG_X4);
 }
+
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+_Static_assert(offsetof(codegen_link_chain_t, dirty_mask) == 8, "a chain's entry and dirty_mask are loaded as a pair");
+
+/*A chain's tests (codegen_link.h). In - X0 = the exit's chain. Back to the
+  exit with X15 = where it jumps if they pass, as the link routine comes
+  back; else on into that with the exit's slot. The target's dirty bits
+  first: a chain with no target fails there.*/
+static void
+build_link_chain_routine(codeblock_t *block)
+{
+    const uintptr_t irq = (uintptr_t) &cpu_events.irq;
+    uint32_t       *miss[4];
+    uint32_t       *irq_none;
+
+    codegen_alloc(block, 96);
+    codegen_link_chain_rout = &block_write_data[block_pos];
+    host_arm64_LDP_IMM_X(block, REG_X15, REG_X16, REG_X0, 0);
+    host_arm64_LDR_IMM_X(block, REG_X17, REG_X0, offsetof(codegen_link_chain_t, page_mask));
+    host_arm64_LDR_IMM_W(block, REG_W7, REG_CPUSTATE, rep_state_offset(&cpu_state.link_epoch));
+    host_arm64_LDR_IMM_X(block, REG_X16, REG_X16, 0);
+    host_arm64_LDR_IMM_W(block, REG_W8, REG_CPUSTATE, rep_state_offset(&cpu_state.link_cycles_min));
+    host_arm64_TSTX_REG(block, REG_X16, REG_X17);
+    miss[0] = host_arm64_BNE_SHORT_(block);
+    host_arm64_LDR_IMM_W(block, REG_W14, REG_CPUSTATE, rep_state_offset(&cpu_state._cycles));
+    if (host_arm64_ADRP_in_range(irq))
+        host_arm64_ADRP(block, REG_X9, irq);
+    else
+        host_arm64_MOVX_IMM(block, REG_X9, irq & ~(uintptr_t) 0xfff);
+    miss[1] = host_arm64_CBZ_SHORT_(block, REG_X7);
+    host_arm64_LDRB_IMM_W(block, REG_W9, REG_X9, irq & 0xfff);
+    host_arm64_CMP_REG(block, REG_W14, REG_W8);
+    miss[2] = host_arm64_BLE_SHORT_(block);
+    /*With IF clear one waits*/
+    irq_none = host_arm64_CBZ_SHORT_(block, REG_X9);
+    host_arm64_LDRH_IMM(block, REG_W10, REG_CPUSTATE, rep_state_offset(&cpu_state.flags));
+    miss[3] = host_arm64_TBNZ_SHORT_(block, REG_X10, 9);
+    host_arm64_short_branch_set_offset(irq_none, &block_write_data[block_pos]);
+    host_arm64_RET(block, REG_X30);
+    for (int c = 0; c < 4; c++)
+        host_arm64_short_branch_set_offset(miss[c], &block_write_data[block_pos]);
+    host_arm64_LDR_IMM_X(block, REG_X0, REG_X0, offsetof(codegen_link_chain_t, slot));
+    host_arm64_jump(block, (uintptr_t) codegen_link_rout);
+}
+#        endif
 
 static void
 build_link_set_routine(codeblock_t *block)
@@ -2878,6 +2927,9 @@ codegen_backend_init(void)
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     build_link_routine(block);
     build_link_set_routine(block);
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    build_link_chain_routine(block);
+#        endif
 #    endif
 
     codegen_allocator_written(block_write_data, block_pos);
@@ -3009,17 +3061,65 @@ codegen_backend_prologue(codeblock_t *block)
   a miss. Each exit has a slot of its own, so the block's end and its taken
   branches do not take turns filling the same one; a block with more exits
   than slots shares them from the first again.*/
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+/*The block's chain entry (codegen_link.h): the tests an exit leaves to the
+  target, then its link entry; failing one, back to the loop, which deals
+  with written code and compiles a block entered with another TOP for any.
+  None for a block with code on a second page.*/
 static void
-codegen_link_exit_to(codeblock_t *block, void *rout)
+codegen_link_chain_entry_emit(codeblock_t *block)
 {
-    codegen_link_slot_t *slot = &codegen_link_slots[get_block_nr(block)][link_site++ % CODEGEN_LINK_SLOTS];
+    uint64_t *dirty_mask2 = codegen_link_chain_dirty2(block);
+    uint32_t *other[2];
+    int       nr_other = 0;
+
+    if (block->page_mask2 && !dirty_mask2)
+        return;
+    if (!block->page_mask2 && !(block->flags & CODEBLOCK_STATIC_TOP))
+        return;
+    codegen_alloc(block, 112);
+    codegen_link_chain_entry(&block_write_data[block_pos], dirty_mask2, block->page_mask2);
+    if (dirty_mask2) {
+        host_arm64_MOVX_IMM(block, REG_X16, (uintptr_t) dirty_mask2);
+        host_arm64_MOVX_IMM(block, REG_X17, block->page_mask2);
+        host_arm64_LDR_IMM_X(block, REG_X16, REG_X16, 0);
+        host_arm64_TSTX_REG(block, REG_X16, REG_X17);
+        other[nr_other++] = host_arm64_BNE_SHORT_(block);
+    }
+    if (block->flags & CODEBLOCK_STATIC_TOP) {
+        host_arm64_LDR_IMM_W(block, REG_W16, REG_CPUSTATE, (uintptr_t) &cpu_state.TOP - (uintptr_t) &cpu_state);
+        host_arm64_AND_IMM(block, REG_W16, REG_W16, 7);
+        host_arm64_CMP_IMM(block, REG_W16, block->TOP);
+        other[nr_other++] = host_arm64_BNE_SHORT_(block);
+    }
+    host_arm64_jump(block, (uintptr_t) &block->data[BLOCK_START + codegen_link_entry_offset]);
+    for (int c = 0; c < nr_other; c++)
+        host_arm64_short_branch_set_offset(other[c], &block_write_data[block_pos]);
+    host_arm64_jump(block, (uintptr_t) codegen_exit_rout);
+}
+#        endif
+
+/*chain: the flush before this exit stored an immediate to cpu_state.pc*/
+static void
+codegen_link_exit_to(codeblock_t *block, void *rout, int chain)
+{
+    const int site = link_site++;
+    uintptr_t rec  = (uintptr_t) &codegen_link_slots[get_block_nr(block)][site % CODEGEN_LINK_SLOTS];
 
     codegen_alloc(block, 48);
-    if (host_arm64_ADRP_in_range((uintptr_t) slot)) {
-        host_arm64_ADRP(block, REG_X0, (uintptr_t) slot);
-        host_arm64_ADDX_IMM(block, REG_X0, REG_X0, (uintptr_t) slot & 0xfff);
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+    /*By its chain (codegen_link.h); a target on another page never chains*/
+    if (chain && (site < CODEGEN_LINK_CHAIN_SITES) && !(((cs + codegen_reg_pc_imm) ^ block->pc) & ~0xfff)) {
+        rec  = (uintptr_t) &codegen_link_chain[get_block_nr(block) * CODEGEN_LINK_CHAIN_SITES + site];
+        rout = codegen_link_chain_rout;
+        codegen_link_chain_site(site, codegen_reg_pc_imm);
+    }
+#        endif
+    if (host_arm64_ADRP_in_range(rec)) {
+        host_arm64_ADRP(block, REG_X0, rec);
+        host_arm64_ADDX_IMM(block, REG_X0, REG_X0, rec & 0xfff);
     } else
-        host_arm64_MOVX_IMM(block, REG_X0, (uint64_t) (uintptr_t) slot);
+        host_arm64_MOVX_IMM(block, REG_X0, rec);
     /*The routine returns on a hit with X15 = the entry: each exit jumps from
       a branch of its own, which the host predicts by that exit's targets*/
     host_arm64_call(block, rout);
@@ -3028,7 +3128,7 @@ codegen_link_exit_to(codeblock_t *block, void *rout)
 void
 codegen_link_exit(codeblock_t *block)
 {
-    codegen_link_exit_to(block, codegen_link_rout);
+    codegen_link_exit_to(block, codegen_link_rout, codegen_reg_pc_imm_stored);
 }
 #    endif
 
@@ -3037,7 +3137,11 @@ codegen_backend_epilogue(codeblock_t *block)
 {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     if (codegen_block_link) {
-        codegen_link_exit_to(block, codegen_exit_dynamic ? codegen_link_dyn_rout : codegen_link_rout);
+        codegen_link_exit_to(block, codegen_exit_dynamic ? codegen_link_dyn_rout : codegen_link_rout,
+                             !codegen_exit_dynamic && codegen_reg_pc_imm_stored);
+#        ifdef CODEGEN_BACKEND_HAS_LINK_CHAIN
+        codegen_link_chain_entry_emit(block);
+#        endif
         codegen_lazy_stubs_emit(block);
         codegen_allocator_written(block_write_data, block_pos);
         codegen_allocator_clean_blocks(block->head_mem_block);

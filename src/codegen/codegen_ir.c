@@ -1027,6 +1027,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
         int at_cold = 0;
 #endif
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+        codegen_reg_pc_imm_stored = 0;
+#endif
 
         codegen_reg_set_uop(c);
 
@@ -1080,6 +1083,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                 uop_dest = &ir->uops[uop_dest->jump_list_next];
                 codegen_set_jump_dest(block, uop_dest->p);
             }
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+            codegen_reg_pc_imm_stored = 0;
+#endif
         }
 
         if ((uop->type & UOP_MASK) == UOP_INVALID)
@@ -1213,6 +1219,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
         }
     }
 
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+    codegen_reg_pc_imm_stored = 0;
+#endif
     codegen_reg_flush_invalidate(ir, block);
 
     if (jump_target_at_end != -1) {
@@ -1224,6 +1233,9 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
                 break;
             uop_dest = &ir->uops[uop_dest->jump_list_next];
         }
+#ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
+        codegen_reg_pc_imm_stored = 0;
+#endif
     }
 
     codegen_backend_epilogue(block);

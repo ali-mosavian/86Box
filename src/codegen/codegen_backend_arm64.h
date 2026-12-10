@@ -89,6 +89,9 @@ void codegen_lazy_stubs_emit(codeblock_t *block);
    since the last full check (cpu_state.link_epoch), skips the checks of what
    only C changes (build_link_routine()). */
 #    define CODEGEN_BACKEND_HAS_LINK_SHORT
+/* An exit that always leaves with the same pc for a block on its own block's
+   first page jumps there itself, past the link routine (codegen_link.h). */
+#    define CODEGEN_BACKEND_HAS_LINK_CHAIN
 /* A block whose bytes writes do not track (CODEBLOCK_CHECKED) starts with a
    compare of those bytes with memory, which every entry, the dispatcher's
    and a link's, goes through (codegen_entry_check). A backend without it
