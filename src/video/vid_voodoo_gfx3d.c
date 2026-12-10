@@ -292,7 +292,7 @@ operand_of(gfx3d_source_t source, int alpha)
     return o;
 }
 
-/* A TMU's texel as it is, 0 * c + texel as TEXTUREMODE_LOCAL has it, so that no factor or flip changes it. */
+/* A texel as it is, 0 * c + texel, so that no factor or flip changes it. */
 static gfx3d_combine_t
 texel_as_is(void)
 {
@@ -323,29 +323,27 @@ tmu_factor(int mselect, gfx3d_source_t other)
     }
 }
 
-/* A TMU's colour combine (shift 12 of textureMode) or alpha combine (shift 21). TMU1, the last, takes 0 for its
-   other and never inverts, as voodoo_tmu_fetch_and_blend() draws it. */
+/* A TMU's colour combine (shift TMU_COMBINE_RGB of textureMode) or alpha combine (TMU_COMBINE_ALPHA), as
+   voodoo_tmu_combine() draws it. The last stage takes 0 for its other. */
 static gfx3d_combine_t
 tmu_combine(uint32_t mode, int shift, int last)
 {
     const gfx3d_source_t other = last ? GFX3D_SOURCE_ZERO : GFX3D_SOURCE_NEXT_STAGE;
+    const uint32_t       bits  = mode >> shift;
     gfx3d_combine_t      c;
 
-    /* TMU1 keeps its texel unless it subtracts it */
-    if (last && !((mode >> (shift + 1)) & 1))
-        return texel_as_is();
     memset(&c, 0, sizeof(c));
-    if (!((mode >> shift) & 1))
+    if (!(bits & TMU_COMBINE_ZERO_OTHER))
         c.a.source = other;
-    if ((mode >> (shift + 1)) & 1)
+    if (bits & TMU_COMBINE_SUB_CLOCAL)
         c.b.source = GFX3D_SOURCE_TEXEL;
-    c.c            = tmu_factor((mode >> (shift + 2)) & 7, other);
-    c.c.complement = !((mode >> (shift + 5)) & 1);
-    if ((mode >> (shift + 6)) & 1)
+    c.c            = tmu_factor((bits >> 2) & 7, other);
+    c.c.complement = !(bits & TMU_COMBINE_REVERSE_BLEND);
+    if (bits & TMU_COMBINE_ADD_CLOCAL)
         c.d.source = GFX3D_SOURCE_TEXEL;
-    else if ((mode >> (shift + 7)) & 1)
+    else if (bits & TMU_COMBINE_ADD_ALOCAL)
         c.d = operand_of(GFX3D_SOURCE_TEXEL, 1);
-    c.invert = !last && ((mode >> (shift + 8)) & 1);
+    c.invert = (bits & TMU_COMBINE_INVERT_OUTPUT) != 0;
     return c;
 }
 
@@ -655,24 +653,23 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
     fog_unit(params->fogMode, &c->fog);
     chroma_key_of(params->fbzMode, params->chromaKey, in.other, c);
     alpha_mask_of(params->fbzMode, in.alpha_other, c);
-    if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG)
+    if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG) {
+        /* the config word takes the combined texel's place */
         config_texture(g, voodoo, st);
-    else
-        for (unsigned int i = 0; i < st->textures; i++) {
-            texture_of(g, voodoo, params, tmus[i], &st->texture[i]);
-            st->perspective = st->perspective || (params->textureMode[tmus[i]] & TEXTUREMODE_TPERSP_ST);
-        }
-    if (st->textures < 2) {
-        /* a TMU that samples alone passes its texel on as it is */
         c->stage[0].rgb   = texel_as_is();
         c->stage[0].alpha = texel_as_is();
         return;
     }
-    for (int tmu = 0; tmu < 2; tmu++) {
-        c->stage[tmu].rgb   = tmu_combine(params->textureMode[tmu], 12, tmu == 1);
-        c->stage[tmu].alpha = tmu_combine(params->textureMode[tmu], 21, tmu == 1);
-        c->stage[tmu].flip  = trilinear_flip(params, tmu);
-        c->detail[tmu]      = detail_of(params, tmu);
+    for (unsigned int i = 0; i < st->textures; i++) {
+        const int tmu  = tmus[i];
+        const int last = i == st->textures - 1;
+
+        texture_of(g, voodoo, params, tmu, &st->texture[i]);
+        st->perspective   = st->perspective || (params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST);
+        c->stage[i].rgb   = tmu_combine(params->textureMode[tmu], TMU_COMBINE_RGB, last);
+        c->stage[i].alpha = tmu_combine(params->textureMode[tmu], TMU_COMBINE_ALPHA, last);
+        c->stage[i].flip  = trilinear_flip(params, tmu);
+        c->detail[i]      = detail_of(params, tmu);
     }
 }
 

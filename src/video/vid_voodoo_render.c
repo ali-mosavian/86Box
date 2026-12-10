@@ -315,14 +315,38 @@ voodoo_tmu_sampled(const voodoo_t *voodoo, const voodoo_params_t *params, int tm
     return !tmu0_only;
 }
 
-/*Whether a recompiled block draws the triangle: not with a sampled TMU's LOD dither (textureMode bit 4), which the
-  interpreter alone draws.*/
+/*Whether the recompiled blocks draw one channel of a sampled TMU's combine (shift TMU_COMBINE_RGB or _ALPHA) as the
+  interpreter does. They combine TMU0 in full when both TMUs are sampled, and TMU1 there only where it subtracts its
+  texel, never inverting it; a TMU they do not combine keeps its texel, right where its combine adds the texel to
+  nothing.*/
+static inline int
+voodoo_recompiled_combine(const voodoo_t *voodoo, const voodoo_params_t *params, int tmu, int shift)
+{
+    const uint32_t bits       = params->textureMode[tmu] >> shift;
+    const int      both       = voodoo_tmu_sampled(voodoo, params, 0) && voodoo_tmu_sampled(voodoo, params, 1);
+    const int      adds_texel = (bits & TMU_COMBINE_ADD_CLOCAL) || (shift == TMU_COMBINE_ALPHA && (bits & TMU_COMBINE_ADD_ALOCAL));
+
+    if (both && tmu == 0)
+        return 1;
+    if (bits & TMU_COMBINE_INVERT_OUTPUT)
+        return 0;
+    if (both && (bits & TMU_COMBINE_SUB_CLOCAL))
+        return 1;
+    return !(bits & TMU_COMBINE_SUB_CLOCAL) && adds_texel;
+}
+
+/*Whether a recompiled block draws the triangle: not with a sampled TMU's LOD dither (textureMode bit 4) or a combine
+  the blocks do not draw, which the interpreter alone draws.*/
 static inline int
 voodoo_recompiles(const voodoo_t *voodoo, const voodoo_params_t *params)
 {
-    for (int tmu = 0; tmu < 2; tmu++)
-        if ((params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER) && voodoo_tmu_sampled(voodoo, params, tmu))
+    for (int tmu = 0; tmu < 2; tmu++) {
+        if (!voodoo_tmu_sampled(voodoo, params, tmu))
+            continue;
+        if ((params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER) || !voodoo_recompiled_combine(voodoo, params, tmu, TMU_COMBINE_RGB)
+            || !voodoo_recompiled_combine(voodoo, params, tmu, TMU_COMBINE_ALPHA))
             return 0;
+    }
     return 1;
 }
 
@@ -613,233 +637,90 @@ voodoo_detail_factor(const voodoo_params_t *params, const voodoo_state_t *state,
     return (factor > params->detail_max[tmu]) ? params->detail_max[tmu] : factor;
 }
 
-/*Perform texture fetch and blending for both TMUs*/
+/*A TMU's tc_mselect or tca_mselect, local being the channel's own texel value.*/
+static inline int
+voodoo_tmu_factor(const voodoo_params_t *params, const voodoo_state_t *state, int tmu, int mselect, int local, int other_a)
+{
+    switch (mselect) {
+        case TC_MSELECT_CLOCAL:
+            return local;
+        case TC_MSELECT_AOTHER:
+            return other_a;
+        case TC_MSELECT_ALOCAL:
+            return state->tex_a[tmu];
+        case TC_MSELECT_DETAIL:
+            return voodoo_detail_factor(params, state, tmu);
+        case TC_MSELECT_LOD_FRAC:
+            return state->lod_frac[tmu];
+        default: /*zero and the reserved ones*/
+            return 0;
+    }
+}
+
+/*One channel of a TMU's combine, the colour's at textureMode bit 12 or the alpha's at 21:
+  ((zero_other ? 0 : other) - (sub_clocal ? local : 0)) * (factor + 1) >> 8 plus local or local alpha, clamped, then
+  inverted. The factor is complemented unless reverse_blend, the other way round at a trilinear TMU's odd LOD.*/
+static inline int
+voodoo_tmu_combine_channel(const voodoo_params_t *params, const voodoo_state_t *state, int tmu, int shift, int other, int other_a, int local)
+{
+    const uint32_t bits   = params->textureMode[tmu] >> shift;
+    const int      odd    = (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR) && (state->lod & 1);
+    int            factor = voodoo_tmu_factor(params, state, tmu, (bits >> 2) & 7, local, other_a);
+    int            v      = (bits & TMU_COMBINE_ZERO_OTHER) ? 0 : other;
+
+    if (bits & TMU_COMBINE_SUB_CLOCAL)
+        v -= local;
+    if ((!(bits & TMU_COMBINE_REVERSE_BLEND)) != odd)
+        factor ^= 0xff;
+    v = (v * (factor + 1)) >> 8;
+    if (bits & TMU_COMBINE_ADD_CLOCAL)
+        v += local;
+    else if (bits & TMU_COMBINE_ADD_ALOCAL)
+        v += state->tex_a[tmu];
+    v = CLAMP(v);
+    return (bits & TMU_COMBINE_INVERT_OUTPUT) ? (v ^ 0xff) : v;
+}
+
+/*A TMU's combine of its fetched texel with the unit upstream, other (B, G, R, A), in place.*/
+static inline void
+voodoo_tmu_combine(const voodoo_params_t *params, voodoo_state_t *state, int tmu, const int other[4])
+{
+    const int r = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[2], other[3], state->tex_r[tmu]);
+    const int g = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[1], other[3], state->tex_g[tmu]);
+    const int b = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[0], other[3], state->tex_b[tmu]);
+    const int a = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_ALPHA, other[3], other[3], state->tex_a[tmu]);
+
+    state->tex_r[tmu] = r;
+    state->tex_g[tmu] = g;
+    state->tex_b[tmu] = b;
+    state->tex_a[tmu] = a;
+}
+
+/*The texture colour of a pixel, in tex_r[0] to tex_a[0]: each TMU the pipeline samples combines its texel with the
+  unit upstream, TMU1, the last, with 0, and TMU0 with TMU1's result, or 0 on a board with one TMU. A TMU0 that is
+  not sampled passes TMU1's result on as it is (TEXTUREMODE_PASSTHROUGH); one sampled alone takes no other.*/
 static inline void
 voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x, int y)
 {
-    int r;
-    int g;
-    int b;
-    int a;
-    int c_reverse;
-    int a_reverse;
-#if 0
-    int c_reverse1;
-    int a_reverse1;
-#endif
-    int factor_r = 0;
-    int factor_g = 0;
-    int factor_b = 0;
-    int factor_a = 0;
+    int other[4] = { 0, 0, 0, 0 };
 
-    voodoo_tmu_fetch(voodoo, params, state, 1, x, y);
-
-    /*TMU1 blends with its own reverse blend bits*/
-    if ((params->textureMode[1] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
-        c_reverse = tc_reverse_blend_1;
-        a_reverse = tca_reverse_blend_1;
+    if (voodoo_tmu_sampled(voodoo, params, 1)) {
+        voodoo_tmu_fetch(voodoo, params, state, 1, x, y);
+        voodoo_tmu_combine(params, state, 1, other);
+        other[0] = state->tex_b[1];
+        other[1] = state->tex_g[1];
+        other[2] = state->tex_r[1];
+        other[3] = state->tex_a[1];
+    }
+    if (voodoo_tmu_sampled(voodoo, params, 0)) {
+        voodoo_tmu_fetch(voodoo, params, state, 0, x, y);
+        voodoo_tmu_combine(params, state, 0, other);
     } else {
-        c_reverse = !tc_reverse_blend_1;
-        a_reverse = !tca_reverse_blend_1;
+        state->tex_b[0] = other[0];
+        state->tex_g[0] = other[1];
+        state->tex_r[0] = other[2];
+        state->tex_a[0] = other[3];
     }
-#if 0
-    c_reverse1 = c_reverse;
-    a_reverse1 = a_reverse;
-#endif
-    if (tc_sub_clocal_1) {
-        switch (tc_mselect_1) {
-            case TC_MSELECT_ZERO:
-                factor_r = factor_g = factor_b = 0;
-                break;
-            case TC_MSELECT_CLOCAL:
-                factor_r = state->tex_r[1];
-                factor_g = state->tex_g[1];
-                factor_b = state->tex_b[1];
-                break;
-            case TC_MSELECT_AOTHER:
-                factor_r = factor_g = factor_b = 0;
-                break;
-            case TC_MSELECT_ALOCAL:
-                factor_r = factor_g = factor_b = state->tex_a[1];
-                break;
-            case TC_MSELECT_DETAIL:
-                factor_r = factor_g = factor_b = voodoo_detail_factor(params, state, 1);
-                break;
-            case TC_MSELECT_LOD_FRAC:
-                factor_r = factor_g = factor_b = state->lod_frac[1];
-                break;
-
-            default:
-                break;
-        }
-        if (!c_reverse) {
-            r = (-state->tex_r[1] * (factor_r + 1)) >> 8;
-            g = (-state->tex_g[1] * (factor_g + 1)) >> 8;
-            b = (-state->tex_b[1] * (factor_b + 1)) >> 8;
-        } else {
-            r = (-state->tex_r[1] * ((factor_r ^ 0xff) + 1)) >> 8;
-            g = (-state->tex_g[1] * ((factor_g ^ 0xff) + 1)) >> 8;
-            b = (-state->tex_b[1] * ((factor_b ^ 0xff) + 1)) >> 8;
-        }
-        if (tc_add_clocal_1) {
-            r += state->tex_r[1];
-            g += state->tex_g[1];
-            b += state->tex_b[1];
-        } else if (tc_add_alocal_1) {
-            r += state->tex_a[1];
-            g += state->tex_a[1];
-            b += state->tex_a[1];
-        }
-        state->tex_r[1] = CLAMP(r);
-        state->tex_g[1] = CLAMP(g);
-        state->tex_b[1] = CLAMP(b);
-    }
-    if (tca_sub_clocal_1) {
-        switch (tca_mselect_1) {
-            case TCA_MSELECT_ZERO:
-                factor_a = 0;
-                break;
-            case TCA_MSELECT_CLOCAL:
-                factor_a = state->tex_a[1];
-                break;
-            case TCA_MSELECT_AOTHER:
-                factor_a = 0;
-                break;
-            case TCA_MSELECT_ALOCAL:
-                factor_a = state->tex_a[1];
-                break;
-            case TCA_MSELECT_DETAIL:
-                factor_a = voodoo_detail_factor(params, state, 1);
-                break;
-            case TCA_MSELECT_LOD_FRAC:
-                factor_a = state->lod_frac[1];
-                break;
-
-            default:
-                break;
-        }
-        if (!a_reverse)
-            a = (-state->tex_a[1] * (factor_a + 1)) >> 8;
-        else
-            a = (-state->tex_a[1] * ((factor_a ^ 0xff) + 1)) >> 8;
-        if (tca_add_clocal_1 || tca_add_alocal_1)
-            a += state->tex_a[1];
-        state->tex_a[1] = CLAMP(a);
-    }
-
-    voodoo_tmu_fetch(voodoo, params, state, 0, x, y);
-
-    if ((params->textureMode[0] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
-        c_reverse = tc_reverse_blend;
-        a_reverse = tca_reverse_blend;
-    } else {
-        c_reverse = !tc_reverse_blend;
-        a_reverse = !tca_reverse_blend;
-    }
-
-    if (!tc_zero_other) {
-        r = state->tex_r[1];
-        g = state->tex_g[1];
-        b = state->tex_b[1];
-    } else
-        r = g = b = 0;
-    if (tc_sub_clocal) {
-        r -= state->tex_r[0];
-        g -= state->tex_g[0];
-        b -= state->tex_b[0];
-    }
-    switch (tc_mselect) {
-        case TC_MSELECT_ZERO:
-            factor_r = factor_g = factor_b = 0;
-            break;
-        case TC_MSELECT_CLOCAL:
-            factor_r = state->tex_r[0];
-            factor_g = state->tex_g[0];
-            factor_b = state->tex_b[0];
-            break;
-        case TC_MSELECT_AOTHER:
-            factor_r = factor_g = factor_b = state->tex_a[1];
-            break;
-        case TC_MSELECT_ALOCAL:
-            factor_r = factor_g = factor_b = state->tex_a[0];
-            break;
-        case TC_MSELECT_DETAIL:
-            factor_r = factor_g = factor_b = voodoo_detail_factor(params, state, 0);
-            break;
-        case TC_MSELECT_LOD_FRAC:
-            factor_r = factor_g = factor_b = state->lod_frac[0];
-            break;
-
-        default:
-            break;
-    }
-    if (!c_reverse) {
-        r = (r * (factor_r + 1)) >> 8;
-        g = (g * (factor_g + 1)) >> 8;
-        b = (b * (factor_b + 1)) >> 8;
-    } else {
-        r = (r * ((factor_r ^ 0xff) + 1)) >> 8;
-        g = (g * ((factor_g ^ 0xff) + 1)) >> 8;
-        b = (b * ((factor_b ^ 0xff) + 1)) >> 8;
-    }
-    if (tc_add_clocal) {
-        r += state->tex_r[0];
-        g += state->tex_g[0];
-        b += state->tex_b[0];
-    } else if (tc_add_alocal) {
-        r += state->tex_a[0];
-        g += state->tex_a[0];
-        b += state->tex_a[0];
-    }
-
-    if (!tca_zero_other)
-        a = state->tex_a[1];
-    else
-        a = 0;
-    if (tca_sub_clocal)
-        a -= state->tex_a[0];
-    switch (tca_mselect) {
-        case TCA_MSELECT_ZERO:
-            factor_a = 0;
-            break;
-        case TCA_MSELECT_CLOCAL:
-            factor_a = state->tex_a[0];
-            break;
-        case TCA_MSELECT_AOTHER:
-            factor_a = state->tex_a[1];
-            break;
-        case TCA_MSELECT_ALOCAL:
-            factor_a = state->tex_a[0];
-            break;
-        case TCA_MSELECT_DETAIL:
-            factor_a = voodoo_detail_factor(params, state, 0);
-            break;
-        case TCA_MSELECT_LOD_FRAC:
-            factor_a = state->lod_frac[0];
-            break;
-
-        default:
-            break;
-    }
-    if (a_reverse)
-        a = (a * ((factor_a ^ 0xff) + 1)) >> 8;
-    else
-        a = (a * (factor_a + 1)) >> 8;
-    if (tca_add_clocal || tca_add_alocal)
-        a += state->tex_a[0];
-
-    state->tex_r[0] = CLAMP(r);
-    state->tex_g[0] = CLAMP(g);
-    state->tex_b[0] = CLAMP(b);
-    state->tex_a[0] = CLAMP(a);
-
-    if (tc_invert_output) {
-        state->tex_r[0] ^= 0xff;
-        state->tex_g[0] ^= 0xff;
-        state->tex_b[0] ^= 0xff;
-    }
-    if (tca_invert_output)
-        state->tex_a[0] ^= 0xff;
 }
 
 /*Register state the recompilers bake into a block besides the mode registers, part of the block cache key.*/
@@ -1292,22 +1173,8 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     dest_b |= (dest_b >> 5);
                     dest_a = voodoo_dest_alpha(params, params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x]);
 
-                    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
-                        if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
-                            /*TMU0 only sampling local colour or only one TMU, only sample TMU0*/
-                            voodoo_tmu_fetch(voodoo, params, state, 0, x, real_y);
-                        } else if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH) {
-                            /*TMU0 in pass-through mode, only sample TMU1*/
-                            voodoo_tmu_fetch(voodoo, params, state, 1, x, real_y);
-
-                            state->tex_r[0] = state->tex_r[1];
-                            state->tex_g[0] = state->tex_g[1];
-                            state->tex_b[0] = state->tex_b[1];
-                            state->tex_a[0] = state->tex_a[1];
-                        } else {
-                            voodoo_tmu_fetch_and_blend(voodoo, params, state, x, real_y);
-                        }
-                    }
+                    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED)
+                        voodoo_tmu_fetch_and_blend(voodoo, params, state, x, real_y);
 
                     if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG) {
                         state->tex_r[0] = (voodoo->tmuConfig >> 16) & 0xff;

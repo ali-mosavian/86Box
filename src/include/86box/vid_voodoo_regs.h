@@ -649,6 +649,16 @@ enum {
 #define TEXTUREMODE_LOCAL_MASK  0x00643000
 #define TEXTUREMODE_LOCAL       0x00241000
 
+/* textureMode's colour combine starts at bit 12 and its alpha combine at bit 21, each laid out alike. */
+#define TMU_COMBINE_RGB           12
+#define TMU_COMBINE_ALPHA         21
+#define TMU_COMBINE_ZERO_OTHER    (1 << 0)
+#define TMU_COMBINE_SUB_CLOCAL    (1 << 1)
+#define TMU_COMBINE_REVERSE_BLEND (1 << 5)
+#define TMU_COMBINE_ADD_CLOCAL    (1 << 6)
+#define TMU_COMBINE_ADD_ALOCAL    (1 << 7)
+#define TMU_COMBINE_INVERT_OUTPUT (1 << 8)
+
 #define SLI_ENABLED             (voodoo->set && voodoo->set->nr_cards > 1 && (voodoo->fbiInit1 & FBIINIT1_SLI_ENABLE))
 #define TRIPLE_BUFFER           ((voodoo->fbiInit2 & 0x10) || (voodoo->fbiInit5 & 0x600) == 0x400)
 

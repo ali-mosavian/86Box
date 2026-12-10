@@ -95,8 +95,15 @@ established.
   filtering. The bilinear taps then repeat, so at the mirror's edge they
   read the last texel and the first. gfx3d's `GFX3D_WRAP_MIRROR_COMPLEMENT`
   does the same; point sampling equals a true mirror.
-- TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
-  uncombined. Only the two-TMU path runs each TMU's combine.
+- TMU combine. Every TMU combines its texel with the unit upstream by
+  all nine bits of its colour and alpha combine (Voodoo2 spec,
+  textureMode). TMU1, the last, takes 0 for that input; TMU0 takes
+  TMU1's result, or 0 on a one-TMU board. A TMU0 that is not sampled
+  (pass-through) passes TMU1's result on. The renderer combined TMU1
+  only where it subtracts its texel, never inverted it, and left a TMU
+  that samples alone uncombined; gfx3d mapped the same. tdglide's
+  texcomb suite showed it: Glide's ZERO on an unused TMU1 still reached
+  TMU0's other, and an inverted LOCAL drew the texel.
 - Texture cache. A texture is decoded to ARGB once and taken again while
   each level's address, its layout and format bits of tLOD and
   textureMode, and the table it decoded through (the palette or the
@@ -491,6 +498,10 @@ the layout and both orders.
   drops, as the interpreter does.
 - Neither recompiler dithers the LOD. A triangle whose sampled TMU has
   textureMode bit 4 is drawn by the interpreter.
+- The recompilers combine TMU0 in full only when both TMUs sample,
+  TMU1 there only where it subtracts its texel and never inverted, and
+  otherwise keep the texel. The interpreter draws a triangle whose
+  sampled TMU's combine is none of those.
 
 ## Verification
 

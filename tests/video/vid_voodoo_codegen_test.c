@@ -49,6 +49,7 @@
 #define TRI_HEIGHT 16
 #define TRI_PIXELS (TRI_WIDTH * TRI_HEIGHT / 2)
 #define TEXTUREMODE_BILINEAR 6 /*minification and magnification filters*/
+#define TMU_TEXEL            (1 | (1 << 6)) /*a TMU combine of zero_other and add_clocal: its texel*/
 
 static int failures;
 
@@ -433,7 +434,7 @@ test_reserved_texture_factor_is_zero(voodoo_t *voodoo)
     params.fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
     for (int mselect = 6; mselect < 8; mselect++) {
         params.textureMode[0] = TEXTUREMODE_BILINEAR | (mselect << 23);
-        params.textureMode[1] = TEXTUREMODE_BILINEAR;
+        params.textureMode[1] = TEXTUREMODE_BILINEAR | (TMU_TEXEL << 12) | (TMU_TEXEL << 21);
         CHECK(recompiled_mismatches(voodoo, &params) == 0);
         params.textureMode[0] = TEXTUREMODE_BILINEAR | (mselect << 14);
         CHECK(recompiled_mismatches(voodoo, &params) == 0);
@@ -486,9 +487,9 @@ test_tmu1_alpha_combine_takes_texel_alpha(voodoo_t *voodoo)
     params.textureMode[0] = 1 | (TMU_PASS_OTHER << 12); /*perspective*/
     params.textureMode[1] = 1 | (color << 12) | (alpha << 21);
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
-    params.textureMode[1] = 1 | (alpha << 21);
+    params.textureMode[1] = 1 | (TMU_TEXEL << 12) | (alpha << 21);
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
-    params.textureMode[1] = 1 | ((1 << 1) << 21); /*0 - alpha*/
+    params.textureMode[1] = 1 | (TMU_TEXEL << 12) | ((1 << 1) << 21); /*0 - alpha*/
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
     for (int tmu = 0; tmu < 2; tmu++)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
@@ -635,6 +636,110 @@ test_tmu_config_takes_the_texel(voodoo_t *voodoo)
     }
     voodoo->trexInit1[0] = 0;
     voodoo->tmuConfig    = 0;
+}
+
+/* One channel of a TMU's combine, from its nine textureMode bits (colour at 12, alpha at 21), as the Voodoo2 spec
+   gives it: ((zero_other ? 0 : other) - (sub_clocal ? local : 0)) * (factor + 1) >> 8, the factor complemented
+   unless reverse_blend, plus local or local alpha, clamped, then inverted. Only the factors that need no LOD. */
+static int
+tmu_combined(uint32_t bits, int other, int local, int other_a, int local_a)
+{
+    const int mselect = (bits >> 2) & 7;
+    int       factor  = (mselect == TC_MSELECT_CLOCAL) ? local : ((mselect == TC_MSELECT_AOTHER) ? other_a : ((mselect == TC_MSELECT_ALOCAL) ? local_a : 0));
+    int       v       = (bits & 1) ? 0 : other;
+
+    if (bits & (1 << 1))
+        v -= local;
+    if (!(bits & (1 << 5)))
+        factor ^= 0xff;
+    v = (v * (factor + 1)) >> 8;
+    if (bits & (1 << 6))
+        v += local;
+    else if (bits & (1 << 7))
+        v += local_a;
+    v = (v < 0) ? 0 : ((v > 255) ? 255 : v);
+    return (bits & (1 << 8)) ? (v ^ 0xff) : v;
+}
+
+/* A TMU's combine over its texel (local) and the unit upstream (other), as ARGB. */
+static uint32_t
+tmu_combined_texel(uint32_t mode, uint32_t other, uint32_t local)
+{
+    const uint32_t rgb   = (mode >> 12) & 0x1ff;
+    const uint32_t alpha = (mode >> 21) & 0x1ff;
+    const int      oa    = (int) (other >> 24);
+    const int      la    = (int) (local >> 24);
+    uint32_t       out   = (uint32_t) tmu_combined(alpha, oa, la, oa, la) << 24;
+
+    for (int shift = 0; shift < 24; shift += 8)
+        out |= (uint32_t) tmu_combined(rgb, (int) ((other >> shift) & 0xff), (int) ((local >> shift) & 0xff), oa, la) << shift;
+    return out;
+}
+
+/* Every TMU combines its texel with the unit upstream, 0 for the last one, by all nine bits of its colour and alpha
+   combine, whichever TMUs a triangle samples: TMU0 on a one-TMU board, TMU1 through a TMU0 that passes it on, TMU0
+   over a TMU1 that passes its texel, and TMU1 under a TMU0 that inverts it. Each pattern of the bits but the LOD
+   factors, the same for colour and alpha; the texture colour and alpha written as they are. The interpreter combined
+   TMU1 only where it subtracts its texel and never inverted it, and a TMU that sampled alone not at all; the
+   recompilers drew the same. Both adds at once is left out. */
+static void
+test_tmu_combine(voodoo_t *voodoo)
+{
+    static const uint32_t texel[2] = { 0xa0306090, 0x60c0a080 };
+    static const uint32_t invert   = 1 << 8;
+    voodoo_params_t       params;
+
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int i = 0; i < TEX_WORDS; i++)
+            voodoo->texture_cache[tmu][0].data[i] = texel[tmu];
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_TEX | (1 << 2) | FBZCP_TEXTURE_ENABLED; /*texture colour and alpha*/
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    for (int arrangement = 0; arrangement < 4; arrangement++)
+        for (uint32_t bits = 0; bits < 0x200; bits++) {
+            const uint32_t mode = 1 | (bits << 12) | (bits << 21); /*perspective*/
+            uint32_t       want;
+
+            if (((bits >> 2) & 7) > TC_MSELECT_ALOCAL || (bits & 0xc0) == 0xc0)
+                continue;
+            voodoo->dual_tmus = arrangement != 0;
+            switch (arrangement) {
+                case 0: /*TMU0 on a one-TMU board*/
+                    params.textureMode[0] = mode;
+                    params.textureMode[1] = 0;
+                    want                  = tmu_combined_texel(mode, 0, texel[0]);
+                    break;
+                case 1: /*TMU1 through a pass-through TMU0*/
+                    params.textureMode[0] = 1;
+                    params.textureMode[1] = mode;
+                    want                  = tmu_combined_texel(mode, 0, texel[1]);
+                    break;
+                case 2: /*TMU0 over a TMU1 that passes its texel*/
+                    params.textureMode[0] = mode;
+                    params.textureMode[1] = 1 | (TMU_TEXEL << 12) | (TMU_TEXEL << 21);
+                    want                  = tmu_combined_texel(mode, texel[1], texel[0]);
+                    break;
+                default: /*TMU1 under a TMU0 that inverts it*/
+                    params.textureMode[0] = 1 | (invert << 12) | (invert << 21);
+                    params.textureMode[1] = mode;
+                    want                  = tmu_combined_texel(mode, 0, texel[1]) ^ 0xffffffff;
+                    break;
+            }
+            for (int recompiled = 0; recompiled < 2; recompiled++) {
+                const uint16_t colour = (uint16_t) ((((want >> 19) & 0x1f) << 11) | (((want >> 10) & 0x3f) << 5) | ((want >> 3) & 0x1f));
+
+                draw(voodoo, &params, recompiled);
+                if (pixel(voodoo, 0, TRI_HEIGHT - 1) != colour || (aux_pixel(voodoo, 0, TRI_HEIGHT - 1) & 0xff) != (want >> 24)) {
+                    fprintf(stderr, "TMU combine %d, bits %03x%s: %04x alpha %02x, want %04x alpha %02x\n", arrangement,
+                            bits, recompiled ? ", recompiled" : "", pixel(voodoo, 0, TRI_HEIGHT - 1),
+                            aux_pixel(voodoo, 0, TRI_HEIGHT - 1) & 0xff, colour, want >> 24);
+                    failures++;
+                }
+            }
+        }
+    voodoo->dual_tmus = 1;
+    for (int tmu = 0; tmu < 2; tmu++)
+        memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
 }
 
 /* TMU0 alone, point sampled without perspective, one texel a pixel along x (LOD 0) biased by bias quarter levels,
@@ -877,6 +982,7 @@ main(void)
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
     test_detail_factor(voodoo);
     test_tmu_config_takes_the_texel(voodoo);
+    test_tmu_combine(voodoo);
     test_lod_dither(voodoo);
     test_spans_cover_pixel_centres(voodoo);
     test_recompiled_pixel_counters(voodoo);

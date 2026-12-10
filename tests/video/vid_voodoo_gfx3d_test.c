@@ -2929,6 +2929,34 @@ check_sli(voodoo_t *voodoo, voodoo_gfx3d_t *g)
     free(expected);
 }
 
+/* Every TMU's combine by all nine bits of its colour and alpha combine but the LOD factors and both adds at once, the
+   same for each, whichever TMUs sample: TMU0 on a one-TMU board, TMU1 through a TMU0 that passes it on, TMU0 over a
+   TMU1 that passes its texel, and TMU1 under a TMU0 that inverts it. The lane mapped TMU1 only where it subtracts
+   its texel, never inverted it, and passed a TMU that samples alone on as it is. */
+static void
+check_tmu_combines(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    static const uint32_t texel  = 1 | (1 << 6); /*zero_other, add_clocal*/
+    static const uint32_t invert = 1 << 8;
+    voodoo_params_t       params;
+    char                  name[48];
+
+    for (int arrangement = 0; arrangement < 4; arrangement++)
+        for (uint32_t bits = 0; bits < 0x200; bits++) {
+            const uint32_t mode = (bits << 12) | (bits << 21) | 6;
+
+            if (((bits >> 2) & 7) > TC_MSELECT_ALOCAL || (bits & 0xc0) == 0xc0)
+                continue;
+            params_textured(&params);
+            voodoo->dual_tmus     = arrangement != 0;
+            params.textureMode[0] = (arrangement == 1) ? 6 : ((arrangement == 3) ? ((invert << 12) | (invert << 21) | 6) : mode);
+            params.textureMode[1] = (arrangement == 2) ? ((texel << 12) | (texel << 21) | 6) : mode;
+            sprintf(name, "tmu combine %d, bits %03x", arrangement, bits);
+            check(voodoo, g, name, &params);
+        }
+    voodoo->dual_tmus = 1;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3137,6 +3165,7 @@ main(int argc, char **argv)
     params.textureMode[0] = 1u << 21;
     params.textureMode[1] = (1u << 13) | (1u << 19);
     check(voodoo, g, "tmu1 add local alpha", &params);
+    check_tmu_combines(voodoo, g);
 
     /* the texture weighed by the alpha of colour 1, not by its colour */
     params_textured(&params);
