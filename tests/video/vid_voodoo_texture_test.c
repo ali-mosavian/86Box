@@ -6,10 +6,12 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the Voodoo's texture cache, included as C: an entry
- *          decoded once is only taken again while everything its decode
- *          read is the same, as the SST-1 decodes each texel as it
- *          samples it (spec 5.53 textureMode, 5.56 nccTable).
+ *          Tests of the Voodoo's texture cache and mip level layout,
+ *          included as C: an entry decoded once is only taken again
+ *          while everything its decode read is the same, as the SST-1
+ *          decodes each texel as it samples it (spec 5.53 textureMode,
+ *          5.56 nccTable); each level takes its size, a side at least
+ *          a texel, as Glide lays the levels out.
  *
  * Authors: Ali Mosavian
  *
@@ -237,6 +239,53 @@ test_level_base_moved(voodoo_t *voodoo)
     voodoo->params.tLOD[0] = (8 << 2) | (8 << 8);
 }
 
+/* Each mip level takes its width times its height in texels, a side halved below one texel kept at one, and the next
+   level starts there: an 8:1 texture ends in 4x1, 2x1 and 1x1 levels. Voodoo3's Glide 2 places its levels so (its
+   level size table, decompiled), as Voodoo Graphics' and Voodoo2's do and MAME lays them out. */
+static void
+test_small_levels_laid_out(voodoo_t *voodoo)
+{
+    static const struct {
+        int type;
+        void (*recalc)(voodoo_t *voodoo, int tmu);
+        const char *name;
+    } chips[] = {
+        { VOODOO_2, voodoo_recalc_tex12, "voodoo_recalc_tex12" },
+        { VOODOO_3, voodoo_recalc_tex3,  "voodoo_recalc_tex3"  },
+    };
+    static const int formats[] = { TEX_I8, TEX_R5G6B5 };
+    const int        type      = voodoo->type;
+
+    for (int c = 0; c < (int) (sizeof(chips) / sizeof(chips[0])); c++)
+        for (int aspect = 0; aspect < 4; aspect++)
+            for (int wider = 0; wider < 2; wider++)
+                for (int f = 0; f < 2; f++) {
+                    const int bytes  = (formats[f] & 8) ? 2 : 1;
+                    const int width  = wider ? 256 : 256 >> aspect;
+                    const int height = wider ? 256 >> aspect : 256;
+
+                    voodoo->type                  = chips[c].type;
+                    voodoo->params.tLOD[0]        = (aspect << 21) | (wider ? LOD_S_IS_WIDER : 0) | (8 << 8);
+                    voodoo->params.tformat[0]     = formats[f];
+                    voodoo->params.textureMode[0] = formats[f] << 8;
+                    chips[c].recalc(voodoo, 0);
+                    for (int lod = 0; lod < 8; lod++) {
+                        const int w    = (width >> lod) ? (width >> lod) : 1;
+                        const int h    = (height >> lod) ? (height >> lod) : 1;
+                        const int size = (int) (voodoo->params.tex_base[0][lod + 1] - voodoo->params.tex_base[0][lod]);
+
+                        if (size != w * h * bytes) {
+                            fprintf(stderr, "%s aspect %d%s format %x: level %d takes %d bytes, %dx%d\n",
+                                    chips[c].name, aspect, wider ? " (s wider)" : "", formats[f], lod, size, w, h);
+                            failures++;
+                        }
+                    }
+                }
+    voodoo->type           = type;
+    voodoo->params.tLOD[0] = (8 << 2) | (8 << 8);
+    set_format(voodoo, TEX_I8);
+}
+
 int
 main(void)
 {
@@ -247,6 +296,7 @@ main(void)
     test_palette_rotated(voodoo);
     test_format_changed(voodoo);
     test_level_base_moved(voodoo);
+    test_small_levels_laid_out(voodoo);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

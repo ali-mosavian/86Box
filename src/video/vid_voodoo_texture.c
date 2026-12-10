@@ -287,11 +287,12 @@ voodoo_recalc_tex3(voodoo_t *voodoo, int tmu)
         if (shifts[lod] < 0)
             shifts[lod] = 0;
 
+        /*a level takes its size with each side kept at a texel at least, as Glide lays the levels out*/
         if (!(voodoo->params.tLOD[tmu] & LOD_SPLIT) || ((lod & 1) && (voodoo->params.tLOD[tmu] & LOD_ODD)) || (!(lod & 1) && !(voodoo->params.tLOD[tmu] & LOD_ODD))) {
             if (voodoo->params.tformat[tmu] & 8)
-                offset += (width >> lod) * (height >> lod) * 2;
+                offset += widths[lod] * heights[lod] * 2;
             else
-                offset += (width >> lod) * (height >> lod);
+                offset += widths[lod] * heights[lod];
         }
     }
 
