@@ -107,13 +107,29 @@ typedef struct {
    the combiners (400590h-40059Ch), the textures' FORMAT and FILTER (4005A8h-4005B4h), the vertex the TLV methods
    fill (4005C0h-4005E0h), CONFIG, STENCIL_FUNC, STENCIL_OP and BLEND (400818h-400824h), and the vertex RAM's U, V and
    RHW (400D00h-400DBCh). The texture offsets, colour key and combine factor are MISC32_0-3, the fog colour MISC24_0,
-   CONFIG's pixel centre DVD_FORMAT bit 0, and a vertex's X, Y, colours and Z the XY vertex RAM. */
+   CONFIG's pixel centre DVD_FORMAT bit 0, and a vertex's X, Y, colours and Z the XY vertex RAM.
+
+   Of the shared registers the 3D engine keeps a copy (`copy`, by nv4_d3d_copy_t): the 2D and DVD methods and a
+   volatile reset change the register and leave the copy, a 3D method or an MMIO write (a resource manager's load)
+   sets both. NVIDIA's Direct3D drivers send these words only when they change, with 53h and 2D methods on other
+   subchannels between draws (nvSetDx6MultiTextureState, XP 29.57), so the draw cannot take the register. */
+typedef enum {
+    NV4_D3D_MISC32_0,
+    NV4_D3D_MISC32_1,
+    NV4_D3D_MISC32_2,
+    NV4_D3D_MISC32_3,
+    NV4_D3D_MISC24_0,
+    NV4_D3D_DVD_FORMAT,
+    NV4_D3D_COPIES
+} nv4_d3d_copy_t;
+
 typedef struct {
     uint32_t rc_alpha[2], rc_color[2];
     uint32_t tex_format[2], tex_filter[2];
     uint32_t tlv_xy, tlv_uv[2][2], tlv_z, tlv_color, tlv_fog_tri_col1, tlv_rhw;
     uint32_t config, stencil_func, stencil_op, blend;
     uint32_t vtx_u[16], vtx_v[16], vtx_m[16];
+    uint32_t copy[NV4_D3D_COPIES];
 } nv4_d3d_registers_t;
 
 /* Where a 3D draw goes: the color and depth surfaces, clipped, and where each texture's texels are. */

@@ -263,7 +263,20 @@ family `pgraph_class_emu_d3d56.cc`):
   STENCIL or BLEND word sets its method's `VALID2` bit. NVIDIA's resource
   managers save and load all of these with a channel (6.50
   `nvHalGrLoadChannelContext_NV04`). The volatile reset clears MISC32_0, the
-  texture 0 offset, at each object switch.
+  texture 0 offset, at each object switch, and the 2D classes write the
+  MISC words too (a solid colour into MISC32_0). NVIDIA's Direct3D drivers
+  send a state word only when it changed, with `53h` and 2D methods on other
+  subchannels between draws (`nvSetDx6MultiTextureState`, XP 29.57; the
+  RMs set `DEBUG_2` bit 28, so each switch is a volatile reset), so the 3D
+  engine must keep its own copy. The model keeps one of each of these six
+  words: a 3D method and an MMIO write (a resource manager's load) set it,
+  the 2D and DVD methods and the volatile reset do not, and a draw reads it
+  (`3d:D3D state across subchannels`). Before, the draw read the registers:
+  nvclass's `53-clip-hv` and `53-target-*` cases, which send `53h` methods
+  between the `55h` state and the draw, sampled the texel at 0. Whether the
+  chip's copy takes an MMIO write is not known; the model's does, so the
+  load of a channel that left a 2D colour in MISC32_0 takes that as its
+  texture offset.
 - W buffer (CONTROL bit 23): the depth is 1/RHW, not SZ, in unsigned fixed
   point over the zeta's range, held to 1. For D3DZB_USEW `nvSetDX6State`
   and `nvSetDx5TriangleState` (XP 29.57; 3.68 `sub_B00DC170`) set bit 23

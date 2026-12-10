@@ -452,8 +452,8 @@ nv_xy_set_cursor(nv_t *d, const nv_2d_cursor_t *cursor)
    (400514h), XY_B (XY_LOGIC_MISC1 and _2, 400518h and 40051Ch), XY_C (XY_LOGIC_MISC3, 400520h), the clip statuses
    (CLIPX_0, _1, CLIPY_0, _1 at 400524h-400530h), MISC24_1 and _2 (400570h, 400574h) and MISC32_1 to _3
    (40057Ch-400584h), with the bits each keeps (envytools' hwtest pgraph_state.cc, pgraph_vstate_regs). NVIDIA's
-   resource managers save and restore them with a channel. An access draws a held stream first, whose progress vertex
-   3 keeps. */
+   resource managers save and restore them with a channel; a write of a MISC32 word or MISC24_0 also sets the TNT's 3D
+   engine's copy (nv4_d3d_load_copy). An access draws a held stream first, whose progress vertex 3 keeps. */
 uint32_t
 nv_xy_register_read(nv_t *d, uint32_t addr, int completes)
 {
@@ -488,7 +488,9 @@ nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= NV4_PGRAPH_MISC32_1) {
-        xy->misc32[1 + ((addr - NV4_PGRAPH_MISC32_1) >> 2)] = value;
+        const unsigned index = 1 + ((addr - NV4_PGRAPH_MISC32_1) >> 2);
+        xy->misc32[index] = value;
+        nv4_d3d_load_copy(d, NV4_D3D_MISC32_0 + index, value);
         return;
     }
     if (addr >= NV3_MISC24_1) {
@@ -505,8 +507,12 @@ nv_xy_register_write(nv_t *d, uint32_t addr, uint32_t value)
         case NV3_MISC32_0:
             xy->misc32[0] = value;
             nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
+            nv4_d3d_load_copy(d, NV4_D3D_MISC32_0, value);
             return;
-        case NV3_MISC24_0: nv_xy_set_misc24(d, 0, value); return;
+        case NV3_MISC24_0:
+            nv_xy_set_misc24(d, 0, value);
+            nv4_d3d_load_copy(d, NV4_D3D_MISC24_0, xy->misc24[0]);
+            return;
         case NV3_XY_MISC_0: xy->xy_a = value & d->chip->graph_xy_a_mask; return;
         case NV3_XY_MISC_3: xy->xy_c = value & 0x7f7f1111; return;
         default: xy->xy_b[(addr >> 2) & 1] = value & 0x00111031; return;

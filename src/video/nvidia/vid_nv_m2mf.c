@@ -78,7 +78,8 @@ nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
     }
 }
 
-/* DVD_FORMAT keeps bits 9:8 and 5:0 and SIFM_MODE bits 24 and 17:16 (the resource managers' save masks). */
+/* DVD_FORMAT keeps bits 9:8 and 5:0, and a write also sets the TNT's 3D engine's copy of its pixel centre
+   (nv4_d3d_load_copy); SIFM_MODE keeps bits 24 and 17:16 (the resource managers' save masks). */
 void
 nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
@@ -89,7 +90,10 @@ nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
                 copy->pitch[0] = value & 0xffff;
                 copy->pitch[1] = value >> 16;
                 return;
-            case 1: copy->dvd_format = value & 0x33f; return;
+            case 1:
+                copy->dvd_format = value & 0x33f;
+                nv4_d3d_load_copy(d, NV4_D3D_DVD_FORMAT, copy->dvd_format);
+                return;
             default: copy->sifm_mode = value & 0x01030000; return;
         }
     }

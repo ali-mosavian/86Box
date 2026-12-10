@@ -150,6 +150,14 @@ nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set)
 }
 
 void
+nv4_d3d_load_copy(nv_t *d, nv4_d3d_copy_t word, uint32_t value)
+{
+    (void) d;
+    (void) word;
+    (void) value;
+}
+
+void
 nv_ctx_set_clip(nv_t *d, const nv_class_t *cls, unsigned which, unsigned corner, uint32_t data)
 {
     (void) d;

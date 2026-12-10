@@ -4801,6 +4801,65 @@ test_3d_d3d_registers(void)
     nv3_rig_destroy(r);
 }
 
+#define H_SOLID 0x1015u
+
+/* NVIDIA's Direct3D drivers send a 54h or 55h state word only when it changed (nvSetDx6MultiTextureState, XP 29.57),
+   while the surface (53h) and 2D methods go to other subchannels between draws. Each switch of subchannel is a
+   volatile reset under DEBUG_2 bit 28, which the resource managers set, and clears MISC32_0, and a solid colour
+   writes it (envytools' pgraph_volatile_reset, MthdSolidColor), where TEXTURE_OFFSET puts the offset. So the 3D
+   engine keeps its own copy: the triangle takes its texel at 100h, blue, after a 53h FORMAT and, with the reset off,
+   after a 5Eh COLOR of 200h, and an MMIO write of MISC32_0, as a resource manager's load, sets the copy (texel 0,
+   red). Before, the draw read MISC32_0: the texel at 0 after the switch, at 200h (green) after the colour. */
+static void
+test_3d_d3d_state_across_subchannels(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    static const struct {
+        uint32_t offset;
+        uint16_t texel; /* A4R4G4B4 */
+    } texels[] = { { 0, 0xff00 }, { 0x100, 0xf00f }, { 0x200, 0xf0f0 } };
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return;
+    nv3_rig_t *r      = nv4_3d_setup(0x54);
+    uint8_t   *system = nv3_rig_system(r);
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+    for (unsigned i = 0; i < 3; i++) {
+        system[texels[i].offset]     = texels[i].texel & 0xff;
+        system[texels[i].offset + 1] = texels[i].texel >> 8;
+    }
+    nv4_ramht(r, H_SOLID, 0x14840);
+    wr(r, NV4_PRAMIN + 0x14840, object_word(0x0100005e));
+    wr(r, 0x400088, rd(r, 0x400088) | 0x10000000); /* a volatile reset at each switch of subchannel */
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x304, 0x100);
+    nv4_method(r, 1, 0x308, 0x000014a1); /* DMA A, A4R4G4B4, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 0x12000001); /* DECAL, ONE/ZERO */
+    nv4_method(r, 1, 0x314, 0x00100000);
+
+    static const char *const steps[3] = { "53h FORMAT", "5Eh COLOR", "MMIO MISC32_0" };
+    static const uint16_t    pixels[3] = { 0x001f, 0x001f, 0xf800 };
+    for (unsigned step = 0; step < 3; step++) {
+        if (step == 0)
+            nv4_method(r, 2, 0x300, 0x00000103);
+        else if (step == 1) {
+            wr(r, 0x400088, rd(r, 0x400088) & ~0x10000000u); /* no reset: the colour stays in MISC32_0 */
+            nv4_method(r, 3, 0, H_SOLID);
+            nv4_method(r, 3, 0x304, 0x200);
+        } else
+            wr(r, 0x40050c, 0);
+        for (unsigned v = 0; v < 3; v++)
+            nv4_d3d_vertex(r, v, 8, corners[v][0], corners[v][1], 0xffff0000);
+        nv4_method(r, 1, 0x600, 0x210);
+        CHECK(vram16_at(r, 12 * 128 + 12 * 2) == pixels[step], "after a %s (MISC32_0 %08x): %04x, not %04x",
+              steps[step], rd(r, 0x40050c), vram16_at(r, 12 * 128 + 12 * 2), pixels[step]);
+    }
+    nv3_rig_destroy(r);
+}
+
 /* The NV10 family's Celsius words its resource managers save and load besides the 2D ones (6.50's context save and
    load): the bundle (400E00h-400EA8h), XF mode A and B and CONFIG_C (400F40h-400F48h), and for a channel with 94h or
    95h objects PIPE 0800h, the ring of vertices, and 4400h, the current vertex (_nvHalGrInitDx5_NV10's channels). */
@@ -9245,6 +9304,7 @@ static const test_t threed_tests[] = {
     { "texture map", test_3d_texture_map },
     { "D3D registers", test_3d_d3d_registers },
     { "D3D state across a switch", test_3d_d3d_state_across_switch },
+    { "D3D state across subchannels", test_3d_d3d_state_across_subchannels },
     { "D3D Celsius registers", test_3d_d3d_celsius_registers },
     { "busy time", test_3d_busy_time },
     { "Celsius logic op", test_3d_celsius_logic_op },

@@ -573,25 +573,25 @@ nv_d3d_fetch(nv_t *d, const nv_d3d_source_t *source, unsigned index, int multite
     return nv10_d3d_vertex(source->ring[index], multitexture);
 }
 
-/* The TNT family's state as its methods gave it, from PGRAPH's registers: MISC32_0 and _1 the textures' offsets,
-   MISC32_2 54h's colour key, MISC32_3 55h's combine factor, MISC24_0 the fog colour, and CONFIG with DVD_FORMAT bit 0
-   back in bit 13 (envytools' pgraph_class_d3d56.cc). */
+/* The TNT family's state as its methods gave it, from PGRAPH's registers and the 3D engine's copies: MISC32_0 and _1
+   the textures' offsets, MISC32_2 54h's colour key, MISC32_3 55h's combine factor, MISC24_0 the fog colour, and CONFIG
+   with DVD_FORMAT bit 0 back in bit 13 (envytools' pgraph_class_d3d56.cc). */
 static void
 nv4_d3d_view(nv_t *d, nv4_triangle_state_t *state)
 {
     const nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
     for (unsigned unit = 0; unit < 2; unit++) {
-        state->texture[unit].offset = nv_xy_misc32(d, unit);
+        state->texture[unit].offset = regs->copy[NV4_D3D_MISC32_0 + unit];
         state->texture[unit].format = regs->tex_format[unit];
         state->texture[unit].filter = regs->tex_filter[unit];
         state->combine_alpha[unit] = regs->rc_alpha[unit];
         state->combine_color[unit] = regs->rc_color[unit];
     }
-    state->key = nv_xy_misc32(d, 2);
-    state->combine_constant = nv_xy_misc32(d, 3);
-    state->fog = nv_xy_misc24(d, 0);
+    state->key = regs->copy[NV4_D3D_MISC32_2];
+    state->combine_constant = regs->copy[NV4_D3D_MISC32_3];
+    state->fog = regs->copy[NV4_D3D_MISC24_0];
     state->blend = regs->blend;
-    state->control = regs->config | (d->graph.m2mf.dvd_format & 1) << 13;
+    state->control = regs->config | (regs->copy[NV4_D3D_DVD_FORMAT] & 1) << 13;
     state->stencil_func = regs->stencil_func;
     state->stencil_operation = regs->stencil_op;
 }
@@ -792,6 +792,27 @@ nv_d3d_vertex_word(nv_t *d, unsigned vertex, unsigned word, int multi)
 /* The TNT family's state methods into PGRAPH's registers, each setting its VALID2 bit (envytools'
    pgraph_class_d3d56.cc). */
 
+/* An MMIO write of a register the 3D engine keeps a copy of, as a resource manager's load: the copy takes it too. */
+void
+nv4_d3d_load_copy(nv_t *d, nv4_d3d_copy_t word, uint32_t value)
+{
+    if (!d->chip->celsius)
+        d->graph.d3d.regs.copy[word] = value;
+}
+
+/* A 3D method's word into MISC32 `index` or, with `misc24`, MISC24_0, and the 3D engine's copy. */
+static void
+nv4_d3d_set_misc(nv_t *d, int misc24, unsigned index, uint32_t data)
+{
+    if (misc24) {
+        nv_xy_set_misc24(d, 0, data);
+        d->graph.d3d.regs.copy[NV4_D3D_MISC24_0] = nv_xy_misc24(d, 0);
+    } else {
+        nv_xy_set_misc32(d, index, data);
+        d->graph.d3d.regs.copy[NV4_D3D_MISC32_0 + index] = data;
+    }
+}
+
 /* TEXTURE_OFFSET into the offsets of the textures `units` has a bit for: MISC32_0 (VALID2 bit 14) and MISC32_1
    (bit 22). */
 static void
@@ -800,7 +821,7 @@ nv4_d3d_offset(nv_t *d, unsigned units, uint32_t data)
     for (unsigned unit = 0; unit < 2; unit++) {
         if (!(units & (1u << unit)))
             continue;
-        nv_xy_set_misc32(d, unit, data);
+        nv4_d3d_set_misc(d, 0, unit, data);
         nv_pgraph_set_valid2(d, 0, unit ? 1u << 22 : 1u << 14);
     }
 }
@@ -858,6 +879,7 @@ nv4_d3d_config(nv_t *d, uint32_t data, int d3d5)
     nv4_d3d_registers_t *regs = &d->graph.d3d.regs;
     regs->config = data & 0xffff5fffu;
     d->graph.m2mf.dvd_format = (d->graph.m2mf.dvd_format & 0x300) | ((data >> 13) & 1);
+    regs->copy[NV4_D3D_DVD_FORMAT] = d->graph.m2mf.dvd_format;
     nv_pgraph_set_valid2(d, 0, 1u << 17);
     if (!d3d5)
         return;
@@ -885,10 +907,7 @@ nv4_d3d_combine(nv_t *d, unsigned combiner, int color, uint32_t data)
 static void
 nv4_d3d_misc(nv_t *d, int misc24, unsigned index, uint32_t data, unsigned valid)
 {
-    if (misc24)
-        nv_xy_set_misc24(d, index, data);
-    else
-        nv_xy_set_misc32(d, index, data);
+    nv4_d3d_set_misc(d, misc24, index, data);
     nv_pgraph_set_valid2(d, 0, 1u << valid);
 }
 
@@ -1717,7 +1736,7 @@ nv4_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             for (unsigned unit = 0; unit < 2; unit++)
                 state.texture[unit].format = nv4_d3d0_format(state.texture[unit].format, data);
             nv4_d3d0_registers(d, &state, 1u << 15 | 1u << 21);
-            nv_xy_set_misc32(d, 2, data);
+            nv4_d3d_set_misc(d, 0, 2, data);
             return 1;
         case NV3_D3D_FILTER:
             for (unsigned unit = 0; unit < 2; unit++)
@@ -1729,7 +1748,7 @@ nv4_d3d0_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             nv_d3d_check(d, nv4_d3d0_config_valid(data));
             nv4_d3d0_config(&state, data);
             nv4_d3d0_registers(d, &state, 1u << 17 | 1u << 24);
-            nv_xy_set_misc32(d, 3, data);
+            nv4_d3d_set_misc(d, 0, 3, data);
             return 1;
         case NV3_D3D_ALPHA:
             // the alpha reference and compare into CONTROL bits 11:0, alpha test on (EmuD3D0Alpha)

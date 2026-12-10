@@ -1589,6 +1589,7 @@ int  nv_target_read(nv_t *d, unsigned subchannel, unsigned binding, uint32_t off
 /* vid_nv_d3d.c */
 uint32_t                nv4_d3d_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv4_d3d_register_write(nv_t *d, uint32_t addr, uint32_t value);
+void                    nv4_d3d_load_copy(nv_t *d, nv4_d3d_copy_t word, uint32_t value);
 int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units,
                                          int multitexture, nv_d3d_draw_t *draw);
 extern const nv_class_t nv_d3d5_class;
