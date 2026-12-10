@@ -178,37 +178,51 @@ static u32 nv1_surface_format(u32 fmt)
     }
 }
 
-/* The destination surface (58h) and, for a class that reads one, the source surface (59h). NV4's RMs after 3.68
-   give one of 58h and 59h per channel, so only the blit asks for both. */
-static int nv1_surfaces(nvc *n, u32 fmt, u32 pitch, u32 dst, u32 src, int with_src)
+/* The source surface (59h) of the blit 1Fh, which draw_object makes once the destination (58h) is bound to the blit.
+   The RMs after 3.68 give a channel one of 58h and 59h (the 7x RMs 02010106h, 6.50 status 6), so the destination is
+   freed first. PGRAPH keeps both surfaces' state, and a bind only marks the blit's slot (envytools'
+   nv04_pgraph_set_ctx), so the blit reads both. */
+static struct {
+    u32 fmt, pitch, offset;
+} nv1_src;
+
+static void nv1_surface(nvc *n, unsigned subchannel, u32 h, u32 fmt, u32 pitch, u32 offset)
 {
-    u32 d = nvc_object_get(n, 0x58, 0), s;
+    nvc_use(n, subchannel, h);
+    if (n->chip >= 4)
+        nvc_m(n, subchannel, 0x184, n->vram.handle);
+    nvc_m(n, subchannel, 0x300, nv1_surface_format(fmt));
+    nvc_m(n, subchannel, 0x308, pitch);
+    nvc_m(n, subchannel, 0x30C, offset);
+}
+
+/* The destination surface (58h); for a class that reads one, the source surface's place for draw_object. */
+static int nv1_surfaces(nvc *n, u32 fmt, u32 pitch, u32 dst, u32 src)
+{
+    u32 d = nvc_object_get(n, 0x58, 0);
     if (!d)
         return -1;
-    nvc_use(n, SURF, d);
-    if (n->chip >= 4)
-        nvc_m(n, SURF, 0x184, n->vram.handle);
-    nvc_m(n, SURF, 0x300, nv1_surface_format(fmt));
-    nvc_m(n, SURF, 0x308, pitch);
-    nvc_m(n, SURF, 0x30C, dst);
-    if (!with_src)
-        return 0;
-    s = nvc_object_get(n, 0x59, 0);
-    if (!s)
-        return -1;
-    nvc_use(n, SRC, s);
-    if (n->chip >= 4)
-        nvc_m(n, SRC, 0x184, n->vram.handle);
-    nvc_m(n, SRC, 0x300, nv1_surface_format(fmt));
-    nvc_m(n, SRC, 0x308, pitch);
-    nvc_m(n, SRC, 0x30C, src);
+    nv1_surface(n, SURF, d, fmt, pitch, dst);
+    nv1_src.fmt    = fmt;
+    nv1_src.pitch  = pitch;
+    nv1_src.offset = src;
     return 0;
+}
+
+static u32 nv1_source(nvc *n)
+{
+    u32 s;
+    nvc_object_free(n, 0x58);
+    s = nvc_object_get(n, 0x59, 0);
+    if (s)
+        nv1_surface(n, SRC, s, nv1_src.fmt, nv1_src.pitch, nv1_src.offset);
+    return s;
 }
 
 static int surfaces(nvc *n, const cls_info *ci, const nvc_target *t, u32 src_offset)
 {
     if (ci && ci->nv1)
-        return nv1_surfaces(n, t->fmt, t->pitch, t->offset, src_offset, ci->src != 0);
+        return nv1_surfaces(n, t->fmt, t->pitch, t->offset, src_offset);
     return nvc_surf2d(n, SURF, t->fmt, t->pitch, t->offset, src_offset);
 }
 
@@ -227,8 +241,12 @@ static u32 draw_object(nvc *n, u32 cls, unsigned want)
     o->user = 1;
     if (ci->nv1) {
         nvc_m(n, OBJ, ci->surf, nvc_object_get(n, 0x58, 0));
-        if (ci->src)
-            nvc_m(n, OBJ, ci->src, nvc_object_get(n, 0x59, 0));
+        if (ci->src) {
+            const u32 s = nv1_source(n);
+            if (!s)
+                return 0;
+            nvc_m(n, OBJ, ci->src, s);
+        }
     } else {
         nvc_m(n, OBJ, ci->surf, nvc_object_get(n, nvc_surf2d_class(n), 0));
     }

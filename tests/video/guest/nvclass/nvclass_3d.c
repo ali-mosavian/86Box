@@ -4199,25 +4199,12 @@ static int d48_begin(nvc *n, nvc_target *t)
         nvc_case_skip(n, "no 48h in NV15's PGRAPH: its methods raise ILLEGAL_MTHD");
         return 0;
     }
-    /* The RMs after 3.68 give one of 5Ah and 5Bh per channel. The cases neither test nor write Z, so from the TNT2
-       on they then draw without a zeta surface. */
-    hz = nvc_object_try(n, 0x5B, 0);
-    if (!hz)
-        t->note = "no zeta surface: the RM gives one of 5Ah and 5Bh per channel";
     nvc_use(n, SURF, hc);
     if (n->chip >= 4)
         nvc_m(n, SURF, 0x184, n->vram.handle);
     nvc_m(n, SURF, 0x300, 0x01000000u);
     nvc_m(n, SURF, 0x308, t->pitch);
     nvc_m(n, SURF, 0x30C, t->offset);
-    if (hz) {
-        nvc_use(n, CTX, hz);
-        if (n->chip >= 4)
-            nvc_m(n, CTX, 0x184, n->vram.handle);
-        nvc_m(n, CTX, 0x300, 0x01010001u);
-        nvc_m(n, CTX, 0x308, t->pitch);
-        nvc_m(n, CTX, 0x30C, zeta);
-    }
     if (n->chip >= 4)
         clip = nvc_object_get(n, 0x19, 0);
     if (clip) {
@@ -4230,8 +4217,21 @@ static int d48_begin(nvc *n, nvc_target *t)
     if (clip)
         nvc_m(n, OBJ, 0x188, clip);
     nvc_m(n, OBJ, 0x18C, hc);
-    if (hz)
+    /* The 7x RMs give a channel one of 53h, 5Ah, 5Bh and 93h (02010106h), so the colour surface is freed once bound,
+       before the zeta surface is made. PGRAPH keeps both surfaces' state and the binds' slots. */
+    nvc_object_free(n, 0x5A);
+    hz = nvc_object_try(n, 0x5B, 0);
+    if (!hz) {
+        t->note = "no zeta surface: the RM refused 5Bh";
+    } else {
+        nvc_use(n, CTX, hz);
+        if (n->chip >= 4)
+            nvc_m(n, CTX, 0x184, n->vram.handle);
+        nvc_m(n, CTX, 0x300, 0x01010001u);
+        nvc_m(n, CTX, 0x308, t->pitch);
+        nvc_m(n, CTX, 0x30C, zeta);
         nvc_m(n, OBJ, 0x190, hz);
+    }
     /* On NV4 the RM runs the binds and sets PATCH_VALID once both surfaces are bound (29.57 class048Validate; 3.68
        at the zeta bind; 71.84 and 6.50 not on the colour bind alone, 72.14 in some runs only): without it the draw
        raises PATCH_EXCEPTION, which 71.84 and 72.14 stop the channel on, and draws nothing. The binds still run. */

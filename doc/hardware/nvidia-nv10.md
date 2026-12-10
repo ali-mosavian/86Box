@@ -320,7 +320,7 @@ Traced in the compatibility runs (`NV4_TRACE`, `NV4_TRACE=errors`, `BOX_VIDEO_TR
   it frees X's channel (fence wait of 3 s, then `PGRAPH_STATUS` idle within 2 s); a context-switch interrupt for a
   channel whose context is gone dereferences null (`nv10_graph_load_context`), so a PGRAPH still busy then panics the
   kernel (seen with the drawing charge on, [Model choices](#model-choices)).
-- **Class `48h`** (nvclass `48` suite, `NV4_TRACE`): it draws under every RM, without a zeta surface after 3.68.
+- **Class `48h`** (nvclass `48` suite, `NV4_TRACE`): it draws under every RM (after 3.68 with `5Ah` freed once bound before `5Bh` is made).
   71.84, 71.89 and Linux 71.86 stop the channel on `200h`'s MISSING_HW; 3.68 and 6.50 go on. With a `5Ah` object in
   a channel the RMs but 3.68 refuse `93h` ([2D chapter](nvidia-nv15-2d.md#what-the-resource-managers-let-a-channel-hold)).
 - **Classes `80h`-`87h` on XP 71.89**: the display driver's allocation escape takes them as devices, as 72.14's does

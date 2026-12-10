@@ -143,7 +143,9 @@ kind of context object and refuse a second object of a kind with
 `02010106h` refusals of a full class-program run (NV4 to NV15, Win98, XP and
 Linux) came while the channel held an object of the same kind, and with each
 case's objects freed when it ends only cases that ask for two of a kind are
-refused (`1Fh` blits with `58h` and `59h`, `48h` with `5Ah` and `5Bh`). On
+refused (`1Fh` blits with `58h` and `59h`, `48h` with `5Ah` and `5Bh`). Those
+cases now free the first surface once it is bound: the bind and the surface's
+PGRAPH state stay, the free clears the kind bit, and none is refused. On
 the GeForce 256, 3.68 gives `93h` beside `5Ah` and `5Bh`, and `53h` beside
 `93h`. `42h` is refused once `58h` exists, too
 (3.68, status 5). The 71.x and 72.x RMs refuse `66h`

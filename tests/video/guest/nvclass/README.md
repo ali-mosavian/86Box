@@ -123,11 +123,11 @@ the links, so the RM has the mask in the object (from CHROMA) when it writes PLA
 The TNT's RMs (3.68, 71.84, 6.50, 72.14) hand the NV1- and NV3-style classes (17h, 18h, 1Ch-1Fh, 21h, 36h, 37h, 4Bh
 and the surfaces 58h-5Bh) to PGRAPH under the same class numbers. What they require:
 
-- RMs after 3.68 give a channel one of 58h and 59h and one of 5Ah and 5Bh, and refuse the second. So 1Fh, which
-  reads 59h, is refused there, and 48h has no zeta surface.
+- RMs after 3.68 give a channel one of 58h and 59h and one of 5Ah and 5Bh at a time, and refuse the second while
+  the first lives. So 1Fh's cases free 58h once it is bound to the blit and then make 59h, and 48h's free 5Ah once
+  bound before making 5Bh: the bind and the surface's PGRAPH state stay.
 - PGRAPH traps 48h's binds (188h-190h) and the RM runs them: word A bit 13 for the clip, PATCH_VALID (bit 24) once
-  both surfaces are bound. 72.14 also set it at the colour bind alone in two of four runs, so only 3.68 draws 48h
-  for certain; `48-flat` skips the draw on the others.
+  both surfaces are bound; then every RM draws 48h. 72.14 also set it at the colour bind alone in two of four runs.
 - The NV1- and NV3-style classes take operations 0-2. PGRAPH raises ILLEGAL on their operation (2FCh, 304h on 37h)
   and context binds, and the RM writes the object's word A and goes on. On operation 3 the RMs after 3.68 stop the
   channel.
@@ -151,8 +151,8 @@ nothing after the write. What else differs from NV4:
   on.
 - 71.84 and 72.14 refuse 36h, 66h and 76h; 3.68 alone gives 7Ah. The 58h-5Bh rule, the data check and 72.14's
   device classes are as on NV4.
-- PGRAPH runs 48h's binds, and 48h draws under every RM, without a zeta surface after 3.68. 71.84 and 72.14 stop the
-  channel on its patch slot as on NV4.
+- PGRAPH runs 48h's binds, and 48h draws under every RM. 71.84 and 72.14 stop the channel on its patch slot as on
+  NV4.
 
 ## NV10
 

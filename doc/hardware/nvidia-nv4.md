@@ -445,8 +445,9 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `48` suite): the RM runs the binds `188h`-`190h` that PGRAPH traps,
   writing word A bit 13 for the clip and PATCH_VALID (bit 24) once both
   surfaces are bound (29.57 `class048Validate`; 3.68 at the zeta bind).
-  The RMs after 3.68 give a channel one of `5Ah` and `5Bh`, so under 71.84
-  and 6.50 a `48h` object never draws. 72.14 set PATCH_VALID at the colour
+  The RMs after 3.68 give a channel one of `5Ah` and `5Bh` at a time; with
+  `5Ah` freed once bound and `5Bh` made after it, both stay bound and `48h`
+  draws under 71.84, 6.50 and 72.14 too. 72.14 set PATCH_VALID at the colour
   bind alone in two of four traced runs of the same case, so a draw cannot
   count on it. On the MISSING_HW of `200h` and the PATCH_EXCEPTION of a
   draw, 71.84 and 72.14 write `DEAD000Bh` or `DEAD000Dh` into instance
