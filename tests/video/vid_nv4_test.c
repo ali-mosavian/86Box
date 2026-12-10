@@ -3932,26 +3932,23 @@ d3d0_setup(void)
     return r;
 }
 
+/* 48h's texture at 8000h with FORMAT `format`, the fog colour `fog`, CONFIG `config` and ALPHA's test ALWAYS, then a
+   triangle of `color` vertices at (8, 8), (40, 8) and (8, 40), the third's FOG_TRI naming (2, 1, 0), fog bytes 0. */
 static void
-test_3d_d3d0_triangle(void)
+d3d0_triangle(nv3_rig_t *r, uint32_t format, uint32_t fog, uint32_t config, uint32_t color)
 {
     static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
 
-    if (tnt->board == NV3_RIG_GEFORCE2)
-        return; /* no 48h: "hardware class lists" */
-    nv3_rig_t *r = d3d0_setup();
-    for (unsigned texel = 0; texel < 16; texel += 2)
-        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
     nv4_method(r, 1, 0x304, 0x8000);
-    nv4_method(r, 1, 0x308, 1u << 20 | 2u << 24 | 2u << 28);
+    nv4_method(r, 1, 0x308, format);
     nv4_method(r, 1, 0x30c, 0);
-    nv4_method(r, 1, 0x310, 0x000000ff);
-    nv4_method(r, 1, 0x314, 0x440811f0);
+    nv4_method(r, 1, 0x310, fog);
+    nv4_method(r, 1, 0x314, config);
     nv4_method(r, 1, 0x318, 0x800);
     for (unsigned v = 0; v < 3; v++) {
         const uint32_t base = 0x1000 + v * 0x20;
         nv4_method(r, 1, base, v == 2 ? 0x00222012u : v * 0x111111u);
-        nv4_method(r, 1, base + 4, 0xffff0000);
+        nv4_method(r, 1, base + 4, color);
         nv4_method(r, 1, base + 8, f32(corners[v][0]));
         nv4_method(r, 1, base + 12, f32(corners[v][1]));
         nv4_method(r, 1, base + 16, f32(0.5f));
@@ -3959,6 +3956,17 @@ test_3d_d3d0_triangle(void)
         nv4_method(r, 1, base + 24, f32(0.5f));
         nv4_method(r, 1, base + 28, f32(0.5f));
     }
+}
+
+static void
+test_3d_d3d0_triangle(void)
+{
+    if (tnt->board == NV3_RIG_GEFORCE2)
+        return; /* no 48h: "hardware class lists" */
+    nv3_rig_t *r = d3d0_setup();
+    for (unsigned texel = 0; texel < 16; texel += 2)
+        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
+    d3d0_triangle(r, 1u << 20 | 2u << 24 | 2u << 28, 0x000000ff, 0x440811f0, 0xffff0000);
     CHECK(vram16_at(r, 12 * 128 + 16 * 2) == 0x7c00 && vram16_at(r, 36 * 128 + 10 * 2) == 0x7c00,
           "(16, 12) and (10, 36) inside the triangle: %04x %04x", vram16_at(r, 12 * 128 + 16 * 2),
           vram16_at(r, 36 * 128 + 10 * 2));
@@ -4032,6 +4040,25 @@ test_3d_d3d0_origins(void)
     }
 }
 
+/* 48h's CONFIG on the TNT and TNT2 leaves BLEND's texture map, bits 3:0, as it was (envytools' MthdEmuD3D0Config, a
+   hardware test): with DECAL (1) there, a white X1R5G5B5 texture under red vertices still draws red, the texel times
+   the vertex, as 48h's own texture blend. Before, CONFIG set the map to MODULATEALPHA (4). */
+static void
+test_3d_d3d0_texture_map(void)
+{
+    if (tnt->board >= NV3_RIG_GEFORCE256)
+        return; /* the GeForce 256 draws 48h with the combiners CONFIG sets (MthdEmuEmuD3D0Config) */
+    nv3_rig_t *r = d3d0_setup();
+    for (unsigned texel = 0; texel < 16; texel += 2)
+        put32(r, 0x8000 + texel * 2, 0x7fff7fff);
+    wr(r, 0x400824, 0xff1111f1u);
+    d3d0_triangle(r, 1u << 20 | 2u << 24 | 2u << 28, 0x000000ff, 0x440811f0, 0xffff0000);
+    CHECK(rd(r, 0x400824) == 0x15110191u, "BLEND %08x, want 15110191", rd(r, 0x400824));
+    CHECK(vram16_at(r, 12 * 128 + 16 * 2) == 0x7c00, "(16, 12) %04x, want 7c00", vram16_at(r, 12 * 128 + 16 * 2));
+    CHECK(!rd(r, 0x400100), "INTR %08x", rd(r, 0x400100));
+    nv3_rig_destroy(r);
+}
+
 /* 48h's source modes (CONFIG bits 11:10) on the GeForce 256, which draws them with the register combiners CONFIG sets
    (envytools' MthdEmuEmuD3D0Config): a white A1R5G5B5 texel of alpha 0 times a red vertex of alpha FFh, its alpha the
    texel's times the vertex's (bit 8), blended by the source alpha over blue. Mode 0 leaves the blue; mode 3 (RC_IN_ALPHA
@@ -4042,8 +4069,7 @@ test_3d_d3d0_origins(void)
 static void
 test_3d_d3d0_source_modes(void)
 {
-    static const float    corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
-    static const uint16_t want[4]       = { 0x001f, 0x03ff, 0x7c00, 0x7c00 };
+    static const uint16_t want[4] = { 0x001f, 0x03ff, 0x7c00, 0x7c00 };
 
     if (tnt->board != NV3_RIG_GEFORCE256)
         return; /* the TNT keeps the mode in MISC32_3 alone (pgraph_class_d3d56.cc); the GeForce2 GTS has no 48h */
@@ -4053,23 +4079,7 @@ test_3d_d3d0_source_modes(void)
             put32(r, a, 0x001f001fu);
         for (unsigned texel = 0; texel < 16; texel += 2)
             put32(r, 0x8000 + texel * 2, 0x7fff7fff);
-        nv4_method(r, 1, 0x304, 0x8000);
-        nv4_method(r, 1, 0x308, 2u << 24 | 2u << 28);
-        nv4_method(r, 1, 0x30c, 0);
-        nv4_method(r, 1, 0x310, 0x0000ff00);
-        nv4_method(r, 1, 0x314, 0x040811f0u | mode << 10);
-        nv4_method(r, 1, 0x318, 0x800);
-        for (unsigned v = 0; v < 3; v++) {
-            const uint32_t base = 0x1000 + v * 0x20;
-            nv4_method(r, 1, base, v == 2 ? 0x00222012u : v * 0x111111u);
-            nv4_method(r, 1, base + 4, 0xffff0000);
-            nv4_method(r, 1, base + 8, f32(corners[v][0]));
-            nv4_method(r, 1, base + 12, f32(corners[v][1]));
-            nv4_method(r, 1, base + 16, f32(0.5f));
-            nv4_method(r, 1, base + 20, f32(1.0f));
-            nv4_method(r, 1, base + 24, f32(0.5f));
-            nv4_method(r, 1, base + 28, f32(0.5f));
-        }
+        d3d0_triangle(r, 2u << 24 | 2u << 28, 0x0000ff00, 0x040811f0u | mode << 10, 0xffff0000);
         CHECK(vram16_at(r, 12 * 128 + 16 * 2) == want[mode] && vram16_at(r, 44 * 128 + 44 * 2) == 0x001f,
               "source mode %u: (16, 12) %04x, want %04x; (44, 44) %04x", mode, vram16_at(r, 12 * 128 + 16 * 2),
               want[mode], vram16_at(r, 44 * 128 + 44 * 2));
@@ -9414,6 +9424,7 @@ static const test_t threed_tests[] = {
     { "swizzled target",     test_3d_swizzled_target     },
     { "D3D0 triangle",       test_3d_d3d0_triangle       },
     { "D3D0 texel origins",  test_3d_d3d0_origins        },
+    { "D3D0 texture map",    test_3d_d3d0_texture_map    },
     { "D3D0 source modes",   test_3d_d3d0_source_modes   },
     { "D3D staging words",   test_3d_d3d_staging_words   },
     { "NV10 triangle classes", test_3d_nv10_triangle_classes },

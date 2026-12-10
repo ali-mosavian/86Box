@@ -342,7 +342,10 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
 - `314h` CONFIG sets the origin, filters and address modes (0 becomes 9)
   of both textures, BLEND's shading and factors, and CONTROL's Z test and
   write, compare, cull, dithering and colour writes; CONTROL1 and 2 become
-  `80h` and `222h`; the TNT keeps the word in MISC32_3. The source mode
+  `80h` and `222h`; the TNT keeps the word in MISC32_3. BLEND's texture map
+  (bits 3:0) stays as it was (envytools' hwtest `MthdEmuD3D0Config`), and a
+  `48h` draw does not read it (`3d:D3D0 texture map`). Before, the model
+  wrote 4 there. The source mode
   (bits 11:10) reaches no register but MISC32_3, so the model draws every
   mode as mode 0; what the TNT draws is open (nvclass's `48-source-*` log
   it). NV10 draws the modes through its combiners
@@ -359,8 +362,8 @@ PGRAPH takes its methods into 54h's state, for both textures (envytools'
   `class048SetContextSurfaceColor`, `...Zeta`, `...Clip`);
   `class048Validate` sets PATCH_VALID once both surfaces are bound, the
   rule nouveau's NV4 code keeps.
-- Model choices, as envytools leaves the draw untested: the texture map is
-  MODULATEALPHA (NV10's emulation
+- Model choices, as envytools leaves the draw untested: the texture blend
+  is the class's MODULATEALPHA, not BLEND's map (NV10's emulation
   combines texture times diffuse, `08040000h`, as NV3 draws the class),
   and the surfaces are 5Ah's and 5Bh's in rows, swizzled only under word A
   bit 14, whatever 53h's SURFACE_TYPE holds.

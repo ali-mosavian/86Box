@@ -318,7 +318,9 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
                             &st->register_combiner);
         st->color_write_mask = nv_d3d_write_mask(st->color_format, state->control);
     } else if (units & 1) {
-        const unsigned function = state->blend & 15;
+        /* 48h's: MODULATEALPHA, the texel times the vertex, as NV3 draws it; its CONFIG leaves BLEND's map
+           (EmuD3D0Config) */
+        const unsigned function = state->d3d0 ? 4 : state->blend & 15;
         if (!function || function > 8)
             return 0;
         /* DECALMASK, MODULATEMASK and ADD keep the vertex alpha with colours no gfx3d texture function pairs it
@@ -636,9 +638,10 @@ nv4_d3d_view(nv_t *d, nv4_triangle_state_t *state)
     state->stencil_operation = regs->stencil_op;
 }
 
-/* What a draw of 55h (`multitexture`) or another legacy class takes, from PGRAPH's registers. */
+/* What a draw of 55h (`multitexture`) or another legacy class, the object at `subchannel`'s, takes, from PGRAPH's
+   registers. */
 static void
-nv_d3d_source(nv_t *d, int multitexture, nv_d3d_source_t *source)
+nv_d3d_source(nv_t *d, unsigned subchannel, int multitexture, nv_d3d_source_t *source)
 {
     if (d->chip->celsius) {
         nv10_d3d_view(d, multitexture, &source->state);
@@ -647,6 +650,7 @@ nv_d3d_source(nv_t *d, int multitexture, nv_d3d_source_t *source)
     }
     source->ring = NULL;
     nv4_d3d_view(d, &source->state);
+    source->state.d3d0 = (nv_pgraph_object(d, subchannel)[0] & 0xff) == 0x48;
 }
 
 /* The gfx3d state of a draw of `state` to `target`: translated again when the state or what it was translated for
@@ -765,7 +769,7 @@ static void
 nv_d3d_draw(nv_t *d, unsigned subchannel, int multitexture, unsigned type, uint32_t indices)
 {
     nv_d3d_source_t source;
-    nv_d3d_source(d, multitexture, &source);
+    nv_d3d_source(d, subchannel, multitexture, &source);
     const nv4_triangle_state_t *state = &source.state;
     const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = nv_target_pixel_bytes(format);
@@ -1537,8 +1541,9 @@ nv4_d3d0_config_valid(uint32_t data)
 }
 
 /* CONFIG into both textures, BLEND and CONTROL (EmuD3D0Config). Texel interpolation 0 sets FORMAT's origin to 2,
-   interpolation 2 both filters to linear (2), others nearest (1); address modes 0 become 9. BLEND takes a 54h
-   shading of its own (mask bit 1, Gouraud, perspective, fog and blending on, no specular) and the factors, source
+   interpolation 2 both filters to linear (2), others nearest (1); address modes 0 become 9. BLEND keeps its texture
+   map (bits 3:0), which a 48h draw does not read, and takes a shading of its own (mask bit 1, Gouraud, perspective,
+   fog and blending on, no specular) and the factors, source
    alpha and its complement, or destination colour and its complement (bit 29), one and one (28), with a zero
    destination (30) or source (31). CONTROL: Z test and Z write while the zeta write mode (bits 22:20) is not 0, the Z
    compare, cull 1, 1, 3 or 2 for bits 13:12, dithering, bit 15 into bit 23, colour writes while the colour write
@@ -1567,8 +1572,8 @@ nv4_d3d0_config(nv4_triangle_state_t *state, uint32_t data)
         texture->format = (texture->format & 0x00ffffcfu) | origin << 4 | wrap_u << 24 | wrap_v << 28;
         texture->filter = (texture->filter & 0x88ffffffu) | filter << 24 | filter << 28;
     }
-    state->blend = (state->blend & 0x00eeee00u) | 4 | 1u << 4 | 2u << 6 | 1u << 8 | 1u << 16 | 1u << 20 |
-                   source << 24 | (uint32_t) destination << 28;
+    state->blend = (state->blend & 0x00eeee0fu) | 1u << 4 | 2u << 6 | 1u << 8 | 1u << 16 | 1u << 20 | source << 24 |
+                   (uint32_t) destination << 28;
     state->control = (state->control & 0x0000bfffu) | depth << 14 | (data & 0xf0000) |
                      (uint32_t) culls[(data >> 12) & 3] << 20 | 1u << 22 | ((data >> 15) & 1) << 23 | depth << 24 |
                      (((data >> 24) & 7) ? 7u << 27 : 0) | 1u << 30;
@@ -1892,7 +1897,7 @@ nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
     nv_d3d_source_t source;
     (void) channel;
-    nv_d3d_source(d, 0, &source);
+    nv_d3d_source(d, subchannel, 0, &source);
     const nv4_triangle_state_t *state = &source.state;
     const uint32_t              dmas  = nv_pgraph_object(d, subchannel)[2];
     pclog("NV4 D3D method=%04x texture0 format=%08x filter=%08x offset=%08x texture1 format=%08x offset=%08x "
