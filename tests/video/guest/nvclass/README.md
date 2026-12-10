@@ -39,7 +39,7 @@ and the difference (red differs, green matches, grey is left out of the comparis
 | `CHECK-FAILED` | a check besides the pixels failed (an event, a notifier record); its `check FAILED` line says which |
 | `STUCK` | no notifier within the timeout (1500 ms of guest time); the channel is reopened |
 | `REFUSED` | the RM refused an object the case needs |
-| `SKIP` | not run, for the reason given (a known emulator block, such as `blocked: glyph layout unknown`) |
+| `SKIP` | not run, for the reason given |
 
 A stuck channel is freed and a fresh one opened (on XP the free can take the guest down). When the fresh channel
 does not complete a clip rectangle either, the log says `WEDGED after id` and no further case runs;

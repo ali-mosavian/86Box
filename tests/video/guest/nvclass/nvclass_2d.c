@@ -1003,6 +1003,49 @@ static u32 gdi_bit(u32 word, u32 x, u32 order)
     return (word >> (order == 1 ? x ^ 7 : x)) & 1;
 }
 
+/* A glyph of a 4Ah font: `code`, `w` x `h` with `w` a multiple of 8 as the drivers round it, drawn at (x, y). */
+typedef struct text_glyph {
+    u16 code;
+    u8  w, h;
+    int x, y;
+} text_glyph;
+
+/* Whether pixel (x, y) of glyph `code` is set. */
+static int text_bit(u32 code, u32 x, u32 y)
+{
+    return (x * 3 + y * 5 + code * 2) % 7 < 3;
+}
+
+/* The font of 4Ah groups F and G: glyph `code` at `font` + (code << `shift`) in the DMA object at 184h (FONT bits
+   31:28, envytools' MthdFont: glyphs of 2^n bytes, n 3-9), a word of its width | height << 16, then its rows of width
+   bits end to end in bit order `order` (1 CGA6, each byte's bit 7 first; 2 LE, bit 0 first). That is the font the NT4
+   3.41 and Windows 2000 3.75 display drivers' NV4_DrawFastGlyphs writes and draws with FONT_F (shift 7, the width
+   rounded up to 8, GDI's glyph bits after the word). Writes the glyphs and plots their set bits in `argb` inside the
+   object clip [clip[0], clip[2]) x [clip[1], clip[3]). */
+static void text_font(nvc *n, nvc_target *t, const nvc_pipe *p, u32 font, u32 shift, const text_glyph *glyphs,
+                      u32 count, u32 order, const int clip[4], u32 argb)
+{
+    u8  slot[128];
+    u32 g, x, y, k;
+    for (g = 0; g < count; g++) {
+        const text_glyph *gl = &glyphs[g];
+        nvc_fill(slot, 0, sizeof(slot));
+        slot[0] = gl->w;
+        slot[2] = gl->h;
+        for (y = 0; y < gl->h; y++)
+            for (x = 0; x < gl->w; x++) {
+                int px = gl->x + (int) x, py = gl->y + (int) y;
+                if (!text_bit(gl->code, x, y))
+                    continue;
+                k = y * gl->w + x;
+                slot[4 + k / 8] |= (u8) (order == 1 ? 0x80u >> (k % 8) : 1u << (k % 8));
+                if (px >= clip[0] && py >= clip[1] && px < clip[2] && py < clip[3])
+                    nvc_ref_plot(t, p, px, py, argb);
+            }
+        nvc_vram_write(n, font + ((u32) gl->code << shift), slot, 4 + (gl->w * gl->h + 31u) / 32 * 4);
+    }
+}
+
 /* `fmt` is FORMAT (300h): 3 X8R8G8B8, or 2 X17R5G5B5, in which 4Bh's COLOR0 is widened to 8-bit components
    (envytools' nv04_pgraph_set_bitmap_color_0_nv01) and must still draw as sent. `order` is the bitmap order. */
 static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
@@ -1013,20 +1056,26 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
     static nvc_target t;
     nvc_pipe                 p;
     u32                      c1 = fmt == 2 ? 0x7C00u : 0x00FF0000u, c0 = fmt == 2 ? 0x001Fu : 0x000000FFu;
-    u32                      a1 = 0xFFFF0000u, a0 = 0xFF0000FFu, i, x, y;
+    u32                      a1 = 0xFFFF0000u, a0 = 0xFF0000FFu, i, x, y, font = 0;
     static const u32         bitmap[6] = { 0x0F0F00FFu, 0x80000001u, 0x12345678u, 0xFFFF0000u, 0x55AA55AAu, 0x01020408u };
+    /* Text: F's 128-byte glyphs (shift 7, as the drivers send) with 8-bit indices, one at a negative X, and G's
+       256-byte glyphs with a 16-bit index, one at a negative Y; the clip cuts glyphs at every edge. */
+    static const text_glyph  text_f[4] = { { 0x41, 8, 6, 3, 2 }, { 0xC3, 16, 5, 14, 4 }, { 0x07, 24, 4, 30, 27 },
+                                           { 0x41, 8, 6, -4, 12 } };
+    static const text_glyph  text_g[3] = { { 0x101, 16, 6, 5, 8 }, { 0x41, 8, 6, 30, 3 }, { 0x2A, 24, 5, 20, -2 } };
+    static const int         text_clip[4] = { 2, 1, 44, 30 };
     unsigned                 want;
     nvc_case_begin(n, "%02X-gdi-%s-s%X%s%s%s", cls, names[group], sfmt, fmt == 2 ? "-f2" : "", order == 1 ? "-cga6" : "",
                    bind_suffix());
-    /* 4Ah text (groups F and G) reads its glyphs from a font in memory whose layout nothing documents. */
-    if (group >= 5) {
-        nvc_case_skip(n, "blocked: glyph layout unknown");
-        return;
-    }
     nvc_target_init(n, &t, sfmt, 48, 32, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
     want = bind_inputs(n, &p, ci, &t);
+    if (group >= 5) {
+        font = nvc_vram_alloc(n, group == 5 ? 0x100u << 7 : 0x102u << 8, 4096);
+        text_font(n, &t, &p, font, group == 5 ? 7 : 8, group == 5 ? text_f : text_g, group == 5 ? 4 : 3, order,
+                  text_clip, a1);
+    }
     if (surfaces(n, ci, &t, t.offset) || !draw_object(n, cls, want)) {
         nvc_case_skip(n, "class or context refused");
         return;
@@ -1098,6 +1147,27 @@ static void case_gdi(nvc *n, u32 cls, u32 sfmt, int group, u32 fmt, u32 order)
                     nvc_ref_plot(&t, &p, 10 + (int) x, 9 + (int) y, gdi_bit(bitmap[y], x, order) ? a1 : a0);
             break;
         }
+        case 5: /* text: index [7:0], X [19:8] and Y [31:20] signed, a word per character */
+            nvc_m(n, OBJ, 0x184, n->vram.handle);
+            nvc_m(n, OBJ, 0xFF4, (u32) text_clip[1] << 16 | (u32) text_clip[0]);
+            nvc_m(n, OBJ, 0xFF8, (u32) text_clip[3] << 16 | (u32) text_clip[2]);
+            nvc_m(n, OBJ, 0xFFC, c1);
+            nvc_m(n, OBJ, 0xFF0, font | 7u << 28);
+            for (i = 0; i < 4; i++)
+                nvc_m(n, OBJ, 0x1000 + 4 * i, text_f[i].code | ((u32) text_f[i].x & 0xFFF) << 8 |
+                                                  ((u32) text_f[i].y & 0xFFF) << 20);
+            break;
+        case 6: /* text: a point (X [15:0], Y [31:16]) and an index [15:0] per character */
+            nvc_m(n, OBJ, 0x184, n->vram.handle);
+            nvc_m(n, OBJ, 0x17F4, (u32) text_clip[1] << 16 | (u32) text_clip[0]);
+            nvc_m(n, OBJ, 0x17F8, (u32) text_clip[3] << 16 | (u32) text_clip[2]);
+            nvc_m(n, OBJ, 0x17FC, c1);
+            nvc_m(n, OBJ, 0x17F0, font | 8u << 28);
+            for (i = 0; i < 3; i++) {
+                nvc_m(n, OBJ, 0x1800 + 8 * i, ((u32) text_g[i].y & 0xFFFF) << 16 | ((u32) text_g[i].x & 0xFFFF));
+                nvc_m(n, OBJ, 0x1804 + 8 * i, text_g[i].code);
+            }
+            break;
     }
     nvc_sync(n, OBJ, "gdi");
     nvc_case_end(n, &t);
@@ -1110,7 +1180,7 @@ static void suite_gdi(nvc *n, u32 cls, int phase)
         int case_phase;
         if (cls == 0x4B ? g >= 5 : g == 3)
             continue;
-        case_phase = cls_phase || g >= 5; /* NVIDIA's drivers draw no 4Ah text groups */
+        case_phase = cls_phase || g >= 5; /* the matrix's drivers draw no 4Ah text groups */
         if (case_phase != phase)
             continue;
         case_gdi(n, cls, cls == 0x4B ? NVC_S_X1R5G5B5 : NVC_S_R5G6B5, g, 3, 2);
@@ -1988,45 +2058,25 @@ static void case_dvd_bob(nvc *n, u32 cls, u32 in_point)
     nvc_case_end(n, &t);
 }
 
-/* 4Ah text through a font in memory, as the NT4 driver's _NV4_DrawFastGlyphs and NV4DmaPushTextOut lay it out: font
-   at FONT_F with the slot size's log2 in [31:28] (7, 128 bytes), glyph i at font + (i << 7), its first word the width
-   rounded up to 8 | height << 16 and then GDI's glyph bits from byte 4, rows end to end, MONOCHROME_FORMAT 1 (CGA6,
-   each byte's bit 7 first). Group F takes the clip and color of group C (7ECh, 7F0h, 7F4h) and one word per
-   character at 1000h: index [7:0] | x [19:8] | y [31:20]. Group G (17F0h-1804h, envytools' rnndb as in Mesa's
-   nv01_2d.xml.h) has its own clip and color and a point (x [15:0], y [31:16]) and index pair per character; no traced
-   driver sends it. */
-static const u8  text_w[3] = { 8, 16, 24 }, text_h[3] = { 10, 12, 8 };
-static const u32 text_x[3] = { 3, 14, 8 }, text_y[3] = { 4, 6, 21 };
-
-static int text_bit(u32 g, u32 x, u32 y)
-{
-    return (x * 3 + y * 5 + g * 2) % 7 < 3;
-}
+/* 4Ah text as the NT4 driver's NV4DmaPushTextOut draws it: text_font's layout at shift 7, MONOCHROME_FORMAT 1 (CGA6),
+   group F with the clip and color of group C (7ECh, 7F0h, 7F4h) and one word per character at 1000h: index [7:0] |
+   x [19:8] | y [31:20]. Group G (17F0h-1804h, envytools' rnndb as in Mesa's nv01_2d.xml.h) has its own clip and color
+   and a point (x [15:0], y [31:16]) and index pair per character; no traced driver sends it. */
+static const text_glyph text_glyphs[3] = { { 0, 8, 10, 3, 4 }, { 1, 16, 12, 14, 6 }, { 2, 24, 8, 8, 21 } };
 
 static void case_text(nvc *n, u32 sfmt, int group_g)
 {
-    const cls_info *ci = info(0x4A);
+    static const int whole[4] = { 0, 0, 48, 32 };
+    const cls_info  *ci       = info(0x4A);
     static nvc_target t;
-    nvc_pipe        p;
-    u8              slot[128];
-    u32             font, g, x, y;
+    nvc_pipe         p;
+    u32              font, g;
     nvc_case_begin(n, "4A-text-%s-s%X", group_g ? "G" : "F", sfmt);
     nvc_target_init(n, &t, sfmt, 48, 32, 0);
     nvc_target_pattern(n, &t);
     nvc_pipe_init(&p);
     font = nvc_vram_alloc(n, 3 * 128, 4096);
-    for (g = 0; g < 3; g++) {
-        nvc_fill(slot, 0, sizeof(slot));
-        slot[0] = text_w[g];
-        slot[2] = text_h[g];
-        for (y = 0; y < text_h[g]; y++)
-            for (x = 0; x < text_w[g]; x++)
-                if (text_bit(g, x, y)) {
-                    slot[4 + y * (text_w[g] / 8u) + x / 8] |= (u8) (0x80u >> (x % 8));
-                    nvc_ref_plot(&t, &p, (int) (text_x[g] + x), (int) (text_y[g] + y), 0xFFFF0000u);
-                }
-        nvc_vram_write(n, font + 128 * g, slot, sizeof(slot));
-    }
+    text_font(n, &t, &p, font, 7, text_glyphs, 3, 1, whole, 0xFFFF0000u);
     if (surfaces(n, ci, &t, t.offset) || !draw_object(n, 0x4A, 0)) {
         nvc_case_skip(n, "class or context refused");
         return;
@@ -2041,14 +2091,14 @@ static void case_text(nvc *n, u32 sfmt, int group_g)
         nvc_m(n, OBJ, 0x7F4, 0x00FF0000u);
         nvc_m(n, OBJ, 0xFF0, font | 7u << 28);
         for (g = 0; g < 3; g++)
-            nvc_m(n, OBJ, 0x1000 + 4 * g, g | text_x[g] << 8 | text_y[g] << 20);
+            nvc_m(n, OBJ, 0x1000 + 4 * g, g | (u32) text_glyphs[g].x << 8 | (u32) text_glyphs[g].y << 20);
     } else {
         nvc_m(n, OBJ, 0x17F0, font | 7u << 28);
         nvc_m(n, OBJ, 0x17F4, 0);
         nvc_m(n, OBJ, 0x17F8, 32u << 16 | 48);
         nvc_m(n, OBJ, 0x17FC, 0x00FF0000u);
         for (g = 0; g < 3; g++) {
-            nvc_m(n, OBJ, 0x1800 + 8 * g, text_y[g] << 16 | text_x[g]);
+            nvc_m(n, OBJ, 0x1800 + 8 * g, (u32) text_glyphs[g].y << 16 | (u32) text_glyphs[g].x);
             nvc_m(n, OBJ, 0x1804 + 8 * g, g);
         }
     }
