@@ -145,6 +145,33 @@ download_source() {
 	return 1
 }
 
+# Write standard input to a file, unless the file already holds the same.
+write_if_changed() {
+	cat > "$1.new" || return 1
+	if cmp -s "$1.new" "$1"
+	then
+		rm -f "$1.new"
+	else
+		mv "$1.new" "$1"
+	fi
+}
+
+# Make wrappers for a cross-compiling Clang in the toolchain directory, named
+# after the target, which pass it the settings on standard input through a
+# configuration file. The compiler cache tells compilers apart by their
+# files' size and time, so wrappers only change along with Clang or them.
+make_clang_wrappers() {
+	local cfg="$toolchain_dir/$1.cfg"
+	local fingerprint tool
+	write_if_changed "$cfg" || return 1
+	fingerprint=$( (clang --version && cat "$cfg") | cksum) || return 1
+	for tool in clang clang++
+	do
+		printf '#!/bin/sh\n# %s\nexec %s --config="%s" "$@"\n' "$fingerprint" $tool "$cfg" | write_if_changed "$toolchain_dir/$1-$tool" &&
+			chmod +x "$toolchain_dir/$1-$tool" || return 1
+	done
+}
+
 cache_dir="${BUILD_CACHE_DIR:-$HOME/86box-build-cache}"
 is_windows && ! is_linux_host && cache_dir=$(cygpath -u "$cache_dir")
 [ ! -d "$cache_dir" ] && mkdir -p "$cache_dir"
@@ -523,33 +550,26 @@ EOF
 		rm -rf "$cache_dir/qt"*"-everywhere-src-"* "$cache_dir/qtbase-build" "$cache_dir/qttools-build"
 	fi
 
-	# Set up the cross-compiler: Clang's settings for the target go in a
-	# configuration file, which wrappers named after the target pass to it.
-	# Clang's own headers come with it, and the runtime library it links
-	# (compiler-rt on CLANGARM64) with the sysroot.
+	# Set up the cross-compiler. Clang's own headers come with it, and the
+	# runtime library it links (compiler-rt on CLANGARM64) with the sysroot.
 	toolchain_dir="$cache_dir/toolchain-$triplet"
-	rm -rf "$toolchain_dir"
+	rm -rf "$toolchain_dir/resource"
 	mkdir -p "$toolchain_dir/resource/lib/windows"
 	ln -s "$(clang -print-resource-dir)/include" "$toolchain_dir/resource/include"
 	for lib in "$sysroot/lib/clang/"*"/lib/windows/"*
 	do
 		[ -e "$lib" ] && ln -s "$lib" "$toolchain_dir/resource/lib/windows/"
 	done
-	cat << EOF > "$toolchain_dir/$triplet.cfg"
+	cat << EOF | make_clang_wrappers "$triplet" || exit 2
 --target=$triplet
 --sysroot=$sysroot
 -resource-dir=$toolchain_dir/resource
 -fuse-ld=lld
 $clang_flags
 EOF
-	for tool in clang clang++
-	do
-		printf '#!/bin/sh\nexec %s --config="%s" "$@"\n' $tool "$toolchain_dir/$triplet.cfg" > "$toolchain_dir/$triplet-$tool"
-		chmod +x "$toolchain_dir/$triplet-$tool"
-	done
 	for tool in ar dlltool ranlib strip windres
 	do
-		ln -s "$(command -v llvm-$tool)" "$toolchain_dir/$triplet-$tool"
+		ln -sf "$(command -v llvm-$tool)" "$toolchain_dir/$triplet-$tool"
 	done
 	export PATH="$toolchain_dir:$PATH"
 
