@@ -49,7 +49,7 @@ So I decided to create this timer that is completely separate from the CPU Core.
 #include <86box/86box.h>
 
 #ifdef _WIN32     
-#include <Windows.h>
+#include <windows.h>
 // Linux & MacOS should have the same API since OSX 10.12 
 #else
 #include <time.h>
