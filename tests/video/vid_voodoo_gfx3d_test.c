@@ -2132,8 +2132,9 @@ check_banshee_host_row_bound(voodoo_t *voodoo)
 /* A packed host blit starts where srcXY's x says in the first word, as one by the stride does: its bit of the 32 or
    its byte of the 4, and the rows follow on in the words from there (Banshee r1.1 srcXY: "the alignment of the
    initial pixel in the blt within the first dword sent from the host", and the byte-packed example: "the srcXY
-   register must be set in order to specify the initial alignment of the bitmask"). Found by tdreg's 2d suite: the
-   blitter started a packed blit at the first word's first byte. */
+   register must be set in order to specify the initial alignment of the bitmask"). The last row's padding to its
+   packing is never sent: the row is drawn once its pixels have come. Found by tdreg's 2d suite: the blitter started a
+   packed blit at the first word's first byte, and then waited for the last row's padding. */
 static void
 check_banshee_host_packed_align(voodoo_t *voodoo)
 {
@@ -2141,6 +2142,8 @@ check_banshee_host_packed_align(voodoo_t *voodoo)
     static const uint32_t mono[2] = { 0x87ff0700, 0x000080ff };
     /* two rows of 3 16-bit pixels packed to words, from byte 2: 1111h to 6666h after a pad of 0eeeh */
     static const uint32_t rgb[4] = { 0x11110eee, 0x33332222, 0x55554444, 0x00006666 };
+    /* the same packed to double words: each row padded by 0eeeh, the last row's padding not sent */
+    static const uint32_t rgb_dword[4] = { 0x11110eee, 0x33332222, 0x44440eee, 0x66665555 };
 
     b2d_canvas(voodoo);
     voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_1_BPP | SRC_FORMAT_PACKING_BYTE);
@@ -2167,6 +2170,18 @@ check_banshee_host_packed_align(voodoo_t *voodoo)
     for (int y = 0; y < 2; y++)
         for (int x = 0; x < 3; x++)
             b2d_expect(voodoo, "16 bpp packed to words from byte 2", 20 + x, 10 + y, (uint16_t) (0x1111 * (1 + y * 3 + x)));
+
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_16_BPP | SRC_FORMAT_PACKING_DWORD);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(3, 2));
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(2, 0));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_HOST_TO_SCREEN_BLT | (0xccu << 24));
+    for (int i = 0; i < 4; i++)
+        voodoo_2d_reg_writel(voodoo, 0x80, rgb_dword[i]);
+    for (int y = 0; y < 2; y++)
+        for (int x = 0; x < 3; x++)
+            b2d_expect(voodoo, "16 bpp packed to double words from byte 2", 20 + x, 10 + y, (uint16_t) (0x1111 * (1 + y * 3 + x)));
 }
 
 /* b2d_canvas() with a host blit's registers: two rows of eight pixels of a bit each, a row a word, the foreground

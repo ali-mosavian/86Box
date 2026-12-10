@@ -148,54 +148,24 @@ src_bits(const voodoo_t *voodoo)
     }
 }
 
+/* A host blit's rows: the bytes of a row's pixels, srcSize's width for a stretch and dstSize's for a blit, and the
+   bytes from one row to the next, srcFormat's stride or packed, the row's bytes rounded up to a byte, a word or a
+   double word (Banshee r1.1 srcFormat bits 23:22). */
 static void
 update_src_stride(voodoo_t *voodoo)
 {
-    const int bpp = src_bits(voodoo);
+    const int bpp     = src_bits(voodoo);
+    const int packing = (int) ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) >> 22);
+    const int unit    = packing ? (1 << (packing - 1)) : 1; /* bytes, packed to 1, 2 or 4 */
 
-    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) {
-        case SRC_FORMAT_PACKING_STRIDE:
-            voodoo->banshee_blt.src_stride_src      = voodoo->banshee_blt.src_stride; // voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK;
-            voodoo->banshee_blt.src_stride_dest     = voodoo->banshee_blt.src_stride; // voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK;
-            voodoo->banshee_blt.host_data_size_src  = (voodoo->banshee_blt.srcSizeX * bpp + 7) >> 3;
-            voodoo->banshee_blt.host_data_size_dest = (voodoo->banshee_blt.dstSizeX * bpp + 7) >> 3;
-#if 0
-            bansheeblt_log("Stride packing %08x %08x   bpp=%i dstSizeX=%i\n", voodoo->banshee_blt.src_stride_dest, voodoo->banshee_blt.host_data_size_dest, bpp, voodoo->banshee_blt.dstSizeX);
-#endif
-            break;
-
-        case SRC_FORMAT_PACKING_BYTE:
-            voodoo->banshee_blt.src_stride_src      = (voodoo->banshee_blt.srcSizeX * bpp + 7) >> 3;
-            voodoo->banshee_blt.src_stride_dest     = (voodoo->banshee_blt.dstSizeX * bpp + 7) >> 3;
-            voodoo->banshee_blt.host_data_size_src  = voodoo->banshee_blt.src_stride_src;
-            voodoo->banshee_blt.host_data_size_dest = voodoo->banshee_blt.src_stride_dest;
-#if 0
-            bansheeblt_log("Byte packing %08x %08x\n", voodoo->banshee_blt.src_stride_dest, voodoo->banshee_blt.host_data_size_dest);
-#endif
-            break;
-
-        case SRC_FORMAT_PACKING_WORD:
-            voodoo->banshee_blt.src_stride_src      = ((voodoo->banshee_blt.srcSizeX * bpp + 15) >> 4) * 2;
-            voodoo->banshee_blt.src_stride_dest     = ((voodoo->banshee_blt.dstSizeX * bpp + 15) >> 4) * 2;
-            voodoo->banshee_blt.host_data_size_src  = voodoo->banshee_blt.src_stride_src;
-            voodoo->banshee_blt.host_data_size_dest = voodoo->banshee_blt.src_stride_dest;
-#if 0
-            bansheeblt_log("Word packing %08x %08x\n", voodoo->banshee_blt.src_stride_dest, voodoo->banshee_blt.host_data_size_dest);
-#endif
-            break;
-
-        case SRC_FORMAT_PACKING_DWORD:
-            voodoo->banshee_blt.src_stride_src      = ((voodoo->banshee_blt.srcSizeX * bpp + 31) >> 5) * 4;
-            voodoo->banshee_blt.src_stride_dest     = ((voodoo->banshee_blt.dstSizeX * bpp + 31) >> 5) * 4;
-            voodoo->banshee_blt.host_data_size_src  = voodoo->banshee_blt.src_stride_src;
-            voodoo->banshee_blt.host_data_size_dest = voodoo->banshee_blt.src_stride_dest;
-#if 0
-            bansheeblt_log("Dword packing %08x %08x\n", voodoo->banshee_blt.src_stride_dest, voodoo->banshee_blt.host_data_size_dest);
-#endif
-            break;
-
-        default:
-            break;
+    voodoo->banshee_blt.host_data_size_src  = (voodoo->banshee_blt.srcSizeX * bpp + 7) >> 3;
+    voodoo->banshee_blt.host_data_size_dest = (voodoo->banshee_blt.dstSizeX * bpp + 7) >> 3;
+    if (packing) {
+        voodoo->banshee_blt.src_stride_src  = (voodoo->banshee_blt.host_data_size_src + unit - 1) & ~(unit - 1);
+        voodoo->banshee_blt.src_stride_dest = (voodoo->banshee_blt.host_data_size_dest + unit - 1) & ~(unit - 1);
+    } else {
+        voodoo->banshee_blt.src_stride_src  = voodoo->banshee_blt.src_stride;
+        voodoo->banshee_blt.src_stride_dest = voodoo->banshee_blt.src_stride;
     }
 }
 
@@ -790,7 +760,8 @@ host_packed_stride(const voodoo_t *voodoo)
 }
 
 /* The row of a host blit under way in the words held: the bytes before its first byte, the bit of that byte it
-   starts at, and the bytes it waits for, packed until the next row's first byte. */
+   starts at, and the bytes it waits for. A packed row but the last waits for its padding too, which comes ahead of
+   the next row's bytes; the last row's is never sent. */
 static int
 host_row_wait(const voodoo_t *voodoo, int *lead, int *bit)
 {
@@ -802,7 +773,7 @@ host_row_wait(const voodoo_t *voodoo, int *lead, int *bit)
 
     *lead = mono ? ((voodoo->banshee_blt.srcX >> 3) & 3) : (voodoo->banshee_blt.srcX & 3);
     *bit  = mono ? (voodoo->banshee_blt.srcX & 7) : 0;
-    if (!(voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK))
+    if (!(voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) || ((voodoo->banshee_blt.cur_y + 1) >= voodoo->banshee_blt.dstSizeY))
         return need;
     return MAX(need, *lead + host_packed_stride(voodoo));
 }
@@ -830,6 +801,10 @@ banshee_host_data(voodoo_t *voodoo, uint32_t data)
         if (!packed) {
             voodoo->banshee_blt.srcX += (voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK) << (mono ? 3 : 0);
             voodoo->banshee_blt.host_data_count = 0;
+            return;
+        }
+        if (voodoo->banshee_blt.cur_y >= voodoo->banshee_blt.dstSizeY) {
+            voodoo->banshee_blt.host_data_count = 0; /* the blit has its rows */
             return;
         }
         /* the next row starts where this one's stride ends, at the same bit of a byte */

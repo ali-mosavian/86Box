@@ -463,6 +463,9 @@ with a test:
   alignment of the bitmask"). The blitter started it at the first byte.
   3dfx's Windows 9x driver writes srcXY with the byte-packed srcFormat of
   its glyphs.
+- A packed host blit's last row is drawn once its pixels have come: its
+  padding to the packing is never sent. The blitter counted a row padded
+  to words or double words as all its bytes, and waited for that padding.
 
 Upstream's blitter also wrote past the 16384 bytes it holds of a host
 blit's row, and never returned from a row packed to no bytes: the words

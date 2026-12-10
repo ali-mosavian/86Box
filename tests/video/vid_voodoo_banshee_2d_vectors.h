@@ -31,7 +31,7 @@ static const uint64_t banshee_2d_vectors[128] = {
     UINT64_C(0xbf61a08e6f7708ba),
     UINT64_C(0xca5f4dc35bd8169b),
     UINT64_C(0x3f13bc08205a865f),
-    UINT64_C(0x3f587499f2dbfabd),
+    UINT64_C(0xdbb3d763a213e33b),
     UINT64_C(0x7240f5d67437f221),
     UINT64_C(0x2ffc90264cd9321a),
     UINT64_C(0x46176b90c9e6ac34),
