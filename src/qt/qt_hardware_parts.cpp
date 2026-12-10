@@ -191,6 +191,19 @@ Engine::fitAll()
     }
 }
 
+void
+Engine::fillUsual(const QString &chosen)
+{
+    for (const Part &part : std::as_const(table)) {
+        if (!part.usual || (part.usualAfter != chosen))
+            continue;
+        const QVariant typed = like(part.usual(values), values.value(part.key));
+        wishes.insert(part.key, typed);
+        values.insert(part.key, typed);
+    }
+    fitAll();
+}
+
 QStringList
 Engine::differing() const
 {

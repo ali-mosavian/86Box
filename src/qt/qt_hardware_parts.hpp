@@ -96,6 +96,10 @@ struct Part {
     /* What it holds on a new machine; a fold shows a dot while any of
        its parts holds something else */
     QVariant byDefault;
+    /* What a machine not yet made holds once the part named by usualAfter
+       is chosen, as a board's usual processor and memory */
+    QString                               usualAfter;
+    std::function<QVariant(const Draft &)> usual;
     Apply    apply = Apply::Restart;
     /* When a change reaches the running machine given the draft, for a
        part where that depends on the value; without it, apply says */
@@ -126,6 +130,9 @@ public:
     bool set(const QString &key, const QVariant &value);
     /* Fits every part in table order, again until nothing moves */
     void fitAll();
+    /* Gives the parts that follow the one chosen their usual values, as
+       wishes, then fits every part */
+    void fillUsual(const QString &chosen);
 
     /* The parts whose draft differs from the emulator, in table order */
     QStringList differing() const;

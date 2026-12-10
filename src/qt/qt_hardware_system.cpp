@@ -15,6 +15,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include "qt_hardware_table.hpp"
+#include "qt_hardware_usual.hpp"
 
 #include "qt_hardware_fieldform.hpp"
 #include "qt_hardware_words.hpp"
@@ -257,6 +258,20 @@ namespace {
         return f * speedsPerFamily + speed;
     }
 
+    /* The board's usual processor: the fastest in its own socket */
+    QVariant
+    usualProcessor(const Draft &draft)
+    {
+        const int                     m = machineOf(draft);
+        std::vector<usual::Processor> taken;
+        for (const int f : eligibleFamilies(m)) {
+            for (const int speed : eligibleSpeeds(f, m))
+                taken.push_back({ f * speedsPerFamily + speed, family(f)->cpus[speed].rspeed, (family(f)->package & machines[m].cpu.package) != 0 });
+        }
+        const int value = usual::processor(taken);
+        return (value < 0) ? draft.value(QStringLiteral("cpu")) : QVariant(value);
+    }
+
     Choices
     processorChoices(const Draft &draft)
     {
@@ -395,6 +410,20 @@ namespace {
                 choices.append({ kb, memoryText(kb) });
         }
         return choices;
+    }
+
+    /* The board's usual memory: the middle of its range, as it lists sizes */
+    QVariant
+    usualMemory(const Draft &draft)
+    {
+        const int m = machineOf(draft);
+        /* The sizes it lists, without the one the draft holds now */
+        Draft at = draft;
+        at.insert(QStringLiteral("memory"), machine_get_min_ram(m));
+        std::vector<int> sizes;
+        for (const Choice &choice : memoryChoices(at))
+            sizes.push_back(choice.value.toInt());
+        return usual::memory(sizes, machine_get_min_ram(m), machine_get_max_ram(m));
     }
 
     QString
@@ -892,7 +921,9 @@ addSystem(Table &table, Host &host)
     cpu.fit      = fitProcessor;
     cpu.editable = [](const Draft &draft) { return processorChoices(draft).size() > 1; };
     cpu.text     = [](const Draft &, const QVariant &v) { return processorName(family(v.toInt() / speedsPerFamily), v.toInt() % speedsPerFamily); };
-    cpu.help     = processorHelp;
+    cpu.help       = processorHelp;
+    cpu.usualAfter = board.key;
+    cpu.usual      = usualProcessor;
     table.parts.add(cpu);
 
     /* The family and the speed apart, for other sections */
@@ -920,7 +951,9 @@ addSystem(Table &table, Host &host)
     memory.fit      = [](const Draft &draft, const QVariant &wish) { return fitMemory(machineOf(draft), wish.toInt()); };
     memory.text     = [](const Draft &, const QVariant &v) { return memoryText(v.toInt()); };
     memory.editable = [](const Draft &draft) { return machine_get_min_ram(machineOf(draft)) != machine_get_max_ram(machineOf(draft)); };
-    memory.help     = memoryHelp;
+    memory.help       = memoryHelp;
+    memory.usualAfter = board.key;
+    memory.usual      = usualMemory;
     table.parts.add(memory);
 
     Part time(QStringLiteral("clock.time"), system, QStringLiteral("choice"), tr("Clock: time"));

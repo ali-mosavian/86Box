@@ -679,12 +679,12 @@ target_sources(ui PRIVATE qt_quick.cpp qt_quick.hpp qt_vmmanager_library.cpp qt_
     qt_vmmanager_settingswatch.cpp qt_vmmanager_settingswatch.hpp
     qt_userromset.cpp qt_userromset.hpp qt_romfolder.cpp qt_romfolder.hpp)
 # The Hardware page: the parts engine, the emulator's parts table by
-# section, its dialogs and the disk image maker
+# section, its dialogs, the disk image maker and a board's usual parts
 target_sources(ui PRIVATE qt_hardware_page.cpp qt_hardware_page.hpp qt_hardware_parts.cpp qt_hardware_parts.hpp
     qt_hardware_table.cpp qt_hardware_table.hpp qt_hardware_fieldform.cpp qt_hardware_fieldform.hpp
     qt_hardware_system.cpp qt_hardware_cards.cpp qt_hardware_storage.cpp qt_hardware_driveforms.cpp
     qt_hardware_driveforms.hpp qt_hardware_ports.cpp qt_hardware_deviceform.cpp qt_hardware_deviceform.hpp
-    qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp
+    qt_hardware_imagemaker.cpp qt_hardware_imagemaker.hpp qt_hardware_usual.cpp qt_hardware_usual.hpp
     qt_hardware_disksize.cpp qt_hardware_disksize.hpp qt_hardware_forwarding.cpp qt_hardware_forwarding.hpp
     qt_hardware_vfiogroups.cpp qt_hardware_vfiogroups.hpp
     qt_hardware_ideconflicts.cpp qt_hardware_ideconflicts.hpp

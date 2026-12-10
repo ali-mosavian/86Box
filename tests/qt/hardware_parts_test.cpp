@@ -69,6 +69,8 @@ protected:
             const int most = (d.value("board") == QStringLiteral("pci")) ? 64 : 16;
             return QVariant(qBound(1, wish.toInt(), most));
         };
+        memory.usualAfter = "board";
+        memory.usual      = [](const Draft &d) { return QVariant((d.value("board") == QStringLiteral("pci")) ? 32 : 4); };
         memory.text   = [](const Draft &, const QVariant &v) { return QStringLiteral("%1 MB").arg(v.toInt()); };
         memory.extras = [](const Draft &d) { return QVariantMap {
                                                  { "max", (d.value("board") == QStringLiteral("pci")) ? 64 : 16 }
@@ -311,6 +313,25 @@ TEST_F(Fake, AMarkingCanLeaveOutWhatWasThere)
     ASSERT_NE(card, rows.cend());
     EXPECT_EQ(card->value("tag"), QStringLiteral("Usual for this board"));
     EXPECT_FALSE(card->contains("help"));
+}
+
+/* A machine not yet made takes its board's usual parts once the board is
+   chosen; a made machine keeps what fits, and other choices fill nothing */
+TEST_F(Fake, AChosenBoardFillsInItsUsualParts)
+{
+    ASSERT_TRUE(parts.set("board", QStringLiteral("pci")));
+    EXPECT_EQ(parts.value("memory").toInt(), 8);
+
+    parts.fillUsual("board");
+    EXPECT_EQ(parts.value("memory").toInt(), 32);
+    parts.fillUsual("card");
+    EXPECT_EQ(parts.value("memory").toInt(), 32);
+
+    /* The usual value is kept as the wish, as a value picked is */
+    ASSERT_TRUE(parts.set("board", QStringLiteral("isa")));
+    EXPECT_EQ(parts.value("memory").toInt(), 16);
+    parts.fillUsual("board");
+    EXPECT_EQ(parts.value("memory").toInt(), 4);
 }
 
 TEST(Like, TakesTheTypeOfTheModel)

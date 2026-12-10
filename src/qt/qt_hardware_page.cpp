@@ -171,6 +171,9 @@ HardwarePage::setValue(const QString &key, const QVariant &value)
     Change           &change = changing(isMade ? inSentence(label) : tr("%1 chosen").arg(label));
     const parts::Draft before = draft();
     table.parts.set(key, value);
+    /* A machine not yet made takes the usual parts of what was chosen */
+    if (!isMade)
+        table.parts.fillUsual(key);
 
     /* The parts it moved to fit are marked; a machine not yet made has its
        board's usual ones */

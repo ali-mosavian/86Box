@@ -189,13 +189,13 @@ target_link_libraries(userromset_tests PRIVATE Qt6::Qml Qt6::Network PkgConfig::
     GTest::gtest_main)
 add_test(NAME UserRomSet.Base COMMAND userromset_tests)
 
-# The Hardware page's parts engine, on a fake table, its plain words,
+# The Hardware page's parts engine, on a fake table, a board's usual parts, its plain words,
 # the passthrough list's groups, the IDE conflicts each section lists and
 # the clashes of IRQs, DMA channels and addresses
-add_executable(hardware_parts_tests hardware_parts_test.cpp hardware_words_test.cpp hardware_liveparts_test.cpp
+add_executable(hardware_parts_tests hardware_parts_test.cpp hardware_usual_test.cpp hardware_words_test.cpp hardware_liveparts_test.cpp
     hardware_vfiogroups_test.cpp hardware_ideconflicts_test.cpp hardware_place_test.cpp hardware_clashes_test.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_place.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_clashes.cpp
-    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp
+    ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_parts.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_usual.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_words.cpp
     ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_vfiogroups.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_hardware_ideconflicts.cpp)
 target_include_directories(hardware_parts_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt)
 target_link_libraries(hardware_parts_tests PRIVATE Qt6::Core GTest::gtest GTest::gtest_main)
