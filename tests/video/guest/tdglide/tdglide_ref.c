@@ -773,12 +773,12 @@ glide_lod_bias(float bias)
 static int
 on_level_turn(float calculated, float lod, int round)
 {
-    const float near = 1.0f / 64.0f;
+    const float margin = 1.0f / 64.0f;
     const float turn = round ? lod + 0.5f : lod;
 
-    if (fabs(calculated - floor(calculated + 0.5)) < near)
+    if (fabs(calculated - floor(calculated + 0.5)) < margin)
         return 0;
-    return fabs(lod - floor(lod + 0.5)) < near || fabs(turn - floor(turn + 0.5)) < near;
+    return fabs(lod - floor(lod + 0.5)) < margin || fabs(turn - floor(turn + 0.5)) < margin;
 }
 
 /* One texture unit: its texel combined with the unit upstream. */
