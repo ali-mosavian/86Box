@@ -7,7 +7,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          Jenkins build script.
+#          Build script for the Jenkins and pull request builds:
+#          installs what a build needs, then builds and packages it.
 #
 #
 # Authors: RichardG, <richardg867@gmail.com>
