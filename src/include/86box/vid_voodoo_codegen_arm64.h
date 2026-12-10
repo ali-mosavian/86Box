@@ -364,6 +364,9 @@ arm64_codegen_check_emit_bounds(int block_pos, int emit_size)
 /* MUL Xd, Xn, Xm (64-bit) */
 #define ARM64_MUL_X(d, n, m) (0x9B007C00 | Rm(m) | Rn(n) | Rd(d))
 
+/* MSUB Xd, Xn, Xm, Xa -- Xa - Xn * Xm (64-bit) */
+#define ARM64_MSUB_X(d, n, m, a) (0x9B008000 | Rm(m) | ((a) << 10) | Rn(n) | Rd(d))
+
 /* SDIV Xd, Xn, Xm (64-bit signed divide) */
 #define ARM64_SDIV_X(d, n, m) (0x9AC00C00 | Rm(m) | Rn(n) | Rd(d))
 
@@ -379,6 +382,9 @@ arm64_codegen_check_emit_bounds(int block_pos, int emit_size)
 
 /* ADD Wd, Wn, #imm12, LSL #12 */
 #define ARM64_ADD_IMM_SH12(d, n, imm) (0x11400000 | IMM12(imm) | Rn(n) | Rd(d))
+
+/* ADD Xd, Xn, #imm12, LSL #12 */
+#define ARM64_ADD_IMM_X_SH12(d, n, imm) (0x91400000 | IMM12(imm) | Rn(n) | Rd(d))
 
 /* ADD Xd, Xn, #imm12 (64-bit immediate) */
 #define ARM64_ADD_IMM_X(d, n, imm) (0x91000000 | IMM12(imm) | Rn(n) | Rd(d))
@@ -556,6 +562,9 @@ arm64_codegen_check_emit_bounds(int block_pos, int emit_size)
 
 /* CSEL Wd, Wn, Wm, cond */
 #define ARM64_CSEL(d, n, m, cond) (0x1A800000 | CSEL_COND(cond) | Rm(m) | Rn(n) | Rd(d))
+
+/* CSEL Xd, Xn, Xm, cond */
+#define ARM64_CSEL_X(d, n, m, cond) (0x9A800000 | CSEL_COND(cond) | Rm(m) | Rn(n) | Rd(d))
 
 /* CSINC Wd, Wn, Wm, cond */
 #define ARM64_CSINC(d, n, m, cond) (0x1A800400 | CSEL_COND(cond) | Rm(m) | Rn(n) | Rd(d))
@@ -1373,6 +1382,8 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         /* MOV x4, #(1 << 48) -- dividend for W division
          * MOVZ with hw=3 zeros all other bits. */
         addlong(ARM64_MOVZ_X_HW(4, 1, 3));
+        /* x12 = the division's remainder, 0 when it is skipped */
+        addlong(ARM64_MOVZ_X(12, 0));
 
         /* If tmu_w == 0, skip division (avoid divide-by-zero) */
         {
@@ -1382,19 +1393,28 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
 
             /* SDIV x4, x4, x7 -- quotient = (1<<48) / tmu_w */
             addlong(ARM64_SDIV_X(4, 4, 7));
+            /* MSUB x12, x4, x7, (1 << 48) -- remainder */
+            addlong(ARM64_MOVZ_X_HW(12, 1, 3));
+            addlong(ARM64_MSUB_X(12, 4, 7, 12));
 
             PATCH_FORWARD_CBxZ(div_skip_pos);
         }
 
-        /* ASR x5, x5, #14 -- S >>= 14 */
+        /* As voodoo_perspective_coord(): S and T rounded to 14.18, times the reciprocal, one more of it (x13) for a
+           positive coordinate when it is inexact, the product truncated */
+        addlong(ARM64_ADD_IMM_X_SH12(5, 5, 2)); /* + (1 << 13) */
+        addlong(ARM64_ADD_IMM_X_SH12(6, 6, 2));
         addlong(ARM64_ASR_IMM_X(5, 5, 14));
-        /* ASR x6, x6, #14 -- T >>= 14 */
         addlong(ARM64_ASR_IMM_X(6, 6, 14));
-
-        /* MUL x5, x5, x4 -- S *= quotient */
-        addlong(ARM64_MUL_X(5, 5, 4));
-        /* MUL x6, x6, x4 -- T *= quotient */
-        addlong(ARM64_MUL_X(6, 6, 4));
+        addlong(ARM64_ADD_IMM_X(13, 4, 1));
+        addlong(ARM64_CMP_IMM_X(12, 0));
+        addlong(ARM64_CSEL_X(13, 13, 4, COND_NE));
+        addlong(ARM64_CMP_IMM_X(5, 0));
+        addlong(ARM64_CSEL_X(14, 13, 4, COND_GT));
+        addlong(ARM64_MUL_X(5, 5, 14));
+        addlong(ARM64_CMP_IMM_X(6, 0));
+        addlong(ARM64_CSEL_X(14, 13, 4, COND_GT));
+        addlong(ARM64_MUL_X(6, 6, 14));
 
         /* ASR x5, x5, #30 -- S >>= 30 (final tex_s) */
         addlong(ARM64_ASR_IMM_X(5, 5, 30));

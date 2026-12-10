@@ -579,23 +579,33 @@ voodoo_lod_dither(int x, int y)
     return (voodoo_dither_4x4[y & 3][x & 3] >> 2) << 6;
 }
 
+/*A perspective-corrected S or T in the 1/16 texels the TMU addresses with: the iterator at the 14.18 the hardware keeps
+  (rounded from the 32-bit fraction the setup leaves) over W, truncated, so that point sampling takes the texel whose
+  centre is nearest (Glide Programming Guide, chapter 9) as MAME does. W's reciprocal is truncated, so where it is
+  inexact a positive coordinate takes one more of it: the product never falls short of the quotient, and a coordinate
+  exactly on a texel edge stays on it.*/
+static inline int32_t
+voodoo_perspective_coord(int64_t iterator, int64_t w_reciprocal, int inexact)
+{
+    const int64_t c = (iterator + (1 << 13)) >> 14;
+
+    return (int32_t) ((c * (w_reciprocal + (inexact && c > 0))) >> 30);
+}
+
 static inline void
 voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x, int y)
 {
     if (params->textureMode[tmu] & 1) {
-        int64_t _w = 0;
+        const uint64_t w       = (uint64_t) (tmu ? state->tmu1_w : state->tmu0_w);
+        int64_t        _w      = 0;
+        int            inexact = 0;
 
-        if (tmu) {
-            if (state->tmu1_w)
-                _w = (int64_t) ((1ULL << 48) / state->tmu1_w);
-            state->tex_s = (int32_t) (((((state->tmu1_s + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-            state->tex_t = (int32_t) (((((state->tmu1_t + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-        } else {
-            if (state->tmu0_w)
-                _w = (int64_t) ((1ULL << 48) / state->tmu0_w);
-            state->tex_s = (int32_t) (((((state->tmu0_s + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-            state->tex_t = (int32_t) (((((state->tmu0_t + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
+        if (w) {
+            _w      = (int64_t) ((1ULL << 48) / w);
+            inexact = ((1ULL << 48) % w) != 0;
         }
+        state->tex_s = voodoo_perspective_coord(tmu ? state->tmu1_s : state->tmu0_s, _w, inexact);
+        state->tex_t = voodoo_perspective_coord(tmu ? state->tmu1_t : state->tmu0_t, _w, inexact);
 
         int w_reciprocal_log2 = fastlog(_w);
 

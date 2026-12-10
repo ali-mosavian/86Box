@@ -186,7 +186,8 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0xf7);
         addbyte(0xbf);
         addlong(tmu ? offsetof(voodoo_state_t, tmu1_w) : offsetof(voodoo_state_t, tmu0_w));
-        /*Round both shifts like the interpreter, or texels land one off at texel edges*/
+        /*As voodoo_perspective_coord(): the iterators rounded to 14.18, the product truncated, one more of the
+          reciprocal for a positive coordinate when it is inexact*/
         addbyte(0x48); /*ADD RBX, 1 << 13*/
         addbyte(0x81);
         addbyte(0xc3);
@@ -203,22 +204,58 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0xc1);
         addbyte(0xf9);
         addbyte(14);
+        addbyte(0x48); /*NEG RDX (the remainder: CF when the reciprocal is inexact)*/
+        addbyte(0xf7);
+        addbyte(0xda);
+        addbyte(0x48); /*SBB RDX, RDX*/
+        addbyte(0x19);
+        addbyte(0xd2);
+        addbyte(0x49); /*MOV R8, RBX*/
+        addbyte(0x89);
+        addbyte(0xd8);
+        addbyte(0x49); /*SAR R8, 63*/
+        addbyte(0xc1);
+        addbyte(0xf8);
+        addbyte(63);
+        addbyte(0x49); /*NOT R8*/
+        addbyte(0xf7);
+        addbyte(0xd0);
+        addbyte(0x49); /*AND R8, RBX (S, or 0 when negative)*/
+        addbyte(0x21);
+        addbyte(0xd8);
+        addbyte(0x49); /*AND R8, RDX*/
+        addbyte(0x21);
+        addbyte(0xd0);
         addbyte(0x48); /*IMUL RBX, RAX*/
         addbyte(0x0f);
         addbyte(0xaf);
         addbyte(0xd8);
+        addbyte(0x4c); /*ADD RBX, R8*/
+        addbyte(0x01);
+        addbyte(0xc3);
+        addbyte(0x49); /*MOV R8, RCX*/
+        addbyte(0x89);
+        addbyte(0xc8);
+        addbyte(0x49); /*SAR R8, 63*/
+        addbyte(0xc1);
+        addbyte(0xf8);
+        addbyte(63);
+        addbyte(0x49); /*NOT R8*/
+        addbyte(0xf7);
+        addbyte(0xd0);
+        addbyte(0x49); /*AND R8, RCX (T, or 0 when negative)*/
+        addbyte(0x21);
+        addbyte(0xc8);
+        addbyte(0x49); /*AND R8, RDX*/
+        addbyte(0x21);
+        addbyte(0xd0);
         addbyte(0x48); /*IMUL RCX, RAX*/
         addbyte(0x0f);
         addbyte(0xaf);
         addbyte(0xc8);
-        addbyte(0x48); /*ADD RBX, 1 << 29*/
-        addbyte(0x81);
-        addbyte(0xc3);
-        addlong(1 << 29);
-        addbyte(0x48); /*ADD RCX, 1 << 29*/
-        addbyte(0x81);
+        addbyte(0x4c); /*ADD RCX, R8*/
+        addbyte(0x01);
         addbyte(0xc1);
-        addlong(1 << 29);
         addbyte(0x48); /*SAR RBX, 30*/
         addbyte(0xc1);
         addbyte(0xfb);

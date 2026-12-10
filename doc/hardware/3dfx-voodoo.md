@@ -95,6 +95,15 @@ established.
   filtering. The bilinear taps then repeat, so at the mirror's edge they
   read the last texel and the first. gfx3d's `GFX3D_WRAP_MIRROR_COMPLEMENT`
   does the same; point sampling equals a true mirror.
+- Perspective-corrected S and T. S/W and T/W are truncated to the
+  TMU's 1/16 texels, so point sampling takes the texel whose centre is
+  nearest (Glide Programming Guide, chapter 9), as MAME does and as the
+  renderer always did without perspective. Both pipelines rounded them
+  to the nearest 1/16, which took a coordinate up to 1/32 texel short
+  of an edge onto the next texel and moved bilinear weights at coarser
+  levels. W's 2^48 reciprocal is truncated; a positive coordinate takes
+  one more of it where it is inexact, so a quotient exactly on a texel
+  edge stays on it. tdglide's trilinear suite showed it.
 - TMU combine. Every TMU combines its texel with the unit upstream by
   all nine bits of its colour and alpha combine (Voodoo2 spec,
   textureMode). TMU1, the last, takes 0 for that input; TMU0 takes

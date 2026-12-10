@@ -799,6 +799,58 @@ test_lod_dither(voodoo_t *voodoo)
     memset(voodoo->texture_cache[0][0].data, 0, TEX_WORDS * 4);
 }
 
+/* A point-sampled, perspective-corrected coordinate picks the texel it lies in: S/W and T/W truncated, as MAME has them
+   and as the renderer takes them without perspective. One just short of a texel edge stays on its texel, and one that
+   lies exactly on an edge, through a W whose reciprocal is inexact, is on the next. Both pipelines rounded the
+   quotient to the nearest 1/16, which took a coordinate up to 1/32 short of an edge onto the next texel. */
+static void
+test_perspective_coordinates_truncate(voodoo_t *voodoo)
+{
+    static const struct {
+        double coord, w;
+        int    texel;
+    } cases[] = {
+        { 2.97,  1.0, 2  },
+        { 2.97,  3.0, 2  },
+        { 3.0,   3.0, 3  },
+        { 5.0,   5.0, 5  },
+        { -2.97, 3.0, -3 },
+        { -3.0,  3.0, -3 },
+    };
+    voodoo_params_t params;
+
+    for (int t = 0; t < 256; t++)
+        for (int s = 0; s < 256; s++)
+            voodoo->texture_cache[0][0].data[s + t * 256] = 0xff000000 | ((uint32_t) (s & 31) << 19) | ((uint32_t) (t & 63) << 10);
+    params_triangle(&params);
+    params.fbzColorPath     = CC_LOCALSELECT_TEX | FBZCP_TEXTURE_ENABLED;
+    params.textureMode[0]   = 1 | (TMU_TEXEL << 12) | (TMU_TEXEL << 21); /*perspective, point sampled*/
+    params.tLOD[0]          = 0;                                         /*level 0 only*/
+    params.tex_w_mask[0][0] = 255;
+    params.tex_h_mask[0][0] = 255;
+    params.tex_shift[0][0]  = 8;
+    params.tmu[0].dSdX      = 0;
+    params.tmu[0].dTdX      = 0;
+    CHECK(voodoo_recompiles(voodoo, &params));
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const int      texel = cases[c].texel & 255;
+        const uint16_t want  = (uint16_t) (((texel & 31) << 11) | ((texel & 63) << 5));
+
+        params.tmu[0].startS = (int64_t) (cases[c].coord * cases[c].w * 4294967296.0);
+        params.tmu[0].startT = params.tmu[0].startS;
+        params.tmu[0].startW = (int64_t) (cases[c].w * 4294967296.0);
+        for (int recompiled = 0; recompiled < 2; recompiled++) {
+            draw(voodoo, &params, recompiled);
+            if (pixel(voodoo, 0, TRI_HEIGHT - 1) != want) {
+                fprintf(stderr, "S, T %g over W %g%s: %04x, want texel %d (%04x)\n", cases[c].coord, cases[c].w,
+                        recompiled ? ", recompiled" : "", pixel(voodoo, 0, TRI_HEIGHT - 1), cases[c].texel, want);
+                failures++;
+            }
+        }
+    }
+    memset(voodoo->texture_cache[0][0].data, 0, TEX_WORDS * 4);
+}
+
 /* The pixel counters a triangle leaves, in the order fbiPixelsIn, fbiChromaFail, fbiZFuncFail, fbiAFuncFail,
    fbiPixelsOut. */
 static void
@@ -984,6 +1036,7 @@ main(void)
     test_tmu_config_takes_the_texel(voodoo);
     test_tmu_combine(voodoo);
     test_lod_dither(voodoo);
+    test_perspective_coordinates_truncate(voodoo);
     test_spans_cover_pixel_centres(voodoo);
     test_recompiled_pixel_counters(voodoo);
     test_alpha_mask_counts_as_alpha_fail(voodoo);
