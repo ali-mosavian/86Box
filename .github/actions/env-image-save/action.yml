@@ -54,7 +54,9 @@ runs:
         docker commit --change "LABEL org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" build-env "$IMAGE"
         docker push -q "$IMAGE" || echo "::warning::Could not push $IMAGE."
 
-    # Inactive ports are the older versions upgrades leave behind
+    # Inactive ports are the older versions upgrades leave behind. Linux
+    # containers unpack the image too, so it leaves out macOS' file flags and
+    # attributes, which GNU tar warns about for every file.
     - name: Pack image
       if: runner.os == 'macOS' && steps.prepare.outputs.ready == 'true'
       shell: bash
@@ -62,7 +64,7 @@ runs:
         if [ -n "$(/opt/local/bin/port -q echo inactive)" ]; then
           sudo /opt/local/bin/port -N uninstall inactive
         fi
-        sudo tar -C / -cf - \
+        sudo tar -C / -cf - --no-acls --no-fflags --no-xattrs --no-mac-metadata \
           --exclude opt/local/var/macports/build \
           --exclude opt/local/var/macports/distfiles \
           --exclude opt/local/var/macports/logs \
