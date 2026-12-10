@@ -391,6 +391,58 @@ voodoo_wait_for_swap_complete(voodoo_t *voodoo)
     }
 }
 
+/*The bytes of a packet 5 data word that land, as a mask: bits 29:26 of the header disable bytes of the first word and
+  bits 25:22 bytes of the last, a set bit keeping the byte unwritten (Voodoo2 spec 11.3.8, Voodoo3 spec 12.1.8)*/
+static uint32_t
+packet5_kept(uint32_t header, int word, int words)
+{
+    uint32_t disabled = 0;
+    uint32_t kept     = 0;
+
+    if (word == 0)
+        disabled |= (header >> 26) & 0xf;
+    if (word == words - 1)
+        disabled |= (header >> 22) & 0xf;
+    for (int byte = 0; byte < 4; byte++) {
+        if (!(disabled & (1 << byte)))
+            kept |= 0xffu << (8 * byte);
+    }
+    return kept;
+}
+
+/*One word of a packet 5 into its space (header bits 31:30), the bytes kept alone*/
+static void
+packet5_write(voodoo_t *voodoo, uint32_t space, uint32_t addr, uint32_t val, uint32_t kept)
+{
+    switch (space) {
+        case 0: /*Linear framebuffer (Banshee)*/
+        case 1: /*Planar YUV*/
+            for (int tmu = 0; tmu < 2; tmu++) {
+                if (voodoo->texture_present[tmu][(addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT])
+                    flush_texture_cache(voodoo, addr & voodoo->texture_mask, tmu);
+            }
+            if (addr <= voodoo->fb_mask) {
+                uint32_t *p = (uint32_t *) &voodoo->fb_mem[addr];
+
+                *p = (*p & ~kept) | (val & kept);
+            }
+            break;
+        case 2: /*Framebuffer: the 3D LFB takes 16-bit halves, a half goes in when both its bytes are kept*/
+            if (kept == 0xffffffff)
+                voodoo_fb_writel(addr, val, voodoo);
+            else {
+                if ((kept & 0xffff) == 0xffff)
+                    voodoo_fb_writew(addr, val & 0xffff, voodoo);
+                if ((kept >> 16) == 0xffff)
+                    voodoo_fb_writew(addr + 2, val >> 16, voodoo);
+            }
+            break;
+        default: /*Texture*/
+            voodoo_tex_write_kept(voodoo, addr, val, kept);
+            break;
+    }
+}
+
 static uint32_t
 cmdfifo_get(voodoo_t *voodoo)
 {
@@ -734,57 +786,12 @@ voodoo_fifo_thread(void *param)
                     break;
 
                 case 5:
-#if 0
-                    if (header & 0x3fc00000)
-                        fatal("CMDFIFO packet 5 has byte disables set %08x\n", header);
-#endif
                     num  = (header >> 3) & 0x7ffff;
                     addr = cmdfifo_get(voodoo) & 0xffffff;
                     if (!num)
                         num = 1;
-#if 0
-                    voodoo_fifo_log("CMDFIFO5 addr=%08x num=%i\n", addr, num);
-#endif
-                    switch (header >> 30) {
-                        case 0: /*Linear framebuffer (Banshee)*/
-                        case 1: /*Planar YUV*/
-                            if (voodoo->texture_present[0][(addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT]) {
-#if 0
-                                voodoo_fifo_log("texture_present at %08x %i\n", addr, (addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT);
-#endif
-                                flush_texture_cache(voodoo, addr & voodoo->texture_mask, 0);
-                            }
-                            if (voodoo->texture_present[1][(addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT]) {
-#if 0
-                                voodoo_fifo_log("texture_present at %08x %i\n", addr, (addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT);
-#endif
-                                flush_texture_cache(voodoo, addr & voodoo->texture_mask, 1);
-                            }
-                            while (num--) {
-                                uint32_t val = cmdfifo_get(voodoo);
-                                if (addr <= voodoo->fb_mask)
-                                    *(uint32_t *) &voodoo->fb_mem[addr] = val;
-                                addr += 4;
-                            }
-                            break;
-                        case 2: /*Framebuffer*/
-                            while (num--) {
-                                uint32_t val = cmdfifo_get(voodoo);
-                                voodoo_fb_writel(addr, val, voodoo);
-                                addr += 4;
-                            }
-                            break;
-                        case 3: /*Texture*/
-                            while (num--) {
-                                uint32_t val = cmdfifo_get(voodoo);
-                                voodoo_tex_writel(addr, val, voodoo);
-                                addr += 4;
-                            }
-                            break;
-
-                        default:
-                            fatal("CMDFIFO packet 5 bad space %08x %08x\n", header, voodoo->cmdfifo_rp);
-                    }
+                    for (int word = 0; word < num; word++, addr += 4)
+                        packet5_write(voodoo, header >> 30, addr, cmdfifo_get(voodoo), packet5_kept(header, word, num));
                     break;
 
                 case 6:
@@ -1032,57 +1039,12 @@ voodoo_fifo_thread(void *param)
                     break;
 
                 case 5:
-#if 0
-                    if (header & 0x3fc00000)
-                        fatal("CMDFIFO packet 5 has byte disables set %08x\n", header);
-#endif
                     num  = (header >> 3) & 0x7ffff;
                     addr = cmdfifo_get_2(voodoo) & 0xffffff;
                     if (!num)
                         num = 1;
-#if 0
-                    voodoo_fifo_log("CMDFIFO5 addr=%08x num=%i\n", addr, num);
-#endif
-                    switch (header >> 30) {
-                        case 0: /*Linear framebuffer (Banshee)*/
-                        case 1: /*Planar YUV*/
-                            if (voodoo->texture_present[0][(addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT]) {
-#if 0
-                                voodoo_fifo_log("texture_present at %08x %i\n", addr, (addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT);
-#endif
-                                flush_texture_cache(voodoo, addr & voodoo->texture_mask, 0);
-                            }
-                            if (voodoo->texture_present[1][(addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT]) {
-#if 0
-                                voodoo_fifo_log("texture_present at %08x %i\n", addr, (addr & voodoo->texture_mask) >> TEX_DIRTY_SHIFT);
-#endif
-                                flush_texture_cache(voodoo, addr & voodoo->texture_mask, 1);
-                            }
-                            while (num--) {
-                                uint32_t val = cmdfifo_get_2(voodoo);
-                                if (addr <= voodoo->fb_mask)
-                                    *(uint32_t *) &voodoo->fb_mem[addr] = val;
-                                addr += 4;
-                            }
-                            break;
-                        case 2: /*Framebuffer*/
-                            while (num--) {
-                                uint32_t val = cmdfifo_get_2(voodoo);
-                                voodoo_fb_writel(addr, val, voodoo);
-                                addr += 4;
-                            }
-                            break;
-                        case 3: /*Texture*/
-                            while (num--) {
-                                uint32_t val = cmdfifo_get_2(voodoo);
-                                voodoo_tex_writel(addr, val, voodoo);
-                                addr += 4;
-                            }
-                            break;
-
-                        default:
-                            fatal("CMDFIFO packet 5 bad space %08x %08x\n", header, voodoo->cmdfifo_rp);
-                    }
+                    for (int word = 0; word < num; word++, addr += 4)
+                        packet5_write(voodoo, header >> 30, addr, cmdfifo_get_2(voodoo), packet5_kept(header, word, num));
                     break;
 
                 case 6:

@@ -729,13 +729,14 @@ flush_texture_cache(voodoo_t *voodoo, uint32_t dirty_addr, int tmu)
         voodoo_wait_for_render_thread_idle(voodoo);
 }
 
+/*A write to the texture download port of the bytes kept (as a mask): all of a PCI write's, those a CMDFIFO packet 5
+  leaves on*/
 void
-voodoo_tex_writel(uint32_t addr, uint32_t val, void *priv)
+voodoo_tex_write_kept(voodoo_t *voodoo, uint32_t addr, uint32_t val, uint32_t kept)
 {
     int       lod;
     int       s;
     int       t;
-    voodoo_t *voodoo = (voodoo_t *) priv;
     int       tmu;
     uint32_t  texture_mask;
     uint32_t  other_texture_mask;
@@ -794,5 +795,15 @@ voodoo_tex_writel(uint32_t addr, uint32_t val, void *priv)
 #endif
         flush_texture_cache(voodoo, addr & other_texture_mask, tmu ^ 1);
     }
-    *(uint32_t *) (&voodoo->tex_mem[tmu][addr & texture_mask]) = val;
+    {
+        uint32_t *p = (uint32_t *) &voodoo->tex_mem[tmu][addr & texture_mask];
+
+        *p = (*p & ~kept) | (val & kept);
+    }
+}
+
+void
+voodoo_tex_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    voodoo_tex_write_kept((voodoo_t *) priv, addr, val, 0xffffffff);
 }

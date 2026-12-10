@@ -105,6 +105,11 @@ voodoo_tex_writel(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv
 }
 
 void
+voodoo_tex_write_kept(UNUSED(voodoo_t *voodoo), UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(uint32_t kept))
+{
+}
+
+void
 voodoo_use_texture(UNUSED(voodoo_t *voodoo), UNUSED(voodoo_params_t *params), UNUSED(int tmu))
 {
 }
@@ -289,6 +294,12 @@ static uint16_t
 load16(const uint8_t *fb, uint32_t at)
 {
     return (uint16_t) (fb[at & (FB_SIZE - 1)] | (fb[(at + 1) & (FB_SIZE - 1)] << 8));
+}
+
+static uint32_t
+load32(const uint8_t *fb, uint32_t at)
+{
+    return (uint32_t) load16(fb, at) | ((uint32_t) load16(fb, at + 2) << 16);
 }
 
 static void
@@ -2078,6 +2089,51 @@ check_banshee_host_rows_wait(voodoo_t *voodoo)
 
 #define B2D_CMDFIFO 0x1f0000u
 
+/* The events the FIFO and its thread wait on, for the checks that run it. */
+static void
+fifo_events_create(voodoo_t *voodoo)
+{
+    voodoo->fifo_mutex          = thread_create_mutex();
+    voodoo->wake_fifo_thread    = thread_create_event();
+    voodoo->fifo_not_full_event = thread_create_event();
+}
+
+static void
+fifo_events_destroy(voodoo_t *voodoo)
+{
+    thread_destroy_event(voodoo->fifo_not_full_event);
+    thread_destroy_event(voodoo->wake_fifo_thread);
+    thread_close_mutex(voodoo->fifo_mutex);
+}
+
+/* Runs a packet's words through the first or the second command FIFO on the FIFO's own thread, until the thread has
+   read them and gone idle, however long a busy host keeps it from running. */
+static void
+run_cmdfifo(voodoo_t *voodoo, int second, const uint32_t *packet, uint32_t words)
+{
+    memcpy(voodoo->fb_mem + B2D_CMDFIFO, packet, words * sizeof(uint32_t));
+    voodoo->cmdfifo_rp = voodoo->cmdfifo_rp_2 = B2D_CMDFIFO;
+    voodoo->cmdfifo_depth_rd = voodoo->cmdfifo_depth_rd_2 = 0;
+    voodoo->cmdfifo_depth_wr                              = second ? 0 : words;
+    voodoo->cmdfifo_depth_wr_2                            = second ? words : 0;
+    voodoo->cmdfifo_enabled                               = !second;
+    voodoo->cmdfifo_enabled_2                             = second;
+    voodoo->fifo_thread_run                               = 1;
+    voodoo->fifo_thread                                   = thread_create(voodoo_fifo_thread, voodoo);
+    thread_set_event(voodoo->wake_fifo_thread);
+    for (int waited = 0; waited < 20000; waited++) {
+        const struct timespec a_millisecond = { 0, 1000000 };
+
+        if ((voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr) && (voodoo->cmdfifo_depth_rd_2 == voodoo->cmdfifo_depth_wr_2) && !voodoo->voodoo_busy)
+            break;
+        nanosleep(&a_millisecond, NULL);
+    }
+    voodoo->fifo_thread_run = 0;
+    thread_set_event(voodoo->wake_fifo_thread);
+    thread_wait(voodoo->fifo_thread);
+    voodoo->cmdfifo_enabled = voodoo->cmdfifo_enabled_2 = 0;
+}
+
 /* The FIFO draws a host blit's rows that wait once it has run the writes it holds, with the blit short of its rows,
    so that an idle engine has drawn what it was sent: after a run of 2D register writes, which the thread that
    flushes the FIFO runs here, and after a packet of the command FIFO, on the FIFO's own thread. */
@@ -2086,9 +2142,7 @@ check_fifo_draws_waiting_rows(voodoo_t *voodoo)
 {
     const uint32_t packet[2] = { (1u << 16) | ((0x2000u | 0x80u) << 1) | 1u, 0xff }; /* a word for the launch area */
 
-    voodoo->fifo_mutex          = thread_create_mutex();
-    voodoo->wake_fifo_thread    = thread_create_event();
-    voodoo->fifo_not_full_event = thread_create_event();
+    fifo_events_create(voodoo);
 
     b2d_host_rows(voodoo);
     voodoo_queue_command(voodoo, FIFO_WRITEL_2DREG | 0x80, 0xff);
@@ -2097,35 +2151,38 @@ check_fifo_draws_waiting_rows(voodoo_t *voodoo)
 
     for (int second = 0; second < 2; second++) { /* each of the two command FIFOs */
         b2d_host_rows(voodoo);
-        memcpy(voodoo->fb_mem + B2D_CMDFIFO, packet, sizeof(packet));
-        voodoo->cmdfifo_rp = voodoo->cmdfifo_rp_2 = B2D_CMDFIFO;
-        voodoo->cmdfifo_depth_rd = voodoo->cmdfifo_depth_rd_2 = 0;
-        voodoo->cmdfifo_depth_wr                              = second ? 0 : 2;
-        voodoo->cmdfifo_depth_wr_2                            = second ? 2 : 0;
-        voodoo->cmdfifo_enabled                               = !second;
-        voodoo->cmdfifo_enabled_2                             = second;
-        voodoo->fifo_thread_run                               = 1;
-        voodoo->fifo_thread                                   = thread_create(voodoo_fifo_thread, voodoo);
-        thread_set_event(voodoo->wake_fifo_thread);
-        /* until the thread has read the packet and gone idle, however long a busy host keeps it from running */
-        for (int waited = 0; waited < 20000; waited++) {
-            const struct timespec a_millisecond = { 0, 1000000 };
-
-            if ((voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr) && (voodoo->cmdfifo_depth_rd_2 == voodoo->cmdfifo_depth_wr_2) && !voodoo->voodoo_busy)
-                break;
-            nanosleep(&a_millisecond, NULL);
-        }
-        voodoo->fifo_thread_run = 0;
-        thread_set_event(voodoo->wake_fifo_thread);
-        thread_wait(voodoo->fifo_thread);
-        voodoo->cmdfifo_enabled = voodoo->cmdfifo_enabled_2 = 0;
+        run_cmdfifo(voodoo, second, packet, 2);
         b2d_expect(voodoo, second ? "a host blit's first row of two, after the second command FIFO's packet" : "a host blit's first row of two, after the command FIFO's packet",
                    20, 10, 0x1234);
     }
 
-    thread_destroy_event(voodoo->fifo_not_full_event);
-    thread_destroy_event(voodoo->wake_fifo_thread);
-    thread_close_mutex(voodoo->fifo_mutex);
+    fifo_events_destroy(voodoo);
+}
+
+/* A packet 5 writes only the bytes its header leaves on: bits 29:26 disable bytes of its first data word, bits 25:22
+   bytes of its last (Voodoo2 spec 11.3.8, Voodoo3 spec 12.1.8). Voodoo3's Glide sends the last bytes of a narrow
+   8-bit mip level so, and a whole word would overwrite the level beside it. In linear frame buffer space, through
+   each command FIFO, for a packet of two words and of one. */
+static void
+check_packet5_byte_disables(voodoo_t *voodoo)
+{
+    const uint32_t at          = 0x100000u;
+    const uint32_t two[4]      = { (0x3u << 26) | (0x8u << 22) | (2u << 3) | 5u, at, 0xa1a2a3a4u, 0xb1b2b3b4u };
+    const uint32_t one[3]      = { (0x9u << 26) | (1u << 3) | 5u, at, 0xc1c2c3c4u };
+    const uint32_t two_want[2] = { 0xa1a25555u, 0x55b2b3b4u };
+
+    fifo_events_create(voodoo);
+    for (int second = 0; second < 2; second++) {
+        memset(voodoo->fb_mem + at, 0x55, 8);
+        run_cmdfifo(voodoo, second, two, 4);
+        if ((load32(voodoo->fb_mem, at) != two_want[0]) || (load32(voodoo->fb_mem, at + 4) != two_want[1]))
+            fail("packet 5: a byte its header disables in the first or the last of two words was written");
+        memset(voodoo->fb_mem + at, 0x55, 8);
+        run_cmdfifo(voodoo, second, one, 3);
+        if (load32(voodoo->fb_mem, at) != 0x55c2c355u)
+            fail("packet 5: a byte its header disables in a word alone was written");
+    }
+    fifo_events_destroy(voodoo);
 }
 
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
@@ -3314,6 +3371,7 @@ main(int argc, char **argv)
         check_banshee_host_row_bound(voodoo);
         check_banshee_host_rows_wait(voodoo);
         check_fifo_draws_waiting_rows(voodoo);
+        check_packet5_byte_disables(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_video_in(voodoo);
         check_banshee_2d(voodoo);

@@ -176,6 +176,13 @@ established.
   Banshee and Voodoo3 read straight from memory, so a read could miss
   one thread's rows. Banshee's status also left out commands from the
   second CMDFIFO. Found by the tdglide guest program on a Voodoo3.
+- CMDFIFO packet 5 byte disables. Bits 29:26 of the header disable
+  bytes of the first data word and bits 25:22 bytes of the last
+  (Voodoo2 spec 11.3.8, Voodoo3 spec 12.1.8); the 3D LFB takes a 16-bit
+  half when both its bytes are on. Both command FIFOs wrote whole words.
+  Voodoo3's Glide 2 sends a narrow 8-bit mip level's last bytes so, and
+  the whole word overwrote the level beside it. Found by tdglide's
+  texmem suite on a Voodoo3.
 
 ## SLI
 
