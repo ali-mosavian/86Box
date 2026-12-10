@@ -517,6 +517,23 @@ lerp8(int a, int b, int f16, int *inexact)
     return v / 16;
 }
 
+/* How near a step of the texel grid (a texel's edge, or a sixteenth for the bilinear weights), in texels of the level
+   sampled, the exact coordinate may lie and the hardware's fall on either side: its 14.18 iterators, Glide's float
+   setup and a reciprocal of W good to about 1/65536 of the coordinate. */
+#define ST_EDGE 0.004
+
+/* A coordinate in 1/steps of a texel as the hardware takes it, truncated (the texel whose centre is nearest: Glide
+   Programming Guide, chapter 9; MAME), either side of a step it lies on. */
+static int
+truncated(float v, int steps, know *k)
+{
+    double c = (double) v * steps, n = floor(c + 0.5);
+
+    if (fabs(c - n) < ST_EDGE * steps)
+        return (int) n - either(k);
+    return (int) floor(c);
+}
+
 static rgba
 sample(const tdg_tmu *u, int lod, float s, float t, int bilinear, const tdg_conv *conv, know *k)
 {
@@ -525,28 +542,14 @@ sample(const tdg_tmu *u, int lod, float s, float t, int bilinear, const tdg_conv
     rgba  out;
 
     if (!bilinear) {
-        float fx = x - (float) floor(x), fy = y - (float) floor(y);
-        int   ix = (int) floor(x), iy = (int) floor(y);
-
-        /* on a texel's edge, either texel */
-        if (fx < 0.01f)
-            ix -= either(k);
-        else if (fx > 0.99f)
-            ix += either(k);
-        if (fy < 0.01f)
-            iy -= either(k);
-        else if (fy > 0.99f)
-            iy += either(k);
-        out = from_argb(fetch(u, lod, ix, iy));
+        out = from_argb(fetch(u, lod, truncated(x, 1, k), truncated(y, 1, k)));
     } else {
-        float bx = conv->bilinear_half ? x - 0.5f : x, by = conv->bilinear_half ? y - 0.5f : y;
-        int   x0 = (int) floor(bx), y0 = (int) floor(by);
-        float fx = (bx - (float) x0) * 16.0f, fy = (by - (float) y0) * 16.0f;
-        int   ix = (int) (fx + 0.5f), iy = (int) (fy + 0.5f);
-        rgba  c00, c10, c01, c11, top, bot;
+        /* sixteenths: the texel above the weight's four bits */
+        int  sx = truncated(conv->bilinear_half ? x - 0.5f : x, 16, k), sy = truncated(conv->bilinear_half ? y - 0.5f : y, 16, k);
+        int  x0 = (int) floor(sx / 16.0), y0 = (int) floor(sy / 16.0);
+        int  ix = sx - 16 * x0, iy = sy - 16 * y0;
+        rgba c00, c10, c01, c11, top, bot;
 
-        if (fabs(fx - ix) > 0.01 || fabs(fy - iy) > 0.01)
-            k->inexact = 1; /* the hardware keeps fewer fraction bits than the sample has */
         c00 = from_argb(fetch(u, lod, x0, y0));
         c10 = from_argb(fetch(u, lod, x0 + 1, y0));
         c01 = from_argb(fetch(u, lod, x0, y0 + 1));

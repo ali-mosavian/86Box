@@ -46,5 +46,6 @@ goes on.
 | `SKIP` | the board lacks what the case needs (a second TMU) |
 | `UNCHECKED` | the case asks for pixels but the model is sure of none of them, so it shows nothing |
 
-Where the specifications leave a reading open (a texel edge, a test a step from flipping, an edge pixel, the
-LOD formula), the model runs every choice and leaves out of the comparison the pixels the choice changes.
+Where the specifications leave a reading open (a texel edge or a bilinear weight's step, a test a step from
+flipping, an edge pixel, the LOD formula), the model runs every choice and leaves out of the comparison the pixels
+the choice changes.
