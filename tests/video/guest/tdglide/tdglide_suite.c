@@ -832,7 +832,8 @@ suite_mip(tdg *t, tdg_emit emit, const tdg_case *base)
 }
 
 /* Each level of a mip map placed in texture memory each way (TDG_PLACE_*) but one download: 8- and 16-bit texels,
-   wide, square and tall levels, mip maps that start in each base range. */
+   wide, square and tall levels, mip maps that start in each base range, and a unit that holds all the levels or
+   only the even or the odd ones (a split mip map, laid out with the other half's levels left out). */
 static void
 suite_texmem(tdg *t, tdg_emit emit, const tdg_case *base)
 {
@@ -847,31 +848,42 @@ suite_texmem(tdg *t, tdg_emit emit, const tdg_case *base)
     static const named fmts[]    = { { GR_TEXFMT_INTENSITY_8, "i8" }, { GR_TEXFMT_RGB_565, "rgb565" } };
     static const named aspects[] = { { GR_ASPECT_8x1, "8x1" }, { GR_ASPECT_1x1, "1x1" }, { GR_ASPECT_1x4, "1x4" } };
     static const int   larges[]  = { GR_LOD_256, GR_LOD_128, GR_LOD_64, GR_LOD_32, GR_LOD_8 };
-    int                p, f, a, l, level;
+    static const named halves[]  = { { GR_MIPMAPLEVELMASK_BOTH, "" },
+                                     { GR_MIPMAPLEVELMASK_EVEN, "-even" },
+                                     { GR_MIPMAPLEVELMASK_ODD, "-odd" } };
+    int                p, f, a, l, h, level;
 
     for (p = 0; p < N(places); p++)
         for (f = 0; f < N(fmts); f++)
             for (a = 0; a < N(aspects); a++)
                 for (l = 0; l < N(larges); l++)
-                    for (level = larges[l]; level <= GR_LOD_1; level++) {
-                        tdg_case c = *base;
-                        tdg_tmu *u = &c.st.tmu[0];
-                        /* one level per pixel: the cell's quad, smaller for the smallest levels so s stays in range */
-                        const int   shrink = level > GR_LOD_4 ? level - GR_LOD_4 : 0;
-                        const float px     = 64.0f / (float) (1 << shrink);
+                    for (h = 0; h < N(halves); h++)
+                        for (level = larges[l]; level <= GR_LOD_1; level++) {
+                            tdg_case c = *base;
+                            tdg_tmu *u = &c.st.tmu[0];
+                            /* one level per pixel: the cell's quad, smaller for the smallest levels so s stays in
+                               range */
+                            const int   shrink = level > GR_LOD_4 ? level - GR_LOD_4 : 0;
+                            const float px     = 64.0f / (float) (1 << shrink);
 
-                        texture_case(&c, 0, fmts[f].v, TDG_TEX_NOISE);
-                        u->placement = places[p].v;
-                        u->aspect    = aspects[a].v;
-                        u->large_lod = larges[l];
-                        u->small_lod = GR_LOD_1;
-                        u->mipmap    = GR_MIPMAP_NEAREST;
-                        quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, px * (float) (1 << level), px * (float) (1 << level));
-                        tdg_case_id(&c, "texmem-%s-%s-%s-lod%d-level%d", places[p].n, fmts[f].n, aspects[a].n,
-                                    larges[l], level);
-                        tdg_case_calls(&c, "%s", places[p].calls);
-                        emit(t, &c);
-                    }
+                            /* a split unit at the levels it holds; the next level for one it lacks is the trilinear
+                               suite's */
+                            if (!((halves[h].v >> (level & 1)) & 1))
+                                continue;
+                            texture_case(&c, 0, fmts[f].v, TDG_TEX_NOISE);
+                            u->placement = places[p].v;
+                            u->aspect    = aspects[a].v;
+                            u->large_lod = larges[l];
+                            u->small_lod = GR_LOD_1;
+                            u->mipmap    = GR_MIPMAP_NEAREST;
+                            u->levels    = halves[h].v;
+                            quad(&c, 0.0f, 0.0f, px, px, 0.0f, 0.0f, px * (float) (1 << level),
+                                 px * (float) (1 << level));
+                            tdg_case_id(&c, "texmem-%s-%s-%s-lod%d-level%d%s", places[p].n, fmts[f].n, aspects[a].n,
+                                        larges[l], level, halves[h].n);
+                            tdg_case_calls(&c, "%s", places[p].calls);
+                            emit(t, &c);
+                        }
 }
 
 /* Partial palette downloads over a whole one: single entries, odd and even ends, runs, the last entry, all. On unit
@@ -1406,7 +1418,7 @@ const tdg_suite tdg_suites[] = {
     { "texfmt", "every texture format, point and bilinear, NCC tables and the palette", suite_texfmt },
     { "texaddr", "clamping, wrapping and every aspect ratio", suite_texaddr },
     { "mip", "mip mapping, LOD bias and LOD dither", suite_mip },
-    { "texmem", "texture memory: partial downloads and multibase addressing", suite_texmem },
+    { "texmem", "texture memory: partial downloads, multibase addressing and split mip maps", suite_texmem },
     { "trilinear", "trilinear across two units: split mip maps and the LOD fraction blend", suite_trilinear },
     { "stw", "each unit's own W and S, T: grHints(GR_HINT_STWHINT) and the units Glide counts active", suite_stw },
     { "texpal", "partial palette downloads", suite_texpal },

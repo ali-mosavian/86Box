@@ -15,7 +15,7 @@ from a base case with every stage off; nothing below the suites knows a particul
 | `cc`, `ac`, `itrgb` | colour and alpha combine: every function, factor, local and other |
 | `atest`, `chroma`, `depth`, `fog`, `blend`, `mask`, `dither` | the per-pixel tests and effects, the depth modes and bias, the alpha planes |
 | `texfmt`, `texaddr`, `mip`, `texcomb`, `detail` | every texture format, NCC tables, the palette, clamping, mip mapping, LOD bias and dither, both TMUs |
-| `texmem` | texture memory: each level downloaded in bands of rows, multibase addressing (`tLOD` bit 24, `texBaseAddr1`, `2`, `3_8`), and a mip map at the top of the unit's memory |
+| `texmem` | texture memory: each level downloaded in bands of rows, multibase addressing (`tLOD` bit 24, `texBaseAddr1`, `2`, `3_8`), a mip map at the top of the unit's memory, each also split (`tLOD` bits 18, 19: a unit's even or odd levels alone) |
 | `trilinear` | a mip map split across two TMUs (`lod_tsplit`, `lod_odd`) and the trilinear blend's reversal at odd LODs; with the LOD dither asked for too, which only Voodoo Graphics' Glide keeps |
 | `texpal` | partial palette downloads over a whole palette, every index in the cell, on either unit; unit 1's under a paletted unit 0, whose palette Voodoo2's and Voodoo3's Glide write to both units, and under an RGB one |
 | `stw` | each unit's own W and S, T (`grHints(GR_HINT_STWHINT)`): chip-addressed W and S, T writes, the setup unit's `W0`, `W1`, `S1T1`, and an idle unit 0 |
