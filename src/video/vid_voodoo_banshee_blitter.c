@@ -1033,6 +1033,55 @@ banshee_do_2d_blit(voodoo_t *voodoo)
     }
 }
 
+/* A read of a 2D register but status and intCtrl, which the chip's register file answers. */
+uint32_t
+voodoo_2d_reg_readl(voodoo_t *voodoo, uint32_t addr)
+{
+    uint32_t ret = 0xffffffff;
+
+    switch (addr & 0x1fc) {
+        case 0x08:
+            ret = voodoo->banshee_blt.clip0Min;
+            break;
+        case 0x0c:
+            ret = voodoo->banshee_blt.clip0Max;
+            break;
+        case 0x10:
+            ret = voodoo->banshee_blt.dstBaseAddr;
+            break;
+        case 0x14:
+            ret = voodoo->banshee_blt.dstFormat;
+            break;
+        case 0x34:
+            ret = voodoo->banshee_blt.srcBaseAddr;
+            break;
+        case 0x38:
+            ret = voodoo->banshee_blt.commandExtra;
+            break;
+        case 0x5c:
+            ret = voodoo->banshee_blt.srcXY;
+            break;
+        case 0x60:
+            ret = voodoo->banshee_blt.colorBack;
+            break;
+        case 0x64:
+            ret = voodoo->banshee_blt.colorFore;
+            break;
+        case 0x68:
+            ret = voodoo->banshee_blt.dstSize;
+            break;
+        case 0x6c:
+            ret = voodoo->banshee_blt.dstXY;
+            break;
+        case 0x70:
+            ret = voodoo->banshee_blt.command;
+            break;
+        default:
+            bansheeblt_log("2D reg read %03x\n", addr & 0x1fc);
+    }
+    return ret;
+}
+
 void
 voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 {

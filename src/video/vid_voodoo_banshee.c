@@ -44,6 +44,7 @@
 #include <86box/vid_svga_render.h>
 #include <86box/vid_voodoo_banshee.h>
 #include <86box/vid_voodoo_common.h>
+#include <86box/vid_voodoo_banshee_blitter.h>
 #include <86box/vid_voodoo_display.h>
 #include <86box/vid_voodoo_fb.h>
 #include <86box/vid_voodoo_fifo.h>
@@ -1975,44 +1976,8 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     ret = banshee_read_intr_ctrl(banshee);
                     break;
 
-                case 0x08:
-                    ret = voodoo->banshee_blt.clip0Min;
-                    break;
-                case 0x0c:
-                    ret = voodoo->banshee_blt.clip0Max;
-                    break;
-                case 0x10:
-                    ret = voodoo->banshee_blt.dstBaseAddr;
-                    break;
-                case 0x14:
-                    ret = voodoo->banshee_blt.dstFormat;
-                    break;
-                case 0x34:
-                    ret = voodoo->banshee_blt.srcBaseAddr;
-                    break;
-                case 0x38:
-                    ret = voodoo->banshee_blt.commandExtra;
-                    break;
-                case 0x5c:
-                    ret = voodoo->banshee_blt.srcXY;
-                    break;
-                case 0x60:
-                    ret = voodoo->banshee_blt.colorBack;
-                    break;
-                case 0x64:
-                    ret = voodoo->banshee_blt.colorFore;
-                    break;
-                case 0x68:
-                    ret = voodoo->banshee_blt.dstSize;
-                    break;
-                case 0x6c:
-                    ret = voodoo->banshee_blt.dstXY;
-                    break;
-                case 0x70:
-                    ret = voodoo->banshee_blt.command;
-                    break;
                 default:
-                    banshee_log("banshee_reg_readl: addr=%08x\n", addr);
+                    ret = voodoo_2d_reg_readl(voodoo, addr);
             }
             break;
 
