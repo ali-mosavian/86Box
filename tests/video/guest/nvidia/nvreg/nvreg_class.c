@@ -13,8 +13,9 @@
  *          surface 9Eh (refused by every RM) and the NV10 family's
  *          alternative class IDs 82h, 67h, 87h and 79h under DEBUG_3 bit
  *          16 (refused too). They cover rows C2D001-C2D016, C2D057-C2D059
- *          and C2D332-C2D335 of tests/video/guest/nvidia-matrix.tsv. The
- *          expected results are envytools' hardware tests
+ *          and C2D332-C2D335 of
+ *          tests/video/guest/nvidia/nvidia-matrix.tsv. The expected
+ *          results are envytools' hardware tests
  *          (hwtest/pgraph_class_op.cc, pgraph_class_surf.cc,
  *          pgraph_mthd.h, pgraph_mthd_misc.cc, nvhw/pgraph_class.c);
  *          called from nvr_run_registers.

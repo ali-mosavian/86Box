@@ -10,8 +10,8 @@
  *          runout ring, interrupt enables, CACHE1 registers, the
  *          timeslice and the USER area, on the RIVA 128 (its own PFIFO)
  *          and on NV4 to NV15. They cover the pfifo rows of
- *          tests/video/guest/nvidia-matrix.tsv (row ids in each case's
- *          comment) and the greg side of gap F4. Called from
+ *          tests/video/guest/nvidia/nvidia-matrix.tsv (row ids in each
+ *          case's comment) and the greg side of gap F4. Called from
  *          nvr_run_registers (nvreg.c); each case puts back what it
  *          changes.
  *

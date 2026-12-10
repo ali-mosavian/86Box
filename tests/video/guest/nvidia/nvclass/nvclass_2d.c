@@ -2614,7 +2614,7 @@ case_flip_wait(nvc *n)
     nvc_case_end(n, &t);
 }
 
-/* ---- the matrix cases (tests/video/guest/nvidia-matrix.tsv; each comment names its rows) ----
+/* ---- the matrix cases (tests/video/guest/nvidia/nvidia-matrix.tsv; each comment names its rows) ----
 
    Suites mx2d, mxbind, mx7a, mx67, mxerr and mxhold run in one boot after the driver suites; mxnv1 runs in a boot of
    its own, since the RMs refuse an NV1-style surface (58h) in a channel that holds 42h or 62h. */

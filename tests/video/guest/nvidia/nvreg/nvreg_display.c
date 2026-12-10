@@ -15,8 +15,8 @@
  *          and memory aliases in BAR0, the second DDC bus; on the RIVA
  *          128 also BAR1 against the banked window and the standard
  *          registers' read-back. They cover the pcrtc, pvideo, cursor and
- *          vga rows of tests/video/guest/nvidia-matrix.tsv that greg owns
- *          (row ids in each case's comment). Called from
+ *          vga rows of tests/video/guest/nvidia/nvidia-matrix.tsv that
+ *          greg owns (row ids in each case's comment). Called from
  *          nvr_run_registers (nvreg.c) with no driver bound, over the
  *          console's VGA text mode; each case puts back what it changes.
  *

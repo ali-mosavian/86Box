@@ -7,12 +7,13 @@
  *          This file is part of the 86Box distribution.
  *
  *          PGRAPH and PFIFO cases of the test matrix
- *          (tests/video/guest/nvidia-matrix.tsv, rows CMNxxx, PGRxxx,
- *          PFIxxx): the methods every class has (NOTIFY, WAIT_FOR_IDLE,
- *          PATCH, PM_TRIGGER, DMA_NOTIFY and the context binds), the
- *          errors PGRAPH raises for a method or value a class does not
- *          take, and PFIFO's push-buffer commands and REF counter. Phase
- *          0 holds what NVIDIA's drivers send, phase 1 the error paths.
+ *          (tests/video/guest/nvidia/nvidia-matrix.tsv, rows CMNxxx,
+ *          PGRxxx, PFIxxx): the methods every class has (NOTIFY,
+ *          WAIT_FOR_IDLE, PATCH, PM_TRIGGER, DMA_NOTIFY and the context
+ *          binds), the errors PGRAPH raises for a method or value a class
+ *          does not take, and PFIFO's push-buffer commands and REF
+ *          counter. Phase 0 holds what NVIDIA's drivers send, phase 1 the
+ *          error paths.
  *
  *          An error case draws a rectangle before the refused method and
  *          one after it where the channel goes on, so the pixels show

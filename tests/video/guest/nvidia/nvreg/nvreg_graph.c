@@ -10,10 +10,10 @@
  *          (data, DMA, state, forced failure, alternate classes), the
  *          context registers and the NV10 family's status and queue
  *          registers, and the RIVA 128's PGRAPH registers. They cover the
- *          pgraph and common rows of tests/video/guest/nvidia-matrix.tsv
- *          that greg owns (row ids in each case's comment). Called from
- *          nvr_run_registers (nvreg.c); each case puts back what it
- *          changes.
+ *          pgraph and common rows of
+ *          tests/video/guest/nvidia/nvidia-matrix.tsv that greg owns (row
+ *          ids in each case's comment). Called from nvr_run_registers
+ *          (nvreg.c); each case puts back what it changes.
  *
  * Authors: Ali Mosavian
  *
