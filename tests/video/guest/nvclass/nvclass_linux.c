@@ -45,8 +45,12 @@ enum { SYS_EXIT = 1, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6, SYS_IOCTL = 54,
 #define O_RDWR   2
 #define O_CREAT  0100
 #define O_TRUNC  01000
+#define PROT_NONE 0
 #define PROT_RW  3
 #define MAP_SHARED 1
+#define MAP_PRIVATE 2
+#define MAP_FIXED 0x10
+#define MAP_ANONYMOUS 0x20
 
 static long sys_open(const char *path, long flags, long mode) { return sys3(SYS_OPEN, (long) path, flags, mode); }
 static long sys_ioctl(long fd, u32 cmd, void *arg) { return sys3(SYS_IOCTL, fd, (long) cmd, (long) arg); }
@@ -55,6 +59,13 @@ static volatile void *sys_mmap(long fd, u32 offset, u32 length)
 {
     long r = sys6(SYS_MMAP2, 0, (long) ((length + 4095) & ~4095u), PROT_RW, MAP_SHARED, fd, (long) (offset >> 12));
     return (r < 0 && r > -4096) ? 0 : (volatile void *) r;
+}
+
+/* Replaces one page at `at` with an anonymous inaccessible mapping: reserved, with no page behind it. */
+static int sys_reserve_page(volatile void *at)
+{
+    long r = sys6(SYS_MMAP2, (long) at, 4096, PROT_NONE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
+    return r == (long) at ? 0 : -1;
 }
 
 /* ---- platform ---- */
@@ -138,8 +149,9 @@ void *memcpy(void *d, const void *s, size_t n)
 
 #define IOWR(nr, size) (0xC0000000u | (u32) (size) << 16 | 0x4600u | (nr))
 
-enum { NR_ALLOC_ROOT = 0x22, NR_ALLOC_DEVICE = 0x23, NR_CHANNEL_DMA = 0x26, NR_MEMORY = 0x27, NR_FREE = 0x29,
-       NR_ALLOC = 0x2B, NR_SUBDEVICE = 0x2D, NR_MAP = 0x4E, NR_CTXDMA = 0x54, NR_BIND = 0x59, NR_CARD_INFO = 0xC8 };
+enum { NR_ALLOC_ROOT = 0x22, NR_ALLOC_DEVICE = 0x23, NR_CTXDMA_PTR = 0x24, NR_CHANNEL_DMA = 0x26, NR_MEMORY = 0x27,
+       NR_FREE = 0x29, NR_ALLOC = 0x2B, NR_SUBDEVICE = 0x2D, NR_MAP = 0x4E, NR_CTXDMA = 0x54, NR_BIND = 0x59,
+       NR_CARD_INFO = 0xC8 };
 
 #define H_DEVICE 0x4E0D0001u
 #define H_SUB    0x4E0D0007u
@@ -148,7 +160,7 @@ enum { NR_ALLOC_ROOT = 0x22, NR_ALLOC_DEVICE = 0x23, NR_CHANNEL_DMA = 0x26, NR_M
 #define H_NOTIFY 0x4E0D0004u
 #define H_VRAM   0x4E0D0005u
 #define H_SYS    0x4E0D0006u
-#define H_MEM    0x4E0D0010u
+#define H_MEM    0x4E0D0010u /* H_MEM to H_MEM + 3 the front end's memory, the cases' context DMAs' after it */
 #define H_CHAN   0x4E0D0100u
 #define H_PUSH1  0x4E0D0008u /* channel 1's push buffer, on memory H_MEM + 3 */
 #define H_CHAN1  0x4E0D0200u
@@ -340,8 +352,44 @@ static u32 fe_release(nvc *n)
     return released;
 }
 
+/* NV_ESC_RM_ALLOC_CONTEXT_DMA (24h, NVOS03 as on Windows: client, handle, class, flags, pointer, limit, status at
+   word 8) over a pointer in this process. 71.86's RM takes only pages the module itself allocated: it looks up each
+   page of the range in this process's page tables (nv_get_user_phys_address) and then in the module's allocations
+   (nv_find_nv_mapping, nv_find_dma_mapping), and refuses the object at the first page not present or not its own,
+   with status FFFFFFFFh (its internal -1, passed through). So the pages are class 3Eh memory mapped here, and the
+   reserved page is an anonymous mapping without access over one of them. 96.43 has no such call here. */
+static u32 fe_ctxdma(nvc *n, u32 handle, u32 flags, u32 pages, u32 hole, u32 limit, volatile u8 **cpu)
+{
+    static u32   mem_handle = H_MEM + 4;
+    volatile u8 *mem;
+    u32          status, i;
+    if (v96)
+        return NVC_NO_CALL;
+    status = sysmem(mem_handle, pages * 4096, &mem);
+    nvc_log(n, "  memory %08X of %u pages: RM status %08X", mem_handle, pages, status);
+    mem_handle++;
+    if (status)
+        return status;
+    for (i = 0; i < pages; i++)
+        if (i != hole)
+            mem[i * 4096] = 0;
+    if (hole < pages && sys_reserve_page(mem + hole * 4096)) {
+        nvc_log(n, "  could not reserve page %u", hole);
+        return NVC_NO_CALL;
+    }
+    {
+        u32  b[10] = { client, handle, 0x02, flags, (u32) mem, 0, limit, 0, NVC_NO_CALL, 0 };
+        long r     = sys_ioctl(ctl, IOWR(NR_CTXDMA_PTR, 0x28), b);
+        nvc_log(n, "  NV_ESC_RM_ALLOC_CONTEXT_DMA: ioctl %d, status word %08X", (int) r, b[8]);
+        status = r < 0 ? NVC_NO_CALL : b[8];
+    }
+    if (!status)
+        *cpu = mem;
+    return status;
+}
+
 static const nvc_rm rm_ops = { "linux-nvidiactl", fe_alloc, fe_free, fe_methods, fe_kick, fe_reopen,
-                               fe_select,         fe_close, fe_release, 0 };
+                               fe_select,         fe_close, fe_release, fe_ctxdma };
 
 static int run(int argc, char **argv)
 {

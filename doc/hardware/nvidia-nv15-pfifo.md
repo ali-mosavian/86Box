@@ -648,8 +648,8 @@ either a command or one of the data words that follow a method command.
   knows only `0000h`, so there `0050h` raises it too.
 - Every word must lie within the object's limit. Jump targets are byte offsets
   in the same object.
-- 71.84, 71.89 and 72.14 give a client's DMA object a limit 100h bytes past
-  the one asked; 3.68, 5.32 and 6.50 keep the limit asked (nvclass
+- 71.84, 71.89, 72.14 and Linux 71.86 give a client's DMA object a limit 100h
+  bytes past the one asked; 3.68, 5.32 and 6.50 keep the limit asked (nvclass
   `notify-small`, traced). 71.89 maps the extra bytes of a push buffer with
   one more PTE, a copy of the first, so a JUMP to the buffer's end runs it
   again from its start.

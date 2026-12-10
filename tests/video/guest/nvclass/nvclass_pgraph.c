@@ -912,8 +912,9 @@ static void case_illegal_48(nvc *n)
 
 /* CMN009: a notifier DMA object of 8 bytes, shorter than the 16-byte record (write-only, limit 7), bound at 0180h of
    a clip object, then NOTIFY and a NOP. What the chip does is open; the model writes no record. 3.68, 5.32 and 6.50
-   keep the limit; the 71.x RMs add 100h bytes to it, and the record fits. The object is made before a fresh second
-   channel, which holds it. The RM's status for it, the 8 bytes after the NOP and the RM's answer are logged. */
+   keep the limit; the 71.x RMs, Linux 71.86 too, add 100h bytes to it, and the record fits. The object is made
+   before a fresh second channel, which holds it. The RM's status for it, the 8 bytes after the NOP and the RM's
+   answer are logged. */
 static void case_notify_small(nvc *n)
 {
     volatile u8 *mem = 0;
@@ -958,7 +959,8 @@ static void case_notify_small(nvc *n)
 /* PGR005, PFI006: a context DMA object over three pages, the middle one reserved only (not present). Where the RM
    makes it, M2MF reads its missing page in a fresh second channel (TLB_PRESENT_A, INTR bit 8, on the chip; the model
    copies nothing and writes the transfer's notify with a protection fault). Every RM traced refuses it (3.68 to
-   72.14), so no DMA object of a client, push buffer included, has a page that is not present. */
+   72.14, and Linux 71.86 with FFFFFFFFh), so no DMA object of a client, push buffer included, has a page that is not
+   present. */
 static void case_dma_hole(nvc *n)
 {
     static nvc_target t;

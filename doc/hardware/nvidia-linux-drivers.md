@@ -548,6 +548,21 @@ Versions:
 - **Emulator:** nothing to model.
 - **Report:** NVIDIA; the 71.x legacy branch is retired.
 
+### Context DMA over a client pointer: only the module's own pages
+
+- **Linux:** `NV_ESC_RM_ALLOC_CONTEXT_DMA` (`24h`, NVOS03 with a pointer) looks each page of the range up in the
+  calling process's page tables and then in the module's own allocations (`nv_find_nv_mapping`,
+  `nv_find_dma_mapping` in `nv.c`); memory the process allocated itself, or a page not present, fails the call with
+  status FFFFFFFFh, the RM's internal -1 passed through. Over mapped class `3Eh` memory it works and, as 71.x on
+  Windows, adds 100h bytes to the limit (an 8-byte notifier gets 107h).
+- **Windows:** 3.68 to 72.14 take NVOS03 over the process's own memory (`VirtualAlloc`) and refuse a range with a
+  page reserved only with 1 or 01020106h.
+- **Hardware (inferred):** the same; the check is in the RM.
+- **Evidence:** nv-kernel's escape `24h` handler and its system-memory lookup; nvclass `notify-small` (DMA object
+  word 1 = 107h in the trace) and `pg-dma-hole` (status FFFFFFFFh, no RAMHT entry) on the five 71.86 cells.
+- **Emulator:** nothing to model.
+- **Report:** none: a client buffer must come from the module.
+
 ## Test notes (not driver gaps)
 
 - Debian 5's coreutils 6.10 has no `timeout` or `stdbuf`. A missing `timeout` made a working 71.86 X server look
