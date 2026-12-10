@@ -11,7 +11,7 @@
 
 #define NV10_COMBINER_STAGES 2 /* NV10's general stages */
 
-_Static_assert(NV10_COMBINER_STAGES <= GFX3D_RC_STAGES, "gfx3d's register combiner has NV10's stages");
+_Static_assert(NV10_COMBINER_STAGES < GFX3D_RC_STAGES, "gfx3d's register combiner has NV10's stages and one more");
 
 /* Two general stages and the final stage, as methods 260h to 28Ch write them. An input byte is a register in bits
    3-0, its alpha in bit 4 and a mapping in bits 7-5, and an input word holds A, B, C and D from its top byte. An

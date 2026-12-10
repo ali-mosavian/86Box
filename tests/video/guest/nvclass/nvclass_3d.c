@@ -3741,6 +3741,25 @@ static void tm_specular_fog(nvc *n, u32 surf, u32 cls, int fog)
     nvc_case_end(n, &tnt_t);
 }
 
+/* D3DTOP_SUBTRACT (combine-op6) with BLEND bit 12: the TNT adds the specular color to the combiner's result, diffuse
+   C08040h less factor 404040h plus specular 102030h. NV10's PGRAPH moves the complement into RC_FINAL1 bit 5
+   (pgraph_celsius_icmd) and its final combiner reads spare0 plus the specular color (input 0Eh). */
+static void tm_complement_specular(nvc *n, u32 surf, u32 cls)
+{
+    u32 want = 0xFF906030u;
+    nvc_case_begin(n, "%02X-combine-op6-specular", cls);
+    if (!tm_begin(n, surf, cls, NVC_S_A8R8G8B8, tm_control(1, TM_ALWAYS)))
+        return;
+    nvc_m(n, OBJ, 0x324, 0xC508050Du);
+    nvc_m(n, OBJ, 0x334, 0xFF404040u);
+    nvc_m(n, OBJ, TM_BLEND(1), tm_blend(1, 2, 2, 1, 0x1000u));
+    tm_rect(n, 1, tm_full, 0.5f, 0xFFC08040u, 0xFF102030u, &tm_whole);
+    nvc_sync(n, OBJ, "draw");
+    tm_ref_rect(&tnt_t, tm_full, tm_const, &want);
+    tnt_t.tolerance = 3;
+    nvc_case_end(n, &tnt_t);
+}
+
 /* ---- blending: BLEND bit 20, factors 27:24 and 31:28 ---- */
 
 /* Blend factor `code` (1 ZERO ... 11 SRCALPHASAT, Direct3D's D3DBLEND order) of channel `shift` for source `s` and
@@ -4208,14 +4227,17 @@ static void s_tnt(nvc *n, int phase)
     t_target_swizzled(n, s, s + 2);
 }
 
-/* MAP 6 and 5 in the stage 0 alpha word, beside the tnt suite's color word cases (combine-op6, combine-op5). */
+/* MAP 6 and 5 in the stage 0 alpha word, beside the tnt suite's color word cases (combine-op6, combine-op5), and
+   the color word's MAP 6 with the specular color. */
 static void s_tnt_map(nvc *n, int phase)
 {
     const u32 s = tnt_surface(n, phase);
     if (!s)
         return;
-    if (phase == legacy_phase(n))
+    if (phase == legacy_phase(n)) {
         t_map6(n, s);
+        tm_complement_specular(n, s, s + 2);
+    }
     if (phase == 1)
         t_map5(n, s);
 }
