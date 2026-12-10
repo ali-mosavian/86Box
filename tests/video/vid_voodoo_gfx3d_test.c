@@ -1695,6 +1695,100 @@ b2d_expect(const voodoo_t *voodoo, const char *what, int x, int y, uint16_t expe
     }
 }
 
+/* Every 2D register the Banshee spec's map gives R/W reads back its bit fields (r1.1 "2D Register Map"): colorPattern
+   and its two aliases are one store, and lineStyle reads the stipple position a line left. Found by tdreg's 2d
+   suite: reads of ten registers gave all ones, and the base addresses lost their tiled bit. */
+static void
+check_banshee_reg_readback(voodoo_t *voodoo)
+{
+    static const struct {
+        uint32_t addr;
+        uint32_t mask;
+    } regs[] = {
+        { 0x08, 0x0fff0fff },
+        { 0x0c, 0x0fff0fff },
+        { 0x10, 0x80ffffff },
+        { 0x14, 0x00073fff },
+        { 0x18, 0x00ffffff },
+        { 0x1c, 0x00ffffff },
+        { 0x20, 0x00ffffff },
+        { 0x24, 0x00ffffff },
+        { 0x28, 0x8000ffff },
+        { 0x2c, 0x8000ffff },
+        { 0x30, 0x00ffffff },
+        { 0x34, 0x80ffffff },
+        { 0x38, 0x0000000f },
+        { 0x3c, 0xffffffff },
+        { 0x40, 0x1fff1fff },
+        { 0x4c, 0x0fff0fff },
+        { 0x50, 0x0fff0fff },
+        { 0x54, 0x00ff3fff },
+        { 0x58, 0x1fff1fff },
+        { 0x5c, 0x1fff1fff },
+        { 0x60, 0xffffffff },
+        { 0x64, 0xffffffff },
+        { 0x68, 0x1fff1fff },
+        { 0x6c, 0x1fff1fff },
+        { 0x70, 0xffffff00 },
+    };
+    char what[96];
+
+    memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
+    for (unsigned int i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        const uint32_t probe = (0x9e3779b1u * (i + 1)) & regs[i].mask;
+        uint32_t       got;
+
+        voodoo_2d_reg_writel(voodoo, regs[i].addr, probe);
+        got = voodoo_2d_reg_readl(voodoo, regs[i].addr) & regs[i].mask;
+        if (got != probe) {
+            snprintf(what, sizeof(what), "2D register %03x reads %08x, not %08x", regs[i].addr, got, probe);
+            fail(what);
+        }
+    }
+    voodoo_2d_reg_writel(voodoo, 0x44, 0x01234567);
+    voodoo_2d_reg_writel(voodoo, 0x104, 0x89abcdef);
+    if ((voodoo_2d_reg_readl(voodoo, 0x100) != 0x01234567) || (voodoo_2d_reg_readl(voodoo, 0x48) != 0x89abcdef))
+        fail("2D pattern0Alias and pattern1Alias read other than colorPattern 0 and 1");
+
+    /* a stippled line of 20 pixels from position 3 + 1/5 of a 10-bit mask, each bit 5 pixels: the next starts at 4 */
+    voodoo_2d_reg_writel(voodoo, 0x10, 0x1000);
+    voodoo_2d_reg_writel(voodoo, 0x14, 1024 | (3 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x08, 0);
+    voodoo_2d_reg_writel(voodoo, 0x0c, 0x0fff0fff);
+    voodoo_2d_reg_writel(voodoo, 0x3c, 0x2b7);
+    voodoo_2d_reg_writel(voodoo, 0x40, 0x03010904);
+    voodoo_2d_reg_writel(voodoo, 0x5c, 1 | (1 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x70, 0xf0001006); /* PATCOPY, stippled line */
+    voodoo_2d_reg_writel(voodoo, 0x80, 20 | (1 << 16));
+    if ((voodoo_2d_reg_readl(voodoo, 0x40) & 0x1fff1fff) != 0x07010904) {
+        snprintf(what, sizeof(what), "2D lineStyle after a line reads %08x, not 07010904",
+                 voodoo_2d_reg_readl(voodoo, 0x40));
+        fail(what);
+    }
+}
+
+/* Command bits 11:10 move dstXY on by dstSize after a blt or a fill (Banshee r1.1 command register). Found by tdreg's
+   2d suite: dstXY stayed where the fill began. */
+static void
+check_banshee_dst_advance(voodoo_t *voodoo)
+{
+    memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
+    voodoo_2d_reg_writel(voodoo, 0x10, 0x1000);
+    voodoo_2d_reg_writel(voodoo, 0x14, 1024 | (3 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x34, 0x1000);
+    voodoo_2d_reg_writel(voodoo, 0x54, 1024 | (3 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x0c, 0x0fff0fff);
+    voodoo_2d_reg_writel(voodoo, 0x68, 6 | (4 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x6c, 2 | (1 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x70, 0xcc000d05); /* fill, both bits */
+    voodoo_2d_reg_writel(voodoo, 0x70, 0xcc000505); /* fill, x only */
+    if (voodoo_2d_reg_readl(voodoo, 0x6c) != (14 | (5 << 16)))
+        fail("2D dstXY after fills that move it on is not past them");
+    voodoo_2d_reg_writel(voodoo, 0x70, 0xcc000901); /* screen-to-screen blt, y only */
+    if (voodoo_2d_reg_readl(voodoo, 0x6c) != (14 | (9 << 16)))
+        fail("2D dstXY after a blt that moves it down is not below it");
+}
+
 /* The source key has no say in a fill, a line, a polygon or a blit of a monochrome source, which the specification
    has under commandExtra: "Enabling source colorkeying with monochrome source, or in line, polyline, polygon, or
    rectangle modes has no effect." With the key on and every colour in its range, each still draws by ROP0. */
@@ -3391,6 +3485,8 @@ main(int argc, char **argv)
         check_banshee_desktop(voodoo);
         check_banshee_overlay(voodoo);
         banshee_2d_begin(voodoo, NULL);
+        check_banshee_reg_readback(voodoo);
+        check_banshee_dst_advance(voodoo);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_launch(voodoo);

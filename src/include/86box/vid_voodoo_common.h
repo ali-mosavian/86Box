@@ -606,12 +606,9 @@ typedef struct voodoo_t {
     } blt;
 
     struct {
+        uint32_t regs[0x80 >> 2]; /* 0x00-0x7c as last written, which reads give back */
         uint32_t bresError0;
         uint32_t bresError1;
-        uint32_t clip0Min;
-        uint32_t clip0Max;
-        uint32_t clip1Min;
-        uint32_t clip1Max;
         uint32_t colorBack;
         uint32_t colorFore;
         uint32_t command;
@@ -621,8 +618,6 @@ typedef struct voodoo_t {
         uint32_t dstSize;
         uint32_t dstXY;
         uint32_t lineStipple;
-        uint32_t lineStyle;
-        uint32_t rop;
         uint32_t srcBaseAddr;
         uint32_t srcFormat;
         uint32_t srcSize;

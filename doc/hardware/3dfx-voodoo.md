@@ -398,7 +398,8 @@ as a swap by a screen-to-screen blit is.
   falls by the source's size a pixel and steps the source below 0. It
   draws to the right, and down the screen or with DY up it.
 - A line is a pixel a step along its longer extent. Its stipple keeps
-  its position from line to line, a line's last pixel not counted.
+  its position from line to line, past each pixel drawn: a line's last
+  pixel counts, a polyline segment's, which it does not draw, does not.
 - Between 16, 24 and 32 bits a blit converts its source: fewer bits a
   channel widen by their top bits again, more are cut, and a pixel made
   32 bits has a top byte of 0. A 4:2:2 pixel takes the chroma of its
@@ -446,6 +447,16 @@ with a test:
 - A host stretch of a 1 bpp source waits for all of a row's bits, from
   the bit srcXY names in the row's first word. The blitter drew a row
   that ended in a later word before the word had come.
+- Every register the map gives R/W reads back what was written, but for
+  what the engine moves: srcXY, dstXY and lineStyle's stipple position.
+  The pattern aliases read colorPattern 0 and 1. The blitter read ten
+  registers as all ones and dropped the tiled bit of both base addresses.
+- Command bits 11:10 move dstXY on by dstSize after a blt or a fill
+  ("dst_x gets dst_x + dst_width"). The blitter left a fill's where it
+  was and set a blt's x back to its start.
+- A line's stipple position moves past its last pixel too, which line
+  mode draws (lineStyle's pseudo-code steps a pixel generated). The
+  blitter counted a line as a polyline segment.
 
 Upstream's blitter also wrote past the 16384 bytes it holds of a host
 blit's row, and never returned from a row packed to no bytes: the words

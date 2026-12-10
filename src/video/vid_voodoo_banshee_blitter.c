@@ -233,16 +233,16 @@ set_dst_corner(voodoo_t *voodoo, uint32_t xy)
 static void
 end_command(voodoo_t *voodoo)
 {
-    /*Update dest coordinates if required*/
-    if (voodoo->banshee_blt.command & COMMAND_INC_X_START) {
-        voodoo->banshee_blt.dstXY &= ~0x0000ffff;
-        voodoo->banshee_blt.dstXY |= (voodoo->banshee_blt.dstX & 0xffff);
-    }
+    /* command bits 11:10: after a blt or a fill dstXY moves on by dstSize (Banshee r1.1 command register) */
+    const uint32_t command = voodoo->banshee_blt.command;
+    uint32_t       xy      = voodoo->banshee_blt.dstXY;
 
-    if (voodoo->banshee_blt.command & COMMAND_INC_Y_START) {
-        voodoo->banshee_blt.dstXY &= ~0xffff0000;
-        voodoo->banshee_blt.dstXY |= (voodoo->banshee_blt.dstY << 16);
-    }
+    if (command & COMMAND_INC_X_START)
+        xy = (xy & 0xffff0000u) | ((xy + (uint32_t) voodoo->banshee_blt.dstSizeX) & 0xffffu);
+    if (command & COMMAND_INC_Y_START)
+        xy = (xy & 0xffffu) | ((xy + ((uint32_t) voodoo->banshee_blt.dstSizeY << 16)) & 0xffff0000u);
+    if (command & (COMMAND_INC_X_START | COMMAND_INC_Y_START))
+        set_dst_corner(voodoo, xy);
 }
 
 /* A format of whole pixels as gfx3d names it, by the code srcFormat and dstFormat share for it: indices of 8 bits,
@@ -829,8 +829,8 @@ banshee_host_data(voodoo_t *voodoo, uint32_t data)
    The foreground colour is the source, and the pattern is the stipple's: the bit of lineStipple at the stipple's
    position (every bit set without STIPPLE_LINE) gives the foreground or the background, or with TRANS_MONO a clear
    bit leaves the pixel as it is. A bit lasts the repeat count's pixels and one more, and the bit after the mask's
-   last is bit 0. The position moves on past the pixels of the extent, the last pixel not among them, and stays for
-   the next line. */
+   last is bit 0. The position moves on past the pixels drawn, a polyline segment's last pixel not among them, and
+   stays for the next line (Banshee r1.1 lineStyle's pseudo-code steps it a pixel generated). */
 static void
 banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
 {
@@ -841,7 +841,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
     const int            minor   = y_major ? dx : dy;
     const unsigned int   repeat  = (unsigned int) voodoo->banshee_blt.line_rep_cnt + 1;
     const unsigned int   bits    = (unsigned int) voodoo->banshee_blt.line_bit_mask_size + 1;
-    const unsigned int   counted = (unsigned int) voodoo->banshee_blt.line_pix_pos + (unsigned int) major;
+    const unsigned int   counted = (unsigned int) voodoo->banshee_blt.line_pix_pos + (unsigned int) major + (draw_last_pixel ? 1 : 0);
     gfx3d_line_pattern_t stipple;
     gfx3d_line_walk_t    walk;
     gfx3d_blit_rect_t    bounds;
@@ -1033,53 +1033,32 @@ banshee_do_2d_blit(voodoo_t *voodoo)
     }
 }
 
-/* A read of a 2D register but status and intCtrl, which the chip's register file answers. */
+/* A read of a 2D register but status and intCtrl: what was last written, but for what the engine moves, srcXY,
+   dstXY and lineStyle's stipple position (Banshee r1.1 lineStyle: a read while idle gives the position the next line
+   starts at). The pattern aliases are colorPattern 0 and 1. */
 uint32_t
 voodoo_2d_reg_readl(voodoo_t *voodoo, uint32_t addr)
 {
-    uint32_t ret = 0xffffffff;
+    const uint32_t reg = addr & 0x1fc;
 
-    switch (addr & 0x1fc) {
-        case 0x08:
-            ret = voodoo->banshee_blt.clip0Min;
-            break;
-        case 0x0c:
-            ret = voodoo->banshee_blt.clip0Max;
-            break;
-        case 0x10:
-            ret = voodoo->banshee_blt.dstBaseAddr;
-            break;
-        case 0x14:
-            ret = voodoo->banshee_blt.dstFormat;
-            break;
-        case 0x34:
-            ret = voodoo->banshee_blt.srcBaseAddr;
-            break;
-        case 0x38:
-            ret = voodoo->banshee_blt.commandExtra;
-            break;
+    switch (reg) {
+        case 0x40:
+            return (voodoo->banshee_blt.regs[0x40 >> 2] & ~0x1fff0000u) | ((uint32_t) voodoo->banshee_blt.line_pix_pos << 16)
+                | ((uint32_t) voodoo->banshee_blt.line_bit_pos << 24);
+        case 0x44:
+        case 0x48:
+            return voodoo->banshee_blt.colorPattern[(reg - 0x44) >> 2];
         case 0x5c:
-            ret = voodoo->banshee_blt.srcXY;
-            break;
-        case 0x60:
-            ret = voodoo->banshee_blt.colorBack;
-            break;
-        case 0x64:
-            ret = voodoo->banshee_blt.colorFore;
-            break;
-        case 0x68:
-            ret = voodoo->banshee_blt.dstSize;
-            break;
+            return voodoo->banshee_blt.srcXY;
         case 0x6c:
-            ret = voodoo->banshee_blt.dstXY;
-            break;
-        case 0x70:
-            ret = voodoo->banshee_blt.command;
-            break;
+            return voodoo->banshee_blt.dstXY;
         default:
-            bansheeblt_log("2D reg read %03x\n", addr & 0x1fc);
+            if (reg >= 0x100)
+                return voodoo->banshee_blt.colorPattern[(reg - 0x100) >> 2];
+            if (reg < 0x80)
+                return voodoo->banshee_blt.regs[reg >> 2];
+            return 0xffffffff; /* the launch area */
     }
-    return ret;
 }
 
 void
@@ -1093,14 +1072,14 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
     /* a host blit's rows that wait are drawn by the registers as they stood */
     if (((addr & 0x1fc) < 0x80) || ((addr & 0x1fc) >= 0x100))
         voodoo_2d_flush(voodoo);
+    if ((addr & 0x1fc) < 0x80)
+        voodoo->banshee_blt.regs[(addr & 0x7c) >> 2] = val;
     switch (addr & 0x1fc) {
         case 0x08:
-            voodoo->banshee_blt.clip0Min      = val;
             voodoo->banshee_blt.clip[0].x_min = val & 0xfff;
             voodoo->banshee_blt.clip[0].y_min = (val >> 16) & 0xfff;
             break;
         case 0x0c:
-            voodoo->banshee_blt.clip0Max      = val;
             voodoo->banshee_blt.clip[0].x_max = val & 0xfff;
             voodoo->banshee_blt.clip[0].y_max = (val >> 16) & 0xfff;
             break;
@@ -1147,7 +1126,6 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             break;
 
         case 0x30:
-            voodoo->banshee_blt.rop     = val;
             voodoo->banshee_blt.rops[1] = val & 0xff;
             voodoo->banshee_blt.rops[2] = (val >> 8) & 0xff;
             voodoo->banshee_blt.rops[3] = (val >> 16) & 0xff;
@@ -1177,7 +1155,6 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             voodoo->banshee_blt.lineStipple = val;
             break;
         case 0x40:
-            voodoo->banshee_blt.lineStyle          = val;
             voodoo->banshee_blt.line_rep_cnt       = val & 0xff;
             voodoo->banshee_blt.line_bit_mask_size = (val >> 8) & 0x1f;
             voodoo->banshee_blt.line_pix_pos       = (val >> 16) & 0xff;
@@ -1212,12 +1189,10 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             voodoo->banshee_blt.colorPattern8[7]  = (val >> 24) & 0xff;
             break;
         case 0x4c:
-            voodoo->banshee_blt.clip1Min      = val;
             voodoo->banshee_blt.clip[1].x_min = val & 0xfff;
             voodoo->banshee_blt.clip[1].y_min = (val >> 16) & 0xfff;
             break;
         case 0x50:
-            voodoo->banshee_blt.clip1Max      = val;
             voodoo->banshee_blt.clip[1].x_max = val & 0xfff;
             voodoo->banshee_blt.clip[1].y_max = (val >> 16) & 0xfff;
             break;
