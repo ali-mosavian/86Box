@@ -13,17 +13,17 @@ name: Pull request builds
 #
 # Branches without a pull request can be built with a manual run, whose
 # builds are only available from the run's page.
+#
+# Every build keeps its compiled objects in ccache. A pull request can only
+# use caches saved by its own runs or by main's, so main is built on every
+# push to fill them.
 
 on:
 
-  pull_request:
-    types:
-      - opened
-      - reopened
-      - synchronize
-      - labeled
-      - closed
-    paths:
+  push:
+    branches:
+      - main
+    paths: &build_paths
       - src/**
       - cmake/**
       - "**/CMakeLists.txt"
@@ -33,6 +33,15 @@ on:
       - .github/workflows/pr_builds.yml
       - vcpkg.json
       - "!**/Makefile*"
+
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - labeled
+      - closed
+    paths: *build_paths
 
   workflow_dispatch:
     inputs:
@@ -185,6 +194,8 @@ jobs:
           install: >-
             git
             make
+          pacboy: >-
+            ccache:p
 
       # build.sh packages Windows builds with the 7-Zip from Program Files
       - name: Install 7-Zip
@@ -212,6 +223,35 @@ jobs:
         uses: ./_workflow/.github/actions/setup-macports
         with:
           arch: ${{ matrix.target.arch }}
+
+      # MSYS2 installs ccache above; CMake takes the launcher from the
+      # environment for every project build.sh configures
+      - name: Install ccache
+        env:
+          TARGET_OS: ${{ matrix.target.os }}
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          case $TARGET_OS in
+            Linux) sudo apt-get install -y ccache ;;
+            macOS) brew install ccache ;;
+          esac
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_MAXSIZE=400M"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-
+
+      - name: Clear compiler cache statistics
+        run: ccache --zero-stats
 
       # Only fixed strings and the build ID (made of the pull request number
       # or the sanitized branch name, and a timestamp) end up in the build.sh
@@ -252,6 +292,18 @@ jobs:
           elif [ $status -ne 0 ]; then
             exit $status
           fi
+
+      # Saved even when the build fails, as most objects were still compiled
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Show compiler cache statistics
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
