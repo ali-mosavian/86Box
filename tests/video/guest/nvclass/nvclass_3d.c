@@ -283,6 +283,31 @@ static u32 const_color(u32 d, const nvc_target *t, const void *ctx)
     return nvc_encode(t->fmt, *(const u32 *) ctx);
 }
 
+/* The second channel takes PGRAPH with a clip object of its own, so the RM saves channel 0's context and loads it back
+   at channel 0's next method (29.57 nvHalGrUnloadChannelContext_NV04/_NV10, nvHalGrLoadChannelContext_NV04/_NV10);
+   channel 0 is selected again. 0, or -1 with the case skipped when the front end has one channel or the RM refuses
+   the object. */
+static int other_channel_turn(nvc *n)
+{
+    u32 clip;
+    if (nvc_channel(n, 1)) {
+        nvc_case_skip(n, "no second channel");
+        return -1;
+    }
+    clip = nvc_object_get(n, 0x19, 0);
+    if (clip) {
+        nvc_use(n, CTX, clip);
+        nvc_m(n, CTX, 0x300, 0);
+        nvc_sync(n, CTX, "the second channel takes PGRAPH");
+    }
+    nvc_channel(n, 0);
+    if (!clip) {
+        nvc_case_skip(n, "class 19h refused in the second channel");
+        return -1;
+    }
+    return 0;
+}
+
 static int celsius_begin(nvc *n, celsius *c, nvc_target *t, u32 fmt, int zeta, u32 zclear)
 {
     nvc_target_init(n, t, fmt, 32, 32, 0);
@@ -2523,6 +2548,68 @@ static void c_smooth(nvc *n, int lines)
     nvc_case_end(n, &t);
 }
 
+/* A green line across the target at y `y`, as wide as LINE_WIDTH says. */
+static void green_line(nvc *n, float y)
+{
+    nvc_m(n, OBJ, 0xDFC, 2);
+    nvc_m(n, OBJ, 0xC6C, rgba(0xFF00FF00u));
+    mf3(n, 0xC00, -4.0f, y, 0);
+    nvc_m(n, OBJ, 0xC6C, rgba(0xFF00FF00u));
+    mf3(n, 0xC00, 36.0f, y, 0);
+    nvc_m(n, OBJ, 0xDFC, 0);
+}
+
+/* The green rows of column 16 from row `y0` to `y1` - 1. */
+static u32 green_rows(nvc *n, const nvc_target *t, u32 y0, u32 y1)
+{
+    const u32 green = nvc_encode(t->fmt, 0xFF00FF00u) & nvc_fmt_mask(t->fmt);
+    u32       y, rows = 0;
+    for (y = y0; y < y1; y++)
+        rows += (nvc_target_get(n, t, 16, y) & nvc_fmt_mask(t->fmt)) == green;
+    return rows;
+}
+
+/* LINE_WIDTH (0380h) above FFh eighths: NV15 keeps 9 bits in RASTER bits 20:12, NV10 masks the method's value to 8
+   (envytools' MthdCelsiusLineWidth). 110h eighths: NV15 draws 34 pixels wide, NV10 takes 10h, 2 pixels. A line at
+   y 17, then the second channel takes PGRAPH, so the RM saves RASTER and loads it back (an emulator trace shows the
+   value in the load), and a line at y 51 with no LINE_WIDTH method: as wide as the first. On a 32x64 target NV15
+   fills rows 0-33 and 34-63, NV10 rows 16-17 and 50-51. The edges lie between pixel centres, so the chip's rule for
+   a centre on an edge does not matter. */
+static void c_line_width(nvc *n)
+{
+    static nvc_target t;
+    static const float ys[2] = { 17.0f, 51.0f };
+    celsius           c;
+    const u32         width = 0x110;
+    const float       half  = (float) (n->chip >= 0x15 ? width : width & 0xFF) / 16.0f;
+    u32               x, y, i;
+    nvc_case_begin(n, "%02X-line-width-%03X", celsius_class(n), width);
+    nvc_target_init(n, &t, NVC_S_X8R8G8B8, 32, 64, 0);
+    nvc_target_pattern(n, &t);
+    if (celsius_setup(n, &c, celsius_class(n), &t, 0, 0)) {
+        nvc_case_skip(n, "class refused");
+        return;
+    }
+    nvc_m(n, OBJ, 0x380, width);
+    green_line(n, ys[0]);
+    nvc_sync(n, OBJ, "first line");
+    if (other_channel_turn(n))
+        return;
+    green_line(n, ys[1]);
+    nvc_sync(n, OBJ, "second line, after the RM's load");
+    for (i = 0; i < 2; i++)
+        for (y = 0; y < t.h; y++) {
+            const float centre = (float) y + 0.5f;
+            if (centre > ys[i] - half && centre < ys[i] + half)
+                for (x = 0; x < t.w; x++)
+                    t.ref[y * t.w + x] = nvc_encode(t.fmt, 0xFF00FF00u) & nvc_fmt_mask(t.fmt);
+        }
+    t.note = n->chip >= 0x15 ? "NV15: 9 bits, 34 pixels" : "NV10: 8 bits, 2 pixels";
+    nvc_log(n, "  INFO green rows at x 16: %u before the switch, %u after", green_rows(n, &t, 0, 34),
+            green_rows(n, &t, 34, 64));
+    nvc_case_end(n, &t);
+}
+
 /* TEX_FORMAT wrap modes 4 (CLAMP_TO_BORDER) and 5 (GL_CLAMP) on both axes, which Mesa's nv10_state_tex.c sends and no
    NVIDIA driver does. Every source agrees inside the map, (0.75, 0.25) the blue texel, and that GL_CLAMP filtered
    nearest takes the edge texel outside it: (1.25, 0.25) blue too, where repeat gives red. What CLAMP_TO_BORDER samples
@@ -4047,6 +4134,54 @@ static u32 tnt_surface(nvc *n, int phase)
     return s;
 }
 
+/* The TNT keeps 55h's texture 0 offset in MISC32_0 (40050Ch), which the 2D classes' colours and the volatile reset
+   also write (envytools' pgraph_class_d3d56.cc), so its 3D engine keeps a copy that the 2D methods leave; the RMs
+   save and load the register alone with a channel (29.57 nvHalGrUnloadChannelContext_NV04 and
+   nvHalGrLoadChannelContext_NV04). Whether the copy takes that MMIO load decides this case. Channel A draws a
+   triangle with the green texture, then a 5Eh's COLOR on another subchannel puts the red texture's offset in
+   MISC32_0, and channel B takes PGRAPH, so the RM saves A with that colour and loads it back for A's next triangle,
+   which sends vertices only. Green: the copy kept the 3D method's offset; red: it took the load. The emulator's copy
+   takes it; the chip's answer is open, so on the TNT the triangle is logged, not compared. The GeForce chips keep the
+   offset in Celsius' TEX_OFFSET, which the RM moves with the channel: green. */
+static void t_copy_switch(nvc *n, u32 s)
+{
+    static const float tri_a[6] = { 2.0f, 2.0f, 14.0f, 2.0f, 2.0f, 14.0f };
+    static const float tri_b[6] = { 30.0f, 18.0f, 30.0f, 30.0f, 18.0f, 30.0f };
+    const u32          green = 0xFF00FF00u, white = 0xFFFFFFFFu;
+    u32                rect, red, x, y;
+    nvc_case_begin(n, "%02X-chan-texture-offset", s + 2);
+    if (!tnt_d3d6_begin(n, s, NVC_S_R5G6B5, 0x7C182800u))
+        return;
+    red  = flat_texture(n, 0xF800, 0);
+    rect = nvc_object_get(n, 0x5E, 0);
+    if (!rect) {
+        nvc_case_skip(n, "class 5Eh refused");
+        return;
+    }
+    tlmt_draw(n, tri_a, white);
+    nvc_sync(n, OBJ, "A draws");
+    nvc_use(n, CTX, rect);
+    nvc_m(n, CTX, 0x304, red);
+    nvc_sync(n, CTX, "A's colour: the red texture's offset");
+    if (other_channel_turn(n))
+        return;
+    tlmt_draw(n, tri_b, white);
+    nvc_sync(n, OBJ, "A draws again");
+    ref_inside(&tnt_t, tri_a, const_color, &green);
+    nvc_log(n, "  INFO second triangle at (26, 26): %04X (green 07E0: the copy kept the offset; red F800: it took the "
+               "load)", nvc_target_get(n, &tnt_t, 26, 26));
+    if (n->chip >= 0x10)
+        ref_inside(&tnt_t, tri_b, const_color, &green);
+    else {
+        for (y = 0; y < tnt_t.h; y++)
+            for (x = 0; x < tnt_t.w; x++)
+                if (coverage(tri_b, (float) x + 0.25f, (float) y + 0.25f, 0.8f))
+                    tnt_t.care[y * tnt_t.w + x] = 0;
+        tnt_t.note = "the TNT's copy and the RM's load: open, the second triangle is not compared";
+    }
+    nvc_case_end(n, &tnt_t);
+}
+
 /* Phase 0 holds what the TNT drivers send, on NV4 and NV5; phase 1 the rest, and last the targets the emulator held
    in CACHE1 when these cases were written, since a held draw costs the channel. */
 static void s_tnt(nvc *n, int phase)
@@ -4069,6 +4204,7 @@ static void s_tnt(nvc *n, int phase)
     t_mux(n, s);
     t_previous_stage0(n, s);
     t_target_x1a7(n, s);
+    t_copy_switch(n, s);
     t_target_swizzled(n, s, s + 2);
 }
 
@@ -4358,6 +4494,60 @@ static void d48_origin(nvc *n, u32 interpolator)
     nvc_case_end(n, &t);
 }
 
+/* CONFIG bits 11:10, the source mode, through 48h: a white A1R5G5B5 texture of alpha 0 times red vertices of alpha FFh,
+   the alpha the texel's times the vertex's (bit 8), blended by the source alpha over the pattern, with green fog and
+   fog bytes 0. The GeForce 256 draws 48h with the register combiners CONFIG sets (envytools' MthdEmuEmuD3D0Config):
+   mode 0 leaves the pattern, mode 3 takes alpha 1 and draws red, mode 2 inverts the alpha, red too, mode 1 the colour
+   as well, cyan; its final combiner reads spare 0 alone, so nothing is fogged. CONFIG turns dithering on, which may
+   move the pattern under mode 0's triangle by one step. The TNT keeps the mode in MISC32_3 alone
+   (pgraph_class_d3d56.cc) and fogs; what it draws is open, so there the triangle is logged, not compared. */
+static void d48_source(nvc *n, u32 mode)
+{
+    static const u32 colors[4] = { 0, 0xFF00FFFFu, 0xFFFF0000u, 0xFFFF0000u };
+    static nvc_target t;
+    u32               words[8], tex, i;
+    nvc_case_begin(n, "48-source-%u", mode);
+    for (i = 0; i < 8; i++)
+        words[i] = 0x7FFF7FFFu;
+    tex = nvc_vram_alloc(n, sizeof(words), 256);
+    nvc_vram_write(n, tex, words, sizeof(words));
+    if (!d48_begin(n, &t))
+        return;
+    nvc_m(n, OBJ, 0x304, tex);
+    nvc_m(n, OBJ, 0x308, 2u << 24 | 2u << 28); /* A1R5G5B5, 4x4 */
+    nvc_m(n, OBJ, 0x30C, 0);
+    nvc_m(n, OBJ, 0x310, 0x0000FF00u);
+    nvc_m(n, OBJ, 0x314, 0x040811F0u | mode << 10); /* clamp, texel alpha times vertex, source alpha blending */
+    nvc_m(n, OBJ, 0x318, 0x800);
+    for (i = 0; i < 3; i++) {
+        u32 m = 0x1000 + 0x20 * i;
+        nvc_m(n, OBJ, m, i == 2 ? 0x222012u : i * 0x111111u);
+        nvc_m(n, OBJ, m + 4, 0xFFFF0000u);
+        nvc_mf(n, OBJ, m + 8, tri_main[2 * i]);
+        nvc_mf(n, OBJ, m + 12, tri_main[2 * i + 1]);
+        nvc_mf(n, OBJ, m + 16, 0.5f);
+        nvc_mf(n, OBJ, m + 20, 1.0f);
+        nvc_mf(n, OBJ, m + 24, 0.5f);
+        nvc_mf(n, OBJ, m + 28, 0.5f);
+    }
+    nvc_sync(n, OBJ, "draw");
+    nvc_log(n, "  INFO (12, 12): %04X", nvc_target_get(n, &t, 12, 12));
+    if (n->chip == 0x10) {
+        if (mode)
+            ref_inside(&t, tri_main, const_color, &colors[mode]);
+        else
+            t.tolerance = 8; /* one X1R5G5B5 step: the dithered pattern */
+    } else {
+        u32 x, y;
+        for (y = 0; y < t.h; y++)
+            for (x = 0; x < t.w; x++)
+                if (coverage(tri_main, (float) x + 0.25f, (float) y + 0.25f, 0.8f))
+                    t.care[y * t.w + x] = 0;
+        t.note = "the TNT's drawing of the source modes is open: the triangle is not compared";
+    }
+    nvc_case_end(n, &t);
+}
+
 /* ---- suites ---- */
 
 static int has_celsius(const nvc *n)
@@ -4464,12 +4654,14 @@ static void s_legacy_rest(nvc *n, int phase)
 
 static void s_nv3_d3d(nvc *n, int phase)
 {
-    u32 interpolator;
+    u32 interpolator, mode;
     if (phase != (n->chip == 3 ? 0 : 1))
         return;
     nv3_d3d(n);
     for (interpolator = 0; interpolator < 3; interpolator++)
         d48_origin(n, interpolator);
+    for (mode = 0; mode < 4; mode++)
+        d48_source(n, mode);
     /* The RMs after 3.68 refuse 93h in a channel that holds 5Ah, as they refuse 5Bh (6.50 status 6, 71.84
        02010106h), so the 93h cases after this suite get the channel without them. */
     nvc_object_free(n, 0x48);
@@ -4511,6 +4703,7 @@ static void s_celsius_gaps(nvc *n, int phase)
         return;
     }
     c_flat_x1r5g5b5(n, NVC_S_X1R5G5B5, 2);
+    c_line_width(n);
     c_warn_in_primitive(n);
     c_warn_value(n);
     c_warn_report(n);
