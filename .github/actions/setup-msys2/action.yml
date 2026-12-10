@@ -7,17 +7,13 @@ description: >-
 # but took close to 1 GB of the repository's cache space per branch. All
 # builds install both the static and the shared Qt. Builds made with the static
 # Qt look it up in its own prefix, so the shared one doesn't get in the way.
+# The static Qt 6 links in the QML modules the Qt Quick UI imports.
 
 inputs:
 
   msystem:
     description: MSYS2 environment to set by default (UCRT64, CLANGARM64, ...).
     required: true
-
-  qt5:
-    description: >-
-      Whether to also install the static Qt 5 ("true" or "false").
-    default: "false"
 
 outputs:
 
@@ -41,7 +37,6 @@ runs:
         # The static Qt 6's image format plugins need libwebp and libtiff, but
         # its package doesn't install them
         pacboy: >-
-          ${{ inputs.qt5 == 'true' && 'qt5-static:p qt5-tools:p' || '' }}
           ninja:p
           cmake:p
           gcc:p
