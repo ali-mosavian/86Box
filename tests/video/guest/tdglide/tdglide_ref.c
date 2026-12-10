@@ -724,6 +724,16 @@ lod_dither(int x, int y)
     return (float) (matrix[y & 3][x & 3] >> 2) * 0.25f;
 }
 
+/* The LOD bias grTexLodBiasValue writes to tLOD (4.2, signed, 6 bits): (bias + 1/8) * 4 truncated toward zero, so a
+   negative bias lands a quarter nearer zero, -1.0 at -0.75 (each Glide 2 decompile). */
+static float
+glide_lod_bias(float bias)
+{
+    int field = (int) ((bias + 0.125) * 4.0) & 0x3f;
+
+    return (float) (field >= 0x20 ? field - 0x40 : field) / 4.0f;
+}
+
 /* One texture unit: its texel combined with the unit upstream. */
 static rgba
 tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rgba upstream, const tdg_conv *conv,
@@ -731,7 +741,7 @@ tmu_run(const tdg_board *board, const tdg_state *s, int unit, const frag *fr, rg
 {
     const tdg_tmu  *u   = &s->tmu[unit];
     const frag_tex *f   = &fr->tex[unit];
-    float           lod = fragment_lod(f, k) + u->lod_bias + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
+    float           lod = fragment_lod(f, k) + glide_lod_bias(u->lod_bias) + (lod_dithered(board, s, u) ? lod_dither(fr->x, fr->y) : 0.0f);
     int             level, frac, filter, bilinear;
     float           pick;
     rgba            texel;

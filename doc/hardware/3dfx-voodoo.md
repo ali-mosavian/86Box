@@ -572,6 +572,10 @@ the layout and both orders.
   (GR_HINT_ALLOW_MIPMAP_DITHER), with no bias to make up its 3/8.
   Voodoo2's and Voodoo3's Glide clear it again for trilinear
   (lodBlend); Voodoo Graphics' keeps it. Found in each decompile.
+- grTexLodBiasValue of every Glide 2 writes tLOD's bias as
+  `(bias + 1/8) * 4` truncated toward zero, to 6 bits. A negative bias
+  lands a quarter nearer zero: -1.0 is written as -0.75. Found in each
+  decompile; tdglide's mip suite shows it under the LOD dither.
 - Voodoo Graphics' grDrawPlanarPolygonVertexList sends the fan through
   grDrawTriangle up to the first triangle drawn: it skips a degenerate
   one and stops at a culled one. The triangles after the first drawn
