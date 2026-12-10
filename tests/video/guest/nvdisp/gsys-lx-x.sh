@@ -6,7 +6,8 @@
 #            the post divider gets smaller (gap V5)
 #   dpms     xset dpms force off, standby, suspend: CR1A bits 7:6; the screen must go black (gap V3)
 #   inter    the interlaced 1200x900 mode of gsys-xorg.conf, if the driver kept it (gap V3: CR39)
-#   edid     the EDID the driver read over DDC (CR3F/CR3E), from the X log (its hex block at log level 6)
+#   edid     the EDID the driver read over DDC (CR3F/CR3E), from the X log: the server's own hex block (xf86PrintEDID,
+#            a tab before each 16 bytes: nv, and 71.86 too) and 71.86's EDID section (its hex at log level 6)
 #   gamma    a grey root before and under xgamma -gamma 0.5 (out = in^2): the driver loads the palette as a ramp
 #   xv       gsys-xv at 2x, from source line 1, at 1.5x and 1:1 (gap V4: filters, OFFSET bit 5), then at 2x with
 #            XV_ITURBT_709=1 where the port has it (the GeForce's PVIDEO FORMAT bit 24, the BT.709 matrix) and as
@@ -87,7 +88,9 @@ else
 fi
 
 e9 "PHASE edid"
+tab=$(printf '\t')
 { grep -i 'connected display\|monitor name\|manufacturer\|edid freq' $R/../Xorg-gsys.log
+    grep "EDID (in hex):\$\|): $tab[0-9a-f]\{32\}\$" $R/../Xorg-gsys.log
     sed -n '/EDID Information for/,/End of EDID Information/p' $R/../Xorg-gsys.log; } > $R/edid.txt 2>&1
 while read -r line; do e9 "x log: $line"; done < $R/edid.txt
 
