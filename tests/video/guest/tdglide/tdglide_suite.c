@@ -113,11 +113,13 @@ quad(tdg_case *c, float x0, float y0, float x1, float y1, float s0, float t0, fl
 /* A quad textured from (s0, t0) to (s1, t1), each sample a third of a sixteenth of a texel of level `level` off the
    grid of sixteenths, where the bilinear weights turn and texel edges lie. The offset is 2^(level - l) / 3 sixteenths
    of level l, no whole number, and a twelfth or more for the two levels after `level`: no sample of those levels or
-   the finer ones lies on a step the chip's iterators may fall either side of. */
+   the finer ones lies on a step the chip's iterators may fall either side of. It is rounded to 1/1024 of a texel of
+   level 0, which a float holds beside coordinates below 2^14, so the differences Glide takes the gradients from stay
+   exact: a quad drawn at a whole LOD stays at it, not a hair below, where the chip takes the level before. */
 static void
 textured_quad(tdg_case *c, int level, float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1)
 {
-    const float off = (float) (1 << level) / 48.0f;
+    const float off = (float) (floor((double) (1 << level) * 1024.0 / 48.0 + 0.5) / 1024.0);
 
     quad(c, x0, y0, x1, y1, s0 + off, t0 + off, s1 + off, t1 + off);
 }
