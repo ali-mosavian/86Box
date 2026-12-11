@@ -265,6 +265,8 @@ sound_in_add_source(void (*mix)(int16_t *buffer, int frames, int rate, void *pri
     g_line_in_sources++;
 }
 
+int64_t sound_in_line_lead_us(void) { return 0; }
+
 void
 sound_in_remove_source(void (*mix)(int16_t *buffer, int frames, int rate, void *priv), void *priv)
 {
@@ -320,9 +322,10 @@ static bool  pat_acquire(void *c, uint64_t t, video_input_frame_t *out, void **r
     return true;
 }
 static void pat_release(void *c, void *r) { (void) c; (void) r; }
-/* Source audio: a constant left/right pair. */
-static size_t pat_audio(void *c, int16_t *buf, size_t frames)
+/* Source audio: a constant left/right pair, whichever programme frame. */
+static size_t pat_audio(void *c, int16_t *buf, size_t frames, uint64_t first)
 {
+    (void) first;
     static const int16_t levels[3][2] = { { 8000, -4000 }, { 6000, -2000 }, { 2000, 4000 } };
     const int16_t       *l = levels[pat_station(c) + 1];
     for (size_t i = 0; i < frames; ++i) {

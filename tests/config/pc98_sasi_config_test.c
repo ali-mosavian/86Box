@@ -134,6 +134,11 @@ c16stombs(char dst[], const uint16_t src[], int len)
 #else
 #    include <strings.h>
 int
+stricmp(const char *a, const char *b)
+{
+    return strcasecmp(a, b);
+}
+int
 strnicmp(const char *a, const char *b, size_t len)
 {
     return strncasecmp(a, b, len);

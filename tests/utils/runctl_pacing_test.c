@@ -12,6 +12,7 @@
 #include <86box/runctl.h>
 #include <86box/thread.h>
 #include <86box/ui.h>
+#include <86box/vid_video_input.h>
 
 volatile int cpu_thread_run = 1;
 volatile int is_quit;
@@ -58,6 +59,7 @@ void thread_destroy_event(event_t *event) { (void) event; }
 void thread_set_event(event_t *event) { (void) event; }
 int thread_wait_event(event_t *event, int timeout) { (void) event; (void) timeout; return 0; }
 void ui_notify(int what) { (void) what; }
+void video_input_set_paused(bool paused) { (void) paused; }
 
 static void
 check_time(const char *phase, uint32_t expected_ms)

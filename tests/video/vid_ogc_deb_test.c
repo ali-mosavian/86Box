@@ -53,6 +53,7 @@ void hline(bitmap_t *b, int x1, int y, int x2, uint32_t col) { (void) b; (void) 
 void set_screen_size(int x, int y) { (void) x; (void) y; }
 void sub_cycles(int c) { (void) c; }
 void sub_cycles_vx0(int c) { (void) c; }
+bool xtce_active(void) { return false; }
 void timer_enable(pc_timer_t *timer) { (void) timer; }
 void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer) { (void) timer; (void) callback; (void) priv; (void) start_timer; }
 void video_blit_memtoscreen_monitor(int x, int y, int w, int h, int monitor_index) { (void) x; (void) y; (void) w; (void) h; (void) monitor_index; }

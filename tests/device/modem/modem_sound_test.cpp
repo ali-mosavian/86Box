@@ -25,11 +25,19 @@ int sound_sample_rate = 8000;
 static void (*sound_callback)(int32_t *, uint16_t, void *);
 static void *sound_callback_priv;
 
-void
-sound_add_handler(void (*get_buffer)(int32_t *, uint16_t, void *), void *priv)
+void *
+sound_source_add_stream(uint8_t, void (*get_buffer)(int32_t *, uint16_t, void *), void *priv)
 {
     sound_callback = get_buffer;
     sound_callback_priv = priv;
+    return &sound_callback;
+}
+
+void
+sound_source_remove(void *src)
+{
+    if (src == &sound_callback)
+        sound_callback = nullptr;
 }
 }
 

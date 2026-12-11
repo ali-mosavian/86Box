@@ -1,11 +1,18 @@
 /* Exercise relocated RAM through the production memory bus and page table. */
 #include "../../src/mem/mem.c"
 
-uint32_t    mem_size;
-cpu_state_t cpu_state;
-int         cpu_16bitbus, is286 = 1, is6117, cpu_use_exec;
-int         is_pcjr, is_cxsmm;
-int         cpu_dr_armed;
+uint32_t     mem_size;
+cpu_state_t  cpu_state;
+cpu_events_t cpu_events;
+int          cpu_16bitbus, is286 = 1, is386ex, is6117, cpu_use_exec;
+int          is_pcjr, is_cxsmm;
+int          cpl_override;
+__thread int is_cpu_thread = 1;
+uintptr_t    mmut_hit_r, mmut_hit_r2, mmut_hit_w;
+uint32_t     mmut_hit_r_page, mmut_hit_w_page;
+mutex_t *thread_create_mutex(void) { return NULL; }
+int      thread_wait_mutex(mutex_t *mutex) { (void) mutex; return 1; }
+int      thread_release_mutex(mutex_t *mutex) { (void) mutex; return 1; }
 void
 cpu_car_reset(void)
 {
