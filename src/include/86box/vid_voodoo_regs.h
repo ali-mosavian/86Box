@@ -178,6 +178,8 @@ enum {
     SST_swapPending    = 0x24c, /*Banshee*/
     SST_leftOverlayBuf = 0x250, /*Banshee*/
 
+    SST_fbiTrianglesOut = 0x25c, /*Voodoo2 on*/
+
     SST_sSetupMode = 0x260,
     SST_sVx        = 0x264,
     SST_sVy        = 0x268,
@@ -367,13 +369,24 @@ enum {
     LFB_READ_BYTE_SWIZZLE = (1 << 16)
 };
 
+/* lfbMode bits for writes: through the pixel pipeline, the swaps applied to the 32 bits written (bytes first,
+   then 16-bit words), and the W such writes carry, zaColor's depth instead of theirs. */
+enum {
+    LFB_PIPELINE           = (1 << 8),
+    LFB_WRITE_WORD_SWAP    = (1 << 11),
+    LFB_WRITE_BYTE_SWIZZLE = (1 << 12),
+    LFB_WRITE_W_ZACOLOR    = (1 << 14)
+};
+
+/* What a write carries for a pixel. */
 enum {
     LFB_WRITE_COLOUR = 1,
     LFB_WRITE_DEPTH  = 2,
-    LFB_WRITE_BOTH   = 4
+    LFB_WRITE_ALPHA  = 4
 };
 
 enum {
+    FBZ_CLIP         = (1 << 0),
     FBZ_CHROMAKEY    = (1 << 1),
     FBZ_STIPPLE      = (1 << 2),
     FBZ_W_BUFFER     = (1 << 3),
@@ -392,9 +405,10 @@ enum {
     FBZ_DRAW_BACK  = 0x4000,
     FBZ_DRAW_MASK  = 0xc000,
 
-    FBZ_DEPTH_BIAS = (1 << 16),
-    FBZ_ALPHA_ENABLE = (1 << 18), 
-    FBZ_DITHER_SUB = (1 << 19),
+    FBZ_DEPTH_BIAS   = (1 << 16),
+    FBZ_Y_ORIGIN     = (1 << 17),
+    FBZ_ALPHA_ENABLE = (1 << 18),
+    FBZ_DITHER_SUB   = (1 << 19),
 
     FBZ_DEPTH_SOURCE = (1 << 20),
 
@@ -419,11 +433,12 @@ enum {
 };
 
 enum {
-    TEXTUREMODE_TPERSP_ST = (1 << 0),
-    TEXTUREMODE_NCC_SEL   = (1 << 5),
-    TEXTUREMODE_TCLAMPS   = (1 << 6),
-    TEXTUREMODE_TCLAMPT   = (1 << 7),
-    TEXTUREMODE_TRILINEAR = (1 << 30)
+    TEXTUREMODE_TPERSP_ST  = (1 << 0),
+    TEXTUREMODE_LOD_DITHER = (1 << 4),
+    TEXTUREMODE_NCC_SEL    = (1 << 5),
+    TEXTUREMODE_TCLAMPS    = (1 << 6),
+    TEXTUREMODE_TCLAMPT    = (1 << 7),
+    TEXTUREMODE_TRILINEAR  = (1 << 30)
 };
 
 enum {
@@ -600,6 +615,10 @@ enum {
 };
 
 enum {
+    TREXINIT1_SEND_CONFIG = (1 << 18) /* the TMU sends its configuration in place of texels */
+};
+
+enum {
     BLTCMD_SRC_TILED = (1 << 14),
     BLTCMD_DST_TILED = (1 << 15)
 };
@@ -629,6 +648,16 @@ enum {
 
 #define TEXTUREMODE_LOCAL_MASK  0x00643000
 #define TEXTUREMODE_LOCAL       0x00241000
+
+/* textureMode's colour combine starts at bit 12 and its alpha combine at bit 21, each laid out alike. */
+#define TMU_COMBINE_RGB           12
+#define TMU_COMBINE_ALPHA         21
+#define TMU_COMBINE_ZERO_OTHER    (1 << 0)
+#define TMU_COMBINE_SUB_CLOCAL    (1 << 1)
+#define TMU_COMBINE_REVERSE_BLEND (1 << 5)
+#define TMU_COMBINE_ADD_CLOCAL    (1 << 6)
+#define TMU_COMBINE_ADD_ALOCAL    (1 << 7)
+#define TMU_COMBINE_INVERT_OUTPUT (1 << 8)
 
 #define SLI_ENABLED             (voodoo->set && voodoo->set->nr_cards > 1 && (voodoo->fbiInit1 & FBIINIT1_SLI_ENABLE))
 #define TRIPLE_BUFFER           ((voodoo->fbiInit2 & 0x10) || (voodoo->fbiInit5 & 0x600) == 0x400)

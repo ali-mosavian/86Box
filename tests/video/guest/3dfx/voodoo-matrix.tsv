@@ -1,0 +1,424 @@
+id	area	chips	feature	source	status	cases	program	key
+PCI001	pci	V1 V2 BANSHEE V3	vendor/device: IDs: 121Ah; 1, 2 (voodoo2.inf), 3, 5 (Voodoo3.inf)	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:00
+PCI002	pci	V1 V2 BANSHEE V3	command/status: decode enables; status read-only (H3: capabilities, 66 MHz on AGP)	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:04
+PCI003	pci	V1 V2 BANSHEE V3	revision/class: class 040000h (SST), 030000h (H3)	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:08
+PCI004	pci	V1 V2 BANSHEE V3	memBaseAddr0: SST 16 MiB; H3 32 MiB of registers	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:10
+PCI005	pci	BANSHEE V3	memBaseAddr1: 32 MiB of prefetchable LFB	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:14
+PCI006	pci	BANSHEE V3	ioBaseAddr: 256 bytes of I/O	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:18
+PCI007	pci	BANSHEE V3	romBaseAddr: 64 KiB of ROM	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:30
+PCI008	pci	V1 V2 BANSHEE V3	interrupt line/pin: line read/write, INTA#	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:3c
+PCI009	pci	V1 V2	initEnable: fbiInit write gate, PCI FIFO, fbiInit2/3 remap, snoop, SLI; Voodoo2 scratch	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:40
+PCI010	pci	BANSHEE V3	fabID: 3:0 fab, 31:4 scratch	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:40
+PCI011	pci	V1 V2 BANSHEE V3	cfgStatus: the memory-mapped status register	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:4c
+PCI012	pci	V2 BANSHEE V3	cfgScratch: scratch	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:50
+PCI013	pci	BANSHEE V3	AGP capability: AGP 1.0, 7 requests, rates, AGP command	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:54
+PCI014	pci	BANSHEE V3	ACPI capability: power state D0 and D3 only	chip specs ch. 6 (SST), 3 and 15 (H3)	implemented	pci-*	reg	pci:60
+INI001	init	BANSHEE V3	status (R): Banshee status register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	implemented	init-status-idle	reg	io:000
+INI002	init	BANSHEE V3	pciInit0 (R/W): PCI initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:004
+INI003	init	BANSHEE V3	sipMonitor (R/W): Silicon Process Monitor register.	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:008
+INI004	init	BANSHEE V3	lfbMemoryConfig (R/W): Starting Tile page and stride register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:00c
+INI005	init	BANSHEE V3	miscInit0 (R/W): Misc. initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:010
+INI006	init	BANSHEE V3	miscInit1 (R/W): Misc. initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:014
+INI007	init	BANSHEE V3	dramInit0 (R/W): Dram initialization register0	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:018
+INI008	init	BANSHEE V3	dramInit1 (R/W): Dram initialization register1	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:01c
+INI009	init	BANSHEE V3	agpInit0 (R/W): AGP initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:020
+INI010	init	BANSHEE V3	textureGRXBackend (R/W): Read-reordering memory initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:024
+INI011	init	BANSHEE V3	tmuGbeInit (-)	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:024
+INI012	init	BANSHEE V3	vgaInit0 (R/W): VGA initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:028
+INI013	init	BANSHEE V3	vgaInit1 (R/W): VGA initialization register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:02c
+INI014	init	BANSHEE V3	strapInfo (R): Strap bits after power up.	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:038
+INI015	init	V3	vidTvOutBlankVCount (R/W): TV Out Vertical Active Start/End	Voodoo3 r1.0 I/O register map	unverified			io:03c
+INI016	init	V1 V2	fbiInit4 (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:200
+INI017	init	V1 V2	vRetrace (R): Vertical Retrace Counter	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:204
+INI018	init	V1 V2	backPorch (R/W): Video Backporch Timing Generator	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:208
+INI019	init	V1 V2	videoDimensions (R/W): Video Screen Dimensions	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:20c
+INI020	init	V1 V2	fbiInit0 (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:210
+INI021	init	V1 V2	fbiInit1 (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:214
+INI022	init	V1 V2	fbiInit2 (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	implemented	init-dac-read	reg	r:218
+INI023	init	V1 V2	fbiInit3 (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	implemented	init-gate	reg	r:21c
+INI024	init	V1 V2	hSync (W): Horizontal Sync Timing Generator	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:220
+INI025	init	V1 V2	vSync (W): Vertical Sync Timing Generator	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:224
+INI026	init	V1 V2	clutData (W): Internal Color Lookup Table Initialization	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:228
+INI027	init	V1 V2	dacData (W): External DAC Initialization	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	implemented	init-dac-read	reg	r:22c
+INI028	init	V1 V2	maxRgbDelta (W): Max. RGB difference for Video Filtering	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:230
+INI029	init	V2	hBorder (W): Horizontal Border Color Control	Voodoo2 r1.16 ch. 5 register map	unverified			r:234
+INI030	init	V2	vBorder (W): Vertical Border Color Control	Voodoo2 r1.16 ch. 5 register map	unverified			r:238
+INI031	init	V2	borderColor (W): Video Border Color	Voodoo2 r1.16 ch. 5 register map	unverified			r:23c
+INI032	init	V2	hvRetrace (R): Horizontal and Vertical Retrace Counters	Voodoo2 r1.16 ch. 5 register map	unverified			r:240
+INI033	init	V2	fbiInit5 (R/W)	Voodoo2 r1.16 ch. 5 register map	unverified			r:244
+INI034	init	V2	fbiInit6 (R/W)	Voodoo2 r1.16 ch. 5 register map	unverified			r:248
+INI035	init	V2	fbiInit7 (R/W)	Voodoo2 r1.16 ch. 5 register map	unverified			r:24c
+INI036	init	V2	fbiSwapHistory (R): Swap History Register	Voodoo2 r1.16 ch. 5 register map	unverified			r:258
+INI037	init	V2	fbiTrianglesOut (R): Triangle Counter (Number triangles drawn)	Voodoo2 r1.16 ch. 5 register map	unverified			r:25c
+DAC001	dac	BANSHEE V3	pllCtrl0 (R/W): Video Clock PLL	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:040
+DAC002	dac	BANSHEE V3	pllCtrl1 (R/W): GRX Clock PLL	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:044
+DAC003	dac	BANSHEE V3	pllCtrl2 (R/W): Mem Clock PLL	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:048
+DAC004	dac	BANSHEE V3	dacMode (R/W): Dac Mode 2:1 or 1:1	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:04c
+DAC005	dac	BANSHEE V3	dacAddr (R/W): Dac pallette address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:050
+DAC006	dac	BANSHEE V3	dacData (R/W): Dac data register	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:054
+DAC007	dac	BANSHEE V3	vidMaxRgbDelta (R/W): Maximum delta values for video filtering	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:058
+VID001	video	BANSHEE V3	vidProcCfg (R/W): Video Processor configuration	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:05c
+VID002	video	BANSHEE V3	hwCurPatAddr (R/W): Cursor Pattern Address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:060
+VID003	video	BANSHEE V3	hwCurLoc (R/W): X and Y location of HW cursor	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:064
+VID004	video	BANSHEE V3	hwCurC0 (R/W): Hw cursor color 0	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:068
+VID005	video	BANSHEE V3	hwCurC1 (R/W): Hw cursor color 1	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:06c
+VID006	video	BANSHEE V3	vidInFormat (R/W): Video In Format	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:070
+VID007	video	BANSHEE	vidInStatus (R): Video In Status register	Banshee r1.1 I/O register map	unverified			io:074
+VID008	video	V3	vidTvOutBlankHCount (R/W): TV Out Horizontal Active Start/End	Voodoo3 r1.0 I/O register map	unverified			io:074
+VID009	video	BANSHEE V3	vidSerialParallelPort (R/W): Serial and Parallel Ports	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:078
+VID010	video	BANSHEE V3	vidInXDecimDeltas (R/W): Video In horizontal decimation delta 1 & 2.	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:07c
+VID011	video	BANSHEE V3	vidInDecimInitErrs (R/W): Video In horizontal and vertical decimation	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:080
+VID012	video	BANSHEE V3	vidInYDecimDeltas (R/W): Video In vertical decimation delta 1 & 2	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:084
+VID013	video	BANSHEE V3	vidPixelBufThold (R/W): Video Pixel Buffer Threshold	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:088
+VID014	video	BANSHEE V3	vidChromaMin (R/W): Chroma Key minimum value	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:08c
+VID015	video	BANSHEE V3	vidChromaMax (R/W): Chroma Key maximum value	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:090
+VID016	video	BANSHEE	vidCurrentLine (R): Current Scan line	Banshee r1.1 I/O register map	unverified			io:094
+VID017	video	V3	vidInStatusCurrentLine (R): Video In Status and Current Scan line	Voodoo3 r1.0 I/O register map	unverified			io:094
+VID018	video	BANSHEE V3	vidScreenSize (R/W): Screen resolution	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:098
+VID019	video	BANSHEE V3	vidOverlayStartCoords (R/W): Start Surface Coordinates [31:28] Overlay	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:09c
+VID020	video	BANSHEE V3	vidOverlayEndScreenCoord (R/W): Overlay End Screen Coordinates	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0a0
+VID021	video	BANSHEE V3	vidOverlayDudx (R/W): Overlay horizontal magnification factor	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0a4
+VID022	video	BANSHEE V3	vidOverlayDudxOffsetSrcWid (R/W): Overlay horizontal magnification factor	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0a8
+VID023	video	BANSHEE V3	vidOverlayDvdy (R/W): Overlay vertical magnification factor	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0ac
+VID024	video	BANSHEE V3	vidOverlayDvdyOffset (R/W): Overlay vertical magnification factor initial	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0e0
+VID025	video	BANSHEE V3	vidDesktopStartAddr (R/W): Desktop start address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0e4
+VID026	video	BANSHEE V3	vidDesktopOverlayStride (R/W): Desktop and Overlay strides (linear or tile)	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0e8
+VID027	video	BANSHEE V3	vidInAddr0 (R/W): Video In Buffer 0 starting address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0ec
+VID028	video	BANSHEE V3	vidInAddr1 (R/W): Video In Buffer 1 starting address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0f0
+VID029	video	BANSHEE V3	vidInAddr2 (R/W): Video In Buffer 2 starting address	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0f4
+VID030	video	BANSHEE V3	vidInStride (R/W): Video In Buffer stride (linear or tile)	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0f8
+VID031	video	BANSHEE V3	vidCurrOverlayStartAddr (R): Current overlay start address in use	Banshee r1.1 I/O register map; Voodoo3 r1.0 I/O register map	unverified			io:0fc
+SST001	3d	V1 V2	status (R/W): SST-1 Status	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	implemented	init-status-idle	reg	r:000
+SST002	3d	V2	intrCtrl (R/W): Interrupt Status and Control	Voodoo2 r1.16 ch. 5 register map	unverified			r:004
+SST003	3d	V1 V2	vertexAx (W): Vertex A x-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:008
+SST004	3d	V1 V2	vertexAy (W): Vertex A y-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:00c
+SST005	3d	V1 V2	vertexBx (W): Vertex B x-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:010
+SST006	3d	V1 V2	vertexBy (W): Vertex B y-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:014
+SST007	3d	V1 V2	vertexCx (W): Vertex C x-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:018
+SST008	3d	V1 V2	vertexCy (W): Vertex C y-coordinate location (12.4 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:01c
+SST009	3d	V1 V2	startR (W): Starting Red parameter (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:020
+SST010	3d	V1 V2	startG (W): Starting Green parameter (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:024
+SST011	3d	V1 V2	startB (W): Starting Blue parameter (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:028
+SST012	3d	V1 V2	startZ (W): Starting Z parameter (20.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:02c
+SST013	3d	V1 V2	startA (W): Starting Alpha parameter (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:030
+SST014	3d	V1 V2	startS (W): Starting S/W parameter (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:034
+SST015	3d	V1 V2	startT (W): Starting T/W parameter (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:038
+SST016	3d	V1 V2	startW (W): Starting 1/W parameter (2.30 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:03c
+SST017	3d	V1 V2	dRdX (W): Change in Red with respect to X (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:040
+SST018	3d	V1 V2	dGdX (W): Change in Green with respect to X (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:044
+SST019	3d	V1 V2	dBdX (W): Change in Blue with respect to X (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:048
+SST020	3d	V1 V2	dZdX (W): Change in Z with respect to X (20.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:04c
+SST021	3d	V1 V2	dAdX (W): Change in Alpha with respect to X (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:050
+SST022	3d	V1 V2	dSdX (W): Change in S/W with respect to X (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:054
+SST023	3d	V1 V2	dTdX (W): Change in T/W with respect to X (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:058
+SST024	3d	V1 V2	dWdX (W): Change in 1/W with respect to X (2.30 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:05c
+SST025	3d	V1 V2	dRdY (W): Change in Red with respect to Y (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:060
+SST026	3d	V1 V2	dGdY (W): Change in Green with respect to Y (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:064
+SST027	3d	V1 V2	dBdY (W): Change in Blue with respect to Y (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:068
+SST028	3d	V1 V2	dZdY (W): Change in Z with respect to Y (20.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:06c
+SST029	3d	V1 V2	dAdY (W): Change in Alpha with respect to Y (12.12 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:070
+SST030	3d	V1 V2	dSdY (W): Change in S/W with respect to Y (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:074
+SST031	3d	V1 V2	dTdY (W): Change in T/W with respect to Y (14.18 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:078
+SST032	3d	V1 V2	dWdY (W): Change in 1/W with respect to Y (2.30 format)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:07c
+SST033	3d	V1 V2	triangleCMD (W): Execute TRIANGLE command (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:080
+SST034	3d	V1 V2	fvertexAx (W): Vertex A x-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:088
+SST035	3d	V1 V2	fvertexAy (W): Vertex A y-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:08c
+SST036	3d	V1 V2	fvertexBx (W): Vertex B x-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:090
+SST037	3d	V1 V2	fvertexBy (W): Vertex B y-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:094
+SST038	3d	V1 V2	fvertexCx (W): Vertex C x-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:098
+SST039	3d	V1 V2	fvertexCy (W): Vertex C y-coordinate location (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:09c
+SST040	3d	V1 V2	fstartR (W): Starting Red parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0a0
+SST041	3d	V1 V2	fstartG (W): Starting Green parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0a4
+SST042	3d	V1 V2	fstartB (W): Starting Blue parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0a8
+SST043	3d	V1 V2	fstartZ (W): Starting Z parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0ac
+SST044	3d	V1 V2	fstartA (W): Starting Alpha parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0b0
+SST045	3d	V1 V2	fstartS (W): Starting S/W parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0b4
+SST046	3d	V1 V2	fstartT (W): Starting T/W parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0b8
+SST047	3d	V1 V2	fstartW (W): Starting 1/W parameter (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0bc
+SST048	3d	V1 V2	fdRdX (W): Change in Red with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0c0
+SST049	3d	V1 V2	fdGdX (W): Change in Green with respect to X (floating	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0c4
+SST050	3d	V1 V2	fdBdX (W): Change in Blue with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0c8
+SST051	3d	V1 V2	fdZdX (W): Change in Z with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0cc
+SST052	3d	V1 V2	fdAdX (W): Change in Alpha with respect to X (floating	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0d0
+SST053	3d	V1 V2	fdSdX (W): Change in S/W with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0d4
+SST054	3d	V1 V2	fdTdX (W): Change in T/W with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0d8
+SST055	3d	V1 V2	fdWdX (W): Change in 1/W with respect to X (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0dc
+SST056	3d	V1 V2	fdRdY (W): Change in Red with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0e0
+SST057	3d	V1 V2	fdGdY (W): Change in Green with respect to Y (floating	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0e4
+SST058	3d	V1 V2	fdBdY (W): Change in Blue with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0e8
+SST059	3d	V1 V2	fdZdY (W): Change in Z with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0ec
+SST060	3d	V1 V2	fdAdY (W): Change in Alpha with respect to Y (floating	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0f0
+SST061	3d	V1 V2	fdSdY (W): Change in S/W with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0f4
+SST062	3d	V1 V2	fdTdY (W): Change in T/W with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0f8
+SST063	3d	V1 V2	fdWdY (W): Change in 1/W with respect to Y (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:0fc
+SST064	3d	V1 V2	ftriangleCMD (W): Execute TRIANGLE command (floating point)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:100
+SST065	3d	V1 V2	fbzColorPath (R/W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:104
+SST066	3d	V1 V2	fogMode (R/W): Fog Mode Control	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:108
+SST067	3d	V1 V2	alphaMode (R/W): Alpha Mode Control	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:10c
+SST068	3d	V1 V2	fbzMode (R/W): RGB Buffer and Depth-Buffer Control	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:110
+SST069	3d	V1 V2	lfbMode (R/W): Linear Frame Buffer Mode Control	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:114
+SST070	3d	V1 V2	clipLeftRight (R/W): Left and Right of Clipping Register	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:118
+SST071	3d	V1 V2	clipLowYHighY (R/W): Top and Bottom of Clipping Register	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:11c
+SST072	3d	V1 V2	nopCMD (W): Execute NOP command	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:120
+SST073	3d	V1 V2	fastfillCMD (W): Execute FASTFILL command	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:124
+SST074	3d	V1 V2	swapbufferCMD (W): Execute SWAPBUFFER command	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:128
+SST075	3d	V1 V2	fogColor (W): Fog Color Value	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:12c
+SST076	3d	V1 V2	zaColor (W): Constant Alpha/Depth Value	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:130
+SST077	3d	V1 V2	chromaKey (W): Chroma Key Compare Value	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:134
+SST078	3d	V2	chromaRange (W): Chroma Range Compare Values,modes,enable	Voodoo2 r1.16 ch. 5 register map	unverified			r:138
+SST079	3d	V2	userIntrCMD (W): Execute USERINTERRUPT command	Voodoo2 r1.16 ch. 5 register map	unverified			r:13c
+SST080	3d	V1 V2	stipple (R/W): Rendering Stipple Value	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:140
+SST081	3d	V1 V2	color0 (R/W): Constant Color #0	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:144
+SST082	3d	V1 V2	color1 (R/W): Constant Color #1	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:148
+SST083	3d	V1 V2	fbiPixelsIn (R): Pixel Counter (Number pixels processed)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:14c
+SST084	3d	V1 V2	fbiChromaFail (R): Pixel Counter (Number pixels failed Chroma test)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:150
+SST085	3d	V1 V2	fbiZfuncFail (R): Pixel Counter (Number pixels failed Z test)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:154
+SST086	3d	V1 V2	fbiAfuncFail (R): Pixel Counter (Number pixels failed Alpha test)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:158
+SST087	3d	V1 V2	fbiPixelsOut (R): Pixel Counter (Number pixels drawn)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:15c
+SST088	3d	V1 V2	fogTable (W): Fog Table	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:160
+SST089	3d	V2	sSetupMode (W): Triangle setup mode	Voodoo2 r1.16 ch. 5 register map	unverified			r:260
+SST090	3d	V2	sVx (W): Triangle setup X	Voodoo2 r1.16 ch. 5 register map	unverified			r:264
+SST091	3d	V2	sVy (W): Triangle setup Y	Voodoo2 r1.16 ch. 5 register map	unverified			r:268
+SST092	3d	V2	sARGB (W): Triangle setup Alpha, Red, Green, Blue	Voodoo2 r1.16 ch. 5 register map	unverified			r:26c
+SST093	3d	V2	sRed (W): Triangle setup Red value	Voodoo2 r1.16 ch. 5 register map	unverified			r:270
+SST094	3d	V2	sGreen (W): Triangle setup Green value	Voodoo2 r1.16 ch. 5 register map	unverified			r:274
+SST095	3d	V2	sBlue (W): Triangle setup Blue value	Voodoo2 r1.16 ch. 5 register map	unverified			r:278
+SST096	3d	V2	sAlpha (W): Triangle setup Alpha value	Voodoo2 r1.16 ch. 5 register map	unverified			r:27c
+SST097	3d	V2	sVz (W): Triangle setup Z	Voodoo2 r1.16 ch. 5 register map	unverified			r:280
+SST098	3d	V2	sWb (W): Triangle setup Global W	Voodoo2 r1.16 ch. 5 register map	unverified			r:284
+SST099	3d	V2	sWtmu0 (W): Triangle setup Tmu0 & Tmu1 W	Voodoo2 r1.16 ch. 5 register map	unverified			r:288
+SST100	3d	V2	sWtmu1 (W): Triangle setup Tmu1 only W	Voodoo2 r1.16 ch. 5 register map	unverified			r:294
+SST101	3d	V2	sDrawTriCMD (W): Triangle setup (Draw)	Voodoo2 r1.16 ch. 5 register map	unverified			r:2a0
+SST102	3d	V2	sBeginTriCMD (W): Triangle setup Start New triangle	Voodoo2 r1.16 ch. 5 register map	unverified			r:2a4
+TEX001	tex	V1 V2	textureMode (W): Texture Mode Control	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:300
+TEX002	tex	V1 V2	tLOD (W): Texture LOD Settings	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:304
+TEX003	tex	V1 V2	tDetail (W): Texture LOD Settings	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:308
+TEX004	tex	V1 V2	texBaseAddr (W): Texture Base Address	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:30c
+TEX005	tex	V1 V2	texBaseAddr_1 (W): Texture Base Address (supplemental LOD 1)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:310
+TEX006	tex	V1 V2	texBaseAddr_2 (W): Texture Base Address (supplemental LOD 2)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:314
+TEX007	tex	V1 V2	texBaseAddr_3_8 (W): Texture Base Address (supplemental LOD 3-8)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:318
+TEX008	tex	V1 V2	trexInit0 (W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:31c
+TEX009	tex	V1 V2	trexInit1 (W)	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:320
+TEX010	tex	V1 V2	nccTable0 (W): Narrow Channel Compression Table 0 (12	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:324
+TEX011	tex	V1 V2	nccTable1 (W): Narrow Channel Compression Table 1 (12	SST-1 r1.61 ch. 5 register map; Voodoo2 r1.16 ch. 5 register map	unverified			r:354
+CFR001	cmdfifo	V2	cmdFifoBaseAddr (R/W): CMDFIFO base address and size	Voodoo2 r1.16 ch. 5 register map	unverified			r:1e0
+CFR002	cmdfifo	V2	cmdFifoBump (R/W): CMDFIFO bump depth	Voodoo2 r1.16 ch. 5 register map	unverified			r:1e4
+CFR003	cmdfifo	V2	cmdFifoRdPtr (R/W): CMDFIFO current read pointer	Voodoo2 r1.16 ch. 5 register map	unverified			r:1e8
+CFR004	cmdfifo	V2	cmdFifoAMin (R/W): CMDFIFO current minimum address	Voodoo2 r1.16 ch. 5 register map	unverified			r:1ec
+CFR005	cmdfifo	V2	cmdFifoAMax (R/W): CMDFIFO current maximum address	Voodoo2 r1.16 ch. 5 register map	unverified			r:1f0
+CFR006	cmdfifo	V2	cmdFifoDepth (R/W): CMDFIFO current depth	Voodoo2 r1.16 ch. 5 register map	unverified			r:1f4
+CFR007	cmdfifo	V2	cmdFifoHoles (R/W): CMDFIFO number of holes	Voodoo2 r1.16 ch. 5 register map	unverified			r:1f8
+BLT001	blt	V2	bltSrcBaseAddr (R/W): BitBLT Source base address	Voodoo2 r1.16 ch. 5 register map	unverified			r:2c0
+BLT002	blt	V2	bltDstBaseAddr (R/W): BitBLT Destination base address	Voodoo2 r1.16 ch. 5 register map	unverified			r:2c4
+BLT003	blt	V2	bltXYStrides (R/W): BitBLT Source and Destination strides	Voodoo2 r1.16 ch. 5 register map	unverified			r:2c8
+BLT004	blt	V2	bltSrcChromaRange (R/W): BiBLT Source Chroma key range	Voodoo2 r1.16 ch. 5 register map	unverified			r:2cc
+BLT005	blt	V2	bltDstChromaRange (R/W): BitBLT Destination Chroma key range	Voodoo2 r1.16 ch. 5 register map	unverified			r:2d0
+BLT006	blt	V2	bltClipX (R/W): BitBLT Min/Max X clip values	Voodoo2 r1.16 ch. 5 register map	unverified			r:2d4
+BLT007	blt	V2	bltClipY (R/W): BitBLT Min/Max Y clip values	Voodoo2 r1.16 ch. 5 register map	unverified			r:2d8
+BLT008	blt	V2	bltSrcXY (R/W): BitBLT Source starting XY coordinates	Voodoo2 r1.16 ch. 5 register map	unverified			r:2e0
+BLT009	blt	V2	bltDstXY (R/W): BitBLT Destination starting XY coordinates	Voodoo2 r1.16 ch. 5 register map	unverified			r:2e4
+BLT010	blt	V2	bltSize (R/W): BitBLT width and height	Voodoo2 r1.16 ch. 5 register map	unverified			r:2e8
+BLT011	blt	V2	bltRop (R/W): BitBLT Raster operations	Voodoo2 r1.16 ch. 5 register map	unverified			r:2ec
+BLT012	blt	V2	bltColor (R/W): BitBLT and foreground background colors	Voodoo2 r1.16 ch. 5 register map	unverified			r:2f0
+BLT013	blt	V2	bltCommand (R/W): BitBLT command mode	Voodoo2 r1.16 ch. 5 register map	unverified			r:2f8
+BLT014	blt	V2	bltData (W): BitBLT data for CPU-to-Screen BitBLTs	Voodoo2 r1.16 ch. 5 register map	unverified			r:2fc
+TWD001	2d	BANSHEE V3	status (R): Banshee status register	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:000
+TWD002	2d	BANSHEE V3	intCtrl (R/W): Interrupt control and status	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	unverified			2d:004
+TWD003	2d	BANSHEE V3	clip0Min (R/W): Min X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip 2d-blt-clip	reg	2d:008
+TWD004	2d	BANSHEE V3	clip0Max (R/W): Max X & Y clip values when clip select is 0	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip 2d-blt-clip	reg	2d:00c
+TWD005	2d	BANSHEE V3	dstBaseAddr (R/W): Destination base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:010
+TWD006	2d	BANSHEE V3	dstFormat (R/W): Destination stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:014
+TWD007	2d	BANSHEE V3	srcColorkeyMin (R/W): Source Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:018
+TWD008	2d	BANSHEE V3	srcColorkeyMax (R/W): Source Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:01c
+TWD009	2d	BANSHEE V3	dstColorkeyMin (R/W): Destination Colorkey range (min)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:020
+TWD010	2d	BANSHEE V3	dstColorkeyMax (R/W): Destination Colorkey range (max)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:024
+TWD011	2d	BANSHEE V3	bresError0 (R/W): Initial error for lines, right edges & stretch blt x	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:028
+TWD012	2d	BANSHEE V3	bresError1 (R/W): Initial error for left poly edges & stretch blt y	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:02c
+TWD013	2d	BANSHEE V3	rop (R/W): 4 Ternary Raster operations	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-*	reg	2d:030
+TWD014	2d	BANSHEE V3	srcBaseAddr (R/W): Source base address	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-blt-*	reg	2d:034
+TWD015	2d	BANSHEE V3	commandExtra (R/W): Extra control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-key-* 2d-pat-row0	reg	2d:038
+TWD016	2d	BANSHEE V3	lineStipple (R/W): Monochrome pattern for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-line-stipple	reg	2d:03c
+TWD017	2d	BANSHEE V3	lineStyle (R/W): Style register for lines	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-line-stipple	reg	2d:040
+TWD018	2d	BANSHEE V3	pattern0Alias (R/W): Alias to colorPattern(0)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:044
+TWD019	2d	BANSHEE V3	pattern1Alias (R/W): Alias to colorPattern(1)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs	reg	2d:048
+TWD020	2d	BANSHEE V3	clip1Min (R/W): Min X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip	reg	2d:04c
+TWD021	2d	BANSHEE V3	clip1Max (R/W): Max X & Y clip values when clip select is 1	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-clip	reg	2d:050
+TWD022	2d	BANSHEE V3	srcFormat (R/W): Source stride and bits per pixel	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-host-* 2d-convert-*	reg	2d:054
+TWD023	2d	BANSHEE V3	srcSize (R/W): Height and width of source for stretch blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-stretch*	reg	2d:058
+TWD024	2d	BANSHEE V3	srcXY (R/W): Starting pixel of blt source data	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-blt-* 2d-host-*	reg	2d:05c
+TWD025	2d	BANSHEE V3	colorBack (R/W): Background color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-mono 2d-host-mono	reg	2d:060
+TWD026	2d	BANSHEE V3	colorFore (R/W): Foreground color	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-mono 2d-host-mono 2d-*line*	reg	2d:064
+TWD027	2d	BANSHEE V3	dstSize (R/W): Destination width and height for blts and	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-*	reg	2d:068
+TWD028	2d	BANSHEE V3	dstXY (R/W): Starting X and Y of destination for blts	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-fill-advance	reg	2d:06c
+TWD029	2d	BANSHEE V3	command (R/W): 2D command mode & control bits	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-*	reg	2d:070
+TWD030	2d	BANSHEE V3	launchArea (R): Initiates 2D commands	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-fill-launch 2d-host-*	reg	2d:080
+TWD031	2d	BANSHEE V3	colorPattern (R/W): Pattern Registers (64 entries)	Banshee r1.1 2D register map; Voodoo3 r1.0 2D register map	implemented	2d-regs 2d-pat-*	reg	2d:100
+H3D001	3d-h3	BANSHEE V3	status (R): Banshee Status	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:000
+H3D002	3d-h3	BANSHEE V3	intrCtrl (R/W): Interrupt Status and Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:004
+H3D003	3d-h3	BANSHEE V3	vertexAx (W): Vertex A x-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:008
+H3D004	3d-h3	BANSHEE V3	vertexAy (W): Vertex A y-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:00c
+H3D005	3d-h3	BANSHEE V3	vertexBx (W): Vertex B x-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:010
+H3D006	3d-h3	BANSHEE V3	vertexBy (W): Vertex B y-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:014
+H3D007	3d-h3	BANSHEE V3	vertexCx (W): Vertex C x-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:018
+H3D008	3d-h3	BANSHEE V3	vertexCy (W): Vertex C y-coordinate location (12.4 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:01c
+H3D009	3d-h3	BANSHEE V3	startR (W): Starting Red parameter (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:020
+H3D010	3d-h3	BANSHEE V3	startG (W): Starting Green parameter (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:024
+H3D011	3d-h3	BANSHEE V3	startB (W): Starting Blue parameter (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:028
+H3D012	3d-h3	BANSHEE V3	startZ (W): Starting Z parameter (20.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:02c
+H3D013	3d-h3	BANSHEE V3	startA (W): Starting Alpha parameter (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:030
+H3D014	3d-h3	BANSHEE V3	startS (W): Starting S/W parameter (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:034
+H3D015	3d-h3	BANSHEE V3	startT (W): Starting T/W parameter (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:038
+H3D016	3d-h3	BANSHEE V3	startW (W): Starting 1/W parameter (2.30 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:03c
+H3D017	3d-h3	BANSHEE V3	dRdX (W): Change in Red with respect to X (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:040
+H3D018	3d-h3	BANSHEE V3	dGdX (W): Change in Green with respect to X (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:044
+H3D019	3d-h3	BANSHEE V3	dBdX (W): Change in Blue with respect to X (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:048
+H3D020	3d-h3	BANSHEE V3	dZdX (W): Change in Z with respect to X (20.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:04c
+H3D021	3d-h3	BANSHEE V3	dAdX (W): Change in Alpha with respect to X (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:050
+H3D022	3d-h3	BANSHEE V3	dSdX (W): Change in S/W with respect to X (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:054
+H3D023	3d-h3	BANSHEE V3	dTdX (W): Change in T/W with respect to X (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:058
+H3D024	3d-h3	BANSHEE V3	dWdX (W): Change in 1/W with respect to X (2.30 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:05c
+H3D025	3d-h3	BANSHEE V3	dRdY (W): Change in Red with respect to Y (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:060
+H3D026	3d-h3	BANSHEE V3	dGdY (W): Change in Green with respect to Y (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:064
+H3D027	3d-h3	BANSHEE V3	dBdY (W): Change in Blue with respect to Y (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:068
+H3D028	3d-h3	BANSHEE V3	dZdY (W): Change in Z with respect to Y (20.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:06c
+H3D029	3d-h3	BANSHEE V3	dAdY (W): Change in Alpha with respect to Y (12.12 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:070
+H3D030	3d-h3	BANSHEE V3	dSdY (W): Change in S/W with respect to Y (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:074
+H3D031	3d-h3	BANSHEE V3	dTdY (W): Change in T/W with respect to Y (14.18 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:078
+H3D032	3d-h3	BANSHEE V3	dWdY (W): Change in 1/W with respect to Y (2.30 format)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:07c
+H3D033	3d-h3	BANSHEE V3	triangleCMD (W): Execute TRIANGLE command (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:080
+H3D034	3d-h3	BANSHEE V3	fvertexAx (W): Vertex A x-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:088
+H3D035	3d-h3	BANSHEE V3	fvertexAy (W): Vertex A y-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:08c
+H3D036	3d-h3	BANSHEE V3	fvertexBx (W): Vertex B x-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:090
+H3D037	3d-h3	BANSHEE V3	fvertexBy (W): Vertex B y-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:094
+H3D038	3d-h3	BANSHEE V3	fvertexCx (W): Vertex C x-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:098
+H3D039	3d-h3	BANSHEE V3	fvertexCy (W): Vertex C y-coordinate location (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:09c
+H3D040	3d-h3	BANSHEE V3	fstartR (W): Starting Red parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0a0
+H3D041	3d-h3	BANSHEE V3	fstartG (W): Starting Green parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0a4
+H3D042	3d-h3	BANSHEE V3	fstartB (W): Starting Blue parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0a8
+H3D043	3d-h3	BANSHEE V3	fstartZ (W): Starting Z parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0ac
+H3D044	3d-h3	BANSHEE V3	fstartA (W): Starting Alpha parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0b0
+H3D045	3d-h3	BANSHEE V3	fstartS (W): Starting S/W parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0b4
+H3D046	3d-h3	BANSHEE V3	fstartT (W): Starting T/W parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0b8
+H3D047	3d-h3	BANSHEE V3	fstartW (W): Starting 1/W parameter (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0bc
+H3D048	3d-h3	BANSHEE V3	fdRdX (W): Change in Red with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0c0
+H3D049	3d-h3	BANSHEE V3	fdGdX (W): Change in Green with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0c4
+H3D050	3d-h3	BANSHEE V3	fdBdX (W): Change in Blue with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0c8
+H3D051	3d-h3	BANSHEE V3	fdZdX (W): Change in Z with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0cc
+H3D052	3d-h3	BANSHEE V3	fdAdX (W): Change in Alpha with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0d0
+H3D053	3d-h3	BANSHEE V3	fdSdX (W): Change in S/W with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0d4
+H3D054	3d-h3	BANSHEE V3	fdTdX (W): Change in T/W with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0d8
+H3D055	3d-h3	BANSHEE V3	fdWdX (W): Change in 1/W with respect to X (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0dc
+H3D056	3d-h3	BANSHEE V3	fdRdY (W): Change in Red with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0e0
+H3D057	3d-h3	BANSHEE V3	fdGdY (W): Change in Green with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0e4
+H3D058	3d-h3	BANSHEE V3	fdBdY (W): Change in Blue with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0e8
+H3D059	3d-h3	BANSHEE V3	fdZdY (W): Change in Z with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0ec
+H3D060	3d-h3	BANSHEE V3	fdAdY (W): Change in Alpha with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0f0
+H3D061	3d-h3	BANSHEE V3	fdSdY (W): Change in S/W with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0f4
+H3D062	3d-h3	BANSHEE V3	fdTdY (W): Change in T/W with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0f8
+H3D063	3d-h3	BANSHEE V3	fdWdY (W): Change in 1/W with respect to Y (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:0fc
+H3D064	3d-h3	BANSHEE V3	ftriangleCMD (W): Execute TRIANGLE command (floating point)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:100
+H3D065	3d-h3	BANSHEE V3	fbzColorPath (R/W)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:104
+H3D066	3d-h3	BANSHEE V3	fogMode (R/W): Fog Mode Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:108
+H3D067	3d-h3	BANSHEE V3	alphaMode (R/W): Alpha Mode Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:10c
+H3D068	3d-h3	BANSHEE V3	fbzMode (R/W): RGB Buffer and Depth-Buffer Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:110
+H3D069	3d-h3	BANSHEE V3	lfbMode (R/W): Linear Frame Buffer Mode Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:114
+H3D070	3d-h3	BANSHEE V3	clipLeftRight (R/W): Left and Right of Clipping Register	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:118
+H3D071	3d-h3	BANSHEE V3	clipTopBottom (R/W): Top and Bottom of Clipping Register	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:11c
+H3D072	3d-h3	BANSHEE V3	nopCMD (W): Execute NOP command	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:120
+H3D073	3d-h3	BANSHEE V3	swapbufferCMD (W): Execute SWAPBUFFER command	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:128
+H3D074	3d-h3	BANSHEE V3	fogColor (W): Fog Color Value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:12c
+H3D075	3d-h3	BANSHEE V3	zaColor (W): Constant Alpha/Depth Value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:130
+H3D076	3d-h3	BANSHEE V3	chromaKey (W): Chroma Key Compare Value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:134
+H3D077	3d-h3	BANSHEE V3	chromaRange (W): Chroma Range Compare Values, Modes & Enable	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:138
+H3D078	3d-h3	BANSHEE V3	userIntrCMD (W): Execute USERINTERRUPT command	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:13c
+H3D079	3d-h3	BANSHEE V3	stipple (R/W): Rendering Stipple Value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:140
+H3D080	3d-h3	BANSHEE V3	color0 (R/W): Constant Color #0	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:144
+H3D081	3d-h3	BANSHEE V3	color1 (R/W): Constant Color #1	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:148
+H3D082	3d-h3	BANSHEE V3	fbiPixelsIn (R): Pixel Counter (Number pixels processed)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:14c
+H3D083	3d-h3	BANSHEE V3	fbiChromaFail (R): Pixel Counter (Number pixels failed Chroma test)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:150
+H3D084	3d-h3	BANSHEE V3	fbiZfuncFail (R): Pixel Counter (Number pixels failed Z test)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:154
+H3D085	3d-h3	BANSHEE V3	fbiAfuncFail (R): Pixel Counter (Number pixels failed Alpha test)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:158
+H3D086	3d-h3	BANSHEE V3	fbiPixelsOut (R): Pixel Counter (Number pixels drawn)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:15c
+H3D087	3d-h3	BANSHEE V3	fogTable (W): Fog Table	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:160
+H3D088	3d-h3	BANSHEE V3	colBufferAddr (R/W): Color Buffer Base Address	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:1ec
+H3D089	3d-h3	BANSHEE V3	colBufferStride (R/W): Color Buffer Stride, Memory type	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:1f0
+H3D090	3d-h3	BANSHEE V3	auxBufferAddr (R/W): Auxiliary Buffer Base Address	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:1f4
+H3D091	3d-h3	BANSHEE V3	auxBufferStride (R/W): Auxiliary Buffer Stride, Memory type	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:1f8
+H3D092	3d-h3	BANSHEE V3	clipLeftRight1 (R/W): Secondary Left/Right Clipping Register	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:200
+H3D093	3d-h3	BANSHEE V3	clipTopBottom1 (R/W): Secondary Top/Bottom Clipping Register	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:204
+H3D094	3d-h3	BANSHEE V3	leftOverlayBuf (W): Left Overlay address	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:250
+H3D095	3d-h3	BANSHEE V3	rightOverlayBuf (W): Right Overlay address	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:254
+H3D096	3d-h3	BANSHEE V3	fbiSwapHistory (R): Swap History Register	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:258
+H3D097	3d-h3	BANSHEE V3	fbiTrianglesOut (R): Triangle Counter (Number triangles drawn)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:25c
+H3D098	3d-h3	BANSHEE V3	sSetupMode (W): Triangle setup mode	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:260
+H3D099	3d-h3	BANSHEE V3	sVx (W): Triangle setup X	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:264
+H3D100	3d-h3	BANSHEE V3	sVy (W): Triangle setup Y	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:268
+H3D101	3d-h3	BANSHEE V3	sARGB (W): Triangle setup Alpha, Red, Green, Blue	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:26c
+H3D102	3d-h3	BANSHEE V3	sRed (W): Triangle setup Red value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:270
+H3D103	3d-h3	BANSHEE V3	sGreen (W): Triangle setup Green value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:274
+H3D104	3d-h3	BANSHEE V3	sBlue (W): Triangle setup Blue value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:278
+H3D105	3d-h3	BANSHEE V3	sAlpha (W): Triangle setup Alpha value	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:27c
+H3D106	3d-h3	BANSHEE V3	sVz (W): Triangle setup Z	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:280
+H3D107	3d-h3	BANSHEE V3	sWb (W): Triangle setup Global W	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:284
+H3D108	3d-h3	BANSHEE V3	sWtmu0 (W): Triangle setup Tmu0 & Tmu1 W	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:288
+H3D109	3d-h3	BANSHEE V3	sWtmu1 (W): Triangle setup Tmu1 only W	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:294
+H3D110	3d-h3	BANSHEE V3	sDrawTriCMD (W): Triangle setup (Draw)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:2a0
+H3D111	3d-h3	BANSHEE V3	sBeginTriCMD (W): Triangle setup Start New triangle	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:2a4
+H3D112	3d-h3	BANSHEE V3	textureMode (W): Texture Mode Control	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:300
+H3D113	3d-h3	BANSHEE V3	tLOD (W): Texture LOD Settings	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:304
+H3D114	3d-h3	BANSHEE V3	tDetail (W): Texture Detail Settings	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:308
+H3D115	3d-h3	BANSHEE V3	texBaseAddr (W): Texture Base Address	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:30c
+H3D116	3d-h3	BANSHEE V3	texBaseAddr_1 (W): Texture Base Address (supplemental LOD 1)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:310
+H3D117	3d-h3	BANSHEE V3	texBaseAddr_2 (W): Texture Base Address (supplemental LOD 2)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:314
+H3D118	3d-h3	BANSHEE V3	texBaseAddr_3_8 (W): Texture Base Address (supplemental LOD 3-8)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:318
+H3D119	3d-h3	BANSHEE V3	trexInit1 (W)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:320
+H3D120	3d-h3	BANSHEE V3	nccTable0 (W): Narrow Channel Compression Table 0 (12 entries)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:324
+H3D121	3d-h3	BANSHEE V3	nccTable1 (W): Narrow Channel Compression Table 1 (12 entries)	Banshee r1.1 3D register map; Voodoo3 r1.0 3D register map	unverified			3d:354
+CMD001	cmd	BANSHEE V3	agpReqSize (R/W): Size of AGP request	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:000
+CMD002	cmd	BANSHEE V3	agpHostAddressLow (R/W): Host address bits 31:0	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:004
+CMD003	cmd	BANSHEE V3	agpHostAddressHigh (R/W): Host address bits 35:32	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:008
+CMD004	cmd	BANSHEE V3	agpGraphicsAddress (R/W): Graphics address bits 24:0	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:00c
+CMD005	cmd	BANSHEE V3	agpGraphicsStride (R/W): Graphics stride	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:010
+CMD006	cmd	BANSHEE V3	agpMoveCMD (W): Begin AGP transaction	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:014
+CMD007	cmd	BANSHEE V3	cmdBaseAddr0 (R/W): Base Address of CMDFIFO 0	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:020
+CMD008	cmd	BANSHEE V3	cmdBaseSize0 (R/W): CMDFIFO0 size	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:024
+CMD009	cmd	BANSHEE V3	cmdBump0 (W): Bump CMDFIFO 0 N words	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:028
+CMD010	cmd	BANSHEE V3	cmdRdPtrL0 (R/W): CMDFIFO 0 read pointer lower 32 bits	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:02c
+CMD011	cmd	BANSHEE V3	cmdRdPtrH0 (R/W): CMDFIFO 0 read pointer upper 4 bits	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:030
+CMD012	cmd	BANSHEE V3	cmdAMin0 (R/W): CMDFIFO 0 address min pointer	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:034
+CMD013	cmd	BANSHEE V3	cmdAMax0 (R/W): CMDFIFO 0 address max pointer	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:03c
+CMD014	cmd	V3	cmdStatus0 (R): Status register (debug & fault coverage)	Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:040
+CMD015	cmd	BANSHEE V3	cmdFifoDepth0 (R/W): CMDFIFO 0 depth value	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:044
+CMD016	cmd	BANSHEE V3	cmdHoleCnt0 (R/W): CMDFIFO 0 outstanding CPU writes	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:048
+CMD017	cmd	BANSHEE V3	cmdBaseAddr1 (R/W): Base Address of CMDFIFO 1	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:050
+CMD018	cmd	BANSHEE V3	cmdBaseSize1 (R/W): CMDFIFO1 size	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:054
+CMD019	cmd	BANSHEE V3	cmdBump1 (W): Bump CMDFIFO 1 N words	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:058
+CMD020	cmd	BANSHEE V3	cmdRdPtrL1 (R/W): CMDFIFO 1 read pointer lower 32 bits	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:05c
+CMD021	cmd	BANSHEE V3	cmdRdPtrH1 (R/W): CMDFIFO 1 read pointer upper 4 bits	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:060
+CMD022	cmd	BANSHEE V3	cmdAMin1 (R/W): CMDFIFO 1 address min pointer	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:064
+CMD023	cmd	BANSHEE V3	cmdAMax1 (R/W): CMDFIFO 1 address max pointer	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:06c
+CMD024	cmd	V3	cmdStatus1 (R): Status register (debug & fault coverage)	Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:070
+CMD025	cmd	BANSHEE V3	cmdFifoDepth1 (R/W): CMDFIFO 1 freespace	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:074
+CMD026	cmd	BANSHEE V3	cmdHoleCnt1 (R/W): CMDFIFO 1 outstanding CPU writes	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:078
+CMD027	cmd	BANSHEE V3	cmdFifoThresh (R/W): CMDFIFO fetch threshold	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:080
+CMD028	cmd	BANSHEE V3	cmdHoleInt (R/W): Cmd hole timeout value	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:084
+CMD029	cmd	BANSHEE V3	yuvBaseAddress (R/W): YUV planar base address	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:100
+CMD030	cmd	BANSHEE V3	yuvStride (R/W): Y, U and V planes stride value	Banshee r1.1 AGP/CMD transfer registers; Voodoo3 r1.0 AGP/CMD transfer registers	unverified			cmd:104
+CMD031	cmd	BANSHEE	crc1 (R/W): CRC in control path (for testing purposes only)	Banshee r1.1 AGP/CMD transfer registers	unverified			cmd:120
+CMD032	cmd	BANSHEE	crc2 (R): Video CRC output.	Banshee r1.1 AGP/CMD transfer registers	unverified			cmd:130
+TWC001	2d-cmd	BANSHEE V3	2D command 0: NOP	Banshee r1.1 2D command register	unverified		reg	2d:070=0
+TWC002	2d-cmd	BANSHEE V3	2D command 1: screen-to-screen blit	Banshee r1.1 2D command register	implemented	2d-blt-* 2d-convert-* 2d-key-src 2d-key-dst 2d-key-both	reg	2d:070=1
+TWC003	2d-cmd	BANSHEE V3	2D command 2: screen-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-stretch 2d-stretch-convert 2d-stretch-shrink 2d-stretch-row 2d-stretch-btt 2d-stretch-key	reg	2d:070=2
+TWC004	2d-cmd	BANSHEE V3	2D command 3: host-to-screen blit	Banshee r1.1 2D command register	implemented	2d-host-* 2d-glyph-host 2d-gradient*	reg	2d:070=3
+TWC005	2d-cmd	BANSHEE V3	2D command 4: host-to-screen stretch blit	Banshee r1.1 2D command register	implemented	2d-host-stretch	reg	2d:070=4
+TWC006	2d-cmd	BANSHEE V3	2D command 5: rectangle fill	Banshee r1.1 2D command register	implemented	2d-fill-* 2d-clip 2d-rop-all 2d-pat-* 2d-key-fill	reg	2d:070=5
+TWC007	2d-cmd	BANSHEE V3	2D command 6: line	Banshee r1.1 2D command register	implemented	2d-line 2d-line-stipple	reg	2d:070=6
+TWC008	2d-cmd	BANSHEE V3	2D command 7: polyline	Banshee r1.1 2D command register	implemented	2d-polyline 2d-line-strip 2d-line-pen 2d-line-styled 2d-line-clipped	reg	2d:070=7
+TWC009	2d-cmd	BANSHEE V3	2D command 8: polygon fill	Banshee r1.1 2D command register	implemented	2d-polyfill*	reg	2d:070=8
+PKT001	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 0: NOP, JSR, RET, JMP local, JMP AGP	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:0
+PKT002	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 1: register writes, one address or consecutive	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-* (Banshee, Voodoo3)	reg	pkt:1
+PKT003	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 2: 2D register writes by mask	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-* (Banshee, Voodoo3)	reg	pkt:2
+PKT004	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 3: vertices: independent triangles, strips, fans	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:3
+PKT005	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 4: register writes by mask from a base	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-pkt4 (Banshee, Voodoo3)	reg	pkt:4
+PKT006	cmdfifo-pkt	V2 BANSHEE V3	CMDFIFO packet 5: LFB or texture download	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	implemented	2d-fifo-pkt5 (Banshee, Voodoo3)	reg	pkt:5
+PKT007	cmdfifo-pkt	BANSHEE V3	CMDFIFO packet 6: AGP to frame buffer (Banshee)	Voodoo2 r1.16 11.3; Banshee r1.1 CMDFIFO packets	unverified		reg	pkt:6

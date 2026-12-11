@@ -16,6 +16,18 @@
 #ifndef VIDEO_VOODOO_COMMON_H
 #define VIDEO_VOODOO_COMMON_H
 
+#include <86box/vid_voodoo_cfg.h>
+#include <86box/vid_voodoo_dac.h>
+#include <86box/vid_voodoo_timing.h>
+
+/* The device option that answers the status register, the command FIFO pointers and the swap count in chip time
+   (vid_voodoo_timing.c). Off by default, as it costs the host time and the guest then waits as long as on the chip. */
+#define VOODOO_CHIP_TIMING_CONFIG                                                                                    \
+    {                                                                                                                \
+        .name = "chip_timing", .description = "Accurate chip timing", .type = CONFIG_BINARY, .default_string = NULL, \
+        .default_int = 0, .file_filter = NULL, .spinner = { 0 }, .selection = { { 0 } }, .bios = { { 0 } }           \
+    }
+
 #ifdef CLAMP
 #    undef CLAMP
 #endif
@@ -101,6 +113,19 @@ enum {
     FIFO_WRITEL_TEX   = (0x04 << 24),
     FIFO_WRITEL_2DREG = (0x05 << 24)
 };
+
+/* The pixel counters, in the order of their registers, fbiPixelsIn to fbiPixelsOut (SST-1 spec 5.31 to 5.35). */
+enum {
+    VOODOO_PIXELS_IN,
+    VOODOO_CHROMA_FAIL,
+    VOODOO_Z_FAIL,
+    VOODOO_A_FAIL,
+    VOODOO_PIXELS_OUT,
+    VOODOO_PIXEL_COUNTERS
+};
+
+/* The set of pixel counters the FIFO thread adds to, after the render threads' four. */
+#define VOODOO_FIFO_COUNTERS 4
 
 #define PARAM_SIZE       1024
 #define PARAM_MASK       (PARAM_SIZE - 1)
@@ -250,16 +275,25 @@ typedef struct voodoo_params_t {
     int aux_row_width;
 } voodoo_params_t;
 
+/*The detail bias of tDetail, a signed 6-bit LOD, as an 8.8 LOD*/
+static inline int
+voodoo_detail_bias(const voodoo_params_t *params, int tmu)
+{
+    return ((params->detail_bias[tmu] ^ 0x20) - 0x20) * 256;
+}
+
 typedef struct texture_t {
     uint32_t   base;
-    uint32_t   tLOD;
+    uint32_t   layout; /* what of tLOD and textureMode its decode read */
     ATOMIC_INT refcount;
     ATOMIC_INT refcount_r[4];
     int        is16;
-    uint32_t   palette_checksum;
+    uint32_t   lookup; /* the checksum of the palette or NCC table its texels decoded through */
+    uint32_t   level_base[LOD_MAX + 1]; /* where each level it decoded lay */
     uint32_t   addr_start[4];
     uint32_t   addr_end[4];
     uint32_t  *data;
+    uint64_t   id; /* new each time data is decoded */
 } texture_t;
 
 typedef struct vert_t {
@@ -291,13 +325,10 @@ typedef struct voodoo_t {
 
     int pci_enable;
 
-    uint8_t  pci_slot;
+    uint8_t      pci_slot;
+    voodoo_cfg_t cfg; /* Voodoo Graphics, Voodoo2 */
 
-    uint8_t  dac_data[8];
-    int      dac_reg;
-    int      dac_reg_ff;
-    uint8_t  dac_readdata;
-    uint16_t dac_pll_regs[16];
+    voodoo_dac_t dac; /* Voodoo Graphics, Voodoo2 */
 
     float    pixel_clock;
     uint64_t line_time;
@@ -357,7 +388,8 @@ typedef struct voodoo_t {
     uint32_t tmuConfig;
 
     mutex_t *swap_mutex;
-    int      swap_count;
+    uint32_t swaps_written; /* swapbufferCMD writes, or Banshee's swapPending; less timing.swaps, the swaps pending */
+    uint32_t swaps_shown;   /* swaps the display has made */
 
     int        disp_buffer;
     int        draw_buffer;
@@ -385,8 +417,9 @@ typedef struct voodoo_t {
 
     rgba_u palette[2][256];
 
-    rgba_u ncc_lookup[2][2][256];
-    int    ncc_dirty[2];
+    rgba_u   ncc_lookup[2][2][256];
+    uint32_t ncc_checksum[2][2]; /* of each ncc_lookup table */
+    int      ncc_dirty[2];
 
     thread_t *fifo_thread;
     thread_t *render_thread[4];
@@ -425,10 +458,12 @@ typedef struct voodoo_t {
     int rd_count;
     int tex_count;
 
-    int      retrace_count;
-    int      swap_interval;
     uint32_t swap_offset;
     int      swap_pending;
+    /* an immediate swap of a buffer gfx3d draws: shown from the next retrace, when its read-back lands; under
+       swap_mutex, as the swap state is */
+    uint32_t flip_offset;
+    int      flip_pending;
 
     int bilinear_enabled;
     int dithersub_enabled;
@@ -445,10 +480,6 @@ typedef struct voodoo_t {
     fifo_entry_t fifo[FIFO_SIZE];
     ATOMIC_INT   fifo_read_idx;
     ATOMIC_INT   fifo_write_idx;
-    ATOMIC_INT   cmd_read;
-    ATOMIC_INT   cmd_written;
-    ATOMIC_INT   cmd_written_fifo;
-    ATOMIC_INT   cmd_written_fifo_2;
     /* LFB writes and draw commands queued for each buffer, and how many of
        them have run. The CPU thread alone counts them in and whoever holds
        fifo_mutex counts them out, so no update is lost; queued - done is
@@ -505,6 +536,27 @@ typedef struct voodoo_t {
 
     ATOMIC_UINT cmd_status, cmd_status_2;
 
+    /* The command FIFOs' words as sequence numbers that never reset: fetched by the FIFO thread, made fetchable by
+       the CPU thread (on the far side of timing, so the two threads write apart), and whether the FIFO thread waits
+       for more of a packet with all of them fetched. */
+    ATOMIC_UINT cmdfifo_fetched[2];
+    ATOMIC_INT  cmdfifo_waiting[2];
+    uint32_t    cmdfifo_untold[2]; /* words fetched, timing not yet told of: see voodoo_cmdfifo_tell() */
+
+    /* Chip time, a device option: what the guest reads follows the chip's clock, timing's schedule of what the FIFO
+       thread decodes. Without it, it follows the host's threads, and a swap is due once more retraces than its
+       interval have passed since the last swap shown. */
+    int             chip_timing;
+    int             retraces;
+    int             swap_interval;
+    uint32_t        queued_at_read; /* the PCI FIFO entries and command FIFO words queued at the guest's last read */
+    voodoo_timing_t timing;
+    uint32_t        cmdfifo_published[2];
+    uint32_t        clock_hz;       /* the core clock */
+    uint64_t        clock_usec;     /* TIMER_USEC the chip's rates were taken at */
+    event_t        *timing_event;   /* the FIFO thread published units, for a CPU thread waiting on them */
+    ATOMIC_INT      timing_waiting; /* a CPU thread waits on timing_event */
+
     uint32_t     sSetupMode;
     vert_t       verts[4];
     unsigned int vertex_ages[3];
@@ -521,11 +573,10 @@ typedef struct voodoo_t {
 
     uint32_t last_write_addr;
 
-    uint32_t fbiPixelsIn;
-    uint32_t fbiChromaFail;
-    uint32_t fbiZFuncFail;
-    uint32_t fbiAFuncFail;
-    uint32_t fbiPixelsOut;
+    /* the pixel counters: a set for each render thread and one for what the FIFO thread draws, which only that
+       thread adds to; voodoo_pixel_counter() sums them */
+    uint32_t pixel_counters[VOODOO_FIFO_COUNTERS + 1][VOODOO_PIXEL_COUNTERS];
+    uint32_t triangles_out; /* the triangles the FIFO thread handed the walker (fbiTrianglesOut) */
 
     uint32_t bltSrcBaseAddr;
     uint32_t bltDstBaseAddr;
@@ -574,15 +625,15 @@ typedef struct voodoo_t {
         int x_dir;
         int y_dir;
         int dst_stride;
+        /* the pixels of the row under way that are not drawn yet, the last of them at cur_x - 1 */
+        int      held;
+        uint16_t row[2048];
     } blt;
 
     struct {
+        uint32_t regs[0x80 >> 2]; /* 0x00-0x7c as last written, which reads give back */
         uint32_t bresError0;
         uint32_t bresError1;
-        uint32_t clip0Min;
-        uint32_t clip0Max;
-        uint32_t clip1Min;
-        uint32_t clip1Max;
         uint32_t colorBack;
         uint32_t colorFore;
         uint32_t command;
@@ -592,8 +643,6 @@ typedef struct voodoo_t {
         uint32_t dstSize;
         uint32_t dstXY;
         uint32_t lineStipple;
-        uint32_t lineStyle;
-        uint32_t rop;
         uint32_t srcBaseAddr;
         uint32_t srcFormat;
         uint32_t srcSize;
@@ -601,12 +650,9 @@ typedef struct voodoo_t {
 
         uint32_t colorPattern[64];
 
-        int      bres_error_0;
-        int      bres_error_1;
         uint32_t colorPattern8[64];
         uint32_t colorPattern16[64];
         uint32_t colorPattern24[64];
-        int      cur_x;
         int      cur_y;
         uint32_t dstBaseAddr_tiled;
         uint32_t dstColorkeyMin;
@@ -627,11 +673,6 @@ typedef struct voodoo_t {
         int      srcX;
         int      srcY;
         int      src_stride;
-        int      old_srcX;
-
-        /*Used for handling packed 24bpp host data*/
-        int      host_data_remainder;
-        uint32_t old_host_data;
 
         /*Polyfill coordinates*/
         int lx[2];
@@ -651,12 +692,17 @@ typedef struct voodoo_t {
 
         uint8_t host_data[16384];
         int     host_data_count;
+        /* a host blit's complete rows that wait to be drawn as one blit: how many, the destination row of the
+           first, the pixel of a row's bytes its first pixel is, and a row's bytes */
+        int     host_rows;
+        int     host_rows_y;
+        int     host_rows_x;
+        int     host_rows_pitch;
+        uint8_t host_rows_data[8192];
         int     host_data_size_src;
         int     host_data_size_dest;
         int     src_stride_src;
         int     src_stride_dest;
-
-        int src_bpp;
 
         int line_pix_pos;
         int line_bit_pos;
@@ -689,7 +735,7 @@ typedef struct voodoo_t {
     rgbvoodoo_t clutData[33];
     int         clutData_dirty;
     rgbvoodoo_t clutData256[256];
-    uint32_t    video_16to32[0x10000];
+    uint32_t    clut_ramp[256]; /* clutData256 as XRGB8888, the ramp scan-out shows the front buffer through */
 
     uint8_t dirty_line[2048];
     int     dirty_line_low;
@@ -726,6 +772,9 @@ typedef struct voodoo_t {
     uint16_t purpleline[256][3];
 
     texture_t texture_cache[2][TEX_CACHE_MAX];
+    int                    gpu_renderer; /* the config asks for triangles on the host GPU */
+    struct voodoo_gfx3d_t *gfx3d;        /* draws them there; NULL: the renderer here does */
+    uint64_t  texture_ids; /* the last texture_t id given */
     uint8_t   texture_present[2][16384];
     int       texture_last_removed;
 
@@ -787,6 +836,40 @@ typedef struct voodoo_t {
     void   *priv;
     uint8_t monitor_index;
 } voodoo_t;
+
+/* A pixel counter's register: what every thread has counted, held to its 24 bits. */
+static inline uint32_t
+voodoo_pixel_counter(const voodoo_t *voodoo, int counter)
+{
+    uint32_t sum = 0;
+
+    for (int set = 0; set <= VOODOO_FIFO_COUNTERS; set++)
+        sum += voodoo->pixel_counters[set][counter];
+    return sum & 0xffffff;
+}
+
+/* How far apart the colour buffers of a Voodoo Graphics or Voodoo2 are: fbiInit2's buffer offset, in 4 KB pages. */
+static inline uint32_t
+voodoo_buffer_spacing(const voodoo_t *voodoo)
+{
+    return ((voodoo->fbiInit2 >> 11) & 511) * 4096;
+}
+
+/* The buffer the monitor shows, status bits 11:10 (SST-1 spec 5.1): the one the display starts at. */
+static inline uint32_t
+voodoo_displayed_buffer(const voodoo_t *voodoo)
+{
+    const uint32_t spacing = voodoo_buffer_spacing(voodoo);
+
+    return spacing ? (voodoo->front_offset / spacing) & 3 : 0;
+}
+
+/* fbiTrianglesOut's register, Voodoo2 on (5.34): the triangles walked, held to its 24 bits. */
+static inline uint32_t
+voodoo_triangles_out(const voodoo_t *voodoo)
+{
+    return voodoo->triangles_out & 0xffffff;
+}
 
 static inline int
 voodoo_fifo_empty(const voodoo_t *voodoo)

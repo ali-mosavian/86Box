@@ -243,13 +243,19 @@ add_library(voodoo OBJECT
     vid_voodoo_banshee.c
     vid_voodoo_banshee_blitter.c
     vid_voodoo_blitter.c
+    vid_voodoo_cfg.c
+    vid_voodoo_dac.c
     vid_voodoo_display.c
     vid_voodoo_fb.c
     vid_voodoo_fifo.c
+    vid_voodoo_gfx3d.c
     vid_voodoo_reg.c
     vid_voodoo_render.c
+    vid_voodoo_scanout.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_timing.c
+    vid_voodoo_vin.c
 )
 
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))

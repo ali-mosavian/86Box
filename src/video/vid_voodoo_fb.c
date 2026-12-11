@@ -119,6 +119,8 @@ voodoo_fb_readw(uint32_t addr, void *priv)
 
     if (read_addr > voodoo->fb_mask)
         return 0xffff;
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, read_addr & ~3, 4);
 
     if (voodoo->lfbMode & (LFB_READ_WORD_SWAP | LFB_READ_BYTE_SWIZZLE)) {
         /* The swaps work on the 32 bits holding the pixel; this is half */
@@ -171,6 +173,8 @@ voodoo_fb_readl(uint32_t addr, void *priv)
 
     if (read_addr > voodoo->fb_mask)
         return 0xffffffff;
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, read_addr, 4);
 
     temp = lfb_read_swap(voodoo, *(uint32_t *) (&voodoo->fb_mem[read_addr & voodoo->fb_mask]));
 
@@ -266,9 +270,42 @@ lfb_y_origin_flip(const voodoo_t *voodoo, int y)
 {
     int y_origin = (voodoo->type >= VOODOO_BANSHEE) ? voodoo->y_origin_swap : (voodoo->v_disp - 1);
 
-    if ((!(voodoo->lfbMode & 0x100) && (voodoo->lfbMode & (1 << 13))) || ((voodoo->lfbMode & 0x100) && (voodoo->params.fbzMode & (1 << 17))))
+    if ((voodoo->lfbMode & LFB_PIPELINE) ? (voodoo->params.fbzMode & FBZ_Y_ORIGIN) : (voodoo->lfbMode & LFB_Y_ORIGIN))
         return y_origin - y;
     return y;
+}
+
+/* Whether the stipple drops a pixel that a write puts through the pixel pipeline, at column x of row y. In pattern mode
+   it reads byte y & 3 of the register at bit 7 - (x & 7), as a triangle's pixel does; in rotate mode the register
+   turns for every pixel written, and its top bit is read. */
+static inline int
+lfb_stipple_drops(voodoo_t *voodoo, int x, int y)
+{
+    const voodoo_params_t *params = &voodoo->params;
+
+    if (!(params->fbzMode & FBZ_STIPPLE))
+        return 0;
+    if (params->fbzMode & FBZ_STIPPLE_PATT)
+        return !(params->stipple & (1u << (((y & 3) << 3) | (~x & 7))));
+    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
+    return !(voodoo->params.stipple & 0x80000000);
+}
+
+/* The fog of a pixel a write puts through the pixel pipeline, as APPLY_FOG applies it to a triangle's: on its Z,
+   its W and W's float, and on the alpha written, which is the iterated one, not the alpha combine's; in int, where
+   the sum with a constant fog colour is held to 255, which in the pixel's bytes wrapped first. */
+static inline void
+lfb_fog(const voodoo_params_t *params, rgba8_t *colour, int32_t z, int64_t w, int32_t w_depth, uint8_t alpha)
+{
+    const int32_t ia = alpha << 12;
+    int           r  = colour->r;
+    int           g  = colour->g;
+    int           b  = colour->b;
+
+    APPLY_FOG(r, g, b, z, ia, w);
+    colour->r = (uint8_t) r;
+    colour->g = (uint8_t) g;
+    colour->b = (uint8_t) b;
 }
 
 /*Colour combine for LFB writes with the pixel pipeline enabled. This isn't
@@ -458,444 +495,338 @@ voodoo_fb_cca_process(const voodoo_params_t *params, rgba8_t *write_data, uint16
         write_data->a ^= 0xff;
 }
 
-void
-voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
+/* What a write carries for a pixel, by lfbMode's format (SST-1 spec 5.20.1), and what the pipeline takes where the
+   format has none: color1's colour, zaColor's alpha and depth. */
+typedef struct lfb_pixel_t {
+    int      x, y;    /* as addressed: the row before the Y origin */
+    int      carries; /* LFB_WRITE_* */
+    rgba8_t  colour;
+    uint8_t  alpha;
+    uint16_t depth;
+} lfb_pixel_t;
+
+/* Whether a format takes four bytes of the address space a pixel: 8:8:8(:8), or a colour with its depth. */
+static int
+lfb_wide(int format)
 {
-    voodoo_t              *voodoo = (voodoo_t *) priv;
-    const voodoo_params_t *params = &voodoo->params;
-    int                    x;
-    int                    y;
-    uint32_t               write_addr;
-    uint32_t               write_addr_aux;
-    uint32_t               lfb_addr = addr;
-    rgba8_t                colour_data;
-    uint16_t               depth_data;
-    uint8_t                alpha_data;
-    int                    write_mask = 0;
+    return (format == LFB_FORMAT_XRGB8888) || (format == LFB_FORMAT_ARGB8888) || (format == LFB_FORMAT_DEPTH_RGB565)
+        || (format == LFB_FORMAT_DEPTH_RGB555) || (format == LFB_FORMAT_DEPTH_ARGB1555);
+}
 
-    colour_data.r = colour_data.g = colour_data.b = colour_data.a = 0;
-
-    depth_data = voodoo->params.zaColor & 0xffff;
-    alpha_data = voodoo->params.zaColor >> 24;
-
-#if 0
-    while (!RB_EMPTY)
-        thread_reset_event(voodoo->not_full_event);
-#endif
-
-#if 0
-    voodoo_fb_log("voodoo_fb_writew : %08X %04X\n", addr, val);
-#endif
-
-    switch (voodoo->lfbMode & LFB_FORMAT_MASK) {
+/* A 16-bit colour of the format, with its alpha where it has one. */
+static void
+lfb_take_colour(const voodoo_t *voodoo, int format, uint16_t half, lfb_pixel_t *px)
+{
+    switch (format) {
         case LFB_FORMAT_RGB565:
-            colour_data = lfb_decode_565(voodoo, val);
-            alpha_data  = 0xff;
-            write_mask  = LFB_WRITE_COLOUR;
-            break;
-        case LFB_FORMAT_RGB555:
-            colour_data = lfb_decode_1555(voodoo, val);
-            alpha_data  = 0xff;
-            write_mask  = LFB_WRITE_COLOUR;
+        case LFB_FORMAT_DEPTH_RGB565:
+            px->colour = lfb_decode_565(voodoo, half);
             break;
         case LFB_FORMAT_ARGB1555:
-            colour_data = lfb_decode_1555(voodoo, val);
-            alpha_data  = colour_data.a;
-            write_mask  = LFB_WRITE_COLOUR;
-            break;
-        case LFB_FORMAT_DEPTH:
-            depth_data = val;
-            write_mask = LFB_WRITE_DEPTH;
-            break;
-
-        case LFB_FORMAT_DEPTH_RGB565:
-            lfb_addr >>= 1;
-            if (lfb_addr & 1) {
-                depth_data = val;
-                write_mask = LFB_WRITE_DEPTH;
-            } else {
-                colour_data = lfb_decode_565(voodoo, val);
-                write_mask  = LFB_WRITE_COLOUR;
-            }
-            break;
-        case LFB_FORMAT_DEPTH_RGB555:
-            lfb_addr >>= 1;
-            if (lfb_addr & 1) {
-                depth_data = val;
-                write_mask = LFB_WRITE_DEPTH;
-            } else {
-                colour_data = lfb_decode_1555(voodoo, val);
-                alpha_data  = 0xff;
-                write_mask  = LFB_WRITE_COLOUR;
-            }
-            break;
         case LFB_FORMAT_DEPTH_ARGB1555:
-            lfb_addr >>= 1;
-            if (lfb_addr & 1) {
-                depth_data = val;
-                write_mask = LFB_WRITE_DEPTH;
-            } else {
-                colour_data = lfb_decode_1555(voodoo, val);
-                alpha_data  = colour_data.a;
-                write_mask  = LFB_WRITE_COLOUR;
-            }
+            px->colour = lfb_decode_1555(voodoo, half);
+            px->alpha  = px->colour.a;
+            px->carries |= LFB_WRITE_ALPHA;
             break;
-
         default:
-            voodoo_fb_log("voodoo_fb_writew : bad LFB format %08X\n", voodoo->lfbMode);
-            return;
+            px->colour = lfb_decode_1555(voodoo, half);
+            break;
+    }
+    px->carries |= LFB_WRITE_COLOUR;
+}
+
+/* The pixels of a write at addr of the 32-bit word data, of whose 16-bit halves the bus carries those in halves (bit
+   0 the low one, as the byte enables have it): lfbMode swizzles its bytes, then swaps its halves (never for formats
+   4 and 5), then the format splits it into pixels (5.20). A 16-bit write is its half of the word. */
+static int
+lfb_unpack(const voodoo_t *voodoo, uint32_t addr, uint32_t data, int halves, lfb_pixel_t px[2])
+{
+    const voodoo_params_t *params = &voodoo->params;
+    const int              format = voodoo->lfbMode & LFB_FORMAT_MASK;
+    const int              wide   = lfb_wide(format);
+    const uint32_t         a      = wide ? (addr >> 1) : addr;
+    const int              x      = (int) (a & ((voodoo->type >= VOODOO_BANSHEE) ? 0xffe : 0x7fe)) >> 1;
+    const int              y      = (int) (a >> ((voodoo->type >= VOODOO_BANSHEE) ? 12 : 11)) & 0x3ff;
+    int                    n      = 0;
+
+    if (voodoo->lfbMode & LFB_WRITE_BYTE_SWIZZLE) {
+        data   = bswap32(data);
+        halves = ((halves & 1) << 1) | (halves >> 1);
+    }
+    if ((voodoo->lfbMode & LFB_WRITE_WORD_SWAP) && (format != LFB_FORMAT_XRGB8888) && (format != LFB_FORMAT_ARGB8888)) {
+        data   = (data >> 16) | (data << 16);
+        halves = ((halves & 1) << 1) | (halves >> 1);
+    }
+    for (int i = 0; i < 2; i++) {
+        px[i].x        = x + (wide ? 0 : i);
+        px[i].y        = y;
+        px[i].carries  = 0;
+        px[i].colour.r = (params->color1 >> 16) & 0xff;
+        px[i].colour.g = (params->color1 >> 8) & 0xff;
+        px[i].colour.b = params->color1 & 0xff;
+        px[i].colour.a = 0xff;
+        px[i].alpha    = params->zaColor >> 24;
+        px[i].depth    = params->zaColor & 0xffff;
+    }
+    switch (format) {
+        case LFB_FORMAT_RGB565:
+        case LFB_FORMAT_RGB555:
+        case LFB_FORMAT_ARGB1555:
+        case LFB_FORMAT_DEPTH:
+            /* two pixels, the left one in the low half */
+            for (int i = 0; i < 2; i++) {
+                const uint16_t half = (uint16_t) (data >> (16 * i));
+
+                if (!((halves >> i) & 1))
+                    continue;
+                if (format == LFB_FORMAT_DEPTH) {
+                    px[n]         = px[i];
+                    px[n].depth   = half;
+                    px[n].carries = LFB_WRITE_DEPTH;
+                } else {
+                    px[n] = px[i];
+                    lfb_take_colour(voodoo, format, half, &px[n]);
+                }
+                n++;
+            }
+            return n;
+        case LFB_FORMAT_XRGB8888:
+        case LFB_FORMAT_ARGB8888:
+            if (halves != 3) {
+                voodoo_fb_log("voodoo_fb_writew : 16 bits of a 32-bit LFB format %08X\n", voodoo->lfbMode);
+                return 0;
+            }
+            if (format == LFB_FORMAT_ARGB8888) {
+                lfb_decode_8888(voodoo, data, &px[0].colour, &px[0].alpha);
+                px[0].carries = LFB_WRITE_COLOUR | LFB_WRITE_ALPHA;
+            } else {
+                uint8_t unused_alpha;
+
+                lfb_decode_8888(voodoo, data, &px[0].colour, &unused_alpha);
+                px[0].carries = LFB_WRITE_COLOUR;
+            }
+            return 1;
+        case LFB_FORMAT_DEPTH_RGB565:
+        case LFB_FORMAT_DEPTH_RGB555:
+        case LFB_FORMAT_DEPTH_ARGB1555:
+            /* the colour in the low half, the depth in the high one */
+            if (halves & 1)
+                lfb_take_colour(voodoo, format, (uint16_t) data, &px[0]);
+            if (halves & 2) {
+                px[0].depth = (uint16_t) (data >> 16);
+                px[0].carries |= LFB_WRITE_DEPTH;
+            }
+            return 1;
+        default:
+            voodoo_fb_log("voodoo_fb_write : bad LFB format %08X\n", voodoo->lfbMode);
+            return 0;
+    }
+}
+
+/* A pixel written around the pixel pipeline: into the buffers its format names, unclipped and unmasked, dithered as
+   fbzMode says; its alpha into the alpha planes when they are on, else its depth into the aux buffer (5.20). It
+   counts as written into the colour buffer (5.35). */
+static void
+lfb_pixel_direct(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb, uint16_t *aux)
+{
+    if (px->carries & LFB_WRITE_COLOUR) {
+        *fb = do_dither(&voodoo->params, px->colour, px->x, y);
+        voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][VOODOO_PIXELS_OUT]++;
+    }
+    if ((px->carries & LFB_WRITE_ALPHA) && (voodoo->params.fbzMode & FBZ_ALPHA_ENABLE))
+        *aux = px->alpha;
+    else if (px->carries & LFB_WRITE_DEPTH)
+        *aux = px->depth;
+}
+
+/* The W of a pixel through the pixel pipeline, 16.32: the top of its fraction the depth written, or zaColor's with
+   lfbMode bit 14 (5.20). */
+static int64_t
+lfb_w(const voodoo_t *voodoo, const lfb_pixel_t *px)
+{
+    return (int64_t) ((voodoo->lfbMode & LFB_WRITE_W_ZACOLOR) ? (voodoo->params.zaColor & 0xffff) : px->depth) << 16;
+}
+
+/* A pixel written through the pixel pipeline, as a triangle's pixel goes through it: its colour and alpha the
+   iterated ones (the Glide 2 reference, grLfbLock), its depth Z and the top of W's fraction (or zaColor's, lfbMode bit
+   14), past the depth test, the chroma key, the colour combine, fog, the alpha test and the blend into the buffers
+   (5.20). */
+static void
+lfb_pixel_pipeline(voodoo_t *voodoo, const lfb_pixel_t *px, int y, uint16_t *fb, uint16_t *aux)
+{
+    const voodoo_params_t *params     = &voodoo->params;
+    const int32_t          z          = px->depth << 12;
+    const int64_t          w          = lfb_w(voodoo, px);
+    const int32_t          w_depth    = voodoo_w_depth(w);
+    const int32_t          new_depth  = voodoo_pixel_depth(params, z, w_depth);
+    rgba8_t                write_data = px->colour;
+    uint32_t              *counts     = voodoo->pixel_counters[VOODOO_FIFO_COUNTERS];
+    int                    colbfog_r;
+    int                    colbfog_g;
+    int                    colbfog_b;
+
+    write_data.a = px->alpha;
+
+    if (params->fbzMode & FBZ_DEPTH_ENABLE) {
+        uint16_t old_depth = *aux;
+
+        DEPTH_TEST(voodoo_depth_compared(params, new_depth), counts[VOODOO_Z_FAIL]);
     }
 
-    if (voodoo->type >= VOODOO_BANSHEE) {
-        x = lfb_addr & 0xffe;
-        y = (lfb_addr >> 12) & 0x3ff;
-    } else {
-        x = lfb_addr & 0x7fe;
-        y = (lfb_addr >> 11) & 0x3ff;
+    if ((params->fbzMode & FBZ_CHROMAKEY) && write_data.r == params->chromaKey_r && write_data.g == params->chromaKey_g && write_data.b == params->chromaKey_b) {
+        counts[VOODOO_CHROMA_FAIL]++;
+        goto skip_pixel;
     }
 
-    y = lfb_y_origin_flip(voodoo, y);
+    voodoo_fb_cca_process(params, &write_data, new_depth);
+
+    colbfog_r = write_data.r;
+    colbfog_g = write_data.g;
+    colbfog_b = write_data.b;
+
+    if (params->fogMode & FOG_ENABLE)
+        lfb_fog(params, &write_data, z, w, w_depth, px->alpha);
+
+    if (params->alphaMode & 1)
+        ALPHA_TEST(write_data.a, counts[VOODOO_A_FAIL]);
+
+    if (params->alphaMode & (1 << 4)) {
+        const uint16_t dat    = *fb;
+        int            dest_r = (dat >> 8) & 0xf8;
+        int            dest_g = (dat >> 3) & 0xfc;
+        int            dest_b = (dat << 3) & 0xf8;
+        const int      dest_a = voodoo_dest_alpha(params, *aux);
+        int            src_r  = write_data.r;
+        int            src_g  = write_data.g;
+        int            src_b  = write_data.b;
+
+        dest_r |= (dest_r >> 5);
+        dest_g |= (dest_g >> 6);
+        dest_b |= (dest_b >> 5);
+        ALPHA_BLEND(src_r, src_g, src_b, write_data.a);
+        write_data.r = src_r;
+        write_data.g = src_g;
+        write_data.b = src_b;
+        write_data.a = voodoo_blend_alpha(params, write_data.a, dest_a);
+    }
+
+    if (params->fbzMode & FBZ_RGB_WMASK)
+        *fb = do_dither(&voodoo->params, write_data, px->x, y);
+    switch (voodoo_aux_write(params)) {
+        case VOODOO_AUX_ALPHA:
+            *aux = write_data.a;
+            break;
+        case VOODOO_AUX_DEPTH:
+            *aux = new_depth;
+            break;
+        default:
+            break;
+    }
+    counts[VOODOO_PIXELS_OUT]++;
+
+skip_pixel:
+    return;
+}
+
+/* A pixel through the pixel pipeline as gfx3d draws it, with what the iterators would hand it: the colour and alpha
+   written, the depth the pipeline forms from Z or W and zaColor, and the fog fogMode takes, which gfx3d holds to
+   255. */
+static void
+lfb_pixel_through_gfx3d(voodoo_t *voodoo, const lfb_pixel_t *px, int y)
+{
+    const voodoo_params_t *params  = &voodoo->params;
+    const int32_t          z       = px->depth << 12;
+    const int64_t          w       = lfb_w(voodoo, px);
+    const int32_t          w_depth = voodoo_w_depth(w);
+    const int              fog     = voodoo_fog_alpha(params, z, px->alpha << 12, w, w_depth);
+    voodoo_gfx3d_lfb_t     lfb;
+
+    lfb.x     = px->x;
+    lfb.y     = y;
+    lfb.color = ((uint32_t) px->alpha << 24) | ((uint32_t) px->colour.r << 16) | ((uint32_t) px->colour.g << 8) | px->colour.b;
+    lfb.depth = (uint16_t) voodoo_pixel_depth(params, z, w_depth);
+    lfb.fog   = (uint8_t) ((fog > 255) ? 255 : fog);
+    voodoo_gfx3d_lfb_pixel(voodoo->gfx3d, voodoo, &lfb);
+}
+
+/* Whether the clip window drops a pixel through the pixel pipeline, on its position as addressed, as a triangle's
+   (fbzMode bit 0). */
+static int
+lfb_clipped(const voodoo_params_t *params, const lfb_pixel_t *px)
+{
+    return (params->fbzMode & FBZ_CLIP)
+        && ((px->x < params->clipLeft) || (px->x >= params->clipRight) || (px->y < params->clipLowY) || (px->y >= params->clipHighY));
+}
+
+/* A pixel where lfbMode's buffer holds it: past the Y origin (lfbMode's, or fbzMode's through the pipeline) and an
+   SLI board's other lines; written as it is, or past the clip window and the stipple through the pipeline. */
+static void
+lfb_land(voodoo_t *voodoo, const lfb_pixel_t *px)
+{
+    int       y  = lfb_y_origin_flip(voodoo, px->y);
+    const int bx = px->x << 1;
+    uint32_t  write_addr;
+    uint32_t  write_addr_aux;
+    uint16_t *fb;
+    uint16_t *aux;
+
     if (y < 0)
         return;
-
     if (SLI_ENABLED) {
         if ((!(voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && (y & 1)) || ((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && !(y & 1)))
             return;
         y >>= 1;
     }
+    if (voodoo->lfbMode & LFB_PIPELINE) {
+        if (lfb_clipped(&voodoo->params, px) || lfb_stipple_drops(voodoo, px->x, y))
+            return;
+    }
 
-    if (voodoo->fb_write_offset == voodoo->params.front_offset && y >= 0 && y < 2048)
+    if (voodoo->fb_write_offset == voodoo->params.front_offset && y < 2048)
         voodoo->dirty_line[y] = 1;
 
     if (voodoo->col_tiled)
-        write_addr = voodoo->fb_write_offset + (x & 127) + (x >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
+        write_addr = voodoo->fb_write_offset + (bx & 127) + (bx >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
     else
-        write_addr = voodoo->fb_write_offset + x + (y * voodoo->row_width);
+        write_addr = voodoo->fb_write_offset + bx + (y * voodoo->row_width);
     if (voodoo->aux_tiled)
-        write_addr_aux = voodoo->params.aux_offset + (x & 127) + (x >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
+        write_addr_aux = voodoo->params.aux_offset + (bx & 127) + (bx >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
     else
-        write_addr_aux = voodoo->params.aux_offset + x + (y * voodoo->row_width);
+        write_addr_aux = voodoo->params.aux_offset + bx + (y * voodoo->row_width);
+    fb  = (uint16_t *) &voodoo->fb_mem[write_addr & voodoo->fb_mask];
+    aux = (uint16_t *) &voodoo->fb_mem[write_addr_aux & voodoo->fb_mask];
 
-    //        voodoo_fb_log("fb_writew %08x %i %i %i %08x\n", addr, x, y, voodoo->row_width, write_addr);
+    if (!(voodoo->lfbMode & LFB_PIPELINE))
+        lfb_pixel_direct(voodoo, px, y, fb, aux);
+    else if (voodoo->gfx3d)
+        lfb_pixel_through_gfx3d(voodoo, px, y);
+    else
+        lfb_pixel_pipeline(voodoo, px, y, fb, aux);
+}
 
-    if (voodoo->lfbMode & 0x100) {
-        {
-            rgba8_t  write_data = colour_data;
-            uint16_t new_depth  = depth_data;
-            int      colbfog_r  = 0;
-            int      colbfog_g  = 0;
-            int      colbfog_b  = 0;
+/* A write as the bus delivers it: a 32-bit word at addr, its halves those the write carries. The frame buffer
+   interface takes a pixel a clock, after the commands before it. */
+static void
+lfb_write(voodoo_t *voodoo, uint32_t addr, uint32_t data, int halves)
+{
+    lfb_pixel_t px[2];
+    const int   n = lfb_unpack(voodoo, addr, data, halves, px);
 
-            write_data.a = alpha_data;
+    for (int i = 0; i < n; i++)
+        lfb_land(voodoo, &px[i]);
+    voodoo_chip_charge(voodoo, (uint32_t) n);
+}
 
-            if (params->fbzMode & FBZ_STIPPLE) {
-                if (params->fbzMode & FBZ_STIPPLE_PATT) {
-                    int index = ((y & 3) << 3) | (~x & 7);
-                    if (!(params->stipple & (1 << index)))
-                        goto skip_pixel;
-                } else {
-                    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
-                    if (!(voodoo->params.stipple & 0x80000000)) {
-                        goto skip_pixel;
-                    }
-                }
-            }
+void
+voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    const int half = (addr >> 1) & 1;
 
-            if (params->fbzMode & FBZ_DEPTH_ENABLE) {
-                uint16_t old_depth = *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]);
-
-                DEPTH_TEST(new_depth);
-            }
-
-            if ((params->fbzMode & FBZ_CHROMAKEY) && write_data.r == params->chromaKey_r && write_data.g == params->chromaKey_g && write_data.b == params->chromaKey_b)
-                goto skip_pixel;
-
-            voodoo_fb_cca_process(params, &write_data, new_depth);
-
-            colbfog_r = write_data.r;
-            colbfog_g = write_data.g;
-            colbfog_b = write_data.b;
-
-            if (params->fogMode & FOG_ENABLE) {
-                int32_t z       = new_depth << 12;
-                int64_t w_depth = (int64_t) (int32_t) new_depth;
-                int32_t ia      = write_data.a << 12;
-
-                APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
-            }
-
-            if (params->alphaMode & 1)
-                ALPHA_TEST(write_data.a);
-
-            if (params->alphaMode & (1 << 4)) {
-                uint16_t dat = *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]);
-                int      dest_r;
-                int      dest_g;
-                int      dest_b;
-                int      dest_a;
-                int      src_r = write_data.r;
-                int      src_g = write_data.g;
-                int      src_b = write_data.b;
-
-                dest_r = (dat >> 8) & 0xf8;
-                dest_g = (dat >> 3) & 0xfc;
-                dest_b = (dat << 3) & 0xf8;
-                dest_r |= (dest_r >> 5);
-                dest_g |= (dest_g >> 6);
-                dest_b |= (dest_b >> 5);
-                dest_a = 0xff;
-
-                ALPHA_BLEND(src_r, src_g, src_b, write_data.a);
-                write_data.r = src_r;
-                write_data.g = src_g;
-                write_data.b = src_b;
-            }
-
-            if (params->fbzMode & FBZ_RGB_WMASK)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]) = do_dither(&voodoo->params, write_data, x >> 1, y);
-            if (params->fbzMode & FBZ_DEPTH_WMASK)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]) = new_depth;
-
-skip_pixel:
-            return;
-        }
-    } else {
-        if (write_mask & LFB_WRITE_COLOUR)
-            *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]) = do_dither(&voodoo->params, colour_data, x >> 1, y);
-        if (write_mask & LFB_WRITE_DEPTH)
-            *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]) = depth_data;
-    }
+    lfb_write((voodoo_t *) priv, addr & ~3u, (uint32_t) val << (16 * half), 1 << half);
 }
 
 void
 voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
 {
-    voodoo_t              *voodoo = (voodoo_t *) priv;
-    const voodoo_params_t *params = &voodoo->params;
-    int                    x;
-    int                    y;
-    uint32_t               write_addr;
-    uint32_t               write_addr_aux;
-    rgba8_t                colour_data[2];
-    uint16_t               depth_data[2];
-    uint8_t                alpha_data[2];
-    int                    write_mask = 0;
-    int                    count = 1;
-
-    depth_data[0] = depth_data[1] = voodoo->params.zaColor & 0xffff;
-    alpha_data[0] = alpha_data[1] = voodoo->params.zaColor >> 24;
-#if 0
-    while (!RB_EMPTY)
-        thread_reset_event(voodoo->not_full_event);
-#endif
-
-#if 0
-    voodoo_fb_log("voodoo_fb_writel : %08X %08X\n", addr, val);
-#endif
-
-    switch (voodoo->lfbMode & LFB_FORMAT_MASK) {
-        case LFB_FORMAT_RGB565:
-            colour_data[0] = lfb_decode_565(voodoo, val & 0xffff);
-            colour_data[1] = lfb_decode_565(voodoo, val >> 16);
-            write_mask     = LFB_WRITE_COLOUR;
-            count          = 2;
-            break;
-        case LFB_FORMAT_RGB555:
-            colour_data[0] = lfb_decode_1555(voodoo, val & 0xffff);
-            colour_data[1] = lfb_decode_1555(voodoo, val >> 16);
-            write_mask     = LFB_WRITE_COLOUR;
-            count          = 2;
-            break;
-        case LFB_FORMAT_ARGB1555:
-            colour_data[0] = lfb_decode_1555(voodoo, val & 0xffff);
-            alpha_data[0]  = colour_data[0].a;
-            colour_data[1] = lfb_decode_1555(voodoo, val >> 16);
-            alpha_data[1]  = colour_data[1].a;
-            write_mask     = LFB_WRITE_COLOUR;
-            count          = 2;
-            break;
-
-        case LFB_FORMAT_ARGB8888:
-            lfb_decode_8888(voodoo, val, &colour_data[0], &alpha_data[0]);
-            write_mask = LFB_WRITE_COLOUR;
-            addr >>= 1;
-            break;
-
-        case LFB_FORMAT_XRGB8888: {
-            uint8_t unused_alpha;
-
-            lfb_decode_8888(voodoo, val, &colour_data[0], &unused_alpha);
-            write_mask = LFB_WRITE_COLOUR;
-            addr >>= 1;
-            break;
-        }
-
-        case LFB_FORMAT_DEPTH_RGB565:
-            colour_data[0] = lfb_decode_565(voodoo, val & 0xffff);
-            depth_data[0]  = val >> 16;
-            write_mask     = LFB_WRITE_BOTH;
-            count          = 1;
-            addr >>= 1;
-            break;
-        case LFB_FORMAT_DEPTH_RGB555:
-            colour_data[0] = lfb_decode_1555(voodoo, val & 0xffff);
-            depth_data[0]  = val >> 16;
-            write_mask     = LFB_WRITE_BOTH;
-            count          = 1;
-            addr >>= 1;
-            break;
-        case LFB_FORMAT_DEPTH_ARGB1555:
-            colour_data[0] = lfb_decode_1555(voodoo, val & 0xffff);
-            alpha_data[0]  = colour_data[0].a;
-            depth_data[0]  = val >> 16;
-            write_mask     = LFB_WRITE_BOTH;
-            count          = 1;
-            addr >>= 1;
-            break;
-
-        case LFB_FORMAT_DEPTH:
-            depth_data[0] = val;
-            depth_data[1] = val >> 16;
-            write_mask    = LFB_WRITE_DEPTH;
-            count         = 2;
-            break;
-
-        default:
-            voodoo_fb_log("voodoo_fb_writel : bad LFB format %08X\n", voodoo->lfbMode);
-            return;
-    }
-
-    if (voodoo->type >= VOODOO_BANSHEE) {
-        x = addr & 0xffe;
-        y = (addr >> 12) & 0x3ff;
-    } else {
-        x = addr & 0x7fe;
-        y = (addr >> 11) & 0x3ff;
-    }
-
-    y = lfb_y_origin_flip(voodoo, y);
-    if (y < 0)
-        return;
-
-    if (SLI_ENABLED) {
-        if ((!(voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && (y & 1)) || ((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) && !(y & 1)))
-            return;
-        y >>= 1;
-    }
-
-    if (voodoo->fb_write_offset == voodoo->params.front_offset && y >= 0 && y < 2048)
-        voodoo->dirty_line[y] = 1;
-
-    if (voodoo->col_tiled)
-        write_addr = voodoo->fb_write_offset + (x & 127) + (x >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
-    else
-        write_addr = voodoo->fb_write_offset + x + (y * voodoo->row_width);
-    if (voodoo->aux_tiled)
-        write_addr_aux = voodoo->params.aux_offset + (x & 127) + (x >> 7) * 128 * 32 + (y & 31) * 128 + (y >> 5) * voodoo->row_width;
-    else
-        write_addr_aux = voodoo->params.aux_offset + x + (y * voodoo->row_width);
-
-#if 0
-    voodoo_fb_log("fb_writel %08x x=%i y=%i rw=%i %08x wo=%08x\n", addr, x, y, voodoo->row_width, write_addr, voodoo->fb_write_offset);
-#endif
-
-    if (voodoo->lfbMode & 0x100) {
-        for (int c = 0; c < count; c++) {
-            rgba8_t  write_data = colour_data[c];
-            uint16_t new_depth  = depth_data[c];
-            int      colbfog_r  = 0;
-            int      colbfog_g  = 0;
-            int      colbfog_b  = 0;
-
-            write_data.a = alpha_data[c];
-
-            if (params->fbzMode & FBZ_STIPPLE) {
-                if (params->fbzMode & FBZ_STIPPLE_PATT) {
-                    int index = ((y & 3) << 3) | (~(x + c) & 7);
-                    if (!(params->stipple & (1 << index)))
-                        goto skip_pixel;
-                } else {
-                    voodoo->params.stipple = (voodoo->params.stipple << 1) | (voodoo->params.stipple >> 31);
-                    if (!(voodoo->params.stipple & 0x80000000)) {
-                        goto skip_pixel;
-                    }
-                }
-            }
-
-            if (params->fbzMode & FBZ_DEPTH_ENABLE) {
-                uint16_t old_depth = *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]);
-
-                DEPTH_TEST(new_depth);
-            }
-
-            if ((params->fbzMode & FBZ_CHROMAKEY) && write_data.r == params->chromaKey_r && write_data.g == params->chromaKey_g && write_data.b == params->chromaKey_b)
-                goto skip_pixel;
-
-            voodoo_fb_cca_process(params, &write_data, new_depth);
-
-            colbfog_r = write_data.r;
-            colbfog_g = write_data.g;
-            colbfog_b = write_data.b;
-
-            if (params->fogMode & FOG_ENABLE) {
-                int32_t z       = new_depth << 12;
-                int64_t w_depth = new_depth;
-                int32_t ia      = write_data.a << 12;
-
-                APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
-            }
-
-            if (params->alphaMode & 1)
-                ALPHA_TEST(write_data.a);
-
-            if (params->alphaMode & (1 << 4)) {
-                uint16_t dat = *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]);
-                int      dest_r;
-                int      dest_g;
-                int      dest_b;
-                int      dest_a;
-                int      src_r = write_data.r;
-                int      src_g = write_data.g;
-                int      src_b = write_data.b;
-
-                dest_r = (dat >> 8) & 0xf8;
-                dest_g = (dat >> 3) & 0xfc;
-                dest_b = (dat << 3) & 0xf8;
-                dest_r |= (dest_r >> 5);
-                dest_g |= (dest_g >> 6);
-                dest_b |= (dest_b >> 5);
-                dest_a = 0xff;
-
-                ALPHA_BLEND(src_r, src_g, src_b, write_data.a);
-                write_data.r = src_r;
-                write_data.g = src_g;
-                write_data.b = src_b;
-            }
-
-            if (params->fbzMode & FBZ_RGB_WMASK)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]) = do_dither(&voodoo->params, write_data, (x >> 1) + c, y);
-            if (params->fbzMode & FBZ_DEPTH_WMASK)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]) = new_depth;
-
-skip_pixel:
-            write_addr += 2;
-            write_addr_aux += 2;
-        }
-    } else {
-        for (int c = 0; c < count; c++) {
-            if (write_mask & LFB_WRITE_COLOUR)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]) =
-                              do_dither(&voodoo->params, colour_data[c], (x >> 1) + c, y);
-            if (write_mask & LFB_WRITE_DEPTH)
-                *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]) = depth_data[c];
-            if (write_mask & LFB_WRITE_BOTH) {
-                *(uint16_t *) (&voodoo->fb_mem[write_addr & voodoo->fb_mask]) =
-                              do_dither(&voodoo->params, colour_data[c], (x >> 1) + c, y);
-                *(uint16_t *) (&voodoo->fb_mem[write_addr_aux & voodoo->fb_mask]) = depth_data[c];
-            }
-
-            write_addr += 2;
-            write_addr_aux += 2;
-        }
-    }
+    lfb_write((voodoo_t *) priv, addr & ~3u, val, 3);
 }

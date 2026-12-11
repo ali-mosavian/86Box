@@ -41,8 +41,10 @@ uint32_t voodoo_tmu_texture_mask(const voodoo_t *voodoo, int tmu);
 
 void voodoo_recalc_tex12(voodoo_t *voodoo, int tmu);
 void voodoo_recalc_tex3(voodoo_t *voodoo, int tmu);
+void voodoo_recalc_tex(voodoo_t *voodoo, int tmu);
 void voodoo_use_texture(voodoo_t *voodoo, voodoo_params_t *params, int tmu);
 void voodoo_tex_writel(uint32_t addr, uint32_t val, void *priv);
+void voodoo_tex_write_kept(voodoo_t *voodoo, uint32_t addr, uint32_t val, uint32_t kept);
 void flush_texture_cache(voodoo_t *voodoo, uint32_t dirty_addr, int tmu);
 
 #endif /* VIDEO_VOODOO_TEXTURE_H*/

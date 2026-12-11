@@ -35,8 +35,10 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_display.h>
+#include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
+#include <86box/vid_voodoo_scanout.h>
 
 #ifdef ENABLE_VOODOODISP_LOG
 int voodoodisp_do_log = ENABLE_VOODOODISP_LOG;
@@ -57,61 +59,13 @@ voodoodisp_log(const char *fmt, ...)
 #endif
 
 void
-voodoo_update_ncc(voodoo_t *voodoo, int tmu)
-{
-    for (uint8_t tbl = 0; tbl < 2; tbl++) {
-        for (uint16_t col = 0; col < 256; col++) {
-            int y = (col >> 4);
-            int i = (col >> 2) & 3;
-            int q = col & 3;
-            int i_r;
-            int i_g;
-            int i_b;
-            int q_r;
-            int q_g;
-            int q_b;
-
-            y = (voodoo->nccTable[tmu][tbl].y[y >> 2] >> ((y & 3) * 8)) & 0xff;
-
-            i_r = (voodoo->nccTable[tmu][tbl].i[i] >> 18) & 0x1ff;
-            if (i_r & 0x100)
-                i_r |= 0xfffffe00;
-            i_g = (voodoo->nccTable[tmu][tbl].i[i] >> 9) & 0x1ff;
-            if (i_g & 0x100)
-                i_g |= 0xfffffe00;
-            i_b = voodoo->nccTable[tmu][tbl].i[i] & 0x1ff;
-            if (i_b & 0x100)
-                i_b |= 0xfffffe00;
-
-            q_r = (voodoo->nccTable[tmu][tbl].q[q] >> 18) & 0x1ff;
-            if (q_r & 0x100)
-                q_r |= 0xfffffe00;
-            q_g = (voodoo->nccTable[tmu][tbl].q[q] >> 9) & 0x1ff;
-            if (q_g & 0x100)
-                q_g |= 0xfffffe00;
-            q_b = voodoo->nccTable[tmu][tbl].q[q] & 0x1ff;
-            if (q_b & 0x100)
-                q_b |= 0xfffffe00;
-
-            voodoo->ncc_lookup[tmu][tbl][col].rgba.r = CLAMP(y + i_r + q_r);
-            voodoo->ncc_lookup[tmu][tbl][col].rgba.g = CLAMP(y + i_g + q_g);
-            voodoo->ncc_lookup[tmu][tbl][col].rgba.b = CLAMP(y + i_b + q_b);
-            voodoo->ncc_lookup[tmu][tbl][col].rgba.a = 0xff;
-        }
-    }
-}
-
-void
 voodoo_pixelclock_update(voodoo_t *voodoo)
 {
-    int    m  = (voodoo->dac_pll_regs[0] & 0x7f) + 2;
-    int    n1 = ((voodoo->dac_pll_regs[0] >> 8) & 0x1f) + 2;
-    int    n2 = ((voodoo->dac_pll_regs[0] >> 13) & 0x07);
-    float  t  = (14318184.0 * ((float) m / (float) n1)) / (float) (1 << n2);
+    float  t = (float) voodoo_dac_pll_hz(&voodoo->dac, VOODOO_DAC_PIXEL_PLL);
     double clock_const;
     int    line_length;
 
-    if ((voodoo->dac_data[6] & 0xf0) == 0x20 || (voodoo->dac_data[6] & 0xf0) == 0x60 || (voodoo->dac_data[6] & 0xf0) == 0x70)
+    if ((voodoo->dac.regs[6] & 0xf0) == 0x20 || (voodoo->dac.regs[6] & 0xf0) == 0x60 || (voodoo->dac.regs[6] & 0xf0) == 0x70)
         t /= 2.0f;
 
     line_length = (voodoo->hSync & 0xff) + ((voodoo->hSync >> 16) & 0x3ff);
@@ -122,30 +76,6 @@ voodoo_pixelclock_update(voodoo_t *voodoo)
 
     clock_const       = cpuclock / t;
     voodoo->line_time = (uint64_t) ((double) line_length * clock_const * (double) (1ULL << 32));
-}
-
-static void
-voodoo_calc_clutData(voodoo_t *voodoo)
-{
-    int c;
-
-    for (c = 0; c < 256; c++) {
-        voodoo->clutData256[c].r = (voodoo->clutData[c >> 3].r * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].r * (c & 7)) >> 3;
-        voodoo->clutData256[c].g = (voodoo->clutData[c >> 3].g * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].g * (c & 7)) >> 3;
-        voodoo->clutData256[c].b = (voodoo->clutData[c >> 3].b * (8 - (c & 7)) + voodoo->clutData[(c >> 3) + 1].b * (c & 7)) >> 3;
-    }
-
-    for (c = 0; c < 65536; c++) {
-        int r = (c >> 8) & 0xf8;
-        int g = (c >> 3) & 0xfc;
-        int b = (c << 3) & 0xf8;
-#if 0
-        r |= (r >> 5);
-        g |= (g >> 6);
-        b |= (b >> 5);
-#endif
-        voodoo->video_16to32[c] = (voodoo->clutData256[r].r << 16) | (voodoo->clutData256[g].g << 8) | voodoo->clutData256[b].b;
-    }
 }
 
 #define FILTDIV 256
@@ -384,8 +314,10 @@ voodoo_threshold_check(voodoo_t *voodoo)
     }
 }
 
+/* The screen filter of a row: src its column + 1 texels as voodoo_scanout_texels reads them, fil its column pixels
+   out as interleaved 24-bit blue, green and red. */
 static void
-voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, int line)
+voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, const uint32_t *src, int line)
 {
     // Scratchpad for avoiding feedback streaks
     uint8_t fil3[4096 * 3];
@@ -393,9 +325,9 @@ voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
     assert(voodoo->h_disp <= 4096);
     /* 16 to 32-bit */
     for (int x = 0; x < column; x++) {
-        fil[x * 3]     = ((src[x] & 31) << 3);
-        fil[x * 3 + 1] = (((src[x] >> 5) & 63) << 2);
-        fil[x * 3 + 2] = (((src[x] >> 11) & 31) << 3);
+        fil[x * 3]     = getcolb(src[x]);
+        fil[x * 3 + 1] = getcolg(src[x]);
+        fil[x * 3 + 2] = getcolr(src[x]);
 
         // Copy to our scratchpads
         fil3[x * 3 + 0] = fil[x * 3 + 0];
@@ -441,7 +373,7 @@ voodoo_filterline_v1(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
 }
 
 static void
-voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, UNUSED(int line))
+voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, const uint32_t *src, UNUSED(int line))
 {
     int x;
 
@@ -452,56 +384,56 @@ voodoo_filterline_v2(voodoo_t *voodoo, uint8_t *fil, int column, uint16_t *src, 
     /* 16 to 32-bit */
     for (x = 0; x < column; x++) {
         // Blank scratchpads
-        fil3[x * 3 + 0] = fil[x * 3 + 0] = ((src[x] & 31) << 3);
-        fil3[x * 3 + 1] = fil[x * 3 + 1] = (((src[x] >> 5) & 63) << 2);
-        fil3[x * 3 + 2] = fil[x * 3 + 2] = (((src[x] >> 11) & 31) << 3);
+        fil3[x * 3 + 0] = fil[x * 3 + 0] = getcolb(src[x]);
+        fil3[x * 3 + 1] = fil[x * 3 + 1] = getcolg(src[x]);
+        fil3[x * 3 + 2] = fil[x * 3 + 2] = getcolr(src[x]);
     }
 
     /* filtering time */
 
     for (x = 1; x < column - 3; x++) {
-        fil3[(x + 3) * 3]     = voodoo->thefilterb[(src[x + 3] & 31) << 3][(src[x] & 31) << 3];
-        fil3[(x + 3) * 3 + 1] = voodoo->thefilterg[((src[x + 3] >> 5) & 63) << 2][((src[x] >> 5) & 63) << 2];
-        fil3[(x + 3) * 3 + 2] = voodoo->thefilter[((src[x + 3] >> 11) & 31) << 3][((src[x] >> 11) & 31) << 3];
+        fil3[(x + 3) * 3]     = voodoo->thefilterb[getcolb(src[x + 3])][getcolb(src[x])];
+        fil3[(x + 3) * 3 + 1] = voodoo->thefilterg[getcolg(src[x + 3])][getcolg(src[x])];
+        fil3[(x + 3) * 3 + 2] = voodoo->thefilter[getcolr(src[x + 3])][getcolr(src[x])];
 
-        fil[(x + 2) * 3]     = voodoo->thefilterb[fil3[(x + 2) * 3]][(src[x] & 31) << 3];
-        fil[(x + 2) * 3 + 1] = voodoo->thefilterg[fil3[(x + 2) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil[(x + 2) * 3 + 2] = voodoo->thefilter[fil3[(x + 2) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil[(x + 2) * 3]     = voodoo->thefilterb[fil3[(x + 2) * 3]][getcolb(src[x])];
+        fil[(x + 2) * 3 + 1] = voodoo->thefilterg[fil3[(x + 2) * 3 + 1]][getcolg(src[x])];
+        fil[(x + 2) * 3 + 2] = voodoo->thefilter[fil3[(x + 2) * 3 + 2]][getcolr(src[x])];
 
-        fil3[(x + 1) * 3]     = voodoo->thefilterb[fil[(x + 1) * 3]][(src[x] & 31) << 3];
-        fil3[(x + 1) * 3 + 1] = voodoo->thefilterg[fil[(x + 1) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil3[(x + 1) * 3 + 2] = voodoo->thefilter[fil[(x + 1) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil3[(x + 1) * 3]     = voodoo->thefilterb[fil[(x + 1) * 3]][getcolb(src[x])];
+        fil3[(x + 1) * 3 + 1] = voodoo->thefilterg[fil[(x + 1) * 3 + 1]][getcolg(src[x])];
+        fil3[(x + 1) * 3 + 2] = voodoo->thefilter[fil[(x + 1) * 3 + 2]][getcolr(src[x])];
 
-        fil[(x - 1) * 3]     = voodoo->thefilterb[fil3[(x - 1) * 3]][(src[x] & 31) << 3];
-        fil[(x - 1) * 3 + 1] = voodoo->thefilterg[fil3[(x - 1) * 3 + 1]][((src[x] >> 5) & 63) << 2];
-        fil[(x - 1) * 3 + 2] = voodoo->thefilter[fil3[(x - 1) * 3 + 2]][((src[x] >> 11) & 31) << 3];
+        fil[(x - 1) * 3]     = voodoo->thefilterb[fil3[(x - 1) * 3]][getcolb(src[x])];
+        fil[(x - 1) * 3 + 1] = voodoo->thefilterg[fil3[(x - 1) * 3 + 1]][getcolg(src[x])];
+        fil[(x - 1) * 3 + 2] = voodoo->thefilter[fil3[(x - 1) * 3 + 2]][getcolr(src[x])];
     }
 
     // unroll for edge cases
 
-    fil3[(column - 3) * 3]     = voodoo->thefilterb[(src[column - 3] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 3) * 3 + 1] = voodoo->thefilterg[((src[column - 3] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 3) * 3 + 2] = voodoo->thefilter[((src[column - 3] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 3) * 3]     = voodoo->thefilterb[getcolb(src[column - 3])][getcolb(src[column])];
+    fil3[(column - 3) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 3])][getcolg(src[column])];
+    fil3[(column - 3) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 3])][getcolr(src[column])];
 
-    fil3[(column - 2) * 3]     = voodoo->thefilterb[(src[column - 2] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 2) * 3 + 1] = voodoo->thefilterg[((src[column - 2] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 2) * 3 + 2] = voodoo->thefilter[((src[column - 2] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 2) * 3]     = voodoo->thefilterb[getcolb(src[column - 2])][getcolb(src[column])];
+    fil3[(column - 2) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 2])][getcolg(src[column])];
+    fil3[(column - 2) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 2])][getcolr(src[column])];
 
-    fil3[(column - 1) * 3]     = voodoo->thefilterb[(src[column - 1] & 31) << 3][(src[column] & 31) << 3];
-    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[((src[column - 1] >> 5) & 63) << 2][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[((src[column - 1] >> 11) & 31) << 3][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 1) * 3]     = voodoo->thefilterb[getcolb(src[column - 1])][getcolb(src[column])];
+    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[getcolg(src[column - 1])][getcolg(src[column])];
+    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[getcolr(src[column - 1])][getcolr(src[column])];
 
-    fil[(column - 2) * 3]     = voodoo->thefilterb[fil3[(column - 2) * 3]][(src[column] & 31) << 3];
-    fil[(column - 2) * 3 + 1] = voodoo->thefilterg[fil3[(column - 2) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil[(column - 2) * 3 + 2] = voodoo->thefilter[fil3[(column - 2) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil[(column - 2) * 3]     = voodoo->thefilterb[fil3[(column - 2) * 3]][getcolb(src[column])];
+    fil[(column - 2) * 3 + 1] = voodoo->thefilterg[fil3[(column - 2) * 3 + 1]][getcolg(src[column])];
+    fil[(column - 2) * 3 + 2] = voodoo->thefilter[fil3[(column - 2) * 3 + 2]][getcolr(src[column])];
 
-    fil[(column - 1) * 3]     = voodoo->thefilterb[fil3[(column - 1) * 3]][(src[column] & 31) << 3];
-    fil[(column - 1) * 3 + 1] = voodoo->thefilterg[fil3[(column - 1) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil[(column - 1) * 3 + 2] = voodoo->thefilter[fil3[(column - 1) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil[(column - 1) * 3]     = voodoo->thefilterb[fil3[(column - 1) * 3]][getcolb(src[column])];
+    fil[(column - 1) * 3 + 1] = voodoo->thefilterg[fil3[(column - 1) * 3 + 1]][getcolg(src[column])];
+    fil[(column - 1) * 3 + 2] = voodoo->thefilter[fil3[(column - 1) * 3 + 2]][getcolr(src[column])];
 
-    fil3[(column - 1) * 3]     = voodoo->thefilterb[fil[(column - 1) * 3]][(src[column] & 31) << 3];
-    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[fil[(column - 1) * 3 + 1]][((src[column] >> 5) & 63) << 2];
-    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[fil[(column - 1) * 3 + 2]][((src[column] >> 11) & 31) << 3];
+    fil3[(column - 1) * 3]     = voodoo->thefilterb[fil[(column - 1) * 3]][getcolb(src[column])];
+    fil3[(column - 1) * 3 + 1] = voodoo->thefilterg[fil[(column - 1) * 3 + 1]][getcolg(src[column])];
+    fil3[(column - 1) * 3 + 2] = voodoo->thefilter[fil[(column - 1) * 3 + 2]][getcolr(src[column])];
 }
 
 /* The frame on a primary display that is not an svga_t: the Voodoo sets the
@@ -535,6 +467,7 @@ voodoo_doblit(voodoo_t *voodoo, int dirty)
 void
 voodoo_callback(void *priv)
 {
+    uint32_t         flip_offset;
     voodoo_t        *voodoo  = (voodoo_t *) priv;
     const monitor_t *monitor = &monitors[voodoo->monitor_index];
     int              v_y_add = (monitor->mon_overscan_y >> 1);
@@ -562,8 +495,7 @@ voodoo_callback(void *priv)
             }
 
             if (draw_voodoo->dirty_line[draw_line]) {
-                uint32_t *p   = &monitor->target_buffer->line[voodoo->line + v_y_add][v_x_add];
-                uint16_t *src = (uint16_t *) &draw_voodoo->fb_mem[(draw_voodoo->front_offset + draw_line * draw_voodoo->row_width) & draw_voodoo->fb_mask];
+                uint32_t *p = &monitor->target_buffer->line[voodoo->line + v_y_add][v_x_add];
                 int       x;
 
                 draw_voodoo->dirty_line[draw_line] = 0;
@@ -580,22 +512,18 @@ voodoo_callback(void *priv)
                     monitor->target_buffer->line[voodoo->line + v_y_add][x] = 0x00000000;
 
                 if (voodoo->scrfilter && voodoo->scrfilterEnabled) {
-                    uint8_t fil[4096 * 3]; /* interleaved 24-bit RGB */
+                    uint32_t src[4096 + 1];
+                    uint8_t  fil[4096 * 3]; /* interleaved 24-bit RGB */
 
                     assert(voodoo->h_disp <= 4096);
+                    voodoo_scanout_texels(draw_voodoo, draw_line, voodoo->h_disp + 1, src);
                     if (voodoo->type == VOODOO_2)
                         voodoo_filterline_v2(voodoo, fil, voodoo->h_disp, src, voodoo->line);
                     else
                         voodoo_filterline_v1(voodoo, fil, voodoo->h_disp, src, voodoo->line);
-
-                    for (x = 0; x < voodoo->h_disp; x++) {
-                        p[x] = (voodoo->clutData256[fil[x * 3]].b << 0 | voodoo->clutData256[fil[x * 3 + 1]].g << 8 | voodoo->clutData256[fil[x * 3 + 2]].r << 16);
-                    }
-                } else {
-                    for (x = 0; x < voodoo->h_disp; x++) {
-                        p[x] = draw_voodoo->video_16to32[src[x]];
-                    }
-                }
+                    voodoo_scanout_filtered(voodoo, fil, voodoo->h_disp, p);
+                } else
+                    voodoo_scanout_line(draw_voodoo, draw_line, voodoo->h_disp, p);
 
                 /* Draw right overscan. */
                 for (x = 0; x < v_x_add; x++)
@@ -606,29 +534,28 @@ voodoo_callback(void *priv)
     }
 skip_draw:
     if (voodoo->line == voodoo->v_disp) {
-#if 0
-        voodoodisp_log("retrace %i %i %08x %i\n", voodoo->retrace_count, voodoo->swap_interval, voodoo->swap_offset, voodoo->swap_pending);
-#endif
-        voodoo->retrace_count++;
+        const int swap_due = voodoo_chip_retrace(voodoo);
+
+        voodoo_retrace_drawing(voodoo);
+        if (voodoo_flip_due(voodoo, &flip_offset)) {
+            voodoo->front_offset = flip_offset;
+            memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+        }
         if (SLI_ENABLED && (voodoo->fbiInit2 & FBIINIT2_SWAP_ALGORITHM_MASK) == FBIINIT2_SWAP_ALGORITHM_SLI_SYNC) {
             if (voodoo == voodoo->set->voodoos[0]) {
                 voodoo_t *voodoo_1 = voodoo->set->voodoos[1];
 
                 thread_wait_mutex(voodoo->swap_mutex);
                 /*Only swap if both Voodoos are waiting for buffer swap*/
-                if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval) && voodoo_1->swap_pending && (voodoo_1->retrace_count > voodoo_1->swap_interval)) {
+                if (swap_due && voodoo_1->swap_pending && voodoo_chip_swap_ready(voodoo_1)) {
                     memset(voodoo->dirty_line, 1, 1024);
-                    voodoo->retrace_count = 0;
-                    voodoo->front_offset  = voodoo->swap_offset;
-                    if (voodoo->swap_count > 0)
-                        voodoo->swap_count--;
+                    voodoo->front_offset = voodoo->swap_offset;
+                    voodoo_chip_swap_shown(voodoo);
                     voodoo->swap_pending = 0;
 
                     memset(voodoo_1->dirty_line, 1, 1024);
-                    voodoo_1->retrace_count = 0;
-                    voodoo_1->front_offset  = voodoo_1->swap_offset;
-                    if (voodoo_1->swap_count > 0)
-                        voodoo_1->swap_count--;
+                    voodoo_1->front_offset = voodoo_1->swap_offset;
+                    voodoo_chip_swap_shown(voodoo_1);
                     voodoo_1->swap_pending = 0;
                     thread_release_mutex(voodoo->swap_mutex);
 
@@ -642,15 +569,13 @@ skip_draw:
             }
         } else {
             thread_wait_mutex(voodoo->swap_mutex);
-            if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
+            if (swap_due) {
                 voodoo->front_offset = voodoo->swap_offset;
-                if (voodoo->swap_count > 0)
-                    voodoo->swap_count--;
+                voodoo_chip_swap_shown(voodoo);
                 voodoo->swap_pending = 0;
                 thread_release_mutex(voodoo->swap_mutex);
 
                 memset(voodoo->dirty_line, 1, 1024);
-                voodoo->retrace_count = 0;
                 thread_set_event(voodoo->wake_fifo_thread);
                 voodoo->frame_count++;
             } else
@@ -680,7 +605,7 @@ skip_draw:
                 voodoo->svga->monitor->mon_renderedframes++;
             if (voodoo->clutData_dirty) {
                 voodoo->clutData_dirty = 0;
-                voodoo_calc_clutData(voodoo);
+                voodoo_scanout_clut(voodoo);
             }
             voodoo->dirty_line_high = -1;
             voodoo->dirty_line_low  = 2000;

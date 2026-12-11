@@ -94,6 +94,14 @@ typedef struct voodoo_state_t {
     int lod_frac[2];
 
     uint32_t stipple;
+
+    /* the pixel counters kept for a span, as pixel_count: the pixels written, and those the chroma key, the depth
+       test and the alpha test drop */
+    int pixels_out, chroma_fail, z_fail, a_fail;
+
+    /* each TMU's 8.8 LOD as its gradients give it, before its bias, dither and clamp: its detail factor counts from
+       it */
+    int calculated_lod[2];
 } voodoo_state_t;
 
 #ifdef ENABLE_VOODOO_RENDER_LOG
@@ -178,36 +186,6 @@ fastlog(uint64_t val)
         frac = (oldval << (8 - exp)) & 0xff;
 
     return (exp << 8) | logtable[frac];
-}
-
-static inline int
-voodoo_fls(uint16_t val)
-{
-    int num = 0;
-
-#if 0
-    voodoo_render_log("fls(%04x) = ", val);
-#endif
-    if (!(val & 0xff00)) {
-        num += 8;
-        val <<= 8;
-    }
-    if (!(val & 0xf000)) {
-        num += 4;
-        val <<= 4;
-    }
-    if (!(val & 0xc000)) {
-        num += 2;
-        val <<= 2;
-    }
-    if (!(val & 0x8000)) {
-        num += 1;
-        val <<= 1;
-    }
-#if 0
-    voodoo_render_log("%i %04x\n", num, val);
-#endif
-    return num;
 }
 
 /*S/T/W values and their gradients carry 32 fraction bits.*/
@@ -326,9 +304,66 @@ voodoo_lod_bias(const voodoo_params_t *params, int tmu)
   With trilinear filtering even fractional LOD steps between neighbouring triangles are visible; 8 pixels keep the error below 0.2 mip levels in traces from Unreal and Forsaken.*/
 #define VOODOO_LOD_SPAN_PART_PIXELS 8
 
-/*Sets state->tmu[].lod for the span part that starts at the current state position and ends span_part_offset pixels further in drawing direction.*/
+/*Whether the pixel pipeline samples a TMU: the same selection as the texture fetch in voodoo_half_triangle() and the recompilers.
+  TMU0 alone when it uses only its local colour or there is one TMU, TMU1 alone when TMU0 passes it through, otherwise both.*/
+static inline int
+voodoo_tmu_sampled(const voodoo_t *voodoo, const voodoo_params_t *params, int tmu)
+{
+    int tmu0_only = ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL) || !voodoo->dual_tmus;
+
+    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED))
+        return 0;
+    if (tmu == 0)
+        return tmu0_only || ((params->textureMode[0] & TEXTUREMODE_MASK) != TEXTUREMODE_PASSTHROUGH);
+
+    return !tmu0_only;
+}
+
+/*Whether the recompiled blocks draw one channel of a sampled TMU's combine (shift TMU_COMBINE_RGB or _ALPHA) as the
+  interpreter does. They combine TMU0 in full when both TMUs are sampled, and TMU1 there only where it subtracts its
+  texel, never inverting it; a TMU they do not combine keeps its texel, right where its combine adds the texel to
+  nothing.*/
+static inline int
+voodoo_recompiled_combine(const voodoo_t *voodoo, const voodoo_params_t *params, int tmu, int shift)
+{
+    const uint32_t bits       = params->textureMode[tmu] >> shift;
+    const int      both       = voodoo_tmu_sampled(voodoo, params, 0) && voodoo_tmu_sampled(voodoo, params, 1);
+    const int      adds_texel = (bits & TMU_COMBINE_ADD_CLOCAL) || (shift == TMU_COMBINE_ALPHA && (bits & TMU_COMBINE_ADD_ALOCAL));
+
+    if (both && tmu == 0)
+        return 1;
+    if (bits & TMU_COMBINE_INVERT_OUTPUT)
+        return 0;
+    if (both && (bits & TMU_COMBINE_SUB_CLOCAL))
+        return 1;
+    return !(bits & TMU_COMBINE_SUB_CLOCAL) && adds_texel;
+}
+
+/*Whether a recompiled block draws the triangle: not with a sampled TMU's LOD dither (textureMode bit 4) or a combine
+  the blocks do not draw, which the interpreter alone draws.*/
+static inline int
+voodoo_recompiles(const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    for (int tmu = 0; tmu < 2; tmu++) {
+        if (!voodoo_tmu_sampled(voodoo, params, tmu))
+            continue;
+        if ((params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER) || !voodoo_recompiled_combine(voodoo, params, tmu, TMU_COMBINE_RGB)
+            || !voodoo_recompiled_combine(voodoo, params, tmu, TMU_COMBINE_ALPHA))
+            return 0;
+    }
+    return 1;
+}
+
+/*Whether a sampled TMU needs a base LOD for every span part: not when lod_min equals lod_max, which clamps every LOD to that level.*/
+static int
+voodoo_tmu_needs_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
+{
+    return (params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST) && voodoo_tmu_sampled(voodoo, params, tmu) && (state->lod_min[tmu] != state->lod_max[tmu]);
+}
+
+/*Sets state->tmu[].lod of the TMUs in span_part_lod_tmu[] for the span part that starts at the current state position and ends span_part_offset pixels further in drawing direction.*/
 static void
-voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int triangle_lod_base[2], const int lod_bias[2])
+voodoo_update_span_part_lod(const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int span_part_lod_tmu[2], const int triangle_lod_base[2], const int lod_bias[2])
 {
     for (uint8_t tmu = 0; tmu < 2; tmu++) {
         int64_t part_start_s;
@@ -340,9 +375,7 @@ voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *param
         int64_t part_middle_w;
         int     part_lod_base;
 
-        if (!(params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST))
-            continue;
-        if (tmu == 1 && !voodoo->dual_tmus)
+        if (!span_part_lod_tmu[tmu])
             continue;
 
         part_start_s     = tmu ? state->tmu1_s : state->tmu0_s;
@@ -533,27 +566,56 @@ voodoo_get_texture(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *st
     }
 }
 
-static inline void
-voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x)
-{
-    if (params->textureMode[tmu] & 1) {
-        int64_t _w = 0;
+/*The 4x4 ordered dither by row and column, as the colour dither's tables hold it.*/
+static const uint8_t voodoo_dither_4x4[4][4] = {
+    { 0,  8,  2,  10 },
+    { 12, 4,  14, 6  },
+    { 3,  11, 1,  9  },
+    { 15, 7,  13, 5  }
+};
 
-        if (tmu) {
-            if (state->tmu1_w)
-                _w = (int64_t) ((1ULL << 48) / state->tmu1_w);
-            state->tex_s = (int32_t) (((((state->tmu1_s + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-            state->tex_t = (int32_t) (((((state->tmu1_t + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-        } else {
-            if (state->tmu0_w)
-                _w = (int64_t) ((1ULL << 48) / state->tmu0_w);
-            state->tex_s = (int32_t) (((((state->tmu0_s + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
-            state->tex_t = (int32_t) (((((state->tmu0_t + (1 << 13)) >> 14) * _w) + (1 << 29)) >> 30);
+/*What textureMode bit 4 adds to a pixel's 8.8 LOD before the clamp: a quarter level for each step of the top two bits
+  of the 4x4 ordered dither at the colour dither's place, 0 to 3/4 and 3/8 on average (SST-1 spec, textureMode
+  tloddither). The pattern is MAME's; its whole sixteenths would average 15/32, not the spec's 3/8.*/
+static inline int
+voodoo_lod_dither(int x, int y)
+{
+    return (voodoo_dither_4x4[y & 3][x & 3] >> 2) << 6;
+}
+
+/*A perspective-corrected S or T in the 1/16 texels the TMU addresses with: the iterator at the 14.18 the hardware keeps
+  (rounded from the 32-bit fraction the setup leaves) over W, truncated, so that point sampling takes the texel whose
+  centre is nearest (Glide Programming Guide, chapter 9) as MAME does. W's reciprocal is truncated, so where it is
+  inexact a positive coordinate takes one more of it: the product never falls short of the quotient, and a coordinate
+  exactly on a texel edge stays on it.*/
+static inline int32_t
+voodoo_perspective_coord(int64_t iterator, int64_t w_reciprocal, int inexact)
+{
+    const int64_t c = (iterator + (1 << 13)) >> 14;
+
+    return (int32_t) ((c * (w_reciprocal + (inexact && c > 0))) >> 30);
+}
+
+static inline void
+voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int tmu, int x, int y)
+{
+    int lod;
+
+    if (params->textureMode[tmu] & 1) {
+        const uint64_t w       = (uint64_t) (tmu ? state->tmu1_w : state->tmu0_w);
+        int64_t        _w      = 0;
+        int            inexact = 0;
+
+        if (w) {
+            _w      = (int64_t) ((1ULL << 48) / w);
+            inexact = ((1ULL << 48) % w) != 0;
         }
+        state->tex_s = voodoo_perspective_coord(tmu ? state->tmu1_s : state->tmu0_s, _w, inexact);
+        state->tex_t = voodoo_perspective_coord(tmu ? state->tmu1_t : state->tmu0_t, _w, inexact);
 
         int w_reciprocal_log2 = fastlog(_w);
 
-        state->lod = state->tmu[tmu].lod + (w_reciprocal_log2 - (W_RECIPROCAL_LOG2_OFFSET << 8));
+        lod = state->tmu[tmu].lod + (w_reciprocal_log2 - (W_RECIPROCAL_LOG2_OFFSET << 8));
     } else {
         if (tmu) {
             state->tex_s = (int32_t) (state->tmu1_s >> (14 + 14));
@@ -562,8 +624,12 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
             state->tex_s = (int32_t) (state->tmu0_s >> (14 + 14));
             state->tex_t = (int32_t) (state->tmu0_t >> (14 + 14));
         }
-        state->lod = state->tmu[tmu].lod;
+        lod = state->tmu[tmu].lod;
     }
+    state->calculated_lod[tmu] = lod - voodoo_lod_bias(params, tmu);
+    state->lod                 = lod;
+    if (params->textureMode[tmu] & TEXTUREMODE_LOD_DITHER)
+        state->lod += voodoo_lod_dither(x, y);
 
     if (state->lod < state->lod_min[tmu])
         state->lod = state->lod_min[tmu];
@@ -575,250 +641,113 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
     voodoo_get_texture(voodoo, params, state, tmu, x);
 }
 
-/*Perform texture fetch and blending for both TMUs*/
-static inline void
-voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x)
+/*The detail factor at the TMU's calculated 8.8 LOD, before its bias and clamp (Glide's grTexDetailControl): below the
+  detail bias the distance to it shifted by the detail scale and held to the detail max, 0 from the bias on*/
+static inline int
+voodoo_detail_factor(const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
 {
-    int r;
-    int g;
-    int b;
-    int a;
-    int c_reverse;
-    int a_reverse;
-#if 0
-    int c_reverse1;
-    int a_reverse1;
-#endif
-    int factor_r = 0;
-    int factor_g = 0;
-    int factor_b = 0;
-    int factor_a = 0;
+    const int64_t distance = (int64_t) voodoo_detail_bias(params, tmu) - state->calculated_lod[tmu]; /*W <= 0 is far*/
+    int           factor;
 
-    voodoo_tmu_fetch(voodoo, params, state, 1, x);
-
-    /*TMU1 blends with its own reverse blend bits*/
-    if ((params->textureMode[1] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
-        c_reverse = tc_reverse_blend_1;
-        a_reverse = tca_reverse_blend_1;
-    } else {
-        c_reverse = !tc_reverse_blend_1;
-        a_reverse = !tca_reverse_blend_1;
-    }
-#if 0
-    c_reverse1 = c_reverse;
-    a_reverse1 = a_reverse;
-#endif
-    if (tc_sub_clocal_1) {
-        switch (tc_mselect_1) {
-            case TC_MSELECT_ZERO:
-                factor_r = factor_g = factor_b = 0;
-                break;
-            case TC_MSELECT_CLOCAL:
-                factor_r = state->tex_r[1];
-                factor_g = state->tex_g[1];
-                factor_b = state->tex_b[1];
-                break;
-            case TC_MSELECT_AOTHER:
-                factor_r = factor_g = factor_b = 0;
-                break;
-            case TC_MSELECT_ALOCAL:
-                factor_r = factor_g = factor_b = state->tex_a[1];
-                break;
-            case TC_MSELECT_DETAIL:
-                factor_r = (params->detail_bias[1] - state->lod) << params->detail_scale[1];
-                if (factor_r > params->detail_max[1])
-                    factor_r = params->detail_max[1];
-                factor_g = factor_b = factor_r;
-                break;
-            case TC_MSELECT_LOD_FRAC:
-                factor_r = factor_g = factor_b = state->lod_frac[1];
-                break;
-
-            default:
-                break;
-        }
-        if (!c_reverse) {
-            r = (-state->tex_r[1] * (factor_r + 1)) >> 8;
-            g = (-state->tex_g[1] * (factor_g + 1)) >> 8;
-            b = (-state->tex_b[1] * (factor_b + 1)) >> 8;
-        } else {
-            r = (-state->tex_r[1] * ((factor_r ^ 0xff) + 1)) >> 8;
-            g = (-state->tex_g[1] * ((factor_g ^ 0xff) + 1)) >> 8;
-            b = (-state->tex_b[1] * ((factor_b ^ 0xff) + 1)) >> 8;
-        }
-        if (tc_add_clocal_1) {
-            r += state->tex_r[1];
-            g += state->tex_g[1];
-            b += state->tex_b[1];
-        } else if (tc_add_alocal_1) {
-            r += state->tex_a[1];
-            g += state->tex_a[1];
-            b += state->tex_a[1];
-        }
-        state->tex_r[1] = CLAMP(r);
-        state->tex_g[1] = CLAMP(g);
-        state->tex_b[1] = CLAMP(b);
-    }
-    if (tca_sub_clocal_1) {
-        switch (tca_mselect_1) {
-            case TCA_MSELECT_ZERO:
-                factor_a = 0;
-                break;
-            case TCA_MSELECT_CLOCAL:
-                factor_a = state->tex_a[1];
-                break;
-            case TCA_MSELECT_AOTHER:
-                factor_a = 0;
-                break;
-            case TCA_MSELECT_ALOCAL:
-                factor_a = state->tex_a[1];
-                break;
-            case TCA_MSELECT_DETAIL:
-                factor_a = (params->detail_bias[1] - state->lod) << params->detail_scale[1];
-                if (factor_a > params->detail_max[1])
-                    factor_a = params->detail_max[1];
-                break;
-            case TCA_MSELECT_LOD_FRAC:
-                factor_a = state->lod_frac[1];
-                break;
-
-            default:
-                break;
-        }
-        if (!a_reverse)
-            a = (-state->tex_a[1] * (factor_a + 1)) >> 8;
-        else
-            a = (-state->tex_a[1] * ((factor_a ^ 0xff) + 1)) >> 8;
-        if (tca_add_clocal_1 || tca_add_alocal_1)
-            a += state->tex_a[1];
-        state->tex_a[1] = CLAMP(a);
-    }
-
-    voodoo_tmu_fetch(voodoo, params, state, 0, x);
-
-    if ((params->textureMode[0] & TEXTUREMODE_TRILINEAR) && (state->lod & 1)) {
-        c_reverse = tc_reverse_blend;
-        a_reverse = tca_reverse_blend;
-    } else {
-        c_reverse = !tc_reverse_blend;
-        a_reverse = !tca_reverse_blend;
-    }
-
-    if (!tc_zero_other) {
-        r = state->tex_r[1];
-        g = state->tex_g[1];
-        b = state->tex_b[1];
-    } else
-        r = g = b = 0;
-    if (tc_sub_clocal) {
-        r -= state->tex_r[0];
-        g -= state->tex_g[0];
-        b -= state->tex_b[0];
-    }
-    switch (tc_mselect) {
-        case TC_MSELECT_ZERO:
-            factor_r = factor_g = factor_b = 0;
-            break;
-        case TC_MSELECT_CLOCAL:
-            factor_r = state->tex_r[0];
-            factor_g = state->tex_g[0];
-            factor_b = state->tex_b[0];
-            break;
-        case TC_MSELECT_AOTHER:
-            factor_r = factor_g = factor_b = state->tex_a[1];
-            break;
-        case TC_MSELECT_ALOCAL:
-            factor_r = factor_g = factor_b = state->tex_a[0];
-            break;
-        case TC_MSELECT_DETAIL:
-            factor_r = (params->detail_bias[0] - state->lod) << params->detail_scale[0];
-            if (factor_r > params->detail_max[0])
-                factor_r = params->detail_max[0];
-            factor_g = factor_b = factor_r;
-            break;
-        case TC_MSELECT_LOD_FRAC:
-            factor_r = factor_g = factor_b = state->lod_frac[0];
-            break;
-
-        default:
-            break;
-    }
-    if (!c_reverse) {
-        r = (r * (factor_r + 1)) >> 8;
-        g = (g * (factor_g + 1)) >> 8;
-        b = (b * (factor_b + 1)) >> 8;
-    } else {
-        r = (r * ((factor_r ^ 0xff) + 1)) >> 8;
-        g = (g * ((factor_g ^ 0xff) + 1)) >> 8;
-        b = (b * ((factor_b ^ 0xff) + 1)) >> 8;
-    }
-    if (tc_add_clocal) {
-        r += state->tex_r[0];
-        g += state->tex_g[0];
-        b += state->tex_b[0];
-    } else if (tc_add_alocal) {
-        r += state->tex_a[0];
-        g += state->tex_a[0];
-        b += state->tex_a[0];
-    }
-
-    if (!tca_zero_other)
-        a = state->tex_a[1];
-    else
-        a = 0;
-    if (tca_sub_clocal)
-        a -= state->tex_a[0];
-    switch (tca_mselect) {
-        case TCA_MSELECT_ZERO:
-            factor_a = 0;
-            break;
-        case TCA_MSELECT_CLOCAL:
-            factor_a = state->tex_a[0];
-            break;
-        case TCA_MSELECT_AOTHER:
-            factor_a = state->tex_a[1];
-            break;
-        case TCA_MSELECT_ALOCAL:
-            factor_a = state->tex_a[0];
-            break;
-        case TCA_MSELECT_DETAIL:
-            factor_a = (params->detail_bias[0] - state->lod) << params->detail_scale[0];
-            if (factor_a > params->detail_max[0])
-                factor_a = params->detail_max[0];
-            break;
-        case TCA_MSELECT_LOD_FRAC:
-            factor_a = state->lod_frac[0];
-            break;
-
-        default:
-            break;
-    }
-    if (a_reverse)
-        a = (a * ((factor_a ^ 0xff) + 1)) >> 8;
-    else
-        a = (a * (factor_a + 1)) >> 8;
-    if (tca_add_clocal || tca_add_alocal)
-        a += state->tex_a[0];
-
-    state->tex_r[0] = CLAMP(r);
-    state->tex_g[0] = CLAMP(g);
-    state->tex_b[0] = CLAMP(b);
-    state->tex_a[0] = CLAMP(a);
-
-    if (tc_invert_output) {
-        state->tex_r[0] ^= 0xff;
-        state->tex_g[0] ^= 0xff;
-        state->tex_b[0] ^= 0xff;
-    }
-    if (tca_invert_output)
-        state->tex_a[0] ^= 0xff;
+    if (distance <= 0)
+        return 0;
+    factor = (int) ((distance << params->detail_scale[tmu]) >> 8);
+    return (factor > params->detail_max[tmu]) ? params->detail_max[tmu] : factor;
 }
 
-/*Register state the recompilers bake into a block besides the mode registers, part of the block cache key.*/
+/*A TMU's tc_mselect or tca_mselect, local being the channel's own texel value.*/
+static inline int
+voodoo_tmu_factor(const voodoo_params_t *params, const voodoo_state_t *state, int tmu, int mselect, int local, int other_a)
+{
+    switch (mselect) {
+        case TC_MSELECT_CLOCAL:
+            return local;
+        case TC_MSELECT_AOTHER:
+            return other_a;
+        case TC_MSELECT_ALOCAL:
+            return state->tex_a[tmu];
+        case TC_MSELECT_DETAIL:
+            return voodoo_detail_factor(params, state, tmu);
+        case TC_MSELECT_LOD_FRAC:
+            return state->lod_frac[tmu];
+        default: /*zero and the reserved ones*/
+            return 0;
+    }
+}
+
+/*One channel of a TMU's combine, the colour's at textureMode bit 12 or the alpha's at 21:
+  ((zero_other ? 0 : other) - (sub_clocal ? local : 0)) * (factor + 1) >> 8 plus local or local alpha, clamped, then
+  inverted. The factor is complemented unless reverse_blend, the other way round at a trilinear TMU's odd LOD.*/
+static inline int
+voodoo_tmu_combine_channel(const voodoo_params_t *params, const voodoo_state_t *state, int tmu, int shift, int other, int other_a, int local)
+{
+    const uint32_t bits   = params->textureMode[tmu] >> shift;
+    const int      odd    = (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR) && (state->lod & 1);
+    int            factor = voodoo_tmu_factor(params, state, tmu, (bits >> 2) & 7, local, other_a);
+    int            v      = (bits & TMU_COMBINE_ZERO_OTHER) ? 0 : other;
+
+    if (bits & TMU_COMBINE_SUB_CLOCAL)
+        v -= local;
+    if ((!(bits & TMU_COMBINE_REVERSE_BLEND)) != odd)
+        factor ^= 0xff;
+    v = (v * (factor + 1)) >> 8;
+    if (bits & TMU_COMBINE_ADD_CLOCAL)
+        v += local;
+    else if (bits & TMU_COMBINE_ADD_ALOCAL)
+        v += state->tex_a[tmu];
+    v = CLAMP(v);
+    return (bits & TMU_COMBINE_INVERT_OUTPUT) ? (v ^ 0xff) : v;
+}
+
+/*A TMU's combine of its fetched texel with the unit upstream, other (B, G, R, A), in place.*/
+static inline void
+voodoo_tmu_combine(const voodoo_params_t *params, voodoo_state_t *state, int tmu, const int other[4])
+{
+    const int r = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[2], other[3], state->tex_r[tmu]);
+    const int g = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[1], other[3], state->tex_g[tmu]);
+    const int b = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_RGB, other[0], other[3], state->tex_b[tmu]);
+    const int a = voodoo_tmu_combine_channel(params, state, tmu, TMU_COMBINE_ALPHA, other[3], other[3], state->tex_a[tmu]);
+
+    state->tex_r[tmu] = r;
+    state->tex_g[tmu] = g;
+    state->tex_b[tmu] = b;
+    state->tex_a[tmu] = a;
+}
+
+/*The texture colour of a pixel, in tex_r[0] to tex_a[0]: each TMU the pipeline samples combines its texel with the
+  unit upstream, TMU1, the last, with 0, and TMU0 with TMU1's result, or 0 on a board with one TMU. A TMU0 that is
+  not sampled passes TMU1's result on as it is (TEXTUREMODE_PASSTHROUGH); one sampled alone takes no other.*/
+static inline void
+voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x, int y)
+{
+    int other[4] = { 0, 0, 0, 0 };
+
+    if (voodoo_tmu_sampled(voodoo, params, 1)) {
+        voodoo_tmu_fetch(voodoo, params, state, 1, x, y);
+        voodoo_tmu_combine(params, state, 1, other);
+        other[0] = state->tex_b[1];
+        other[1] = state->tex_g[1];
+        other[2] = state->tex_r[1];
+        other[3] = state->tex_a[1];
+    }
+    if (voodoo_tmu_sampled(voodoo, params, 0)) {
+        voodoo_tmu_fetch(voodoo, params, state, 0, x, y);
+        voodoo_tmu_combine(params, state, 0, other);
+    } else {
+        state->tex_b[0] = other[0];
+        state->tex_g[0] = other[1];
+        state->tex_r[0] = other[2];
+        state->tex_a[0] = other[3];
+    }
+}
+
+/*Register state the recompilers bake into a block besides the mode registers, part of the block cache key: tDetail,
+  and tLOD's LOD bias, which they take off the LOD for the detail factor.*/
 static inline uint32_t
 voodoo_codegen_detail_key(const voodoo_params_t *params, int tmu)
 {
-    return params->detail_max[tmu] | (params->detail_bias[tmu] << 8) | (params->detail_scale[tmu] << 14);
+    return params->detail_max[tmu] | (params->detail_bias[tmu] << 8) | (params->detail_scale[tmu] << 14)
+        | (((uint32_t) voodoo_lod_bias(params, tmu) & 0x7fff) << 17);
 }
 
 static inline int
@@ -828,12 +757,15 @@ voodoo_codegen_tiled_key(const voodoo_params_t *params)
 }
 
 #if (defined __amd64__ || defined _M_X64)
-/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, alpha blending,
-  the alpha mask, the colour combine, or the alpha planes.*/
+/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, a blend factor of
+  the source alpha, the alpha mask, the colour combine, or the alpha planes.*/
 static inline int
 voodoo_codegen_alpha_used(const voodoo_params_t *params)
 {
-    if (params->alphaMode & ((1 << 0) | (1 << 4)))
+    if (params->alphaMode & (1 << 0))
+        return 1;
+    if ((params->alphaMode & (1 << 4))
+        && (src_afunc == AFUNC_ASRC_ALPHA || src_afunc == AFUNC_AOMSRC_ALPHA || src_afunc == AFUNC_ASATURATE || dest_afunc == AFUNC_ASRC_ALPHA || dest_afunc == AFUNC_AOMSRC_ALPHA))
         return 1;
     if (params->fbzMode & FBZ_ALPHA_MASK)
         return 1;
@@ -851,6 +783,23 @@ voodoo_codegen_alpha_used(const voodoo_params_t *params)
 int voodoo_recomp = 0;
 #endif
 
+/*Where an edge from (x0, y0) down to (x1, y1) crosses the row at y, all 12.4: 16.16, rounded up from the exact value,
+  so that a pixel centre on the edge is found on it. Stepping a truncated slope down the rows missed or took such
+  pixels.*/
+static inline int
+voodoo_edge_x(int x0, int y0, int x1, int y1, int y)
+{
+    const int64_t num = (int64_t) (y - y0) * ((int64_t) (x1 - x0) * 4096);
+    const int64_t den = y1 - y0;
+    int64_t       q;
+
+    if (den <= 0)
+        return x0 * 4096;
+    q = num / den;
+    if ((num % den) > 0)
+        q++;
+    return (int) (x0 * 4096 + q);
+}
 static void
 voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int ystart, int yend, int odd_even)
 {
@@ -883,6 +832,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
     int texels;
     int triangle_lod_base[2];
     int lod_bias[2];
+    int span_part_lod_tmu[2];
     int lod_per_span_part;
 #ifndef NO_CODEGEN
     uint8_t (*voodoo_draw)(voodoo_state_t * state, voodoo_params_t * params, int x, int real_y);
@@ -923,7 +873,9 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         lod_bias[tmu]          = voodoo_lod_bias(params, tmu);
     }
 
-    lod_per_span_part = (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) && ((params->textureMode[0] & TEXTUREMODE_TPERSP_ST) || (voodoo->dual_tmus && (params->textureMode[1] & TEXTUREMODE_TPERSP_ST)));
+    span_part_lod_tmu[0] = voodoo_tmu_needs_span_part_lod(voodoo, params, state, 0);
+    span_part_lod_tmu[1] = voodoo_tmu_needs_span_part_lod(voodoo, params, state, 1);
+    lod_per_span_part    = span_part_lod_tmu[0] || span_part_lod_tmu[1];
 
     if ((params->fbzMode & 1) && (ystart < params->clipLowY)) {
         int dy = params->clipLowY - ystart;
@@ -982,7 +934,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         }
     }
 #ifndef NO_CODEGEN
-    if (voodoo->use_recompiler)
+    if (voodoo->use_recompiler && voodoo_recompiles(voodoo, params))
         voodoo_draw = voodoo_get_block(voodoo, params, state, odd_even);
     else
         voodoo_draw = NULL;
@@ -1018,12 +970,12 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         state->tmu1_w = state->tmu[1].base_w;
         state->w      = state->base_w;
 
-        x = (state->vertexAx << 12) + ((state->dxAC * (real_y - state->vertexAy)) >> 4);
+        x = voodoo_edge_x(state->vertexAx, state->vertexAy, state->vertexCx, state->vertexCy, real_y);
 
         if (real_y < state->vertexBy)
-            x2 = (state->vertexAx << 12) + ((state->dxAB * (real_y - state->vertexAy)) >> 4);
+            x2 = voodoo_edge_x(state->vertexAx, state->vertexAy, state->vertexBx, state->vertexBy, real_y);
         else
-            x2 = (state->vertexBx << 12) + ((state->dxBC * (real_y - state->vertexBy)) >> 4);
+            x2 = voodoo_edge_x(state->vertexBx, state->vertexBy, state->vertexCx, state->vertexCy, real_y);
 
         if (params->fbzMode & (1 << 17))
             real_y = y_origin - (real_y >> 4);
@@ -1040,13 +992,15 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
 
         start_x = x;
 
+        /*A pixel is drawn when its centre lies on or right of the left edge and left of the right one (Glide's fill
+          rule): from the first pixel at or past edge - 1/2 to the last one before it.*/
         if (state->xdir > 0)
             x2 -= (1 << 16);
         else
             x -= (1 << 16);
-        dx = ((x + 0x7000) >> 16) - (((state->vertexAx << 12) + 0x7000) >> 16);
-        x  = (x + 0x7000) >> 16;
-        x2 = (x2 + 0x7000) >> 16;
+        dx = ((x + 0x7fff) >> 16) - (((state->vertexAx << 12) + 0x7fff) >> 16);
+        x  = (x + 0x7fff) >> 16;
+        x2 = (x2 + 0x7fff) >> 16;
 
         voodoo_render_log("%03i:%03i : Ax=%08x start_x=%08x  dSdX=%016llx dx=%08x  s=%08x -> ", x, state->y, state->vertexAx << 8, start_x, params->tmu[0].dTdX, dx, state->tmu0_t);
 
@@ -1138,6 +1092,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
 
         state->pixel_count = 0;
         state->texel_count = 0;
+        state->pixels_out = state->chroma_fail = state->z_fail = state->a_fail = 0;
         span_end_x         = x2;
 
         /*Draw the span in parts, perspective-corrected textures get a base LOD for every part, see voodoo_update_span_part_lod().
@@ -1151,7 +1106,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 else
                     x2 = (x - span_part_last_offset > span_end_x) ? (x - span_part_last_offset) : span_end_x;
 
-                voodoo_update_span_part_lod(voodoo, params, state, x2 - x, triangle_lod_base, lod_bias);
+                voodoo_update_span_part_lod(params, state, x2 - x, span_part_lod_tmu, triangle_lod_base, lod_bias);
             } else
                 x2 = span_end_x;
 
@@ -1168,9 +1123,8 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 int x_tiled = (x & 63) | ((x >> 6) * 128 * 32 / 2);
                 start_x     = x;
                 state->x    = x;
-                voodoo->pixel_count[odd_even]++;
-                voodoo->texel_count[odd_even] += texels;
-                voodoo->fbiPixelsIn++;
+                state->pixel_count++;
+                state->texel_count += texels;
 
                 voodoo_render_log("  X=%03i T=%08x\n", x, state->tmu0_t);
 #if 0
@@ -1206,17 +1160,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     int32_t  new_depth;
                     int32_t  w_depth;
 
-                    if (state->w & 0xffff00000000)
-                        w_depth = 0;
-                    else if (!(state->w & 0xffff0000))
-                        w_depth = 0xf001;
-                    else {
-                        int exp  = voodoo_fls((uint16_t) ((uint32_t) state->w >> 16));
-                        int mant = (~(uint32_t) state->w >> (19 - exp)) & 0xfff;
-                        w_depth  = (exp << 12) + mant + 1;
-                        if (w_depth > 0xffff)
-                            w_depth = 0xffff;
-                    }
+                    w_depth = voodoo_w_depth(state->w);
 
                     if (params->fbzMode & FBZ_STIPPLE) {
                         if (params->fbzMode & FBZ_STIPPLE_PATT) {
@@ -1232,22 +1176,12 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         }
                     }
 
-#if 0
-                    w_depth = CLAMP16(w_depth);
-#endif
-
-                    if (params->fbzMode & FBZ_W_BUFFER)
-                        new_depth = w_depth;
-                    else
-                        new_depth = CLAMP16(state->z >> 12);
-
-                    if (params->fbzMode & FBZ_DEPTH_BIAS)
-                        new_depth = CLAMP16(new_depth + (int16_t) params->zaColor);
+                    new_depth = voodoo_pixel_depth(params, state->z, w_depth);
 
                     if (params->fbzMode & FBZ_DEPTH_ENABLE) {
                         uint16_t old_depth = params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x];
 
-                        DEPTH_TEST((params->fbzMode & FBZ_DEPTH_SOURCE) ? (params->zaColor & 0xffff) : new_depth);
+                        DEPTH_TEST(voodoo_depth_compared(params, new_depth), state->z_fail);
                     }
 
                     dat    = params->col_tiled ? fb_mem[x_tiled] : fb_mem[x];
@@ -1257,35 +1191,15 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     dest_r |= (dest_r >> 5);
                     dest_g |= (dest_g >> 6);
                     dest_b |= (dest_b >> 5);
-                    dest_a = 0xff;
+                    dest_a = voodoo_dest_alpha(params, params->aux_tiled ? aux_mem[x_tiled] : aux_mem[x]);
 
-                    if (params->fbzMode & FBZ_ALPHA_ENABLE) {
-                        if (params->aux_tiled)
-                            dest_a = aux_mem[x_tiled];
-                        else
-                            dest_a = aux_mem[x];
-                    }
+                    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED)
+                        voodoo_tmu_fetch_and_blend(voodoo, params, state, x, real_y);
 
-                    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
-                        if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
-                            /*TMU0 only sampling local colour or only one TMU, only sample TMU0*/
-                            voodoo_tmu_fetch(voodoo, params, state, 0, x);
-                        } else if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH) {
-                            /*TMU0 in pass-through mode, only sample TMU1*/
-                            voodoo_tmu_fetch(voodoo, params, state, 1, x);
-
-                            state->tex_r[0] = state->tex_r[1];
-                            state->tex_g[0] = state->tex_g[1];
-                            state->tex_b[0] = state->tex_b[1];
-                            state->tex_a[0] = state->tex_a[1];
-                        } else {
-                            voodoo_tmu_fetch_and_blend(voodoo, params, state, x);
-                        }
-                    }
-
-                    if (voodoo->trexInit1[0] & (1 << 18)) {
-                        state->tex_r[0] = state->tex_g[0] = 0;
-                        state->tex_b[0]                   = voodoo->tmuConfig;
+                    if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG) {
+                        state->tex_r[0] = (voodoo->tmuConfig >> 16) & 0xff;
+                        state->tex_g[0] = (voodoo->tmuConfig >> 8) & 0xff;
+                        state->tex_b[0] = voodoo->tmuConfig & 0xff;
                     }
 
                     if (cc_localselect_override)
@@ -1333,7 +1247,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     }
 
                     if ((params->fbzMode & FBZ_CHROMAKEY) && cother_r == params->chromaKey_r && cother_g == params->chromaKey_g && cother_b == params->chromaKey_b) {
-                        voodoo->fbiChromaFail++;
+                        state->chroma_fail++;
                         goto skip_pixel;
                     }
 
@@ -1373,6 +1287,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                     }
 
                     if ((params->fbzMode & FBZ_ALPHA_MASK) && !(aother & 1)) {
+                        state->a_fail++; /* the alpha mask's drops count as the alpha test's (5.34) */
                         goto skip_pixel;
                     }
 
@@ -1522,7 +1437,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         APPLY_FOG(src_r, src_g, src_b, state->z, state->ia, state->w);
 
                     if (params->alphaMode & 1)
-                        ALPHA_TEST(src_a);
+                        ALPHA_TEST(src_a, state->a_fail);
 
                     if (params->alphaMode & (1 << 4)) {
                         if (dithersub && !dither2x2 && voodoo->dithersub_enabled) {
@@ -1538,7 +1453,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         ALPHA_BLEND(src_r, src_g, src_b, src_a);
 
                         // TODO: Implement proper alpha blending support here for alpha values.
-                        src_a = (((dest_aafunc == 4) ? dest_a * 256 : 0) + ((src_aafunc == 4) ? src_a * 256 : 0)) >> 8;
+                        src_a = voodoo_blend_alpha(params, src_a, dest_a);
                     }
 
                     if (update) {
@@ -1564,21 +1479,19 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                             else
                                 fb_mem[x] = src_b | (src_g << 5) | (src_r << 11);
                         }
-                        if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) {
-                            if (params->aux_tiled)
-                                aux_mem[x_tiled] = src_a;
-                            else
-                                aux_mem[x] = src_a;
-                        }
-                        else if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) {
-                            if (params->aux_tiled)
-                                aux_mem[x_tiled] = new_depth;
-                            else
-                                aux_mem[x] = new_depth;
+                        switch (voodoo_aux_write(params)) {
+                            case VOODOO_AUX_ALPHA:
+                                aux_mem[params->aux_tiled ? x_tiled : x] = src_a;
+                                break;
+                            case VOODOO_AUX_DEPTH:
+                                aux_mem[params->aux_tiled ? x_tiled : x] = new_depth;
+                                break;
+                            default:
+                                break;
                         }
                     }
                 }
-                voodoo->fbiPixelsOut++;
+                state->pixels_out++;
 skip_pixel:
                 if (state->xdir > 0) {
                     state->ir += params->dRdX;
@@ -1614,7 +1527,11 @@ skip_pixel:
 
         voodoo->pixel_count[odd_even] += state->pixel_count;
         voodoo->texel_count[odd_even] += state->texel_count;
-        voodoo->fbiPixelsIn += state->pixel_count;
+        voodoo->pixel_counters[odd_even][VOODOO_PIXELS_IN] += state->pixel_count;
+        voodoo->pixel_counters[odd_even][VOODOO_CHROMA_FAIL] += state->chroma_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_Z_FAIL] += state->z_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_A_FAIL] += state->a_fail;
+        voodoo->pixel_counters[odd_even][VOODOO_PIXELS_OUT] += state->pixels_out;
 
         if (voodoo->params.draw_offset == voodoo->params.front_offset && !SLI_ENABLED) {
             if ((real_y >= 0) && (real_y < 2048))
@@ -1653,9 +1570,6 @@ next_line:
         state->xstart += state->dx1;
         state->xend += state->dx2;
     }
-
-    voodoo->texture_cache[0][params->tex_entry[0]].refcount_r[odd_even]++;
-    voodoo->texture_cache[1][params->tex_entry[1]].refcount_r[odd_even]++;
 }
 
 void
@@ -1789,6 +1703,18 @@ voodoo_render_log("voodoo_triangle %i %i %i : vA %f, %f  vB %f, %f  vC %f, %f f 
     voodoo_half_triangle(voodoo, params, &state, vertexAy_adjusted, vertexCy_adjusted, odd_even);
 }
 
+/* Draws a triangle a render worker took off its queue, then gives up the worker's hold on its textures. */
+static void
+voodoo_render_queued(voodoo_t *voodoo, voodoo_params_t *params, int odd_even)
+{
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_triangle(voodoo->gfx3d, voodoo, params);
+    else
+        voodoo_triangle(voodoo, params, odd_even);
+    voodoo->texture_cache[0][params->tex_entry[0]].refcount_r[odd_even]++;
+    voodoo->texture_cache[1][params->tex_entry[1]].refcount_r[odd_even]++;
+}
+
 static void
 render_thread(void *param, int odd_even)
 {
@@ -1808,7 +1734,7 @@ render_thread(void *param, int odd_even)
             uint64_t         end_time;
             voodoo_params_t *params = &voodoo->params_buffer[PARAMS_READ_IDX(voodoo, odd_even) & PARAM_MASK];
 
-            voodoo_triangle(voodoo, params, odd_even);
+            voodoo_render_queued(voodoo, params, odd_even);
 
             PARAMS_READ_IDX(voodoo, odd_even)++;
 

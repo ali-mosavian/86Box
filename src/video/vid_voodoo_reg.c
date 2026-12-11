@@ -37,6 +37,7 @@
 #include <86box/vid_voodoo_blitter.h>
 #include <86box/vid_voodoo_dither.h>
 #include <86box/vid_voodoo_fifo.h>
+#include <86box/vid_voodoo_reg.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_setup.h>
@@ -77,11 +78,21 @@ voodoo_reset_texture_cache(voodoo_t *voodoo, int tmu)
         voodoo->texture_cache[tmu][c].base = -1;
 }
 
+uint32_t
+voodoo_reg_pixel_counter(voodoo_t *voodoo, int counter)
+{
+    uint32_t drawn[VOODOO_PIXEL_COUNTERS] = { 0 };
+
+    /* what every thread counted, and the triangles drawn through gfx3d, held to the register's 24 bits */
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_pixel_counters(voodoo->gfx3d, drawn);
+    return (voodoo_pixel_counter(voodoo, counter) + drawn[counter]) & 0xffffff;
+}
+
 void
 voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 {
-    voodoo_t *voodoo                                      = (voodoo_t *) priv;
-    void (*voodoo_recalc_tex)(voodoo_t * voodoo, int tmu) = NULL;
+    voodoo_t *voodoo = (voodoo_t *) priv;
     union {
         uint32_t i;
         float    f;
@@ -91,11 +102,6 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
     if (!chip)
         chip = 0xf;
 
-    if (voodoo->type == VOODOO_3)
-        voodoo_recalc_tex = voodoo_recalc_tex3;
-    else
-        voodoo_recalc_tex = voodoo_recalc_tex12;
-
     tempif.i = val;
 #if 0
     voodoo_reg_log("voodoo_reg_write_l: addr=%08x val=%08x(%f) chip=%x\n", addr, val, tempif.f, chip);
@@ -104,6 +110,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 
     if ((voodoo->fbiInit3 & FBIINIT3_REMAP) && addr < 0x100 && ad21)
         addr |= 0x400;
+    if (addr != SST_bltData) /* a blit's row under way is drawn before anything but its next word */
+        voodoo_v2_blit_flush(voodoo);
     switch (addr) {
         case SST_swapbufferCMD:
             if (voodoo->type >= VOODOO_BANSHEE) {
@@ -112,28 +120,29 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 #endif
 
                 voodoo_wait_for_render_thread_idle(voodoo);
+                if (voodoo->gfx3d) /* the overlay shows it, addressed as colBufferAddr is, unless it is off */
+                    voodoo_gfx3d_show(voodoo->gfx3d, voodoo, banshee_shown(voodoo->priv, voodoo->leftOverlayBuf));
+                voodoo_chip_swap(voodoo, val & 1, (val >> 1) & 0xff);
                 if (!(val & 1)) {
-                    banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
+                    if (voodoo->gfx3d)
+                        voodoo_flip_at_retrace(voodoo, voodoo->leftOverlayBuf);
+                    else
+                        banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
                     thread_wait_mutex(voodoo->swap_mutex);
-                    if (voodoo->swap_count > 0)
-                        voodoo->swap_count--;
+                    voodoo_chip_swap_shown(voodoo);
                     thread_release_mutex(voodoo->swap_mutex);
                     voodoo->frame_count++;
                 } else if (TRIPLE_BUFFER) {
                     if (voodoo->swap_pending)
                         voodoo_wait_for_swap_complete(voodoo);
-                    voodoo->swap_interval = (val >> 1) & 0xff;
-                    voodoo->swap_offset   = voodoo->leftOverlayBuf;
-                    voodoo->swap_pending  = 1;
+                    voodoo->swap_offset  = voodoo->leftOverlayBuf;
+                    voodoo->swap_pending = 1;
                 } else {
-                    voodoo->swap_interval = (val >> 1) & 0xff;
-                    voodoo->swap_offset   = voodoo->leftOverlayBuf;
-                    voodoo->swap_pending  = 1;
+                    voodoo->swap_offset  = voodoo->leftOverlayBuf;
+                    voodoo->swap_pending = 1;
 
                     voodoo_wait_for_swap_complete(voodoo);
                 }
-
-                voodoo->cmd_read++;
                 break;
             }
 
@@ -149,32 +158,35 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             voodoo->params.swapbufferCMD = val;
 
 #if 0
-            voodoo_reg_log("Swap buffer %08x %d %p %i\n", val, voodoo->swap_count, &voodoo->swap_count, (voodoo == voodoo->set->voodoos[1]) ? 1 : 0);
+            voodoo_reg_log("Swap buffer %08x %u %i\n", val, voodoo->swaps_written, (voodoo == voodoo->set->voodoos[1]) ? 1 : 0);
             voodoo->front_offset = params->front_offset;
 #endif
             voodoo_wait_for_render_thread_idle(voodoo);
+            if (voodoo->gfx3d)
+                voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->params.front_offset);
+            voodoo_chip_swap(voodoo, val & 1, (val >> 1) & 0xff);
             if (!(val & 1)) {
-                memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
-                voodoo->front_offset = voodoo->params.front_offset;
+                if (voodoo->gfx3d)
+                    voodoo_flip_at_retrace(voodoo, voodoo->params.front_offset);
+                else {
+                    memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+                    voodoo->front_offset = voodoo->params.front_offset;
+                }
                 thread_wait_mutex(voodoo->swap_mutex);
-                if (voodoo->swap_count > 0)
-                    voodoo->swap_count--;
+                voodoo_chip_swap_shown(voodoo);
                 thread_release_mutex(voodoo->swap_mutex);
             } else if (TRIPLE_BUFFER) {
                 if (voodoo->swap_pending)
                     voodoo_wait_for_swap_complete(voodoo);
 
-                voodoo->swap_interval = (val >> 1) & 0xff;
-                voodoo->swap_offset   = voodoo->params.front_offset;
-                voodoo->swap_pending  = 1;
+                voodoo->swap_offset  = voodoo->params.front_offset;
+                voodoo->swap_pending = 1;
             } else {
-                voodoo->swap_interval = (val >> 1) & 0xff;
-                voodoo->swap_offset   = voodoo->params.front_offset;
-                voodoo->swap_pending  = 1;
+                voodoo->swap_offset  = voodoo->params.front_offset;
+                voodoo->swap_pending = 1;
 
                 voodoo_wait_for_swap_complete(voodoo);
             }
-            voodoo->cmd_read++;
             break;
 
         case SST_vertexAx:
@@ -338,15 +350,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
         case SST_remap_triangleCMD:
             voodoo->params.sign = val & (1 << 31);
 
-            if (voodoo->ncc_dirty[0])
-                voodoo_update_ncc(voodoo, 0);
-            if (voodoo->ncc_dirty[1])
-                voodoo_update_ncc(voodoo, 1);
-            voodoo->ncc_dirty[0] = voodoo->ncc_dirty[1] = 0;
-
-            voodoo_queue_triangle(voodoo, &voodoo->params);
-
-            voodoo->cmd_read++;
+            voodoo_walk_triangle(voodoo);
             break;
 
         case SST_fvertexAx:
@@ -539,15 +543,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
         case SST_ftriangleCMD:
             voodoo->params.sign = val & (1 << 31);
 
-            if (voodoo->ncc_dirty[0])
-                voodoo_update_ncc(voodoo, 0);
-            if (voodoo->ncc_dirty[1])
-                voodoo_update_ncc(voodoo, 1);
-            voodoo->ncc_dirty[0] = voodoo->ncc_dirty[1] = 0;
-
-            voodoo_queue_triangle(voodoo, &voodoo->params);
-
-            voodoo->cmd_read++;
+            voodoo_walk_triangle(voodoo);
             break;
 
         case SST_fbzColorPath:
@@ -590,18 +586,31 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             break;
 
         case SST_nopCMD:
-            voodoo->cmd_read++;
-            voodoo->fbiPixelsIn   = 0;
-            voodoo->fbiChromaFail = 0;
-            voodoo->fbiZFuncFail  = 0;
-            voodoo->fbiAFuncFail  = 0;
-            voodoo->fbiPixelsOut  = 0;
+            voodoo_chip_charge(voodoo, 0); /* waits for the commands before it */
+            if (val & 1) {
+                /* bit 0 alone clears the pixel counters (5.22), after the triangles before it: Glide writes 0 to wait
+                   for idle */
+                voodoo_wait_for_render_thread_idle(voodoo);
+                memset(voodoo->pixel_counters, 0, sizeof(voodoo->pixel_counters));
+                if (voodoo->gfx3d)
+                    voodoo_gfx3d_clear_pixel_counters(voodoo->gfx3d);
+            }
+            if (val & 2) /* bit 1 clears fbiTrianglesOut (Voodoo2 5.21) */
+                voodoo->triangles_out = 0;
             break;
         case SST_fastfillCMD:
-            voodoo_wait_for_render_thread_idle(voodoo);
-            voodoo_fastfill(voodoo, &voodoo->params);
-            voodoo->cmd_read++;
-            break;
+            {
+                const uint32_t pixels = voodoo_fastfill_pixels(voodoo, &voodoo->params);
+
+                voodoo_wait_for_render_thread_idle(voodoo);
+                if (voodoo->gfx3d)
+                    voodoo_gfx3d_fastfill(voodoo->gfx3d, voodoo, &voodoo->params);
+                else
+                    voodoo_fastfill(voodoo, &voodoo->params);
+                voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][VOODOO_PIXELS_OUT] += pixels;
+                voodoo_chip_charge(voodoo, (pixels + VOODOO_FASTFILL_PIXELS - 1) / VOODOO_FASTFILL_PIXELS);
+                break;
+            }
 
         case SST_fogColor:
             voodoo->params.fogColor.r = (val >> 16) & 0xff;

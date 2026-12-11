@@ -172,6 +172,100 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
+    # The Voodoo texture cache, which the test includes.
+    add_executable(voodoo_texture_tests vid_voodoo_texture_test.c)
+    target_include_directories(voodoo_texture_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(voodoo_texture_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Texture COMMAND voodoo_texture_tests)
+
+    # The Voodoo register file, which the test includes with the blitter it starts fills by, and the timing it charges.
+    add_executable(voodoo_reg_tests vid_voodoo_reg_test.c ../../src/video/vid_voodoo_timing.c)
+    target_include_directories(voodoo_reg_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(voodoo_reg_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Reg COMMAND voodoo_reg_tests)
+
+    # The chip time: when the chips take FIFO words, finish commands and swap, in emulated time.
+    add_executable(voodoo_timing_tests vid_voodoo_timing_test.c ../../src/video/vid_voodoo_timing.c)
+    target_include_directories(voodoo_timing_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Timing COMMAND voodoo_timing_tests)
+
+    # The chips' PCI configuration space against their specifications.
+    add_executable(voodoo_cfg_tests vid_voodoo_cfg_test.c ../../src/video/vid_voodoo_cfg.c)
+    target_include_directories(voodoo_cfg_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Cfg COMMAND voodoo_cfg_tests)
+
+    # The external RAMDAC of Voodoo Graphics and Voodoo2, as dacData reaches it.
+    add_executable(voodoo_dac_tests vid_voodoo_dac_test.c ../../src/video/vid_voodoo_dac.c)
+    target_include_directories(voodoo_dac_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Dac COMMAND voodoo_dac_tests)
+
+    # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
+    find_package(Threads REQUIRED)
+    add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c
+        ../../src/video/vid_voodoo_fifo.c ../../src/video/vid_voodoo_timing.c ../../src/video/vid_voodoo_scanout.c
+        ../../src/video/vid_voodoo_vin.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+    target_link_libraries(voodoo_gfx3d_tests PRIVATE Threads::Threads gfx3d)
+    target_include_directories(voodoo_gfx3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
+        target_compile_options(voodoo_gfx3d_tests PRIVATE "-msse2")
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(voodoo_gfx3d_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Gfx3D COMMAND voodoo_gfx3d_tests)
+    # again on each host GPU backend gfx3d is built with
+    get_target_property(voodoo_gfx3d_backends gfx3d GFX3D_BACKENDS)
+    foreach(backend IN LISTS voodoo_gfx3d_backends)
+        if(NOT backend STREQUAL "software")
+            add_test(NAME Voodoo.Gfx3D.${backend} COMMAND voodoo_gfx3d_tests ${backend})
+            set_tests_properties(Voodoo.Gfx3D.${backend} PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endforeach()
+
+    # The Voodoo recompiler test includes the renderer and the host's recompiler.
+    add_executable(voodoo_codegen_tests vid_voodoo_codegen_test.c)
+    target_include_directories(voodoo_codegen_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
+        target_compile_options(voodoo_codegen_tests PRIVATE "-msse2")
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(voodoo_codegen_tests PRIVATE m)
+    endif()
+    if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(voodoo_codegen_tests PRIVATE Threads::Threads)
+    endif()
+    add_test(NAME Voodoo.Codegen COMMAND voodoo_codegen_tests)
+
     # TMS34010 core: known-answer rows, coverage gate, and a boot test that
     # runs when TMS34010_TIGAGM names a TIGA graphics manager file.
     add_executable(tms34010_tests
