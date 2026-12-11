@@ -6,8 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          The machine's input on macOS: keys by their virtual key codes,
- *          the modifiers from the native modifier flags, the wheel in whole
+ *          The machine's input on macOS: keys from the keyboards on a
+ *          thread of their own where Input Monitoring is allowed
+ *          (qt_machine_mackeys.hpp), else by the window's virtual key codes
+ *          and the native modifier flags; the wheel in whole
  *          notches, and a captured mouse held still while the Cocoa event
  *          filter (macos_event_filter.mm) reads its movement and buttons.
  *          See qt_machine_hostinput.hpp and qt_machine_pointer.hpp.
@@ -23,11 +25,14 @@
 #include <QWindow>
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 
 #include <CoreGraphics/CoreGraphics.h>
 
 #include "cocoa_keyboard.hpp"
+#include "qt_machine_keyfeed.hpp"
+#include "qt_machine_mackeys.hpp"
 // The namespace avoids clashing typedefs; the header is here for its
 // #defines alone
 namespace IOKit {
@@ -35,6 +40,10 @@ namespace IOKit {
 }
 
 namespace {
+
+/* AppKit's, here because C++ can't import AppKit
+   https://developer.apple.com/documentation/appkit/nseventmodifierflags/ */
+constexpr qint32 NSEventModifierFlagCommand = 1 << 20;
 
 /* Listed as device-dependent in IOLLEvent.h, but the only way to tell left
    and right modifiers apart with Qt 6 on macOS */
@@ -85,6 +94,31 @@ showsSwap(uint32_t virtualKey, int key)
 
 class MacInput final : public HostInput {
 public:
+    explicit MacInput(const Guest &guest)
+        : feed(*guest.keyboard, guest.rules)
+        , keys(std::make_unique<MacKeys>(feed, guest.hasKeyboard))
+    {
+        if (!keys->start())
+            keys.reset();
+    }
+
+    bool sendsKey(const QKeyEvent *event) const override
+    {
+        if (!keys)
+            return false;
+        /* A modifier's own events have no virtual key, as below */
+        if ((event->nativeVirtualKey() == 0) && isModifier(event->key()))
+            return true;
+        return !MacKeys::leftToWindow(event->nativeVirtualKey());
+    }
+
+    void setCommands(const QList<QKeySequence> &commands) override
+    {
+        /* Command keys typed by character match a US layout's keys */
+        if (keys)
+            feed.setCommands(KeyCommands(commands, {}));
+    }
+
     Key key(const QKeyEvent *event) override
     {
         /* A modifier's own events have no virtual key (QTBUG-69608): the
@@ -135,6 +169,9 @@ private:
     uint32_t lastModifiers = 0;
     bool     isoSwap       = false;
     QPoint   wheelLeft;
+    KeyFeed  feed;
+    /* After the feed, so it stops first */
+    std::unique_ptr<MacKeys> keys;
 };
 
 /* The pointer stays where it is while the Cocoa event filter reads the
@@ -151,9 +188,9 @@ public:
 }
 
 std::unique_ptr<HostInput>
-HostInput::make(std::function<bool()>)
+HostInput::make(const Guest &guest)
 {
-    return std::make_unique<MacInput>();
+    return std::make_unique<MacInput>(guest);
 }
 
 std::unique_ptr<PointerGrab>

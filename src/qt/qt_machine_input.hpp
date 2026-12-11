@@ -21,6 +21,7 @@
 #include <QQuickItem>
 #include <QWindow>
 
+#include <atomic>
 #include <memory>
 
 #include "qt_machine_hostinput.hpp"
@@ -38,6 +39,8 @@ public:
 
     /* The rules the emulator's settings give now */
     static KeyRules rules();
+    /* Lets go of every key the guest holds */
+    static void allUp();
 };
 
 class EmulatorInput final : public GuestInput {
@@ -83,8 +86,12 @@ protected:
 private:
     /* Whether the keys go to the guest now */
     bool keysToGuest() const;
-    /* And one of its screens has the keyboard, in the window in front */
+    /* And one of its screens has the keyboard, in the window in front; any
+       thread may ask */
     bool guestHasKeyboard() const;
+    /* Notes whether one of its screens has the keyboard, in the window in
+       front, for the threads that ask */
+    void updateFocus();
     void buttons(const GuestPointer &event, bool down);
     void place(const GuestPointer &event);
     int  screenOf(const GuestPointer &event) const;
@@ -98,7 +105,8 @@ private:
     QList<QPointer<QWindow>>     windows;
     QPointer<QWindow>            held;
     QPointer<QQuickItem>         lastScreen;
-    bool                         blocked     = false;
+    std::atomic<bool>            blocked { false };
+    std::atomic<bool>            screenFocused { false };
     bool                         wasCaptured = false;
     bool                         leftDown    = false;
     int                          proximity   = 0;

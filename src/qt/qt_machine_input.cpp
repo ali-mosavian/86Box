@@ -40,16 +40,32 @@ constexpr uint16_t leftAlt  = 0x38;
 constexpr uint16_t rightAlt = 0x138;
 }
 
+std::mutex &
+HostInput::keyLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
 void
 EmulatorKeyPort::input(bool down, uint16_t code)
 {
+    std::lock_guard<std::mutex> guard(HostInput::keyLock());
     keyboard_input(down, code);
 }
 
 void
 EmulatorKeyPort::send(uint8_t byte)
 {
+    std::lock_guard<std::mutex> guard(HostInput::keyLock());
     keyboard_send(byte);
+}
+
+void
+EmulatorKeyPort::allUp()
+{
+    std::lock_guard<std::mutex> guard(HostInput::keyLock());
+    keyboard_all_up();
 }
 
 bool
@@ -71,13 +87,18 @@ EmulatorKeyPort::rules()
 EmulatorInput::EmulatorInput(QObject *parent)
     : GuestInput(parent)
     , grab(PointerGrab::make())
-    , host(HostInput::make([this] { return guestHasKeyboard(); }))
+    , host(HostInput::make({ [this] { return guestHasKeyboard(); }, &keyboard, &EmulatorKeyPort::rules }))
 {
     reloadShortcuts();
+    connect(qGuiApp, &QGuiApplication::focusObjectChanged, this, &EmulatorInput::updateFocus);
+    connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, &EmulatorInput::updateFocus);
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, &EmulatorInput::updateFocus);
 }
 
 EmulatorInput::~EmulatorInput()
 {
+    /* Its key thread asks for the members before they go */
+    host.reset();
     setCaptured(false);
 }
 
@@ -85,6 +106,7 @@ void
 EmulatorInput::reloadShortcuts()
 {
     commandKeys.setTable(MachineShortcuts::machineWindowTable(acc_keys, NUM_ACCELS));
+    host->setCommands(commandKeys.keys());
 }
 
 void
@@ -94,7 +116,9 @@ EmulatorInput::watch(QWindow *window)
         return;
     windows.append(window);
     window->installEventFilter(this);
+    connect(window, &QWindow::activeChanged, this, &EmulatorInput::updateFocus);
     host->watch(window);
+    updateFocus();
 }
 
 void
@@ -106,10 +130,20 @@ EmulatorInput::takeSystemKeys(QWindow *window, bool take)
 bool
 EmulatorInput::guestHasKeyboard() const
 {
+    return screenFocused && keysToGuest();
+}
+
+void
+EmulatorInput::updateFocus()
+{
     /* One of the machine's screens has the keyboard, in the window in front */
     const QWindow *focused = QGuiApplication::focusWindow();
-    return keysToGuest() && focused && focused->isActive() && windows.contains(const_cast<QWindow *>(focused))
+    const bool     on      = focused && focused->isActive() && windows.contains(const_cast<QWindow *>(focused))
         && qobject_cast<GuestScreen *>(QGuiApplication::focusObject());
+    /* The keyboard's layout may have changed while away */
+    if (on && !screenFocused && host)
+        host->setCommands(commandKeys.keys());
+    screenFocused = on;
 }
 
 bool
@@ -137,7 +171,7 @@ EmulatorInput::key(QKeyEvent *event)
     if (!keysToGuest())
         return false;
     /* The platform's own source sent the guest this key already */
-    if (host->sendsKeys())
+    if (host->sendsKey(event))
         return true;
 
     const HostInput::Key key = host->key(event);
@@ -163,7 +197,7 @@ EmulatorInput::takesShortcut(QKeyEvent *event)
 void
 EmulatorInput::keyboardLost()
 {
-    keyboard_all_up();
+    EmulatorKeyPort::allUp();
 }
 
 bool
@@ -185,7 +219,7 @@ EmulatorInput::eventFilter(QObject *watched, QEvent *event)
     event->accept();
     if ((type == QEvent::KeyPress) && !press->isAutoRepeat()) {
         if (command == QLatin1String("release_mouse")) {
-            keyboard_all_up();
+            EmulatorKeyPort::allUp();
             setCaptured(false);
         } else
             emit commandTriggered(command);
@@ -245,7 +279,7 @@ EmulatorInput::setBlocked(bool on)
     if (on) {
         wasCaptured = mouse_capture;
         setCaptured(false);
-        keyboard_all_up();
+        EmulatorKeyPort::allUp();
     } else if (wasCaptured) {
         wasCaptured = false;
         setCaptured(true);

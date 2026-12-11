@@ -7,7 +7,8 @@
  *          This file is part of the 86Box distribution.
  *
  *          The machine's input on Windows. The keys come from a low-level
- *          keyboard hook, or from raw input where the hook is off; the
+ *          keyboard hook, or from raw input where the hook is off, read on
+ *          a thread of their own so a busy window never holds them up; the
  *          window's own key events only drive the app's commands. The hook
  *          holds back the desktop's shortcuts while the machine takes them,
  *          and the media keys where the app says this computer ignores
@@ -34,6 +35,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -120,10 +122,18 @@ desktopShortcut(const KBDLLHOOKSTRUCT &key, bool ctrlDown)
     }
 }
 
+/* A key to the emulator, which takes keys from one thread at a time */
+void
+sendKey(uint32_t scancode, int up, int e0, int e1)
+{
+    std::lock_guard<std::mutex> guard(HostInput::keyLock());
+    win_keyboard_handle(scancode, up, e0, e1);
+}
+
 void
 rawKeyboard(const RAWKEYBOARD &key)
 {
-    win_keyboard_handle(key.MakeCode, key.Flags & RI_KEY_BREAK, key.Flags & RI_KEY_E0, key.Flags & RI_KEY_E1);
+    sendKey(key.MakeCode, key.Flags & RI_KEY_BREAK, key.Flags & RI_KEY_E0, key.Flags & RI_KEY_E1);
 }
 
 void
@@ -167,29 +177,29 @@ public:
             pclog("WARNING: Debugger detected, forcing raw input\n");
             hook_enabled = 0;
         }
-        if (hook_enabled)
-            hook = SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, nullptr, 0);
-        else {
-            RAWINPUTDEVICE keyboard = { 0x01, 0x06, RIDEV_NOHOTKEYS, nullptr };
-            RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
-        }
+        ready  = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+        thread = CreateThread(nullptr, 0, readKeys, this, 0, &threadId);
+        if (thread)
+            WaitForSingleObject(ready, INFINITE);
+        else
+            warning("Failed to create the keyboard thread.");
         QCoreApplication::instance()->installNativeEventFilter(this);
     }
 
     ~WindowsInput() override
     {
         QCoreApplication::instance()->removeNativeEventFilter(this);
-        if (hook)
-            UnhookWindowsHookEx(hook);
-        else {
-            RAWINPUTDEVICE keyboard = { 0x01, 0x06, RIDEV_REMOVE, nullptr };
-            RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
+        if (thread) {
+            PostThreadMessage(threadId, WM_QUIT, 0, 0);
+            WaitForSingleObject(thread, INFINITE);
+            CloseHandle(thread);
         }
+        CloseHandle(ready);
         current = nullptr;
     }
 
     Key  key(const QKeyEvent *) override { return {}; }
-    bool sendsKeys() const override { return true; }
+    bool sendsKey(const QKeyEvent *) const override { return thread != nullptr; }
     void takeSystemKeys(QWindow *, bool take) override { systemKeys = take; }
 
     void watch(QWindow *window) override
@@ -222,6 +232,45 @@ public:
     }
 
 private:
+    /* The keyboard thread: Windows calls a low-level hook from the message
+       loop of the thread that set it, and sends raw input to a window */
+    static DWORD WINAPI readKeys(LPVOID param)
+    {
+        auto *self = static_cast<WindowsInput *>(param);
+        MSG   msg;
+        /* The thread's message queue, before anyone posts to it */
+        PeekMessage(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+
+        HWND   sink = nullptr;
+        HHOOK  hook = nullptr;
+        if (hook_enabled)
+            hook = SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(nullptr), 0);
+        else {
+            sink = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+            /* Even with another window in front: hasKeyboard decides */
+            RAWINPUTDEVICE keyboard = { 0x01, 0x06, RIDEV_NOHOTKEYS | RIDEV_INPUTSINK, sink };
+            RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
+        }
+        SetEvent(self->ready);
+
+        while (GetMessage(&msg, nullptr, 0, 0) > 0) {
+            if ((msg.message == WM_INPUT) && (msg.hwnd == sink) && self->hasKeyboard())
+                self->rawInput(reinterpret_cast<HRAWINPUT>(msg.lParam));
+            /* Its window procedure lets Windows clean up after WM_INPUT */
+            DispatchMessage(&msg);
+        }
+
+        if (hook)
+            UnhookWindowsHookEx(hook);
+        if (sink) {
+            RAWINPUTDEVICE keyboard = { 0x01, 0x06, RIDEV_REMOVE, nullptr };
+            RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
+            DestroyWindow(sink);
+        }
+        return 0;
+    }
+
     static LRESULT CALLBACK hookProc(int code, WPARAM wParam, LPARAM lParam)
     {
         WindowsInput *self = current;
@@ -240,7 +289,7 @@ private:
             const MediaKey *media = mediaKey(key.vkCode);
             const LRESULT   ret   = (media && inhibit_multimedia_keys) ? TRUE : CallNextHookEx(nullptr, code, wParam, lParam);
             if (media)
-                win_keyboard_handle(media->code, up, 1, 0);
+                sendKey(media->code, up, 1, 0);
             return ret;
         }
 
@@ -254,8 +303,8 @@ private:
                 key.flags &= ~LLKHF_EXTENDED;
             else if (!(key.flags & LLKHF_EXTENDED) && (key.vkCode == VK_PAUSE)) {
                 /* Pause is E1 1D 45 */
-                win_keyboard_handle(0xe1, 0, 0, 0);
-                win_keyboard_handle(0x1d, up, 0, 0);
+                sendKey(0xe1, 0, 0, 0);
+                sendKey(0x1d, up, 0, 0);
             }
         } else if (!fakeShift && (key.scanCode == 0x36))
             /* A real right Shift */
@@ -268,9 +317,9 @@ private:
 
         if ((key.scanCode == 0xf1) || (key.scanCode == 0xf2))
             /* Hanja and Han/Eng: no extended flag */
-            win_keyboard_handle(key.scanCode, up, 0, 0);
+            sendKey(key.scanCode, up, 0, 0);
         else
-            win_keyboard_handle(key.scanCode, up, key.flags & LLKHF_EXTENDED, 0);
+            sendKey(key.scanCode, up, key.flags & LLKHF_EXTENDED, 0);
         return ret;
     }
 
@@ -298,10 +347,13 @@ private:
     static inline WindowsInput *current = nullptr;
 
     std::function<bool()> hasKeyboard;
-    HHOOK                 hook = nullptr;
+    HANDLE                thread   = nullptr;
+    DWORD                 threadId = 0;
+    HANDLE                ready    = nullptr;
     QPointer<QWindow>     mainWindow;
-    bool                  systemKeys = false;
-    /* The right Shift Windows sends around keypad keys with Num Lock on */
+    std::atomic_bool      systemKeys { false };
+    /* The right Shift Windows sends around keypad keys with Num Lock on;
+       the keyboard thread's own */
     bool fakeShift = false;
 };
 
@@ -509,9 +561,9 @@ private:
 }
 
 std::unique_ptr<HostInput>
-HostInput::make(std::function<bool()> guestHasKeyboard)
+HostInput::make(const Guest &guest)
 {
-    return std::make_unique<WindowsInput>(std::move(guestHasKeyboard));
+    return std::make_unique<WindowsInput>(guest.hasKeyboard);
 }
 
 std::unique_ptr<PointerGrab>

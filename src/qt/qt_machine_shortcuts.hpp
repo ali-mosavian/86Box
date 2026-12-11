@@ -56,6 +56,8 @@ public:
     QString command(const QKeyEvent *event) const;
     /* Whether a key press gives this command */
     bool gives(const QKeyEvent *event, const QString &name) const;
+    /* Every command's keys */
+    QList<QKeySequence> keys() const;
     /* Each command's first keys as shown, such as { pause: "Ctrl Shift
        P" }; a command without keys is missing */
     QVariantMap shown() const;

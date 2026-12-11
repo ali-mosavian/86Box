@@ -120,7 +120,7 @@ private:
 }
 
 std::unique_ptr<HostInput>
-HostInput::make(std::function<bool()>)
+HostInput::make(const Guest &)
 {
     return std::make_unique<HaikuInput>();
 }

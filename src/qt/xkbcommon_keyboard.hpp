@@ -16,3 +16,5 @@ extern void *xkbcommon_keymap;
 void         xkbcommon_init(struct xkb_keymap *keymap);
 void         xkbcommon_close();
 uint16_t     xkbcommon_translate(uint32_t keycode);
+/* The same, saying nothing of a key it doesn't know */
+uint16_t     xkbcommon_lookup(uint32_t keycode);

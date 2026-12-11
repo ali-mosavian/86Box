@@ -8,9 +8,10 @@
  *
  *          This computer's own side of the guest's input, one for each
  *          platform: the scan code a window key event stands for, whether
- *          a source of the platform's own sends the keys instead, who gets
- *          the desktop's shortcuts, and the wheel's units. The machine's
- *          input (EmulatorInput) asks it; each platform's file makes it.
+ *          a source of the platform's own sends the keys instead, from a
+ *          thread of its own, who gets the desktop's shortcuts, and the
+ *          wheel's units. The machine's input (EmulatorInput) asks it;
+ *          each platform's file makes it.
  *
  * Authors: Ali Mosavian
  *
@@ -19,11 +20,16 @@
 #ifndef QT_MACHINE_HOSTINPUT_HPP
 #define QT_MACHINE_HOSTINPUT_HPP
 
+#include <QKeySequence>
+#include <QList>
 #include <QPoint>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+
+#include "qt_machine_keys.hpp"
 
 class QKeyEvent;
 class QWindow;
@@ -39,17 +45,37 @@ public:
         bool tap = false;
     };
 
+    /* The guest's side, for a source that sends keys itself */
+    struct Guest {
+        /* Whether the keys are the guest's now: one of the machine's
+           screens has the keyboard, in the window in front, and the machine
+           takes keys. Any thread may ask. */
+        std::function<bool()> hasKeyboard;
+        /* The guest's keyboard and how keys reach it */
+        KeyboardPort             *keyboard = nullptr;
+        std::function<KeyRules()> rules;
+    };
+
     virtual ~HostInput() = default;
 
-    /* This platform's. guestHasKeyboard says whether the keys are the
-       guest's now: one of the machine's screens has the keyboard, in the
-       window in front, and the machine takes keys. */
-    static std::unique_ptr<HostInput> make(std::function<bool()> guestHasKeyboard);
+    /* This platform's */
+    static std::unique_ptr<HostInput> make(const Guest &guest);
+    /* Held while keys go to the emulator, so they go from one thread at a
+       time */
+    static std::mutex &keyLock();
 
     virtual Key key(const QKeyEvent *event) = 0;
-    /* Whether a source of the platform's own sends the guest its keys, so
-       the window's key events only drive the app's commands */
-    virtual bool sendsKeys() const { return false; }
+    /* Whether a source of the platform's own sent the guest this key, so
+       the window's key event only drives the app's commands */
+    virtual bool sendsKey(const QKeyEvent *event) const
+    {
+        (void) event;
+        return false;
+    }
+    /* The window's commands, which a source of the platform's own keeps
+       from the guest; again when the machine's screen gets the keyboard,
+       as the layout may have changed */
+    virtual void setCommands(const QList<QKeySequence> &commands) { (void) commands; }
     /* Keys such as Alt+Tab go to the machine's window, or to this computer */
     virtual void takeSystemKeys(QWindow *window, bool take)
     {

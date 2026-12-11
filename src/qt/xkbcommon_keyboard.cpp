@@ -210,14 +210,15 @@ xkbcommon_close()
 }
 
 uint16_t
-xkbcommon_translate(uint32_t keycode)
+xkbcommon_lookup(uint32_t keycode)
 {
     const char *key_name = xkb_keymap_key_get_name(xkbcommon_keymap, keycode);
 
     /* If XKB doesn't know the key name for this keycode, assume an unnamed Ixxx key.
        This is useful for older XKB versions with an incomplete evdev keycode map. */
     auto key_name_s = key_name ? std::string(key_name) : QString("I%1").arg(keycode).toStdString();
-    auto ret        = xkb_keycodes[key_name_s];
+    auto found      = xkb_keycodes.find(key_name_s);
+    uint16_t ret    = (found != xkb_keycodes.end()) ? found->second : 0;
 
     /* Observed with multimedia keys on Windows VcXsrv. */
     if (!ret && (key_name_s.length() == 3) && (key_name_s[0] == 'I') && IS_HEX_DIGIT(key_name_s[1]) && IS_HEX_DIGIT(key_name_s[2]))
@@ -227,12 +228,17 @@ xkbcommon_translate(uint32_t keycode)
     if (!ret && (key_name_s.length() >= 2) && (key_name_s[0] == 'I') && IS_DEC_DIGIT(key_name_s[1]))
         ret = evdev_translate(stoi(key_name_s.substr(1)) - 8);
 
+    return ret;
+}
+
+uint16_t
+xkbcommon_translate(uint32_t keycode)
+{
+    const uint16_t ret = xkbcommon_lookup(keycode);
+
     if (!ret)
-        qWarning() << "XKB Keyboard: Unknown key" << QString::number(keycode, 16) << QString::fromStdString(key_name_s);
-#if 0
-    else
-        qInfo() << "XKB Keyboard: Key" << QString::number(keycode, 16) << QString::fromStdString(key_name_s) << "scancode" << QString::number(ret, 16);
-#endif
+        qWarning() << "XKB Keyboard: Unknown key" << QString::number(keycode, 16)
+                   << xkb_keymap_key_get_name(xkbcommon_keymap, keycode);
 
     return ret;
 }
