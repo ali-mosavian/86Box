@@ -94,9 +94,16 @@ flush_texture_cache(UNUSED(voodoo_t *voodoo), UNUSED(uint32_t dirty_addr), UNUSE
 {
 }
 
+/* A register write the FIFO runs does nothing here but a swap at a retrace, which waits for it as the chip's does. */
 void
-voodoo_reg_writel(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv))
+voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 {
+    voodoo_t *voodoo = (voodoo_t *) priv;
+
+    if (((addr & 0x3fc) == SST_swapbufferCMD) && (val & 1)) {
+        voodoo->swap_pending = 1;
+        voodoo_wait_for_swap_complete(voodoo);
+    }
 }
 
 void
@@ -2455,6 +2462,21 @@ fifo_events_destroy(voodoo_t *voodoo)
     thread_close_mutex(voodoo->fifo_mutex);
 }
 
+static void
+fifo_thread_start(voodoo_t *voodoo)
+{
+    voodoo->fifo_thread_run = 1;
+    voodoo->fifo_thread     = thread_create(voodoo_fifo_thread, voodoo);
+}
+
+static void
+fifo_thread_stop(voodoo_t *voodoo)
+{
+    voodoo->fifo_thread_run = 0;
+    thread_set_event(voodoo->wake_fifo_thread);
+    thread_wait(voodoo->fifo_thread);
+}
+
 /* Runs a packet's words through the first or the second command FIFO on the FIFO's own thread, until the thread has
    read them and gone idle, however long a busy host keeps it from running. */
 static void
@@ -2467,8 +2489,7 @@ run_cmdfifo(voodoo_t *voodoo, int second, const uint32_t *packet, uint32_t words
     voodoo->cmdfifo_depth_wr_2                            = second ? words : 0;
     voodoo->cmdfifo_enabled                               = !second;
     voodoo->cmdfifo_enabled_2                             = second;
-    voodoo->fifo_thread_run                               = 1;
-    voodoo->fifo_thread                                   = thread_create(voodoo_fifo_thread, voodoo);
+    fifo_thread_start(voodoo);
     thread_set_event(voodoo->wake_fifo_thread);
     for (int waited = 0; waited < 20000; waited++) {
         const struct timespec a_millisecond = { 0, 1000000 };
@@ -2477,10 +2498,45 @@ run_cmdfifo(voodoo_t *voodoo, int second, const uint32_t *packet, uint32_t words
             break;
         nanosleep(&a_millisecond, NULL);
     }
-    voodoo->fifo_thread_run = 0;
-    thread_set_event(voodoo->wake_fifo_thread);
-    thread_wait(voodoo->fifo_thread);
+    fifo_thread_stop(voodoo);
     voodoo->cmdfifo_enabled = voodoo->cmdfifo_enabled_2 = 0;
+}
+
+/* Without chip time a guest that reads again without writing in between waits on the chip: the FIFO thread, idle as it
+   batches writes, runs what it holds first, and the read finds the chip idle. Glide's sst1InitResetTmus polls status a
+   hundred times after its last writes and needs it idle. A read right after a write does not wait, nor one while the
+   thread waits on a swap's retrace, which only the guest's time brings. */
+static void
+check_untimed_reads_catch_up(voodoo_t *voodoo)
+{
+    fifo_events_create(voodoo);
+    voodoo->swap_mutex  = thread_create_mutex();
+    voodoo->chip_timing = 0;
+    fifo_thread_start(voodoo);
+
+    voodoo_queue_command(voodoo, FIFO_WRITEL_REG | SST_fogColor, 0x123456);
+    voodoo_chip_time(voodoo);
+    if (!voodoo_chip_busy(voodoo))
+        fail("untimed: a read right after a write finds it queued");
+    voodoo_chip_time(voodoo);
+    if (voodoo_chip_busy(voodoo) || (voodoo->fifo_read_idx != voodoo->fifo_write_idx))
+        fail("untimed: a read again without a write finds the write run and the chip idle");
+
+    voodoo_queue_command(voodoo, FIFO_WRITEL_REG | SST_swapbufferCMD, 1); /* at the next retrace */
+    voodoo_chip_time(voodoo);
+    voodoo_chip_time(voodoo);
+    if (!voodoo->swap_pending || !voodoo_chip_busy(voodoo))
+        fail("untimed: a read again leaves the FIFO thread waiting on a swap's retrace, busy");
+    voodoo->flush = 1; /* the swap is made at once */
+    thread_set_event(voodoo->wake_fifo_thread);
+    fifo_thread_stop(voodoo);
+    voodoo->flush         = 0;
+    voodoo->swaps_written = voodoo->swaps_shown;
+
+    thread_close_mutex(voodoo->swap_mutex);
+    voodoo->swap_mutex = NULL;
+    fifo_events_destroy(voodoo);
+    voodoo->fifo_write_idx = voodoo->fifo_read_idx = 0;
 }
 
 /* The FIFO draws a host blit's rows that wait once it has run the writes it holds, with the blit short of its rows,
@@ -3735,6 +3791,7 @@ main(int argc, char **argv)
         check_banshee_line_source(voodoo);
         check_banshee_2d_costs(voodoo);
         check_answers_without_chip_time(voodoo);
+        check_untimed_reads_catch_up(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_centres(voodoo);
         check_banshee_stretch_launch(voodoo);

@@ -549,6 +549,7 @@ typedef struct voodoo_t {
     int             chip_timing;
     int             retraces;
     int             swap_interval;
+    uint32_t        queued_at_read; /* the PCI FIFO entries and command FIFO words queued at the guest's last read */
     voodoo_timing_t timing;
     uint32_t        cmdfifo_published[2];
     uint32_t        clock_hz;       /* the core clock */

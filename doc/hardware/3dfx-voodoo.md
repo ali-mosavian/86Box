@@ -616,6 +616,15 @@ once more retraces than its interval have passed since the last one
 shown. The host then spends what it did without the model, but a
 game's speed depends on the host again.
 
+An idle FIFO thread waits 100 us before it runs new writes, to batch
+the ones that follow. A guest that reads again without writing in
+between is waiting on the chip, which would have run them by then, so
+the read has the thread run them first. It does not wait while the
+thread waits on a swap's retrace or on the rest of a packet. Glide's
+`sst1InitResetTmus` needs this: it polls status 100 times after its
+last writes and fails Voodoo Graphics' init if the chip is still
+busy. Before this, whether it passed depended on the host.
+
 - A word arrives when the guest wrote it; writes within 1 us of a
   burst's first share its time. The FIFO hands a word over a clock.
 - A command runs on the engine after the ones before it: a triangle a

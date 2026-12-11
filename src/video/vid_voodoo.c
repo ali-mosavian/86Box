@@ -1840,7 +1840,7 @@ static const device_config_t voodoo_config[] = {
     },
     VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
-    // clang-format on
+  // clang-format on
 };
 
 const device_t voodoo_device = {
