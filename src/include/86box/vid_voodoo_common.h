@@ -528,15 +528,18 @@ typedef struct voodoo_t {
 
     ATOMIC_UINT cmd_status, cmd_status_2;
 
-    /* The command FIFOs' words as sequence numbers that never reset: made fetchable by the CPU thread, fetched by
-       the FIFO thread, and whether the FIFO thread waits for more of a packet with all of them fetched. */
-    uint32_t    cmdfifo_published[2];
+    /* The command FIFOs' words as sequence numbers that never reset: fetched by the FIFO thread, made fetchable by
+       the CPU thread (on the far side of timing, so the two threads write apart), and whether the FIFO thread waits
+       for more of a packet with all of them fetched. */
     ATOMIC_UINT cmdfifo_fetched[2];
     ATOMIC_INT  cmdfifo_waiting[2];
+    uint32_t    cmdfifo_untold[2]; /* words fetched, timing not yet told of: see voodoo_cmdfifo_tell() */
 
     /* Chip time: what the guest reads follows the chip's clock, timing's schedule of what the FIFO thread decodes. */
     voodoo_timing_t timing;
+    uint32_t        cmdfifo_published[2];
     uint32_t        clock_hz;       /* the core clock */
+    uint64_t        clock_usec;     /* TIMER_USEC the chip's rates were taken at */
     event_t        *timing_event;   /* the FIFO thread published units, for a CPU thread waiting on them */
     ATOMIC_INT      timing_waiting; /* a CPU thread waits on timing_event */
 

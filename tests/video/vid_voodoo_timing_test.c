@@ -46,7 +46,7 @@ static void
 word(voodoo_timing_t *t, int source, uint32_t seq, uint64_t tsc, int clocks)
 {
     voodoo_timing_arrive(t, source, seq, tsc);
-    voodoo_timing_take(t, source, seq, seq * 4);
+    voodoo_timing_take(t, source, seq, seq * 4, 1);
     if (clocks >= 0)
         voodoo_timing_charge(t, (uint32_t) clocks);
     voodoo_timing_publish(t);
@@ -80,6 +80,44 @@ test_words(void)
     voodoo_timing_close(&t);
 }
 
+/* A command FIFO packet's words told at once take the FIFO as long as told one at a time: the unit holds them all, and
+   its read pointer is the one after the last. */
+static void
+test_words_at_once(void)
+{
+    voodoo_timing_t one;
+    voodoo_timing_t all;
+
+    start(&one);
+    start(&all);
+    voodoo_timing_arrive(&one, VOODOO_TIMING_CMDFIFO0, 4, 100);
+    voodoo_timing_arrive(&all, VOODOO_TIMING_CMDFIFO0, 4, 100);
+    for (uint32_t seq = 1; seq <= 4; seq++)
+        voodoo_timing_take(&one, VOODOO_TIMING_CMDFIFO0, seq, seq * 4, 1);
+    voodoo_timing_take(&all, VOODOO_TIMING_CMDFIFO0, 4, 16, 4);
+    voodoo_timing_charge(&one, 50);
+    voodoo_timing_charge(&all, 50);
+    voodoo_timing_publish(&one);
+    voodoo_timing_publish(&all);
+    for (uint64_t tsc = 130; tsc <= 650; tsc += 10) {
+        at(&one, tsc);
+        at(&all, tsc);
+        expect("words at once", "taken", all.taken[VOODOO_TIMING_CMDFIFO0], one.taken[VOODOO_TIMING_CMDFIFO0]);
+        expect("words at once", "read pointer", all.rdptr[VOODOO_TIMING_CMDFIFO0], one.rdptr[VOODOO_TIMING_CMDFIFO0]);
+        expect("words at once", "busy", voodoo_timing_busy(&all), voodoo_timing_busy(&one));
+        if (tsc == 130)
+            expect("words at once", "taken at 130", all.taken[VOODOO_TIMING_CMDFIFO0], 0);
+        if (tsc == 140) {
+            expect("words at once", "taken at 140", all.taken[VOODOO_TIMING_CMDFIFO0], 4);
+            expect("words at once", "read pointer at 140", all.rdptr[VOODOO_TIMING_CMDFIFO0], 16);
+        }
+        if (tsc == 640)
+            expect("words at once", "busy at 640", voodoo_timing_busy(&all), 0);
+    }
+    voodoo_timing_close(&one);
+    voodoo_timing_close(&all);
+}
+
 /* Writes close together share their burst's first time; a later write starts a burst of its own. */
 static void
 test_window(void)
@@ -90,9 +128,9 @@ test_window(void)
     voodoo_timing_arrive(&t, VOODOO_TIMING_PCI, 1, 100);
     voodoo_timing_arrive(&t, VOODOO_TIMING_PCI, 2, 103);
     voodoo_timing_arrive(&t, VOODOO_TIMING_PCI, 3, 104);
-    voodoo_timing_take(&t, VOODOO_TIMING_PCI, 2, 0);
+    voodoo_timing_take(&t, VOODOO_TIMING_PCI, 2, 0, 1);
     voodoo_timing_publish(&t);
-    voodoo_timing_take(&t, VOODOO_TIMING_PCI, 3, 0);
+    voodoo_timing_take(&t, VOODOO_TIMING_PCI, 3, 0, 1);
     voodoo_timing_publish(&t);
     at(&t, 110);
     expect("window", "taken at 110", t.taken[VOODOO_TIMING_PCI], 2);
@@ -131,7 +169,7 @@ static void
 swap_word(voodoo_timing_t *t, uint32_t seq, uint64_t tsc, int flags, int interval)
 {
     voodoo_timing_arrive(t, VOODOO_TIMING_PCI, seq, tsc);
-    voodoo_timing_take(t, VOODOO_TIMING_PCI, seq, 0);
+    voodoo_timing_take(t, VOODOO_TIMING_PCI, seq, 0, 1);
     voodoo_timing_swap(t, flags, interval);
     voodoo_timing_publish(t);
 }
@@ -241,7 +279,7 @@ static const script_t script[] = {
 static void
 script_word(voodoo_timing_t *t, uint32_t i)
 {
-    voodoo_timing_take(t, VOODOO_TIMING_PCI, i + 1, 0);
+    voodoo_timing_take(t, VOODOO_TIMING_PCI, i + 1, 0, 1);
     if (script[i].swap)
         voodoo_timing_swap(t, VOODOO_TIMING_SWAP_VSYNC, 0);
     else if (script[i].clocks >= 0)
@@ -333,10 +371,35 @@ test_pixels(void)
     expect("pixels", "half", voodoo_timing_triangle_pixels(x, y, half), 38);
 }
 
+/* A triangle wholly inside the clip rectangle, its edges on the sides included, counts as if unclipped, and one wholly
+   outside counts none; areas a half pixel over round up either way. */
+static void
+test_pixels_clip_sides(void)
+{
+    const int32_t x[3]       = { 0, 160, 0 };
+    const int32_t y[3]       = { 0, 0, 160 };
+    const int32_t sx[3]      = { 0, 48, 0 };
+    const int32_t sy[3]      = { 0, 0, 16 };
+    const int32_t around[4]  = { -4, 20, -4, 20 };
+    const int32_t edges[4]   = { 0, 10, 0, 10 };
+    const int32_t right[4]   = { 11, 30, 0, 10 };
+    const int32_t below[4]   = { 0, 10, 11, 30 };
+    const int32_t through[4] = { 0, 2, 0, 2 };
+
+    expect("pixels", "around", voodoo_timing_triangle_pixels(x, y, around), 50);
+    expect("pixels", "on its edges", voodoo_timing_triangle_pixels(x, y, edges), 50);
+    expect("pixels", "right of", voodoo_timing_triangle_pixels(x, y, right), 0);
+    expect("pixels", "below", voodoo_timing_triangle_pixels(x, y, below), 0);
+    expect("pixels", "a half over", voodoo_timing_triangle_pixels(sx, sy, NULL), 2);
+    expect("pixels", "a half over, clipped around", voodoo_timing_triangle_pixels(sx, sy, around), 2);
+    expect("pixels", "a half over, clipped through", voodoo_timing_triangle_pixels(sx, sy, through), 1);
+}
+
 int
 main(void)
 {
     test_words();
+    test_words_at_once();
     test_window();
     test_engine();
     test_swap();
@@ -345,6 +408,7 @@ main(void)
     test_order();
     test_blocks();
     test_pixels();
+    test_pixels_clip_sides();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? 1 : 0;

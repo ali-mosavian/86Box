@@ -81,17 +81,17 @@ voodoo_timing_close(voodoo_timing_t *timing)
 
 /* The FIFO's side. Whichever thread runs the FIFO calls these, under its lock, so they run one at a time. */
 
-/* A word of a source enters the chip: seq is the source's sequence number after it, rdptr a command FIFO's read
-   pointer after it. A unit holds the words of one source. */
+/* Words of a source enter the chip: seq is the source's sequence number after the last of them, rdptr a command FIFO's
+   read pointer after it. A unit holds the words of one source; they may be told one at a time or many at once. */
 void
-voodoo_timing_take(voodoo_timing_t *timing, int source, uint32_t seq, uint32_t rdptr)
+voodoo_timing_take(voodoo_timing_t *timing, int source, uint32_t seq, uint32_t rdptr, uint32_t words)
 {
     if (timing->building && timing->unit.words && timing->unit.source != source)
         voodoo_timing_publish(timing);
     timing->unit.source = (uint8_t) source;
     timing->unit.seq    = seq;
     timing->unit.rdptr  = rdptr;
-    timing->unit.words++;
+    timing->unit.words += words;
     timing->last_seq[source] = seq;
     timing->building         = 1;
 }
@@ -137,7 +137,7 @@ voodoo_timing_publish(voodoo_timing_t *timing)
     memset(&timing->unit, 0, sizeof(voodoo_timing_unit_t));
     timing->unit.source = unit->source;
     timing->building    = 0;
-    atomic_fetch_add_explicit(&timing->produced, 1, memory_order_release);
+    atomic_store_explicit(&timing->produced, ++timing->published, memory_order_release);
 }
 
 /* The CPU thread's. */
@@ -411,25 +411,71 @@ clip_side(double *x, double *y, int n, int axis, double bound, double sign)
     return out;
 }
 
-/* A triangle's pixels as its area: what the engine draws a pixel a clock. clip holds left, right, top and bottom. */
+/* The least and greatest of three coordinates. */
+static int32_t
+min3(const int32_t v[3])
+{
+    const int32_t m = (v[0] < v[1]) ? v[0] : v[1];
+
+    return (m < v[2]) ? m : v[2];
+}
+
+static int32_t
+max3(const int32_t v[3])
+{
+    const int32_t m = (v[0] > v[1]) ? v[0] : v[1];
+
+    return (m > v[2]) ? m : v[2];
+}
+
+/* Where a triangle lies against a clip rectangle's sides: -1 wholly outside one of them, 1 wholly inside all of
+   them, 0 across one. Vertices are in 12.4 fixed point, the sides in pixels. */
+static int
+clip_side_of(const int32_t x[3], const int32_t y[3], const int32_t *clip)
+{
+    const int32_t lo_x   = min3(x);
+    const int32_t hi_x   = max3(x);
+    const int32_t lo_y   = min3(y);
+    const int32_t hi_y   = max3(y);
+    const int64_t left   = (int64_t) clip[0] * 16;
+    const int64_t right  = (int64_t) clip[1] * 16;
+    const int64_t top    = (int64_t) clip[2] * 16;
+    const int64_t bottom = (int64_t) clip[3] * 16;
+
+    if (hi_x < left || lo_x > right || hi_y < top || lo_y > bottom)
+        return -1;
+    return (lo_x >= left && hi_x <= right && lo_y >= top && hi_y <= bottom) ? 1 : 0;
+}
+
+/* A triangle's pixels as its area: what the engine draws a pixel a clock. clip holds left, right, top and bottom.
+   Most triangles lie wholly inside the clip rectangle or wholly outside it, and take their area straight from the
+   vertices: twice the area in 1/256 pixels is an integer, rounded as the clipped polygon's is. */
 uint32_t
 voodoo_timing_triangle_pixels(const int32_t x[3], const int32_t y[3], const int32_t *clip)
 {
-    double px[8];
-    double py[8];
-    double area = 0.0;
-    int    n    = 3;
+    const int side = clip ? clip_side_of(x, y, clip) : 1;
+    double    px[8];
+    double    py[8];
+    double    area = 0.0;
+    int       n    = 3;
 
+    if (side < 0)
+        return 0;
+    if (side > 0) {
+        int64_t twice = (int64_t) (x[1] - x[0]) * (y[2] - y[0]) - (int64_t) (x[2] - x[0]) * (y[1] - y[0]);
+
+        if (twice < 0)
+            twice = -twice;
+        return (uint32_t) ((twice + 256) / 512);
+    }
     for (int i = 0; i < 3; i++) {
         px[i] = x[i] / 16.0;
         py[i] = y[i] / 16.0;
     }
-    if (clip) {
-        n = clip_side(px, py, n, 0, clip[0], 1.0);
-        n = clip_side(px, py, n, 0, clip[1], -1.0);
-        n = clip_side(px, py, n, 1, clip[2], 1.0);
-        n = clip_side(px, py, n, 1, clip[3], -1.0);
-    }
+    n = clip_side(px, py, n, 0, clip[0], 1.0);
+    n = clip_side(px, py, n, 0, clip[1], -1.0);
+    n = clip_side(px, py, n, 1, clip[2], 1.0);
+    n = clip_side(px, py, n, 1, clip[3], -1.0);
     for (int i = 0; i < n; i++) {
         const int j = (i + 1) % n;
 

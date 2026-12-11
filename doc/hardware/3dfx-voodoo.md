@@ -632,6 +632,10 @@ model to the guest's time stamp counter before it answers.
   decoded could change the answer, so the answers are the same on any
   host. An idle answer waits for the render threads too, so the guest
   then reads what it drew.
+- The FIFO thread tells the model a packet's words at once, and most
+  triangles' areas come straight from their vertices. In a 3DMark2000
+  run on a Voodoo3 the model costs the FIFO thread about 10 s of host
+  CPU, and the CPU thread about 50 cycles a status read.
 
 The busy bits used to clear once the host's threads had drawn, and the
 swap count followed the host's display thread. Quake III on a Voodoo3

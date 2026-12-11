@@ -93,14 +93,24 @@ typedef struct voodoo_timing_log_t {
 #define VOODOO_TIMING_VSYNCS 16
 #define VOODOO_TIMING_SWAPS  8
 
+/* A host cache line. The two threads' fields keep this far apart, so that neither thread's writes take the line the
+   other works in: the CPU thread advances at every status read, the FIFO's side publishes a unit a command. */
+#define VOODOO_TIMING_APART 64
+
 typedef struct voodoo_timing_t {
+    char apart_before[VOODOO_TIMING_APART];
+
     /* The FIFO's side: whichever thread runs the FIFO, under its lock. */
     voodoo_timing_unit_t   unit; /* the unit under way */
     int                    building;
     uint32_t               last_seq[VOODOO_TIMING_SOURCES];
     voodoo_timing_block_t *tail;
     uint32_t               tail_index;
-    _Atomic uint32_t       produced; /* units published */
+    uint32_t               published; /* units published; one thread at a time writes produced */
+
+    char             apart_fifo[VOODOO_TIMING_APART];
+    _Atomic uint32_t produced; /* units published, as the CPU thread reads them */
+    char             apart_produced[VOODOO_TIMING_APART];
 
     /* The CPU thread's. */
     voodoo_timing_cursor_t schedule; /* the next unit to schedule */
@@ -132,13 +142,15 @@ typedef struct voodoo_timing_t {
     uint32_t seen;   /* the units published by the last advance; what the answers at now come from */
     uint64_t period; /* a chip clock */
     uint64_t window; /* writes this close in time share an arrival */
+
+    char apart_after[VOODOO_TIMING_APART];
 } voodoo_timing_t;
 
 void voodoo_timing_init(voodoo_timing_t *timing);
 void voodoo_timing_close(voodoo_timing_t *timing);
 
 /* The FIFO's side. */
-void voodoo_timing_take(voodoo_timing_t *timing, int source, uint32_t seq, uint32_t rdptr);
+void voodoo_timing_take(voodoo_timing_t *timing, int source, uint32_t seq, uint32_t rdptr, uint32_t words);
 void voodoo_timing_charge(voodoo_timing_t *timing, uint32_t clocks);
 void voodoo_timing_swap(voodoo_timing_t *timing, int flags, int interval);
 void voodoo_timing_publish(voodoo_timing_t *timing);
