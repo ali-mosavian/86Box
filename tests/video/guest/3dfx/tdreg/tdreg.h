@@ -68,5 +68,6 @@ extern const suite_t suite_pci;
 extern const suite_t suite_init;
 extern const suite_t suite_2d;
 extern const suite_t suite_2dfifo;
+extern const suite_t suite_timing;
 
 #endif

@@ -1,7 +1,8 @@
 /* dos.h: the runtime of the DOS guest programs, freestanding C under DOS/32A built by clang and JWlink (build.sh).
    It gives a program what a register-level test needs and no more: the command line, DOS files, port I/O, PCI
-   configuration space, physical memory mapped through DPMI, a bump allocator, formatted text and a log that also
-   goes to the emulator's debug port E9h. A program defines main; start.asm and dos_start call it. */
+   configuration space, physical memory mapped through DPMI, the time-stamp counter's rate, a bump allocator,
+   formatted text and a log that also goes to the emulator's debug port E9h. A program defines main; start.asm and
+   dos_start call it. */
 #ifndef GUEST_DOS_H
 #define GUEST_DOS_H
 
@@ -91,6 +92,9 @@ rdtsc(void)
     __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
     return ((uint64_t) hi << 32) | lo;
 }
+
+/* The time-stamp counter's rate in kHz, measured against the PIT. */
+uint32_t dos_tsc_khz(void);
 
 /* Text: %d %i %u %x %X %c %s %%, with '-', '0', a width and, for %s, a precision. */
 int fmt(char *buf, size_t n, const char *f, ...) __attribute__((format(printf, 3, 4)));

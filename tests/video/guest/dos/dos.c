@@ -1,5 +1,5 @@
 /* dos.c: the runtime's DOS, DPMI and PCI side (dos.h): the start after start.asm, the command line, files,
-   physical mappings, the arena and configuration space. DOS/32A runs the program flat from linear 0, takes DOS's
+   physical mappings, the arena, configuration space and the time-stamp counter's rate. DOS/32A runs the program flat from linear 0, takes DOS's
    file calls with 32-bit pointers and passes DPMI's (int 31h) to its host. */
 #include "dos.h"
 
@@ -172,4 +172,45 @@ dos_alloc(size_t n)
         return NULL;
     arena_used = at + n;
     return arena + at;
+}
+
+/* The time-stamp counter's rate in kHz against PIT channel 2, 1193182 Hz: counted down once from FFFFh in mode 0 for
+   about 50 ms, the speaker's gate open and its output off (port 61h bits 0 and 1). In 32 bits, for a counter up to
+   3.5 GHz. */
+#define PIT_HZ    1193182u
+#define PIT_TICKS 59659u /* 50 ms */
+
+static uint16_t
+pit2_count(void)
+{
+    uint8_t lo;
+
+    outb(0x43, 0x80); /* latch channel 2 */
+    lo = inb(0x42);
+    return (uint16_t) (lo | (inb(0x42) << 8));
+}
+
+uint32_t
+dos_tsc_khz(void)
+{
+    const uint8_t speaker = inb(0x61);
+    uint16_t      count;
+    uint32_t      cycles;
+    uint32_t      ticks;
+    uint64_t      start;
+
+    outb(0x61, (uint8_t) ((speaker & ~0x02) | 0x01));
+    outb(0x43, 0xb0); /* channel 2, low then high byte, mode 0 */
+    outb(0x42, 0xff);
+    outb(0x42, 0xff);
+    while (pit2_count() == 0xffff) /* counting starts a PIT clock after the load */
+        ;
+    start = rdtsc();
+    do
+        count = pit2_count();
+    while (0xfffeu - count < PIT_TICKS);
+    cycles = (uint32_t) (rdtsc() - start);
+    outb(0x61, speaker);
+    ticks = 0xfffeu - count;
+    return (cycles / ticks) * PIT_HZ / 1000u + (cycles % ticks) * (PIT_HZ / 1000u) / ticks;
 }

@@ -25,4 +25,19 @@ void voodoo_wake_fifo_threads(voodoo_set_t *set, voodoo_t *voodoo);
 void voodoo_wait_for_swap_complete(voodoo_t *voodoo);
 void voodoo_fifo_thread(void *param);
 
+void     voodoo_chip_set_clock(voodoo_t *voodoo, uint32_t hz);
+void     voodoo_chip_time_init(voodoo_t *voodoo);
+void     voodoo_chip_time_close(voodoo_t *voodoo);
+void     voodoo_chip_publish(voodoo_t *voodoo);
+void     voodoo_chip_swap(voodoo_t *voodoo, int vsync, int interval);
+void     voodoo_cmdfifo_publish(voodoo_t *voodoo, int f, uint32_t words);
+void     voodoo_cmdfifo_set_depth(voodoo_t *voodoo, int f, uint32_t depth);
+void     voodoo_chip_time(voodoo_t *voodoo);
+int      voodoo_chip_retrace(voodoo_t *voodoo);
+uint32_t voodoo_chip_fifo_entries(const voodoo_t *voodoo);
+uint32_t voodoo_chip_swaps_pending(const voodoo_t *voodoo);
+uint32_t voodoo_chip_cmdfifo_taken(const voodoo_t *voodoo, int f);
+uint32_t voodoo_chip_cmdfifo_rdptr(const voodoo_t *voodoo, int f);
+void     voodoo_chip_cmdfifo_set_rdptr(voodoo_t *voodoo, int f, uint32_t rdptr);
+
 #endif /*VIDEO_VOODOO_FIFO_H*/

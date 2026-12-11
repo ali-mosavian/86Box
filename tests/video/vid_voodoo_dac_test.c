@@ -76,11 +76,28 @@ check_pll(void)
     expect("ICS5342 f1", dac.read, 0x55);
 }
 
+/* A PLL's frequency, 14.318 MHz times (M + 2) / ((N1 + 2) * 2^N2): CLK1, fA, as Glide's sst1InitSetGrxClk programs it
+   for the graphics clock, low byte M, then N1 in bits 4:0 and N2 in bits 6:5. */
+static void
+check_pll_frequency(void)
+{
+    voodoo_dac_t dac;
+
+    memset(&dac, 0, sizeof(dac));
+    expect("an unset graphics clock", voodoo_dac_grx_hz(&dac), 0);
+    voodoo_dac_access(&dac, (4 << 8) | VOODOO_DAC_GRX_PLL);
+    voodoo_dac_access(&dac, (5 << 8) | 40);
+    voodoo_dac_access(&dac, (5 << 8) | (1 << 5) | 4);
+    expect("fA at M 40, N1 4, N2 1: 50.11 MHz", voodoo_dac_grx_hz(&dac), 50113644);
+    expect("f0 unset: 14.32 MHz", (uint32_t) voodoo_dac_pll_hz(&dac, VOODOO_DAC_PIXEL_PLL), 14318184);
+}
+
 int
 main(void)
 {
     check_register_read();
     check_pll();
+    check_pll_frequency();
     printf("%d failures\n", failures);
     return failures != 0;
 }

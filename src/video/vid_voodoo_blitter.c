@@ -155,6 +155,11 @@ v2_other_boards_row(const voodoo_t *voodoo, int y)
     return SLI_ENABLED && (((voodoo->initEnable & INITENABLE_SLI_MASTER_SLAVE) != 0) == !(y & 1));
 }
 
+/* The engine's clocks for a blit's pixels (Voodoo2 r1.16's performance table and 5.47): a pixel a clock filled or
+   from the CPU, a pixel every 2 clocks screen to screen, and 16 a clock by SGRAM fill. */
+#define V2_CLOCKS_SCREEN_PIXEL  2
+#define V2_SGRAM_PIXELS_A_CLOCK 16
+
 void
 voodoo_v2_blit_start(voodoo_t *voodoo)
 {
@@ -191,6 +196,7 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
             op.order = GFX3D_BLIT_WALKED;
             v2_blit_mix(voodoo, &op);
             voodoo_gfx3d_blit(voodoo, &op);
+            voodoo_timing_charge(&voodoo->timing, V2_CLOCKS_SCREEN_PIXEL * (uint32_t) ((size_x + 1) * (size_y + 1)));
             break;
 
         case BLIT_COMMAND_CPU_TO_SCREEN:
@@ -204,6 +210,7 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
             if (!SLI_ENABLED) {
                 voodoo_gfx3d_rect(&r, voodoo->bltDstX, x_dir, size_x, voodoo->bltDstY & 0x7ff, y_dir, size_y + 1);
                 voodoo_gfx3d_blit(voodoo, &op);
+                voodoo_timing_charge(&voodoo->timing, (uint32_t) (size_x * (size_y + 1)));
                 break;
             }
             op.clip_top    = INT32_MIN; /* the clip rectangle's rows are the fill's, not the board's */
@@ -217,6 +224,7 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
                     continue;
                 voodoo_gfx3d_rect(&r, voodoo->bltDstX, x_dir, size_x, dst_y >> 1, 1, 1);
                 voodoo_gfx3d_blit(voodoo, &op);
+                voodoo_timing_charge(&voodoo->timing, (uint32_t) size_x);
             }
             break;
 
@@ -233,6 +241,7 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
             op.rect_count       = 1;
             voodoo_gfx3d_rect(&r, 0, 1, 4096 / 2, voodoo->bltDstY & 0x3ff, 1, (voodoo->bltSizeY & 0x3ff) + 1);
             voodoo_gfx3d_blit(voodoo, &op);
+            voodoo_timing_charge(&voodoo->timing, ((voodoo->bltSizeY & 0x3ff) + 1) * (4096 / 2) / V2_SGRAM_PIXELS_A_CLOCK);
             break;
 
         default:
@@ -323,6 +332,7 @@ voodoo_v2_blit_flush(voodoo_t *voodoo)
     op.rects      = &r;
     op.rect_count = 1;
     voodoo_gfx3d_blit(voodoo, &op);
+    voodoo_timing_charge(&voodoo->timing, (uint32_t) held);
 }
 
 /* A word of a CPU-to-screen blit: its pixels join the row under way, which is drawn as one blit when it ends; a row

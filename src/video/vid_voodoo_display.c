@@ -35,6 +35,7 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_display.h>
+#include <86box/vid_voodoo_fifo.h>
 #include <86box/vid_voodoo_regs.h>
 #include <86box/vid_voodoo_render.h>
 #include <86box/vid_voodoo_scanout.h>
@@ -60,10 +61,7 @@ voodoodisp_log(const char *fmt, ...)
 void
 voodoo_pixelclock_update(voodoo_t *voodoo)
 {
-    int    m  = (voodoo->dac.pll[0] & 0x7f) + 2;
-    int    n1 = ((voodoo->dac.pll[0] >> 8) & 0x1f) + 2;
-    int    n2 = ((voodoo->dac.pll[0] >> 13) & 0x07);
-    float  t  = (14318184.0 * ((float) m / (float) n1)) / (float) (1 << n2);
+    float  t = (float) voodoo_dac_pll_hz(&voodoo->dac, VOODOO_DAC_PIXEL_PLL);
     double clock_const;
     int    line_length;
 
@@ -536,10 +534,8 @@ voodoo_callback(void *priv)
     }
 skip_draw:
     if (voodoo->line == voodoo->v_disp) {
-#if 0
-        voodoodisp_log("retrace %i %i %08x %i\n", voodoo->retrace_count, voodoo->swap_interval, voodoo->swap_offset, voodoo->swap_pending);
-#endif
-        voodoo->retrace_count++;
+        const int swap_due = voodoo_chip_retrace(voodoo);
+
         voodoo_retrace_drawing(voodoo);
         if (voodoo_flip_due(voodoo, &flip_offset)) {
             voodoo->front_offset = flip_offset;
@@ -551,19 +547,15 @@ skip_draw:
 
                 thread_wait_mutex(voodoo->swap_mutex);
                 /*Only swap if both Voodoos are waiting for buffer swap*/
-                if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval) && voodoo_1->swap_pending && (voodoo_1->retrace_count > voodoo_1->swap_interval)) {
+                if (swap_due && voodoo_1->swap_pending && (int32_t) (voodoo_1->swaps_shown - voodoo_1->timing.swaps) < 0) {
                     memset(voodoo->dirty_line, 1, 1024);
-                    voodoo->retrace_count = 0;
-                    voodoo->front_offset  = voodoo->swap_offset;
-                    if (voodoo->swap_count > 0)
-                        voodoo->swap_count--;
+                    voodoo->front_offset = voodoo->swap_offset;
+                    voodoo->swaps_shown++;
                     voodoo->swap_pending = 0;
 
                     memset(voodoo_1->dirty_line, 1, 1024);
-                    voodoo_1->retrace_count = 0;
-                    voodoo_1->front_offset  = voodoo_1->swap_offset;
-                    if (voodoo_1->swap_count > 0)
-                        voodoo_1->swap_count--;
+                    voodoo_1->front_offset = voodoo_1->swap_offset;
+                    voodoo_1->swaps_shown++;
                     voodoo_1->swap_pending = 0;
                     thread_release_mutex(voodoo->swap_mutex);
 
@@ -577,15 +569,13 @@ skip_draw:
             }
         } else {
             thread_wait_mutex(voodoo->swap_mutex);
-            if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
+            if (swap_due) {
                 voodoo->front_offset = voodoo->swap_offset;
-                if (voodoo->swap_count > 0)
-                    voodoo->swap_count--;
+                voodoo->swaps_shown++;
                 voodoo->swap_pending = 0;
                 thread_release_mutex(voodoo->swap_mutex);
 
                 memset(voodoo->dirty_line, 1, 1024);
-                voodoo->retrace_count = 0;
                 thread_set_event(voodoo->wake_fifo_thread);
                 voodoo->frame_count++;
             } else

@@ -254,6 +254,7 @@ add_library(voodoo OBJECT
     vid_voodoo_scanout.c
     vid_voodoo_setup.c
     vid_voodoo_texture.c
+    vid_voodoo_timing.c
     vid_voodoo_vin.c
 )
 

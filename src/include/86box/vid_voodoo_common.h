@@ -18,6 +18,7 @@
 
 #include <86box/vid_voodoo_cfg.h>
 #include <86box/vid_voodoo_dac.h>
+#include <86box/vid_voodoo_timing.h>
 
 #ifdef CLAMP
 #    undef CLAMP
@@ -379,7 +380,8 @@ typedef struct voodoo_t {
     uint32_t tmuConfig;
 
     mutex_t *swap_mutex;
-    int      swap_count;
+    uint32_t swaps_written; /* swapbufferCMD writes, or Banshee's swapPending; less timing.swaps, the swaps pending */
+    uint32_t swaps_shown;   /* swaps the display has made */
 
     int        disp_buffer;
     int        draw_buffer;
@@ -448,8 +450,6 @@ typedef struct voodoo_t {
     int rd_count;
     int tex_count;
 
-    int      retrace_count;
-    int      swap_interval;
     uint32_t swap_offset;
     int      swap_pending;
     /* an immediate swap of a buffer gfx3d draws: shown from the next retrace, when its read-back lands; under
@@ -472,10 +472,6 @@ typedef struct voodoo_t {
     fifo_entry_t fifo[FIFO_SIZE];
     ATOMIC_INT   fifo_read_idx;
     ATOMIC_INT   fifo_write_idx;
-    ATOMIC_INT   cmd_read;
-    ATOMIC_INT   cmd_written;
-    ATOMIC_INT   cmd_written_fifo;
-    ATOMIC_INT   cmd_written_fifo_2;
     /* LFB writes and draw commands queued for each buffer, and how many of
        them have run. The CPU thread alone counts them in and whoever holds
        fifo_mutex counts them out, so no update is lost; queued - done is
@@ -531,6 +527,18 @@ typedef struct voodoo_t {
     int        cmdfifo_holecount_2;
 
     ATOMIC_UINT cmd_status, cmd_status_2;
+
+    /* The command FIFOs' words as sequence numbers that never reset: made fetchable by the CPU thread, fetched by
+       the FIFO thread, and whether the FIFO thread waits for more of a packet with all of them fetched. */
+    uint32_t    cmdfifo_published[2];
+    ATOMIC_UINT cmdfifo_fetched[2];
+    ATOMIC_INT  cmdfifo_waiting[2];
+
+    /* Chip time: what the guest reads follows the chip's clock, timing's schedule of what the FIFO thread decodes. */
+    voodoo_timing_t timing;
+    uint32_t        clock_hz;       /* the core clock */
+    event_t        *timing_event;   /* the FIFO thread published units, for a CPU thread waiting on them */
+    ATOMIC_INT      timing_waiting; /* a CPU thread waits on timing_event */
 
     uint32_t     sSetupMode;
     vert_t       verts[4];

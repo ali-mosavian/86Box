@@ -600,6 +600,52 @@ the ICS5342's PLL parameters, which Glide's DAC detection reads first.
 Upstream latched register 7 whichever was read; tdreg's init suite
 found it and `Voodoo.Dac` holds it.
 
+## Chip time
+
+What the guest reads of the chip's progress follows the chip's clock,
+not the host's threads (`vid_voodoo_timing.c`): the status register's
+FIFO, busy and swap fields, cmdFifoRdPtr and cmdFifoDepth, and on
+Banshee and Voodoo3 the command FIFOs' busy bits. The thread that runs
+the FIFO tells the model what it decodes; the CPU thread brings the
+model to the guest's time stamp counter before it answers.
+
+- A word arrives when the guest wrote it; writes within 1 us of a
+  burst's first share its time. The FIFO hands a word over a clock.
+- A command runs on the engine after the ones before it: a triangle a
+  pixel a clock or its setup, 7 clocks or 16 with subpixel correction
+  (SST-1 r1.61 5.18), an SLI board half its lines; a FASTFILL two
+  pixels a clock; a linear frame buffer write a pixel a clock.
+- Voodoo2's blits run at its performance table's rates: a pixel a
+  clock filled or from the CPU, one every 2 clocks screen to screen,
+  16 a clock by SGRAM fill. The Banshee's 2D engine moves 16 bytes a
+  clock over its 128-bit datapath (8 16-bit pixels filled, Banshee
+  r1.1 Memory Architecture), reading a source in video memory through
+  it too; a line takes a pixel a clock.
+- A swap waits for the retrace past its interval. Double buffered, the
+  FIFO waits with it; triple buffered, only a second swap does. The
+  display swaps once the model has made the swap.
+- The clock is the one the board's PLL makes: Voodoo Graphics' and
+  Voodoo2's DAC CLK1 (ICS5342 fA), which Glide's sst1InitSetGrxClk
+  programs, and the Banshee's and Voodoo3's pllCtrl1. Until software
+  programs it, 50, 90, 100 and 143 MHz.
+- The CPU thread waits for the FIFO thread only while words it has not
+  decoded could change the answer, so the answers are the same on any
+  host. An idle answer waits for the render threads too, so the guest
+  then reads what it drew.
+
+The busy bits used to clear once the host's threads had drawn, and the
+swap count followed the host's display thread. Quake III on a Voodoo3
+ran faster on a slower host core. `Voodoo.Timing` holds the model,
+`Voodoo.Reg` each command's and blit's clocks, `Voodoo.Gfx3D` the
+Banshee 2D engine's, and `Voodoo.Dac` the clock's PLL.
+tdreg's `timing` suite times a 640x480 FASTFILL by the guest's clock:
+busy for the fill's chip time to the microsecond on all four chips,
+where it was 27 to 220 % of it before.
+
+Voodoo2's Glide takes the clock from fbiInit7's strap bits 7:2 plus
+50 MHz. The emulated Voodoo2 straps 0, so under Glide it runs at
+50 MHz, where retail boards ran 90.
+
 ## Model choices
 
 - A W whose fraction has none of its top 16 bits set is the depth
@@ -698,7 +744,11 @@ found it and `Voodoo.Dac` holds it.
   Vulkan and OpenGL: triangles, and pixels written through the pixel
   pipeline over random register states, byte for byte.
 - `Voodoo.Reg` holds register writes to the specifications: the pixel
-  counters' clear and a fast fill's count and values.
+  counters' clear, a fast fill's count and values, and each command's
+  clocks.
+- `Voodoo.Timing` holds the chip time model: arrivals, the engine,
+  swaps at retraces, and the same answers however late the FIFO thread
+  publishes.
 - `Voodoo.Gfx3D` also holds linear frame buffer writes to the
   specification on both paths: the swaps, the alpha planes, the clip,
   the depth, table fog and the counters.

@@ -298,25 +298,31 @@ voodoo_readw(uint32_t addr, void *priv)
     return 0xffff;
 }
 
-/* The status register (SST-1 5.1), which configuration space's cfgStatus also reads. */
+/* The status register (SST-1 5.1), which configuration space's cfgStatus also reads: the FIFO, busy and swap fields
+   as the chip has them at the guest's time. */
 static uint32_t
 voodoo_status(void *priv)
 {
-    voodoo_t *voodoo       = (voodoo_t *) priv;
-    int       fifo_entries = FIFO_ENTRIES;
-    int       swap_count   = voodoo->swap_count;
-    int       busy         = voodoo_engine_busy(voodoo);
+    voodoo_t *voodoo = (voodoo_t *) priv;
+    uint32_t  fifo_entries;
+    uint32_t  swap_count;
+    int       busy;
     int       fifo_size;
     uint32_t  temp;
 
+    voodoo_chip_time(voodoo);
+    fifo_entries = voodoo_chip_fifo_entries(voodoo);
+    swap_count   = voodoo_chip_swaps_pending(voodoo);
+    busy         = voodoo_timing_busy(&voodoo->timing);
     if (SLI_ENABLED && voodoo->type != VOODOO_2) {
         voodoo_t *voodoo_other = (voodoo == voodoo->set->voodoos[0]) ? voodoo->set->voodoos[1] : voodoo->set->voodoos[0];
 
-        if (voodoo_other->swap_count > swap_count)
-            swap_count = voodoo_other->swap_count;
-        if ((voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx) > fifo_entries)
-            fifo_entries = voodoo_other->fifo_write_idx - voodoo_other->fifo_read_idx;
-        if (voodoo_engine_busy(voodoo_other))
+        voodoo_chip_time(voodoo_other);
+        if (voodoo_chip_swaps_pending(voodoo_other) > swap_count)
+            swap_count = voodoo_chip_swaps_pending(voodoo_other);
+        if (voodoo_chip_fifo_entries(voodoo_other) > fifo_entries)
+            fifo_entries = voodoo_chip_fifo_entries(voodoo_other);
+        if (voodoo_timing_busy(&voodoo_other->timing))
             busy = 1;
         if (!voodoo_other->voodoo_busy)
             voodoo_wake_fifo_thread(voodoo_other);
@@ -583,7 +589,8 @@ voodoo_readl(uint32_t addr, void *priv)
                 break;
 
             case SST_cmdFifoRdPtr:
-                temp = voodoo->cmdfifo_rp;
+                voodoo_chip_time(voodoo);
+                temp = voodoo_chip_cmdfifo_rdptr(voodoo, 0);
                 break;
             case SST_cmdFifoAMin:
                 temp = voodoo->cmdfifo_amin;
@@ -592,7 +599,8 @@ voodoo_readl(uint32_t addr, void *priv)
                 temp = voodoo->cmdfifo_amax;
                 break;
             case SST_cmdFifoDepth:
-                temp = voodoo->cmdfifo_depth_wr - voodoo->cmdfifo_depth_rd;
+                voodoo_chip_time(voodoo);
+                temp = voodoo->cmdfifo_published[0] - voodoo_chip_cmdfifo_taken(voodoo, 0);
                 break;
             case SST_cmdFifoHoles:
                 temp = (uint32_t) voodoo->cmdfifo_holecount;
@@ -628,20 +636,17 @@ voodoo_cmdfifo_write(voodoo_t *voodoo, uint32_t fifo_addr, uint32_t val)
     if (fifo_addr == voodoo->cmdfifo_base && !voodoo->cmdfifo_holecount) {
         voodoo->cmdfifo_amin = fifo_addr;
         voodoo->cmdfifo_amax = fifo_addr;
-        voodoo->cmdfifo_depth_wr++;
-        voodoo_wake_fifo_thread(voodoo);
+        voodoo_cmdfifo_publish(voodoo, 0, 1);
     } else if (voodoo->cmdfifo_holecount) {
         voodoo->cmdfifo_holecount--;
         if (!voodoo->cmdfifo_holecount) {
-            voodoo->cmdfifo_depth_wr += ((voodoo->cmdfifo_amax - voodoo->cmdfifo_amin) >> 2);
+            voodoo_cmdfifo_publish(voodoo, 0, (voodoo->cmdfifo_amax - voodoo->cmdfifo_amin) >> 2);
             voodoo->cmdfifo_amin = voodoo->cmdfifo_amax;
-            voodoo_wake_fifo_thread(voodoo);
         }
     } else if (fifo_addr == voodoo->cmdfifo_amax + 4) {
         voodoo->cmdfifo_amin = fifo_addr;
         voodoo->cmdfifo_amax = fifo_addr;
-        voodoo->cmdfifo_depth_wr++;
-        voodoo_wake_fifo_thread(voodoo);
+        voodoo_cmdfifo_publish(voodoo, 0, 1);
     } else {
         /* Out-of-order write: the driver pre-writes the first word of a
            JSR substream before the JSR header, and can write just past
@@ -715,10 +720,7 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 break;
 
             case SST_swapbufferCMD:
-                voodoo->cmd_written++;
-                thread_wait_mutex(voodoo->swap_mutex);
-                voodoo->swap_count++;
-                thread_release_mutex(voodoo->swap_mutex);
+                voodoo->swaps_written++;
                 if (voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE)
                     return;
                 voodoo_queue_command(voodoo, addr | FIFO_WRITEL_REG, val);
@@ -728,7 +730,6 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
             case SST_triangleCMD:
                 if (voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE)
                     return;
-                voodoo->cmd_written++;
                 voodoo_queue_command(voodoo, addr | FIFO_WRITEL_REG, val);
                 if (!voodoo->voodoo_busy)
                     voodoo_wake_fifo_threads(voodoo->set, voodoo);
@@ -736,7 +737,6 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
             case SST_ftriangleCMD:
                 if (voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE)
                     return;
-                voodoo->cmd_written++;
                 voodoo_queue_command(voodoo, addr | FIFO_WRITEL_REG, val);
                 if (!voodoo->voodoo_busy)
                     voodoo_wake_fifo_threads(voodoo->set, voodoo);
@@ -744,7 +744,6 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
             case SST_fastfillCMD:
                 if (voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE)
                     return;
-                voodoo->cmd_written++;
                 voodoo_queue_command(voodoo, addr | FIFO_WRITEL_REG, val);
                 if (!voodoo->voodoo_busy)
                     voodoo_wake_fifo_threads(voodoo->set, voodoo);
@@ -752,7 +751,6 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
             case SST_nopCMD:
                 if (voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE)
                     return;
-                voodoo->cmd_written++;
                 voodoo_queue_command(voodoo, addr | FIFO_WRITEL_REG, val);
                 if (!voodoo->voodoo_busy)
                     voodoo_wake_fifo_threads(voodoo->set, voodoo);
@@ -822,10 +820,8 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 if (voodoo->initEnable & 0x01) {
                     if ((voodoo->fbiInit1 & FBIINIT1_VIDEO_RESET) && !(val & FBIINIT1_VIDEO_RESET)) {
                         voodoo->line = 0;
-                        thread_wait_mutex(voodoo->swap_mutex);
-                        voodoo->swap_count = 0;
-                        thread_release_mutex(voodoo->swap_mutex);
-                        voodoo->retrace_count = 0;
+                        voodoo_chip_time(voodoo); /* the swaps pending restart from none */
+                        voodoo->swaps_written = voodoo->timing.swaps;
                     }
                     voodoo->fbiInit1   = (val & ~5) | (voodoo->fbiInit1 & 5);
                     voodoo->write_time = pci_nonburst_time + pci_burst_time * ((voodoo->fbiInit1 & 2) ? 1 : 0);
@@ -868,9 +864,10 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 voodoo->clutData_dirty = 1;
                 break;
 
-            case SST_dacData:
+            case SST_dacData: /* the graphics clock is the DAC's CLK1 once Glide programs it */
                 voodoo_dac_access(&voodoo->dac, val);
                 voodoo_pixelclock_update(voodoo);
+                voodoo_chip_set_clock(voodoo, voodoo_dac_grx_hz(&voodoo->dac));
                 break;
 
             case SST_scrFilter:
@@ -910,6 +907,7 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
 
             case SST_cmdFifoRdPtr:
                 voodoo->cmdfifo_rp = val & ~3u;
+                voodoo_chip_cmdfifo_set_rdptr(voodoo, 0, val & ~3u);
                 break;
             case SST_cmdFifoAMin:
                 voodoo->cmdfifo_amin = val;
@@ -918,8 +916,7 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 voodoo->cmdfifo_amax = val;
                 break;
             case SST_cmdFifoDepth:
-                voodoo->cmdfifo_depth_rd = 0;
-                voodoo->cmdfifo_depth_wr = val & 0xffff;
+                voodoo_cmdfifo_set_depth(voodoo, 0, val & 0xffff);
                 break;
             case SST_cmdFifoHoles:
                 voodoo->cmdfifo_holecount = val & 0xffff;
@@ -1201,6 +1198,7 @@ voodoo_card_init(const device_t *info)
     voodoo->wake_main_thread         = thread_create_event();
     voodoo->fifo_not_full_event      = thread_create_event();
     voodoo->fifo_mutex               = thread_create_mutex();
+    voodoo_chip_time_init(voodoo);
     voodoo->render_not_full_event[0] = thread_create_event();
     voodoo->render_not_full_event[1] = thread_create_event();
     voodoo->render_not_full_event[2] = thread_create_event();
@@ -1369,6 +1367,7 @@ voodoo_2d3d_card_init(int type)
     voodoo->wake_main_thread         = thread_create_event();
     voodoo->fifo_not_full_event      = thread_create_event();
     voodoo->fifo_mutex               = thread_create_mutex();
+    voodoo_chip_time_init(voodoo);
     voodoo->render_not_full_event[0] = thread_create_event();
     voodoo->render_not_full_event[1] = thread_create_event();
     voodoo->render_not_full_event[2] = thread_create_event();
@@ -1575,6 +1574,7 @@ voodoo_card_close(voodoo_t *voodoo)
         thread_wait(voodoo->render_thread[3]);
     }
     thread_destroy_event(voodoo->fifo_not_full_event);
+    voodoo_chip_time_close(voodoo);
     thread_destroy_event(voodoo->wake_main_thread);
     thread_destroy_event(voodoo->wake_fifo_thread);
     thread_destroy_event(voodoo->wake_render_thread[0]);

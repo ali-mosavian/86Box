@@ -184,8 +184,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.Texture COMMAND voodoo_texture_tests)
 
-    # The Voodoo register file, which the test includes with the blitter it starts fills by.
-    add_executable(voodoo_reg_tests vid_voodoo_reg_test.c)
+    # The Voodoo register file, which the test includes with the blitter it starts fills by, and the timing it charges.
+    add_executable(voodoo_reg_tests vid_voodoo_reg_test.c ../../src/video/vid_voodoo_timing.c)
     target_include_directories(voodoo_reg_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
@@ -195,6 +195,14 @@ if(BUILD_TESTING)
         target_link_libraries(voodoo_reg_tests PRIVATE m)
     endif()
     add_test(NAME Voodoo.Reg COMMAND voodoo_reg_tests)
+
+    # The chip time: when the chips take FIFO words, finish commands and swap, in emulated time.
+    add_executable(voodoo_timing_tests vid_voodoo_timing_test.c ../../src/video/vid_voodoo_timing.c)
+    target_include_directories(voodoo_timing_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Voodoo.Timing COMMAND voodoo_timing_tests)
 
     # The chips' PCI configuration space against their specifications.
     add_executable(voodoo_cfg_tests vid_voodoo_cfg_test.c ../../src/video/vid_voodoo_cfg.c)
@@ -215,8 +223,8 @@ if(BUILD_TESTING)
     # The Voodoo front-end of gfx3d against the renderer, which it includes, and the FIFO its 2D engine is run by.
     find_package(Threads REQUIRED)
     add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c
-        ../../src/video/vid_voodoo_fifo.c ../../src/video/vid_voodoo_scanout.c ../../src/video/vid_voodoo_vin.c
-        ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+        ../../src/video/vid_voodoo_fifo.c ../../src/video/vid_voodoo_timing.c ../../src/video/vid_voodoo_scanout.c
+        ../../src/video/vid_voodoo_vin.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_link_libraries(voodoo_gfx3d_tests PRIVATE Threads::Threads gfx3d)
     target_include_directories(voodoo_gfx3d_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

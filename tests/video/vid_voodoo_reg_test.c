@@ -56,6 +56,19 @@ voodoo_wait_for_swap_complete(UNUSED(voodoo_t *voodoo))
 {
 }
 
+/* The last swap the register file told timing of. */
+static struct {
+    int calls, vsync, interval;
+} swapped;
+
+void
+voodoo_chip_swap(UNUSED(voodoo_t *voodoo), int vsync, int interval)
+{
+    swapped.calls++;
+    swapped.vsync    = vsync;
+    swapped.interval = interval;
+}
+
 void
 voodoo_gfx3d_show(UNUSED(voodoo_gfx3d_t *g), UNUSED(const voodoo_t *voodoo), UNUSED(uint32_t offset))
 {
@@ -105,9 +118,10 @@ voodoo_gfx3d_blit(UNUSED(voodoo_t *voodoo), UNUSED(const struct gfx3d_blit_t *op
 }
 
 void
-voodoo_gfx3d_rect(UNUSED(struct gfx3d_blit_rect_t *r), UNUSED(int x), UNUSED(int x_dir), UNUSED(int count),
-                  UNUSED(int y), UNUSED(int y_dir), UNUSED(int rows))
+voodoo_gfx3d_rect(struct gfx3d_blit_rect_t *r, UNUSED(int x), UNUSED(int x_dir), UNUSED(int count), UNUSED(int y),
+                  UNUSED(int y_dir), UNUSED(int rows))
 {
+    memset(r, 0, sizeof(*r));
 }
 
 void
@@ -348,38 +362,90 @@ check_fastfill_alpha_planes(voodoo_t *voodoo)
     expect("depth fill", aux_at(voodoo, 30, 25), 0x1234);
 }
 
-/* The status register reads busy while a render thread has a triangle queued and has not woken to take it: Glide
-   polls it before reading the frame buffer, which Banshee and Voodoo3 read straight from memory. */
-static void
-check_status_busy_while_triangles_queued(void)
+/* The clocks the commands charge the unit timing builds, from none. */
+static uint32_t
+charged(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 {
-    voodoo_t *voodoo = voodoo_create(VOODOO_BANSHEE);
-
-    voodoo->render_threads     = 2;
-    PARAMS_WRITE_IDX(voodoo)   = 1;
-    PARAMS_READ_IDX(voodoo, 0) = 1;
-    expect("busy with a triangle queued for the second thread", voodoo_engine_busy(voodoo), 1);
-    PARAMS_READ_IDX(voodoo, 1) = 1;
-    expect("idle once both threads took it", voodoo_engine_busy(voodoo), 0);
-    voodoo->cmd_written_fifo_2++;
-    expect("busy with a command from the second CMDFIFO not run", voodoo_engine_busy(voodoo), 1);
-    voodoo->cmd_read++;
-    expect("idle once it ran", voodoo_engine_busy(voodoo), 0);
+    memset(&voodoo->timing.unit, 0, sizeof(voodoo->timing.unit));
+    voodoo_reg_writel(addr, val, voodoo);
+    expect("a command is the engine's", voodoo->timing.unit.engine, 1);
+    return voodoo->timing.unit.clocks;
 }
 
-/* The status register reads busy while the PCI FIFO holds writes the FIFO thread has not run (Banshee r1.1 4.1, SST-1
-   r1.61 5.1: any FIFO not empty): a 2D command queued there draws later, and a driver that reads the frame buffer
-   once the chip reads idle would read it first. */
 static void
-check_status_busy_while_fifo_holds_writes(void)
+triangle_at(voodoo_t *voodoo, int ax, int ay, int bx, int by, int cx, int cy)
 {
-    voodoo_t *voodoo = voodoo_create(VOODOO_BANSHEE);
+    voodoo_reg_writel(SST_vertexAx, (uint32_t) (ax << 4), voodoo);
+    voodoo_reg_writel(SST_vertexAy, (uint32_t) (ay << 4), voodoo);
+    voodoo_reg_writel(SST_vertexBx, (uint32_t) (bx << 4), voodoo);
+    voodoo_reg_writel(SST_vertexBy, (uint32_t) (by << 4), voodoo);
+    voodoo_reg_writel(SST_vertexCx, (uint32_t) (cx << 4), voodoo);
+    voodoo_reg_writel(SST_vertexCy, (uint32_t) (cy << 4), voodoo);
+}
 
-    voodoo->fifo_write_idx = 3;
-    voodoo->fifo_read_idx  = 1;
-    expect("busy with writes in the PCI FIFO", voodoo_engine_busy(voodoo), 1);
-    voodoo->fifo_read_idx = 3;
-    expect("idle once the FIFO thread ran them", voodoo_engine_busy(voodoo), 0);
+/* Each command charges the engine its clocks (SST-1 r1.61 chapter 2 and 5.18, Voodoo2 r1.16's performance table): a
+   FASTFILL two pixels a clock, a triangle a pixel a clock or its setup, 7 clocks or 16 with subpixel correction,
+   whichever is longer, an SLI board half the lines, and a NOP none, though it waits for the commands before it. A
+   swap tells timing whether it waits for a retrace and how many more. */
+static void
+check_command_costs(void)
+{
+    static voodoo_set_t pair   = { .nr_cards = 2 };
+    voodoo_t           *voodoo = voodoo_create(VOODOO_2);
+
+    voodoo_reg_writel(SST_fbzMode, 0, voodoo);
+    voodoo_reg_writel(SST_clipLeftRight, (10u << 16) | 50u, voodoo);
+    voodoo_reg_writel(SST_clipLowYHighY, (20u << 16) | 30u, voodoo);
+    expect("a 40x10 FASTFILL's clocks", charged(voodoo, SST_fastfillCMD, 0), 40 * 10 / 2);
+
+    triangle_at(voodoo, 0, 0, 32, 0, 0, 32);
+    expect("a triangle of 512 pixels' clocks", charged(voodoo, SST_triangleCMD, 0), 512);
+    triangle_at(voodoo, 0, 0, 2, 0, 0, 2);
+    expect("a triangle of 2 pixels' clocks: its setup", charged(voodoo, SST_triangleCMD, 0), 7);
+    voodoo_reg_writel(SST_fbzColorPath, FBZ_PARAM_ADJUST, voodoo);
+    expect("its setup with subpixel correction", charged(voodoo, SST_triangleCMD, 0), 16);
+    voodoo_reg_writel(SST_fbzColorPath, 0, voodoo);
+
+    voodoo_reg_writel(SST_fbzMode, 1, voodoo); /* clipped to the 40x10 window */
+    triangle_at(voodoo, 0, 0, 100, 0, 0, 100);
+    expect("a triangle clipped to 40x10's clocks", charged(voodoo, SST_triangleCMD, 0), 40 * 10);
+    voodoo->set      = &pair;
+    voodoo->fbiInit1 = FBIINIT1_SLI_ENABLE;
+    expect("an SLI board's half", charged(voodoo, SST_triangleCMD, 0), 40 * 10 / 2);
+    voodoo->set      = NULL;
+    voodoo->fbiInit1 = 0;
+
+    expect("a NOP's clocks", charged(voodoo, SST_nopCMD, 0), 0);
+
+    voodoo_reg_writel(SST_swapbufferCMD, (3u << 1) | 1u, voodoo);
+    expect("a swap tells timing", swapped.calls, 1);
+    expect("a swap's retrace", swapped.vsync, 1);
+    expect("a swap's interval", swapped.interval, 3);
+    voodoo_reg_writel(SST_swapbufferCMD, 0, voodoo);
+    expect("an immediate swap's retrace", swapped.vsync, 0);
+}
+
+/* Voodoo2's blits charge the rates of its performance table (r1.16): a pixel every 2 clocks screen to screen, one a
+   clock filled or from the CPU, and 16 a clock by SGRAM fill, a page of 2048 a row. */
+static void
+check_blit_costs(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_2);
+
+    voodoo_reg_writel(SST_bltDstXY, 0, voodoo);
+    voodoo_reg_writel(SST_bltSize, (9u << 16) | 39u, voodoo); /* 40x10 copied, 39x10 filled */
+    expect("a 40x10 screen to screen blit's clocks",
+           charged(voodoo, SST_bltCommand, (1u << 31) | BLIT_COMMAND_SCREEN_TO_SCREEN), 2 * 40 * 10);
+    expect("a 39x10 fill's clocks", charged(voodoo, SST_bltCommand, (1u << 31) | BLIT_COMMAND_RECT_FILL), 39 * 10);
+    expect("10 pages of SGRAM fill's clocks", charged(voodoo, SST_bltCommand, (1u << 31) | BLIT_COMMAND_SGRAM_FILL),
+           10 * 2048 / 16);
+
+    voodoo_reg_writel(SST_bltSize, 3u, voodoo); /* a row of 4 */
+    voodoo_reg_writel(SST_bltCommand, (1u << 31) | BLIT_COMMAND_CPU_TO_SCREEN | BLIT_SRC_16BPP, voodoo);
+    memset(&voodoo->timing.unit, 0, sizeof(voodoo->timing.unit));
+    voodoo_reg_writel(SST_bltData, 0x12345678, voodoo);
+    voodoo_reg_writel(SST_bltData, 0x12345678, voodoo);
+    expect("a CPU row of 4's clocks", voodoo->timing.unit.clocks, 4);
 }
 
 int
@@ -392,8 +458,8 @@ main(void)
     check_counters_through_gfx3d(voodoo);
     check_fastfill_counts_pixels_out(voodoo);
     check_fastfill_alpha_planes(voodoo);
-    check_status_busy_while_triangles_queued();
-    check_status_busy_while_fifo_holds_writes();
+    check_command_costs();
+    check_blit_costs();
     check_triangles_out();
     check_displayed_buffer();
     printf("%d failures\n", failures);

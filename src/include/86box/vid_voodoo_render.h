@@ -381,6 +381,24 @@ void voodoo_render_thread_3(void *param);
 void voodoo_render_thread_4(void *param);
 void voodoo_queue_triangle(voodoo_t *voodoo, voodoo_params_t *params);
 
+/* The clocks the engine runs a triangle: a pixel a clock, or its setup if that is longer, as setup is pipelined with
+   the previous triangle's pixels (SST-1 r1.61 fbzColorPath bit 26: 7 clocks, 16 with subpixel correction). With SLI
+   each board draws every other line. */
+static inline uint32_t
+voodoo_triangle_clocks(const voodoo_t *voodoo)
+{
+    const voodoo_params_t *params  = &voodoo->params;
+    const int32_t          x[3]    = { (int16_t) params->vertexAx, (int16_t) params->vertexBx, (int16_t) params->vertexCx };
+    const int32_t          y[3]    = { (int16_t) params->vertexAy, (int16_t) params->vertexBy, (int16_t) params->vertexCy };
+    const int32_t          clip[4] = { params->clipLeft, params->clipRight, params->clipLowY, params->clipHighY };
+    const uint32_t         setup   = (params->fbzColorPath & FBZ_PARAM_ADJUST) ? VOODOO_CLOCKS_SETUP_SUBPIXEL : VOODOO_CLOCKS_SETUP;
+    uint32_t               pixels  = voodoo_timing_triangle_pixels(x, y, (params->fbzMode & 1) ? clip : NULL);
+
+    if (SLI_ENABLED)
+        pixels /= 2;
+    return (pixels > setup) ? pixels : setup;
+}
+
 /* Hands the triangle the parameters hold to the walker, with the NCC tables it decodes through up to date, and counts
    it in fbiTrianglesOut: what a triangle command, or the setup unit's for a triangle it does not cull, starts. */
 static inline void
@@ -392,6 +410,7 @@ voodoo_walk_triangle(voodoo_t *voodoo)
         voodoo->ncc_dirty[tmu] = 0;
     }
     voodoo->triangles_out++;
+    voodoo_timing_charge(&voodoo->timing, voodoo_triangle_clocks(voodoo));
     voodoo_queue_triangle(voodoo, &voodoo->params);
 }
 
@@ -419,21 +438,6 @@ voodoo_render_busy(voodoo_t *voodoo)
         if (!PARAM_EMPTY(i) || RENDER_VOODOO_BUSY(voodoo, i))
             return 1;
     return 0;
-}
-
-/* The status register's busy bits: writes in the PCI FIFO, commands written and not yet run, a CMDFIFO not drained,
-   the FIFO thread at work, or a render thread with triangles (SST-1 r1.61 5.1, Banshee r1.1 4.1: any unit active or
-   any FIFO not empty). Glide and the 2D drivers poll them before they read the frame buffer, which Banshee and
-   Voodoo3 read straight from memory. */
-static __inline int
-voodoo_engine_busy(voodoo_t *voodoo)
-{
-    const int written = voodoo->cmd_written + voodoo->cmd_written_fifo + voodoo->cmd_written_fifo_2;
-
-    return !voodoo_fifo_empty(voodoo) || (written - voodoo->cmd_read)
-        || (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr)
-        || (voodoo->cmdfifo_depth_rd_2 != voodoo->cmdfifo_depth_wr_2) || voodoo->voodoo_busy
-        || voodoo_render_busy(voodoo);
 }
 
 static __inline void

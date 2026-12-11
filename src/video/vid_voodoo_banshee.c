@@ -1035,6 +1035,18 @@ banshee_overlay_covers(const banshee_t *banshee)
         && (svga->dispend == voodoo->overlay.size_y);
 }
 
+/* A PLL's output from its control register: 14.318 MHz times (N + 2) / ((M + 2) * 2^K), N in bits 15:8, M in bits 7:2
+   and K in bits 1:0 (Banshee spec, pllCtrl0 and pllCtrl1). */
+static double
+banshee_pll_hz(uint32_t ctrl)
+{
+    const int k = ctrl & 3;
+    const int m = (ctrl >> 2) & 0x3f;
+    const int n = (ctrl >> 8) & 0xff;
+
+    return (((double) n + 2) / (((double) m + 2) * (double) (1 << k))) * 14318184.0;
+}
+
 static void
 banshee_recalctimings(svga_t *svga)
 {
@@ -1199,19 +1211,12 @@ banshee_recalctimings(svga_t *svga)
     svga->fb_only = (banshee->vidProcCfg & VIDPROCCFG_VIDPROC_ENABLE);
 
     if (((svga->miscout >> 2) & 3) == 3) {
-        int    k    = banshee->pllCtrl0 & 3;
-        int    m    = (banshee->pllCtrl0 >> 2) & 0x3f;
-        int    n    = (banshee->pllCtrl0 >> 8) & 0xff;
-        double freq = (((double) n + 2) / (((double) m + 2) * (double) (1 << k))) * 14318184.0;
+        const double freq = banshee_pll_hz(banshee->pllCtrl0);
 
         svga->clock = (cpuclock * (float) (1ULL << 32)) / freq;
 
 #if 0
         svga->clock = cpuclock / freq;
-#endif
-
-#if 0
-        banshee_log("svga->clock = %g %g  m=%i k=%i n=%i\n", freq, freq / 1000000.0, m, k, n);
 #endif
     }
 }
@@ -1340,8 +1345,9 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
         case PLL_pllCtrl0:
             banshee->pllCtrl0 = val;
             break;
-        case PLL_pllCtrl1:
+        case PLL_pllCtrl1: /* the graphics core's clock */
             banshee->pllCtrl1 = val;
+            voodoo_chip_set_clock(banshee->voodoo, (uint32_t) banshee_pll_hz(val));
             break;
         case PLL_pllCtrl2:
             banshee->pllCtrl2 = val;
@@ -1578,10 +1584,13 @@ banshee_status(void *priv)
     banshee_t    *banshee      = (banshee_t *) priv;
     voodoo_t     *voodoo       = banshee->voodoo;
     const svga_t *svga         = &banshee->svga;
-    int           fifo_entries = FIFO_ENTRIES;
-    int           swap_count   = voodoo->swap_count;
-    int           busy         = voodoo_engine_busy(voodoo);
-    uint32_t      ret          = 0;
+    uint32_t      fifo_entries;
+    uint32_t      swap_count;
+    uint32_t      ret = 0;
+
+    voodoo_chip_time(voodoo);
+    fifo_entries = voodoo_chip_fifo_entries(voodoo);
+    swap_count   = voodoo_chip_swaps_pending(voodoo);
 
     if (fifo_entries < 0x20)
         ret |= 0x1f - fifo_entries;
@@ -1596,21 +1605,16 @@ banshee_status(void *priv)
     if (!(svga->cgastat & 8))
         ret |= 0x40;
 
-    if (busy)
+    if (voodoo_timing_busy(&voodoo->timing))
         ret |= 0x780; /*Busy*/
 
-    if (voodoo->cmdfifo_depth_rd != voodoo->cmdfifo_depth_wr)
-        ret |= (1 << 11);
-
-    if (voodoo->cmdfifo_depth_rd_2 != voodoo->cmdfifo_depth_wr_2)
-        ret |= (1 << 12);
+    for (int f = 0; f < 2; f++) { /* a command FIFO holds words the chip has not taken */
+        if (voodoo->cmdfifo_published[f] != voodoo_chip_cmdfifo_taken(voodoo, f))
+            ret |= 1 << (11 + f);
+    }
 
     if (!voodoo->voodoo_busy)
         voodoo_wake_fifo_thread(voodoo);
-
-#if 0
-    banshee_log("banshee_status: busy %i  (%i %i %i)  %i   %i %i  %04x(%08x):%08x %08x\n", busy, voodoo->cmd_written, voodoo->cmd_written_fifo, voodoo->cmd_written_fifo_2, voodoo->cmd_read, voodoo->cmdfifo_depth_rd, voodoo->cmdfifo_depth_wr, CS,cs,cpu_state.pc, ret);
-#endif
 
     return ret;
 }
@@ -1844,8 +1848,8 @@ banshee_reg_readw(uint32_t addr, void *priv)
 static uint32_t
 banshee_cmd_read(banshee_t *banshee, uint32_t addr)
 {
-    const voodoo_t *voodoo = banshee->voodoo;
-    uint32_t        ret    = 0xffffffff;
+    voodoo_t *voodoo = banshee->voodoo;
+    uint32_t  ret    = 0xffffffff;
 
     switch (addr & 0x1fc) {
         case Agp_agpHostAddressLow:
@@ -1880,14 +1884,16 @@ banshee_cmd_read(banshee_t *banshee, uint32_t addr)
             break;
 
         case cmdRdPtrL0:
-            ret = voodoo->cmdfifo_rp;
+            voodoo_chip_time(voodoo);
+            ret = voodoo_chip_cmdfifo_rdptr(voodoo, 0);
 #if 0
             banshee_log("Read cmdfifo_rp %08x\n", ret);
 #endif
             break;
 
         case cmdFifoDepth0:
-            ret = voodoo->cmdfifo_depth_wr - voodoo->cmdfifo_depth_rd;
+            voodoo_chip_time(voodoo);
+            ret = voodoo->cmdfifo_published[0] - voodoo_chip_cmdfifo_taken(voodoo, 0);
 #if 0
             banshee_log("Read cmdfifo_depth %08x\n", ret);
 #endif
@@ -1913,14 +1919,16 @@ banshee_cmd_read(banshee_t *banshee, uint32_t addr)
             break;
 
         case cmdRdPtrL1:
-            ret = voodoo->cmdfifo_rp_2;
+            voodoo_chip_time(voodoo);
+            ret = voodoo_chip_cmdfifo_rdptr(voodoo, 1);
 #if 0
             banshee_log("Read cmdfifo_rp %08x\n", ret);
 #endif
             break;
 
         case cmdFifoDepth1:
-            ret = voodoo->cmdfifo_depth_wr_2 - voodoo->cmdfifo_depth_rd_2;
+            voodoo_chip_time(voodoo);
+            ret = voodoo->cmdfifo_published[1] - voodoo_chip_cmdfifo_taken(voodoo, 1);
 #if 0
             banshee_log("Read cmdfifo_depth %08x\n", ret);
 #endif
@@ -2237,6 +2245,7 @@ banshee_cmd_write(void *priv, uint32_t addr, uint32_t val)
 
         case cmdRdPtrL0:
             voodoo->cmdfifo_rp = val;
+            voodoo_chip_cmdfifo_set_rdptr(voodoo, 0, val);
             break;
         case cmdAMin0:
             voodoo->cmdfifo_amin = val;
@@ -2245,8 +2254,7 @@ banshee_cmd_write(void *priv, uint32_t addr, uint32_t val)
             voodoo->cmdfifo_amax = val;
             break;
         case cmdFifoDepth0:
-            voodoo->cmdfifo_depth_rd = 0;
-            voodoo->cmdfifo_depth_wr = val & 0xffff;
+            voodoo_cmdfifo_set_depth(voodoo, 0, val & 0xffff);
             break;
 
         case cmdBaseAddr1:
@@ -2277,6 +2285,7 @@ banshee_cmd_write(void *priv, uint32_t addr, uint32_t val)
 
         case cmdRdPtrL1:
             voodoo->cmdfifo_rp_2 = val;
+            voodoo_chip_cmdfifo_set_rdptr(voodoo, 1, val);
             break;
         case cmdAMin1:
             voodoo->cmdfifo_amin_2 = val;
@@ -2285,8 +2294,7 @@ banshee_cmd_write(void *priv, uint32_t addr, uint32_t val)
             voodoo->cmdfifo_amax_2 = val;
             break;
         case cmdFifoDepth1:
-            voodoo->cmdfifo_depth_rd_2 = 0;
-            voodoo->cmdfifo_depth_wr_2 = val & 0xffff;
+            voodoo_cmdfifo_set_depth(voodoo, 1, val & 0xffff);
             break;
 
         default:
@@ -2305,6 +2313,26 @@ banshee_cmd_write(void *priv, uint32_t addr, uint32_t val)
     cmdHoleCnt0   = 0x48
     }
 #endif
+}
+
+/* A command register write from the bus. An AGP move draws as the FIFO's side does, so it runs as that side, one at a
+   time with the FIFO thread, and costs the chip time after the commands before it; flush lets a FIFO thread waiting on
+   a swap let go of the FIFO, as voodoo_flush() does. */
+static void
+banshee_cmd_write_cpu(banshee_t *banshee, uint32_t addr, uint32_t val)
+{
+    voodoo_t *voodoo = banshee->voodoo;
+
+    if ((addr & 0x1fc) != Agp_agpMoveCMD) {
+        banshee_cmd_write(banshee, addr, val);
+        return;
+    }
+    voodoo->flush = 1;
+    thread_wait_mutex(voodoo->fifo_mutex);
+    banshee_cmd_write(banshee, addr, val);
+    voodoo_chip_publish(voodoo);
+    thread_release_mutex(voodoo->fifo_mutex);
+    voodoo->flush = 0;
 }
 
 static void
@@ -2328,7 +2356,7 @@ banshee_reg_writel(uint32_t addr, uint32_t val, void *priv)
             if (!(addr & 0x80000))
                 banshee_ext_outl(addr & 0xff, val, banshee);
             else
-                banshee_cmd_write(banshee, addr, val);
+                banshee_cmd_write_cpu(banshee, addr, val);
 #if 0
             banshee_log("CMD!!! write %08x %08x\n", addr, val);
 #endif
@@ -2359,46 +2387,33 @@ banshee_reg_writel(uint32_t addr, uint32_t val, void *priv)
                     break;
 
                 case SST_swapbufferCMD:
-                    voodoo->cmd_written++;
                     voodoo_queue_command(voodoo, (addr & 0x3fc) | FIFO_WRITEL_REG, val);
                     if (!voodoo->voodoo_busy)
                         voodoo_wake_fifo_threads(voodoo->set, voodoo);
-#if 0
-                    banshee_log("SST_swapbufferCMD write: %i %i\n", voodoo->cmd_written, voodoo->cmd_written_fifo);
-#endif
                     break;
                 case SST_triangleCMD:
-                    voodoo->cmd_written++;
                     voodoo_queue_command(voodoo, (addr & 0x3fc) | FIFO_WRITEL_REG, val);
                     if (!voodoo->voodoo_busy)
                         voodoo_wake_fifo_threads(voodoo->set, voodoo);
                     break;
                 case SST_ftriangleCMD:
-                    voodoo->cmd_written++;
                     voodoo_queue_command(voodoo, (addr & 0x3fc) | FIFO_WRITEL_REG, val);
                     if (!voodoo->voodoo_busy)
                         voodoo_wake_fifo_threads(voodoo->set, voodoo);
                     break;
                 case SST_fastfillCMD:
-                    voodoo->cmd_written++;
                     voodoo_queue_command(voodoo, (addr & 0x3fc) | FIFO_WRITEL_REG, val);
                     if (!voodoo->voodoo_busy)
                         voodoo_wake_fifo_threads(voodoo->set, voodoo);
                     break;
                 case SST_nopCMD:
-                    voodoo->cmd_written++;
                     voodoo_queue_command(voodoo, (addr & 0x3fc) | FIFO_WRITEL_REG, val);
                     if (!voodoo->voodoo_busy)
                         voodoo_wake_fifo_threads(voodoo->set, voodoo);
                     break;
 
                 case SST_swapPending:
-                    thread_wait_mutex(voodoo->swap_mutex);
-                    voodoo->swap_count++;
-                    thread_release_mutex(voodoo->swap_mutex);
-#if 0
-                    voodoo->cmd_written++;
-#endif
+                    voodoo->swaps_written++;
                     break;
 
                 default:
@@ -2708,8 +2723,7 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             /*Reset pointers*/
             voodoo->cmdfifo_amin = voodoo->cmdfifo_base;
             voodoo->cmdfifo_amax = voodoo->cmdfifo_base;
-            voodoo->cmdfifo_depth_wr++;
-            voodoo_wake_fifo_thread(voodoo);
+            voodoo_cmdfifo_publish(voodoo, 0, 1);
         } else if (voodoo->cmdfifo_holecount) {
 #if 0
             if ((addr <= voodoo->cmdfifo_amin && voodoo->cmdfifo_amin != -4) || addr >= voodoo->cmdfifo_amax)
@@ -2719,9 +2733,8 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             voodoo->cmdfifo_holecount--;
             if (!voodoo->cmdfifo_holecount) {
                 /*Filled in holes, resume normal operation*/
-                voodoo->cmdfifo_depth_wr += ((voodoo->cmdfifo_amax - voodoo->cmdfifo_amin) >> 2);
+                voodoo_cmdfifo_publish(voodoo, 0, (voodoo->cmdfifo_amax - voodoo->cmdfifo_amin) >> 2);
                 voodoo->cmdfifo_amin = voodoo->cmdfifo_amax;
-                voodoo_wake_fifo_thread(voodoo);
 #if 0
                 banshee_log("hole filled! amin=%08x amax=%08x added %i words\n", voodoo->cmdfifo_amin, voodoo->cmdfifo_amax, words_to_add);
 #endif
@@ -2730,8 +2743,7 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             /*In-order write*/
             voodoo->cmdfifo_amin = addr;
             voodoo->cmdfifo_amax = addr;
-            voodoo->cmdfifo_depth_wr++;
-            voodoo_wake_fifo_thread(voodoo);
+            voodoo_cmdfifo_publish(voodoo, 0, 1);
         } else {
             /*Out-of-order write*/
             if (addr < voodoo->cmdfifo_amin) {
@@ -2762,8 +2774,7 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             /*Reset pointers*/
             voodoo->cmdfifo_amin_2 = voodoo->cmdfifo_base_2;
             voodoo->cmdfifo_amax_2 = voodoo->cmdfifo_base_2;
-            voodoo->cmdfifo_depth_wr_2++;
-            voodoo_wake_fifo_thread(voodoo);
+            voodoo_cmdfifo_publish(voodoo, 1, 1);
         } else if (voodoo->cmdfifo_holecount_2) {
 #if 0
             if ((addr <= voodoo->cmdfifo_amin && voodoo->cmdfifo_amin != -4) || addr >= voodoo->cmdfifo_amax)
@@ -2773,9 +2784,8 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             voodoo->cmdfifo_holecount_2--;
             if (!voodoo->cmdfifo_holecount_2) {
                 /*Filled in holes, resume normal operation*/
-                voodoo->cmdfifo_depth_wr_2 += ((voodoo->cmdfifo_amax_2 - voodoo->cmdfifo_amin_2) >> 2);
+                voodoo_cmdfifo_publish(voodoo, 1, (voodoo->cmdfifo_amax_2 - voodoo->cmdfifo_amin_2) >> 2);
                 voodoo->cmdfifo_amin_2 = voodoo->cmdfifo_amax_2;
-                voodoo_wake_fifo_thread(voodoo);
 #if 0
                 banshee_log("hole filled! amin=%08x amax=%08x added %i words\n", voodoo->cmdfifo_amin, voodoo->cmdfifo_amax, words_to_add);
 #endif
@@ -2784,8 +2794,7 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
             /*In-order write*/
             voodoo->cmdfifo_amin_2 = addr;
             voodoo->cmdfifo_amax_2 = addr;
-            voodoo->cmdfifo_depth_wr_2++;
-            voodoo_wake_fifo_thread(voodoo);
+            voodoo_cmdfifo_publish(voodoo, 1, 1);
         } else {
             /*Out-of-order write*/
             if (addr < voodoo->cmdfifo_amin_2) {
@@ -3142,6 +3151,7 @@ banshee_vsync_callback(svga_t *svga)
     uint32_t   flip_offset;
     voodoo_t  *voodoo  = banshee->voodoo;
     int        drawing;
+    int        swap_due;
 
     /* The capture driver handles completed fields on the VMI interrupt
        and flips the overlay on the display's vertical sync interrupt. */
@@ -3150,7 +3160,7 @@ banshee_vsync_callback(svga_t *svga)
         banshee_update_irqs(banshee);
     }
 
-    voodoo->retrace_count++;
+    swap_due = voodoo_chip_retrace(voodoo);
     if (voodoo->gfx3d)
         voodoo_gfx3d_scan_out(voodoo->gfx3d, banshee->vidDesktopStartAddr, banshee_desktop_bytes(banshee));
     drawing = voodoo_retrace_drawing(voodoo);
@@ -3159,14 +3169,12 @@ banshee_vsync_callback(svga_t *svga)
     if (voodoo_flip_due(voodoo, &flip_offset))
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
-    if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
-        if (voodoo->swap_count > 0)
-            voodoo->swap_count--;
+    if (swap_due) {
+        voodoo->swaps_shown++;
         voodoo->swap_pending = 0;
         thread_release_mutex(voodoo->swap_mutex);
 
         memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
-        voodoo->retrace_count = 0;
         banshee_set_overlay_addr(banshee, voodoo->swap_offset);
         thread_set_event(voodoo->wake_fifo_thread);
         voodoo->frame_count++;

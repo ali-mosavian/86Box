@@ -8,7 +8,7 @@
    SUMMARY and TDREG DONE (TDREG NO-BOARD without a board). */
 #include "tdreg.h"
 
-static const suite_t *const suites[] = { &suite_pci, &suite_init, &suite_2d, &suite_2dfifo };
+static const suite_t *const suites[] = { &suite_pci, &suite_init, &suite_2d, &suite_2dfifo, &suite_timing };
 
 static const char  *case_id = "-";
 static unsigned int counts[4]; /* PASS, FAIL, INFO, SKIP */

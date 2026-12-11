@@ -179,6 +179,224 @@ voodoo_wake_timer(void *priv)
     thread_set_event(voodoo->wake_fifo_thread); /*Wake up FIFO thread if moving from idle*/
 }
 
+/* Chip time. Whichever thread runs the FIFO tells timing what it decodes; the CPU thread brings timing to the guest's
+   time before it answers a read, waiting for the FIFO thread only when what it would decode next could change the
+   answer. So the status register, the command FIFO pointers and the swap count follow the chip's clock. */
+
+/* A board's core clock until its driver programs one: Voodoo Graphics' 50 MHz (SST-1 r1.61 chapter 2), Voodoo2's
+   90 MHz, Banshee's 100 MHz and Voodoo3 2000's 143 MHz. */
+static uint32_t
+voodoo_default_clock(int type)
+{
+    switch (type) {
+        case VOODOO_2:
+            return 90000000;
+        case VOODOO_BANSHEE:
+            return 100000000;
+        case VOODOO_3:
+            return 143000000;
+        default:
+            return 50000000;
+    }
+}
+
+/* A chip clock in CPU cycles, and the microsecond in which writes share an arrival. */
+static void
+voodoo_chip_rates(voodoo_t *voodoo)
+{
+    const double period = (double) TIMER_USEC * 1000000.0 / (double) voodoo->clock_hz / 65536.0;
+
+    voodoo_timing_rates(&voodoo->timing, (uint64_t) period, TIMER_USEC >> 32);
+}
+
+/* The core clock its PLL makes, in Hz; 0 for one software has not programmed, which runs at the board's. */
+void
+voodoo_chip_set_clock(voodoo_t *voodoo, uint32_t hz)
+{
+    voodoo->clock_hz = hz ? hz : voodoo_default_clock(voodoo->type);
+}
+
+void
+voodoo_chip_time_init(voodoo_t *voodoo)
+{
+    voodoo_timing_init(&voodoo->timing);
+    voodoo_chip_set_clock(voodoo, 0);
+    voodoo->timing_event = thread_create_event();
+    voodoo_chip_rates(voodoo);
+}
+
+void
+voodoo_chip_time_close(voodoo_t *voodoo)
+{
+    thread_destroy_event(voodoo->timing_event);
+    voodoo_timing_close(&voodoo->timing);
+}
+
+static void
+voodoo_chip_signal(voodoo_t *voodoo)
+{
+    if (ATOMIC_LOAD(voodoo->timing_waiting))
+        thread_set_event(voodoo->timing_event);
+}
+
+/* The FIFO's side publishes the unit it has decoded. */
+void
+voodoo_chip_publish(voodoo_t *voodoo)
+{
+    voodoo_timing_publish(&voodoo->timing);
+    voodoo_chip_signal(voodoo);
+}
+
+/* The unit under way swaps buffers, at a retrace or at once; it is published before the thread waits for the swap. */
+void
+voodoo_chip_swap(voodoo_t *voodoo, int vsync, int interval)
+{
+    voodoo_timing_swap(&voodoo->timing,
+                       (vsync ? VOODOO_TIMING_SWAP_VSYNC : 0) | (TRIPLE_BUFFER ? VOODOO_TIMING_SWAP_TRIPLE : 0),
+                       interval);
+    voodoo_chip_signal(voodoo);
+}
+
+/* The CPU thread makes words of command FIFO f fetchable. */
+void
+voodoo_cmdfifo_publish(voodoo_t *voodoo, int f, uint32_t words)
+{
+    if (f)
+        voodoo->cmdfifo_depth_wr_2 += words;
+    else
+        voodoo->cmdfifo_depth_wr += words;
+    voodoo->cmdfifo_published[f] += words;
+    voodoo_timing_arrive(&voodoo->timing, VOODOO_TIMING_CMDFIFO0 + f, voodoo->cmdfifo_published[f], tsc);
+    voodoo_wake_fifo_thread(voodoo);
+}
+
+/* The guest sets command FIFO f's depth: that many words from the read pointer become fetchable, and any written and
+   not fetched are dropped. */
+void
+voodoo_cmdfifo_set_depth(voodoo_t *voodoo, int f, uint32_t depth)
+{
+    if (f) {
+        voodoo->cmdfifo_depth_rd_2 = 0;
+        voodoo->cmdfifo_depth_wr_2 = depth;
+    } else {
+        voodoo->cmdfifo_depth_rd = 0;
+        voodoo->cmdfifo_depth_wr = depth;
+    }
+    voodoo->cmdfifo_published[f] = ATOMIC_LOAD(voodoo->cmdfifo_fetched[f]) + depth;
+    voodoo_timing_arrive(&voodoo->timing, VOODOO_TIMING_CMDFIFO0 + f, voodoo->cmdfifo_published[f], tsc);
+    voodoo_wake_fifo_thread(voodoo);
+}
+
+/* Whether the FIFO's side has words it could still decode past what timing has scheduled: PCI FIFO entries, or
+   command FIFO words other than those of a packet waiting for the rest of it. */
+static int
+voodoo_chip_behind(voodoo_t *voodoo)
+{
+    if (voodoo->timing.covered[VOODOO_TIMING_PCI] != (uint32_t) voodoo->fifo_write_idx)
+        return 1;
+    for (int f = 0; f < 2; f++) {
+        const uint32_t published = voodoo->cmdfifo_published[f];
+
+        if (voodoo->timing.covered[VOODOO_TIMING_CMDFIFO0 + f] != published
+            && !(ATOMIC_LOAD(voodoo->cmdfifo_waiting[f]) && ATOMIC_LOAD(voodoo->cmdfifo_fetched[f]) == published))
+            return 1;
+    }
+    return 0;
+}
+
+static void voodoo_fifo_run(voodoo_t *voodoo);
+
+/* Brings timing to the guest's time. While the answer could still change with what the FIFO thread has not decoded,
+   it wakes the thread and waits for it to publish more; any swap the thread waits on is done in timing by then, so
+   flush lets it swap at once. A FIFO thread waiting for the rest of a command FIFO packet runs no PCI FIFO entries,
+   so this thread runs them, as voodoo_flush() does. An idle chip lets the guest read what it drew straight from
+   memory, so the render threads finish first. */
+void
+voodoo_chip_time(voodoo_t *voodoo)
+{
+    voodoo_timing_t *timing = &voodoo->timing;
+
+#ifdef USE_DYNAREC
+    if (cpu_use_dynarec) /* the machine's clock moves only between blocks unless brought up to date */
+        update_tsc();
+#endif
+    voodoo_chip_rates(voodoo);
+    voodoo_timing_advance(timing, tsc);
+    if (!voodoo_timing_settled(timing) && voodoo_chip_behind(voodoo)) {
+        ATOMIC_STORE(voodoo->timing_waiting, 1);
+        voodoo->flush = 1;
+        do {
+            if (!FIFO_EMPTY && (ATOMIC_LOAD(voodoo->cmdfifo_waiting[0]) || ATOMIC_LOAD(voodoo->cmdfifo_waiting[1]))) {
+                thread_wait_mutex(voodoo->fifo_mutex);
+                voodoo_fifo_run(voodoo);
+                thread_release_mutex(voodoo->fifo_mutex);
+            } else {
+                voodoo_wake_fifo_thread_now(voodoo);
+                thread_wait_event(voodoo->timing_event, 1);
+            }
+            thread_reset_event(voodoo->timing_event);
+            voodoo_timing_advance(timing, tsc);
+        } while (!voodoo_timing_settled(timing) && voodoo_chip_behind(voodoo));
+        voodoo->flush = 0;
+        ATOMIC_STORE(voodoo->timing_waiting, 0);
+    }
+    if (!voodoo_timing_busy(timing))
+        voodoo_wait_for_render_thread_idle(voodoo);
+}
+
+/* A vertical retrace: a swap waiting for it is done in timing at its time, and the display shows the next buffer
+   once timing has made the swap. Returns whether it should. */
+int
+voodoo_chip_retrace(voodoo_t *voodoo)
+{
+    voodoo_chip_rates(voodoo);
+    voodoo_timing_vsync(&voodoo->timing, tsc);
+    voodoo_timing_advance(&voodoo->timing, tsc);
+    return voodoo->swap_pending && (int32_t) (voodoo->swaps_shown - voodoo->timing.swaps) < 0;
+}
+
+/* The PCI FIFO's entries the chip has not taken by the guest's time. */
+uint32_t
+voodoo_chip_fifo_entries(const voodoo_t *voodoo)
+{
+    return (uint32_t) voodoo->fifo_write_idx - voodoo->timing.taken[VOODOO_TIMING_PCI];
+}
+
+/* The swaps written and not yet made by the guest's time. */
+uint32_t
+voodoo_chip_swaps_pending(const voodoo_t *voodoo)
+{
+    const int32_t pending = (int32_t) (voodoo->swaps_written - voodoo->timing.swaps);
+
+    return (pending > 0) ? (uint32_t) pending : 0;
+}
+
+/* The sequence number after the last word of command FIFO f the chip has taken by the guest's time. An idle chip has
+   fetched the words of a packet waiting for the rest of it, too. */
+uint32_t
+voodoo_chip_cmdfifo_taken(const voodoo_t *voodoo, int f)
+{
+    if (!voodoo_timing_busy(&voodoo->timing) && ATOMIC_LOAD(voodoo->cmdfifo_waiting[f]))
+        return ATOMIC_LOAD(voodoo->cmdfifo_fetched[f]);
+    return voodoo->timing.taken[VOODOO_TIMING_CMDFIFO0 + f];
+}
+
+/* Command FIFO f's read pointer by the guest's time. */
+uint32_t
+voodoo_chip_cmdfifo_rdptr(const voodoo_t *voodoo, int f)
+{
+    if (!voodoo_timing_busy(&voodoo->timing) && ATOMIC_LOAD(voodoo->cmdfifo_waiting[f]))
+        return f ? voodoo->cmdfifo_rp_2 : voodoo->cmdfifo_rp;
+    return voodoo->timing.rdptr[VOODOO_TIMING_CMDFIFO0 + f];
+}
+
+/* The guest sets command FIFO f's read pointer. */
+void
+voodoo_chip_cmdfifo_set_rdptr(voodoo_t *voodoo, int f, uint32_t rdptr)
+{
+    voodoo->timing.rdptr[VOODOO_TIMING_CMDFIFO0 + f] = rdptr;
+}
+
 void
 voodoo_queue_command(voodoo_t *voodoo, uint32_t addr_type, uint32_t val)
 {
@@ -228,10 +446,18 @@ voodoo_queue_command(voodoo_t *voodoo, uint32_t addr_type, uint32_t val)
     }
 
     voodoo->fifo_write_idx++;
+    voodoo_timing_arrive(&voodoo->timing, VOODOO_TIMING_PCI, (uint32_t) voodoo->fifo_write_idx, tsc);
     voodoo->cmd_status &= ~(1 << 24);
 
     if (FIFO_ENTRIES > 0xe000)
         voodoo_wake_fifo_thread(voodoo);
+}
+
+/* The PCI FIFO entry at the read index enters the chip. */
+static __inline void
+voodoo_chip_take_entry(voodoo_t *voodoo)
+{
+    voodoo_timing_take(&voodoo->timing, VOODOO_TIMING_PCI, (uint32_t) voodoo->fifo_read_idx + 1, 0);
 }
 
 /* Runs every queued FIFO entry. The caller holds fifo_mutex, so the entries
@@ -252,9 +478,11 @@ voodoo_fifo_run(voodoo_t *voodoo)
                     uint32_t reg_addr  = fifo->addr_type & FIFO_ADDR;
                     uint8_t  target_buf = fifo->target_buf;
 
+                    voodoo_chip_take_entry(voodoo);
                     voodoo_reg_writel(reg_addr, fifo->val, voodoo);
                     fifo->addr_type = FIFO_INVALID;
                     voodoo->fifo_read_idx++;
+                    voodoo_chip_publish(voodoo);
                     if (target_buf < VOODOO_BUF_COUNT) {
                         ATOMIC_INC(voodoo->done_draw_cmds_buf[target_buf]);
                     }
@@ -268,9 +496,11 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEW_FB) {
                     uint8_t target_buf = fifo->target_buf;
 
+                    voodoo_chip_take_entry(voodoo);
                     voodoo_fb_writew(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
                     fifo->addr_type = FIFO_INVALID;
                     voodoo->fifo_read_idx++;
+                    voodoo_chip_publish(voodoo);
                     if (target_buf < VOODOO_BUF_COUNT) {
                         ATOMIC_INC(voodoo->done_fb_writes_buf[target_buf]);
                     }
@@ -284,9 +514,11 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_FB) {
                     uint8_t target_buf = fifo->target_buf;
 
+                    voodoo_chip_take_entry(voodoo);
                     voodoo_fb_writel(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
                     fifo->addr_type = FIFO_INVALID;
                     voodoo->fifo_read_idx++;
+                    voodoo_chip_publish(voodoo);
                     if (target_buf < VOODOO_BUF_COUNT) {
                         ATOMIC_INC(voodoo->done_fb_writes_buf[target_buf]);
                     }
@@ -297,10 +529,12 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 break;
             case FIFO_WRITEL_TEX:
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_TEX) {
+                    voodoo_chip_take_entry(voodoo);
                     if (!(fifo->addr_type & 0x400000))
                         voodoo_tex_writel(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
                     fifo->addr_type = FIFO_INVALID;
                     voodoo->fifo_read_idx++;
+                    voodoo_chip_publish(voodoo);
                     if (FIFO_EMPTY)
                         break;
                     fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
@@ -308,9 +542,11 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 break;
             case FIFO_WRITEL_2DREG:
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_2DREG) {
+                    voodoo_chip_take_entry(voodoo);
                     voodoo_2d_reg_writel(voodoo, fifo->addr_type & FIFO_ADDR, fifo->val);
                     fifo->addr_type = FIFO_INVALID;
                     voodoo->fifo_read_idx++;
+                    voodoo_chip_publish(voodoo);
                     if (FIFO_EMPTY)
                         break;
                     fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
@@ -373,8 +609,7 @@ voodoo_wait_for_swap_complete(voodoo_t *voodoo)
             /*Main thread is waiting for FIFO to empty, so skip vsync wait and just swap*/
             memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
             voodoo->front_offset = voodoo->params.front_offset;
-            if (voodoo->swap_count > 0)
-                voodoo->swap_count--;
+            voodoo->swaps_shown++;
             voodoo->swap_pending = 0;
             thread_release_mutex(voodoo->swap_mutex);
             break;
@@ -463,11 +698,14 @@ cmdfifo_get(voodoo_t *voodoo)
         while (voodoo->fifo_thread_run && (voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr)) {
             /* The CPU thread must be able to drain the FIFO while this
                waits for it to write the rest of the packet. */
+            ATOMIC_STORE(voodoo->cmdfifo_waiting[0], 1);
+            voodoo_chip_signal(voodoo);
             thread_release_mutex(voodoo->fifo_mutex);
             thread_wait_event(voodoo->wake_fifo_thread, -1);
             thread_reset_event(voodoo->wake_fifo_thread);
             thread_wait_mutex(voodoo->fifo_mutex);
         }
+        ATOMIC_STORE(voodoo->cmdfifo_waiting[0], 0);
 
         /* During card teardown, stop consuming an unpublished CMDFIFO tail. */
         if (!voodoo->fifo_thread_run && (voodoo->cmdfifo_depth_rd >= voodoo->cmdfifo_depth_wr))
@@ -479,9 +717,13 @@ cmdfifo_get(voodoo_t *voodoo)
     else
         val = *(uint32_t *) &voodoo->fb_mem[voodoo->cmdfifo_rp & voodoo->fb_mask];
 
-    if (!voodoo->cmdfifo_in_sub)
+    if (!voodoo->cmdfifo_in_sub) {
         voodoo->cmdfifo_depth_rd++;
+        ATOMIC_INC(voodoo->cmdfifo_fetched[0]);
+    }
     voodoo->cmdfifo_rp += 4;
+    voodoo_timing_take(&voodoo->timing, VOODOO_TIMING_CMDFIFO0 + 0, ATOMIC_LOAD(voodoo->cmdfifo_fetched[0]),
+                       (uint32_t) voodoo->cmdfifo_rp);
 
     //        voodoo_fifo_log("  CMDFIFO get %08x\n", val);
     return val;
@@ -511,11 +753,14 @@ cmdfifo_get_2(voodoo_t *voodoo)
         while (voodoo->fifo_thread_run && (voodoo->cmdfifo_depth_rd_2 == voodoo->cmdfifo_depth_wr_2)) {
             /* The CPU thread must be able to drain the FIFO while this
                waits for it to write the rest of the packet. */
+            ATOMIC_STORE(voodoo->cmdfifo_waiting[1], 1);
+            voodoo_chip_signal(voodoo);
             thread_release_mutex(voodoo->fifo_mutex);
             thread_wait_event(voodoo->wake_fifo_thread, -1);
             thread_reset_event(voodoo->wake_fifo_thread);
             thread_wait_mutex(voodoo->fifo_mutex);
         }
+        ATOMIC_STORE(voodoo->cmdfifo_waiting[1], 0);
 
         /* During card teardown, stop consuming an unpublished CMDFIFO tail. */
         if (!voodoo->fifo_thread_run && (voodoo->cmdfifo_depth_rd_2 >= voodoo->cmdfifo_depth_wr_2))
@@ -527,9 +772,13 @@ cmdfifo_get_2(voodoo_t *voodoo)
     else
         val = *(uint32_t *) &voodoo->fb_mem[voodoo->cmdfifo_rp_2 & voodoo->fb_mask];
 
-    if (!voodoo->cmdfifo_in_sub_2)
+    if (!voodoo->cmdfifo_in_sub_2) {
         voodoo->cmdfifo_depth_rd_2++;
+        ATOMIC_INC(voodoo->cmdfifo_fetched[1]);
+    }
     voodoo->cmdfifo_rp_2 += 4;
+    voodoo_timing_take(&voodoo->timing, VOODOO_TIMING_CMDFIFO0 + 1, ATOMIC_LOAD(voodoo->cmdfifo_fetched[1]),
+                       (uint32_t) voodoo->cmdfifo_rp_2);
 
     //        voodoo_fifo_log("  CMDFIFO get %08x\n", val);
     return val;
@@ -660,11 +909,6 @@ voodoo_fifo_thread(void *param)
 #endif
                             voodoo_2d_reg_writel(voodoo, addr, val);
                         } else {
-                            if ((addr & 0x3ff) == SST_triangleCMD || (addr & 0x3ff) == SST_ftriangleCMD || (addr & 0x3ff) == SST_fastfillCMD || (addr & 0x3ff) == SST_nopCMD)
-                                voodoo->cmd_written_fifo++;
-
-                            if (voodoo->type >= VOODOO_BANSHEE && (addr & 0x3ff) == SST_swapbufferCMD)
-                                voodoo->cmd_written_fifo++;
                             voodoo_cmdfifo_reg_writel(voodoo, addr, val);
                         }
 
@@ -777,11 +1021,6 @@ voodoo_fifo_thread(void *param)
 
                                 voodoo_2d_reg_writel(voodoo, addr, val);
                             } else {
-                                if ((addr & 0x3ff) == SST_triangleCMD || (addr & 0x3ff) == SST_ftriangleCMD || (addr & 0x3ff) == SST_fastfillCMD || (addr & 0x3ff) == SST_nopCMD)
-                                    voodoo->cmd_written_fifo++;
-
-                                if (voodoo->type >= VOODOO_BANSHEE && (addr & 0x3ff) == SST_swapbufferCMD)
-                                    voodoo->cmd_written_fifo++;
                                 voodoo_cmdfifo_reg_writel(voodoo, addr, val);
                             }
                         }
@@ -824,6 +1063,7 @@ voodoo_fifo_thread(void *param)
                     voodoo_fifo_log("Bad CMDFIFO packet %08x %08x\n", header, voodoo->cmdfifo_rp);
             }
             voodoo_2d_flush(voodoo); /* a packet's host blit rows, ahead of the next packet */
+            voodoo_chip_publish(voodoo);
 
             end_time = plat_timer_read();
             voodoo->time += end_time - start_time;
@@ -917,11 +1157,6 @@ voodoo_fifo_thread(void *param)
 #endif
                             voodoo_2d_reg_writel(voodoo, addr, val);
                         } else {
-                            if ((addr & 0x3ff) == SST_triangleCMD || (addr & 0x3ff) == SST_ftriangleCMD || (addr & 0x3ff) == SST_fastfillCMD || (addr & 0x3ff) == SST_nopCMD)
-                                voodoo->cmd_written_fifo_2++;
-
-                            if (voodoo->type >= VOODOO_BANSHEE && (addr & 0x3ff) == SST_swapbufferCMD)
-                                voodoo->cmd_written_fifo_2++;
                             voodoo_cmdfifo_reg_writel(voodoo, addr, val);
                         }
 
@@ -1030,11 +1265,6 @@ voodoo_fifo_thread(void *param)
 
                                 voodoo_2d_reg_writel(voodoo, addr, val);
                             } else {
-                                if ((addr & 0x3ff) == SST_triangleCMD || (addr & 0x3ff) == SST_ftriangleCMD || (addr & 0x3ff) == SST_fastfillCMD || (addr & 0x3ff) == SST_nopCMD)
-                                    voodoo->cmd_written_fifo_2++;
-
-                                if (voodoo->type >= VOODOO_BANSHEE && (addr & 0x3ff) == SST_swapbufferCMD)
-                                    voodoo->cmd_written_fifo_2++;
                                 voodoo_cmdfifo_reg_writel(voodoo, addr, val);
                             }
                         }
@@ -1076,6 +1306,7 @@ voodoo_fifo_thread(void *param)
                     voodoo_fifo_log("Bad CMDFIFO packet %08x %08x\n", header, voodoo->cmdfifo_rp);
             }
             voodoo_2d_flush(voodoo); /* a packet's host blit rows, ahead of the next packet */
+            voodoo_chip_publish(voodoo);
 
             end_time = plat_timer_read();
             voodoo->time += end_time - start_time;

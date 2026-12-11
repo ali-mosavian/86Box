@@ -13,7 +13,8 @@
  *          at a PLL parameter, RS 5 writes it low byte first, RS 7
  *          points at the one an RS 5 read returns: the ICS5342's
  *          power-on values of f1, f7 and fB, which Glide's DAC
- *          detection reads.
+ *          detection reads. f0 is the pixel clock and fA the graphics
+ *          clock, which Glide's sst1InitSetGrxClk programs.
  *
  *          Moved out of vid_voodoo.c's dacData handling.
  *
@@ -72,4 +73,23 @@ voodoo_dac_access(voodoo_dac_t *dac, uint32_t val)
         dac->regs[rs] = val & 0xff;
         dac->pll_high = 0;
     }
+}
+
+/* An ICS5342 PLL: 14.318 MHz times (M + 2) / ((N1 + 2) * 2^N2), M in bits 6:0, N1 in bits 12:8 and N2 in bits 14:13. */
+double
+voodoo_dac_pll_hz(const voodoo_dac_t *dac, int index)
+{
+    const uint16_t pll = dac->pll[index];
+    const int      m   = (pll & 0x7f) + 2;
+    const int      n1  = ((pll >> 8) & 0x1f) + 2;
+    const int      n2  = (pll >> 13) & 0x03;
+
+    return (14318184.0 * m / n1) / (double) (1 << n2);
+}
+
+/* CLK1, which Glide's sst1InitSetGrxClk programs for the graphics clock (fA, by RS 4 = 0Ah). */
+uint32_t
+voodoo_dac_grx_hz(const voodoo_dac_t *dac)
+{
+    return dac->pll[VOODOO_DAC_GRX_PLL] ? (uint32_t) voodoo_dac_pll_hz(dac, VOODOO_DAC_GRX_PLL) : 0;
 }

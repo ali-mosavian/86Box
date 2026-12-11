@@ -154,6 +154,7 @@ voodoo_create(void)
     }
     voodoo->texture_cache[0][0].id = 1;
     voodoo->texture_cache[1][0].id = 2;
+    voodoo_chip_time_init(voodoo); /* what the FIFO tells of the work it runs */
     return voodoo;
 }
 
@@ -1860,6 +1861,46 @@ check_banshee_line_source(voodoo_t *voodoo)
 }
 
 #define B2D_SOURCE 0x80000u
+
+/* The clocks a 2D command charges chip time, from none. */
+static uint32_t
+b2d_charged(voodoo_t *voodoo, uint32_t command)
+{
+    memset(&voodoo->timing.unit, 0, sizeof(voodoo->timing.unit));
+    voodoo_2d_reg_writel(voodoo, 0x70, command | COMMAND_INITIATE | (0xccu << 24));
+    return voodoo->timing.unit.clocks;
+}
+
+static void
+b2d_expect_clocks(const char *what, uint32_t got, uint32_t expected)
+{
+    if (got != expected) {
+        fprintf(stderr, "banshee 2d, %s: %u clocks, expected %u\n", what, got, expected);
+        failures++;
+    }
+}
+
+/* The 2D engine runs in chip time at its datapath's rate, 128 bits a clock, "8 16-bit pixels are written per clock"
+   (Banshee r1.1, Memory Architecture): each pixel written, and read from a source in video memory, a monochrome one
+   a bit. A 40x10 fill of 16-bit pixels takes 50 clocks, a copy 100, an expansion of 1 bpp 54; a line a pixel a
+   clock. */
+static void
+check_banshee_2d_costs(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x34, B2D_BASE);
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(0, 0));
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(40, 10));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(0, 20));
+    b2d_expect_clocks("a 40x10 fill", b2d_charged(voodoo, COMMAND_CMD_RECTFILL), 40 * 10 * 16 / 128);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    b2d_expect_clocks("a 40x10 copy", b2d_charged(voodoo, COMMAND_CMD_SCREEN_TO_SCREEN_BLT), 40 * 10 * 32 / 128);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_1_BPP);
+    b2d_expect_clocks("a 40x10 expansion", b2d_charged(voodoo, COMMAND_CMD_SCREEN_TO_SCREEN_BLT), (40 * 10 * 17 + 127) / 128);
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(10, 5));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(25, 5));
+    b2d_expect_clocks("a line of 16 pixels", b2d_charged(voodoo, COMMAND_CMD_LINE), 16);
+}
 
 /* The texel pixel i along an axis of a stretch reads, by the engine's count: the error falls by the source's size a
    pixel, and each time it is below 0 it takes the destination's size and the texel steps. */
@@ -3658,6 +3699,7 @@ main(int argc, char **argv)
         check_banshee_dst_advance(voodoo);
         check_banshee_source_key(voodoo);
         check_banshee_line_source(voodoo);
+        check_banshee_2d_costs(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_centres(voodoo);
         check_banshee_stretch_launch(voodoo);

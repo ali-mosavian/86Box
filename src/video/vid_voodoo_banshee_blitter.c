@@ -436,11 +436,49 @@ bound_destination(const voodoo_t *voodoo, gfx3d_blit_t *op)
                                    MIN(op->rects[i].right, op->clip_right), MIN(op->rects[i].bottom, op->clip_bottom));
 }
 
+/* The engine's clocks for a draw: its 128-bit datapath moves 16 bytes a clock, 8 16-bit pixels filled (Banshee r1.1
+   and Voodoo3 r1.0, Memory Architecture), each pixel written and, from a source in video memory, read, a monochrome
+   source's a bit; a line takes a pixel a clock. */
+#define B2D_DATAPATH_BITS 128
+
+static uint32_t
+blit_source_bits(const gfx3d_blit_t *op)
+{
+    if (op->source.surface.buffer.memory) /* from the host, not video memory */
+        return 0;
+    switch (op->source.kind) {
+        case GFX3D_BLIT_SRC_MONO:
+            return 1;
+        case GFX3D_BLIT_SRC_SURFACE:
+            return 8 * gfx3d_bytes_per_pixel(op->source.surface.format);
+        default:
+            return 0;
+    }
+}
+
+static uint32_t
+blit_clocks(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
+{
+    const uint64_t bits   = 8 * gfx3d_bytes_per_pixel(op->dst.format) + blit_source_bits(op);
+    uint64_t       pixels = 0;
+
+    if (walk)
+        return walk->pixels;
+    for (unsigned int i = 0; i < op->rect_count; i++) {
+        const gfx3d_blit_rect_t *r = &op->rects[i];
+
+        if ((r->right > r->left) && (r->bottom > r->top))
+            pixels += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top);
+    }
+    return (uint32_t) ((pixels * bits + B2D_DATAPATH_BITS - 1) / B2D_DATAPATH_BITS);
+}
+
 /* Draws a blit, or a line of one along walk with its stipple when walk is not NULL, after the triangles queued
    before it, with which the renderer orders it; the display draws it again once video memory holds it. */
 static void
 blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *stipple)
 {
+    voodoo_timing_charge(&voodoo->timing, blit_clocks(op, walk));
     bound_destination(voodoo, op);
     voodoo_wait_for_render_thread_idle(voodoo);
     if (walk ? voodoo_gfx3d_blit_line(voodoo, op, walk, stipple) : voodoo_gfx3d_blit(voodoo, op))

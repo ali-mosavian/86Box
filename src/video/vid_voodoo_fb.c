@@ -804,7 +804,8 @@ lfb_land(voodoo_t *voodoo, const lfb_pixel_t *px)
         lfb_pixel_pipeline(voodoo, px, y, fb, aux);
 }
 
-/* A write as the bus delivers it: a 32-bit word at addr, its halves those the write carries. */
+/* A write as the bus delivers it: a 32-bit word at addr, its halves those the write carries. The frame buffer
+   interface takes a pixel a clock, after the commands before it. */
 static void
 lfb_write(voodoo_t *voodoo, uint32_t addr, uint32_t data, int halves)
 {
@@ -813,6 +814,7 @@ lfb_write(voodoo_t *voodoo, uint32_t addr, uint32_t data, int halves)
 
     for (int i = 0; i < n; i++)
         lfb_land(voodoo, &px[i]);
+    voodoo_timing_charge(&voodoo->timing, (uint32_t) n);
 }
 
 void
