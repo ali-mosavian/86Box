@@ -1,7 +1,21 @@
-/* The I2C engine the Rage Pro and the Rage 128 share (vid_ati_i2c.c), on
-   86Box I2C buses with a register-file slave: its buffer, writes and reads,
-   repeated starts, a slave that does not answer, a start that names
-   another slave, and the bus a slave is held on. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The I2C engine the Rage Pro and the Rage 128 share
+ *          (vid_ati_i2c.c), on 86Box I2C buses with a register-file
+ *          slave: its buffer, writes and reads, repeated starts, a slave
+ *          that does not answer, a start that names another slave, and
+ *          the bus a slave is held on.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

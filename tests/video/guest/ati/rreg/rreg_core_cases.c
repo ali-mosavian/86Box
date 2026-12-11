@@ -1,7 +1,21 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's own checks before any block runs: the board as POST left it, video memory through BAR0, and the command
-   processor's ring and indirect buffers in video memory (Linux r100.c r100_cp_init, r100_ring_ib_execute). Every
-   other block leans on these. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's own checks before any block runs: the board as POST
+ *          left it, video memory through BAR0, and the command
+ *          processor's ring and indirect buffers in video memory (Linux
+ *          r100.c r100_cp_init, r100_ring_ib_execute). Every other block
+ *          leans on these.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

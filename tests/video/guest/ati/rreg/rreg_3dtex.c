@@ -1,20 +1,44 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's 3dtex block: the R100 pixel pipe's texture side and the colour buffer's formats, rows E61-E129 of the R100
-   matrix: the alpha test, PP_CNTL's enables, the three texture units and their registers, filters, LOD and mip
-   levels, wraps, clamps and the border colour, every texel format, YUV and planar textures, NON_POWER2, cube maps,
-   perspective, bump mapping, the blend stages and the colour formats.
-
-   Each case draws pre-transformed vertices (no TCL) in PACKET3 3D_DRAW_IMMD (29h) on the ring, as Mesa's r100
-   software-TCL path and the Radeon 7000's drivers do, with the state written by type-0 packets: textured quads over
-   a linear colour buffer in video memory, so each texel lands on known pixels. The pixels are compared with a CPU
-   reference computed from ati-radeon-3d.md's rules: each texel format's expansion, point sampling exactly, bilinear
-   filtering with its weights at the pixel centres (within a step of the buffer's format), the wraps as the GL modes
-   Mesa maps to them, and the blend stage arithmetic. Register values follow the doc's "Multitexture quad" sequence
-   and tests/video/ati/vid_ati_radeon_test.c. Each case ends with the 3D engine idle and its caches flushed.
-
-   Sources: Mesa 20.3.5 classic r100 driver (radeon_reg.h, radeon_tex.c, radeon_tex.h, radeon_texstate.c,
-   radeon_state_init.c); xf86-video-ati 6.13.1 (radeon_textured_video.c, radeon_textured_videofuncs.c); Linux
-   r100.c; ATI's Windows driver traces as ati-radeon-3d.md records them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's 3dtex block: the R100 pixel pipe's texture side and the
+ *          colour buffer's formats, rows E61-E129 of the R100 matrix: the
+ *          alpha test, PP_CNTL's enables, the three texture units and
+ *          their registers, filters, LOD and mip levels, wraps, clamps
+ *          and the border colour, every texel format, YUV and planar
+ *          textures, NON_POWER2, cube maps, perspective, bump mapping,
+ *          the blend stages and the colour formats.
+ *
+ *          Each case draws pre-transformed vertices (no TCL) in PACKET3
+ *          3D_DRAW_IMMD (29h) on the ring, as Mesa's r100 software-TCL
+ *          path and the Radeon 7000's drivers do, with the state written
+ *          by type-0 packets: textured quads over a linear colour buffer
+ *          in video memory, so each texel lands on known pixels. The
+ *          pixels are compared with a CPU reference computed from
+ *          ati-radeon-3d.md's rules: each texel format's expansion, point
+ *          sampling exactly, bilinear filtering with its weights at the
+ *          pixel centres (within a step of the buffer's format), the
+ *          wraps as the GL modes Mesa maps to them, and the blend stage
+ *          arithmetic. Register values follow the doc's "Multitexture
+ *          quad" sequence and tests/video/ati/vid_ati_radeon_test.c. Each
+ *          case ends with the 3D engine idle and its caches flushed.
+ *
+ *          Sources: Mesa 20.3.5 classic r100 driver (radeon_reg.h,
+ *          radeon_tex.c, radeon_tex.h, radeon_texstate.c,
+ *          radeon_state_init.c); xf86-video-ati 6.13.1
+ *          (radeon_textured_video.c, radeon_textured_videofuncs.c); Linux
+ *          r100.c; ATI's Windows driver traces as ati-radeon-3d.md
+ *          records them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

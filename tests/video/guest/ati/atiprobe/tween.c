@@ -1,23 +1,50 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* TWEEN.EXE OUTFILE [HOLD]: how a Direct3D 8 HAL takes tweening (D3DVBF_TWEENING), with its own vertex blending for
-   comparison with VBLEND.EXE's Direct3D 7, as known state for a register trace. It writes the HAL's caps to OUTFILE,
-   then draws the cases below with hardware vertex processing, writing each case, its tick and ValidateDevice's and
-   DrawPrimitive's answers. Each case stays HOLD seconds (default 2). The clear colour and TEXTUREFACTOR carry the
-   phase and case number ((phase << 19) | (case << 10): 565 red = phase, green = case) so a trace can be cut per case.
-   Each case is one draw of 16 quads, one in each cell of a 4x4 grid (cell centres -0.75, -0.25, 0.25, 0.75 in x and
-   y, quad k at column k % 4 and row k / 4 from the top), each quad 0.125 wide and high, colour k. Tweening takes the
-   first position and normal from stream 0 and the second from stream 1: quad k's second position is its first moved
-   by (k % 4, -(k / 4)) / 32 and half as large again about its centre; the first normal (1, 0, 0), the second
-   (0, 1, 0).
-     Phase 1: tween factor 0, 0.25, 0.5, 1 and 1.5, world and view identity.
-     Phase 2: tween factor 0.5, world a move right by 0.125, view a move up by 0.0625.
-     Phase 3: lit by a white directional light along -x on a white material, the world moved as in phase 2, tween
-              factor 0.25 with NORMALIZENORMALS off, then 0.5 with it on.
-     Phase 4: D3DVBF_1WEIGHTS through a declaration with BLENDWEIGHT, weight k / 15, world 1 a move right by 0.125.
-   Projection identity, so x and y are the screen's, z 0.5. Windows 98 (DirectX 8 or later) and XP; kernel32, user32
-   and gdi32 linked, d3d8.dll loaded. Based on VBLEND.EXE.
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 tween.c -lkernel32 -luser32 -lgdi32 -lgcc -o TWEEN.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          TWEEN.EXE OUTFILE [HOLD]: how a Direct3D 8 HAL takes tweening
+ *          (D3DVBF_TWEENING), with its own vertex blending for comparison
+ *          with VBLEND.EXE's Direct3D 7, as known state for a register
+ *          trace. It writes the HAL's caps to OUTFILE, then draws the
+ *          cases below with hardware vertex processing, writing each
+ *          case, its tick and ValidateDevice's and DrawPrimitive's
+ *          answers. Each case stays HOLD seconds (default 2). The clear
+ *          colour and TEXTUREFACTOR carry the phase and case number
+ *          ((phase << 19) | (case << 10): 565 red = phase, green = case)
+ *          so a trace can be cut per case. Each case is one draw of 16
+ *          quads, one in each cell of a 4x4 grid (cell centres -0.75,
+ *          -0.25, 0.25, 0.75 in x and y, quad k at column k % 4 and row k
+ *          / 4 from the top), each quad 0.125 wide and high, colour k.
+ *          Tweening takes the first position and normal from stream 0 and
+ *          the second from stream 1: quad k's second position is its
+ *          first moved by (k % 4, -(k / 4)) / 32 and half as large again
+ *          about its centre; the first normal (1, 0, 0), the second (0,
+ *          1, 0).
+ *            Phase 1: tween factor 0, 0.25, 0.5, 1 and 1.5, world and
+ *                     view identity.
+ *            Phase 2: tween factor 0.5, world a move right by 0.125, view
+ *                     a move up by 0.0625.
+ *            Phase 3: lit by a white directional light along -x on a
+ *                     white material, the world moved as in phase 2,
+ *                     tween factor 0.25 with NORMALIZENORMALS off, then
+ *                     0.5 with it on.
+ *            Phase 4: D3DVBF_1WEIGHTS through a declaration with
+ *                     BLENDWEIGHT, weight k / 15, world 1 a move right by
+ *                     0.125.
+ *          Projection identity, so x and y are the screen's, z 0.5.
+ *          Windows 98 (DirectX 8 or later) and XP; kernel32, user32 and
+ *          gdi32 linked, d3d8.dll loaded. Based on VBLEND.EXE.
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 tween.c -lkernel32 -luser32 -lgdi32 -lgcc -o TWEEN.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

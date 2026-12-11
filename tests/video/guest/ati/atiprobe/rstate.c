@@ -1,27 +1,56 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* RSTATE.EXE OUTFILE [HOLD]: how a Direct3D 6 HAL takes the render states retired after Direct3D 6 and the colour
-   key, as known state for a register trace: polygon stipple, line patterns, ROP2, the plane mask and texture colour
-   keys. Direct3D 7 drops STIPPLEENABLE, ROP2 and PLANEMASK, so the probe talks to the HAL through IDirectDraw4,
-   IDirect3D3 and IDirect3DDevice3. It writes the HAL's line and triangle caps to OUTFILE, then each case, its tick and
-   each call's answer. Each case stays HOLD seconds (default 2). The clear colour carries the phase and case number
-   ((phase << 19) | (case << 10): 565 red = phase, green = case); every draw leaves the bottom 32 lines to it.
-   Vertices are pre-transformed, at whole pixels (Direct3D's pixel centres). Quads cover x 0 to 640 and y 0 to 448,
-   their texture coordinates (x + 0.5) / 640 and (y + 0.5) / 448 at pixel (x, y), so a texel is 10 x 7 pixels and no
-   pixel centre lies on a texel's edge. Point sampling, no dither, no depth, no lighting, no culling. The textures are
-   64x64 RGB565, so every texel reaches the frame buffer exactly: A's texel (x, y) red 4x, green 4y, blue 255 - 4x;
-   B's red 255 - 4y, green 4x, blue 255 or 64 in a checker of 8x8 blocks; K's F81Fh (its colour key) where x < 32,
-   else red 4x, green 128, blue 4y.
-     Phase 1: a white quad under STIPPLEENABLE, row r of the pattern (1 << r), with F0000000h in rows 0 to 7; then
-              stippling off with the pattern kept.
-     Phase 2: white lines under LINEPATTERN: eight horizontal lines, y 24 to 192 every 24, from x 40, 37 + 11k
-              pixels long, the odd ones drawn right to left, pattern 00F3h repeat 2; a strip of four segments; the
-              pattern FFFFh, and repeat 0, which both draw solid lines.
-     Phase 3: A drawn, then B over it under ROP2: XORPEN, NOT, MERGEPEN, COPYPEN, and COPYPEN under PLANEMASK 07E0h.
-     Phase 4: K with COLORKEYENABLE, then without.
-   Windows 98 and XP; kernel32, user32 and gdi32 linked, ddraw.dll loaded. Based on MSTAGE.EXE (mstage.c).
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 rstate.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o RSTATE.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          RSTATE.EXE OUTFILE [HOLD]: how a Direct3D 6 HAL takes the
+ *          render states retired after Direct3D 6 and the colour key, as
+ *          known state for a register trace: polygon stipple, line
+ *          patterns, ROP2, the plane mask and texture colour keys.
+ *          Direct3D 7 drops STIPPLEENABLE, ROP2 and PLANEMASK, so the
+ *          probe talks to the HAL through IDirectDraw4, IDirect3D3 and
+ *          IDirect3DDevice3. It writes the HAL's line and triangle caps
+ *          to OUTFILE, then each case, its tick and each call's answer.
+ *          Each case stays HOLD seconds (default 2). The clear colour
+ *          carries the phase and case number ((phase << 19) | (case <<
+ *          10): 565 red = phase, green = case); every draw leaves the
+ *          bottom 32 lines to it. Vertices are pre-transformed, at whole
+ *          pixels (Direct3D's pixel centres). Quads cover x 0 to 640 and
+ *          y 0 to 448, their texture coordinates (x + 0.5) / 640 and (y +
+ *          0.5) / 448 at pixel (x, y), so a texel is 10 x 7 pixels and no
+ *          pixel centre lies on a texel's edge. Point sampling, no
+ *          dither, no depth, no lighting, no culling. The textures are
+ *          64x64 RGB565, so every texel reaches the frame buffer exactly:
+ *          A's texel (x, y) red 4x, green 4y, blue 255 - 4x; B's red 255
+ *          - 4y, green 4x, blue 255 or 64 in a checker of 8x8 blocks; K's
+ *          F81Fh (its colour key) where x < 32, else red 4x, green 128,
+ *          blue 4y.
+ *            Phase 1: a white quad under STIPPLEENABLE, row r of the
+ *                     pattern (1 << r), with F0000000h in rows 0 to 7;
+ *                     then stippling off with the pattern kept.
+ *            Phase 2: white lines under LINEPATTERN: eight horizontal
+ *                     lines, y 24 to 192 every 24, from x 40, 37 + 11k
+ *                     pixels long, the odd ones drawn right to left,
+ *                     pattern 00F3h repeat 2; a strip of four segments;
+ *                     the pattern FFFFh, and repeat 0, which both draw
+ *                     solid lines.
+ *            Phase 3: A drawn, then B over it under ROP2: XORPEN, NOT,
+ *                     MERGEPEN, COPYPEN, and COPYPEN under PLANEMASK
+ *                     07E0h.
+ *            Phase 4: K with COLORKEYENABLE, then without.
+ *          Windows 98 and XP; kernel32, user32 and gdi32 linked,
+ *          ddraw.dll loaded. Based on MSTAGE.EXE (mstage.c).
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 rstate.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o RSTATE.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

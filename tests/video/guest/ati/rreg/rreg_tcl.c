@@ -1,27 +1,55 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg-t-*: the R100's transform, clipping and lighting unit (matrix rows T1 to T78 of kind reg and pm4): its vector
-   and scalar ports and memories, the materials, OUTPUT_VTX_FMT and _SEL, MATRIX_SELECT, UCP_VERT_BLEND_CTL,
-   TEXTURE_PROC_CTL, LIGHT_MODEL_CTL and PER_LIGHT_CTL, STATE_FLUSH, then the transform, lighting, fog, texture
-   coordinate generation, clipping and the guard band, and the handoff to setup. Runs after the 3D blocks.
-
-   Each case loads matrices, lights and scalars through SE_TCL_VECTOR/SCALAR_INDX_REG and _DATA_REG with one-register
-   type-0 packets, as Mesa's r100 driver (radeon_state_init.c, radeon_state.c) and ATI's 4.13.7189 drivers do, then
-   draws untransformed vertices through the TCL with 3D_DRAW_IMMD (29h, VF_CNTL 3B4h as ATI's Direct3D drivers send
-   it) or 3D_RNDR_GEN_INDX_PRIM (23h, 0354h as Mesa 7.7.1 sends it). The CPU reference computes the transform,
-   lighting, fog, texture coordinates and clipping in floating point from the formulas of
-   doc/hardware/ati-radeon-tcl.md (Arithmetic), then rasterises the result by the 3D chapter's setup: divide by W,
-   the viewport, OpenGL pixel centres (SE_CNTL bit 27). The fill convention and colour rounding are open (3D chapter,
-   Open hardware checks): pixels within 0.3 of an edge are not decided and channels may differ by 1 (2 where fog or
-   two terms add).
-
-   The TCL is the R100's alone (doc "Which chips have it"): on the Radeon 7000 (RV100) a case checks only what the
-   docs give for it, a TCL_ENABLE draw that draws nothing, or skips. Each case leaves SE_CNTL_STATUS as the block
-   found it, the CP's packets read and the 3D caches flushed.
-
-   Sources: Mesa 20.3.5's classic r100 driver (radeon_reg.h, radeon_state.c, radeon_state_init.c, radeon_tcl.c,
-   radeon_sanity.c; Copyright ATI Technologies and VA Linux Systems, Keith Whitwell, Gareth Hughes, MIT licence),
-   Linux 2.6.32 radeon_drv.h and radeon_state.c, the M6 Register Reference Guide (RRG-216M6-00-01OEM, PLL 15h),
-   OpenGL 1.2.1 (2.13.1 lighting, 3.10 fog) and ATI driver traces on the emulator, as the TCL chapter cites them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg-t-*: the R100's transform, clipping and lighting unit
+ *          (matrix rows T1 to T78 of kind reg and pm4): its vector and
+ *          scalar ports and memories, the materials, OUTPUT_VTX_FMT and
+ *          _SEL, MATRIX_SELECT, UCP_VERT_BLEND_CTL, TEXTURE_PROC_CTL,
+ *          LIGHT_MODEL_CTL and PER_LIGHT_CTL, STATE_FLUSH, then the
+ *          transform, lighting, fog, texture coordinate generation,
+ *          clipping and the guard band, and the handoff to setup. Runs
+ *          after the 3D blocks.
+ *
+ *          Each case loads matrices, lights and scalars through
+ *          SE_TCL_VECTOR/SCALAR_INDX_REG and _DATA_REG with one-register
+ *          type-0 packets, as Mesa's r100 driver (radeon_state_init.c,
+ *          radeon_state.c) and ATI's 4.13.7189 drivers do, then draws
+ *          untransformed vertices through the TCL with 3D_DRAW_IMMD (29h,
+ *          VF_CNTL 3B4h as ATI's Direct3D drivers send it) or
+ *          3D_RNDR_GEN_INDX_PRIM (23h, 0354h as Mesa 7.7.1 sends it). The
+ *          CPU reference computes the transform, lighting, fog, texture
+ *          coordinates and clipping in floating point from the formulas
+ *          of doc/hardware/ati-radeon-tcl.md (Arithmetic), then
+ *          rasterises the result by the 3D chapter's setup: divide by W,
+ *          the viewport, OpenGL pixel centres (SE_CNTL bit 27). The fill
+ *          convention and colour rounding are open (3D chapter, Open
+ *          hardware checks): pixels within 0.3 of an edge are not decided
+ *          and channels may differ by 1 (2 where fog or two terms add).
+ *
+ *          The TCL is the R100's alone (doc "Which chips have it"): on
+ *          the Radeon 7000 (RV100) a case checks only what the docs give
+ *          for it, a TCL_ENABLE draw that draws nothing, or skips. Each
+ *          case leaves SE_CNTL_STATUS as the block found it, the CP's
+ *          packets read and the 3D caches flushed.
+ *
+ *          Sources: Mesa 20.3.5's classic r100 driver (radeon_reg.h,
+ *          radeon_state.c, radeon_state_init.c, radeon_tcl.c,
+ *          radeon_sanity.c; Copyright ATI Technologies and VA Linux
+ *          Systems, Keith Whitwell, Gareth Hughes, MIT licence), Linux
+ *          2.6.32 radeon_drv.h and radeon_state.c, the M6 Register
+ *          Reference Guide (RRG-216M6-00-01OEM, PLL 15h), OpenGL 1.2.1
+ *          (2.13.1 lighting, 3.10 fog) and ATI driver traces on the
+ *          emulator, as the TCL chapter cites them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

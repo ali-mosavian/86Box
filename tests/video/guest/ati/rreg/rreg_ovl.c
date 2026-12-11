@@ -1,21 +1,47 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's overlay block (rreg-ov0-*, rreg-ov1-regs): the OV0 back-end scaler of the R100 family, the matrix's O rows,
-   and OV0_CRTC_SEL with the OV1 window registers. It runs last, after the display block, on a board in VGA text mode.
-
-   The block reads the OV0 resets first, saves the display state (rreg_mode.h), narrows MC_FB_LOCATION to video
-   memory as Linux does, sets a 640x480 extended mode the way the display block does, draws a graphics frame and the overlay's source surfaces with the CPU, and programs the
-   scaler as ATI's 7189 driver and the DDX do: lock, poll LOCK_READBACK, the registers, OV0_SCALE_CNTL, a
-   SOFT_EOF_TOGGLE flip, unlock. Register rules are checked in the log. What only the screen shows goes to plat_shot:
-   before each shot the block logs the register set the documented rules put in force ("ovregs" and "ovscr" lines
-   under the case), and the ATI test library's host checker rregshots/ovl.py recomputes the screen from those values
-   by the display chapter's rules (fetch, scaling, filters, colour transform, gamma, keys and merge) and decides each
-   shot. The subpicture's blend has no shot rule there; its case checks it by DAC CRC. At the end the scaler goes back
-   to its resets, MC_FB_LOCATION to POST's window and the console returns.
-
-   Sources: ATI "Mobility M6 Register Reference Guide" (RRG-216M6-00-01OEM, cited by page); xf86-video-ati 6.13.1
-   radeon_video.c (RADEONDisplayVideo, RADEONResetVideo, gamma_curve_r100) and radeon_reg.h; Linux
-   drivers/gpu/drm/radeon (radeon_reg.h, r100.c); ATI's Windows 98 driver 4.13.7189 as traced (its overlay update,
-   OV0_LIN_TRANS and gamma values); doc/hardware/ati-radeon-display.md, which collects them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's overlay block (rreg-ov0-*, rreg-ov1-regs): the OV0
+ *          back-end scaler of the R100 family, the matrix's O rows, and
+ *          OV0_CRTC_SEL with the OV1 window registers. It runs last,
+ *          after the display block, on a board in VGA text mode.
+ *
+ *          The block reads the OV0 resets first, saves the display state
+ *          (rreg_mode.h), narrows MC_FB_LOCATION to video memory as Linux
+ *          does, sets a 640x480 extended mode the way the display block
+ *          does, draws a graphics frame and the overlay's source surfaces
+ *          with the CPU, and programs the scaler as ATI's 7189 driver and
+ *          the DDX do: lock, poll LOCK_READBACK, the registers,
+ *          OV0_SCALE_CNTL, a SOFT_EOF_TOGGLE flip, unlock. Register rules
+ *          are checked in the log. What only the screen shows goes to
+ *          plat_shot: before each shot the block logs the register set
+ *          the documented rules put in force ("ovregs" and "ovscr" lines
+ *          under the case), and the ATI test library's host checker
+ *          rregshots/ovl.py recomputes the screen from those values by
+ *          the display chapter's rules (fetch, scaling, filters, colour
+ *          transform, gamma, keys and merge) and decides each shot. The
+ *          subpicture's blend has no shot rule there; its case checks it
+ *          by DAC CRC. At the end the scaler goes back to its resets,
+ *          MC_FB_LOCATION to POST's window and the console returns.
+ *
+ *          Sources: ATI "Mobility M6 Register Reference Guide"
+ *          (RRG-216M6-00-01OEM, cited by page); xf86-video-ati 6.13.1
+ *          radeon_video.c (RADEONDisplayVideo, RADEONResetVideo,
+ *          gamma_curve_r100) and radeon_reg.h; Linux
+ *          drivers/gpu/drm/radeon (radeon_reg.h, r100.c); ATI's Windows
+ *          98 driver 4.13.7189 as traced (its overlay update,
+ *          OV0_LIN_TRANS and gamma values);
+ *          doc/hardware/ati-radeon-display.md, which collects them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg_mode.h"
 
 /* ---- registers only this block uses (M6 RRG pp. 2-227 to 2-252 and 2-143; DDX radeon_reg.h) ---- */

@@ -1,5 +1,20 @@
-/* Descriptor DMA used by Rage IIC and Rage Pro. Exercise actual guest
-   tables, partial register writes, enable gates and register packets. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Descriptor DMA used by Rage IIC and Rage Pro. Exercise actual
+ *          guest tables, partial register writes, enable gates and
+ *          register packets.
+ *
+ * Authors: Cacodemon345, Ali Mosavian
+ *
+ *          Copyright 2026 Cacodemon345.
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "../../../src/video/ati/vid_ati_mach64_ragepro.c"
 #include "../../../src/video/ati/vid_ati_mach64_bm.c"
 #include "../../../src/video/ati/vid_ati_mach64_i2c.c"

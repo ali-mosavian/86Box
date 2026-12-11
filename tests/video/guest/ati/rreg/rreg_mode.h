@@ -1,11 +1,29 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's display set-up, shared by the display block (rreg_disp.c) and the overlay block (rreg_ovl.c): the CRTC1,
-   DAC, palette and pixel clock register names, the waits on the raster, a frame's DAC CRC, an extended mode set the
-   way Linux and the DDX set CRTC1 (radeon_legacy_crtc.c radeon_set_crtc_timing and radeon_set_pll, xf86-video-ati
-   legacy_crtc.c), and the display state a block saves before it sets modes and puts back at its end, which brings
-   the console's VGA text mode back. Each block that includes this keeps its own copy of the state below. Sources as
-   rreg_disp.c gives them: the M6 Register Reference Guide (RRG-216M6-00-01OEM, by page), Linux
-   drivers/gpu/drm/radeon and doc/hardware/ati-radeon-display.md. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's display set-up, shared by the display block
+ *          (rreg_disp.c) and the overlay block (rreg_ovl.c): the CRTC1,
+ *          DAC, palette and pixel clock register names, the waits on the
+ *          raster, a frame's DAC CRC, an extended mode set the way Linux
+ *          and the DDX set CRTC1 (radeon_legacy_crtc.c
+ *          radeon_set_crtc_timing and radeon_set_pll, xf86-video-ati
+ *          legacy_crtc.c), and the display state a block saves before it
+ *          sets modes and puts back at its end, which brings the
+ *          console's VGA text mode back. Each block that includes this
+ *          keeps its own copy of the state below. Sources as rreg_disp.c
+ *          gives them: the M6 Register Reference Guide
+ *          (RRG-216M6-00-01OEM, by page), Linux drivers/gpu/drm/radeon
+ *          and doc/hardware/ati-radeon-display.md.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef RREG_MODE_H
 #define RREG_MODE_H
 #include "rreg.h"

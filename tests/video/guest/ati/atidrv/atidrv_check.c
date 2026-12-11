@@ -1,11 +1,29 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* atidrv_check CASES BOARD CELL ACTIONS [-p PROFILE] < TRACE: the checks of cases.tsv over the BOX_VIDEO_TRACE
-   stream of one ATI driver run on the Radeon 7000 or 7200 (src/video/ati/vid_ati_trace.c writes it). BOARD is 7000
-   or 7200, CELL the cell's name (w98-62, xp-3276, ...), ACTIONS the run's actions, comma-separated (boot,mstage).
-   A case runs when its boards hold BOARD, one of its cell tokens is in CELL (or it has `*`) and its action is one of
-   ACTIONS. One line per case: RESULT id PASS|FAIL|NOT-SEEN rows: clause counts. -p writes every register, PLL index,
-   VGA port and type-3 opcode the run touched, with up to 32 values each, for writing new cases. The README has the
-   clause forms. Host program, C99, no 86Box code. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          atidrv_check CASES BOARD CELL ACTIONS [-p PROFILE] < TRACE:
+ *          the checks of cases.tsv over the BOX_VIDEO_TRACE stream of one
+ *          ATI driver run on the Radeon 7000 or 7200
+ *          (src/video/ati/vid_ati_trace.c writes it). BOARD is 7000 or
+ *          7200, CELL the cell's name (w98-62, xp-3276, ...), ACTIONS the
+ *          run's actions, comma-separated (boot,mstage). A case runs when
+ *          its boards hold BOARD, one of its cell tokens is in CELL (or
+ *          it has `*`) and its action is one of ACTIONS. One line per
+ *          case: RESULT id PASS|FAIL|NOT-SEEN rows: clause counts. -p
+ *          writes every register, PLL index, VGA port and type-3 opcode
+ *          the run touched, with up to 32 values each, for writing new
+ *          cases. The README has the clause forms. Host program, C99, no
+ *          86Box code.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

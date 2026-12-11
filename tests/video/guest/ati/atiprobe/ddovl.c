@@ -1,11 +1,28 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* DDOVL.EXE OUTFILE [HOLD]: which overlay rectangles a DirectDraw HAL takes. It writes the HAL's overlay
-   capabilities, alignment limits and the primary's size to OUTFILE, makes a 320x240 YUY2 (or UYVY) overlay of eight
-   colour bars and calls UpdateOverlay with each source and destination in tries[], writing each result; a shown one
-   stays HOLD seconds (default 5) before it is hidden. Windows 98 and XP; kernel32, user32, gdi32 and ddraw only.
-   Based on the shared compat tools' DDCAPS.EXE, whose capability lines it keeps.
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 ddovl.c -lkernel32 -luser32 -lgdi32 -o DDOVL.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          DDOVL.EXE OUTFILE [HOLD]: which overlay rectangles a
+ *          DirectDraw HAL takes. It writes the HAL's overlay
+ *          capabilities, alignment limits and the primary's size to
+ *          OUTFILE, makes a 320x240 YUY2 (or UYVY) overlay of eight
+ *          colour bars and calls UpdateOverlay with each source and
+ *          destination in tries[], writing each result; a shown one stays
+ *          HOLD seconds (default 5) before it is hidden. Windows 98 and
+ *          XP; kernel32, user32, gdi32 and ddraw only. Based on the
+ *          shared compat tools' DDCAPS.EXE, whose capability lines it
+ *          keeps.
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 ddovl.c -lkernel32 -luser32 -lgdi32 -o DDOVL.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

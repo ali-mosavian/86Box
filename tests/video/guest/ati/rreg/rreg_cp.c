@@ -1,16 +1,37 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg-cp-*: the command processor, the register backbone manager and the engines' time, one case per row C of the
-   R100 matrix (doc/hardware/ati-radeon-cp.md). The ring buffer's registers, its read pointer copy and swaps, indirect
-   buffers, the CSQ modes and the PIO apertures, the micro engine's RAM and the microcode builds, the scratch registers
-   and their copies, RBBM_STATUS and its debug registers, WAIT_UNTIL, ISYNC_CNTL and the cache flushes, the PM4 packet
-   types and the type-3 opcodes as packets (the 3D draws only as packets: their drawing is the 3D blocks'), the three
-   routes to memory (video memory, the PCI GART, the AGP window), and the engines' time.
-
-   Most cases run their own ring (cr_*) and put the core's back (rr_cp_start) when they end; cases that can wedge the
-   CP run last and recover with rr_engine_reset and rr_cp_start. Sources: ATI's M6 Register Reference Guide
-   (RRG-216M6-00-01OEM), Linux radeon (r100.c, r100d.h, radeon_cp.c, radeon_ring.c), xf86-video-ati, the X.org kdrive
-   ati driver (ati_dma.c, PIO mode), AMD's R5xx Acceleration guide (hints), and Windows driver traces as the chip
-   reference cites them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg-cp-*: the command processor, the register backbone
+ *          manager and the engines' time, one case per row C of the R100
+ *          matrix (doc/hardware/ati-radeon-cp.md). The ring buffer's
+ *          registers, its read pointer copy and swaps, indirect buffers,
+ *          the CSQ modes and the PIO apertures, the micro engine's RAM
+ *          and the microcode builds, the scratch registers and their
+ *          copies, RBBM_STATUS and its debug registers, WAIT_UNTIL,
+ *          ISYNC_CNTL and the cache flushes, the PM4 packet types and the
+ *          type-3 opcodes as packets (the 3D draws only as packets: their
+ *          drawing is the 3D blocks'), the three routes to memory (video
+ *          memory, the PCI GART, the AGP window), and the engines' time.
+ *
+ *          Most cases run their own ring (cr_*) and put the core's back
+ *          (rr_cp_start) when they end; cases that can wedge the CP run
+ *          last and recover with rr_engine_reset and rr_cp_start.
+ *          Sources: ATI's M6 Register Reference Guide
+ *          (RRG-216M6-00-01OEM), Linux radeon (r100.c, r100d.h,
+ *          radeon_cp.c, radeon_ring.c), xf86-video-ati, the X.org kdrive
+ *          ati driver (ati_dma.c, PIO mode), AMD's R5xx Acceleration
+ *          guide (hints), and Windows driver traces as the chip reference
+ *          cites them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

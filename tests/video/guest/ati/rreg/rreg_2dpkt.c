@@ -1,14 +1,35 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's 2D packet block (rr_cases_2dpkt), rows D81 to D158 of the R100 matrix: host data through HOST_DATA0-7 and
-   HOST_DATA_LAST and its 256-bit buffer, the colour compare, the source CLUT, the position and trigger registers, lines,
-   the endian swaps, the destination cache, every 2D type-3 packet (PAINT to TRANS_BITBLT, SMALLTEXT as Linux's
-   R100_cp.bin build lays it out, HOSTDATA_BLT, NEXT_CHAR, POLYLINE, POLYSCANLINES, PLY_NEXTSCAN, SET_SCISSORS,
-   LOAD_PALETTE and the forms without a GMC) and the engine's time. It runs after the 2d block (rreg_2d.c, D1 to D80).
-   Each image check draws into a heap surface and compares it with a CPU reference built from the rule in
-   doc/hardware/ati-radeon-2d.md and the sources it cites: ATI's Mobility M6 Register Reference Guide (M6 RRG), the
-   Rage 128 RRG and SDK, xf86-video-ati 6.13.1 (DDX), Linux r100.c and include/video/radeon.h, Chad Jablonski's
-   ati-tests (tests/r100/host_data.c and its hardware fixtures, codeberg.org/cjab/ati-tests) and ATI driver traces.
-   The names and helpers both 2D blocks use are in rreg_2d.h; the rest are static here. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's 2D packet block (rr_cases_2dpkt), rows D81 to D158 of
+ *          the R100 matrix: host data through HOST_DATA0-7 and
+ *          HOST_DATA_LAST and its 256-bit buffer, the colour compare, the
+ *          source CLUT, the position and trigger registers, lines, the
+ *          endian swaps, the destination cache, every 2D type-3 packet
+ *          (PAINT to TRANS_BITBLT, SMALLTEXT as Linux's R100_cp.bin build
+ *          lays it out, HOSTDATA_BLT, NEXT_CHAR, POLYLINE, POLYSCANLINES,
+ *          PLY_NEXTSCAN, SET_SCISSORS, LOAD_PALETTE and the forms without
+ *          a GMC) and the engine's time. It runs after the 2d block
+ *          (rreg_2d.c, D1 to D80). Each image check draws into a heap
+ *          surface and compares it with a CPU reference built from the
+ *          rule in doc/hardware/ati-radeon-2d.md and the sources it
+ *          cites: ATI's Mobility M6 Register Reference Guide (M6 RRG),
+ *          the Rage 128 RRG and SDK, xf86-video-ati 6.13.1 (DDX), Linux
+ *          r100.c and include/video/radeon.h, Chad Jablonski's ati-tests
+ *          (tests/r100/host_data.c and its hardware fixtures,
+ *          codeberg.org/cjab/ati-tests) and ATI driver traces. The names
+ *          and helpers both 2D blocks use are in rreg_2d.h; the rest are
+ *          static here.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg_2d.h"
 
 /* ---- registers only this block uses (M6 RRG pp. 2-89 to 2-123; DDX radeon_reg.h) ---- */

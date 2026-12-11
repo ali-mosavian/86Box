@@ -1,10 +1,24 @@
-/* The PCI configuration the Rage Pro, the Rage 128 and the Radeon share
-   (vid_ati_pci.c). The capability list: the pointer, the AGP and power
-   management blocks as each board has them and where each chip puts
-   them, AGP_COMMAND's writable bits, and the power states a PMC lets in.
-   The header the Rage 128 and the Radeon share: identity, COMMAND, the
-   BARs' decodes, the expansion ROM, ADAPTER_ID and its straps, and what
-   each write tells the chip to follow. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The PCI configuration the Rage Pro, the Rage 128 and the
+ *          Radeon share (vid_ati_pci.c). The capability list: the
+ *          pointer, the AGP and power management blocks as each board has
+ *          them and where each chip puts them, AGP_COMMAND's writable
+ *          bits, and the power states a PMC lets in. The header the Rage
+ *          128 and the Radeon share: identity, COMMAND, the BARs'
+ *          decodes, the expansion ROM, ADAPTER_ID and its straps, and
+ *          what each write tells the chip to follow.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

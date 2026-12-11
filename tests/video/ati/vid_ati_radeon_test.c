@@ -1,15 +1,30 @@
-/* The Radeon 7000 PCI (vid_ati_radeon.c) through its bus hooks, on the
-   Rage 128 harness's host stubs: the configuration space the board shows,
-   the decodes its BARs open, the register file with the MM_INDEX, PLL
-   and configuration windows, video memory mirrored across BAR0, the
-   clock generator's test counter (vid_ati_radeon_clock.c), the memory
-   controller's status (vid_ati_radeon_mc.c), the DDC pads
-   (vid_ati_radeon_gpio.c), the multimedia I2C master
-   (vid_ati_i2c_master.c), the interrupt block (vid_ati_radeon_irq.c),
-   the engines' address space and the PCI GART (vid_ati_radeon_mc.c,
-   vid_ati_radeon_gart.c), the host apertures' surfaces
-   (vid_ati_radeon_surface.c), the DMA channels (vid_ati_radeon_dma.c), the
-   command processor (vid_ati_radeon_cp.c), and the trace. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The Radeon 7000 PCI (vid_ati_radeon.c) through its bus hooks,
+ *          on the Rage 128 harness's host stubs: the configuration space
+ *          the board shows, the decodes its BARs open, the register file
+ *          with the MM_INDEX, PLL and configuration windows, video memory
+ *          mirrored across BAR0, the clock generator's test counter
+ *          (vid_ati_radeon_clock.c), the memory controller's status
+ *          (vid_ati_radeon_mc.c), the DDC pads (vid_ati_radeon_gpio.c),
+ *          the multimedia I2C master (vid_ati_i2c_master.c), the
+ *          interrupt block (vid_ati_radeon_irq.c), the engines' address
+ *          space and the PCI GART (vid_ati_radeon_mc.c,
+ *          vid_ati_radeon_gart.c), the host apertures' surfaces
+ *          (vid_ati_radeon_surface.c), the DMA channels
+ *          (vid_ati_radeon_dma.c), the command processor
+ *          (vid_ati_radeon_cp.c), and the trace.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <float.h>
 #include <math.h>
 #include <stdarg.h>

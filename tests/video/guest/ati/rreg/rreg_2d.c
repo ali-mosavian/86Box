@@ -1,17 +1,40 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg-2d-*: the R100 2D engine's surfaces, offsets and pitches, coordinates, scissors, datatypes, ROP3, sources and
-   brushes (matrix rows D1 to D80). Each case draws into surfaces in the heap, by MMIO as the DDX and XAA do, or by
-   type-0 and type-3 packets on the ring where the row is about a packet's settings. It waits with rr_flush_idle and
-   compares video memory with a CPU reference built from the documented rule: the ROP3 bit formula, the brush
-   layouts, the scissor's inclusive and exclusive edges, the datatypes' pixel sizes, the tile layouts.
-
-   Rules and register layouts are those of doc/hardware/ati-radeon-2d.md. That chapter quotes ATI's Mobility M6
-   Register Reference Guide (RRG-216M6-00-01OEM, pp. 2-89 to 2-123), the RAGE 128 PRO Register Reference Guide and
-   Software Development Guide, xf86-video-ati 6.13.1 (radeon_accel.c RADEONEngineInit and RADEONEngineRestore,
-   radeon_accelfuncs.c, radeon_reg.h), Linux r100.c and Chad Jablonski's ati-tests. The tile layouts are the 3D
-   chapter's (xf86-video-ati legacy_crtc.c, Mesa commit 4837ea30). Host data, colour compare, the CLUT, lines and the
-   2D packets themselves are rreg_2dpkt.c's rows; this block sends HOSTDATA_BLT and LOAD_PALETTE only to feed the
-   sources it is about. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg-2d-*: the R100 2D engine's surfaces, offsets and pitches,
+ *          coordinates, scissors, datatypes, ROP3, sources and brushes
+ *          (matrix rows D1 to D80). Each case draws into surfaces in the
+ *          heap, by MMIO as the DDX and XAA do, or by type-0 and type-3
+ *          packets on the ring where the row is about a packet's
+ *          settings. It waits with rr_flush_idle and compares video
+ *          memory with a CPU reference built from the documented rule:
+ *          the ROP3 bit formula, the brush layouts, the scissor's
+ *          inclusive and exclusive edges, the datatypes' pixel sizes, the
+ *          tile layouts.
+ *
+ *          Rules and register layouts are those of
+ *          doc/hardware/ati-radeon-2d.md. That chapter quotes ATI's
+ *          Mobility M6 Register Reference Guide (RRG-216M6-00-01OEM, pp.
+ *          2-89 to 2-123), the RAGE 128 PRO Register Reference Guide and
+ *          Software Development Guide, xf86-video-ati 6.13.1
+ *          (radeon_accel.c RADEONEngineInit and RADEONEngineRestore,
+ *          radeon_accelfuncs.c, radeon_reg.h), Linux r100.c and Chad
+ *          Jablonski's ati-tests. The tile layouts are the 3D chapter's
+ *          (xf86-video-ati legacy_crtc.c, Mesa commit 4837ea30). Host
+ *          data, colour compare, the CLUT, lines and the 2D packets
+ *          themselves are rreg_2dpkt.c's rows; this block sends
+ *          HOSTDATA_BLT and LOAD_PALETTE only to feed the sources it is
+ *          about.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg_2d.h"
 
 /* ---- registers only this block uses (M6 RRG; DDX and Linux radeon_reg.h) ---- */

@@ -1,6 +1,19 @@
-/* The ATI bus trace (vid_ati_trace.c): each access's line, a loop shown
-   twice and then counted, its count when it ends or keeps running, and
-   what breaks a loop. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The ATI bus trace (vid_ati_trace.c): each access's line, a
+ *          loop shown twice and then counted, its count when it ends or
+ *          keeps running, and what breaks a loop.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>

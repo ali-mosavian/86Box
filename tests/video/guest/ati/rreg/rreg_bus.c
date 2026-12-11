@@ -1,15 +1,36 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's bus block (rreg-bus-*, rreg-pm-*): the R100 matrix's B and P rows that a register or packet shows. PCI
-   configuration space (through sysfs and the MMIO mirror at F00h), the register and memory apertures, the CONFIG and
-   bus interface registers, the PLL file and the engine clocks, the memory controller's map and the PCI GART, the
-   host data path and surfaces, the bus-master DMA channels, interrupts, BIOS scratch registers and power management.
-   It runs after rreg_core_cases.c and before the CP and engine blocks, and leaves the MC map, the clocks,
-   SURFACE_CNTL, GEN_INT_CNTL (0) and the CP ring as it found them.
-
-   Expected values come from doc/hardware/ati-radeon-bus.md and ati-radeon-display.md, the Mobility M6 Register
-   Reference Guide they quote (ATI RRG-216M6-00-01OEM, 2000), the boards' video BIOS tables, Linux radeon (2.6.32:
-   r100.c, radeon_reg.h, radeon_bios.c, radeon_legacy_encoders.c), the X.Org DDX (xf86-video-ati) and Mesa
-   (radeon_tile.c). The 7000 is the RV100 on PCI, the 7200 the R100 on AGP; r->tcl tells them apart. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's bus block (rreg-bus-*, rreg-pm-*): the R100 matrix's B
+ *          and P rows that a register or packet shows. PCI configuration
+ *          space (through sysfs and the MMIO mirror at F00h), the
+ *          register and memory apertures, the CONFIG and bus interface
+ *          registers, the PLL file and the engine clocks, the memory
+ *          controller's map and the PCI GART, the host data path and
+ *          surfaces, the bus-master DMA channels, interrupts, BIOS
+ *          scratch registers and power management. It runs after
+ *          rreg_core_cases.c and before the CP and engine blocks, and
+ *          leaves the MC map, the clocks, SURFACE_CNTL, GEN_INT_CNTL (0)
+ *          and the CP ring as it found them.
+ *
+ *          Expected values come from doc/hardware/ati-radeon-bus.md and
+ *          ati-radeon-display.md, the Mobility M6 Register Reference
+ *          Guide they quote (ATI RRG-216M6-00-01OEM, 2000), the boards'
+ *          video BIOS tables, Linux radeon (2.6.32: r100.c, radeon_reg.h,
+ *          radeon_bios.c, radeon_legacy_encoders.c), the X.Org DDX
+ *          (xf86-video-ati) and Mesa (radeon_tile.c). The 7000 is the
+ *          RV100 on PCI, the 7200 the R100 on AGP; r->tcl tells them
+ *          apart.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

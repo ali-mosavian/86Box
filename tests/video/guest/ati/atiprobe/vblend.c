@@ -1,23 +1,48 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* VBLEND.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes vertex blending, as known state for a register trace. It
-   writes the HAL's caps to OUTFILE, then draws the cases below through the transform and lighting device, writing
-   each case, its tick and ValidateDevice's answer. Each case stays HOLD seconds (default 2). The clear colour and
-   TEXTUREFACTOR carry the phase and case number (565: red = phase, green = case) so a trace can be cut per case.
-   Each case is one draw of 16 quads, one in each cell of a 4x4 grid (cell centres -0.75, -0.25, 0.25, 0.75 in x and
-   y, quad k at column k % 4 and row k / 4 from the top), each quad 0.125 wide and high, its four corners carrying
-   quad k's weights: so where a quad lands, and its shade when lit, shows the blend of its matrices.
-     Phase 1: D3DVBLEND_1WEIGHT, weight k / 15, world 1 a translation, a scale, a rotation, then world 0 moved too,
-              then the view moved.
-     Phase 2: D3DVBLEND_2WEIGHTS, weights in quarters, worlds 1 and 2 translations; the last quad extrapolates.
-     Phase 3: D3DVBLEND_3WEIGHTS, weights in quarters, worlds 1-3 translations.
-     Phase 4: D3DVBLEND_DISABLE with three weights in the vertices: world 0 alone.
-     Phase 5: D3DVBLEND_1WEIGHT lit: normals (1, 0, 0), world 1 a quarter turn about z, a directional light along -x,
-              NORMALIZENORMALS off, then on.
-   Projection and view identity (but where moved), so x and y are the screen's, z 0.5. Windows 98 and XP; kernel32,
-   user32 and gdi32 linked, ddraw.dll loaded. Based on CUBEENV.EXE (cubeenv.c).
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 vblend.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o VBLEND.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          VBLEND.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes vertex
+ *          blending, as known state for a register trace. It writes the
+ *          HAL's caps to OUTFILE, then draws the cases below through the
+ *          transform and lighting device, writing each case, its tick and
+ *          ValidateDevice's answer. Each case stays HOLD seconds (default
+ *          2). The clear colour and TEXTUREFACTOR carry the phase and
+ *          case number (565: red = phase, green = case) so a trace can be
+ *          cut per case. Each case is one draw of 16 quads, one in each
+ *          cell of a 4x4 grid (cell centres -0.75, -0.25, 0.25, 0.75 in x
+ *          and y, quad k at column k % 4 and row k / 4 from the top),
+ *          each quad 0.125 wide and high, its four corners carrying quad
+ *          k's weights: so where a quad lands, and its shade when lit,
+ *          shows the blend of its matrices.
+ *            Phase 1: D3DVBLEND_1WEIGHT, weight k / 15, world 1 a
+ *                     translation, a scale, a rotation, then world 0
+ *                     moved too, then the view moved.
+ *            Phase 2: D3DVBLEND_2WEIGHTS, weights in quarters, worlds 1
+ *                     and 2 translations; the last quad extrapolates.
+ *            Phase 3: D3DVBLEND_3WEIGHTS, weights in quarters, worlds 1-3
+ *                     translations.
+ *            Phase 4: D3DVBLEND_DISABLE with three weights in the
+ *                     vertices: world 0 alone.
+ *            Phase 5: D3DVBLEND_1WEIGHT lit: normals (1, 0, 0), world 1 a
+ *                     quarter turn about z, a directional light along -x,
+ *                     NORMALIZENORMALS off, then on.
+ *          Projection and view identity (but where moved), so x and y are
+ *          the screen's, z 0.5. Windows 98 and XP; kernel32, user32 and
+ *          gdi32 linked, ddraw.dll loaded. Based on CUBEENV.EXE
+ *          (cubeenv.c).
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 vblend.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o VBLEND.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

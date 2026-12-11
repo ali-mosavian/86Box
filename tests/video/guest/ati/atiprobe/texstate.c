@@ -1,31 +1,69 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* TEXSTATE.EXE OUTFILE [HOLD]: the texture address modes, anisotropic filtering and table fog of a Direct3D 8 HAL,
-   checked in the guest. It writes the HAL's caps to OUTFILE, then draws each case below into a lockable back buffer,
-   reads the pixels back and compares them with a CPU reference, writing each case, its tick, ValidateDevice's and
-   DrawPrimitive's answers and PASS or FAIL with the first wrong pixel. Each case stays HOLD seconds (default 1). The
-   clear colour carries the phase and case number ((phase << 19) | (case << 10): 565 red = phase, green = case) so a
-   register trace can be cut per case. Pre-transformed quads (RHW 1) placed half a pixel up and left, so Direct3D's
-   pixel centres (whole numbers) fall where the reference puts them; no lighting, no dither, no culling, flat
-   shading; X8R8G8B8 when the HAL takes it, else R5G6B5 with a wider tolerance. The outer pixel of each quad is not
-   compared, so no edge rule decides a result.
-     Phase 1: address modes. An 8x8 texture (texel (s, t): red 32s + 16, green 32t + 16, blue 80h), point sampled,
-              on a 96x96 quad with u and v from -1 to 2, so a texel covers 4x4 pixels and no pixel centre lies on a
-              texel edge. WRAP, MIRROR, CLAMP, BORDER (border colour FF20C040h) and MIRRORONCE, each on U and V.
-     Phase 2: minification by 2. A 64x64 texture whose texels alternate in red (s odd 240, even 16), green (t odd
-              240, even 16) and in blue by texel pairs, on a 32x32 quad: each pixel centre sits between four texels,
-              so LINEAR gives their average (red and green 128). LINEAR, then ANISOTROPIC with MAXANISOTROPY 2 and 4,
-              which on this isotropic footprint must give the same. Then a 64x64 texture with a full mip chain, each
-              level one colour, on a 64x16 quad (u 1 texel a pixel, v 4), mips POINT: LINEAR takes the level of the
-              longer axis (2), ANISOTROPIC 2 and 4 the footprint's over the anisotropy (levels 1 and 0), as
-              EXT_texture_filter_anisotropic gives it.
-     Phase 3: table fog by depth. A white 256x64 quad, z from 0 at the left to 1 at the right, a 16-bit Z buffer
-              (ZFUNC ALWAYS), fog colour blue, identity projection so fog is by z: LINEAR (start 0.25, end 0.75), EXP
-              and EXP2 (density 2). Red and green must be 255 f(z) at each pixel's z. Only when the caps list table
-              fog: ATI's XP 6.13.3276 driver lists it, and loads its table (SetupFogTable), only under registry
-              defaults it sets for one chip family, which no Radeon 7000 or 7200 cell here takes.
-   Windows 98 (DirectX 8 or later) and XP; kernel32, user32 and gdi32 linked, d3d8.dll loaded. Based on TWEEN.EXE.
-   Sources: the Direct3D 8 texture addressing, filtering and fog formulas; the R100 rows it checks are E60, E66, E70
-   and E71 of ../ati-matrix.tsv, whose register paths come from ATI's XP Direct3D driver. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          TEXSTATE.EXE OUTFILE [HOLD]: the texture address modes,
+ *          anisotropic filtering and table fog of a Direct3D 8 HAL,
+ *          checked in the guest. It writes the HAL's caps to OUTFILE,
+ *          then draws each case below into a lockable back buffer, reads
+ *          the pixels back and compares them with a CPU reference,
+ *          writing each case, its tick, ValidateDevice's and
+ *          DrawPrimitive's answers and PASS or FAIL with the first wrong
+ *          pixel. Each case stays HOLD seconds (default 1). The clear
+ *          colour carries the phase and case number ((phase << 19) |
+ *          (case << 10): 565 red = phase, green = case) so a register
+ *          trace can be cut per case. Pre-transformed quads (RHW 1)
+ *          placed half a pixel up and left, so Direct3D's pixel centres
+ *          (whole numbers) fall where the reference puts them; no
+ *          lighting, no dither, no culling, flat shading; X8R8G8B8 when
+ *          the HAL takes it, else R5G6B5 with a wider tolerance. The
+ *          outer pixel of each quad is not compared, so no edge rule
+ *          decides a result.
+ *            Phase 1: address modes. An 8x8 texture (texel (s, t): red
+ *                     32s + 16, green 32t + 16, blue 80h), point sampled,
+ *                     on a 96x96 quad with u and v from -1 to 2, so a
+ *                     texel covers 4x4 pixels and no pixel centre lies on
+ *                     a texel edge. WRAP, MIRROR, CLAMP, BORDER (border
+ *                     colour FF20C040h) and MIRRORONCE, each on U and V.
+ *            Phase 2: minification by 2. A 64x64 texture whose texels
+ *                     alternate in red (s odd 240, even 16), green (t odd
+ *                     240, even 16) and in blue by texel pairs, on a
+ *                     32x32 quad: each pixel centre sits between four
+ *                     texels, so LINEAR gives their average (red and
+ *                     green 128). LINEAR, then ANISOTROPIC with
+ *                     MAXANISOTROPY 2 and 4, which on this isotropic
+ *                     footprint must give the same. Then a 64x64 texture
+ *                     with a full mip chain, each level one colour, on a
+ *                     64x16 quad (u 1 texel a pixel, v 4), mips POINT:
+ *                     LINEAR takes the level of the longer axis (2),
+ *                     ANISOTROPIC 2 and 4 the footprint's over the
+ *                     anisotropy (levels 1 and 0), as
+ *                     EXT_texture_filter_anisotropic gives it.
+ *            Phase 3: table fog by depth. A white 256x64 quad, z from 0
+ *                     at the left to 1 at the right, a 16-bit Z buffer
+ *                     (ZFUNC ALWAYS), fog colour blue, identity
+ *                     projection so fog is by z: LINEAR (start 0.25, end
+ *                     0.75), EXP and EXP2 (density 2). Red and green must
+ *                     be 255 f(z) at each pixel's z. Only when the caps
+ *                     list table fog: ATI's XP 6.13.3276 driver lists it,
+ *                     and loads its table (SetupFogTable), only under
+ *                     registry defaults it sets for one chip family,
+ *                     which no Radeon 7000 or 7200 cell here takes.
+ *          Windows 98 (DirectX 8 or later) and XP; kernel32, user32 and
+ *          gdi32 linked, d3d8.dll loaded. Based on TWEEN.EXE. Sources:
+ *          the Direct3D 8 texture addressing, filtering and fog formulas;
+ *          the R100 rows it checks are E60, E66, E70 and E71 of
+ *          ../ati-matrix.tsv, whose register paths come from ATI's XP
+ *          Direct3D driver.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

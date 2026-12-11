@@ -1,7 +1,20 @@
-/* The ATI VGA core ports (vid_ati_vga.c): the mono and colour port
-   swap, CRTC registers past the last, the protect bit, what a CRTC
-   change redoes, and the legacy decode; the fast write test and the
-   paged A0000h window. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The ATI VGA core ports (vid_ati_vga.c): the mono and colour
+ *          port swap, CRTC registers past the last, the protect bit, what
+ *          a CRTC change redoes, and the legacy decode; the fast write
+ *          test and the paged A0000h window.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

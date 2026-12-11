@@ -1,17 +1,37 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* BUMPENV.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes environment bump mapping, as known state for a register
-   trace. It writes the HAL's texture-op caps, stage counts and every texture format it enumerates (bump ones marked)
-   to OUTFILE, fills a 64x64 bump map in each bump format, and draws a full-screen quad through BUMPENVMAP and
-   BUMPENVMAPLUMINANCE in each stage layout, matrix and luminance case below, writing each case, its tick and
-   ValidateDevice's answer. Each case stays HOLD seconds (default 2). The clear colour and TEXTUREFACTOR carry the
-   phase and case number (565: red = phase, green = case) so a trace can be cut per case.
-   Bump texel (x, y): du = 4x - 128, dv = 4y - 128, luminance 255 - 2(x + y). Environment texel: red 4x, green 4y,
-   blue a checker of 8x8 blocks. Base texel: grey 128 or 192 in 4-texel stripes. Point sampling, wrap addressing.
-   Windows 98 and XP; kernel32, user32 and gdi32 linked, ddraw.dll loaded.
-   Based on DDOVL.EXE (ddovl.c), itself based on the shared compat tools' DDCAPS.EXE.
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 bumpenv.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o BUMPENV.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          BUMPENV.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes
+ *          environment bump mapping, as known state for a register trace.
+ *          It writes the HAL's texture-op caps, stage counts and every
+ *          texture format it enumerates (bump ones marked) to OUTFILE,
+ *          fills a 64x64 bump map in each bump format, and draws a
+ *          full-screen quad through BUMPENVMAP and BUMPENVMAPLUMINANCE in
+ *          each stage layout, matrix and luminance case below, writing
+ *          each case, its tick and ValidateDevice's answer. Each case
+ *          stays HOLD seconds (default 2). The clear colour and
+ *          TEXTUREFACTOR carry the phase and case number (565: red =
+ *          phase, green = case) so a trace can be cut per case. Bump
+ *          texel (x, y): du = 4x - 128, dv = 4y - 128, luminance 255 -
+ *          2(x + y). Environment texel: red 4x, green 4y, blue a checker
+ *          of 8x8 blocks. Base texel: grey 128 or 192 in 4-texel stripes.
+ *          Point sampling, wrap addressing. Windows 98 and XP; kernel32,
+ *          user32 and gdi32 linked, ddraw.dll loaded. Based on DDOVL.EXE
+ *          (ddovl.c), itself based on the shared compat tools'
+ *          DDCAPS.EXE.
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 bumpenv.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o BUMPENV.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

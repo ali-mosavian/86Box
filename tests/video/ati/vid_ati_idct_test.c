@@ -1,6 +1,20 @@
-/* The IDCT and the authentication port the Rage XL and the Rage 128 share
-   (vid_ati_idct.c): the scan tables, the transform against the direct
-   two-dimensional sum, and the port's sessions, failures and scramble. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The IDCT and the authentication port the Rage XL and the Rage
+ *          128 share (vid_ati_idct.c): the scan tables, the transform
+ *          against the direct two-dimensional sum, and the port's
+ *          sessions, failures and scramble.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

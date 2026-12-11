@@ -1,8 +1,22 @@
-/* A bus master descriptor's move, which the Rage Pro and the Rage 128
-   share (vid_ati_bm.c): both directions, the source's byte offset, the
-   frame buffer offset held, a run wrapping past the end of video memory,
-   moves longer than a bounce buffer, the end of system memory, and what
-   the chip is told and the display marked. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          A bus master descriptor's move, which the Rage Pro and the
+ *          Rage 128 share (vid_ati_bm.c): both directions, the source's
+ *          byte offset, the frame buffer offset held, a run wrapping past
+ *          the end of video memory, moves longer than a bounce buffer,
+ *          the end of system memory, and what the chip is told and the
+ *          display marked.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,25 +1,51 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* MSTAGE.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes three texture blend stages, as known state for a register
-   trace. It writes the HAL's texture-op caps and stage counts to OUTFILE, fills three 64x64 textures and draws a quad
-   through each stage layout below, writing each case, its tick and ValidateDevice's and DrawPrimitive's answers.
-   Each case stays HOLD seconds (default 2). The clear colour and TEXTUREFACTOR carry the phase and case number
-   ((phase << 19) | (case << 10): 565 red = phase, green = case; TEXTUREFACTOR's alpha 80h) so a trace can be cut per
-   case; the quad leaves the bottom 32 lines to the clear colour.
-   The quad: x 0 to 640, y 0 to 448, pre-transformed, diffuse C0A06040h, specular 00204060h; set i of stage i, each
-   (x + 0.5) / 640 and (y + 0.5) / 448 at pixel (x, y), so a texel is 10 x 7 pixels and no pixel centre lies on a
-   texel's edge. Texel (x, y) of texture 0: red 4x, green 4y, blue 255 - 4x, alpha 4y; texture 1: red 4y, green
-   255 - 4x, blue 4x, alpha 4x; texture 2: red 255 or 64 in a checker of 8x8 blocks, green 128, blue 4y, alpha
-   255 - 4y. ARGB8888 when the HAL has it. Point sampling, wrap addressing, no dither, no depth, no lighting.
-     Phase 1: three stages, stage 2's colour op and arguments each case, its alpha op SELECTARG1 CURRENT.
-     Phase 2: stage 2 without a texture, reading DIFFUSE, SPECULAR and TFACTOR.
-     Phase 3: stage 2's alpha op, the quad blended over the clear colour by its alpha (SRCALPHA, INVSRCALPHA).
-     Phase 4: two stages, then one, as references.
-     Phase 5: chains no two stages of the chip's A * B + C fold into one, so the driver needs a third stage; four
-              stages.
-   Windows 98 and XP; kernel32, user32 and gdi32 linked, ddraw.dll loaded. Based on BUMPENV.EXE (bumpenv.c).
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 mstage.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o MSTAGE.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          MSTAGE.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes three
+ *          texture blend stages, as known state for a register trace. It
+ *          writes the HAL's texture-op caps and stage counts to OUTFILE,
+ *          fills three 64x64 textures and draws a quad through each stage
+ *          layout below, writing each case, its tick and ValidateDevice's
+ *          and DrawPrimitive's answers. Each case stays HOLD seconds
+ *          (default 2). The clear colour and TEXTUREFACTOR carry the
+ *          phase and case number ((phase << 19) | (case << 10): 565 red =
+ *          phase, green = case; TEXTUREFACTOR's alpha 80h) so a trace can
+ *          be cut per case; the quad leaves the bottom 32 lines to the
+ *          clear colour. The quad: x 0 to 640, y 0 to 448,
+ *          pre-transformed, diffuse C0A06040h, specular 00204060h; set i
+ *          of stage i, each (x + 0.5) / 640 and (y + 0.5) / 448 at pixel
+ *          (x, y), so a texel is 10 x 7 pixels and no pixel centre lies
+ *          on a texel's edge. Texel (x, y) of texture 0: red 4x, green
+ *          4y, blue 255 - 4x, alpha 4y; texture 1: red 4y, green 255 -
+ *          4x, blue 4x, alpha 4x; texture 2: red 255 or 64 in a checker
+ *          of 8x8 blocks, green 128, blue 4y, alpha 255 - 4y. ARGB8888
+ *          when the HAL has it. Point sampling, wrap addressing, no
+ *          dither, no depth, no lighting.
+ *            Phase 1: three stages, stage 2's colour op and arguments
+ *                     each case, its alpha op SELECTARG1 CURRENT.
+ *            Phase 2: stage 2 without a texture, reading DIFFUSE,
+ *                     SPECULAR and TFACTOR.
+ *            Phase 3: stage 2's alpha op, the quad blended over the clear
+ *                     colour by its alpha (SRCALPHA, INVSRCALPHA).
+ *            Phase 4: two stages, then one, as references.
+ *            Phase 5: chains no two stages of the chip's A * B + C fold
+ *                     into one, so the driver needs a third stage; four
+ *                     stages.
+ *          Windows 98 and XP; kernel32, user32 and gdi32 linked,
+ *          ddraw.dll loaded. Based on BUMPENV.EXE (bumpenv.c).
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 mstage.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o MSTAGE.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

@@ -1,8 +1,21 @@
-/* The lane and the page marks the Mach64 and the Rage 128 share
-   (vid_ati_lane.c, vid_ati_vram.c): the span compiler's switch, the
-   backend's, a lane
-   opened and closed, and the display pages a write marks, a write that
-   wraps past the end of video memory among them. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The lane and the page marks the Mach64 and the Rage 128 share
+ *          (vid_ati_lane.c, vid_ati_vram.c): the span compiler's switch,
+ *          the backend's, a lane opened and closed, and the display pages
+ *          a write marks, a write that wraps past the end of video memory
+ *          among them.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

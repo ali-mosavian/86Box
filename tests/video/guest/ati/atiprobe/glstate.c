@@ -1,30 +1,61 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* GLSTATE.EXE OUTFILE [HOLD]: the OpenGL 1.1 state ATI's OpenGL driver sends to the R100's pixel pipe for smoothing,
-   bitmaps, stipples and logic ops, checked in the guest. It writes the context's strings and pixel format to OUTFILE,
-   then draws each case below in a 256x256 double-buffered window, reads the back buffer with glReadPixels and checks
-   it, writing each case, its tick, glGetError's answer and PASS or FAIL with the first wrong pixel; each case's frame
-   goes to GLn.PPM beside OUTFILE. The desktop is set to 640x480 in 32 bits a pixel while it runs, or 16 when 32
-   gives no context; OUTFILE names the pixel formats offered at each. Where ChoosePixelFormat picks none, it lists
-   them and takes ATI's first that fits, as Quake III chooses: Windows 98's opengl32 keeps the screen format it found
-   when it loaded, before the depth changed, and its own window formats then fail (error 50). A black window covers
-   the screen behind the case window while it runs, so a harness sees it start and end. Each case stays HOLD
-   seconds (default 1). The clear colour's red carries the case number, so a register trace can be cut per
-   case.
-   Orthographic projection, one unit a pixel, window (0, 0) at the bottom left; no depth, no dither.
-     1  GL_LINE_SMOOTH: three white lines of slope 1/4 on black, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA. A smoothed
-        line has pixels between black and white, and each column across it sums to about one line width.
-     2  GL_POLYGON_SMOOTH: a white triangle with slanted edges, blended the same way: its edge pixels are partly lit.
-     3  glBitmap: a 32x32 bitmap (row r, bit b set when (r * 7 + b * 3) % 5 < 2, most significant bit first) at
-        (40, 40) in red: each pixel red when its bit is set, black when not.
-     4  glPolygonStipple: a 64x64 rectangle at (32, 32) through a stipple (row r of the window, bit b set when
-        (r + b) % 3 == 0): each pixel white when the window pixel's bit is set.
-     5  glLineStipple: a horizontal line on row 100 from pixel 16 to 239, factor 2, pattern F0F0h: off and on in
-        runs of 8 from pixel 16.
-     6  glLogicOp XOR: yellow drawn over a red rectangle: green where they overlap.
-   Windows 98 and XP; kernel32, user32, gdi32 and opengl32 linked. Based on TEXSTATE.EXE.
-   Sources: the OpenGL 1.1 specification (rasterization of smooth lines and polygons, bitmaps, stipples, logic ops);
-   the R100 rows it checks are E52, E53, E54, E62 and E159 of ../ati-matrix.tsv, whose register paths come from
-   ATI's XP OpenGL driver. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          GLSTATE.EXE OUTFILE [HOLD]: the OpenGL 1.1 state ATI's OpenGL
+ *          driver sends to the R100's pixel pipe for smoothing, bitmaps,
+ *          stipples and logic ops, checked in the guest. It writes the
+ *          context's strings and pixel format to OUTFILE, then draws each
+ *          case below in a 256x256 double-buffered window, reads the back
+ *          buffer with glReadPixels and checks it, writing each case, its
+ *          tick, glGetError's answer and PASS or FAIL with the first
+ *          wrong pixel; each case's frame goes to GLn.PPM beside OUTFILE.
+ *          The desktop is set to 640x480 in 32 bits a pixel while it
+ *          runs, or 16 when 32 gives no context; OUTFILE names the pixel
+ *          formats offered at each. Where ChoosePixelFormat picks none,
+ *          it lists them and takes ATI's first that fits, as Quake III
+ *          chooses: Windows 98's opengl32 keeps the screen format it
+ *          found when it loaded, before the depth changed, and its own
+ *          window formats then fail (error 50). A black window covers the
+ *          screen behind the case window while it runs, so a harness sees
+ *          it start and end. Each case stays HOLD seconds (default 1).
+ *          The clear colour's red carries the case number, so a register
+ *          trace can be cut per case. Orthographic projection, one unit a
+ *          pixel, window (0, 0) at the bottom left; no depth, no dither.
+ *            1  GL_LINE_SMOOTH: three white lines of slope 1/4 on black,
+ *               blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA. A smoothed line
+ *               has pixels between black and white, and each column
+ *               across it sums to about one line width.
+ *            2  GL_POLYGON_SMOOTH: a white triangle with slanted edges,
+ *               blended the same way: its edge pixels are partly lit.
+ *            3  glBitmap: a 32x32 bitmap (row r, bit b set when (r * 7 +
+ *               b * 3) % 5 < 2, most significant bit first) at (40, 40)
+ *               in red: each pixel red when its bit is set, black when
+ *               not.
+ *            4  glPolygonStipple: a 64x64 rectangle at (32, 32) through a
+ *               stipple (row r of the window, bit b set when (r + b) % 3
+ *               == 0): each pixel white when the window pixel's bit is
+ *               set.
+ *            5  glLineStipple: a horizontal line on row 100 from pixel 16
+ *               to 239, factor 2, pattern F0F0h: off and on in runs of 8
+ *               from pixel 16.
+ *            6  glLogicOp XOR: yellow drawn over a red rectangle: green
+ *               where they overlap.
+ *          Windows 98 and XP; kernel32, user32, gdi32 and opengl32
+ *          linked. Based on TEXSTATE.EXE. Sources: the OpenGL 1.1
+ *          specification (rasterization of smooth lines and polygons,
+ *          bitmaps, stipples, logic ops); the R100 rows it checks are
+ *          E52, E53, E54, E62 and E159 of ../ati-matrix.tsv, whose
+ *          register paths come from ATI's XP OpenGL driver.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>

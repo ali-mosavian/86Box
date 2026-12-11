@@ -1,7 +1,21 @@
-/* The Rage Pro's I2C engine through its registers, I2C_CNTL_0 (3Ch) and
-   I2C_CNTL_1 (BCh), on 86Box I2C buses: the TV encoder probe of ATI's
-   Windows 9x driver, a register read with a repeated start, the status
-   bits, SEL's bus, GO alone and ABORT. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The Rage Pro's I2C engine through its registers, I2C_CNTL_0
+ *          (3Ch) and I2C_CNTL_1 (BCh), on 86Box I2C buses: the TV encoder
+ *          probe of ATI's Windows 9x driver, a register read with a
+ *          repeated start, the status bits, SEL's bus, GO alone and
+ *          ABORT.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "../../../src/video/ati/vid_ati_mach64_i2c.c"
 
 static unsigned failures;

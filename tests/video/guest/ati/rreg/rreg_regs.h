@@ -1,6 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's register names: the MMIO offsets the core and more than one block use, as the M6 Register Reference Guide
-   and Linux's radeon_reg.h and r100d.h name them. A register only one block uses is defined in that block's file. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's register names: the MMIO offsets the core and more than
+ *          one block use, as the M6 Register Reference Guide and Linux's
+ *          radeon_reg.h and r100d.h name them. A register only one block
+ *          uses is defined in that block's file.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef RREG_REGS_H
 #define RREG_REGS_H
 

@@ -1,22 +1,43 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* WDEPTH.EXE OUTFILE [HOLD]: how a Direct3D 6 HAL sets up W buffering (D3DRENDERSTATE_ZENABLE D3DZB_USEW), as known
-   state for a register trace. For every depth format the HAL enumerates (IDirect3D3::EnumZBufferFormats), it attaches
-   that depth buffer, makes a HAL device and draws two quads under ZFUNC LESS: A red over x 0 to 400, then B green
-   over x 240 to 640, both over y 0 to 448. The overlap shows which won. Each phase is one depth format (phase 5 the
-   first); each case:
-     .0  W buffer, W far 100 (projection near 1, far 100): A at z 0.2 and W 80, B at z 0.8 and W 5. W picks B (green);
-         a Z buffer would pick A (red).
-     .1  The same draws under a Z buffer (ZENABLE TRUE): A (red).
-     .2  W buffer, W far 1000: A at W 950, B at W 900 (z as .0): B (green). A 16-bit W holds W below 512 only, so
-         this needs the HAL's W scaling.
-   It writes the HAL's caps, each format and each case, its tick and each call's answer to OUTFILE. Each case stays
-   HOLD seconds (default 2). The clear colour carries the phase and case number ((phase << 19) | (case << 10): 565
-   red = phase, green = case), depth 1.0; the quads leave the bottom 32 lines to it. Vertices are pre-transformed, at
-   whole pixels, untextured; no dither, lighting or culling.
-   Windows 98 and XP; kernel32, user32 and gdi32 linked, ddraw.dll loaded. Based on RSTATE.EXE (rstate.c).
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 wdepth.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o WDEPTH.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          WDEPTH.EXE OUTFILE [HOLD]: how a Direct3D 6 HAL sets up W
+ *          buffering (D3DRENDERSTATE_ZENABLE D3DZB_USEW), as known state
+ *          for a register trace. For every depth format the HAL
+ *          enumerates (IDirect3D3::EnumZBufferFormats), it attaches that
+ *          depth buffer, makes a HAL device and draws two quads under
+ *          ZFUNC LESS: A red over x 0 to 400, then B green over x 240 to
+ *          640, both over y 0 to 448. The overlap shows which won. Each
+ *          phase is one depth format (phase 5 the first); each case:
+ *            .0  W buffer, W far 100 (projection near 1, far 100): A at z
+ *                0.2 and W 80, B at z 0.8 and W 5. W picks B (green); a Z
+ *                buffer would pick A (red).
+ *            .1  The same draws under a Z buffer (ZENABLE TRUE): A (red).
+ *            .2  W buffer, W far 1000: A at W 950, B at W 900 (z as .0):
+ *                B (green). A 16-bit W holds W below 512 only, so this
+ *                needs the HAL's W scaling.
+ *          It writes the HAL's caps, each format and each case, its tick
+ *          and each call's answer to OUTFILE. Each case stays HOLD
+ *          seconds (default 2). The clear colour carries the phase and
+ *          case number ((phase << 19) | (case << 10): 565 red = phase,
+ *          green = case), depth 1.0; the quads leave the bottom 32 lines
+ *          to it. Vertices are pre-transformed, at whole pixels,
+ *          untextured; no dither, lighting or culling. Windows 98 and XP;
+ *          kernel32, user32 and gdi32 linked, ddraw.dll loaded. Based on
+ *          RSTATE.EXE (rstate.c).
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 wdepth.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o WDEPTH.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

@@ -1,9 +1,24 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's 2D engine names and helpers, shared by the 2d block (rreg_2d.c, matrix rows D1 to D80) and the 2D packet
-   block (rreg_2dpkt.c, D81 to D158): the 2D registers both draw with, the DP_GUI_MASTER_CNTL fields, the brush types
-   and the 2D packet opcodes, as ATI's Mobility M6 Register Reference Guide (pp. 2-89 to 2-123) and xf86-video-ati's
-   radeon_reg.h name them, and the coordinate, surface and wait helpers. A 2D register only one block uses is defined
-   in that block's file. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's 2D engine names and helpers, shared by the 2d block
+ *          (rreg_2d.c, matrix rows D1 to D80) and the 2D packet block
+ *          (rreg_2dpkt.c, D81 to D158): the 2D registers both draw with,
+ *          the DP_GUI_MASTER_CNTL fields, the brush types and the 2D
+ *          packet opcodes, as ATI's Mobility M6 Register Reference Guide
+ *          (pp. 2-89 to 2-123) and xf86-video-ati's radeon_reg.h name
+ *          them, and the coordinate, surface and wait helpers. A 2D
+ *          register only one block uses is defined in that block's file.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef RREG_2D_H
 #define RREG_2D_H
 #include "rreg.h"

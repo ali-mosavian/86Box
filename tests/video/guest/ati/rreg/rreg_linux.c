@@ -1,15 +1,31 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's Linux front end: a static i386 binary with raw system calls and no C library, so one binary runs on every
-   guest kernel. Run as root with no radeon driver bound to the board (radeon.ko blacklisted), after the video BIOS
-   has POSTed it:
-
-       rreg DEVICE [-fw R100_cp.bin] [-o LOG] [-only PREFIX] [-dump DIR]
-
-   DEVICE is the board's /sys/bus/pci/devices/<slot>: its resource0 (BAR0, video memory) and resource2 (BAR2,
-   registers) are mapped, and its device and revision files name the chip. iopl(3) gives port E9h, where every log
-   line also goes for the host's runner, and the board's I/O BAR. Its config file gives the cases configuration
-   space, its resource files the other BARs, and /dev/mem the expansion ROM and the VGA window. Based on
-   nvreg_linux.c (tests/video/guest/nvreg). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's Linux front end: a static i386 binary with raw system
+ *          calls and no C library, so one binary runs on every guest
+ *          kernel. Run as root with no radeon driver bound to the board
+ *          (radeon.ko blacklisted), after the video BIOS has POSTed it:
+ *
+ *              rreg DEVICE [-fw R100_cp.bin] [-o LOG] [-only PREFIX] [-dump DIR]
+ *
+ *          DEVICE is the board's /sys/bus/pci/devices/<slot>: its
+ *          resource0 (BAR0, video memory) and resource2 (BAR2, registers)
+ *          are mapped, and its device and revision files name the chip.
+ *          iopl(3) gives port E9h, where every log line also goes for the
+ *          host's runner, and the board's I/O BAR. Its config file gives
+ *          the cases configuration space, its resource files the other
+ *          BARs, and /dev/mem the expansion ROM and the VGA window. Based
+ *          on nvreg_linux.c (tests/video/guest/nvreg).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

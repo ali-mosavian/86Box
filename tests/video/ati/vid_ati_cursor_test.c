@@ -1,7 +1,20 @@
-/* The 2 bpp hardware cursor the Mach64 and the Rage 128 share
-   (vid_ati_cursor.c): a line of each chip's layout, the clips, doubled
-   columns, the rows an interlaced field and double scan walk, and a row
-   address past the end of video memory. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The 2 bpp hardware cursor the Mach64 and the Rage 128 share
+ *          (vid_ati_cursor.c): a line of each chip's layout, the clips,
+ *          doubled columns, the rows an interlaced field and double scan
+ *          walk, and a row address past the end of video memory.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

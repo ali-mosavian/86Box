@@ -1,25 +1,53 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's 3dgeom block: the R100 3D engine outside the TCL, rows E1-E60 and E130-E171 of the R100 matrix: the 3D
-   register file, vertex formats, VF_CNTL, primitive types and walks, the draw packets (23h, 25h, 26h, 28h, 29h, 2Ah,
-   2Fh, 32h), SE_CNTL and SE_COORD_FMT, the viewport, culling, shading, Z bias, the clip window and scissors, stipple
-   and line pattern, fog sources, and the render backend: colour formats and tiling, depth and stencil, HyperZ, blend,
-   rounding, the occlusion count, caches and the 3D busy bits. The texture units belong to rreg_3dtex.c; the few
-   texture reads here use one 2x2 texture to see the coordinates a vertex carries.
-
-   Draws go around the TCL as the Radeon 7000 and Mesa's R100 software TCL path draw: screen-space vertices in 29h,
-   or 28h and 2Ah over 2Fh arrays, VF_CNTL's TCL_ENABLE clear, SE_CNTL_STATUS TCL_BYPASS set on the RV100 (Mesa
-   radeon_state_init.c, xf86-video-ati radeon_commonfuncs.c). Register values follow the 3D chapter's "First
-   triangle from reset" and "Context-block state packets" (doc/hardware/ati-radeon-3d.md) and the unit tests in
-   tests/video/ati/vid_ati_radeon_test.c.
-
-   Each case draws into small buffers of its own and compares the colour, and the depth read back through BAR0 where
-   the row is about depth, with a CPU reference built from the documented rules (the 3D chapter, after Mesa's R100
-   driver, the Linux DRM, xf86-video-ati, ATI's Radeon SDK, the M6 Register Reference Guide and ATI driver traces).
-   Pixel centres sit where SE_CNTL's VTX_PIX_CENTER puts them, Direct3D's at the integer coordinate and OpenGL's at
-   +0.5. The doc leaves the fill rule open, so a pixel whose centre lies on an edge is left out of the comparison,
-   except in rreg-e-fill-rule, which holds those pixels to Direct3D's top-left rule. The R100 keeps its depth tiled
-   (Mesa radeon_fbo.c, xf86-video-ati radeon_accel.c), so depth is read at Mesa's tiled address on the 7200. Every
-   case ends with the 3D engine idle and its caches flushed. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's 3dgeom block: the R100 3D engine outside the TCL, rows
+ *          E1-E60 and E130-E171 of the R100 matrix: the 3D register file,
+ *          vertex formats, VF_CNTL, primitive types and walks, the draw
+ *          packets (23h, 25h, 26h, 28h, 29h, 2Ah, 2Fh, 32h), SE_CNTL and
+ *          SE_COORD_FMT, the viewport, culling, shading, Z bias, the clip
+ *          window and scissors, stipple and line pattern, fog sources,
+ *          and the render backend: colour formats and tiling, depth and
+ *          stencil, HyperZ, blend, rounding, the occlusion count, caches
+ *          and the 3D busy bits. The texture units belong to
+ *          rreg_3dtex.c; the few texture reads here use one 2x2 texture
+ *          to see the coordinates a vertex carries.
+ *
+ *          Draws go around the TCL as the Radeon 7000 and Mesa's R100
+ *          software TCL path draw: screen-space vertices in 29h, or 28h
+ *          and 2Ah over 2Fh arrays, VF_CNTL's TCL_ENABLE clear,
+ *          SE_CNTL_STATUS TCL_BYPASS set on the RV100 (Mesa
+ *          radeon_state_init.c, xf86-video-ati radeon_commonfuncs.c).
+ *          Register values follow the 3D chapter's "First triangle from
+ *          reset" and "Context-block state packets"
+ *          (doc/hardware/ati-radeon-3d.md) and the unit tests in
+ *          tests/video/ati/vid_ati_radeon_test.c.
+ *
+ *          Each case draws into small buffers of its own and compares the
+ *          colour, and the depth read back through BAR0 where the row is
+ *          about depth, with a CPU reference built from the documented
+ *          rules (the 3D chapter, after Mesa's R100 driver, the Linux
+ *          DRM, xf86-video-ati, ATI's Radeon SDK, the M6 Register
+ *          Reference Guide and ATI driver traces). Pixel centres sit
+ *          where SE_CNTL's VTX_PIX_CENTER puts them, Direct3D's at the
+ *          integer coordinate and OpenGL's at +0.5. The doc leaves the
+ *          fill rule open, so a pixel whose centre lies on an edge is
+ *          left out of the comparison, except in rreg-e-fill-rule, which
+ *          holds those pixels to Direct3D's top-left rule. The R100 keeps
+ *          its depth tiled (Mesa radeon_fbo.c, xf86-video-ati
+ *          radeon_accel.c), so depth is read at Mesa's tiled address on
+ *          the 7200. Every case ends with the 3D engine idle and its
+ *          caches flushed.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

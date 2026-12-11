@@ -1,20 +1,43 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* CUBEENV.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes cube maps, as known state for a register trace. It writes
-   the HAL's texture and vertex-processing caps to OUTFILE, fills a 32x32 cube map, and draws it in the cases below,
-   writing each case, its tick and ValidateDevice's answer. Each case stays HOLD seconds (default 2). The clear colour
-   and TEXTUREFACTOR carry the phase and case number (565: red = phase, green = case) so a trace can be cut per case.
-   Cube texel (x, y) of face f (0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z): red 40f + 15, green 8x, blue 8y, so a frame
-   shows the face and the texel each pixel sampled.
-     Phase 1: pre-transformed quads (XYZRHW) with three coordinates in stage 0: a quad round each face's axis, quads
-              across face edges, the same directions scaled, and a quad with perspective (rhw varied).
-     Phase 2: untransformed quads through the transform and lighting device, the coordinates from the TCL's texture
-              generation: camera-space normal and camera-space reflection vector, normals varied per corner.
-     Phase 3: phase 1's edge quads with linear filtering.
-   Windows 98 and XP; kernel32, user32 and gdi32 linked, ddraw.dll loaded.
-   Based on BUMPENV.EXE (bumpenv.c), itself based on DDOVL.EXE and the shared compat tools' DDCAPS.EXE.
-   Build:
-     i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 cubeenv.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
-       -o CUBEENV.EXE */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          CUBEENV.EXE OUTFILE [HOLD]: how a Direct3D 7 HAL takes cube
+ *          maps, as known state for a register trace. It writes the HAL's
+ *          texture and vertex-processing caps to OUTFILE, fills a 32x32
+ *          cube map, and draws it in the cases below, writing each case,
+ *          its tick and ValidateDevice's answer. Each case stays HOLD
+ *          seconds (default 2). The clear colour and TEXTUREFACTOR carry
+ *          the phase and case number (565: red = phase, green = case) so
+ *          a trace can be cut per case. Cube texel (x, y) of face f (0
+ *          +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z): red 40f + 15, green 8x,
+ *          blue 8y, so a frame shows the face and the texel each pixel
+ *          sampled.
+ *            Phase 1: pre-transformed quads (XYZRHW) with three
+ *                     coordinates in stage 0: a quad round each face's
+ *                     axis, quads across face edges, the same directions
+ *                     scaled, and a quad with perspective (rhw varied).
+ *            Phase 2: untransformed quads through the transform and
+ *                     lighting device, the coordinates from the TCL's
+ *                     texture generation: camera-space normal and
+ *                     camera-space reflection vector, normals varied per
+ *                     corner.
+ *            Phase 3: phase 1's edge quads with linear filtering.
+ *          Windows 98 and XP; kernel32, user32 and gdi32 linked,
+ *          ddraw.dll loaded. Based on BUMPENV.EXE (bumpenv.c), itself
+ *          based on DDOVL.EXE and the shared compat tools' DDCAPS.EXE.
+ *          Build:
+ *            i686-w64-mingw32-gcc -Os -nostdlib -mwindows -e _start@0 cubeenv.c -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc \
+ *              -o CUBEENV.EXE
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
 #include <windows.h>

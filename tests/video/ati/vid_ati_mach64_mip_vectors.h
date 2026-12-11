@@ -1,5 +1,19 @@
-/* Real-card data, taken from mip diagnostic dumps of a PCI Rage Pro
- * (1002:4750, ATI3DCIF 4.11.2692 mip-disable bug patched). Do not edit. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Real-card data, taken from mip diagnostic dumps of a PCI Rage
+ *          Pro (1002:4750, ATI3DCIF 4.11.2692 mip-disable bug patched).
+ *          Do not edit.
+ *
+ * Authors: Dillon Jones
+ *
+ *          Copyright 2026 Dillon Jones.
+ */
 struct mip_vector {
     char test;
     int tex; /* 0 solid colour per level, 1 gray ramp */

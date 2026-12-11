@@ -10,8 +10,9 @@
  *
  *          The engine is included as C, for its private functions, with
  *          the draw engine FIFO as a stub: register streams go to
- *          mach64_3d_write and the results come from video memory. The expected images are worked out here, not with the
- *          engine's own helpers.
+ *          mach64_3d_write and the results come from video memory. The
+ *          expected images are worked out here, not with the engine's
+ *          own helpers.
  *
  * Authors: Avastrap2, <https://github.com/Avastrap2>
  *

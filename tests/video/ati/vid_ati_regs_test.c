@@ -1,9 +1,22 @@
-/* The ATI register file (vid_ati_regs.c): blocks claiming ranges, the
-   first table's block winning an offset, a block declining an offset,
-   declared registers' reset values and
-   writable bits, undeclared registers kept and traced on first access,
-   byte lanes, accesses split at a dword, offsets wrapping, and a chip's
-   queue taking the host's writes. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The ATI register file (vid_ati_regs.c): blocks claiming
+ *          ranges, the first table's block winning an offset, a block
+ *          declining an offset, declared registers' reset values and
+ *          writable bits, undeclared registers kept and traced on first
+ *          access, byte lanes, accesses split at a dword, offsets
+ *          wrapping, and a chip's queue taking the host's writes.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>

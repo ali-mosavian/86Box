@@ -1,21 +1,46 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's display block (rreg-disp-*, and rreg-pm-dpms for DPMS through CRTC_EXT_CNTL): the VGA core's CRTC ports,
-   CRTC1's timing, scanout, status and raster events, the DAC and palette, the hardware cursor and icon, the pixel
-   clock PLL, the DDC pads and the multimedia I2C master. It runs late (before the overlay block) on a board the video
-   BIOS left in VGA text mode.
-
-   The block saves the display registers, the PLL registers and the VGA palette first, runs the register cases in
-   VGA mode, then sets extended modes the way the open drivers do (Linux radeon_legacy_crtc.c radeon_set_crtc_timing
-   and radeon_set_pll, xf86-video-ati legacy_crtc.c) and draws known frames with the CPU. Raster, clock and status
-   rules are checked in the log against the documented values; what only the screen shows goes to plat_shot, and the
-   ATI test library's host checker rregshots/disp.py decides those shots from the same pattern rules (pat, pal_rgb,
-   the cursor images below). At the end the saved state goes back and the console's VGA text mode returns. The mode
-   set, the raster waits and the saved state are rreg_mode.h's, which the overlay block shares.
-
-   Sources: ATI "Mobility M6 Register Reference Guide" (RRG-216M6-00-01OEM, cited by page), Linux drivers/gpu/drm/
-   radeon (radeon_legacy_crtc.c, radeon_legacy_encoders.c, radeon_i2c.c, radeon_cursor.c, r100.c, r100d.h,
-   radeon_reg.h), xf86-video-ati (legacy_crtc.c, radeon_cursor.c), NetBSD radeonfb (radeonfb.c, radeonfbreg.h), ATI
-   driver traces as doc/hardware/ati-radeon-display.md quotes them, and that chapter, which collects the rest. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's display block (rreg-disp-*, and rreg-pm-dpms for DPMS
+ *          through CRTC_EXT_CNTL): the VGA core's CRTC ports, CRTC1's
+ *          timing, scanout, status and raster events, the DAC and
+ *          palette, the hardware cursor and icon, the pixel clock PLL,
+ *          the DDC pads and the multimedia I2C master. It runs late
+ *          (before the overlay block) on a board the video BIOS left in
+ *          VGA text mode.
+ *
+ *          The block saves the display registers, the PLL registers and
+ *          the VGA palette first, runs the register cases in VGA mode,
+ *          then sets extended modes the way the open drivers do (Linux
+ *          radeon_legacy_crtc.c radeon_set_crtc_timing and
+ *          radeon_set_pll, xf86-video-ati legacy_crtc.c) and draws known
+ *          frames with the CPU. Raster, clock and status rules are
+ *          checked in the log against the documented values; what only
+ *          the screen shows goes to plat_shot, and the ATI test library's
+ *          host checker rregshots/disp.py decides those shots from the
+ *          same pattern rules (pat, pal_rgb, the cursor images below). At
+ *          the end the saved state goes back and the console's VGA text
+ *          mode returns. The mode set, the raster waits and the saved
+ *          state are rreg_mode.h's, which the overlay block shares.
+ *
+ *          Sources: ATI "Mobility M6 Register Reference Guide"
+ *          (RRG-216M6-00-01OEM, cited by page), Linux drivers/gpu/drm/
+ *          radeon (radeon_legacy_crtc.c, radeon_legacy_encoders.c,
+ *          radeon_i2c.c, radeon_cursor.c, r100.c, r100d.h, radeon_reg.h),
+ *          xf86-video-ati (legacy_crtc.c, radeon_cursor.c), NetBSD
+ *          radeonfb (radeonfb.c, radeonfbreg.h), ATI driver traces as
+ *          doc/hardware/ati-radeon-display.md quotes them, and that
+ *          chapter, which collects the rest.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg_mode.h"
 
 /* ---- registers only this block uses (M6 RRG; Linux radeon_reg.h) ---- */

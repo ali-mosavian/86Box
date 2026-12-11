@@ -1,31 +1,64 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg-m-*: the R100's MPEG-2 motion compensation and IDCT engine (matrix rows M1 to M24 of kind reg and pm4), driven
-   as ATI's DirectX VA driver drives it: one type-3 packet 31h a macroblock (a mode word, register records, then
-   every block's run-level records ended by a code-0 record), inside an indirect buffer that opens with the driver's
-   54-dword family prefix and its 44-dword frame preamble and ends with its trailer (31h[40h], 70 writes of
-   DP_WRITE_MSK, 31h[100h], 31h[0]). Runs after the TCL block, before the display block.
-
-   The cases keep three YV12 pictures in video memory (the destination, a forward and a backward reference, each with
-   a guard after its planes) and a CPU copy of each, as the range of values each byte may hold. Every record the case
-   emits also goes to a CPU reference of the engine built from the documented rules: the slots, pitches and base the
-   type-0 writes set, the MC registers each record writes and each MC_START_CNTL launch, the run-level placement and
-   scan, the six blocks' IDCT, the intra +128 and clamp, the row orders, the half-pel prediction, the average of two
-   references and the clamped sum. After the buffer runs, every byte of the pictures is compared with that range.
-
-   The IDCT's arithmetic has no exact source (M19): the reference is the double-precision separable IDCT that
-   IEEE 1180 measures against, rounded, and a coded block's samples may differ from it by one. rreg-m-idct logs the
-   measured error as INFO. Where the documents leave the outcome open (which pitch register the chip reads, the
-   reserved row orders, IDCT_EN clear, a prefix without MC_ENABLE, a SCRAMBLE packet with no session, packet 30h,
-   coefficients written by MMIO) the case logs which candidate outcome the chip's bytes match as INFO.
-
-   Sources: doc/hardware/ati-radeon-3d.md (MPEG-2 motion compensation) and ati-radeon-cp.md (packets 30h, 31h); the
-   decompile of ATI's Windows XP display driver ati2dvag.dll 6.13.3276 it cites (sub_29C00 the macroblock packets,
-   sub_2A5C0 and sub_2B3C0 the inter launches, sub_2C980 the frame preamble, sub_28050/sub_289F0/sub_29AC0 the
-   prefix, sub_25240 the pitch adjusts, sub_256A0/sub_258D3/sub_25A7E the authentication port, sub_2F8FA with
-   sub_2F974, sub_2FA4C and sub_2F7B6 the hash H, sub_2F7F4/sub_2F861 the descramble schedule); the M6 Register
-   Reference Guide (RRG-216M6-00-01OEM pp. 2-124, 2-125: IDCT_RUNS, IDCT_LEVELS, IDCT_CONTROL); Microsoft's dxva.h
-   (DXVA_TCoef4Group); ISO/IEC 13818-2 (7.3 scans, 7.6.4 half-pel prediction, 7.6.7 averaging, 7.6.8 saturation);
-   IEEE Std 1180-1990 (the reference IDCT and its accuracy test). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg-m-*: the R100's MPEG-2 motion compensation and IDCT
+ *          engine (matrix rows M1 to M24 of kind reg and pm4), driven as
+ *          ATI's DirectX VA driver drives it: one type-3 packet 31h a
+ *          macroblock (a mode word, register records, then every block's
+ *          run-level records ended by a code-0 record), inside an
+ *          indirect buffer that opens with the driver's 54-dword family
+ *          prefix and its 44-dword frame preamble and ends with its
+ *          trailer (31h[40h], 70 writes of DP_WRITE_MSK, 31h[100h],
+ *          31h[0]). Runs after the TCL block, before the display block.
+ *
+ *          The cases keep three YV12 pictures in video memory (the
+ *          destination, a forward and a backward reference, each with a
+ *          guard after its planes) and a CPU copy of each, as the range
+ *          of values each byte may hold. Every record the case emits also
+ *          goes to a CPU reference of the engine built from the
+ *          documented rules: the slots, pitches and base the type-0
+ *          writes set, the MC registers each record writes and each
+ *          MC_START_CNTL launch, the run-level placement and scan, the
+ *          six blocks' IDCT, the intra +128 and clamp, the row orders,
+ *          the half-pel prediction, the average of two references and the
+ *          clamped sum. After the buffer runs, every byte of the pictures
+ *          is compared with that range.
+ *
+ *          The IDCT's arithmetic has no exact source (M19): the reference
+ *          is the double-precision separable IDCT that IEEE 1180 measures
+ *          against, rounded, and a coded block's samples may differ from
+ *          it by one. rreg-m-idct logs the measured error as INFO. Where
+ *          the documents leave the outcome open (which pitch register the
+ *          chip reads, the reserved row orders, IDCT_EN clear, a prefix
+ *          without MC_ENABLE, a SCRAMBLE packet with no session, packet
+ *          30h, coefficients written by MMIO) the case logs which
+ *          candidate outcome the chip's bytes match as INFO.
+ *
+ *          Sources: doc/hardware/ati-radeon-3d.md (MPEG-2 motion
+ *          compensation) and ati-radeon-cp.md (packets 30h, 31h); the
+ *          decompile of ATI's Windows XP display driver ati2dvag.dll
+ *          6.13.3276 it cites (sub_29C00 the macroblock packets,
+ *          sub_2A5C0 and sub_2B3C0 the inter launches, sub_2C980 the
+ *          frame preamble, sub_28050/sub_289F0/sub_29AC0 the prefix,
+ *          sub_25240 the pitch adjusts, sub_256A0/sub_258D3/sub_25A7E the
+ *          authentication port, sub_2F8FA with sub_2F974, sub_2FA4C and
+ *          sub_2F7B6 the hash H, sub_2F7F4/sub_2F861 the descramble
+ *          schedule); the M6 Register Reference Guide (RRG-216M6-00-01OEM
+ *          pp. 2-124, 2-125: IDCT_RUNS, IDCT_LEVELS, IDCT_CONTROL);
+ *          Microsoft's dxva.h (DXVA_TCoef4Group); ISO/IEC 13818-2 (7.3
+ *          scans, 7.6.4 half-pel prediction, 7.6.7 averaging, 7.6.8
+ *          saturation); IEEE Std 1180-1990 (the reference IDCT and its
+ *          accuracy test).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

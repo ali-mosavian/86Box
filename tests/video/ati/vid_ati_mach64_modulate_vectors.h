@@ -1,20 +1,44 @@
-/* Real-card data from the bilinear and modulate diagnostics on a PCI Rage Pro (1002:4750, BIOS 113-41902-106,
- * ATI3DCIF 4.11.2692 mip-disable bug patched), 640x480 at 32 bpp, dither off, no perspective correction. Do not edit.
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
  *
- * A group is one frame. Texture format 0 RGB565, 1 ARGB1555, 2 ARGB4444, 4 CI8, 5 CI4, 6 RGB332, 7 ARGB8888. lo and hi
- * are the two texel colours: native channel values for formats 0 to 2 and 6, 8 bit values for 7, and for the palettised
- * formats the 24 bit colours the card returned for palette entries 0 and 1 (it quantises a palette entry to 565).
- * secondary 1: the texture is the composite (second) texture of a modulate composite over a solid white primary and
- * white vertex colour; 0: the primary texture.
+ *          This file is part of the 86Box distribution.
  *
- * Strip groups (kind 0: columns alternate lo, hi; kind 1: rows alternate) are drawn magnified 128 pixels per texel with
- * the quad corners on whole pixels and the texture coordinates in texels.
+ *          Real-card data from the bilinear and modulate diagnostics on a
+ *          PCI Rage Pro (1002:4750, BIOS 113-41902-106, ATI3DCIF
+ *          4.11.2692 mip-disable bug patched), 640x480 at 32 bpp, dither
+ *          off, no perspective correction. Do not edit.
  *
- * Ramp groups (kind 4, formats 0 to 2, secondary 1) are a modulate composite with the primary a solid 565 texture
- * (prim, native channel values) and the diffuse colour dif (0xRRGGBB): one row of 64 columns per quad, 8 pixels each,
- * point sampled, column c showing secondary texel c, whose channels are (c & 31, c & 63, 31 - (c & 31)) in 565,
- * (c & 31, (7 c) & 31, 31 - (c & 31)) in 1555 and (c & 15, (3 c) & 15, 15 - (c & 15)) in 4444. The probe is the middle
- * of the column. */
+ *          A group is one frame. Texture format 0 RGB565, 1 ARGB1555, 2
+ *          ARGB4444, 4 CI8, 5 CI4, 6 RGB332, 7 ARGB8888. lo and hi are
+ *          the two texel colours: native channel values for formats 0 to
+ *          2 and 6, 8 bit values for 7, and for the palettised formats
+ *          the 24 bit colours the card returned for palette entries 0 and
+ *          1 (it quantises a palette entry to 565). secondary 1: the
+ *          texture is the composite (second) texture of a modulate
+ *          composite over a solid white primary and white vertex colour;
+ *          0: the primary texture.
+ *
+ *          Strip groups (kind 0: columns alternate lo, hi; kind 1: rows
+ *          alternate) are drawn magnified 128 pixels per texel with the
+ *          quad corners on whole pixels and the texture coordinates in
+ *          texels.
+ *
+ *          Ramp groups (kind 4, formats 0 to 2, secondary 1) are a
+ *          modulate composite with the primary a solid 565 texture (prim,
+ *          native channel values) and the diffuse colour dif (0xRRGGBB):
+ *          one row of 64 columns per quad, 8 pixels each, point sampled,
+ *          column c showing secondary texel c, whose channels are (c &
+ *          31, c & 63, 31 - (c & 31)) in 565, (c & 31, (7 c) & 31, 31 -
+ *          (c & 31)) in 1555 and (c & 15, (3 c) & 15, 15 - (c & 15)) in
+ *          4444. The probe is the middle of the column.
+ *
+ * Authors: Dillon Jones
+ *
+ *          Copyright 2026 Dillon Jones.
+ */
 struct mod_probe {
     unsigned short x, y;
     unsigned       rgb;

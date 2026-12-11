@@ -1,8 +1,23 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg's core: formatting, the case framework, video memory, the engines' idle and reset, the command processor's
-   ring in video memory, and image checks against CPU references. The sequences follow Linux's radeon driver
-   (r100.c: r100_cp_init, r100_cp_load_microcode, r100_ring_ib_execute, r100_gui_wait_for_idle) and the M6 Register
-   Reference Guide; the formatting is nvreg's (tests/video/guest/nvreg). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg's core: formatting, the case framework, video memory, the
+ *          engines' idle and reset, the command processor's ring in video
+ *          memory, and image checks against CPU references. The sequences
+ *          follow Linux's radeon driver (r100.c: r100_cp_init,
+ *          r100_cp_load_microcode, r100_ring_ib_execute,
+ *          r100_gui_wait_for_idle) and the M6 Register Reference Guide;
+ *          the formatting is nvreg's (tests/video/guest/nvreg).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "rreg.h"
 #include "rreg_regs.h"
 

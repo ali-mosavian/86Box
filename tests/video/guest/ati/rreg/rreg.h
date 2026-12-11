@@ -1,12 +1,30 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
-/* rreg: register-level guest cases for ATI's Radeon R100 family (Radeon 7000 PCI, RV100; Radeon 7200 AGP, R100).
-   The cases drive the chip with no driver: MMIO writes, PM4 packets on a ring and indirect buffers in video memory,
-   and read registers and video memory back against a CPU reference. One RESULT line per check; each case opens
-   with a marker write (rr_case) so a BOX_VIDEO_TRACE log splits by case.
-
-   The platform layer (rreg_linux.c) maps BAR0 and BAR2; the core (rreg_core.c) holds the case framework, memory,
-   the CP and image checks; each block's cases live in their own rreg_<block>.c and use only what this header and
-   rreg_regs.h declare. Shape after nvreg (tests/video/guest/nvreg, NVIDIA's register-level cases). */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          rreg: register-level guest cases for ATI's Radeon R100 family
+ *          (Radeon 7000 PCI, RV100; Radeon 7200 AGP, R100). The cases
+ *          drive the chip with no driver: MMIO writes, PM4 packets on a
+ *          ring and indirect buffers in video memory, and read registers
+ *          and video memory back against a CPU reference. One RESULT line
+ *          per check; each case opens with a marker write (rr_case) so a
+ *          BOX_VIDEO_TRACE log splits by case.
+ *
+ *          The platform layer (rreg_linux.c) maps BAR0 and BAR2; the core
+ *          (rreg_core.c) holds the case framework, memory, the CP and
+ *          image checks; each block's cases live in their own
+ *          rreg_<block>.c and use only what this header and rreg_regs.h
+ *          declare. Shape after nvreg (tests/video/guest/nvreg, NVIDIA's
+ *          register-level cases).
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
 #ifndef RREG_H
 #define RREG_H
 

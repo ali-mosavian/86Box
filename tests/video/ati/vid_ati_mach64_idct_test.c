@@ -1,5 +1,20 @@
-/* Protocol vectors evaluated from installed CINMST32 2.0.36.6152's
-   instructions, plus reset/failure and documented parser control checks. */
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Protocol vectors evaluated from installed CINMST32
+ *          2.0.36.6152's instructions, plus reset/failure and documented
+ *          parser control checks.
+ *
+ * Authors: Cacodemon345, Ali Mosavian
+ *
+ *          Copyright 2026 Cacodemon345.
+ *          Copyright 2026 Ali Mosavian.
+ */
 #include "../../../src/video/ati/vid_ati_mach64_idct.c"
 
 static unsigned failures;
