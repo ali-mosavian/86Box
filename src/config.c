@@ -40,6 +40,7 @@
 #endif
 #include <inttypes.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -109,6 +110,8 @@
 /* Deliberate to not make the 86box.h header kitchen-sink. */
 #include <86box/qt_glsl.h>
 extern char gl3_shader_file[MAX_USER_SHADERS][512];
+extern int  gl3_shader_off[MAX_USER_SHADERS];
+extern int  gl3_shaders_own;
 extern char vk_shader_file[20][512];
 #endif
 
@@ -117,6 +120,9 @@ static int      cy;
 static int      cw;
 static int      ch;
 static ini_t    config;
+/* The machine's file as this process last read or wrote it: a save writes
+   only what changed since, so what others wrote in the meantime stays */
+static ini_t    config_written;
 static ini_t    global;
 static mutex_t *config_mutex = NULL;
 
@@ -168,12 +174,7 @@ load_global_general(void)
         lang_id = plat_language_code(DEFAULT_LANGUAGE);
 
     color_scheme = ini_section_get_int(moved_setting_section(cat, "color_scheme"), "color_scheme", 0);
-
-    p = ini_section_get_string(cat, "ui_style", NULL);
-    if (p != NULL)
-        snprintf(ui_style, sizeof(ui_style), "%s", p);
-    else
-        ui_style[0] = '\0';
+    window_frame = ini_section_get_int(cat, "window_frame", 0);
 }
 
 static void
@@ -201,9 +202,10 @@ load_global_emulator(void)
 
     confirm_reset = ini_section_get_int(cat, "confirm_reset", 1);
     confirm_exit  = ini_section_get_int(cat, "confirm_exit", 1);
-    confirm_save  = ini_section_get_int(cat, "confirm_save", 1);
 
     vmm_disabled = ini_section_get_int(cat, "vmm_disabled", 0);
+
+    window_close_action = ini_section_get_int(cat, "window_close", 0);
 
     chd_precache_level = ini_section_get_int(cat, "chd_precache_level", 0);
     load_ffmpeg_path(cat);
@@ -237,6 +239,276 @@ load_global_sound(void)
     p = ini_section_get_string(cat, "sound_output_device", "");
     strncpy(sound_output_device, p, sizeof(sound_output_device) - 1);
     sound_output_device[sizeof(sound_output_device) - 1] = '\0';
+
+    sound_volume = ini_section_get_int(cat, "volume", 100);
+    snprintf(default_midi_out_device, sizeof(default_midi_out_device), "%s", ini_section_get_string(cat, "midi_device", "none"));
+}
+
+/* The screen settings of machines without their own, by name, with the
+   values a machine takes without them */
+static const struct {
+    const char *name;
+    int        *value;
+    int         unset;
+} global_screen_settings[] = {
+    { "scale",                            &default_scale,                            1  },
+    { "video_filter_method",              &default_video_filter_method,              1  },
+    { "shape",                            &default_screen_shape,                     2  },
+    { "video_fullscreen_scale",           &default_video_fullscreen_scale,           1  },
+    { "video_fullscreen_scale_maximized", &default_video_fullscreen_scale_maximized, 0  },
+    { "dpi_scale",                        &default_dpi_scale,                        1  },
+    { "update_icons",                     &default_update_icons,                     1  },
+    { "video_vk_device",                  &default_video_vk_device,                  -1 },
+    { "video_framerate",                  &default_video_framerate,                  -1 },
+    { "video_vsync",                      &default_video_vsync,                      0  },
+    { "usb_activity",                     &show_usb_activity,                        1  },
+};
+
+/* A machine's settings that are the app's unless the machine keeps its own.
+   A setting whose keys the machine's file lacks takes the app's value, at
+   load and when the app's changes; one the same as the app's is saved as no
+   keys, so it goes on following. */
+
+/* The screen's size: steps, fitting the window or an exact size */
+static int
+scale_is_apps(void)
+{
+    switch (default_scale) {
+        case -1:
+            return vid_resize == 1;
+        case -2:
+            return (vid_resize == 2) && (fixed_size_x == default_fixed_size_x) && (fixed_size_y == default_fixed_size_y);
+        default:
+            return (vid_resize == 0) && (scale == default_scale);
+    }
+}
+
+static void
+scale_follow(void)
+{
+    vid_resize = (default_scale == -1) ? 1 : (default_scale == -2) ? 2
+                                                                   : 0;
+    if (default_scale >= 0)
+        scale = MIN(default_scale, 9);
+    if (vid_resize == 2) {
+        fixed_size_x = default_fixed_size_x;
+        fixed_size_y = default_fixed_size_y;
+    }
+}
+
+static void
+scale_store(ini_section_t cat)
+{
+    char res[32];
+
+    ini_section_set_int(cat, "vid_resize", vid_resize);
+    ini_section_set_int(cat, "scale", scale);
+    if (vid_resize & 2) {
+        snprintf(res, sizeof(res), "%ix%i", fixed_size_x, fixed_size_y);
+        ini_section_set_string(cat, "window_fixed_res", res);
+    }
+}
+
+/* The shape: 4:3, the monitor's own or as drawn */
+static int
+shape_of_machine(void)
+{
+    return force_43 ? 0 : force_device_aspect ? 1
+                                              : 2;
+}
+
+static int
+shape_is_apps(void)
+{
+    return shape_of_machine() == default_screen_shape;
+}
+
+static void
+shape_follow(void)
+{
+    force_43            = default_screen_shape == 0;
+    force_device_aspect = default_screen_shape == 1;
+}
+
+static void
+shape_store(ini_section_t cat)
+{
+    ini_section_set_int(cat, "force_43", force_43);
+    ini_section_set_int(cat, "force_device_aspect", force_device_aspect);
+}
+
+/* The renderer; the app's empty name is the automatic one */
+static int
+renderer_of_app(void)
+{
+    return plat_vidapi(default_vid_renderer[0] ? default_vid_renderer : "default");
+}
+
+static int
+renderer_is_apps(void)
+{
+    return vid_api == renderer_of_app();
+}
+
+static void
+renderer_follow(void)
+{
+    vid_api = renderer_of_app();
+}
+
+static void
+renderer_store(ini_section_t cat)
+{
+    ini_section_set_string(cat, "vid_renderer", plat_vidapi_name(vid_api));
+}
+
+const char *
+config_renderer_name(void)
+{
+    /* The app's where the machine's is the same one, as saving keeps it */
+    return renderer_is_apps() ? default_vid_renderer : plat_vidapi_name(vid_api);
+}
+
+/* The MIDI output device */
+static int
+midi_out_of_app(void)
+{
+    const int device = midi_out_device_get_from_internal_name(default_midi_out_device);
+    return (device < 0) ? 0 : device;
+}
+
+static int
+midi_out_is_apps(void)
+{
+    return midi_output_device_current == midi_out_of_app();
+}
+
+static void
+midi_out_follow(void)
+{
+    midi_output_device_current = midi_out_of_app();
+}
+
+static void
+midi_out_store(ini_section_t cat)
+{
+    ini_section_set_string(cat, "midi_device", (char *) midi_out_device_get_internal_name(midi_output_device_current));
+}
+
+/* Settings of several keys or of a value of their own */
+static const struct {
+    int         followed;
+    const char *section;
+    const char *keys[4];
+    int (*is_apps)(void);
+    void (*follow)(void);
+    void (*store)(ini_section_t cat);
+} app_settings[] = {
+    { CONFIG_FOLLOWS_SCALE,    "General", { "vid_resize", "scale", "window_fixed_res" }, scale_is_apps,    scale_follow,    scale_store    },
+    { CONFIG_FOLLOWS_SHAPE,    "General", { "force_43", "force_device_aspect" },         shape_is_apps,    shape_follow,    shape_store    },
+    { CONFIG_FOLLOWS_RENDERER, "General", { "vid_renderer" },                            renderer_is_apps, renderer_follow, renderer_store },
+    { CONFIG_FOLLOWS_MIDI_OUT, "Sound",   { "midi_device" },                             midi_out_is_apps, midi_out_follow, midi_out_store },
+};
+
+/* Settings of one number, the same in the machine's file as the app's;
+   lowest is the least a machine takes, for the app's "automatic" */
+static const struct {
+    const char *section;
+    const char *name;
+    int        *value;
+    const int  *app;
+    int         lowest;
+} app_numbers[] = {
+    { "General", "video_filter_method",              &video_filter_method,              &default_video_filter_method,              INT_MIN },
+    { "General", "video_fullscreen_scale",           &video_fullscreen_scale,           &default_video_fullscreen_scale,           INT_MIN },
+    { "Video",   "video_fullscreen_scale_maximized", &video_fullscreen_scale_maximized, &default_video_fullscreen_scale_maximized, INT_MIN },
+    { "General", "dpi_scale",                        &dpi_scale,                        &default_dpi_scale,                        INT_MIN },
+    { "General", "update_icons",                     &update_icons,                     &default_update_icons,                     INT_MIN },
+    { "General", "usb_activity",                     &usb_activity,                     &show_usb_activity,                        INT_MIN },
+    { "General", "video_vk_device",                  &video_vk_device,                  &default_video_vk_device,                  0       },
+    { "General", "video_gl_framerate",               &video_framerate,                  &default_video_framerate,                  INT_MIN },
+    { "General", "video_gl_vsync",                   &video_vsync,                      &default_video_vsync,                      INT_MIN },
+};
+
+static int
+app_number(size_t i)
+{
+    return MAX(*app_numbers[i].app, app_numbers[i].lowest);
+}
+
+/* Whether the machine's file has any of the keys */
+static int
+machine_has(const char *section, const char *const *keys, size_t count)
+{
+    ini_section_t cat = ini_find_section(config, section);
+
+    for (size_t k = 0; (k < count) && keys[k]; k++) {
+        if (ini_section_get_string(cat, (char *) keys[k], NULL) != NULL)
+            return 1;
+    }
+    return 0;
+}
+
+int
+config_follow_app(void)
+{
+    int changed = 0;
+
+    for (size_t i = 0; i < (sizeof(app_settings) / sizeof(app_settings[0])); i++) {
+        if (!machine_has(app_settings[i].section, app_settings[i].keys, 4)) {
+            if (!app_settings[i].is_apps())
+                changed |= app_settings[i].followed;
+            app_settings[i].follow();
+        }
+    }
+    for (size_t i = 0; i < (sizeof(app_numbers) / sizeof(app_numbers[0])); i++) {
+        if (!machine_has(app_numbers[i].section, &app_numbers[i].name, 1))
+            *app_numbers[i].value = app_number(i);
+    }
+    return changed;
+}
+
+/* After the machine's settings are written: none where they are the app's,
+   all of them where they are its own */
+static void
+store_app_settings(void)
+{
+    for (size_t i = 0; i < (sizeof(app_settings) / sizeof(app_settings[0])); i++) {
+        ini_section_t cat = ini_find_or_create_section(config, app_settings[i].section);
+        if (app_settings[i].is_apps()) {
+            for (size_t k = 0; (k < 4) && app_settings[i].keys[k]; k++)
+                ini_section_delete_var(cat, (char *) app_settings[i].keys[k]);
+        } else
+            app_settings[i].store(cat);
+        ini_delete_section_if_empty(config, cat);
+    }
+    for (size_t i = 0; i < (sizeof(app_numbers) / sizeof(app_numbers[0])); i++) {
+        ini_section_t cat = ini_find_or_create_section(config, app_numbers[i].section);
+        if (*app_numbers[i].value == app_number(i))
+            ini_section_delete_var(cat, (char *) app_numbers[i].name);
+        else
+            ini_section_set_int(cat, (char *) app_numbers[i].name, *app_numbers[i].value);
+        ini_delete_section_if_empty(config, cat);
+    }
+}
+
+static void
+load_global_screen(void)
+{
+    ini_section_t cat = ini_find_section(global, "Screen");
+
+    for (size_t i = 0; i < (sizeof(global_screen_settings) / sizeof(global_screen_settings[0])); i++)
+        *global_screen_settings[i].value = ini_section_get_int(cat, global_screen_settings[i].name, global_screen_settings[i].unset);
+
+    snprintf(default_shader_preset, sizeof(default_shader_preset), "%s", ini_section_get_string(cat, "shader_preset", ""));
+    snprintf(default_vid_renderer, sizeof(default_vid_renderer), "%s", ini_section_get_string(cat, "vid_renderer", ""));
+
+    /* The exact size in a window, kept to what a machine takes */
+    default_fixed_size_x = 640;
+    default_fixed_size_y = 480;
+    sscanf(ini_section_get_string(cat, "window_fixed_res", "640x480"), "%ix%i", &default_fixed_size_x, &default_fixed_size_y);
+    default_fixed_size_x = MIN(MAX(default_fixed_size_x, 120), 2048);
+    default_fixed_size_y = MIN(MAX(default_fixed_size_y, 120), 2048);
 }
 
 static void
@@ -252,6 +524,9 @@ load_global_input(void)
         mouse_sensitivity = 0.1;
     else if (mouse_sensitivity > 2.0)
         mouse_sensitivity = 2.0;
+
+    mouse_capture_mode = ini_section_get_int(cat, "mouse_capture", 0);
+    system_keys        = ini_section_get_int(cat, "system_keys", 0);
 }
 
 /* Load "Keybinds" section. */
@@ -323,7 +598,6 @@ load_global_legacy(void)
 
     confirm_reset = ini_section_get_int(cat, "confirm_reset", 1);
     confirm_exit  = ini_section_get_int(cat, "confirm_exit", 1);
-    confirm_save  = ini_section_get_int(cat, "confirm_save", 1);
     color_scheme  = ini_section_get_int(cat, "color_scheme", 0);
 
     inhibit_multimedia_keys = ini_section_get_int(cat, "inhibit_multimedia_keys", 0);
@@ -360,6 +634,7 @@ load_global(void)
     load_global_emulator();
     load_global_input();
     load_global_sound();
+    load_global_screen();
 
     load_global_keybinds();            /* Load shortcut keybinds */
 
@@ -3154,8 +3429,12 @@ load_gl3_shaders(void)
     int           i = 0, shaders = 0;
     memset(temp, 0, sizeof(temp));
     memset(gl3_shader_file, 0, sizeof(gl3_shader_file));
+    memset(gl3_shader_off, 0, sizeof(gl3_shader_off));
 
-    shaders = ini_section_get_int(cat, "shaders", 0);
+    /* Without a list of its own, even an empty one, the machine draws
+       through every machine's: the global configuration's shader_preset */
+    gl3_shaders_own = ini_has_entry(cat, "shaders");
+    shaders         = ini_section_get_int(cat, "shaders", 0);
     if (shaders > MAX_USER_SHADERS)
         shaders = MAX_USER_SHADERS;
 
@@ -3168,6 +3447,7 @@ load_gl3_shaders(void)
                     fatal("Configuration: Length of video_gl_shadr is more than 511\n");
                 else
                     strncpy(gl3_shader_file[0], p, 511);
+                gl3_shaders_own = 1;
                 ini_delete_var(config, general, "video_gl_shader");
                 return;
             }
@@ -3180,6 +3460,9 @@ load_gl3_shaders(void)
         p = ini_section_get_string(cat, temp, "");
         if (p[0]) {
             strncpy(gl3_shader_file[i], p, 512);
+            /* Kept in the list, not drawn */
+            snprintf(temp, 512, "shader%d_off", i);
+            gl3_shader_off[i] = ini_section_get_int(cat, temp, 0);
         } else {
             gl3_shader_file[i][0] = 0;
             break;
@@ -3336,6 +3619,8 @@ config_load(void)
         scancode_config_map[i] = i;
 
     config = ini_read(cfg_path);
+    ini_close(config_written);
+    config_written = ini_copy(config);
 
     if (config == NULL) {
         config = ini_new();
@@ -3437,6 +3722,7 @@ config_load(void)
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
         load_other_peripherals();       /* Other peripherals */
+        config_follow_app();            /* The app's settings it has none of */
         const device_t *capture_device = NULL;
         if (machine_has_bus(machine, MACHINE_BUS_PCI) && capture_card_type != CAPTURE_CARD_NONE)
             capture_device = capture_card_get_device(capture_card_type);
@@ -3517,10 +3803,10 @@ save_global_general(void)
     else
         ini_section_delete_var(cat, "color_scheme");
 
-    if (ui_style[0] != '\0')
-        ini_section_set_string(cat, "ui_style", ui_style);
+    if (window_frame)
+        ini_section_set_int(cat, "window_frame", window_frame);
     else
-        ini_section_delete_var(cat, "ui_style");
+        ini_section_delete_var(cat, "window_frame");
 
     ini_delete_section_if_empty(global, cat);
 }
@@ -3559,12 +3845,6 @@ save_global_emulator(void)
     else
         ini_section_delete_var(cat, "confirm_exit");
 
-    if (confirm_save != 1)
-        ini_section_set_int(cat, "confirm_save", confirm_save);
-    else
-        ini_section_delete_var(cat, "confirm_save");
-
-
     if (chd_precache_level)
         ini_section_set_int(cat, "chd_precache_level", chd_precache_level);
     else
@@ -3577,6 +3857,11 @@ save_global_emulator(void)
         ini_section_set_int(cat, "vmm_disabled", vmm_disabled);
     else
         ini_section_delete_var(cat, "vmm_disabled");
+
+    if (window_close_action != 0)
+        ini_section_set_int(cat, "window_close", window_close_action);
+    else
+        ini_section_delete_var(cat, "window_close");
 
     if (vmm_path_cfg[0] != 0) {
         /* Save path as relative to the EXE path in portable mode */
@@ -3606,6 +3891,48 @@ save_global_sound(void)
         ini_section_delete_var(cat, "sound_output_device");
     else
         ini_section_set_string(cat, "sound_output_device", sound_output_device);
+
+    if (sound_volume != 100)
+        ini_section_set_int(cat, "volume", sound_volume);
+    else
+        ini_section_delete_var(cat, "volume");
+
+    if (strcmp(default_midi_out_device, "none") != 0)
+        ini_section_set_string(cat, "midi_device", default_midi_out_device);
+    else
+        ini_section_delete_var(cat, "midi_device");
+}
+
+static void
+save_global_screen(void)
+{
+    ini_section_t cat = ini_find_or_create_section(global, "Screen");
+
+    for (size_t i = 0; i < (sizeof(global_screen_settings) / sizeof(global_screen_settings[0])); i++) {
+        if (*global_screen_settings[i].value != global_screen_settings[i].unset)
+            ini_section_set_int(cat, global_screen_settings[i].name, *global_screen_settings[i].value);
+        else
+            ini_section_delete_var(cat, global_screen_settings[i].name);
+    }
+
+    if (default_shader_preset[0] != '\0')
+        ini_section_set_string(cat, "shader_preset", default_shader_preset);
+    else
+        ini_section_delete_var(cat, "shader_preset");
+
+    if (default_vid_renderer[0] != '\0')
+        ini_section_set_string(cat, "vid_renderer", default_vid_renderer);
+    else
+        ini_section_delete_var(cat, "vid_renderer");
+
+    if ((default_fixed_size_x != 640) || (default_fixed_size_y != 480)) {
+        char res[32];
+        snprintf(res, sizeof(res), "%ix%i", default_fixed_size_x, default_fixed_size_y);
+        ini_section_set_string(cat, "window_fixed_res", res);
+    } else
+        ini_section_delete_var(cat, "window_fixed_res");
+
+    ini_delete_section_if_empty(global, cat);
 }
 
 static void
@@ -3622,6 +3949,16 @@ save_global_input(void)
         ini_section_set_double(cat, "mouse_sensitivity", mouse_sensitivity);
     else
         ini_section_delete_var(cat, "mouse_sensitivity");
+
+    if (mouse_capture_mode != 0)
+        ini_section_set_int(cat, "mouse_capture", mouse_capture_mode);
+    else
+        ini_section_delete_var(cat, "mouse_capture");
+
+    if (system_keys != 0)
+        ini_section_set_int(cat, "system_keys", system_keys);
+    else
+        ini_section_delete_var(cat, "system_keys");
 
     ini_delete_section_if_empty(global, cat);
 }
@@ -3687,6 +4024,7 @@ save_global(void)
     save_global_emulator();
     save_global_input();
     save_global_sound();
+    save_global_screen();
 
     save_global_keybinds();
 
@@ -4961,19 +5299,27 @@ save_gl3_shaders(void)
             temp[0] = 0;
             snprintf(temp, 512, "shader%d", i);
             ini_section_delete_var(cat, temp);
+            snprintf(temp, 512, "shader%d_off", i);
+            ini_section_delete_var(cat, temp);
             break;
         }
         shaders++;
     }
 
+    /* An empty list of the machine's own keeps its count */
     ini_section_set_int(cat, "shaders", shaders);
-    if (shaders == 0) {
+    if (!gl3_shaders_own) {
         ini_section_delete_var(cat, "shaders");
     } else {
         for (i = 0; i < shaders; i++) {
             temp[0] = 0;
             snprintf(temp, 512, "shader%d", i);
             ini_section_set_string(cat, temp, gl3_shader_file[i]);
+            snprintf(temp, 512, "shader%d_off", i);
+            if (gl3_shader_off[i])
+                ini_section_set_int(cat, temp, 1);
+            else
+                ini_section_delete_var(cat, temp);
         }
     }
 
@@ -5648,9 +5994,12 @@ config_save(void)
 #ifndef USE_SDL_UI
     save_gl3_shaders();             /* GL3 Shaders */
     save_vk_shaders();              /* GL3 Shaders */
+    store_app_settings();           /* The app's settings, or its own */
 #endif
 
-    ini_write(config, cfg_path);
+    ini_write_changes(config, config_written, cfg_path);
+    ini_close(config_written);
+    config_written = ini_copy(config);
 
     if (config_mutex)
         thread_release_mutex(config_mutex);

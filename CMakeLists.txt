@@ -6,7 +6,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          The top CMake build script: the project, its build options and
+#          the libraries it needs; src and tests build the rest.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #
@@ -47,6 +48,14 @@ project(86Box
 # The name shown to the user. The project name stays 86Box: it names the
 # program's files and folders, and the emulated hardware reports it to guests.
 set(EMU_DISPLAY_NAME "Beigebox")
+# The GitHub repository whose releases carry the ROM set: the public set and
+# the ROMs of the cards only Beigebox has
+set(EMU_ROMS_REPOSITORY "ali-mosavian/beigebox-roms" CACHE STRING "GitHub repository of the ROM set, as owner/name")
+# The GitHub repository whose latest release the update check compares with
+# and What's new opens
+set(EMU_RELEASES_REPOSITORY "ali-mosavian/86Box" CACHE STRING "GitHub repository of Beigebox's releases, as owner/name")
+# Where Beigebox's own documentation is; About shows no link while it is empty
+set(EMU_DOCUMENTATION_URL "" CACHE STRING "Address of Beigebox's documentation, or empty for none")
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
     message(FATAL_ERROR "Only 64-bit builds are supported.")
@@ -84,8 +93,6 @@ if(VCPKG_TOOLCHAIN)
         set(STATIC_BUILD OFF)
     endif()
 
-    # `vcpkg.json` defaults to Qt6
-    set(USE_QT6 ON)
 endif()
 
 if(WIN32)
@@ -267,7 +274,6 @@ option(RDV2X_DEBUG_MENU "Show live Rendition V2200 dynarec controls in the Qt To
 
 # Ditto but for Qt
 if(QT)
-    option(USE_QT6 "Use Qt6 instead of Qt5" ON)
     if(APPLE)
         option(MOLTENVK "Use MoltenVK libraries for Vulkan support on macOS. Requires a Vulkan-enabled QT." OFF)
     endif()

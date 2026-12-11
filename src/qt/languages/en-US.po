@@ -54,3 +54,93 @@ msgid "%n breakpoint(s), linear addresses:"
 msgid_plural "%n breakpoints, linear addresses:"
 msgstr[0] "%n breakpoint, linear addresses:"
 msgstr[1] "%n breakpoints, linear addresses:"
+
+msgid "Quit while %n machine(s) run?"
+msgid_plural "Quit while %n machines run?"
+msgstr[0] "Quit while %n machine runs?"
+msgstr[1] "Quit while %n machines run?"
+
+msgid "%n machine(s), %1 running"
+msgid_plural "%n machines, %1 running"
+msgstr[0] "%n machine, %1 running"
+msgstr[1] "%n machines, %1 running"
+
+msgid "All %n shortcut(s)…"
+msgid_plural "All %n shortcuts…"
+msgstr[0] "%n shortcut…"
+msgstr[1] "All %n shortcuts…"
+
+msgid "%1–%2 · %n byte(s)"
+msgid_plural "%1–%2 · %n bytes"
+msgstr[0] "%1–%2 · %n byte"
+msgstr[1] "%1–%2 · %n bytes"
+
+msgid "Remove %n machine(s)?"
+msgid_plural "Remove %n machines?"
+msgstr[0] "Remove %n machine?"
+msgstr[1] "Remove %n machines?"
+
+msgid "%n image(s) missing"
+msgid_plural "%n images missing"
+msgstr[0] "%n image missing"
+msgstr[1] "%n images missing"
+
+msgid "%n screenshot(s)"
+msgid_plural "%n screenshots"
+msgstr[0] "%n screenshot"
+msgstr[1] "%n screenshots"
+
+msgid "About %n minute(s) left"
+msgid_plural "About %n minutes left"
+msgstr[0] "About %n minute left"
+msgstr[1] "About %n minutes left"
+
+msgid "%1 is missing %n disk image(s)"
+msgid_plural "%1 is missing %n disk images"
+msgstr[0] "%1 is missing %n disk image"
+msgstr[1] "%1 is missing %n disk images"
+
+msgid "%1. %n part(s) changed to fit"
+msgid_plural "%1. %n parts changed to fit"
+msgstr[0] "%1. %n part changed to fit"
+msgstr[1] "%1. %n parts changed to fit"
+
+msgid "%1 chosen. %n part(s) filled in to fit"
+msgid_plural "%1 chosen. %n parts filled in to fit"
+msgstr[0] "%1 chosen. %n part filled in to fit"
+msgstr[1] "%1 chosen. %n parts filled in to fit"
+
+msgid "%n change(s) waiting"
+msgid_plural "%n changes waiting"
+msgstr[0] "%n change waiting"
+msgstr[1] "%n changes waiting"
+
+msgid "%n change(s) wait for a restart"
+msgid_plural "%n changes wait for a restart"
+msgstr[0] "%n change waits for a restart"
+msgstr[1] "%n changes wait for a restart"
+
+msgid "%n station(s)."
+msgid_plural "%n stations."
+msgstr[0] "%n station."
+msgstr[1] "%n stations."
+
+msgid "For a radio tuner card. %n station(s)."
+msgid_plural "For a radio tuner card. %n stations."
+msgstr[0] "For a radio tuner card. %n station."
+msgstr[1] "For a radio tuner card. %n stations."
+
+msgid "%n port(s) of this computer lead into the machine."
+msgid_plural "%n ports of this computer lead into the machine."
+msgstr[0] "%n port of this computer leads into the machine."
+msgstr[1] "%n ports of this computer lead into the machine."
+
+msgid "about %n second(s) left"
+msgid_plural "about %n seconds left"
+msgstr[0] "about %n second left"
+msgstr[1] "about %n seconds left"
+
+msgid "about %n minute(s) left"
+msgid_plural "about %n minutes left"
+msgstr[0] "about %n minute left"
+msgstr[1] "about %n minutes left"

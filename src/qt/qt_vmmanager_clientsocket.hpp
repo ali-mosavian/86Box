@@ -19,7 +19,7 @@
 #include <QEvent>
 #include <QLocalSocket>
 #include <QObject>
-#include <QWidget>
+#include <QtGui/qwindowdefs.h>
 
 class VMManagerClientSocket final : public QObject {
     Q_OBJECT
@@ -34,6 +34,8 @@ signals:
     void pause();
     void ctrlaltdel();
     void showsettings();
+    // The Hardware page at a place, HardwarePlace as text
+    void showHardwareAt(const QString &place);
     void resetVM();
     void request_shutdown();
     void force_shutdown();
@@ -42,12 +44,19 @@ signals:
     void vmmSupervisedChanged(bool vmm_supervised);
     // The manager changed the global configuration, which was reloaded
     void globalConfigurationReloaded();
+    // The manager asks for the machine's window back, from hidden or minimised
+    void showWindow();
+    // The manager asks for an image in a drive, by its id in the strip; with
+    // no image, the drive's own chooser asks for one
+    void insertImage(const QString &drive, const QString &image);
 
 public slots:
     void clientRunningStateChanged(VMManagerProtocol::RunningState state) const;
     void configurationChanged() const;
     void globalConfigurationChanged() const;
     void windowActivated() const;
+    // Asks the manager to bring its window to the front
+    void showManager() const;
 
 private:
     QString       server_name;

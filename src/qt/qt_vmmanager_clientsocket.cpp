@@ -14,6 +14,7 @@
  */
 #include "qt_vmmanager_clientsocket.hpp"
 #include "qt_vmmanager_protocol.hpp"
+#include "qt_quick_appfront.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -174,7 +175,10 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             break;
         case VMManagerProtocol::ManagerMessage::ShowSettings:
             qDebug("Show settings command received from manager");
-            emit showsettings();
+            if (const QString place = VMManagerProtocol::getParams(json).value(QStringLiteral("at")).toString(); !place.isEmpty())
+                emit showHardwareAt(place);
+            else
+                emit showsettings();
             break;
         case VMManagerProtocol::ManagerMessage::CtrlAltDel:
             qDebug("CtrlAltDel command received from manager");
@@ -195,6 +199,15 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             qDebug("Identity received from manager");
             setVmmSupervised(VMManagerProtocol::getParams(json) == VMManagerProtocol::managerIdentity());
             break;
+        case VMManagerProtocol::ManagerMessage::ShowWindow:
+            emit showWindow();
+            break;
+        case VMManagerProtocol::ManagerMessage::InsertImage:
+            {
+                const QJsonObject params = VMManagerProtocol::getParams(json);
+                emit insertImage(params.value(QStringLiteral("drive")).toString(), params.value(QStringLiteral("image")).toString());
+                break;
+            }
         case VMManagerProtocol::ManagerMessage::GlobalConfigurationChanged:
             {
                 config_load_global();
@@ -283,4 +296,11 @@ void
 VMManagerClientSocket::windowActivated() const
 {
     sendMessage(VMManagerProtocol::ClientMessage::WindowActivated);
+}
+
+void
+VMManagerClientSocket::showManager() const
+{
+    AppFront::letOthersIn();
+    sendMessage(VMManagerProtocol::ClientMessage::ShowManager);
 }

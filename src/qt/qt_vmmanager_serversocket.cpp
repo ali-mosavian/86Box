@@ -13,7 +13,7 @@
  *          Copyright 2024 cold-brewed
  */
 #include "qt_vmmanager_serversocket.hpp"
-#include <QApplication>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QJsonParseError>
 #include <QMetaEnum>
@@ -202,6 +202,9 @@ VMManagerServerSocket::jsonReceived(const QJsonObject &json)
         case VMManagerProtocol::ClientMessage::WindowActivated:
             emit windowActivated();
             break;
+        case VMManagerProtocol::ClientMessage::ShowManager:
+            emit managerRequested();
+            break;
         default:
             qDebug("Unknown client message type received:");
             qDebug() << json;
@@ -213,7 +216,7 @@ void
 VMManagerServerSocket::setupVars()
 {
     QString unique_name = QCryptographicHash::hash(config_file.path().toUtf8().constData(), QCryptographicHash::Algorithm::Sha256).toHex().right(6);
-    socket_path.setFile(QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/" + QApplication::applicationName() + ".socket." + unique_name);
+    socket_path.setFile(QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/" + QCoreApplication::applicationName() + ".socket." + unique_name);
 }
 
 QString

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager system module
+ *          One machine of the VM manager: its configuration, its process
+ *          and its state. Both managers show machines through it.
  *
  * Authors: cold-brewed
  *
@@ -17,17 +18,17 @@
 #include <QDebug>
 #include <QTimer>
 #include <QSettings>
-#include <QApplication>
 #include <QStandardPaths>
 #include <QCryptographicHash>
 #include <QtNetwork>
 #include <QElapsedTimer>
-#include <QMessageBox>
-#include <QWindow>
+#include <QSaveFile>
+#include "qt_models_common.hpp"
 #include "qt_util.hpp"
+#include "qt_quick_appfront.hpp"
+#include "qt_vmmanager_drives.hpp"
+#include "qt_vmmanager_folders.hpp"
 #include "qt_vmmanager_system.hpp"
-// #include "qt_vmmanager_details_section.hpp"
-#include "qt_vmmanager_detailsection.hpp"
 
 #ifdef Q_OS_WINDOWS
 #    include <windows.h>
@@ -78,7 +79,6 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     config_name = config_file.dir().dirName();
     // The full path of the directory that contains the 86box configuration file
     config_dir = shortened_dir = config_file.dir().absolutePath();
-    process_status             = ProcessStatus::Stopped;
     // In the configuration file the UUID is used as a unique value
     uuid = util::generateUuid(sysconfig_file);
     // That unique value is used to map the information to each individual system.
@@ -97,11 +97,9 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     setupVars();
 
     serverIsRunning = false;
-    settingsOnly    = false;
     window_obscured = false;
 
     find86BoxBinary();
-    platform = QApplication::platformName();
     process  = new QProcess();
     process->setInputChannelMode(QProcess::ForwardedInputChannel);
     process->setProcessChannelMode(QProcess::ForwardedChannels);
@@ -121,64 +119,6 @@ VMManagerSystem::~VMManagerSystem()
 {
     delete socket_server;
 }
-
-QVector<VMManagerSystem *>
-VMManagerSystem::scanForConfigs(QWidget *parent, const QString &searchPath)
-{
-    Q_UNUSED(parent);
-    QElapsedTimer scanTimer;
-    scanTimer.start();
-    QVector<VMManagerSystem *> system_configs;
-
-    const auto        config_file_name = QString(CONFIG_FILE);
-    const QStringList filters          = { config_file_name };
-    QStringList       matches;
-    QString           search_directory;
-
-    search_directory = searchPath.isEmpty() ? vmm_path : searchPath;
-
-    if (!QDir(search_directory).exists()) {
-        // qWarning() << "Path" << search_directory << "does not exist. Cannot continue";
-        QDir(search_directory).mkpath(".");
-        // return {};
-    }
-
-    QDirIterator dir_iterator(search_directory, filters, QDir::Files, QDirIterator::Subdirectories);
-
-    qInfo("Searching %s for %s", qPrintable(search_directory), qPrintable(config_file_name));
-
-    QElapsedTimer timer;
-    timer.start();
-    while (dir_iterator.hasNext()) {
-        QString filename = dir_iterator.next();
-        QString root_cfg;
-        if ((search_directory[search_directory.size() - 1] == '/') || (search_directory[search_directory.size() - 1] == '\\'))
-            root_cfg = QString("%1%2").arg(search_directory, config_file_name);
-        else
-            root_cfg = QString("%1/%2").arg(search_directory, config_file_name);
-        if (filename.compare(root_cfg, Qt::CaseInsensitive) != 0)
-            matches.append(filename);
-    }
-
-    const auto scanElapsed = timer.elapsed();
-    qDebug().noquote().nospace() << "Found " << matches.size() << " configs in " << search_directory << ". Scan took " << scanElapsed << " ms";
-
-    timer.restart();
-    // foreach (QFileInfo hit, matches) {
-    //     system_configs.append(new VMManagerSystem(hit));
-    // }
-
-    for (const auto &filename : matches)
-        system_configs.append(new VMManagerSystem(filename));
-
-    if (matches.size()) {
-        auto elapsed = timer.elapsed();
-        qDebug() << "Load loop took" << elapsed << "ms for" << matches.size() << "loads";
-        qDebug() << "Overall scan time was" << scanTimer.elapsed() << "ms, average" << elapsed / matches.size() << "ms / load";
-    }
-    return system_configs;
-}
-
 
 // Case-folded canonical path for deduplication (Windows paths are case-insensitive)
 static QString normalizedConfigKey(const QString &path)
@@ -203,10 +143,7 @@ VMManagerSystem::loadFromCache()
     if (!QFile::exists(vmmIni))
         return cached;
 
-    QSettings settings(vmmIni, QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
+    QSettings  settings(vmmIni, QSettings::IniFormat);
     const auto groups = settings.childGroups();
     for (const auto &uuid : groups) {
         if (uuid.isEmpty() || uuid == "General")
@@ -242,10 +179,7 @@ VMManagerSystem::cachedConfigPaths()
     if (!QFile::exists(vmmIni))
         return paths;
 
-    QSettings settings(vmmIni, QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
+    QSettings  settings(vmmIni, QSettings::IniFormat);
     const auto groups = settings.childGroups();
     for (const auto &uuid : groups) {
         if (uuid.isEmpty() || uuid == "General")
@@ -306,23 +240,13 @@ VMManagerSystem::getScreenshots()
     return screenshot_files;
 }
 
-void
-VMManagerSystem::loadSettings()
+VMManagerSystem::config_hash_t
+VMManagerSystem::readConfig(const QString &file)
 {
-    // First, load the information from the 86box.cfg
-    QSettings settings(config_file.filePath(), QSettings::IniFormat);
+    config_hash_t config_hash;
+    QSettings     settings(file, QSettings::IniFormat);
     if (settings.status() != QSettings::NoError)
-        qWarning() << "Error loading" << config_file.path() << " status:" << settings.status();
-
-    // qInfo() << "Loaded "<< config_file.filePath() << "status:" << settings.status();
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    settings.setIniCodec("UTF-8");
-#endif
-    // Clear out the config hash in case the config is reloaded
-    for (const auto &outer_key : config_hash.keys()) {
-        config_hash[outer_key].clear();
-    }
+        qWarning() << "Error loading" << file << " status:" << settings.status();
 
     // General
     for (const auto &key_name : settings.childKeys()) {
@@ -335,11 +259,7 @@ VMManagerSystem::loadSettings()
             QString setting_value;
             // QSettings will interpret lines with commas as QStringList.
             // Check for it and join them back to a string.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
             if (settings.value(key_name).typeId() == QMetaType::QStringList)
-#else
-            if (settings.value(key_name).type() == QVariant::StringList)
-#endif
                 setting_value = settings.value(key_name).toStringList().join(", ");
             else
                 setting_value = settings.value(key_name).toString();
@@ -348,6 +268,14 @@ VMManagerSystem::loadSettings()
         }
         settings.endGroup();
     }
+    return config_hash;
+}
+
+void
+VMManagerSystem::loadSettings()
+{
+    // First, load the information from the 86box.cfg
+    config_hash = readConfig(config_file.filePath());
 
     // Next, load the information from the vmm config for this system
     // Display name
@@ -369,6 +297,8 @@ VMManagerSystem::loadSettings()
         if (auto newTimestamp = QDateTime::fromString(loadedTimestamp, Qt::ISODate); newTimestamp.isValid())
             lastUsedTimestamp = newTimestamp;
     }
+    favourite = config_settings->getStringValue("favourite") == QLatin1String("true");
+
     // Icon
     auto loadedIcon = config_settings->getStringValue("icon");
     if (!loadedIcon.isEmpty())
@@ -393,16 +323,17 @@ VMManagerSystem::saveSettings()
         config_settings->setStringValue("timestamp", lastUsedTimestamp.toString(Qt::ISODate));
 
     config_settings->setStringValue("icon", icon);
+    if (favourite)
+        config_settings->setStringValue("favourite", QStringLiteral("true"));
+    else
+        config_settings->remove("favourite");
 
     // Drop any other vmm.ini section that points at this config under a
     // different UUID (stale duplicates from older path casings).
     // Operate on a separate QSettings so we do not disturb the current group.
     const QString mine = normalizedConfigKey(config_file.absoluteFilePath());
     if (!mine.isEmpty()) {
-        QSettings cleanup(config_settings->settings->fileName(), QSettings::IniFormat);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        cleanup.setIniCodec("UTF-8");
-#endif
+        QSettings  cleanup(config_settings->settings->fileName(), QSettings::IniFormat);
         const auto groups = cleanup.childGroups();
         for (const auto &other : groups) {
             if (other.isEmpty() || other == "General" || other.compare(uuid, Qt::CaseInsensitive) == 0)
@@ -471,6 +402,13 @@ VMManagerSystem::setNotes(const QString &newNotes)
     notes = newNotes;
     saveSettings();
 }
+
+void
+VMManagerSystem::setFavourite(bool newFavourite)
+{
+    favourite = newFavourite;
+    saveSettings();
+}
 bool
 VMManagerSystem::isValid() const
 {
@@ -492,7 +430,7 @@ VMManagerSystem::processId() const
 bool
 VMManagerSystem::isSettingsOnly() const
 {
-    return settingsOnly;
+    return run.settingsOnly();
 }
 
 QHash<QString, QString>
@@ -515,7 +453,7 @@ VMManagerSystem::has86BoxBinary()
 }
 
 void
-VMManagerSystem::launch86Box(bool settings)
+VMManagerSystem::launch86Box(bool settings, const QString &place)
 {
     if (!has86BoxBinary()) {
         qWarning("No binary found! returning");
@@ -530,6 +468,8 @@ VMManagerSystem::launch86Box(bool settings)
             return;
         }
     }
+    /* It comes to the front next, as it starts or as asked */
+    AppFront::letOthersIn();
     // If the system is already running, bring it to front or instruct it to show settings
     if (process->processId() != 0) {
 #ifdef Q_OS_WINDOWS
@@ -537,21 +477,24 @@ VMManagerSystem::launch86Box(bool settings)
             SetForegroundWindow((HWND) this->id);
         }
 #endif
-        if (settings)
-            socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::ShowSettings);
+        socket_server->serverSendMessage(settings ? VMManagerProtocol::ManagerMessage::ShowSettings
+                                                  : VMManagerProtocol::ManagerMessage::ShowWindow,
+                                         place.isEmpty() ? QJsonObject() : QJsonObject { { QStringLiteral("at"), place } });
         return;
     }
 
     // Otherwise, launch the system
     setProcessEnvVars();
-    window_obscured     = settings;
-    settingsOnly        = settings;
+    window_obscured = settings;
+    run.launched(settings);
     QString     program = main_binary.filePath();
     QStringList args;
     args << "--vmpath" << config_dir;
     args << "--vmname" << displayName;
     if (settings)
         args << "--settings";
+    if (settings && !place.isEmpty())
+        args << "--settings-at" << place;
     if (rom_path[0] != '\0')
         args << "--rompath" << QString(rom_path);
     if (asset_path[0] != '\0')
@@ -583,13 +526,27 @@ VMManagerSystem::launch86Box(bool settings)
             [=](const int exitCode, const QProcess::ExitStatus exitStatus) {
                 if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
                     qInfo().nospace().noquote() << "Abnormal program termination while launching system: exit code " << exitCode << ", exit status " << exitStatus;
-                    QMessageBox::critical(this, tr("Virtual machine crash"),
-                                          tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg(displayName, QString("%1 (0x%2)").arg(QString::number(exitCode), QString::number(exitCode, 16))));
+                    emit crashed(tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg(displayName, QString("%1 (0x%2)").arg(QString::number(exitCode), QString::number(exitCode, 16))));
                     return;
                 }
 
                 configurationChangeReceived();
             });
+}
+
+void
+VMManagerSystem::kill()
+{
+    disconnect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), nullptr, nullptr);
+    process->kill();
+}
+
+bool
+VMManagerSystem::wipeNvram()
+{
+    if (isProcessRunning())
+        return false;
+    return MachineFolders::wipeNvram(config_dir);
 }
 
 void
@@ -599,9 +556,9 @@ VMManagerSystem::startButtonPressed()
 }
 
 void
-VMManagerSystem::launchSettings()
+VMManagerSystem::launchSettings(const QString &place)
 {
-    launch86Box(true);
+    launch86Box(true, place);
 }
 
 void
@@ -628,7 +585,16 @@ VMManagerSystem::setupPaths()
 void
 VMManagerSystem::setupVars()
 {
-    unique_name = QCryptographicHash::hash(config_file.path().toUtf8().constData(), QCryptographicHash::Algorithm::Sha256).toHex().right(9);
+    unique_name   = QCryptographicHash::hash(config_file.path().toUtf8().constData(), QCryptographicHash::Algorithm::Sha256).toHex().right(9);
+    display_table = describe(config_hash);
+}
+
+VMManagerSystem::display_table_t
+VMManagerSystem::describe(const config_hash_t &config_hash)
+{
+    display_table_t display_table;
+    const auto      getCategory = [&config_hash](const QString &category) { return config_hash.value(category); };
+
     // unique_name = "aaaaaa";
     // Set up the display vars
     // This will likely get moved out to its own class
@@ -656,10 +622,11 @@ VMManagerSystem::setupVars()
     int  i               = 0;
     int  ram_granularity = 0;
     int  ci              = machine_get_machine_from_internal_name(machine_config["machine"].toUtf8());
-    // Machine
-    if (ci != -1 && machine_available(ci)) {
-        machine_name    = machines[ci].name;
+    // Machine. The memory's unit comes from the board's table, ROM or not.
+    if (ci != -1) {
         ram_granularity = machines[ci].ram.step;
+        if (machine_available(ci))
+            machine_name = machines[ci].name;
     }
     display_table[VMManager::Display::Name::Machine] = machine_name;
 
@@ -714,12 +681,12 @@ VMManagerSystem::setupVars()
     } else
         video_internal_name = video_dev->internal_name;
 
-    display_table[VMManager::Display::Name::Video] = DeviceConfig::DeviceName(video_dev, video_internal_name, 1);
+    display_table[VMManager::Display::Name::Video] = Models::DeviceName(video_dev, video_internal_name, 1);
 
     if ((ci != -1) && (QString(video_internal_name) == "internal")) {
         auto internal_device = machine_get_vid_device(ci);
         if (internal_device && device_available(internal_device))
-            display_table[VMManager::Display::Name::Video].append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
+            display_table[VMManager::Display::Name::Video].append(QString(" (%1)").arg(Models::DeviceName(internal_device, internal_device->internal_name, 0)));
     }
 
     // Secondary video
@@ -734,18 +701,18 @@ VMManagerSystem::setupVars()
         } else
             video2_internal_name = video2_dev->internal_name;
 
-        display_table[VMManager::Display::Name::Video].append(DeviceConfig::DeviceName(video2_dev, video2_internal_name, 1).prepend(VMManagerDetailSection::sectionSeparator));
+        display_table[VMManager::Display::Name::Video].append(Models::DeviceName(video2_dev, video2_internal_name, 1).prepend(listSeparator));
     }
 
     // Add-on video that's not Voodoo
     if (video_config.contains("8514a") && (video_config["8514a"].toInt() != 0))
-        display_table[VMManager::Display::Name::Video].append(tr("IBM 8514/A Graphics").prepend(VMManagerDetailSection::sectionSeparator));
+        display_table[VMManager::Display::Name::Video].append(tr("IBM 8514/A Graphics").prepend(listSeparator));
     if (video_config.contains("xga") && (video_config["xga"].toInt() != 0))
-        display_table[VMManager::Display::Name::Video].append(tr("XGA Graphics").prepend(VMManagerDetailSection::sectionSeparator));
+        display_table[VMManager::Display::Name::Video].append(tr("XGA Graphics").prepend(listSeparator));
     if (video_config.contains("da2") && (video_config["da2"].toInt() != 0))
-        display_table[VMManager::Display::Name::Video].append(tr("IBM PS/55 Display Adapter Graphics").prepend(VMManagerDetailSection::sectionSeparator));
+        display_table[VMManager::Display::Name::Video].append(tr("IBM PS/55 Display Adapter Graphics").prepend(listSeparator));
     if (video_config.contains("powervr") && (video_config["powervr"].toInt() != 0))
-        display_table[VMManager::Display::Name::Video].append(tr("PowerVR PCX1/PCX2 Graphics").prepend(VMManagerDetailSection::sectionSeparator));
+        display_table[VMManager::Display::Name::Video].append(tr("PowerVR PCX1/PCX2 Graphics").prepend(listSeparator));
 
     // Voodoo
     QString voodoo_name = "";
@@ -810,7 +777,7 @@ VMManagerSystem::setupVars()
         QString     bus_type    = pieces.value(pieces.length() - 1).trimmed();
         // Add separator for each subsequent value, skipping the first
         if (!new_disk_display.isEmpty()) {
-            new_disk_display.append(QString("%1").arg(VMManagerDetailSection::sectionSeparator));
+            new_disk_display.append(QString("%1").arg(listSeparator));
         }
         int     diskSizeRaw = (cylinders.toInt() * heads.toInt() * sectors.toInt()) >> 11;
         QString diskSizeFinal;
@@ -880,8 +847,8 @@ VMManagerSystem::setupVars()
         }
     }
 
-    display_table[VMManager::Display::Name::Floppy] = floppyDevices.join(VMManagerDetailSection::sectionSeparator);
-    display_table[VMManager::Display::Name::CD]     = cdromDevices.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::Floppy] = floppyDevices.join(listSeparator);
+    display_table[VMManager::Display::Name::CD]     = cdromDevices.join(listSeparator);
 
     // Other removable devices
     QStringList rdiskDevices;
@@ -934,9 +901,9 @@ VMManagerSystem::setupVars()
         }
     }
 
-    display_table[VMManager::Display::Name::RDisk] = rdiskDevices.join(VMManagerDetailSection::sectionSeparator);
-    display_table[VMManager::Display::Name::MO]    = moDevices.join(VMManagerDetailSection::sectionSeparator);
-    display_table[VMManager::Display::Name::Tape]  = tapeDevices.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::RDisk] = rdiskDevices.join(listSeparator);
+    display_table[VMManager::Display::Name::MO]    = moDevices.join(listSeparator);
+    display_table[VMManager::Display::Name::Tape]  = tapeDevices.join(listSeparator);
 
     // SCSI controllers
     QStringList scsiControllers;
@@ -947,18 +914,18 @@ VMManagerSystem::setupVars()
             auto scsi_internal_name = QString(storage_config[key]);
             auto scsi_id            = scsi_card_get_from_internal_name(scsi_internal_name.toUtf8().data());
             auto scsi_device        = scsi_card_getdevice(scsi_id);
-            auto scsi_name          = DeviceConfig::DeviceName(scsi_device, scsi_card_get_internal_name(scsi_id), 1);
+            auto scsi_name          = Models::DeviceName(scsi_device, scsi_card_get_internal_name(scsi_id), 1);
             if ((ci != -1) && (scsi_internal_name == "internal")) {
                 auto internal_device = machine_get_scsi_device(ci);
                 if (internal_device)
-                    scsi_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
+                    scsi_name.append(QString(" (%1)").arg(Models::DeviceName(internal_device, internal_device->internal_name, 0)));
             }
             if (!scsi_name.isEmpty()) {
                 scsiControllers.append(scsi_name);
             }
         }
     }
-    display_table[VMManager::Display::Name::SCSIController] = scsiControllers.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::SCSIController] = scsiControllers.join(listSeparator);
 
     // Hard and floppy disk controllers
     QStringList storageControllers;
@@ -975,7 +942,7 @@ VMManagerSystem::setupVars()
             if (!fdc_internal_name.isEmpty() && (fdc_internal_name != "none") && (fdc_internal_name != "internal")) {
                 auto fdc_id     = fdc_card_get_from_internal_name(fdc_internal_name.toUtf8().data());
                 auto fdc_device = fdc_card_getdevice(fdc_id);
-                auto fdc_name   = DeviceConfig::DeviceName(fdc_device, fdc_card_get_internal_name(fdc_id), 1);
+                auto fdc_name   = Models::DeviceName(fdc_device, fdc_card_get_internal_name(fdc_id), 1);
                 if (!fdc_name.isEmpty())
                     storageControllers.append(fdc_name);
             }
@@ -990,7 +957,7 @@ VMManagerSystem::setupVars()
             if (!hdc_internal_name.isEmpty() && (hdc_internal_name != "none") && (hdc_internal_name != "internal")) {
                 auto hdc_id     = hdc_get_from_internal_name(hdc_internal_name.toUtf8().data());
                 auto hdc_device = hdc_get_device(hdc_id);
-                auto hdc_name   = DeviceConfig::DeviceName(hdc_device, hdc_get_internal_name(hdc_id), 1);
+                auto hdc_name   = Models::DeviceName(hdc_device, hdc_get_internal_name(hdc_id), 1);
                 if (!hdc_name.isEmpty())
                     storageControllers.append(hdc_name);
             }
@@ -1002,7 +969,7 @@ VMManagerSystem::setupVars()
         auto cdrom_intf_internal_name = storage_config["cdrom_interface"];
         if (!cdrom_intf_internal_name.isEmpty() && (cdrom_intf_internal_name != "none") && (cdrom_intf_internal_name != "internal")) {
             auto cdrom_intf_dev      = cdrom_interface_get_from_internal_name(cdrom_intf_internal_name.toUtf8().data());
-            auto cdrom_intf_dev_name = DeviceConfig::DeviceName(cdrom_interface_get_device(cdrom_intf_dev), cdrom_interface_get_internal_name(cdrom_intf_dev), 1);
+            auto cdrom_intf_dev_name = Models::DeviceName(cdrom_interface_get_device(cdrom_intf_dev), cdrom_interface_get_internal_name(cdrom_intf_dev), 1);
             storageControllers.append(cdrom_intf_dev_name);
         }
     }
@@ -1011,11 +978,11 @@ VMManagerSystem::setupVars()
     QString ide_ter_internal_name = "ide_ter";
     QString ide_qua_internal_name = "ide_qua";
     if (storage_config.contains(ide_ter_internal_name) && (storage_config[ide_ter_internal_name].toInt() != 0))
-        storageControllers.append(DeviceConfig::DeviceName(hdc_get_device(hdc_get_from_internal_name(ide_ter_internal_name.toUtf8().data())), ide_ter_internal_name.toUtf8().constData(), 1));
+        storageControllers.append(Models::DeviceName(hdc_get_device(hdc_get_from_internal_name(ide_ter_internal_name.toUtf8().data())), ide_ter_internal_name.toUtf8().constData(), 1));
     if (storage_config.contains(ide_qua_internal_name) && (storage_config[ide_qua_internal_name].toInt() != 0))
-        storageControllers.append(DeviceConfig::DeviceName(hdc_get_device(hdc_get_from_internal_name(ide_qua_internal_name.toUtf8().data())), ide_qua_internal_name.toUtf8().constData(), 1));
+        storageControllers.append(Models::DeviceName(hdc_get_device(hdc_get_from_internal_name(ide_qua_internal_name.toUtf8().data())), ide_qua_internal_name.toUtf8().constData(), 1));
 
-    display_table[VMManager::Display::Name::StorageController] = storageControllers.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::StorageController] = storageControllers.join(listSeparator);
 
     // Audio
     QStringList sndCards;
@@ -1028,11 +995,11 @@ VMManagerSystem::setupVars()
             auto audio_internal_name = QString(audio_config[key]);
             auto audio_id            = sound_card_get_from_internal_name(audio_internal_name.toUtf8().data());
             auto audio_device        = sound_card_getdevice(audio_id);
-            auto audio_name          = DeviceConfig::DeviceName(audio_device, sound_card_get_internal_name(audio_id), 1);
+            auto audio_name          = Models::DeviceName(audio_device, sound_card_get_internal_name(audio_id), 1);
             if ((ci != -1) && (QString(audio_internal_name) == "internal")) {
                 auto internal_device = machine_get_snd_device(ci);
                 if (internal_device)
-                    audio_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
+                    audio_name.append(QString(" (%1)").arg(Models::DeviceName(internal_device, internal_device->internal_name, 0)));
             }
             if (!audio_name.isEmpty())
                 sndCards.append(audio_name);
@@ -1044,7 +1011,7 @@ VMManagerSystem::setupVars()
     if (sndCards.isEmpty())
         sndCards.append(tr("None"));
 
-    display_table[VMManager::Display::Name::Audio] = sndCards.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::Audio] = sndCards.join(listSeparator);
 
     // MIDI
     QString midiOutDev;
@@ -1070,11 +1037,11 @@ VMManagerSystem::setupVars()
             auto nic_internal_name = QString(network_config[key]);
             auto nic_id            = network_card_get_from_internal_name(nic_internal_name.toUtf8().data());
             auto nic               = network_card_getdevice(nic_id);
-            auto nic_name          = DeviceConfig::DeviceName(nic, network_card_get_internal_name(nic_id), 1);
+            auto nic_name          = Models::DeviceName(nic, network_card_get_internal_name(nic_id), 1);
             if ((ci != -1) && (QString(nic_internal_name) == "internal")) {
                 auto internal_device = machine_get_net_device(ci);
                 if (internal_device)
-                    nic_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
+                    nic_name.append(QString(" (%1)").arg(Models::DeviceName(internal_device, internal_device->internal_name, 0)));
             }
             auto net_type_key      = QString("net_%1_net_type").arg(device_number);
             auto net_type          = network_config[net_type_key];
@@ -1097,27 +1064,27 @@ VMManagerSystem::setupVars()
     if (nicList.isEmpty())
         nicList.append(tr("None"));
 
-    display_table[VMManager::Display::Name::NIC] = nicList.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::NIC] = nicList.join(listSeparator);
 
     // Input (Keyboard)
     if (input_config.contains("keyboard_type")) {
         auto keyboard_internal_name                       = input_config["keyboard_type"];
         auto keyboard_dev                                 = keyboard_get_from_internal_name(keyboard_internal_name.toUtf8().data());
-        auto keyboard_dev_name                            = DeviceConfig::DeviceName(keyboard_get_device(keyboard_dev), keyboard_get_internal_name(keyboard_dev), 0);
+        auto keyboard_dev_name                            = Models::DeviceName(keyboard_get_device(keyboard_dev), keyboard_get_internal_name(keyboard_dev), 0);
         display_table[VMManager::Display::Name::Keyboard] = keyboard_dev_name;
     }
 
     // Input (Mouse)
     auto mouse_internal_name                       = input_config["mouse_type"];
     auto mouse_dev                                 = mouse_get_from_internal_name(mouse_internal_name.toUtf8().data());
-    auto mouse_dev_name                            = DeviceConfig::MouseName(mouse_dev, ci);
+    auto mouse_dev_name                            = Models::MouseName(mouse_dev, ci);
     display_table[VMManager::Display::Name::Mouse] = mouse_dev_name;
 
     // Input (Tablet)
     if (input_config.contains("tablet_type")) {
         auto tablet_internal_name                       = input_config["tablet_type"];
         auto tablet_dev                                 = tablet_get_from_internal_name(tablet_internal_name.toUtf8().data());
-        auto tablet_dev_name                            = DeviceConfig::DeviceName(tablet_get_device(tablet_dev), tablet_get_internal_name(tablet_dev), 0);
+        auto tablet_dev_name                            = Models::DeviceName(tablet_get_device(tablet_dev), tablet_get_internal_name(tablet_dev), 0);
         display_table[VMManager::Display::Name::Tablet] = tablet_dev_name;
     }
 
@@ -1174,7 +1141,7 @@ VMManagerSystem::setupVars()
                 auto serial_id            = char_get_from_internal_name(serial_internal_name.toUtf8().data(), DEVICE_COM);
                 if (serial_id) {
                     auto serial_device = char_get_device(serial_id);
-                    serial_device_name = " (" + DeviceConfig::DeviceName(serial_device, serial_device ? serial_device->internal_name : nullptr, -1) + ")";
+                    serial_device_name = " (" + Models::DeviceName(serial_device, serial_device ? serial_device->internal_name : nullptr, -1) + ")";
                     hasSerialDevices   = true;
                 }
             }
@@ -1195,7 +1162,7 @@ VMManagerSystem::setupVars()
                 auto lpt_id            = char_get_from_internal_name(lpt_internal_name.toUtf8().data(), DEVICE_LPT);
                 if (lpt_id) {
                     auto lpt_device = char_get_device(lpt_id);
-                    lpt_device_name = " (" + DeviceConfig::DeviceName(lpt_device, lpt_device ? lpt_device->internal_name : nullptr, -1) + ")";
+                    lpt_device_name = " (" + Models::DeviceName(lpt_device, lpt_device ? lpt_device->internal_name : nullptr, -1) + ")";
                     hasLptDevices   = true;
                 }
             }
@@ -1205,15 +1172,15 @@ VMManagerSystem::setupVars()
         if (portIndex == PARALLEL_MAX)
             break;
     }
-    display_table[VMManager::Display::Name::Serial]   = (serialFinal.empty() ? tr("None") : serialFinal.join((hasSerialDevices ? VMManagerDetailSection::sectionSeparator : ", ")));
-    display_table[VMManager::Display::Name::Parallel] = (lptFinal.empty() ? tr("None") : lptFinal.join((hasLptDevices ? VMManagerDetailSection::sectionSeparator : ", ")));
+    display_table[VMManager::Display::Name::Serial]   = (serialFinal.empty() ? tr("None") : serialFinal.join((hasSerialDevices ? listSeparator : ", ")));
+    display_table[VMManager::Display::Name::Parallel] = (lptFinal.empty() ? tr("None") : lptFinal.join((hasLptDevices ? listSeparator : ", ")));
 
     // ISA RTC
     QString isartc_dev_name = "";
     if (other_config.contains("isartc_type")) {
         auto isartc_internal_name = other_config["isartc_type"];
         auto isartc_dev           = isartc_get_from_internal_name(isartc_internal_name.toUtf8().data());
-        isartc_dev_name           = DeviceConfig::DeviceName(isartc_get_device(isartc_dev), isartc_get_internal_name(isartc_dev), 0);
+        isartc_dev_name           = Models::DeviceName(isartc_get_device(isartc_dev), isartc_get_internal_name(isartc_dev), 0);
     }
     display_table[VMManager::Display::Name::IsaRtc] = isartc_dev_name;
 
@@ -1226,12 +1193,12 @@ VMManagerSystem::setupVars()
             auto isamem_internal_name = QString(other_config[key]);
             auto isamem_id            = isamem_get_from_internal_name(isamem_internal_name.toUtf8().data());
             auto isamem_device        = isamem_get_device(isamem_id);
-            auto isamem_name          = DeviceConfig::DeviceName(isamem_device, isamem_get_internal_name(isamem_id), 0);
+            auto isamem_name          = Models::DeviceName(isamem_device, isamem_get_internal_name(isamem_id), 0);
             if (!isamem_name.isEmpty())
                 IsaMemCards.append(isamem_name);
         }
     }
-    display_table[VMManager::Display::Name::IsaMem] = IsaMemCards.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::IsaMem] = IsaMemCards.join(listSeparator);
 
     // ISA ROM
     QStringList IsaRomCards;
@@ -1242,12 +1209,14 @@ VMManagerSystem::setupVars()
             auto isarom_internal_name = QString(other_config[key]);
             auto isarom_id            = isarom_get_from_internal_name(isarom_internal_name.toUtf8().data());
             auto isarom_device        = isarom_get_device(isarom_id);
-            auto isarom_name          = DeviceConfig::DeviceName(isarom_device, isarom_get_internal_name(isarom_id), 0);
+            auto isarom_name          = Models::DeviceName(isarom_device, isarom_get_internal_name(isarom_id), 0);
             if (!isarom_name.isEmpty())
                 IsaRomCards.append(isarom_name);
         }
     }
-    display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(VMManagerDetailSection::sectionSeparator);
+    display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(listSeparator);
+
+    return display_table;
 }
 
 bool
@@ -1260,8 +1229,15 @@ VMManagerSystem::startServer()
         connect(socket_server, &VMManagerServerSocket::runningStatusChanged, this, &VMManagerSystem::runningStatusChangeReceived);
         connect(socket_server, &VMManagerServerSocket::configurationChanged, this, &VMManagerSystem::configurationChangeReceived);
         connect(socket_server, &VMManagerServerSocket::globalConfigurationChanged, this, &VMManagerSystem::globalConfigurationChanged);
-        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) { this->id = id; });
+        /* Only a machine's window sends it: started from its Hardware page,
+           it runs the machine now */
+        connect(socket_server, &VMManagerServerSocket::winIdReceived, this, [this](WId id) {
+            this->id = id;
+            run.windowShown();
+            processStatusChanged();
+        });
         connect(socket_server, &VMManagerServerSocket::windowActivated, this, &VMManagerSystem::windowActivated);
+        connect(socket_server, &VMManagerServerSocket::managerRequested, this, &VMManagerSystem::managerRequested);
         return true;
     } else
         return false;
@@ -1334,12 +1310,10 @@ VMManagerSystem::processStatusChanged()
 {
     // set to running if the process is running and the state is stopped
     if (process->state() == QProcess::ProcessState::Running) {
-        if (process_status == VMManagerSystem::ProcessStatus::Stopped)
-            process_status = VMManagerSystem::ProcessStatus::Running;
+        run.processRunning();
     } else if (process->state() == QProcess::ProcessState::NotRunning) {
-        process_status  = VMManagerSystem::ProcessStatus::Stopped;
+        run.processEnded();
         window_obscured = false;
-        settingsOnly    = false;
     }
     emit itemDataChanged();
     emit clientProcessStatusChanged();
@@ -1373,36 +1347,22 @@ VMManagerSystem::processStatusToString(VMManagerSystem::ProcessStatus status)
 QString
 VMManagerSystem::getProcessStatusString() const
 {
-    return processStatusToString(process_status);
+    return processStatusToString(run.status());
 }
 
 VMManagerSystem::ProcessStatus
 VMManagerSystem::getProcessStatus() const
 {
-    return process_status;
+    return run.status();
 }
-// Maps VMManagerProtocol::RunningState to VMManagerSystem::ProcessStatus
+// A window of it waits on its own dialog while it says so
 void
 VMManagerSystem::runningStatusChangeReceived(VMManagerProtocol::RunningState state)
 {
-    if (state == VMManagerProtocol::RunningState::Running) {
-        process_status  = VMManagerSystem::ProcessStatus::Running;
-        window_obscured = false;
+    run.received(state);
+    if (state != VMManagerProtocol::RunningState::Unknown) {
+        window_obscured = (state == VMManagerProtocol::RunningState::RunningWaiting) || (state == VMManagerProtocol::RunningState::PausedWaiting);
         windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::Paused) {
-        process_status  = VMManagerSystem::ProcessStatus::Paused;
-        window_obscured = false;
-        windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::RunningWaiting) {
-        process_status  = VMManagerSystem::ProcessStatus::RunningWaiting;
-        window_obscured = true;
-        windowStatusChanged();
-    } else if (state == VMManagerProtocol::RunningState::PausedWaiting) {
-        process_status  = VMManagerSystem::ProcessStatus::PausedWaiting;
-        window_obscured = true;
-        windowStatusChanged();
-    } else {
-        process_status = VMManagerSystem::ProcessStatus::Unknown;
     }
     processStatusChanged();
 }
@@ -1411,6 +1371,31 @@ VMManagerSystem::configurationChangeReceived()
 {
     reloadConfig();
     emit configurationChanged(this);
+    /* The machine's row shows the change, as the Hardware page saves it */
+    emit itemDataChanged();
+}
+
+bool
+VMManagerSystem::insertImage(const QString &drive, const QString &image)
+{
+    if (isProcessRunning()) {
+        /* Its window comes to the front with the chooser */
+        AppFront::letOthersIn();
+        socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::InsertImage,
+                                         { { QStringLiteral("drive"), drive }, { QStringLiteral("image"), image } });
+        return true;
+    }
+
+    QFile file(config_file.filePath());
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    const QString given = MachineDrives::withImage(QString::fromUtf8(file.readAll()), image, drive);
+    file.close();
+    QSaveFile saved(config_file.filePath());
+    if (given.isEmpty() || !saved.open(QIODevice::WriteOnly | QIODevice::Text) || (saved.write(given.toUtf8()) < 0) || !saved.commit())
+        return false;
+    configurationChangeReceived();
+    return true;
 }
 
 void

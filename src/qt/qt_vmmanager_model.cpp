@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          86Box VM manager model module
+ *          The widget VM manager's list of machines, a model of
+ *          VMManagerSystem rows.
  *
  * Authors: cold-brewed
  *
@@ -18,7 +19,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QDirIterator>
-#include <QApplication>
+#include <QCoreApplication>
 #include <QThread>
 #include <QTimer>
 #include <QSet>
@@ -103,10 +104,9 @@ VMManagerModel::getConfigObjectForIndex(const QModelIndex &index) const
     return machines.at(index.row());
 }
 void
-VMManagerModel::reload(QWidget *parent)
+VMManagerModel::reload()
 {
     // Prefer the non-blocking background discovery path
-    Q_UNUSED(parent);
     startBackgroundDiscovery();
 }
 
@@ -138,6 +138,8 @@ VMManagerModel::addConfigToModel(VMManagerSystem *system_config)
     connect(system_config, &VMManagerSystem::itemDataChanged, this, &VMManagerModel::modelDataChanged);
     connect(system_config, &VMManagerSystem::globalConfigurationChanged, this,
             [this, system_config] { emit globalConfigurationChanged(system_config); });
+    connect(system_config, &VMManagerSystem::managerRequested, this, &VMManagerModel::managerRequested);
+    connect(system_config, &VMManagerSystem::crashed, this, &VMManagerModel::machineCrashed);
     endInsertRows();
     emit systemDataChanged();
 }
@@ -222,6 +224,16 @@ VMManagerModel::getActiveMachineCount()
 
 
 void
+VMManagerModel::clear()
+{
+    beginResetModel();
+    qDeleteAll(machines);
+    machines.clear();
+    endResetModel();
+    emit systemDataChanged();
+}
+
+void
 VMManagerModel::loadFromCache(const QString &selectName)
 {
     const auto paths = VMManagerSystem::cachedConfigPaths();
@@ -245,7 +257,7 @@ VMManagerModel::loadFromCache(const QString &selectName)
                 emit selectionRestored(idx);
             }
             // Let the view update so the list fills in as each VM is loaded
-            QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         } else {
             delete sys;
         }
@@ -257,7 +269,7 @@ void
 VMManagerModel::startBackgroundDiscovery()
 {
     // Run only the filesystem scan on a background thread.
-    // Creating VMManagerSystem (QWidget) objects must stay on the main thread.
+    // Creating VMManagerSystem objects must stay on the main thread.
     auto *thread = QThread::create([this]() {
         // Silent scan that only collects paths (no VMManagerSystem construction)
         QStringList foundPaths;
@@ -305,7 +317,7 @@ VMManagerModel::startBackgroundDiscovery()
                 if (sys->isValid()) {
                     addConfigToModel(sys);
                     existingPaths.insert(canonical);
-                    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+                    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
                 } else {
                     delete sys;
                 }
@@ -321,6 +333,7 @@ VMManagerModel::startBackgroundDiscovery()
                 removeConfigFromModel(sys);
 
             qDebug() << "Background discovery complete. Total VMs:" << machines.size();
+            emit discoveryFinished();
         }, Qt::QueuedConnection);
     });
     thread->start();

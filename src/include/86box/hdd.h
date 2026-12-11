@@ -319,6 +319,8 @@ extern uint32_t hdd_image_get_pos(uint8_t id);
 extern uint8_t  hdd_image_get_type(uint8_t id);
 extern uint32_t hdd_image_get_sector_size(uint8_t id);
 extern int      hdd_image_is_read_only(uint8_t id);
+/* Whether the machine has opened the image, as it does on a hard reset */
+extern int      hdd_image_is_loaded(uint8_t id);
 extern uint32_t hdd_image_sasi_blocks(uint8_t id, uint32_t bios_spt);
 extern int      hdd_image_sasi_read(uint8_t id, uint32_t lba, uint32_t count, uint32_t bios_spt, uint8_t *buffer);
 extern int      hdd_image_sasi_write(uint8_t id, uint32_t lba, uint32_t count, uint32_t bios_spt, const uint8_t *buffer);

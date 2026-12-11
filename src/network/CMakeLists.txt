@@ -59,11 +59,13 @@ target_link_libraries(86Box PkgConfig::SLIRP)
 
 if(WIN32)
     target_link_libraries(PkgConfig::SLIRP INTERFACE wsock32 ws2_32 iphlpapi)
-    if (NOT MSVC)
-        target_link_libraries(PkgConfig::SLIRP INTERFACE iconv)
-    endif()
     if(STATIC_BUILD)
         add_compile_definitions(LIBSLIRP_STATIC)
+        # A static slirp brings glib, which needs MinGW's iconv; the DLLs
+        # carry their own
+        if(NOT MSVC)
+            target_link_libraries(PkgConfig::SLIRP INTERFACE iconv)
+        endif()
     endif()
 endif()
 

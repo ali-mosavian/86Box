@@ -1,3 +1,13 @@
+/* macOS virtual key codes to AT scan codes, for the machine's keys; each
+   file that includes it gets its own copy */
+#ifndef COCOA_KEYBOARD_HPP
+#define COCOA_KEYBOARD_HPP
+
+#include <QtGlobal>
+
+#include <array>
+#include <cstdint>
+
 static std::array<uint32_t, 127> cocoa_keycodes = {
     /* key names in parentheses are not declared by Apple headers */
     0x1e,  /* ANSI_A */
@@ -130,7 +140,9 @@ static std::array<uint32_t, 127> cocoa_keycodes = {
 };
 
 // https://developer.apple.com/documentation/appkit/nseventmodifierflags/
-qint32 NSEventModifierFlagCommand = 1 << 20;
+constexpr qint32 NSEventModifierFlagCommand = 1 << 20;
 
-qint32 nvk_Delete = 0x75;
-qint32 nvk_Insert = 0x72;
+constexpr qint32 nvk_Delete = 0x75;
+constexpr qint32 nvk_Insert = 0x72;
+
+#endif

@@ -370,14 +370,22 @@ skipped.
 while Clang and its settings stay the same and, with ccache installed, that
 wrappers written anew hit the compiler cache.
 
+`Scripts.QtHostTools` checks that Qt's host tools are built once per version,
+the QML ones included.
+
 `Scripts.QtTranslationsDir` checks that a Qt translations directory a build
 names is kept.
 
+`Scripts.QtMocFrameworks` checks that moc gets the folder of a Qt built as
+frameworks, which MacPorts' Qt headers need.
+
 `Scripts.MacBundle` and `Scripts.TrimIcuData` check that a Linux host copies a
-macOS bundle's libraries into it, and trims ICU's data with the compiler it is
-given.
+macOS bundle's libraries and QML modules into it, and trims ICU's data with
+the compiler it is given.
 
 `Scripts.MacPortsDependencies` and `Scripts.MacPortsImagePack` check that the
-MacPorts dependency step passes and retries a blocked port under `pipefail`,
-and that GNU tar unpacks a MacPorts image without warnings. They need PyYAML,
-and the image test bsdtar, zstd and GNU tar.
+MacPorts dependency step passes, retries a blocked port under `pipefail` and
+keeps Qt's Vulkan support, and that GNU tar unpacks a MacPorts image without
+warnings. `Scripts.MacPortsQt` checks that Qt is built with Vulkan once, kept
+as MacPorts archives and installed from them. They need PyYAML, the Qt test
+bzip2, and the image test bsdtar, zstd and GNU tar.

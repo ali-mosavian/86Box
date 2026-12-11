@@ -6,7 +6,8 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          CMake build script for utils, the emulator's shared helpers: ini
+#          files, JSON, checksums, FIFOs, logging and archives.
 #
 # Authors: David Hrdlička, <hrdlickadavid@outlook.com>
 #          Jasmine Iwanek, <jriwanek@gmail.com>
@@ -27,10 +28,11 @@ add_library(utils OBJECT
     ini.c
     log.c
     media_archive.c
+    archive_unpack.c
     random.c
 )
 
-# Media mounted from archives are read through the system libarchive.
+# Archives, of mounted media and of the ROM set, are read through the system libarchive.
 find_package(PkgConfig REQUIRED)
 if(LibArchive_ROOT)
     # Homebrew's libarchive is keg-only.

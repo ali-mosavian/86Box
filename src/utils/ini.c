@@ -606,6 +606,97 @@ ini_write(ini_t ini, const char *fn)
     ini_write_ex(ini, fn, 0);
 }
 
+/* Sets name in section to what entry holds, both forms as they are */
+static void
+set_entry(section_t *section, const entry_t *entry)
+{
+    entry_t *ent = find_entry(section, entry->name);
+    if (ent == NULL)
+        ent = create_entry(section, entry->name);
+
+    memcpy(ent->data, entry->data, sizeof(ent->data));
+    memcpy(ent->wdata, entry->wdata, sizeof(ent->wdata));
+}
+
+ini_t
+ini_copy(ini_t ini)
+{
+    if (ini == NULL)
+        return NULL;
+
+    list_t *copy = ini_new();
+    for (const section_t *sec = (section_t *) ((list_t *) ini)->next; sec != NULL; sec = (section_t *) sec->list.next) {
+        section_t *to = create_section(copy, sec->name);
+        for (const entry_t *ent = (entry_t *) sec->entry_head.next; ent != NULL; ent = (entry_t *) ent->list.next)
+            set_entry(to, ent);
+    }
+
+    return (ini_t) copy;
+}
+
+/* Whether each named entry of a is in b, with the same value */
+static int
+holds_all(list_t *a, list_t *b)
+{
+    for (const section_t *sec = (section_t *) a->next; sec != NULL; sec = (section_t *) sec->list.next) {
+        section_t *other = find_section(b, sec->name);
+        for (const entry_t *ent = (entry_t *) sec->entry_head.next; ent != NULL; ent = (entry_t *) ent->list.next) {
+            if (ent->name[0] == '\0')
+                continue;
+            const entry_t *found = (other == NULL) ? NULL : find_entry(other, ent->name);
+            if ((found == NULL) || strcmp(found->data, ent->data))
+                return 0;
+        }
+    }
+
+    return 1;
+}
+
+/* Sets in target each entry that before does not hold as after does, and
+   deletes each one after dropped; a section left empty goes */
+static void
+apply_changes(list_t *target, list_t *before, list_t *after)
+{
+    for (const section_t *sec = (section_t *) after->next; sec != NULL; sec = (section_t *) sec->list.next) {
+        section_t *was = find_section(before, sec->name);
+        for (const entry_t *ent = (entry_t *) sec->entry_head.next; ent != NULL; ent = (entry_t *) ent->list.next) {
+            const entry_t *old = (was == NULL) ? NULL : find_entry(was, ent->name);
+            if ((ent->name[0] != '\0') && ((old == NULL) || strcmp(old->data, ent->data)))
+                set_entry((section_t *) ini_find_or_create_section(target, sec->name), ent);
+        }
+    }
+
+    for (const section_t *sec = (section_t *) before->next; sec != NULL; sec = (section_t *) sec->list.next) {
+        section_t *now   = find_section(after, sec->name);
+        section_t *there = find_section(target, sec->name);
+        if (there == NULL)
+            continue;
+        for (const entry_t *ent = (entry_t *) sec->entry_head.next; ent != NULL; ent = (entry_t *) ent->list.next) {
+            if ((ent->name[0] != '\0') && ((now == NULL) || (find_entry(now, ent->name) == NULL)))
+                ini_section_delete_var(there, ent->name);
+        }
+        if (there->entry_head.next == NULL) {
+            list_delete(&there->list, target);
+            free(there);
+        }
+    }
+}
+
+void
+ini_write_changes(ini_t ini, ini_t base, const char *fn)
+{
+    list_t *on_disk = (base == NULL) ? NULL : (list_t *) ini_read(fn);
+
+    if ((on_disk == NULL) || (holds_all(on_disk, base) && holds_all(base, on_disk)))
+        ini_write(ini, fn);
+    else {
+        apply_changes(on_disk, base, ini);
+        ini_write(on_disk, fn);
+    }
+
+    ini_close(on_disk);
+}
+
 /* Wide-character version of "trim" */
 wchar_t *
 trim_w(wchar_t *str)

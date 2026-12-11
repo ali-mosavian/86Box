@@ -199,4 +199,111 @@ TEST_F(IniTest, ShortWstringValueIsCopiedExactly)
     ini_close(ini);
 }
 
+TEST_F(IniTest, CopyIsItsOwn)
+{
+    write_file("[s]\nkey = before\n");
+    ini_t ini  = read();
+    ini_t copy = ini_copy(ini);
+    ASSERT_NE(copy, nullptr);
+
+    ini_set_string(ini, "s", "key", "after");
+    ini_set_string(ini, "t", "new", "1");
+    EXPECT_STREQ(ini_get_string(copy, "s", "key", nullptr), "before");
+    EXPECT_STREQ(ini_get_wstring(copy, "s", "key", nullptr), L"before");
+    EXPECT_EQ(ini_find_section(copy, "t"), nullptr);
+    ini_close(copy);
+    ini_close(ini);
+}
+
+// A machine's settings saved by a process that read them before another
+// writer added a disk: the save keeps the disk.
+TEST_F(IniTest, WritingChangesKeepsWhatAnotherWriterChanged)
+{
+    write_file("[Sound]\nsndcard = sb16\n\n[Hard disks]\nhdd_01_fn = c.img\n");
+    ini_t ours = read();
+    ini_t base = ini_copy(ours);
+
+    write_file("[Sound]\nsndcard = sb16\n\n[Hard disks]\nhdd_01_fn = c.img\nhdd_02_fn = apps.img\n\n[Ports]\ncom_1 = 1\n");
+    ini_set_string(ours, "Sound", "sndcard", "sb16_pnp");
+    ini_write_changes(ours, base, path.string().c_str());
+
+    ini_t saved = read();
+    EXPECT_STREQ(ini_get_string(saved, "Sound", "sndcard", nullptr), "sb16_pnp");
+    EXPECT_STREQ(ini_get_string(saved, "Hard disks", "hdd_01_fn", nullptr), "c.img");
+    EXPECT_STREQ(ini_get_string(saved, "Hard disks", "hdd_02_fn", nullptr), "apps.img");
+    EXPECT_EQ(ini_get_int(saved, "Ports", "com_1", 0), 1);
+    ini_close(saved);
+    ini_close(base);
+    ini_close(ours);
+}
+
+TEST_F(IniTest, WritingChangesDropsWhatItDeleted)
+{
+    write_file("[Sound]\nsndcard = sb16\nmidi = none\n\n[Old]\nkey = 1\n");
+    ini_t ours = read();
+    ini_t base = ini_copy(ours);
+
+    write_file("[Sound]\nsndcard = sb16\nmidi = none\nfm = nuked\n\n[Old]\nkey = 1\n");
+    ini_delete_var(ours, "Sound", "midi");
+    ini_delete_var(ours, "Old", "key");
+    ini_write_changes(ours, base, path.string().c_str());
+
+    ini_t saved = read();
+    EXPECT_EQ(ini_get_string(saved, "Sound", "midi", nullptr), nullptr);
+    EXPECT_STREQ(ini_get_string(saved, "Sound", "fm", nullptr), "nuked");
+    EXPECT_STREQ(ini_get_string(saved, "Sound", "sndcard", nullptr), "sb16");
+    EXPECT_EQ(ini_find_section(saved, "Old"), nullptr);
+    ini_close(saved);
+    ini_close(base);
+    ini_close(ours);
+}
+
+TEST_F(IniTest, WritingChangesPutsItsOwnOverAnotherWritersChange)
+{
+    write_file("[Sound]\nsndcard = sb16\n");
+    ini_t ours = read();
+    ini_t base = ini_copy(ours);
+
+    write_file("[Sound]\nsndcard = gus\n");
+    ini_set_string(ours, "Sound", "sndcard", "sb16_pnp");
+    ini_write_changes(ours, base, path.string().c_str());
+
+    ini_t saved = read();
+    EXPECT_STREQ(ini_get_string(saved, "Sound", "sndcard", nullptr), "sb16_pnp");
+    ini_close(saved);
+    ini_close(base);
+    ini_close(ours);
+}
+
+// With nothing changed elsewhere, or nothing to compare with, the file is
+// what ini_write makes, in the same order
+TEST_F(IniTest, WritingChangesUnchangedElsewhereWritesItAsItIs)
+{
+    write_file("[b]\nz = 1\na = 2\n\n[a]\nk = v\n");
+    ini_t ours = read();
+    ini_t base = ini_copy(ours);
+    ini_set_string(ours, "c", "new", "1");
+    ini_set_string(ours, "b", "m", "3");
+    ini_delete_var(ours, "a", "k");
+
+    const std::filesystem::path expected = path.string() + ".expected";
+    ini_write(ours, expected.string().c_str());
+    const auto text = [](const std::filesystem::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+
+    ini_write_changes(ours, base, path.string().c_str());
+    EXPECT_EQ(text(path), text(expected));
+
+    write_file("[elsewhere]\nkey = 1\n");
+    ini_write_changes(ours, nullptr, path.string().c_str());
+    EXPECT_EQ(text(path), text(expected));
+
+    std::error_code ec;
+    std::filesystem::remove(expected, ec);
+    ini_close(base);
+    ini_close(ours);
+}
+
 } // namespace

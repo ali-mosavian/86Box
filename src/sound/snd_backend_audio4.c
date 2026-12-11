@@ -164,7 +164,7 @@ audio4_give_buffer(UNUSED(void *priv), void *src, const void *buf, const int siz
     if ((source != NULL) && (source->fd != -1) && (runctl_mode() != RUN_MODE_FAST)) {
         const int    freq        = source->sample_rate;
         const int    target_rate = source->target_rate;
-        const double vol         = sound_muted ? 0.0 : pow(10.0, (double) sound_gain / 20.0);
+        const double vol         = sound_master_gain(sound_gain, sound_muted, sound_volume);
         const int    in_frames   = size / 2;
         const int    out_frames  = (target_rate > 0) ? (int) (((int64_t) in_frames * target_rate) / freq) : 0;
         int16_t     *output;

@@ -1468,7 +1468,7 @@ adgold_init(UNUSED(const device_t *info))
     adgold->src_snd = sound_source_add_stream(I_NORMAL, adgold_get_buffer, adgold);
     adgold->src_mma = sound_source_add_stream(I_NORMAL, adgold_get_mma_buffer, adgold);
     sound_source_set_label(adgold->src_snd, "FM");
-    sound_source_set_label(adgold->src_mma, "PCM");
+    sound_source_set_label(adgold->src_mma, "Digital audio");
     sound_source_set_rate(adgold->src_mma, 1000000.0 / (mma_sample_period(adgold->adgold_mma_regs[0][9]) * 1.88964));
     adgold->clock   = sound_source_get_pos_ptr(adgold->src_snd);
     adgold->clock2  = sound_source_get_pos_ptr(adgold->src_mma);

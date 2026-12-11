@@ -67,6 +67,9 @@ extern void    eisa_reset(void);
 extern uint8_t eisa_slots_present(void);
 extern uint8_t eisa_slot_id(uint8_t slot, uint8_t byte);
 extern uint8_t eisa_slot_occupied(uint8_t slot);
+/* The name of the device in a slot, for the UI; NULL for an empty slot, the
+   system board, or a card no device claims. */
+extern const char *eisa_get_slot_device_name(uint8_t slot);
 
 /* The system board is slot zero and its identifier lives in the ESC, not
    here; this is how the ESC hands it over. */

@@ -1,3 +1,4 @@
+# The tests, a folder per part of the emulator; ctest runs each test.
 add_subdirectory(cdrom)
 add_subdirectory(chipset)
 add_subdirectory(cpu)
@@ -21,7 +22,12 @@ if(BUILD_TESTING)
     add_subdirectory(sound/pc98)
     add_subdirectory(sound/mpu_pc98)
     add_subdirectory(sound/midi_handlers)
+    add_subdirectory(sound/source_labels)
 endif()
 add_subdirectory(utils)
 add_subdirectory(pcmcia)
 add_subdirectory(scripts)
+# The Qt UI's tests: the Qt Quick UI, the VM manager, the downloader and ROMs
+if(BUILD_TESTING AND QT)
+    add_subdirectory(qt)
+endif()

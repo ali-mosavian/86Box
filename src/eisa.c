@@ -37,6 +37,7 @@
 #define HAVE_STDARG_H
 #include <86box/86box.h>
 #include "cpu.h"
+#include <86box/device.h>
 #include <86box/io.h>
 #include <86box/eisa.h>
 #include <86box/plat_unused.h>
@@ -395,4 +396,12 @@ eisa_slot_id(uint8_t slot, uint8_t byte)
     if ((slot > eisa_nr_slots) || !eisa_slots[slot].present)
         return 0xff;
     return eisa_slots[slot].id[byte & 3];
+}
+
+const char *
+eisa_get_slot_device_name(uint8_t slot)
+{
+    if ((slot > eisa_nr_slots) || !eisa_slots[slot].present || (eisa_slots[slot].priv == NULL))
+        return NULL;
+    return device_get_name_from_priv(eisa_slots[slot].priv);
 }

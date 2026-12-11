@@ -23,10 +23,8 @@
 #include "qt_softwarerenderer.hpp"
 #include "qt_vulkanwindowrenderer.hpp"
 
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_util.hpp"
-
-#include "ui_qt_mainwindow.h"
 
 #include "evdev_mouse.hpp"
 
@@ -88,8 +86,6 @@ struct mouseinputdata {
     char *mouse_type;
 };
 static mouseinputdata mousedata;
-
-extern MainWindow *main_window;
 
 #ifdef Q_OS_WINDOWS
 HWND rw_hwnd;
@@ -624,7 +620,6 @@ RendererStack::closeEvent(QCloseEvent *event)
 {
     if (cpu_thread_run == 1 || is_quit == 0) {
         event->accept();
-        main_window->ui->actionShow_non_primary_monitors->setChecked(false);
         return;
     }
     event->ignore();

@@ -6,7 +6,10 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Common UI functions.
+ *          The emulator's UI hooks (ui_* and some plat_*), which the
+ *          machine's Qt Quick window answers through MachineHost. Without
+ *          one, as in the Library's process, messages go to the log and
+ *          the rest does nothing.
  *
  * Authors: Joakim L. Gilje <jgilje@jgilje.net>
  *          Cacodemon345
@@ -18,29 +21,13 @@
  */
 #include <cstdint>
 
-#include <atomic>
-
 #include <QDebug>
 #include <QThread>
-#include <QMessageBox>
-#include <QProgressDialog>
-#include <QProgressBar>
-#include <QElapsedTimer>
-#include <QEventLoop>
-#include <QTimer>
 
-#include <QStatusBar>
-#include <QApplication>
-#include <QStringBuilder>
-
-#include "qt_mainwindow.hpp"
-#include "qt_machinestatus.hpp"
-
-MainWindow *main_window = nullptr;
+#include "qt_machine_host.hpp"
 
 static QString sb_text;
 static QString sb_buguitext;
-static QString sb_mt32lcdtext;
 
 extern "C" {
 
@@ -84,30 +71,23 @@ plat_delay_ms(uint32_t count)
 void
 ui_emu_status(int speed_percent)
 {
-    QString str = QString::number(speed_percent);
-    if ((mouse_type == MOUSE_TYPE_NONE) || (mouse_input_mode >= 1))
-        str += QStringLiteral("%");
-    else if (mouse_capture == 1)
-        str += QStringLiteral("% - ") % main_window->mouseStringCaptured;
-    else
-        str += QStringLiteral("% - ") % main_window->mouseStringUncaptured;
-    /* A sample taken just before a pause may arrive after it. */
-    if (runctl_state() == RUN_PAUSED)
-        str += QObject::tr(" - PAUSED");
-
-    emit main_window->setTitle(str);
+    Q_UNUSED(speed_percent);
+    if (MachineHost *host = MachineHost::current())
+        host->speedChanged();
 }
 
 void
 ui_hard_reset_completed()
 {
-    emit main_window->hardResetCompleted();
+    if (MachineHost *host = MachineHost::current())
+        host->hardResetCompleted();
 }
 
 extern "C" void
 qt_blit(int x, int y, int w, int h, int monitor_index)
 {
-    main_window->blitToWidget(x, y, w, h, monitor_index);
+    if (MachineHost *host = MachineHost::current())
+        host->blit(x, y, w, h, monitor_index);
 }
 
 extern "C" int vid_resize;
@@ -126,15 +106,9 @@ plat_resize_request(int w, int h, int monitor_index)
 void
 plat_resize(int w, int h, int monitor_index)
 {
-    if (monitor_index >= 1)
-        main_window->resizeContentsMonitor(w, h, monitor_index);
-    else
-        main_window->resizeContents(w, h);
+    if (MachineHost *host = MachineHost::current())
+        host->resize(w, h, monitor_index);
 }
-
-#if defined _WIN32
-extern HWND rw_hwnd;
-#endif
 
 void
 plat_mouse_capture(int on)
@@ -142,27 +116,8 @@ plat_mouse_capture(int on)
     if (!kbd_req_capture && (mouse_type == MOUSE_TYPE_NONE) && !machine_has_mouse())
         return;
 
-    main_window->setMouseCapture(on > 0 ? true : false);
-
-#if defined _WIN32
-    if (on) {
-        QCursor cursor(Qt::BlankCursor);
-
-        QApplication::setOverrideCursor(cursor);
-        QApplication::changeOverrideCursor(cursor);
-
-        RECT rect;
-
-        GetWindowRect(rw_hwnd, &rect);
-
-        ClipCursor(&rect);
-
-    } else {
-        ClipCursor(NULL);
-
-        QApplication::restoreOverrideCursor();
-    }
-#endif
+    if (MachineHost *host = MachineHost::current())
+        host->captureMouse(on > 0);
 }
 
 int
@@ -171,51 +126,11 @@ ui_msgbox_header(int flags, char *header, char *message)
     const auto hdr = QString::fromUtf8(header);
     const auto msg = QString::fromUtf8(message);
 
-    if (flags & MBX_QUESTION_YN) {
-        const auto ask = [flags, hdr, msg]() {
-            QMessageBox box((flags & MBX_WARNING) ? QMessageBox::Icon::Warning : QMessageBox::Icon::Question,
-                            hdr.isEmpty() ? QString(EMU_DISPLAY_NAME) : hdr, msg, QMessageBox::Yes | QMessageBox::No, main_window);
-            box.setDefaultButton(QMessageBox::No);
-            return (box.exec() == QMessageBox::Yes) ? 1 : 0;
-        };
+    if (MachineHost *host = MachineHost::current())
+        return host->box(flags, hdr, msg);
 
-        /* The box can only be shown from the GUI thread, so have it ask
-           when called from another one, such as on a hard reset. */
-        if (!main_window || (QThread::currentThread() == main_window->thread()))
-            return ask();
-
-        std::atomic_int ret { -1 };
-        QMetaObject::invokeMethod(main_window, [&ask, &ret]() { ret = ask(); }, Qt::QueuedConnection);
-        while (ret < 0)
-            QThread::msleep(1);
-        return ret;
-    }
-
-    // any error in early init
-    if (main_window == nullptr) {
-        auto defaultheader = QString();
-        if (hdr.isEmpty()) {
-            if (flags & MBX_FATAL)
-                defaultheader = QObject::tr("Fatal error");
-            else if (flags & MBX_ERROR)
-                defaultheader = QObject::tr("Error");
-            else
-                defaultheader = EMU_DISPLAY_NAME;
-        }
-
-        auto msgicon = QMessageBox::Icon::Information;
-        if (flags & (MBX_ERROR | MBX_FATAL))
-            msgicon = QMessageBox::Icon::Critical;
-        else if (flags & MBX_WARNING)
-            msgicon = QMessageBox::Icon::Warning;
-//        else if (flags & MBX_QUESTION)
-//            msgicon = QMessageBox::Icon::Question;
-        QMessageBox msgBox(msgicon, (defaultheader.isEmpty() ? hdr : defaultheader), msg);
-        msgBox.exec();
-    } else {
-        // else scope it to main_window
-        main_window->showMessage(flags, hdr, msg, false);
-    }
+    /* No window to show it in; a question gets No */
+    qWarning().noquote() << (hdr.isEmpty() ? QStringLiteral(EMU_DISPLAY_NAME) : hdr) << ":" << msg;
     return 0;
 }
 
@@ -224,6 +139,9 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
 {
     if (count <= 0)
         return 1;
+
+    if (MachineHost *host = MachineHost::current())
+        return host->confirmUnsupported(items, count, machine_missing);
 
     QString message = QString::fromUtf8(plat_get_string(STRING_UNSUPPORTED_TEXT)) + QStringLiteral("\n\n");
     /* Show six names in full; for larger lists show five and the remainder. */
@@ -246,19 +164,15 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
 void
 ui_init_monitor(int monitor_index)
 {
-    if (QThread::currentThread() == main_window->thread()) {
-        emit main_window->initRendererMonitor(monitor_index);
-    } else
-        emit main_window->initRendererMonitorForNonQtThread(monitor_index);
+    if (MachineHost *host = MachineHost::current())
+        host->monitorAdded(monitor_index);
 }
 
 void
 ui_deinit_monitor(int monitor_index)
 {
-    if (QThread::currentThread() == main_window->thread()) {
-        emit main_window->destroyRendererMonitor(monitor_index);
-    } else
-        emit main_window->destroyRendererMonitorForNonQtThread(monitor_index);
+    if (MachineHost *host = MachineHost::current())
+        host->monitorRemoved(monitor_index);
 }
 
 int
@@ -267,130 +181,21 @@ ui_msgbox(int flags, char *message)
     return ui_msgbox_header(flags, nullptr, message);
 }
 
-/* Progress state shared between a waiting non-UI thread and the UI-thread
-   dialog closure. The waiter owns poll/arg and never touches this struct
-   after storing done; the UI timer frees it (and the dialog) once done is
-   seen, so poll is never called on a frame the waiter has already left. */
-struct ui_progress_relay {
-    std::atomic<int>  value { 0 };
-    std::atomic<bool> done { false };
-};
-
-/* Qt 5.15's native macOS style stopped painting QProgressBar entirely on
-   current macOS betas (label shows, bar area stays empty, every driving
-   style). A stylesheet forces QStyleSheetStyle to draw the bar instead;
-   the rules imitate the native thin rounded bar with the accent color. */
-static void
-ui_progress_style_bar(QProgressDialog *dlg)
-{
-#ifdef Q_OS_MACOS
-    auto *bar = new QProgressBar(dlg);
-
-    bar->setTextVisible(false);
-    bar->setStyleSheet("QProgressBar {"
-                       "  border: none;"
-                       "  background: rgba(127, 127, 127, 64);"
-                       "  border-radius: 3px;"
-                       "  min-height: 6px;"
-                       "  max-height: 6px;"
-                       "} QProgressBar::chunk {"
-                       "  background: palette(highlight);"
-                       "  border-radius: 3px;"
-                       "}");
-    dlg->setBar(bar);
-#else
-    (void) dlg;
-#endif
-}
-
 void
 ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *arg)
 {
-    /* Off the UI thread the event loop is alive; this thread polls and
-       publishes, a queued closure on the UI thread paints the dialog. */
-    if (main_window == nullptr || QThread::currentThread() != main_window->thread()) {
-        ui_progress_relay *relay = main_window ? new ui_progress_relay : nullptr;
-
-        if (relay) {
-            const QString msg = QString::fromUtf8(message);
-
-            QMetaObject::invokeMethod(
-                main_window,
-                [relay, msg, total]() {
-                    auto *dlg = new QProgressDialog(msg, QString(), 0, total, main_window);
-                    ui_progress_style_bar(dlg);
-                    dlg->setWindowModality(Qt::NonModal);
-                    dlg->setWindowFlag(Qt::WindowCloseButtonHint, false);
-                    dlg->setAutoClose(false);
-                    dlg->setAutoReset(false);
-
-                    auto *tick  = new QTimer(dlg);
-                    auto *grace = new QElapsedTimer;
-
-                    grace->start();
-                    QObject::connect(tick, &QTimer::timeout, dlg, [relay, dlg, grace]() {
-                        if (relay->done.load()) {
-                            dlg->deleteLater();
-                            delete grace;
-                            delete relay;
-                            return;
-                        }
-                        /* grace period so a warm (cached) pass never
-                           flashes a dialog */
-                        if (!dlg->isVisible() && grace->elapsed() > 250)
-                            dlg->show();
-                        if (dlg->isVisible())
-                            dlg->setValue(relay->value.load());
-                    });
-                    tick->start(50);
-                },
-                Qt::QueuedConnection);
-        }
-        while (true) {
-            int v = poll(arg);
-
-            if (v >= total)
-                break;
-            if (relay)
-                relay->value.store(v);
-            QThread::msleep(50);
-        }
-        if (relay)
-            relay->done.store(true);
+    if (MachineHost *host = MachineHost::current()) {
+        host->wait(QString::fromUtf8(message), total, poll, arg);
         return;
     }
 
-    /* Kept non-modal: a modal QProgressDialog dispatches user input from
-       inside setValue(), which would re-enter half-done device init.
-       The manual pump below excludes user input entirely, so the dialog
-       repaints and animates but clicks and keys stay queued. */
-    QProgressDialog dlg(QString::fromUtf8(message), QString(), 0, total, main_window);
-    ui_progress_style_bar(&dlg);
-    dlg.setWindowModality(Qt::NonModal);
-    dlg.setWindowFlag(Qt::WindowCloseButtonHint, false);
-    dlg.setAutoClose(false);
-    dlg.setAutoReset(false);
-
-    QElapsedTimer grace;
-    bool          shown = false;
-    int           v;
-
-    grace.start();
-    while ((v = poll(arg)) < total) {
-        /* grace period so a warm (cached) pass never flashes a dialog */
-        if (!shown && grace.elapsed() > 250) {
-            dlg.show();
-            shown = true;
-        }
-        if (shown)
-            dlg.setValue(v);
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    /* No window to show it in */
+    while (poll(arg) < total)
         QThread::msleep(16);
-    }
 }
 
-/* The MT-32 LCD is an emulated display, so it takes the label alone. The
-   diagnostic-card slot and the status slot share it instead: a card the user
+/* The diagnostic-card slot and the status slot share the strip's text: a
+   card the user
    explicitly enabled must stay readable while a device posts progress, and
    the card goes first so its field does not shift as the status text comes
    and goes. The join is a plain run of spaces: a glyph would read as part of
@@ -398,25 +203,23 @@ ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *a
 void
 ui_sb_update_text()
 {
-    QString msg;
+    QString status;
 
-    if (!sb_mt32lcdtext.isEmpty())
-        msg = sb_mt32lcdtext;
-    else if (sb_buguitext.isEmpty())
-        msg = sb_text;
+    if (sb_buguitext.isEmpty())
+        status = sb_text;
     else if (sb_text.isEmpty())
-        msg = sb_buguitext;
+        status = sb_buguitext;
     else
-        msg = sb_buguitext + QStringLiteral("    ") + sb_text;
+        status = sb_buguitext + QStringLiteral("    ") + sb_text;
 
-    emit main_window->statusBarMessage(msg);
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->textChanged(status);
 }
 
+/* The device strip shows the synth's display on its own */
 void
-ui_sb_mt32lcd(char *str)
+ui_sb_mt32lcd(char *)
 {
-    sb_mt32lcdtext = QString(str);
-    ui_sb_update_text();
 }
 
 void
@@ -429,13 +232,15 @@ ui_sb_set_text(char *str)
 void
 ui_sb_update_tip(int arg)
 {
-    main_window->updateStatusBarTip(arg);
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->tipChanged(arg);
 }
 
 void
 ui_sb_update_panes()
 {
-    main_window->updateStatusBarPanes();
+    if (MachineHost *host = MachineHost::current())
+        host->strip()->devicesChanged();
 }
 
 void
@@ -453,5 +258,4 @@ ui_sb_set_ready(int ready)
         ui_sb_set_text(nullptr);
     }
 }
-
 }

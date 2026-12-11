@@ -26,6 +26,7 @@ endif()
 
 add_executable(86Box
     86box.c
+    accel_defaults.c
     runctl.c
     debugger.c
     debugger_register.c
@@ -57,6 +58,7 @@ add_executable(86Box
     usb_hid.c
     usb_hub.c
     usb_legacy.c
+    usb_lights.c
     usb_msd.c
     device.c
     upi42.c
@@ -185,17 +187,8 @@ if(APPLE)
     # Force using the newest library if it's installed by homebrew
     set(CMAKE_FIND_FRAMEWORK LAST)
 
-    # setting our compilation target to macOS 10.15 Catalina if targeting Qt6,
-    # macOS 10.14 Mojave for vulkan support, 10.13 High Sierra otherwise
-    if (USE_QT6)
-        set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15")
-    else()
-        if(MOLTENVK)
-            set(CMAKE_OSX_DEPLOYMENT_TARGET "10.14")
-        else()
-            set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13")
-        endif()
-    endif()
+    # Qt 6 runs from macOS 10.15 Catalina on
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15")
 endif()
 
 find_package(Freetype REQUIRED)

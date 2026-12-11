@@ -1,9 +1,8 @@
 #include "qt_openglshadermanagerdialog.hpp"
 #include "ui_qt_openglshadermanagerdialog.h"
 
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_util.hpp"
-extern MainWindow *main_window;
 
 #include "qt_openglshaderconfig.hpp"
 
@@ -22,6 +21,8 @@ extern "C" {
 #include <86box/qt_glslp_parser.h>
 
 extern char gl3_shader_file[MAX_USER_SHADERS][512];
+extern int  gl3_shader_off[MAX_USER_SHADERS];
+extern int  gl3_shaders_own;
 }
 
 OpenGLShaderManagerDialog::OpenGLShaderManagerDialog(QWidget *parent)
@@ -210,6 +211,8 @@ void
 OpenGLShaderManagerDialog::on_OpenGLShaderManagerDialog_accepted()
 {
     memset(gl3_shader_file, 0, sizeof(gl3_shader_file));
+    memset(gl3_shader_off, 0, sizeof(gl3_shader_off));
+    gl3_shaders_own = 1;
     for (int i = 0; i < ui->shaderListWidget->count(); i++) {
         strncpy(gl3_shader_file[i], ui->shaderListWidget->item(i)->data(Qt::UserRole + 1).toString().toUtf8(), 512);
     }

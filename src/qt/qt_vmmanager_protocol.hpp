@@ -36,12 +36,19 @@ public:
         RequestStatus,
         Pause,
         CtrlAltDel,
+        // The Hardware page; params "at", where it opens (HardwarePlace as
+        // text), when given
         ShowSettings,
         ResetVM,
         RequestShutdown,
         ForceShutdown,
         GlobalConfigurationChanged,
         ManagerIdentity,
+        // Bring the machine's window back, from hidden or minimised
+        ShowWindow,
+        // Put an image in a drive: params "drive", its id in the strip, and
+        // "image", empty to ask for one with the drive's own chooser
+        InsertImage,
         UnknownMessage,
     };
 
@@ -57,6 +64,8 @@ public:
         WinIdMessage,
         GlobalConfigurationChanged,
         WindowActivated,
+        // Bring the manager's window to the front
+        ShowManager,
         UnknownMessage,
     };
     Q_ENUM(ClientMessage);

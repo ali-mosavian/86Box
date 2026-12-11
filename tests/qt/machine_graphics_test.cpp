@@ -1,0 +1,111 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of how a machine's windows draw by its renderer
+ *          settings: the graphics API each renderer asks for, what it
+ *          falls back to, and the swap interval VSync sets.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <gtest/gtest.h>
+
+#include "qt_machine_graphics.hpp"
+
+#include <QSurfaceFormat>
+
+using MachineGraphics::Api;
+
+namespace {
+
+/* What the automatic renderer asks for here */
+constexpr Api platformsOwn =
+#if defined Q_OS_WINDOWS
+    QSGRendererInterface::Direct3D11;
+#elif defined Q_OS_MACOS
+    QSGRendererInterface::Metal;
+#else
+    QSGRendererInterface::OpenGL;
+#endif
+
+bool
+every(Api)
+{
+    return true;
+}
+
+}
+
+TEST(MachineGraphics, EachRendererAsksForItsOwnApi)
+{
+    EXPECT_EQ(MachineGraphics::choose("qt_software", every), QSGRendererInterface::Software);
+    EXPECT_EQ(MachineGraphics::choose("qt_opengl", every), QSGRendererInterface::OpenGL);
+    EXPECT_EQ(MachineGraphics::choose("qt_opengl3", every), QSGRendererInterface::OpenGL);
+    EXPECT_EQ(MachineGraphics::choose("qt_vulkan", every), QSGRendererInterface::Vulkan);
+}
+
+TEST(MachineGraphics, AutomaticIsThisPlatformsOwn)
+{
+    for (const char *name : { "", "default", "system", "vnc", "unknown" })
+        EXPECT_EQ(MachineGraphics::choose(name, every), platformsOwn) << name;
+    EXPECT_EQ(MachineGraphics::choose(nullptr, every), platformsOwn);
+}
+
+TEST(MachineGraphics, AMissingApiFallsBackToThePlatformsOwnThenSoftware)
+{
+    EXPECT_EQ(MachineGraphics::candidates("qt_vulkan"), (QList<Api> { QSGRendererInterface::Vulkan, platformsOwn, QSGRendererInterface::Software }));
+    EXPECT_EQ(MachineGraphics::choose("qt_vulkan", [](Api api) { return api != QSGRendererInterface::Vulkan; }), platformsOwn);
+    const auto softwareAlone = [](Api api) { return api == QSGRendererInterface::Software; };
+    EXPECT_EQ(MachineGraphics::choose("qt_vulkan", softwareAlone), QSGRendererInterface::Software);
+    EXPECT_EQ(MachineGraphics::choose("", softwareAlone), QSGRendererInterface::Software);
+    EXPECT_TRUE(MachineGraphics::available(QSGRendererInterface::Software));
+}
+
+/* Windows' own OpenGL 1.1, on a display without a GPU driver, made a
+   context that Qt Quick's renderer then crashed in */
+TEST(MachineGraphics, OpenGLBeforeTwoIsNotEnough)
+{
+    for (const auto type : { QSurfaceFormat::OpenGL, QSurfaceFormat::OpenGLES }) {
+        QSurfaceFormat context;
+        context.setRenderableType(type);
+        context.setVersion(1, 1);
+        EXPECT_FALSE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+        context.setVersion(2, 0);
+        EXPECT_TRUE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+        context.setVersion(4, 6);
+        EXPECT_TRUE(MachineGraphics::drawsWithOpenGL(context)) << int(type);
+    }
+}
+
+/* Each window starts with the swap interval: 1 waits for the display */
+TEST(MachineGraphics, VSyncIsTheSwapInterval)
+{
+    const QSurfaceFormat before = QSurfaceFormat::defaultFormat();
+    MachineGraphics::apply(QSGRendererInterface::Software, true, -1);
+    EXPECT_EQ(QSurfaceFormat::defaultFormat().swapInterval(), 1);
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_EQ(QSurfaceFormat::defaultFormat().swapInterval(), 0);
+    QSurfaceFormat::setDefaultFormat(before);
+}
+
+/* On macOS, a window drawn with Metal or Vulkan with VSync off drew a few
+   frames and stopped: Qt Quick redraws it on the display's refresh alone */
+TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
+{
+    using MachineGraphics::System;
+    for (const Api api : { QSGRendererInterface::Metal, QSGRendererInterface::Vulkan })
+        EXPECT_EQ(MachineGraphics::swapInterval(api, false, System::MacOS), 1) << int(api);
+    for (const Api api : { QSGRendererInterface::OpenGL, QSGRendererInterface::Software })
+        EXPECT_EQ(MachineGraphics::swapInterval(api, false, System::MacOS), 0) << int(api);
+    for (const System system : { System::Windows, System::Other }) {
+        for (const Api api : { QSGRendererInterface::Vulkan, QSGRendererInterface::OpenGL, QSGRendererInterface::Direct3D11 })
+            EXPECT_EQ(MachineGraphics::swapInterval(api, false, system), 0) << int(api);
+    }
+    EXPECT_EQ(MachineGraphics::swapInterval(QSGRendererInterface::OpenGL, true, System::MacOS), 1);
+}

@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for the downloader module
+ *          Downloads a file into a folder, with progress. The update check
+ *          and UserRomSet fetch with it.
  *
  * Authors: cold-brewed
  *
@@ -17,6 +18,8 @@
 
 #include <QDir>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QPointer>
 #include <QString>
 #include <QFile>
 
@@ -29,24 +32,32 @@ public:
         Temp    // TempLocation      via plat_get_temp_dir()
     };
     explicit Downloader(DownloadLocation downloadLocation = DownloadLocation::Data, QObject *parent = nullptr);
+    // Downloads into a folder of the caller's choosing
+    explicit Downloader(const QDir &directory, QObject *parent = nullptr);
+    // Stops a download still under way and removes its partial file
     ~Downloader() final;
 
+    // Writes what arrives to filepath in the download folder as it comes
     void download(const QUrl &url, const QString &filepath);
 
 signals:
     // Signal emitted when the download is successful
     void downloadCompleted(QString filename);
-    // Signal emitted when an error occurs
+    // Signal emitted when an error occurs; the partial file is gone
     void errorOccurred(const QString &);
+    // How much has arrived: received of total bytes, total -1 when unknown
+    void progressed(qint64 received, qint64 total);
 
 private slots:
     void onResult();
 
 private:
-    QFile                *file;
-    QNetworkAccessManager nam;
-    QNetworkReply        *reply;
-    QDir                  downloadDirectory;
+    void fail(const QString &error);
+
+    QFile                  *file;
+    QNetworkAccessManager   nam;
+    QPointer<QNetworkReply> reply;
+    QDir                    downloadDirectory;
 };
 
 #endif

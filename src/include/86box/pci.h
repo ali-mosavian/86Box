@@ -336,6 +336,7 @@ extern uint8_t     pci_get_slot_number(int index);
 extern const char *pci_get_slot_device_name(int index);
 extern int         pci_get_slot_info(int index, uint8_t *bus, uint8_t *dev, uint8_t *type,
                                      uint8_t *irq_routing, uint16_t *vendor, uint16_t *device);
+extern uint8_t     pci_get_slot_config(int index, uint8_t func, uint8_t reg);
 
 extern void        pci_init(int flags);
 

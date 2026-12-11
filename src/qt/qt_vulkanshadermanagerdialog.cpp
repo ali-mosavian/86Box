@@ -2,9 +2,8 @@
 #if QT_CONFIG(vulkan)
 #include "ui_qt_vulkanshadermanagerdialog.h"
 
-#include "qt_mainwindow.hpp"
+#include "qt_rendererwindow.hpp"
 #include "qt_util.hpp"
-extern MainWindow *main_window;
 
 #include "qt_vulkanshaderconfig.hpp"
 #include "qt_slangp.hpp"
@@ -25,7 +24,6 @@ extern "C" {
 extern char vk_shader_file[20][512];
 }
 
-extern MainWindow *main_window;
 #ifdef LIBRA_RUNTIME_VULKAN
 slang_shader* slangp_parse(const char* path)
 {

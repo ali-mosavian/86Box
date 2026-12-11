@@ -34,6 +34,13 @@ extern void  ini_strip_quotes(ini_t ini);
 extern void  ini_write_ex(ini_t ini, const char *fn, int is_rom);
 extern void  ini_write(ini_t ini, const char *fn);
 extern void  ini_dump(ini_t ini);
+/* A copy of ini, kept to see later what changed from it */
+extern ini_t ini_copy(ini_t ini);
+/* Writes to fn what changed from base, the file as this process last read or
+   wrote it, to ini. Entries another writer changed in fn since then stay,
+   but for those ini changed too. Without base, or with fn as base left it,
+   ini is written as it is. */
+extern void  ini_write_changes(ini_t ini, ini_t base, const char *fn);
 extern void  ini_close(ini_t ini);
 
 extern void     ini_section_delete_var(ini_section_t section, const char *name);

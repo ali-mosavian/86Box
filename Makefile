@@ -1,11 +1,6 @@
-qt?=6
 dynarec?=
 CMAKE_FLAGS?=
 CMAKE_EXTRA:=
-
-ifeq ($(qt),5)
-	CMAKE_EXTRA += -DUSE_QT6=OFF
-endif
 
 ifeq ($(dynarec),off)
 	CMAKE_EXTRA += -DDYNAREC=OFF

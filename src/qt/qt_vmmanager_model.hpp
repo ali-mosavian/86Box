@@ -6,7 +6,8 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Header for 86Box VM manager model module
+ *          The widget VM manager's list of machines, a model of
+ *          VMManagerSystem rows.
  *
  * Authors: cold-brewed
  *
@@ -51,7 +52,7 @@ public:
 
     [[nodiscard]] VMManagerSystem            *getConfigObjectForIndex(const QModelIndex &index) const;
     QModelIndex                               getIndexForConfigFile(const QFileInfo &config_file);
-    void                                      reload(QWidget *parent = nullptr);
+    void                                      reload();
     void                                      updateDisplayName(const QModelIndex &index, const QString &newDisplayName);
     QMap<VMManagerSystem::ProcessStatus, int> getProcessStats();
     int                                       getActiveMachineCount();
@@ -59,12 +60,20 @@ public:
     void                                      sendGlobalConfigurationChanged(const VMManagerSystem *except = nullptr);
     void                                      loadFromCache(const QString &selectName = {});
     void                                      startBackgroundDiscovery();
+    /* Forgets every machine */
+    void clear();
 
 signals:
     void systemDataChanged();
     void selectionRestored(const QModelIndex &index);
+    /* A look through the machine folder ended */
+    void discoveryFinished();
     /* A running machine changed the global configuration */
     void globalConfigurationChanged(VMManagerSystem *sender);
+    // A running machine asks for the manager's window
+    void managerRequested();
+    // A machine's process ended unexpectedly, in words for the user
+    void machineCrashed(const QString &message);
 
 private:
     QVector<VMManagerSystem *> machines;

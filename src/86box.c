@@ -146,6 +146,7 @@ int start_paused        = 0; /* (O) start paused */
 int force_debug = 0; /* (O) force debug output */
 #endif
 int settings_only     = 0; /* (O) show only the settings dialog */
+const char *settings_at = NULL; /* (O) where the settings open */
 int confirm_exit_cmdl = 1; /* (O) do not ask for confirmation on quit if set to 0 */
 #ifdef _WIN32
 uint64_t unique_id   = 0;
@@ -227,7 +228,6 @@ int      time_fixed_year                        = 0;              /* (C) fixed y
 int      time_keep_date                         = 0;              /* (C) time sync keeps the guest's own date */
 int      confirm_reset                          = 1;              /* (G) enable reset confirmation */
 int      confirm_exit                           = 1;              /* (G) enable exit confirmation */
-int      confirm_save                           = 1;              /* (G) enable save confirmation */
 int      chd_precache_level                     = 0;              /* (G) CHD precache level */
 int      pit_mode                               = -1;             /* (C) force setting PIT mode */
 int      fm_driver                              = 0;              /* (C) select FM sound driver */
@@ -255,6 +255,30 @@ int      vmm_update_check                       = 1;              /* (G) check f
 int      vmm_regex_search                       = 0;              /* (G) search the manager with regular expressions */
 int      vmm_window_remember                    = 0;              /* (G) remember the manager's window size and position */
 int      vmm_delete_to_trash                    = 0;              /* (G) delete machines to the trash */
+int      window_close_action                    = 0;              /* (G) closing a running machine's window: 0 asks,
+                                                                         1 keeps it running, 2 pauses it, 3 turns it off */
+int      mouse_capture_mode                     = 0;              /* (G) the mouse is captured: 0 on a click in the
+                                                                         screen, 1 when the machine starts, 2 never */
+int      system_keys                            = 0;              /* (G) keys such as Alt+Tab go to: 0 the machine in
+                                                                         full screen only, 1 the machine, 2 this computer */
+int      sound_volume                           = 100;            /* (G) every machine's sound, in percent */
+int      show_usb_activity                      = 1;              /* (G) the device strip shows USB activity */
+/* (G) What a machine without its own setting of the same name uses */
+char     default_midi_out_device[64]            = "none";
+int      default_scale                          = 1;              /* -1 fits the window, -2 is the exact size */
+int      default_video_filter_method            = 1;
+int      default_screen_shape                   = 2;              /* 0 force_43, 1 force_device_aspect, 2 as drawn */
+int      default_video_fullscreen_scale         = 1;
+int      default_video_fullscreen_scale_maximized = 0;
+int      default_dpi_scale                      = 1;
+int      default_update_icons                   = 1;
+char     default_shader_preset[1024]            = { '\0' };       /* empty for none */
+char     default_vid_renderer[32]               = { '\0' };       /* empty for automatic */
+int      default_video_vk_device                = -1;             /* -1 for automatic */
+int      default_video_framerate                = -1;
+int      default_video_vsync                    = 0;
+int      default_fixed_size_x                   = 640;            /* the exact size in a window */
+int      default_fixed_size_y                   = 480;
 
 int      other_ide_present = 0;                                   /* IDE controllers from non-IDE cards are
                                                                      present */
@@ -274,8 +298,9 @@ vfio_device_conf_t vfio_device_conf[VFIO_DEVICE_MAX] = { 0 };    /* (C) VFIO pas
 
 double   video_gl_input_scale = 1.0;                              /* (C) OpenGL 3.x input scale */
 int      video_gl_input_scale_mode = FULLSCR_SCALE_FULL;          /* (C) OpenGL 3.x input stretch mode */
-int      color_scheme = 0;                                        /* (C) Color scheme of UI */
-char     ui_style[64] = { 0 };                                    /* (C) Qt style of UI, empty for the default */
+int      color_scheme              = 0;                           /* (C) Color scheme of UI */
+int      window_frame              = 0;                           /* (G) Who draws windows' title bars: 0 as the system
+                                                                         suits, 1 the system, 2 Beigebox's bar */
 int      fdd_sounds_enabled = 1;                                  /* (C) Floppy drive sounds enabled */
 int      is_new_808x = 0;                                         /* (C) Use the new 808x code. */
 
@@ -283,96 +308,6 @@ int      gdbstub_port = 12345;                                    /* (C) The GDB
 
 // Accelerator key array
 struct accelKey acc_keys[NUM_ACCELS];
-
-// Default accelerator key values
-struct accelKey def_acc_keys[NUM_ACCELS] = {
-    {
-        .name="send_ctrl_alt_del",
-        .desc="Send Control+Alt+Del",
-        .seq="Ctrl+F12"
-    },
-    {
-        .name="send_ctrl_alt_esc",
-        .desc="Send Control+Alt+Escape",
-        .seq="Ctrl+F10"
-    },
-    {
-        .name="fullscreen",
-        .desc="Toggle fullscreen",
-        .seq="Ctrl+Alt+PgUp"
-    },
-    {
-        .name="toggle_ui_fullscreen",
-        .desc="Toggle UI in fullscreen",
-        .seq="Ctrl+Alt+PgDown"
-    },
-    {
-        .name="screenshot",
-        .desc="Take screenshot",
-        .seq="Ctrl+F11"
-    },
-    {
-        .name="raw_screenshot",
-        .desc="Take raw screenshot",
-        .seq=""
-    },
-    {
-        .name="copy_screenshot",
-        .desc="Copy screenshot",
-        .seq=""
-    },
-    {
-        .name="copy_raw_screenshot",
-        .desc="Copy raw screenshot",
-        .seq=""
-    },
-    {
-        .name="fast_forward",
-        .desc="Fast forward",
-        .seq="Ctrl+Shift+F"
-    },
-    {
-        .name="release_mouse",
-        .desc="Release mouse pointer",
-        .seq="Ctrl+Shift+G"
-    },
-    {
-        .name="hard_reset",
-        .desc="Hard reset",
-        .seq="Ctrl+Shift+F12"
-    },
-    {
-        .name="pause",
-        .desc="Toggle pause",
-        .seq="Ctrl+Shift+P"
-    },
-    {
-        .name="mute",
-        .desc="Toggle mute",
-        .seq="Ctrl+Shift+M"
-    },
-    {
-        .name="force_interpretation",
-        .desc="Force interpretation",
-        .seq="Ctrl+Shift+I"
-    },
-    {
-        .name="nmi",
-        .desc="Non-maskable interrupt",
-        .seq=""
-    },
-    {
-        .name="toggle_osd",
-        .desc="Toggle on-screen display",
-        .seq="Ctrl+Shift+O"
-    }
-,
-    {
-        .name="exit",
-        .desc="Exit",
-        .seq=""
-    }
-};
 
 char vmm_path[1024] = { '\0' }; /* VM manager path to scan for VMs */
 int  start_vmm = 1;
@@ -796,8 +731,13 @@ pc_debug_console(void)
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
     }
-    if (force_debug && vm_name[0])
-        SetConsoleTitle(vm_name);
+    if (force_debug && vm_name[0]) {
+        /* vm_name is UTF-8; the wide call holds whether or not UNICODE is
+           defined, as it is when Qt is linked in statically */
+        wchar_t title[sizeof(vm_name)];
+        if (MultiByteToWideChar(CP_UTF8, 0, vm_name, -1, title, (int) (sizeof(title) / sizeof(title[0]))) > 0)
+            SetConsoleTitleW(title);
+    }
 }
 #endif
 
@@ -855,6 +795,7 @@ pc_show_usage(void)
             "-R or --rompath path\t\t- set 'path' to be ROM path\n"
 #ifndef USE_SDL_UI
             "-S or --settings\t\t\t- show only the settings dialog\n"
+            "--settings-at PLACE\t\t- show only the settings, at a section, list:PART or file:PATH\n"
 #endif
 #ifdef SHOW_EXTRA_PARAMS
             "-T or --testmode\t\t- test mode: execute the test mode entry\n"
@@ -1113,6 +1054,12 @@ usage:
 #ifndef USE_SDL_UI
         } else if (!strcasecmp(argv[c], "--settings") || !strcasecmp(argv[c], "-S")) {
             settings_only = 1;
+        } else if (!strcasecmp(argv[c], "--settings-at")) {
+            if ((c + 1) == argc)
+                goto usage;
+
+            settings_only = 1;
+            settings_at   = argv[++c];
 #endif
         } else if (!strcasecmp(argv[c], "--testmode") || !strcasecmp(argv[c], "-T")) {
             test_mode = 1;
@@ -1468,6 +1415,7 @@ usage:
         strcpy(acc_keys[x].name, def_acc_keys[x].name);
         strcpy(acc_keys[x].desc, def_acc_keys[x].desc);
         strcpy(acc_keys[x].seq, def_acc_keys[x].seq);
+        acc_keys[x].where = def_acc_keys[x].where;
     }
 
     /* Load the global configuration file. */

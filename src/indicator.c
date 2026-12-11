@@ -36,6 +36,8 @@
 #include <86box/hdd.h>
 #include <86box/thread.h>
 #include <86box/network.h>
+#include <86box/mem.h>
+#include <86box/usb.h>
 #include <86box/plat.h>
 #include <86box/ui.h>
 #include <86box/indicator.h>
@@ -51,6 +53,10 @@ static atomic_uint tape_slots[TAPE_NUM];
 static atomic_uint md_slots[MD_NUM];
 static atomic_uint hdd_slots[HDD_BUS_MAX];
 static atomic_uint net_slots[NET_CONF_MAX];
+static atomic_uint usb_port_slots[USB_PORTS_MAX];
+
+/* How many times use was reported, per kind; never cleared. */
+static atomic_uint accesses[IND_KIND_MAX];
 
 /* The flags whose changes are announced. */
 #define NOTIFIED (IND_EMPTY | IND_WRITE_PROTECT)
@@ -81,6 +87,8 @@ slot(indicator_kind_t kind, int index)
             SLOT(hdd_slots);
         case IND_NETWORK:
             SLOT(net_slots);
+        case IND_USB:
+            SLOT(usb_port_slots);
         default:
             return NULL;
     }
@@ -124,6 +132,9 @@ indicator_set(indicator_kind_t kind, int index, uint32_t flags, int on)
     if (!s)
         return;
 
+    if (on && (flags & IND_ACCESS))
+        atomic_fetch_add_explicit(&accesses[kind], 1, memory_order_relaxed);
+
     /* Access is reported on every I/O; skip the write when nothing changes. */
     const uint32_t want = on ? flags : 0;
     if ((atomic_load_explicit(s, memory_order_relaxed) & flags) == want)
@@ -132,6 +143,12 @@ indicator_set(indicator_kind_t kind, int index, uint32_t flags, int on)
     const uint32_t old = on ? atomic_fetch_or(s, flags) : atomic_fetch_and(s, ~flags);
     if ((old & flags & NOTIFIED) != (want & NOTIFIED))
         ui_notify(UI_NOTIFY_INDICATORS);
+}
+
+uint32_t
+indicator_accesses(indicator_kind_t kind)
+{
+    return ((kind >= 0) && (kind < IND_KIND_MAX)) ? atomic_load_explicit(&accesses[kind], memory_order_relaxed) : 0;
 }
 
 uint32_t

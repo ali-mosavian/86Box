@@ -18,7 +18,8 @@
 #include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QWidget>
+#include <QObject>
+#include <QtGui/qwindowdefs.h>
 #include <QJsonObject>
 #include "qt_vmmanager_protocol.hpp"
 
@@ -30,7 +31,7 @@
         return ::qHash(static_cast<typename std::underlying_type<T>::type>(t), seed); \
     }
 
-class VMManagerServerSocket : public QWidget {
+class VMManagerServerSocket : public QObject {
 
     Q_OBJECT
 
@@ -76,6 +77,8 @@ signals:
     void globalConfigurationChanged();
     void winIdReceived(WId id);
     void windowActivated();
+    // The machine asks for the manager's window
+    void managerRequested();
 };
 
 #endif // QT_VMMANAGER_SERVERSOCKET_H
