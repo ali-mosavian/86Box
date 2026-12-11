@@ -207,6 +207,7 @@ video_cards[] = {
     { .device = &mach64vt_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64vt2_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &ati_xpert128_pci_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
+    { .device = &ati_radeon7000_pci_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64gtc_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64ragexl_pci_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &bochs_svga_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
@@ -258,6 +259,7 @@ video_cards[] = {
     { .device = &voodoo_3_3500_agp_device,                      .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64ragepro_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &ati_rage128_pro_device,                        .flags = VIDEO_FLAG_TYPE_SEC       },
+    { .device = &ati_radeon7200_agp_device,                     .flags = VIDEO_FLAG_TYPE_SEC       },
 #ifdef USE_RAGE128_MAXX
     { .device = &ati_rage128_maxx_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
 #endif /* USE_RAGE128_MAXX */

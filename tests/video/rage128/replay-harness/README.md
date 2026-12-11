@@ -24,8 +24,9 @@ up at `../../../../src`, with `host_stubs.c` and `include/` from the sibling
 Unix thread primitives provide real threads. A C compiler, pthreads, and
 the math library are required. `CC` selects the compiler; Clang is the
 default. The build uses `-O2` and `-ffp-contract=off`, matching the device's
-separate rounding of floating-point operations. Vulkan headers enable
-the GPU backend; without them the backend is stubbed.
+separate rounding of floating-point operations. The script builds the
+triangle pipeline on its software backend only; the CMake target links it
+with its host GPU backends, as the emulator does.
 
 The CMake route, from the repository root, is:
 
@@ -98,16 +99,13 @@ can leave a truncated compressed frame; `zstd -t` checks its integrity.
 ./replay "$capture"
 ./replay -v --dump-vram "$vram" "$capture"
 env R128_JIT=verify ./replay -v --dump-vram "$vram" "$capture"
-env R128_GPU=verify ./replay -v --dump-vram "$vram" "$capture"
+env R128_GPU=1 ./replay -v --dump-vram "$vram" "$capture"
 ```
 
-The default lane uses the CPU interpreter. `R128_JIT=1` selects the JIT
-on a supported host, and `R128_JIT=verify` compares its rows against the
-interpreter. `R128_GPU=1` selects the GPU backend, and `R128_GPU=verify`
-compares GPU segments against CPU execution. GPU replay requires the
-Vulkan headers at build time and a usable Vulkan device at run time (the
-kernels are the committed SPIR-V, so no shader tools); check verbose
-initialization output to confirm that the selected backend runs.
+By default 3D draws run on gfx3d's interpreter. `R128_JIT=1` selects
+gfx3d's span compiler on a supported host, and `R128_JIT=verify` compares
+its rows against the interpreter. `R128_GPU=1` draws on a host GPU when
+one starts; the verbose `gfx3d: drawing with` line names the backend.
 
 | Flag | Effect |
 | --- | --- |
@@ -116,19 +114,10 @@ initialization output to confirm that the selected backend runs.
 | `--vram MB` | Sets card VRAM, default 32 MB. Match the captured board's configuration. |
 | `--streamcut N` | Limits both capture readers to the first N records; zero means the whole stream. A cut can leave a packet unfinished. |
 | `--tail-budget N` | Supplies all-ones for N bus reads after the command stream ends, then zeros so indirect walks can terminate. Default 65536; tail reads are counted separately from gate underruns. |
-| `--dump-vram FILE` | Writes local VRAM after final accounting. The GPU lane first runs the production CPU-read barrier over VRAM. |
+| `--dump-vram FILE` | Writes local VRAM after final accounting, after what the gfx3d lane drew on a host GPU has reached it. |
 | `--recap FILE` | Records replay execution through the production capture taps into a plain-text stream. |
 | `--apply-display` | Applies display and overlay register writes to the device instead of holding them back. The VGA core remains stubbed. |
-| `--pick-thread` | Runs a modeled scanout consumer that picks a snapshot and checks its checksum across a frame interval; reports slot mutations. |
-| `--pick-flip N` | Requests a synthetic display-base flip every N main-loop records, deferred until the engine is idle. Two additional flips to the alternate base exercise snapshot slot replacement. Zero disables the cadence. Use with `--pick-thread`. |
 | `--scan-thread` | Runs a modeled 60 Hz beam with horizontal-blank, vertical-blank, and vsync callbacks. Scores supported RGB565 frames for rows with at least 95 percent pixels equal to `0x4288`. |
-
-A GPU VRAM dump is refused if the engine remains active at the end of the
-stream, such as an unfinished packet or a `WAIT_UNTIL` stall. Draining
-then is unbounded and can advance execution beyond the requested cut.
-The tool prints `vram dump refused`, writes no dump, and returns status 3
-unless a replay gate also fails. A coherent GPU dump prints
-`vram coherent`. CPU dumps use the completed raster flush.
 
 Status 1 means a nonzero `mismatch`, `underrun`, ring-window count, or
 `ring writes` count. Status 2 reports an argument, input-opening,
@@ -197,9 +186,9 @@ Register writes use the production handler's ordering against command
 execution. Replay shadows `PM4_BUFFER_OFFSET`, `PM4_BUFFER_CNTL`,
 `PM4_BUFFER_DL_RPTR`, and `PM4_BUFFER_DL_WPTR` rather than driving a
 nonexistent guest ring. Display and overlay timing writes are held back
-unless `--apply-display` is set. The optional pick and scan threads derive
-geometry from snooped CRTC state; their timing is modeled and depends on
-host scheduling.
+unless `--apply-display` is set. The optional scan thread derives geometry
+from snooped CRTC state; its timing is modeled and depends on host
+scheduling.
 
 The tool does not capture guest CPU stores through the framebuffer
 aperture. Desktop pixels and textures uploaded by that path are absent;

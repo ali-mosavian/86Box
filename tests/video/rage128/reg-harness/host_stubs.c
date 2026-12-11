@@ -61,12 +61,10 @@
 /* ---- core globals the device references ---- */
 uint64_t  TIMER_USEC = 10ULL << 32;
 uint64_t  tsc;
-void     *cpu_f = NULL; /* no guest CPU: the telemetry header skips its line */
-void     *cpu_s = NULL;
-double    cpuclock = 100000000.0;
+double    cpuclock      = 100000000.0;
 int       cpu_pci_speed = 33333333; /* a 66 MHz host bus: PCI at half */
 int       cpu_agp_speed = 66666667; /* and AGP at the bus clock       */
-uint32_t  mem_size = 8192; /* KB; GART tables and rings live in ram[] */
+uint32_t  mem_size      = 8192;     /* KB; GART tables and rings live in ram[] */
 uint8_t  *ram;
 monitor_t monitors[MONITORS_NUM];
 int       monitor_index_global = 0;
@@ -76,8 +74,8 @@ int       monitor_index_global = 0;
    hand-off answered from the vertical blank callbacks, leaves that work
    to the harness's own register reads and engine waits. */
 __thread int is_cpu_thread = 0;
-uint32_t *video_15to32;
-uint32_t *video_16to32;
+uint32_t    *video_15to32;
+uint32_t    *video_16to32;
 
 /* video.c owns these ramps in the emulator; nothing in the harness pulls
    that TU in, so any scanout path reaching rage128_conv_16to32 would read
@@ -118,9 +116,7 @@ device_get_config_int(const char *s)
         return harness_cfg_render_threads;
     if (!strcmp(s, "recompiler"))
         return harness_cfg_recompiler;
-    if (!strcmp(s, "gpu_fold"))
-        return 1; /* the device default: folded pipelines on */
-    return 0; /* gpu_raster, gpu_2d_verify */
+    return 0; /* gpu_raster */
 }
 
 void
@@ -136,13 +132,12 @@ device_get_instance(void)
     return harness_cfg_instance;
 }
 
-/* ---- user-data path: the GPU telemetry log, the census and the MPEG
-   dump resolve a relative file name against it. The register harness
-   turns none of them on; a replay honors the same environment switches
-   as the emulator, and its files then land in the current directory.
-   The absolute-path test follows the 86Box frontends: on Windows a
-   drive letter or a leading slash or backslash, elsewhere a leading
-   slash ---- */
+/* ---- user-data path: the MPEG dump resolves a relative file name
+   against it. The register harness does not turn it on; a replay
+   honors the same environment switches as the emulator, and its files
+   then land in the current directory. The absolute-path test follows the
+   86Box frontends: on Windows a drive letter or a leading slash or
+   backslash, elsewhere a leading slash ---- */
 char usr_path[1024] = "./";
 
 int
@@ -159,9 +154,8 @@ path_abs(char *path)
    the open succeeds. No device file belongs there, and a vector pins the
    count at zero: an empty directory joined with a file name lands in the
    root, which on Windows is the root of the current drive and is often
-   writable, so every harness process would share that one file. The
-   GPU backend saves its caches from a worker thread too, hence the
-   atomic counter. */
+   writable, so every harness process would share that one file. Files
+   are opened from the command thread too, hence the atomic counter. */
 static atomic_int harness_root_fopens;
 
 int
@@ -195,12 +189,6 @@ plat_fopen(const char *path, const char *mode)
     return fopen(path, mode);
 }
 
-void
-path_append_filename(char *dest, const char *s1, const char *s2)
-{
-    snprintf(dest, 1024 + 32, "%s%s", s1, s2);
-}
-
 /* ---- logging ---- */
 int harness_log_quiet = 1;
 
@@ -210,8 +198,11 @@ int harness_log_quiet = 1;
    whether or not the run is quiet -- quiet governs the console, not the tap.
    Oldest text is dropped, never the newest: the assertion always follows the
    write that produced the line. */
-char   harness_log_tail[8192];
-size_t harness_log_tail_len;
+char harness_log_tail[8192];
+/* Rows the triangle pipeline's verify mode logged as compiled differently
+   from its interpreter (it logs the first few of them). */
+unsigned int harness_gfx3d_mismatches;
+size_t       harness_log_tail_len;
 
 void
 harness_log_tail_reset(void)
@@ -230,6 +221,8 @@ pclog_ex(const char *fmt, va_list ap)
     va_copy(ap2, ap);
     n = vsnprintf(line, sizeof(line), fmt, ap2);
     va_end(ap2);
+    if ((n > 0) && !strncmp(line, "gfx3d: compiled row", 19))
+        harness_gfx3d_mismatches++;
     if (n > 0) {
         size_t len = (size_t) n < sizeof(line) - 1 ? (size_t) n : sizeof(line) - 1;
 
@@ -262,6 +255,19 @@ pclog(const char *fmt, ...)
     va_start(ap, fmt);
     pclog_ex(fmt, ap);
     va_end(ap);
+}
+
+/* The emulator ends the session on a fatal error; the harness ends the
+   process, which the test reports as a failure. */
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    abort();
 }
 
 /* ---- guest system memory ----
@@ -384,8 +390,13 @@ io_sethandler(uint16_t base, uint16_t size,
               void (*outl)(uint16_t, uint32_t, void *), void *priv)
 {
     harness_map_call();
-    (void) inb; (void) inw; (void) inl;
-    (void) outb; (void) outw; (void) outl; (void) priv;
+    (void) inb;
+    (void) inw;
+    (void) inl;
+    (void) outb;
+    (void) outw;
+    (void) outl;
+    (void) priv;
     for (uint32_t p = base; p < (uint32_t) base + size && p < 0x10000; p++)
         harness_io_map[p]++;
 }
@@ -398,8 +409,13 @@ io_removehandler(uint16_t base, uint16_t size,
                  void (*outl)(uint16_t, uint32_t, void *), void *priv)
 {
     harness_map_call();
-    (void) inb; (void) inw; (void) inl;
-    (void) outb; (void) outw; (void) outl; (void) priv;
+    (void) inb;
+    (void) inw;
+    (void) inl;
+    (void) outb;
+    (void) outw;
+    (void) outl;
+    (void) priv;
     for (uint32_t p = base; p < (uint32_t) base + size && p < 0x10000; p++)
         if (harness_io_map[p])
             harness_io_map[p]--;
@@ -413,7 +429,8 @@ mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size,
                 void (*write_l)(uint32_t, uint32_t, void *),
                 uint8_t *exec, uint32_t flags, void *priv)
 {
-    (void) exec; (void) flags;
+    (void) exec;
+    (void) flags;
     if (mapping) {
         mapping->base    = base;
         mapping->size    = size;
@@ -457,9 +474,9 @@ mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size)
 {
     harness_map_call();
     if (mapping) {
-        mapping->base    = base;
-        mapping->size    = size;
-        mapping->enable  = 1;
+        mapping->base   = base;
+        mapping->size   = size;
+        mapping->enable = 1;
     }
 }
 
@@ -483,14 +500,14 @@ mem_mapping_disable(mem_mapping_t *mapping)
    through the same read/write pair the bus would. ---- */
 uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
-void   *harness_pci_priv;
-int     harness_irq_level; /* current INTA line state */
+void *harness_pci_priv;
+int   harness_irq_level; /* current INTA line state */
 
 /* The PIC and PCI interrupt code of the emulator takes no lock, so only
    the emulation thread may drive an interrupt line. Here that thread is
    the one that registers the card; every line update made from any
    other thread is counted, so a vector can pin the count at zero. */
-uint64_t         harness_irq_offthread;
+uint64_t harness_irq_offthread;
 
 /* The svga core belongs to the emulation thread as well: its timing
    state is read by the line poll, which takes no lock. Every call into
@@ -500,6 +517,8 @@ uint64_t         harness_irq_offthread;
 uint64_t harness_svga_offthread;
 uint64_t harness_svga_recalc_calls;
 uint64_t harness_svga_ramdac_calls;
+/* Accesses a card passes on to the core's VGA ports, from any thread. */
+uint64_t harness_svga_port_calls;
 
 static void
 harness_svga_call(uint64_t *calls)
@@ -510,19 +529,22 @@ harness_svga_call(uint64_t *calls)
         (*calls)++;
 }
 
+/* The slot kind the card asked for, the last time one was added. */
+uint8_t harness_pci_add_type;
+
 void
 pci_add_card(uint8_t add_type,
              uint8_t (*read)(int func, int addr, int len, void *priv),
              void (*write)(int func, int addr, int len, uint8_t val, void *priv),
              void *priv, uint8_t *slot)
 {
-    (void) add_type;
+    harness_pci_add_type   = add_type;
     harness_cpu_thread     = pthread_self();
     harness_cpu_thread_set = 1;
-    harness_pci_read  = read;
-    harness_pci_write = write;
-    harness_pci_priv  = priv;
-    *slot             = 1;
+    harness_pci_read       = read;
+    harness_pci_write      = write;
+    harness_pci_priv       = priv;
+    *slot                  = 1;
 }
 
 /* The MAXX board asks for a second slot on the AGP bus; there is no
@@ -540,7 +562,9 @@ pci_register_sibling_slot(int type)
 void
 pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state)
 {
-    (void) slot; (void) pci_int; (void) level;
+    (void) slot;
+    (void) pci_int;
+    (void) level;
     if (harness_cpu_thread_set && !pthread_equal(pthread_self(), harness_cpu_thread))
         harness_irq_offthread++;
     harness_irq_level = !!set;
@@ -552,104 +576,6 @@ void
 plat_delay_ms(uint32_t count)
 {
     usleep(count * 1000);
-}
-
-static char harness_cache_dir[1024];
-
-/* Loader probes run in several harness processes at once, so each needs a
-   directory no other process can be handed. Directory creation is the only
-   atomic step: it fails with "already exists" rather than reusing a name.
-   On Windows the name carries the process id, which no other live process
-   has, plus a serial number that steps past any directory left behind by an
-   earlier process with the same id. A temporary file name is not usable
-   here: it must be deleted before a directory can take its place, and in
-   that gap another process can be handed the same name. */
-int
-harness_gpu_cache_begin(void)
-{
-    if (harness_cache_dir[0])
-        return 0;
-#ifdef _WIN32
-    static unsigned serial;
-    char  temp[MAX_PATH];
-    DWORD n = GetTempPathA(sizeof(temp), temp);
-
-    if (!n || n >= sizeof(temp))
-        return 0;
-    for (unsigned tries = 0; tries < 4096; tries++) {
-        int len = snprintf(harness_cache_dir, sizeof(harness_cache_dir),
-                           "%sr128-harness-%lu-%u", temp,
-                           (unsigned long) GetCurrentProcessId(), serial++);
-
-        if (len < 0 || len >= (int) sizeof(harness_cache_dir))
-            break;
-        if (CreateDirectoryA(harness_cache_dir, NULL))
-            return 1;
-        if (GetLastError() != ERROR_ALREADY_EXISTS)
-            break;
-    }
-    harness_cache_dir[0] = '\0';
-    return 0;
-#else
-    snprintf(harness_cache_dir, sizeof(harness_cache_dir),
-             "/tmp/rage128-harness-XXXXXX");
-    if (!mkdtemp(harness_cache_dir)) {
-        harness_cache_dir[0] = '\0';
-        return 0;
-    }
-    return 1;
-#endif
-}
-
-void
-harness_gpu_cache_end(void)
-{
-    static const char *names[] = { "r128gpu.tuples", "r128gpu.plcache" };
-    char path[1088];
-
-    if (!harness_cache_dir[0])
-        return;
-    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        snprintf(path, sizeof(path), "%s/%s", harness_cache_dir, names[i]);
-        remove(path);
-    }
-    rmdir(harness_cache_dir);
-    harness_cache_dir[0] = '\0';
-}
-
-/* The empty directory is the harness's "no cache" setting: the GPU cache
-   path builder refuses it, so devices neither load nor save the on-disk
-   caches and stay away from the user's real config. Loader probes
-   temporarily select their own private directory. */
-void
-plat_get_global_config_dir(char *outbuf, size_t len)
-{
-    snprintf(outbuf, len, "%s", harness_cache_dir);
-}
-
-void
-fatal(const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
-    abort();
-}
-
-/* ---- UI: the device reports progress and status text; nothing here ---- */
-void
-ui_progress_wait(const char *message, int total, int (*poll)(void *arg),
-                 void *arg)
-{
-    (void) message; (void) total; (void) poll; (void) arg;
-}
-
-void
-ui_sb_set_text(char *str)
-{
-    (void) str;
 }
 
 /* A controlled clock makes the emulation speed window independent of
@@ -704,7 +630,8 @@ plat_munmap(void *ptr, size_t size)
 void
 plat_set_thread_name(void *thread, const char *name)
 {
-    (void) thread; (void) name;
+    (void) thread;
+    (void) name;
 }
 
 /* ---- timers: storage only; the harness never runs the timer loop ---- */
@@ -734,8 +661,12 @@ int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask,
          int file_offset, uint32_t flags)
 {
-    (void) fn; (void) address; (void) size; (void) mask;
-    (void) file_offset; (void) flags;
+    (void) fn;
+    (void) address;
+    (void) size;
+    (void) mask;
+    (void) file_offset;
+    (void) flags;
     memset(rom, 0, sizeof(*rom));
     return -1;
 }
@@ -789,7 +720,9 @@ ddc_load_edid(char *path, uint8_t *buf, size_t size)
 int
 ui_msgbox_header(int flags, char *header, char *message)
 {
-    (void) flags; (void) header; (void) message;
+    (void) flags;
+    (void) header;
+    (void) message;
     harness_msgbox_count++;
     return 0;
 }
@@ -834,20 +767,20 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     svga->vram              = calloc(memsize + 4096, 1);
     svga->vram_max          = memsize;
     svga->vram_display_mask = svga->vram_mask = memsize - 1;
-    svga->decode_mask       = 0x7fffff;
-    svga->changedvram       = calloc((memsize >> 12) + 1, 1);
-    svga->recalctimings_ex  = recalctimings_ex;
-    svga->video_in          = video_in;
-    svga->video_out         = video_out;
-    svga->hwcursor_draw     = hwcursor_draw;
-    svga->overlay_draw      = overlay_draw;
-    svga->render            = svga_render_blank;
-    svga->remap_func        = harness_remap_identity;
-    svga->map8              = svga->pallook;
-    svga->bpp               = 8;
-    svga->dispontime        = 1000ULL << 32;
-    svga->dispofftime       = 1000ULL << 32;
-    harness_svga_pri        = svga;
+    svga->decode_mask                         = 0x7fffff;
+    svga->changedvram                         = calloc((memsize >> 12) + 1, 1);
+    svga->recalctimings_ex                    = recalctimings_ex;
+    svga->video_in                            = video_in;
+    svga->video_out                           = video_out;
+    svga->hwcursor_draw                       = hwcursor_draw;
+    svga->overlay_draw                        = overlay_draw;
+    svga->render                              = svga_render_blank;
+    svga->remap_func                          = harness_remap_identity;
+    svga->map8                                = svga->pallook;
+    svga->bpp                                 = 8;
+    svga->dispontime                          = 1000ULL << 32;
+    svga->dispofftime                         = 1000ULL << 32;
+    harness_svga_pri                          = svga;
     return 0;
 }
 
@@ -887,7 +820,7 @@ svga_recalctimings(svga_t *svga)
 
         svga->y_add         = svga->monitor->mon_overscan_y >> 1;
         svga->left_overscan = svga->x_add = svga->monitor->mon_overscan_x >> 1;
-        svga->hblank_sub    = 0;
+        svga->hblank_sub                  = 0;
     }
 }
 
@@ -906,13 +839,18 @@ video_force_resize_get_monitor(int monitor_index)
 void
 svga_out(uint16_t addr, uint8_t val, void *priv)
 {
-    (void) addr; (void) val; (void) priv;
+    (void) addr;
+    (void) val;
+    (void) priv;
+    harness_svga_port_calls++;
 }
 
 uint8_t
 svga_in(uint16_t addr, void *priv)
 {
-    (void) addr; (void) priv;
+    (void) addr;
+    (void) priv;
+    harness_svga_port_calls++;
     return 0xff;
 }
 
@@ -925,7 +863,7 @@ svga_poll(void *priv)
 void
 svga_set_ramdac_type(svga_t *svga, int type)
 {
-    (void) svga; (void) type;
+    svga->ramdac_type = type;
     harness_svga_call(&harness_svga_ramdac_calls);
 }
 
@@ -1049,7 +987,7 @@ svga_render_16bpp_highres(svga_t *svga)
     for (int x = 0; x <= svga->hdisp; x++) {
         uint16_t v = *(uint16_t *) &svga->vram[(svga->memaddr + (uint32_t) x * 2)
                                                & svga->vram_display_mask];
-        p[x] = svga->conv_16to32(svga, v, 16);
+        p[x]       = svga->conv_16to32(svga, v, 16);
     }
     if (svga->firstline_draw == 2000)
         svga->firstline_draw = svga->displine;

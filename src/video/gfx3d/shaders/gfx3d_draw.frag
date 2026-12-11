@@ -157,6 +157,26 @@ wrap_coord(int c, int n, int mode)
     return c & (n - 1);
 }
 
+/* floor(c) as a texel coordinate, as software takes it: NaN is texel 0, and a far one is held at SH_TEXEL_LIMIT */
+int
+texel_floor(float c)
+{
+    if (c >= float(SH_TEXEL_LIMIT))
+        return SH_TEXEL_LIMIT;
+    if (c > -float(SH_TEXEL_LIMIT))
+        return int(floor(c));
+    return (c < 0.0) ? -SH_TEXEL_LIMIT : 0;
+}
+
+/* the fraction of a texel c lies beyond texel i, in units of 1 / one; 0 where texel_floor held it */
+uint
+texel_fraction(float c, int i, float one)
+{
+    float d = c - float(i);
+
+    return ((d > 0.0) && (d < 1.0)) ? uint(d * one) : 0u;
+}
+
 /* the texel of a nearest filter at c: under a held wrap SH_WRAP_CLAMP's */
 int
 nearest_tap(int c, int n, int mode)
@@ -244,11 +264,11 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
     st   = vec2(axis_coord(u.sampling[stage].x, st.x), axis_coord(u.sampling[stage].y, st.y));
     f    = st * vec2(size) + vec2(u.stage_lod[stage].z); /* the texel offset */
     if (mode == SH_FILTER_NEAREST)
-        return fetch(stage, level, size, nearest_tap(int(floor(f.x)), size.x, u.sampling[stage].x),
-                     nearest_tap(int(floor(f.y)), size.y, u.sampling[stage].y), keyed);
+        return fetch(stage, level, size, nearest_tap(texel_floor(f.x), size.x, u.sampling[stage].x),
+                     nearest_tap(texel_floor(f.y), size.y, u.sampling[stage].y), keyed);
 
     g     = f - 0.5;
-    i     = ivec2(floor(g));
+    i     = ivec2(texel_floor(g.x), texel_floor(g.y));
     t00   = fetch(stage, level, size, i.x, i.y, k00);
     t10   = fetch(stage, level, size, i.x + 1, i.y, k10);
     t01   = fetch(stage, level, size, i.x, i.y + 1, k01);
@@ -257,11 +277,11 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
     if (bits != 0) {
         uint one = 1u << uint(bits);
 
-        w = uvec2((g - vec2(i)) * float(one));
+        w = uvec2(texel_fraction(g.x, i.x, float(one)), texel_fraction(g.y, i.y, float(one)));
         return (t00 * ((one - w.x) * (one - w.y)) + t10 * (w.x * (one - w.y)) + t01 * ((one - w.x) * w.y) + t11 * (w.x * w.y))
             >> uvec4(2u * uint(bits));
     }
-    w = uvec2((g - vec2(i)) * 256.0);
+    w = uvec2(texel_fraction(g.x, i.x, 256.0), texel_fraction(g.y, i.y, 256.0));
     return lerp8(lerp8(t00, t10, w.x), lerp8(t01, t11, w.x), w.y);
 }
 

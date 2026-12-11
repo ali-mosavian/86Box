@@ -41,6 +41,8 @@
 #define SH_WRAP_CLAMP_GL     7
 #define SH_WRAP_MIRROR_ONCE_GL 8
 
+#define SH_TEXEL_LIMIT       (1 << 30) /* a texel coordinate held past it */
+
 #define SH_CMP_NEVER         0
 #define SH_CMP_LESS          1
 #define SH_CMP_EQUAL         2

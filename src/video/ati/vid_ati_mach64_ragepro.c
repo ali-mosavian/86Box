@@ -1,0 +1,290 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          ATI 3D Rage Pro (Mach64 GT-B family): the registers of its own,
+ *          its bus master and its AGP interface.
+ *
+ *          The 3D Rage Pro is the GT-B's 2D and 3D engines and front-end
+ *          scaler (vid_ati_mach64_2d.c, vid_ati_mach64_3d.c) with a
+ *          triangle setup engine, a second texture and the bus master of
+ *          the VT-B/GT-B, which its drivers use as a "virtual FIFO": a ring
+ *          of descriptors in system memory, each pointing at a run of
+ *          register writes the engine takes as if the CPU made them.
+ *
+ *          Bus master: "RAGE PRO and Derivatives Programmer's Guide",
+ *          PRG-215R3-00-10, 8.10 (descriptors, system and GUI transfers,
+ *          the circular buffer, register packets). Register offsets and the
+ *          rest from the open drivers: X.Org's mach64 driver (atiregs.h) and
+ *          the DRI driver (mach64_dma.c, which also has a software copy of
+ *          the GUI master, mach64_do_dispatch_pseudo_dma).
+ *
+ * Authors: Marcos Alves, <https://github.com/Xeon3D>
+ *
+ *          Copyright 2026 Marcos Alves.
+ */
+
+#include "vid_ati_mach64.h"
+
+/* SRC_CNTL */
+#define SRC_BM_ENABLE     (1u << 8)
+#define SRC_BM_OP_SHIFT   10
+#define SRC_BM_OP_TO_HOST 0 /* frame buffer to system memory */
+#define SRC_BM_OP_TO_FB   1 /* system memory to frame buffer */
+#define SRC_BM_OP_TO_REG  3 /* system memory to the bus master host data register */
+
+/* The block 1 registers of the Rage Pro: the MPP's again, AGP, the scaler's colour control
+   and coefficients, the command FIFO, the bus master, the planar scaler
+   buffers and the setup engine. */
+static int
+mach64_ragepro_blk1_reg(const mach64_t *mach64, uint32_t addr)
+{
+    /* The IIC shares descriptor DMA, without the Pro-only registers. */
+    if (mach64->chip->busmaster == MACH64_BM_IIC)
+        return ((addr >= RP1_BM_FRAME_BUF_OFFSET) && (addr <= RP1_BM_STATUS)) || (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE);
+    return ((addr >= RP1_MPP_CONFIG) && (addr <= RP1_MPP_DATA)) || ((addr >= RP1_AGP_BASE) && (addr <= RP1_SCALER_H_COEFF4)) || ((addr >= RP1_GUI_CMDFIFO_DEBUG) && (addr <= RP1_BM_STATUS)) || (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE) || ((addr >= RP1_SCALER_BUF0_OFFSET_U) && (addr <= RP1_SCALER_BUF1_OFFSET_V)) || ((addr >= RP1_SETUP_FIRST) && (addr <= RP1_SETUP_LAST)) || mach64_idct_reg(mach64, addr);
+}
+
+void
+mach64_ragepro_reset(mach64_t *mach64)
+{
+    memset(&mach64->rp, 0, sizeof(mach64->rp));
+}
+
+/*
+ * A write to block 1 at addr (0-3FCh) of bytes bytes. Returns 0 for a
+ * register that is not the Rage Pro's own. A partial write lands in the
+ * register and acts once its top byte is written.
+ */
+int
+mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int bytes)
+{
+    uint32_t reg   = addr & 0x3fc;
+    unsigned shift = (addr & 3) * 8;
+    uint32_t mask  = (bytes >= 4) ? 0xffffffff : (((1u << (bytes * 8)) - 1) << shift);
+    uint32_t v;
+
+    if (!mach64_ragepro_blk1_reg(mach64, reg))
+        return 0;
+
+    if (reg <= RP1_MPP_DATA) {
+        mach64_mpp_write(mach64, (reg - RP1_MPP_CONFIG) >> 2, val << shift, mask);
+        return 1;
+    }
+
+    v                         = (mach64->rp.blk1[reg >> 2] & ~mask) | ((val << shift) & mask);
+    mach64->rp.blk1[reg >> 2] = v;
+    if (((addr & 3) + bytes) < 4)
+        return 1;
+
+    if ((reg >= RP1_SETUP_FIRST) && (reg <= RP1_SETUP_LAST)) {
+        mach64_queue(mach64, FIFO_ADDR_SETUP | reg, v, FIFO_WRITE_DWORD);
+        return 1;
+    }
+    if (mach64_idct_reg(mach64, reg)) {
+        if (reg == 0x388 || reg == 0x38c) {
+            mach64_wait_fifo_idle(mach64);
+            mach64_idct_auth_write(mach64, reg, v);
+            return 1;
+        }
+        /* The IDCT takes its data in order with the draws that use it. */
+        mach64_queue(mach64, FIFO_ADDR_IDCT | reg, v, FIFO_WRITE_DWORD);
+        return 1;
+    }
+
+    switch (reg) {
+        case RP1_AGP_BASE:
+            mach64->rp.agp_base = v;
+            break;
+        case RP1_AGP_CNTL:
+            mach64->rp.agp_cntl = v;
+            break;
+        case RP1_GUI_CNTL:
+            /* XL RRG 5-64: IDCT_PRSR_MODE (16), BLOCK_GUI_INITIATOR (17). */
+            mach64->rp.gui_cntl = v & (mach64->idct ? 0x30003 : 0x3);
+            break;
+        case RP1_BM_GUI_TABLE:
+            mach64->rp.gui_table = v & ~0x0c;
+            break;
+        case RP1_BM_SYSTEM_TABLE:
+            mach64->rp.system_table = v;
+            if (mach64_ragepro_bm_enabled(mach64))
+                mach64_ragepro_system_master(mach64, v);
+            break;
+        default:
+            break;
+    }
+    return 1;
+}
+
+int
+mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
+{
+    uint32_t reg = addr & 0x3fc;
+
+    if (mach64->idct && (reg == 0x388 || reg == 0x38c)) {
+        mach64_wait_fifo_idle(mach64);
+        return mach64_idct_auth_read(mach64, reg, val);
+    }
+
+    if (!mach64_ragepro_blk1_reg(mach64, reg))
+        return 0;
+
+    if (reg <= RP1_MPP_DATA) {
+        *val = mach64_mpp_read(mach64, (reg - RP1_MPP_CONFIG) >> 2);
+        return 1;
+    }
+
+    if ((reg >= RP1_SETUP_FIRST) && (reg <= RP1_SETUP_LAST)) {
+        mach64_wait_fifo_idle(mach64);
+        if (!mach64_3d_setup_read(mach64, reg >> 2, val))
+            *val = mach64->rp.blk1[reg >> 2];
+        return 1;
+    }
+
+    switch (reg) {
+        case RP1_AGP_BASE:
+            *val = mach64->rp.agp_base;
+            break;
+        case RP1_AGP_CNTL:
+            *val = mach64->rp.agp_cntl;
+            break;
+        case RP1_GUI_CNTL:
+            *val = mach64->rp.gui_cntl;
+            break;
+        case RP1_GUI_CMDFIFO_DEBUG:
+        case RP1_GUI_CMDFIFO_DATA:
+            *val = 0;
+            break;
+        case RP1_BM_FRAME_BUF_OFFSET:
+            *val = mach64->rp.frame_buf_offset;
+            break;
+        case RP1_BM_SYSTEM_MEM_ADDR:
+            *val = mach64->rp.system_mem_addr;
+            break;
+        case RP1_BM_COMMAND:
+            *val = mach64->rp.command;
+            break;
+        case RP1_BM_STATUS:
+            *val = mach64->rp.status;
+            break;
+        case RP1_BM_GUI_TABLE:
+            *val = mach64->rp.gui_table;
+            break;
+        case RP1_BM_SYSTEM_TABLE:
+            *val = mach64->rp.system_table;
+            break;
+        default:
+            *val = mach64->rp.blk1[reg >> 2];
+            break;
+    }
+    return 1;
+}
+
+/*
+ * A GUI register write (block 0, 100h-3FFh) on its way to the engine. SRC_CNTL
+ * is followed here, ahead of the FIFO, for the bus master's settings; with
+ * SRC_BM_ENABLE and BUS_MASTER_OP 3 a DST_WIDTH or DST_HEIGHT_WIDTH write
+ * starts the GUI master (8.10.4 step 10) instead of a blit. BM_GUI_TABLE_CMD
+ * is block 1's BM_GUI_TABLE at a block 0 address. Returns 1 when the write
+ * goes no further.
+ */
+int
+mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
+{
+    uint32_t reg   = addr & 0x3fc;
+    int      bytes = (type == FIFO_WRITE_DWORD) ? 4 : ((type == FIFO_WRITE_WORD) ? 2 : 1);
+    unsigned shift = (addr & 3) * 8;
+    uint32_t mask  = (bytes >= 4) ? 0xffffffff : (((1u << (bytes * 8)) - 1) << shift);
+    int      done  = ((addr & 3) + bytes) >= 4;
+
+    if (mach64->rp.wlog > 0) {
+        mach64->rp.wlog--;
+        pclog("Rage Pro write: %03X = %08X (%d)%s\n", addr & 0x3ff, val, bytes, mach64->rp.running ? " BM" : "");
+    }
+
+    switch (reg) {
+        case RP0_SRC_CNTL:
+            mach64->rp.src_cntl = (mach64->rp.src_cntl & ~mask) | ((val << shift) & mask);
+            return 0;
+        case RP0_DP_SET_GUI_ENGINE:
+            /* Its 27:24 are SRC_CNTL's 11:8: BUS_MASTER_OP, SRC_BM_ENABLE
+               and SRC_BM_SYNC (the LT Pro's layout of the register). */
+            if (done) {
+                uint32_t v = (mach64->rp.dp_set_gui_engine & ~mask) | ((val << shift) & mask);
+
+                mach64->rp.dp_set_gui_engine = v;
+                mach64->rp.src_cntl          = (mach64->rp.src_cntl & ~0xf00) | ((((v >> 24) & 3) << SRC_BM_OP_SHIFT) | (((v >> 26) & 1) << 8) | (((v >> 27) & 1) << 9));
+            } else
+                mach64->rp.dp_set_gui_engine = (mach64->rp.dp_set_gui_engine & ~mask) | ((val << shift) & mask);
+            return 0;
+        case RP0_BM_GUI_TABLE_CMD:
+            mach64->rp.blk1[RP1_BM_GUI_TABLE >> 2] = (mach64->rp.blk1[RP1_BM_GUI_TABLE >> 2] & ~mask) | ((val << shift) & mask);
+            if (done)
+                mach64->rp.gui_table = mach64->rp.blk1[RP1_BM_GUI_TABLE >> 2] & ~0x0c;
+            return 1;
+        case RP0_BM_HOSTDATA:
+        case RP0_BM_ADDR:
+            /* The bus master's own ports: the CPU has nothing to send there. */
+            return 1;
+        case RP0_DST_WIDTH:
+        case RP0_DST_HEIGHT_WIDTH:
+            if (!done || mach64->rp.running)
+                return 0;
+            if (!(mach64->rp.src_cntl & SRC_BM_ENABLE) || !mach64_ragepro_bm_enabled(mach64))
+                return 0;
+            switch ((mach64->rp.src_cntl >> SRC_BM_OP_SHIFT) & 3) {
+                case SRC_BM_OP_TO_FB:
+                    mach64_ragepro_gui_copy(mach64, 0);
+                    return 1;
+                case SRC_BM_OP_TO_HOST:
+                    mach64_ragepro_gui_copy(mach64, 1);
+                    return 1;
+                case SRC_BM_OP_TO_REG:
+                    mach64_ragepro_gui_master(mach64);
+                    return 1;
+                default:
+                    /* 2, foreground register to system memory: not done. */
+                    return 0;
+            }
+        default:
+            return 0;
+    }
+}
+
+/* The bus master and the setup engine, to the log. */
+void
+mach64_ragepro_dump(mach64_t *mach64)
+{
+    pclog("Rage Pro: PCI %04X, AGP_BASE %08X AGP_CNTL %08X, AGP command %02X%02X%02X%02X\n", mach64->pci_id, mach64->rp.agp_base,
+          mach64->rp.agp_cntl, mach64->pci_regs[0x5b], mach64->pci_regs[0x5a], mach64->pci_regs[0x59], mach64->pci_regs[0x58]);
+    pclog("Rage Pro: SRC_CNTL %08X BUS_CNTL %08X BM_GUI_TABLE %08X BM_SYSTEM_TABLE %08X, %llu descriptors run\n", mach64->rp.src_cntl,
+          mach64->bus_cntl, mach64->rp.gui_table, mach64->rp.system_table, (unsigned long long) mach64->rp.descriptors);
+    pclog("Rage Pro: last descriptor %08X %08X %08X %08X, packet %d left at %03X\n", mach64->rp.frame_buf_offset,
+          mach64->rp.system_mem_addr, mach64->rp.command, mach64->rp.status, mach64->rp.pkt_count, mach64->rp.pkt_reg);
+    pclog("Rage Pro 2D: busy %d host %d op %d DP_SRC %08X DP_MIX %08X SRC_CNTL %08X DST_CNTL %08X DST_Y_X %08X DST_HEIGHT_WIDTH %08X "
+          "DP_SET_GUI_ENGINE %08X FIFO %d/%d blitter %d\n",
+          mach64->accel.busy, mach64->accel.source_host, mach64->accel.op, mach64->dp_src, mach64->dp_mix, mach64->src_cntl, mach64->dst_cntl,
+          mach64->dst_y_x, mach64->dst_height_width, mach64->dp_set_gui_engine, (int) mach64->fifo_read_idx, (int) mach64->fifo_write_idx,
+          (int) mach64->blitter_busy);
+    pclog("Rage Pro: GUI_STAT %08X FIFO_STAT %08X\n", mach64_ext_readl(0x738, mach64), mach64_ext_readl(0x710, mach64));
+    {
+        char pll[64 * 3 + 1];
+
+        for (int i = 0; i < 64; i++)
+            sprintf(&pll[i * 3], " %02X", mach64->pll_regs[i]);
+        pclog("Rage Pro: PLL%s\n", pll);
+        pclog("Rage Pro: CLOCK_CNTL %08X MEM_CNTL %08X pixel clocks %.0f %.0f %.0f %.0f Hz\n", mach64->clock_cntl, mach64->mem_cntl,
+              mach64->pll_freq[0], mach64->pll_freq[1], mach64->pll_freq[2], mach64->pll_freq[3]);
+        if (mach64->chip->lcd_regs)
+            pclog("Rage XL/LT: CONFIG_STAT1 %02X%02X%02X%02X LCD_INDEX %02X, LCD 0-9 %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X\n",
+                  mach64->gtb_regs[0x97], mach64->gtb_regs[0x96], mach64->gtb_regs[0x95], mach64->gtb_regs[0x94], mach64->gtb_regs[0xa4],
+                  mach64->lcd_regs[0], mach64->lcd_regs[1], mach64->lcd_regs[2], mach64->lcd_regs[3], mach64->lcd_regs[4],
+                  mach64->lcd_regs[5], mach64->lcd_regs[6], mach64->lcd_regs[7], mach64->lcd_regs[8], mach64->lcd_regs[9]);
+    }
+    mach64_3d_ragepro_dump(mach64);
+}
