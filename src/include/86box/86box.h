@@ -322,6 +322,9 @@ extern void pclog_toggle_suppr(void);
 extern void pclog(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));
 /* Optional per-line log callback for UI consumers (e.g. OSD log viewer). */
 extern void (*pclog_hook)(const char *line);
+/* Called as a key goes down or a mouse button is pressed, on the thread
+   that sends it: where the UI's lag meter starts timing (NULL for none) */
+extern void (*input_press_hook)(void);
 extern void always_log(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));
 extern void fatal(const char *fmt, ...) __attribute__ ((noreturn, format (printf, 1, 2)));
 extern void warning(const char *fmt, ...) __attribute__ ((format (printf, 1, 2)));

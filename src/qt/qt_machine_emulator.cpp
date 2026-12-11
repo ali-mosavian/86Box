@@ -16,11 +16,15 @@
 #include "qt_machine_emulator.hpp"
 
 #include "qt_machine_appsettings.hpp"
+#include "qt_machine_graphics.hpp"
+#include "qt_machine_lagmeter.hpp"
+#include "qt_quick_lagmeter.hpp"
 
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QScreen>
 #include <QUrl>
 
@@ -223,7 +227,7 @@ EmulatorScreen::refresh()
     const QString shape = known ? QStringLiteral("%1:%2").arg(monitor.mon_device_aspect_x).arg(monitor.mon_device_aspect_y) : QString();
     const Shape   kept  = force_43 ? Tube : ((force_device_aspect && known) ? Monitor : AsDrawn);
     showPicture(video_filter_method > 0, kept, shape);
-    showFramesPerSecond(std::max(video_framerate, 0));
+    showFrames(std::max(video_framerate, 0), MachineGraphics::drawsAtOnce(QQuickWindow::graphicsApi(), video_vsync));
 
     switch (vid_resize) {
         case 0:
@@ -356,6 +360,8 @@ EmulatorMachine::EmulatorMachine(EmulatorMessages *messages, QObject *parent)
     wasFast    = fastForward();
 
     addScreen(0);
+    if (LagMeter *meter = LagMeter::active())
+        new LagReporter(meter, frames(0), this);
 
     connect(mouseParts, &MachineMouse::capturedChanged, this, [this] {
         if (mouseParts->captured())

@@ -8,7 +8,7 @@
  *
  *          Tests of how a machine's windows draw by its renderer
  *          settings: the graphics API each renderer asks for, what it
- *          falls back to, and the swap interval VSync sets.
+ *          falls back to, and what turns VSync off.
  *
  * Authors: Ali Mosavian
  *
@@ -19,6 +19,9 @@
 #include "qt_machine_graphics.hpp"
 
 #include <QSurfaceFormat>
+
+#include <optional>
+#include <vector>
 
 using MachineGraphics::Api;
 
@@ -40,6 +43,30 @@ every(Api)
     return true;
 }
 
+/* Qt's settings for when a window's update comes */
+const char *const updateWaits[] = { "QT_QPA_UPDATE_IDLE_TIME", "QT_D3D_NO_VBLANK_THREAD" };
+
+/* Puts them back as they were */
+class UpdateWaitsKept {
+public:
+    UpdateWaitsKept()
+    {
+        for (const char *name : updateWaits)
+            kept.push_back(qEnvironmentVariableIsSet(name) ? std::optional<QByteArray>(qgetenv(name)) : std::nullopt);
+    }
+    ~UpdateWaitsKept()
+    {
+        for (size_t i = 0; i < kept.size(); ++i) {
+            if (kept[i])
+                qputenv(updateWaits[i], *kept[i]);
+            else
+                qunsetenv(updateWaits[i]);
+        }
+    }
+
+private:
+    std::vector<std::optional<QByteArray>> kept;
+};
 }
 
 TEST(MachineGraphics, EachRendererAsksForItsOwnApi)
@@ -86,7 +113,8 @@ TEST(MachineGraphics, OpenGLBeforeTwoIsNotEnough)
 /* Each window starts with the swap interval: 1 waits for the display */
 TEST(MachineGraphics, VSyncIsTheSwapInterval)
 {
-    const QSurfaceFormat before = QSurfaceFormat::defaultFormat();
+    const UpdateWaitsKept kept;
+    const QSurfaceFormat  before = QSurfaceFormat::defaultFormat();
     MachineGraphics::apply(QSGRendererInterface::Software, true, -1);
     EXPECT_EQ(QSurfaceFormat::defaultFormat().swapInterval(), 1);
     MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
@@ -94,9 +122,10 @@ TEST(MachineGraphics, VSyncIsTheSwapInterval)
     QSurfaceFormat::setDefaultFormat(before);
 }
 
-/* On macOS, a window drawn with Metal or Vulkan with VSync off drew a few
-   frames and stopped: Qt Quick redraws it on the display's refresh alone */
-TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
+/* On macOS, a window drawn with Metal or Vulkan with a swap interval of 0
+   drew a few frames and stopped: Qt Quick redraws it on the display's
+   refresh alone */
+TEST(MachineGraphics, MetalLayersOnMacOSKeepTheSwapInterval)
 {
     using MachineGraphics::System;
     for (const Api api : { QSGRendererInterface::Metal, QSGRendererInterface::Vulkan })
@@ -108,4 +137,60 @@ TEST(MachineGraphics, MetalLayersOnMacOSAlwaysWaitForTheDisplay)
             EXPECT_EQ(MachineGraphics::swapInterval(api, false, system), 0) << int(api);
     }
     EXPECT_EQ(MachineGraphics::swapInterval(QSGRendererInterface::OpenGL, true, System::MacOS), 1);
+}
+
+/* On macOS, a Metal window with VSync off still held each frame for the
+   display's refresh, up to three of them: about 47 ms from the emulator to
+   the screen, against 12 ms when its layer shows them at once */
+TEST(MachineGraphics, MetalOnMacOSSkipsVSyncInItsLayer)
+{
+    using MachineGraphics::System;
+    using MachineGraphics::VSyncOff;
+    EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Metal, System::MacOS), VSyncOff::ByMetalLayer);
+    EXPECT_TRUE(MachineGraphics::canSkipVSync(QSGRendererInterface::Metal, System::MacOS));
+    EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Vulkan, System::MacOS), VSyncOff::Never);
+    EXPECT_FALSE(MachineGraphics::canSkipVSync(QSGRendererInterface::Vulkan, System::MacOS));
+    for (const System system : { System::Windows, System::Other })
+        EXPECT_EQ(MachineGraphics::vsyncOff(QSGRendererInterface::Metal, system), VSyncOff::BySwapInterval);
+}
+
+/* With VSync off a new frame was still drawn at the window's next update: on
+   the display's refresh for a Metal window on macOS, about 7 ms after the
+   emulator made it. Only there does the screen send the update itself;
+   elsewhere Qt's own comes at once (VSyncOffSendsQtsUpdatesAtOnce), and
+   another beside it drew each frame twice. */
+TEST(MachineGraphics, OnlyMetalOnMacOSSendsEachFramesUpdateAtOnce)
+{
+    using MachineGraphics::System;
+    EXPECT_TRUE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Metal, false, System::MacOS));
+    EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Metal, true, System::MacOS));
+    /* Vulkan on macOS always waits for the display */
+    EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::Vulkan, false, System::MacOS));
+    for (const System system : { System::Windows, System::MacOS, System::Other }) {
+        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, false, system)) << int(system);
+        EXPECT_FALSE(MachineGraphics::drawsAtOnce(QSGRendererInterface::OpenGL, true, system)) << int(system);
+    }
+}
+
+/* With VSync off, Qt still put each window's update off 5 ms, and on
+   Windows until Direct3D's vertical blank */
+TEST(MachineGraphics, VSyncOffSendsQtsUpdatesAtOnce)
+{
+    const UpdateWaitsKept kept;
+    const QSurfaceFormat  before = QSurfaceFormat::defaultFormat();
+    for (const char *name : updateWaits)
+        qunsetenv(name);
+    MachineGraphics::apply(QSGRendererInterface::Software, true, -1);
+    EXPECT_FALSE(qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME"));
+    EXPECT_FALSE(qEnvironmentVariableIsSet("QT_D3D_NO_VBLANK_THREAD"));
+
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_EQ(qgetenv("QT_QPA_UPDATE_IDLE_TIME"), QByteArray("0"));
+    EXPECT_EQ(qgetenv("QT_D3D_NO_VBLANK_THREAD"), QByteArray("1"));
+
+    /* A developer's own setting stays */
+    qputenv("QT_QPA_UPDATE_IDLE_TIME", "3");
+    MachineGraphics::apply(QSGRendererInterface::Software, false, -1);
+    EXPECT_EQ(qgetenv("QT_QPA_UPDATE_IDLE_TIME"), QByteArray("3"));
+    QSurfaceFormat::setDefaultFormat(before);
 }

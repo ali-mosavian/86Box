@@ -15,6 +15,8 @@
  */
 #include "qt_machine_frames.hpp"
 
+#include "qt_quick_lagmeter.hpp"
+
 extern "C" {
 #include <86box/86box.h>
 #include <86box/video.h>
@@ -44,8 +46,15 @@ MonitorFrames::blit(int x, int y, int width, int height)
     if (monitors[index].mon_screenshots_raw)
         video_screenshot_monitor(reinterpret_cast<uint32_t *>(frame.bits()), 0, 0, int(frame.bytesPerLine() / sizeof(uint32_t)), index);
 
+    /* What the lag meter watches is read before the frame goes */
+    LagMeter               *meter = LagMeter::active();
+    const bool              timed = meter && meter->watches(this);
+    const LagMeter::Samples shows = timed ? LagMeter::samples(frame) : LagMeter::Samples {};
+
     video_blit_complete_monitor(index);
-    publish();
+    const quint64 number = publish();
+    if (timed)
+        meter->published(number, LagMeter::now(), shows);
 }
 
 void

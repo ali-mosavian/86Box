@@ -78,6 +78,9 @@ class MachineScreen : public QObject {
     Q_PROPERTY(QString monitorShape READ monitorShape NOTIFY pictureChanged)
     /* At most this many new frames a second, or 0 for each as it comes */
     Q_PROPERTY(int framesPerSecond READ framesPerSecond NOTIFY pictureChanged)
+    /* Whether a new frame is drawn as soon as it comes, not at the window's
+       next update: with VSync off */
+    Q_PROPERTY(bool drawsAtOnce READ drawsAtOnce NOTIFY pictureChanged)
     /* Its refresh rate in words, such as "50 Hz", or "Monitor asleep" while
        the machine blanks it */
     Q_PROPERTY(QString rate READ rate NOTIFY rateChanged)
@@ -135,6 +138,7 @@ public:
     Shape           shape() const { return shapeMode; }
     QString         monitorShape() const { return monitorShapeText; }
     int             framesPerSecond() const { return perSecond; }
+    bool            drawsAtOnce() const { return atOnce; }
     /* These only keep what they are given; the app applies it too */
     virtual void setSmooth(bool smooth);
     virtual void setShape(Shape shape);
@@ -156,7 +160,7 @@ public:
     void setRate(const QString &rate);
     void showSizing(Sizing sizing, int scale, const QSize &exactSize, bool resizable);
     void showPicture(bool smooth, Shape shape, const QString &monitorShape);
-    void showFramesPerSecond(int framesPerSecond);
+    void showFrames(int framesPerSecond, bool drawsAtOnce);
 
 signals:
     void cardChanged();
@@ -207,6 +211,7 @@ private:
     Shape           shapeMode   = Tube;
     QString         monitorShapeText;
     int             perSecond = 0;
+    bool            atOnce    = false;
 };
 
 /* The running machine. Each setting is a property; each action an

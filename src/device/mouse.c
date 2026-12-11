@@ -635,6 +635,9 @@ mouse_subtract_w(int *delta_w, int min, int max, int invert)
 void
 mouse_set_buttons_ex(int b)
 {
+    /* A button newly down is a press, for the lag meter */
+    if (input_press_hook && (b & ~ATOMIC_LOAD(*(mouse_input_mode >= 1 ? &tablet_buttons : &mouse_buttons))))
+        input_press_hook();
     if (mouse_input_mode >= 1)
         ATOMIC_STORE(tablet_pressed, ATOMIC_LOAD(tablet_pressed) | (b & ~ATOMIC_LOAD(tablet_buttons)));
     ATOMIC_STORE(*(mouse_input_mode >= 1 ? &tablet_buttons : &mouse_buttons), b);

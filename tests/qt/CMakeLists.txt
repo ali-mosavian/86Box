@@ -88,13 +88,13 @@ add_executable(machine_ui_tests machine_ui_main.cpp machine_screen_test.cpp mach
     machine_verite_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_veritedebug.cpp machine_scene_test.cpp
     machine_appsettings_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_appsettings.cpp
     machine_graphics_test.cpp ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_graphics.cpp machine_updates_menu_test.cpp
-    screen_effects_test.cpp machine_effects_panel_test.cpp
+    lag_meter_test.cpp screen_presents_test.cpp screen_effects_test.cpp machine_effects_panel_test.cpp
     ${CMAKE_SOURCE_DIR}/src/accel_defaults.c)
 # The emulator's messages read its headers
 target_include_directories(machine_ui_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
     ${CMAKE_BINARY_DIR}/src/include)
 set_target_properties(machine_ui_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
+target_link_libraries(machine_ui_tests PRIVATE bbquick bbquickplugin Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::Test GTest::gtest)
 add_test(NAME MachineUi.Base COMMAND machine_ui_tests --gtest_filter=-OtherScreenPlaceTest.*)
 set_tests_properties(MachineUi.Base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 # Another screen's window beside the machine's needs room for both: a wider
@@ -103,6 +103,19 @@ add_test(NAME MachineUi.OtherScreens COMMAND machine_ui_tests --gtest_filter=Oth
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(MachineUi.OtherScreens PROPERTIES ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen:configfile=wide-screen.json;QT_QUICK_BACKEND=software")
+# VSync on macOS for windows drawn with Metal: in the layer, on this Mac's
+# own display
+if(APPLE)
+    set(metal_layer ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_metallayer.mm)
+    target_sources(machine_ui_tests PRIVATE ${metal_layer})
+    target_link_libraries(machine_ui_tests PRIVATE "-framework QuartzCore")
+    add_executable(machine_metallayer_tests machine_metallayer_test.mm ${CMAKE_SOURCE_DIR}/src/qt/qt_machine_graphics.cpp
+        ${metal_layer})
+    target_include_directories(machine_metallayer_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/qt ${CMAKE_SOURCE_DIR}/src/include
+        ${CMAKE_BINARY_DIR}/src/include)
+    target_link_libraries(machine_metallayer_tests PRIVATE Qt6::Gui Qt6::Quick Qt6::Test GTest::gtest "-framework QuartzCore")
+    add_test(NAME MachineUi.MetalLayer COMMAND machine_metallayer_tests)
+endif()
 
 # The machine's own media changes, through the drive descriptors, on
 # stand-in drives

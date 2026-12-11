@@ -24,9 +24,16 @@
 #include <cmath>
 #include <memory>
 
+#include "qt_quick_lagmeter.hpp"
 #include "qt_quick_screenpipeline.hpp"
+#include "qt_quick_screenpresents.hpp"
+#include "qt_quick_windowupdate.hpp"
 
 namespace {
+
+/* How long a new frame is held at most while the screen has yet to show the
+   last, in milliseconds: three refreshes of a 60 Hz display */
+constexpr int heldAtMost = 50;
 
 /* The node that draws the picture: it owns the pipeline, so both go
    together on the render thread. A transform node, as the software
@@ -56,6 +63,9 @@ GuestScreen::GuestScreen(QQuickItem *parent)
     clock.start();
     paceTimer.setSingleShot(true);
     connect(&paceTimer, &QTimer::timeout, this, &GuestScreen::showFrame);
+    heldFrame.setSingleShot(true);
+    heldFrame.setInterval(heldAtMost);
+    connect(&heldFrame, &QTimer::timeout, this, &GuestScreen::drawFrame);
 }
 
 void
@@ -65,6 +75,15 @@ GuestScreen::setFramesPerSecond(int framesPerSecond)
         return;
     pace.setFramesPerSecond(framesPerSecond);
     emit framesPerSecondChanged();
+}
+
+void
+GuestScreen::setDrawsAtOnce(bool drawsAtOnce)
+{
+    if (atOnce == drawsAtOnce)
+        return;
+    atOnce = drawsAtOnce;
+    emit drawsAtOnceChanged();
 }
 
 void
@@ -80,8 +99,50 @@ GuestScreen::frameArrived()
 void
 GuestScreen::showFrame()
 {
+    if (LagMeter *meter = LagMeter::active(); meter && window() && meter->watches(frames))
+        meter->watchWindow(window());
+    /* While the screen has yet to show the last frame, new ones are held
+       and the newest is drawn as it catches up: drawn at once or at the
+       window's own update, frames would queue for a busy display. Should
+       the system never tell, the newest is drawn after a while anyway. */
+    if (atOnce && screenBehind()) {
+        if (!heldFrame.isActive())
+            heldFrame.start();
+        return;
+    }
+    drawFrame();
+}
+
+void
+GuestScreen::drawFrame()
+{
+    heldFrame.stop();
     pace.shown(clock.elapsed());
     update();
+    if (atOnce)
+        WindowUpdate::sendNow(window());
+}
+
+bool
+GuestScreen::screenBehind()
+{
+    QQuickWindow *shownIn = window();
+    if (!shownIn)
+        return false;
+    if (!presents || (presents->parent() != shownIn)) {
+        if (presents)
+            disconnect(presents, nullptr, this, nullptr);
+        presents = ScreenPresents::of(shownIn);
+        connect(presents, &ScreenPresents::caughtUp, this, &GuestScreen::screenCaughtUp);
+    }
+    return presents->behind();
+}
+
+void
+GuestScreen::screenCaughtUp()
+{
+    if (heldFrame.isActive())
+        drawFrame();
 }
 
 void
@@ -227,7 +288,8 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     if (!node)
         node = new ScreenNode(window());
 
-    const QImage frame  = frames->frame();
+    quint64      number = 0;
+    const QImage frame  = frames->frame(&number);
     const bool   fresh  = !frame.isNull() && frame.cacheKey() != node->shown;
     const QRectF placed = frame.isNull() ? picture : placeFrame(frame.size());
     const qreal  ratio  = pixelRatio();
@@ -237,8 +299,11 @@ GuestScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
        be read here; what kept them from showing goes back to it */
     node->pipeline->setEffects(screenEffects ? screenEffects->chain() : EffectChain());
     node->pipeline->prepare(window(), fresh ? frame : QImage(), target, smooth());
-    if (fresh)
+    if (fresh) {
         node->shown = frame.cacheKey();
+        if (LagMeter *meter = LagMeter::active(); meter && meter->watches(frames))
+            meter->taken(number, LagMeter::now());
+    }
     const QHash<QString, QString> problems = node->pipeline->takeProblems();
     if (!problems.isEmpty()) {
         QMetaObject::invokeMethod(

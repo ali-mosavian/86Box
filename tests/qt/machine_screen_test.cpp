@@ -23,12 +23,14 @@
 #include "qt_quick_guestinput.hpp"
 #include "qt_quick_guestscreen.hpp"
 #include "qt_quick_screenfit.hpp"
+#include "qt_quick_screenpresents.hpp"
 
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QTest>
 #include <QThread>
+#include <qpa/qplatformwindow.h>
 
 #include <atomic>
 #include <memory>
@@ -132,6 +134,20 @@ TEST(FrameSource, PublishedFrameIsTheNewest)
     EXPECT_EQ(resized, 2);
 }
 
+/* The lag meter follows each frame by its number */
+TEST(FrameSource, NumbersFramesAsPublished)
+{
+    PaintedFrames frames;
+    quint64       number = 99;
+    frames.frame(&number);
+    EXPECT_EQ(number, 0u);
+    frames.draw({ 8, 8 }, qRgb(1, 1, 1));
+    frames.draw({ 8, 8 }, qRgb(2, 2, 2));
+    const QImage frame = frames.frame(&number);
+    EXPECT_EQ(number, 2u);
+    EXPECT_EQ(frame.pixel(1, 1), qRgb(2, 2, 2));
+}
+
 TEST(FrameSource, SaysFrameReadyOnceUntilTaken)
 {
     PaintedFrames frames;
@@ -224,6 +240,12 @@ protected:
         shot = window.grabWindow();
     }
 
+    /* Until the window has no update waiting, as the first frame leaves one */
+    bool noUpdateWaiting()
+    {
+        return QTest::qWaitFor([this] { return !window.handle()->hasPendingUpdateRequest(); }, 1000);
+    }
+
     QQuickWindow  window;
     GuestScreen  *screen = nullptr;
     PaintedFrames frames;
@@ -309,6 +331,87 @@ TEST_F(GuestScreenTest, PassesThePointerInPictureTerms)
     EXPECT_DOUBLE_EQ(press->position.x(), 0.25);
     EXPECT_DOUBLE_EQ(press->position.y(), 0.25);
     EXPECT_NE(input.last(GuestPointer::Release), nullptr);
+}
+
+/* Counts the update requests a window gets */
+class UpdateRequests : public QObject {
+public:
+    explicit UpdateRequests(QWindow *window) { window->installEventFilter(this); }
+
+    int count = 0;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::UpdateRequest)
+            count++;
+        return false;
+    }
+};
+
+/* Qt draws an item's change at its window's next update, which with VSync
+   off still comes on the display's refresh for a Metal window on macOS; a
+   screen drawn at once sends that update now. Sending another one beside it
+   drew each frame twice, as the update Qt kept waiting came too. */
+TEST_F(GuestScreenTest, SendsTheWindowsUpdateForANewFrameAtOnceWhenAsked)
+{
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    /* The frame comes, and its update with it */
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 1);
+    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+/* With VSync off, a busy Mac's display showed a Metal window's frames in
+   order at each refresh, three or four deep: about 72 ms from the emulator
+   to the screen. A frame drawn at the window's own update while the last
+   one waited still queued, about 47 ms. A screen drawn at once holds new
+   frames while the last one waits, and draws the newest as the screen
+   catches up. */
+TEST_F(GuestScreenTest, HoldsNewFramesWhileTheLastWaitsForTheScreen)
+{
+    ASSERT_TRUE(noUpdateWaiting());
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    const ScreenPresents::Shown onItsWay = ScreenPresents::of(&window)->drawing();
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 0);
+    EXPECT_FALSE(window.handle()->hasPendingUpdateRequest());
+    onItsWay(5000);
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 1);
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+/* Should the system never say the last frame reached the screen, the screen
+   would stop changing */
+TEST_F(GuestScreenTest, DrawsAHeldFrameAnywayIfTheScreenNeverTells)
+{
+    ASSERT_TRUE(noUpdateWaiting());
+    UpdateRequests requests(&window);
+    screen->setDrawsAtOnce(true);
+    /* A frame on its way, never told of */
+    ScreenPresents::of(&window)->drawing();
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    EXPECT_TRUE(QTest::qWaitFor([&] { return requests.count > 0; }, 1000));
+    settle();
+    EXPECT_EQ(QColor(shot.pixel(200, 150)), QColor(Qt::blue));
+}
+
+TEST_F(GuestScreenTest, LeavesANewFrameToTheWindowsNextUpdateOtherwise)
+{
+    UpdateRequests requests(&window);
+    frames.draw({ 200, 100 }, qRgb(0, 0, 255));
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(requests.count, 0);
+    EXPECT_TRUE(window.handle()->hasPendingUpdateRequest());
 }
 
 TEST(FramePace, ShowsEachFrameAsItComesWithoutAPace)
