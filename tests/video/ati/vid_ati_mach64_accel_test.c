@@ -273,35 +273,35 @@ vram_write(mach64_t *mach64, int bpp, uint32_t addr, uint32_t val)
  * regions, the left and right halves or the center and the rest.
  */
 typedef struct key_case_t {
-    const char *name;
-    int         bpp;
-    int         halves;
-    uint32_t    cmp_cntl; /* CLR_CMP_CNTL */
-    uint32_t    cmp_msk;  /* CLR_CMP_MSK */
-    uint32_t    cmp_clr;  /* CLR_CMP_CLR */
-    uint32_t    src[2];   /* in each region */
-    uint32_t    dst[2];
-    uint32_t    result[2]; /* the destination afterwards */
-    const mach64_chip_t *chip; /* the Rage II+ when NULL */
+    const char          *name;
+    int                  bpp;
+    int                  halves;
+    uint32_t             cmp_cntl; /* CLR_CMP_CNTL */
+    uint32_t             cmp_msk;  /* CLR_CMP_MSK */
+    uint32_t             cmp_clr;  /* CLR_CMP_CLR */
+    uint32_t             src[2];   /* in each region */
+    uint32_t             dst[2];
+    uint32_t             result[2]; /* the destination afterwards */
+    const mach64_chip_t *chip;      /* the Rage II+ when NULL */
 } key_case_t;
 
 static const key_case_t key_cases[] = {
-    { "source equal",                  32, 0, 0x01000005, 0xffffffff, 0x00ff00ff, { 0x0000ff00, 0x00ff00ff }, { 0x000000ff, 0x000000ff }, { 0x0000ff00, 0x000000ff } },
-    { "source equal, 8 bpp",           8,  0, 0x01000005, 0xffffffff, 0x05,       { 0x02, 0x05 },             { 0x04, 0x04 },             { 0x02, 0x04 }             },
-    { "destination not equal, 8 bpp",  8,  0, 0x00000004, 0xffffffff, 0x00,       { 0x01, 0x01 },             { 0x00, 0x04 },             { 0x01, 0x04 }             },
-    { "source equal, 16 bpp",          16, 0, 0x01000005, 0xffffffff, 0x7c1f,     { 0x03e0, 0x7c1f },         { 0x001f, 0x001f },         { 0x03e0, 0x001f }         },
-    { "destination not equal, 16 bpp", 16, 0, 0x00000004, 0xffffffff, 0x03e0,     { 0x7c00, 0x7c00 },         { 0x03e0, 0x001f },         { 0x7c00, 0x001f }         },
-    { "source not equal, masked",      32, 1, 0x01000004, 0x00ffffff, 0x000000ff, { 0xa50000ff, 0x00ff0000 }, { 0x000000ff, 0x000000ff }, { 0xa50000ff, 0x000000ff } },
-    { "false",                         32, 1, 0x00000000, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
-    { "true",                          32, 1, 0x00000001, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x00ff0000 } },
-    { "destination equal",             32, 1, 0x00000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
+    { "source equal", 32, 0, 0x01000005, 0xffffffff, 0x00ff00ff, { 0x0000ff00, 0x00ff00ff }, { 0x000000ff, 0x000000ff }, { 0x0000ff00, 0x000000ff } },
+    { "source equal, 8 bpp", 8, 0, 0x01000005, 0xffffffff, 0x05, { 0x02, 0x05 }, { 0x04, 0x04 }, { 0x02, 0x04 } },
+    { "destination not equal, 8 bpp", 8, 0, 0x00000004, 0xffffffff, 0x00, { 0x01, 0x01 }, { 0x00, 0x04 }, { 0x01, 0x04 } },
+    { "source equal, 16 bpp", 16, 0, 0x01000005, 0xffffffff, 0x7c1f, { 0x03e0, 0x7c1f }, { 0x001f, 0x001f }, { 0x03e0, 0x001f } },
+    { "destination not equal, 16 bpp", 16, 0, 0x00000004, 0xffffffff, 0x03e0, { 0x7c00, 0x7c00 }, { 0x03e0, 0x001f }, { 0x7c00, 0x001f } },
+    { "source not equal, masked", 32, 1, 0x01000004, 0x00ffffff, 0x000000ff, { 0xa50000ff, 0x00ff0000 }, { 0x000000ff, 0x000000ff }, { 0xa50000ff, 0x000000ff } },
+    { "false", 32, 1, 0x00000000, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
+    { "true", 32, 1, 0x00000001, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x00ff0000 } },
+    { "destination equal", 32, 1, 0x00000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
     { "destination not equal, masked", 32, 1, 0x00000004, 0x00ffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0xa50000ff, 0x00ff0000 }, { 0x0000ff00, 0x00ff0000 } },
     /* CLR_CMP_SRC is 2 bits from the 3D Rage on (RRG-G02700 4-100): 2 keys
        on the texel or scaler source, which a 2D pixel lacks, and 3 is
        reserved. The VT has bit 24 alone. */
-    { "texel source",                  32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
-    { "reserved source",               32, 1, 0x03000005, 0xffffffff, 0x000000ff, { 0x000000ff, 0x0000ff00 }, { 0x00ff0000, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
-    { "VT: bit 25 is not the source",  32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 }, &mach64vt_chip }
+    { "texel source", 32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
+    { "reserved source", 32, 1, 0x03000005, 0xffffffff, 0x000000ff, { 0x000000ff, 0x0000ff00 }, { 0x00ff0000, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
+    { "VT: bit 25 is not the source", 32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 }, &mach64vt_chip }
 };
 
 typedef struct key_blit_t {
@@ -831,9 +831,9 @@ overlay_tests(void)
         const mach64_chip_t *chip;
         const char          *name;
     } cards[] = {
-        { &mach64vt2_chip, "VT2" },
-        { &rage_chip, "3D Rage" },
-        { &rage2p_chip, "GT-B" }
+        { &mach64vt2_chip, "VT2"     },
+        { &rage_chip,      "3D Rage" },
+        { &rage2p_chip,    "GT-B"    }
     };
     static const uint32_t pairs[OVERLAY_W] = { 0x100000, 0x100000, 0x200000, 0x200000, 0x300000, 0x300000, 0x400000, 0x400000 };
     static const uint32_t quads[OVERLAY_W] = { 0x100000, 0x100000, 0x100000, 0x100000, 0x300000, 0x300000, 0x300000, 0x300000 };
@@ -1007,7 +1007,8 @@ static void
 extended_raw_format_fill(unsigned c, const mach64_chip_t *chip, unsigned fmt)
 {
     mach64_t *m     = card_create();
-    unsigned  bytes = fmt < 10 ? 1 : fmt == 15 ? 2 : 4;
+    unsigned  bytes = fmt < 10 ? 1 : fmt == 15 ? 2
+                                               : 4;
 
     m->chip = chip;
     memset(m->svga.vram, 0x7e, 64);
@@ -1040,8 +1041,8 @@ extended_raw_format_tests(void)
         const mach64_chip_t *chip;
         const unsigned      *formats;
     } chips[] = {
-        { &rage_chip, gt_formats },
-        { &rage2c_chip, gt_formats },
+        { &rage_chip,       gt_formats  },
+        { &rage2c_chip,     gt_formats  },
         { &ragepro_gb_chip, pro_formats },
     };
 
@@ -1187,7 +1188,10 @@ overlay_widen_tests(void)
     static const struct {
         const mach64_chip_t *chip;
         const char          *name;
-    } cards[] = { { &mach64vt2_chip, "VT2" }, { &rage2p_chip, "GT-B" } };
+    } cards[] = {
+        { &mach64vt2_chip, "VT2"  },
+        { &rage2p_chip,    "GT-B" }
+    };
 
     for (size_t c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++)
         for (size_t k = 0; k < (sizeof(cards) / sizeof(cards[0])); k++)
@@ -1277,7 +1281,11 @@ planar_overlay_tests(void)
         const mach64_chip_t *chip;
         const char          *name;
         int                  shows;
-    } cards[] = { { &ragexl_chip, "Rage XL", 1 }, { &ragepro_gb_chip, "Rage Pro", 1 }, { &mach64vt2_chip, "VT2", 0 } };
+    } cards[] = {
+        { &ragexl_chip,     "Rage XL",  1 },
+        { &ragepro_gb_chip, "Rage Pro", 1 },
+        { &mach64vt2_chip,  "VT2",      0 }
+    };
 
     for (size_t c = 0; c < sizeof(cards) / sizeof(cards[0]); c++)
         for (int format = 0x9; format <= 0xa; format++) {
@@ -1285,19 +1293,19 @@ planar_overlay_tests(void)
             bitmap_t *bitmap;
             mach64_t *m = overlay_card(cards[c].chip, &bitmap);
 
-            m->scaler_format                = format;
-            m->overlay_base                 = 0x100;
-            m->svga.overlay.pitch           = 8;
-            m->svga.overlay_latch.cur_xsize = 4;
-            m->scaler_height_width          = (4 << 16) | 8;
-            m->overlay_scale_cntl           = SCALE_REPLICATE;
-            m->overlay_scale_inc            = 0x10002000; /* every other line, so that a quarter's pitch shows */
-            m->overlay_key_cntl             = (cards[c].chip->overlay == MACH64_OVERLAY_GTB) ? 0x111 : 0x200;
+            m->scaler_format                          = format;
+            m->overlay_base                           = 0x100;
+            m->svga.overlay.pitch                     = 8;
+            m->svga.overlay_latch.cur_xsize           = 4;
+            m->scaler_height_width                    = (4 << 16) | 8;
+            m->overlay_scale_cntl                     = SCALE_REPLICATE;
+            m->overlay_scale_inc                      = 0x10002000; /* every other line, so that a quarter's pitch shows */
+            m->overlay_key_cntl                       = (cards[c].chip->overlay == MACH64_OVERLAY_GTB) ? 0x111 : 0x200;
             m->rp.blk1[RP1_SCALER_BUF0_OFFSET_U >> 2] = 0x1000;
             m->rp.blk1[RP1_SCALER_BUF0_OFFSET_V >> 2] = 0x2000;
             for (unsigned y = 0; y < 8; y++)
                 for (unsigned x = 0; x < 4; x++) {
-                    m->svga.vram[0x100 + y * 8 + x]                           = (uint8_t) (20 + y * 4 + x);
+                    m->svga.vram[0x100 + y * 8 + x]                          = (uint8_t) (20 + y * 4 + x);
                     m->svga.vram[0x1000 + (y >> sh) * (8 >> sh) + (x >> sh)] = (uint8_t) (80 + (x >> sh) * 10 + (y >> sh) * 8);
                     m->svga.vram[0x2000 + (y >> sh) * (8 >> sh) + (x >> sh)] = (uint8_t) (140 + (x >> sh) * 10 + (y >> sh) * 8);
                 }

@@ -18,24 +18,40 @@
 #include "../../../src/video/ati/vid_ati_mach64_idct.c"
 
 static unsigned failures;
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%d: %s\n", __LINE__, #c); failures++; } } while (0)
-void pclog(const char *fmt, ...) { (void) fmt; }
+#define CHECK(c)                                       \
+    do {                                               \
+        if (!(c)) {                                    \
+            fprintf(stderr, "%d: %s\n", __LINE__, #c); \
+            failures++;                                \
+        }                                              \
+    } while (0)
+void
+pclog(const char *fmt, ...)
+{
+    (void) fmt;
+}
 
-int main(void)
+int
+main(void)
 {
     static const uint32_t vectors[][2] = {
-        { 0x00000000u, 0x6711e308u }, { 0xffffffffu, 0xff9e9f65u },
-        { 0x12345678u, 0x9f4ece9du }, { 0x9e3779b9u, 0x54abc694u },
-        { 0x80000000u, 0x67b87225u }, { 0x01020304u, 0xe5e36fbeu }
+        { 0x00000000u, 0x6711e308u },
+        { 0xffffffffu, 0xff9e9f65u },
+        { 0x12345678u, 0x9f4ece9du },
+        { 0x9e3779b9u, 0x54abc694u },
+        { 0x80000000u, 0x67b87225u },
+        { 0x01020304u, 0xe5e36fbeu }
     };
-    mach64_t *m = calloc(1, sizeof(*m));
-    uint32_t value = 0, challenge = 0;
+    mach64_t *m     = calloc(1, sizeof(*m));
+    uint32_t  value = 0, challenge = 0;
     CHECK(m != NULL);
-    if (!m) return 1;
+    if (!m)
+        return 1;
     m->idct = mach64_idct_init();
     CHECK(m->idct != NULL);
-    if (!m->idct) return 1;
-    for (unsigned i = 0; i < sizeof(vectors)/sizeof(vectors[0]); i++)
+    if (!m->idct)
+        return 1;
+    for (unsigned i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++)
         CHECK(ati_mia_hash(vectors[i][0]) == vectors[i][1]);
     CHECK(mach64_idct_auth_read(m, IDCT_AUTH_STATUS, &value) && value == 8);
     mach64_idct_auth_write(m, IDCT_AUTH_STATUS, 4);
@@ -79,8 +95,8 @@ int main(void)
     mach64_idct_reset(m);
     mach64_idct_bm_write(m, IDCT_FIRST + 0x3c, 0x420);
     m->idct->mia.state = ATI_MIA_ARMED;
-    m->idct->mia.key = 0x12345678u;
-    m->rp.gui_cntl = 0;
+    m->idct->mia.key   = 0x12345678u;
+    m->rp.gui_cntl     = 0;
     mach64_idct_bm_write(m, IDCT_RUNS, 0x00ffffffu ^ (0x12345678u & 0x7f7f7f7fu));
     CHECK(m->idct->runs == 0x00ffffffu && m->idct->mia.key == ati_mia_step(0x12345678u));
     mach64_idct_bm_write(m, IDCT_LEVELS, 80u << 16);

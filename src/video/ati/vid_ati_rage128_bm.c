@@ -93,12 +93,12 @@
    bits [31:4], the direction in bit 0, and bit 3 set to mark the word as
    holding a start (a table at address 0 with trigger 0 is a valid start,
    so 0 alone cannot mean "none"). */
-#define BM_PEND_VALID 0x8u
+#define BM_PEND_VALID  0x8u
 
-#define BM_LOG_BLOCKED  (1u << 0)
-#define BM_LOG_REGS     (1u << 1)
-#define BM_LOG_CAP      (1u << 2)
-#define BM_LOG_FIRST    (1u << 3)
+#define BM_LOG_BLOCKED (1u << 0)
+#define BM_LOG_REGS    (1u << 1)
+#define BM_LOG_CAP     (1u << 2)
+#define BM_LOG_FIRST   (1u << 3)
 
 /* The bus master is one more outside reader and writer of video memory,
    as a guest CPU access through the linear aperture is: the gfx3d lane on

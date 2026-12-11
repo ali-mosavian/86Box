@@ -52,11 +52,12 @@
 
 #define QUADS 16
 
-static HANDLE             out;
-static IDirect3DDevice8  *dev;
-static DWORD              hold;
+static HANDLE            out;
+static IDirect3DDevice8 *dev;
+static DWORD             hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -64,7 +65,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -73,7 +75,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -85,7 +88,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static DWORD bits(float f)
+static DWORD
+bits(float f)
 {
     DWORD d;
     memcpy(&d, &f, 4);
@@ -98,9 +102,17 @@ static const D3DMATRIX up       = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.062
 
 /* Stream 0: position, normal, colour; stream 1: second position and normal. The blend case's one stream: position,
    weight, colour. */
-typedef struct { float p[3], n[3]; DWORD c; } first_t;
-typedef struct { float p[3], n[3]; } second_t;
-typedef struct { float p[3], w; DWORD c; } blended_t;
+typedef struct {
+    float p[3], n[3];
+    DWORD c;
+} first_t;
+typedef struct {
+    float p[3], n[3];
+} second_t;
+typedef struct {
+    float p[3], w;
+    DWORD c;
+} blended_t;
 
 static const DWORD tween_decl[] = {
     D3DVSD_STREAM(0),
@@ -124,7 +136,8 @@ static IDirect3DVertexBuffer8 *vb0, *vb1, *vbb;
 static DWORD                   tween_shader, blend_shader;
 
 /* Corner i of quad k's two triangles: 0 top left, 1 top right, 2 bottom left, 3 bottom right. */
-static void corner(int k, int i, float scale, float dx, float dy, float *p)
+static void
+corner(int k, int i, float scale, float dx, float dy, float *p)
 {
     static const int order[6] = { 0, 1, 2, 1, 3, 2 };
     const int        c        = order[i];
@@ -135,12 +148,14 @@ static void corner(int k, int i, float scale, float dx, float dy, float *p)
     p[2] = 0.5f;
 }
 
-static DWORD color(int k)
+static DWORD
+color(int k)
 {
     return 0xff000000 | ((DWORD) (k * 16) << 16) | ((DWORD) (255 - k * 16) << 8) | 0x80;
 }
 
-static HRESULT fill(void)
+static HRESULT
+fill(void)
 {
     first_t   *a;
     second_t  *b;
@@ -185,7 +200,8 @@ static HRESULT fill(void)
 }
 
 /* Marks the case, validates, clears, draws the quads and holds them. */
-static void draw(int phase, int n, const char *name, DWORD blend, float tween, int lit, int normalize)
+static void
+draw(int phase, int n, const char *name, DWORD blend, float tween, int lit, int normalize)
 {
     const DWORD marker = ((DWORD) phase << 19) | ((DWORD) n << 10);
     DWORD       i, passes = 0;
@@ -221,7 +237,8 @@ static void draw(int phase, int n, const char *name, DWORD blend, float tween, i
     }
 }
 
-static void worlds(const D3DMATRIX *w0, const D3DMATRIX *w1, const D3DMATRIX *view)
+static void
+worlds(const D3DMATRIX *w0, const D3DMATRIX *w1, const D3DMATRIX *view)
 {
     IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, (D3DMATRIX *) w0);
     IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD1, (D3DMATRIX *) w1);
@@ -285,8 +302,8 @@ void __stdcall start(void)
     pp.SwapEffect       = D3DSWAPEFFECT_FLIP;
     pp.hDeviceWindow    = window;
     pp.Windowed         = FALSE;
-    r = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                                &pp, &dev);
+    r                   = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING,
+                                                  &pp, &dev);
     say("CreateDevice 640x480 R5G6B5, hardware vertex processing %08lx\r\n", r);
     if (r || fill())
         goto done;
@@ -321,7 +338,7 @@ void __stdcall start(void)
     ZeroMemory(&light, sizeof(light));
     light.Type      = D3DLIGHT_DIRECTIONAL;
     light.Diffuse.r = light.Diffuse.g = light.Diffuse.b = light.Diffuse.a = 1;
-    light.Direction.x = -1;
+    light.Direction.x                                                     = -1;
     IDirect3DDevice8_SetLight(dev, 0, &light);
     IDirect3DDevice8_LightEnable(dev, 0, TRUE);
     worlds(&right, &identity, &identity);

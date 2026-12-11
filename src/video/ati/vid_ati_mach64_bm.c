@@ -107,10 +107,10 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
     uint32_t reg;
     /* Optional raw command capture for diagnosing decoder packet framing. */
     static FILE *trace;
-    static int trace_init, trace_count;
+    static int   trace_init, trace_count;
     if (!trace_init) {
         const char *path = getenv("MACH64_BM_TRACE");
-        trace_init = 1;
+        trace_init       = 1;
         if (path && *path)
             trace = fopen(path, "w");
     }
@@ -150,9 +150,7 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
            A00201E0 triplet header is also impossible as a clear run word
            or MPEG level pair, and allows recovery after a malformed tail.
            This recovery must not examine an authenticated ciphertext word. */
-        if (mach64->idct && !mach64_idct_authenticated(mach64) &&
-            (val == 0xa00201e0 || (mach64->rp.pkt_triplets == 0 &&
-             mach64->rp.pkt_reg == 0x1e0 && val == 0xc00001ef)))
+        if (mach64->idct && !mach64_idct_authenticated(mach64) && (val == 0xa00201e0 || (mach64->rp.pkt_triplets == 0 && mach64->rp.pkt_reg == 0x1e0 && val == 0xc00001ef)))
             mach64->rp.pkt_count = 0;
         if (!mach64->rp.pkt_count) {
             mach64_ragepro_bm_header(mach64, val);
@@ -203,9 +201,9 @@ mach64_ragepro_bm_count(uint32_t command)
 static void
 mach64_ragepro_bm_register_transfer(mach64_t *mach64)
 {
-    uint32_t count = mach64_ragepro_bm_count(mach64->rp.command);
+    uint32_t count  = mach64_ragepro_bm_count(mach64->rp.command);
     uint32_t target = mach64->rp.frame_buf_offset & 0x00ffffff;
-    uint8_t buf[4096];
+    uint8_t  buf[4096];
     if (!count)
         return;
     dma_bm_read(mach64->rp.system_mem_addr & ~3u, buf, (count + 3) & ~3u, 4);
@@ -227,9 +225,9 @@ mach64_ragepro_bm_register_transfer(mach64_t *mach64)
 void
 mach64_ragepro_gui_master(mach64_t *mach64)
 {
-    uint32_t size  = 16384u << (mach64->rp.gui_table & 3);
-    uint32_t base  = mach64->rp.gui_table & ~(size - 1);
-    uint32_t addr  = mach64->rp.gui_table & ~0x0f;
+    uint32_t size = 16384u << (mach64->rp.gui_table & 3);
+    uint32_t base = mach64->rp.gui_table & ~(size - 1);
+    uint32_t addr = mach64->rp.gui_table & ~0x0f;
     uint8_t  buf[4096];
     int      limit = size / 16;
 
@@ -242,8 +240,8 @@ mach64_ragepro_gui_master(mach64_t *mach64)
         int      eol;
 
         mach64_ragepro_bm_descriptor(mach64, addr);
-        addr                  = base | ((addr + 16) & (size - 1));
-        mach64->rp.gui_table  = addr | (mach64->rp.gui_table & 3);
+        addr                 = base | ((addr + 16) & (size - 1));
+        mach64->rp.gui_table = addr | (mach64->rp.gui_table & 3);
 
         count  = mach64_ragepro_bm_count(mach64->rp.command);
         target = mach64->rp.frame_buf_offset & 0x00ffffff;

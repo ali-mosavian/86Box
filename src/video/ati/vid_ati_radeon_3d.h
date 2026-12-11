@@ -168,7 +168,7 @@
 
 /* The packets' VF_CNTL and SE_VF_CNTL. */
 #define VF_PRIM_MASK  0x0000000f
-#define VF_WALK_SHIFT 4          /* 1 indices, 2 a vertex list, 3 the packet's own vertices */
+#define VF_WALK_SHIFT 4 /* 1 indices, 2 a vertex list, 3 the packet's own vertices */
 #define VF_WALK_IND   1
 #define VF_WALK_DATA  3
 #define VF_COLOR_RGBA 0x00000040 /* a packed colour's bytes R, G, B, A; else B, G, R, A */
@@ -200,9 +200,9 @@
 #define TXFILTER_BORDER_MODE 0x80000000 /* D3D's border: GL's clamps clamp to the border */
 
 /* PP_TXFORMAT */
-#define TXFORMAT_CUBIC       0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
-#define TXFORMAT_CHROMA_KEY  0x20000000 /* the unit's texels are keyed */
-#define TXFORMAT_PERSPECTIVE 0x80000000 /* the unit divides S and T by its own W */
+#define TXFORMAT_CUBIC        0x40000000 /* CUBIC_MAP_ENABLE: a cube map */
+#define TXFORMAT_CHROMA_KEY   0x20000000 /* the unit's texels are keyed */
+#define TXFORMAT_PERSPECTIVE  0x80000000 /* the unit divides S and T by its own W */
 #define TXFORMAT_ENDIAN_SHIFT 26         /* [27:26] ENDIAN: the texels' swap, as TXOFFSET's [1:0] */
 
 /* PP_TEX_SIZE */
@@ -317,9 +317,9 @@ typedef struct radeon_tcl_blend_t {
 typedef struct radeon_tcl_eye_t {
     uint32_t           model; /* LIGHT_MODEL_CTL */
     radeon_tcl_blend_t blend;
-    float              modelview[RADEON_TCL_BLENDS][4][4];  /* MODELVIEW_n's rows */
-    float              normal[RADEON_TCL_BLENDS][4][4];     /* IT_MODELVIEW_n's rows */
-    float              eye[4];                              /* VS_EYE_VECTOR: the view direction, the normals' rescale */
+    float              modelview[RADEON_TCL_BLENDS][4][4]; /* MODELVIEW_n's rows */
+    float              normal[RADEON_TCL_BLENDS][4][4];    /* IT_MODELVIEW_n's rows */
+    float              eye[4];                             /* VS_EYE_VECTOR: the view direction, the normals' rescale */
 } radeon_tcl_eye_t;
 
 /* A TCL draw's colour work (vid_ati_radeon_tcl_color.c): what computes
@@ -353,8 +353,8 @@ typedef struct radeon_tcl_t {
     gfx3d_clip_plane_t plane[RADEON_TCL_PLANES];
     unsigned           planes;
     unsigned           clip_planes; /* the first, tested in clip space; the rest on the position as fetched */
-    uint32_t           cull; /* UCP_VERT_BLEND_CTL's CULL_FRONT_IS_CCW, CULL_FRONT and CULL_BACK */
-    int                twoside; /* its LIGHT_TWOSIDE */
+    uint32_t           cull;        /* UCP_VERT_BLEND_CTL's CULL_FRONT_IS_CCW, CULL_FRONT and CULL_BACK */
+    int                twoside;     /* its LIGHT_TWOSIDE */
     radeon_tcl_eye_t   eye;
     radeon_tcl_color_t color;
     radeon_tcl_tex_t   tex;

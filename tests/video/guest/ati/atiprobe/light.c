@@ -84,7 +84,8 @@ static vertex               vertices[SIDE * SIDE];
 static WORD                 indices[GRID * GRID * 6];
 static bar_vertex           bars[128 * 6];
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -92,7 +93,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -101,7 +103,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -113,7 +116,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static float root(float x)
+static float
+root(float x)
 {
     float r;
     __asm__("fsqrt" : "=t"(r) : "0"(x));
@@ -121,7 +125,8 @@ static float root(float x)
 }
 
 /* v through M's inverse: a point (less the move, then the turn back) or a direction (the turn back). */
-static void unmove(const float *v, int point, float *w)
+static void
+unmove(const float *v, int point, float *w)
 {
     float d[3];
     int   i, j;
@@ -135,7 +140,8 @@ static void unmove(const float *v, int point, float *w)
     }
 }
 
-static void place(const float *v, int point, int moved, float *w)
+static void
+place(const float *v, int point, int moved, float *w)
 {
     if (moved)
         unmove(v, point, w);
@@ -143,7 +149,8 @@ static void place(const float *v, int point, int moved, float *w)
         memcpy(w, v, 3 * sizeof(float));
 }
 
-static D3DCOLORVALUE rgba(const float *c, float a)
+static D3DCOLORVALUE
+rgba(const float *c, float a)
 {
     D3DCOLORVALUE v;
     v.r = c[0], v.g = c[1], v.b = c[2], v.a = a;
@@ -151,7 +158,8 @@ static D3DCOLORVALUE rgba(const float *c, float a)
 }
 
 /* Cell c's vertices: the grid at its place, the dome's normals, through M's inverse when moved. */
-static void tessellate(const struct cell *c)
+static void
+tessellate(const struct cell *c)
 {
     const int x0 = 10 + 160 * (c->n % 4), y0 = 5 + 148 * (c->n / 4);
     int       i, j;
@@ -166,7 +174,7 @@ static void tessellate(const struct cell *c)
             p[1] = (float) (240 - y0 - STEP * j) / 100.0f;
             p[2] = ZC;
             n[0] = TILT * u, n[1] = TILT * w, n[2] = -1;
-            len  = root(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            len = root(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
             n[0] /= len, n[1] /= len, n[2] /= len;
             place(p, 1, c->moved, &v->x);
             place(n, 0, c->moved, &v->nx);
@@ -174,7 +182,8 @@ static void tessellate(const struct cell *c)
 }
 
 /* Cell c's lights set and enabled, the others off; its material and render states. */
-static void setup(const struct cell *c)
+static void
+setup(const struct cell *c)
 {
     static const D3DMATRIX identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
     D3DMATRIX              view     = identity;
@@ -216,19 +225,23 @@ static void setup(const struct cell *c)
 }
 
 /* The bars: patch k of red (k < 32), green (32 to 95) or blue (96 to 127), each its 565 level widened to 8 bits. */
-static void make_bars(void)
+static void
+make_bars(void)
 {
     static const int corner[6] = { 0, 1, 2, 1, 3, 2 };
     int              k, i;
 
     for (k = 0; k < 128; k++) {
-        const int ch = k < 32 ? 0 : k < 96 ? 1 : 2, level = k < 32 ? k : k < 96 ? k - 32 : k - 96;
+        const int ch    = k < 32 ? 0 : k < 96 ? 1
+                                              : 2,
+                  level = k < 32 ? k : k < 96 ? k - 32
+                                              : k - 96;
         const int width = ch == 1 ? 10 : 20, x = level * width, y = BARY + 10 * ch;
         const int v8 = ch == 1 ? (level << 2 | level >> 4) : (level << 3 | level >> 2);
         for (i = 0; i < 6; i++) {
             bar_vertex *b = &bars[k * 6 + i];
-            b->x = (float) (x + ((corner[i] & 1) ? width : 0));
-            b->y = (float) (y + ((corner[i] & 2) ? 9 : 0));
+            b->x          = (float) (x + ((corner[i] & 1) ? width : 0));
+            b->y          = (float) (y + ((corner[i] & 2) ? 9 : 0));
             b->z = 0.5f, b->rhw = 1;
             b->diffuse = 0xff000000 | ((DWORD) v8 << (16 - 8 * ch));
         }
@@ -236,7 +249,8 @@ static void make_bars(void)
 }
 
 /* One phase: clear by its marker, each cell, the bars; flip and hold. */
-static void phase(int p, int from, int to)
+static void
+phase(int p, int from, int to)
 {
     const DWORD marker = (DWORD) p << 19;
     HRESULT     r;
@@ -246,7 +260,7 @@ static void phase(int p, int from, int to)
     IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET, marker, 1.0f, 0);
     IDirect3DDevice7_BeginScene(dev);
     for (k = from; k < to; k++) {
-        const struct cell *c = &cells[k];
+        const struct cell *c      = &cells[k];
         DWORD              passes = 0;
 
         tessellate(c);
@@ -273,12 +287,15 @@ static void phase(int p, int from, int to)
 
 void __stdcall start(void)
 {
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-    static D3DMATRIX  ortho = { 1 / 3.2f, 0, 0, 0, 0, 1 / 2.4f, 0, 0, 0, 0, 0.1f, 0, 0, 0, 0, 1 };
-    static D3DMATRIX  identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd  = NULL;
-    IDirect3D7          *d3d = NULL;
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
+    static D3DMATRIX ortho    = { 1 / 3.2f, 0, 0, 0, 0, 1 / 2.4f, 0, 0, 0, 0, 0.1f, 0, 0, 0, 0, 1 };
+    static D3DMATRIX identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd   = NULL;
+    IDirect3D7          *d3d  = NULL;
     IDirectDrawSurface7 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -315,7 +332,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
@@ -328,13 +345,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **) &d3d);
     if (!r) {

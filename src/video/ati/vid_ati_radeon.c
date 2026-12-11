@@ -107,7 +107,8 @@
    while the VGA drives the display: its BIOS writes 8-bit values there in
    extended modes (vid_ati_radeon_display.c). */
 static const radeon_chip_t radeon_rv100 = {
-    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff }, .pal6_vga = 1
+    .ati_rev = 1, .pipes = 1, .channels = 1, .half_mode = 1, .ov0_coef = 12, .zmask = { 16, 16, 1, 32, 0xffffffff },
+                     .pal6_vga = 1
 };
 static const radeon_chip_t radeon_r100 = {
     .ati_rev     = 3,

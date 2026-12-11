@@ -134,27 +134,27 @@
 #define SC_X_BITS 14
 
 /* Block 0 registers of the Rage Pro (atiregs.h "GTPro"). */
-#define RP_ALPHA_TST_CNTL      0x150
-#define RP_SECONDARY_STW_EXP   0x158
-#define RP_SECONDARY_T_START   0x17c
-#define RP_BM_HOSTDATA         0x244
-#define RP_BM_ADDR             0x248
-#define RP_BM_GUI_TABLE_CMD    0x24c
-#define RP_TEX_PALETTE_INDEX   0x340
-#define RP_STW_EXP             0x344
-#define RP_LOG_MAX_INC         0x348
-#define RP_W_X_INC             0x358
-#define RP_W_Y_INC             0x35c
-#define RP_W_START             0x360
-#define RP_TEX_CNTL            0x374
-#define RP_SECONDARY_TEX_OFF   0x378
-#define RP_SCALE_PITCH_BOTH    0x380
-#define RP_SCALE_OFF_ACC       0x388
-#define RP_SCALE_DST_Y_X       0x38c
+#define RP_ALPHA_TST_CNTL         0x150
+#define RP_SECONDARY_STW_EXP      0x158
+#define RP_SECONDARY_T_START      0x17c
+#define RP_BM_HOSTDATA            0x244
+#define RP_BM_ADDR                0x248
+#define RP_BM_GUI_TABLE_CMD       0x24c
+#define RP_TEX_PALETTE_INDEX      0x340
+#define RP_STW_EXP                0x344
+#define RP_LOG_MAX_INC            0x348
+#define RP_W_X_INC                0x358
+#define RP_W_Y_INC                0x35c
+#define RP_W_START                0x360
+#define RP_TEX_CNTL               0x374
+#define RP_SECONDARY_TEX_OFF      0x378
+#define RP_SCALE_PITCH_BOTH       0x380
+#define RP_SCALE_OFF_ACC          0x388
+#define RP_SCALE_DST_Y_X          0x38c
 #define XL_SCALE_DST_HEIGHT_WIDTH 0x390
-#define RP_COMPOSITE_SHADOW_ID 0x398
-#define RP_SPECULAR_FIRST      0x39c
-#define RP_SPECULAR_LAST       0x3bc
+#define RP_COMPOSITE_SHADOW_ID    0x398
+#define RP_SPECULAR_FIRST         0x39c
+#define RP_SPECULAR_LAST          0x3bc
 
 #define RP_TEX_PALETTE_INDEX_MASK 0x3ffu
 
@@ -164,25 +164,25 @@
 #define RP_FLAT_SHADE_SHIFT 3
 
 /* TEX_CNTL */
-#define RP_LOD_BIAS_SHIFT      0
-#define RP_COMP_FACTOR_SHIFT   4
-#define RP_TEXTURE_COMPOSITE   (1u << 8)
-#define RP_COMP_COMBINE_SHIFT  9
-#define RP_COMP_BLEND_BILINEAR (1u << 11)
-#define RP_COMP_FILTER_BILIN   (1u << 12)
-#define RP_COMP_ALPHA          (1u << 13)
-#define RP_TEXTURE_TILING      (1u << 14)
-#define RP_COMPOSITE_TEX_TILING (1u << 15)
-#define RP_TEXTURE_CLAMP_S     (1u << 17)
-#define RP_TEXTURE_CLAMP_T     (1u << 18)
-#define RP_TEX_ST_DIRECT       (1u << 19)
-#define RP_TEX_SRC_AGP         (1u << 20)
-#define RP_TEX_VQ              (1u << 21)
-#define RP_TEX_CACHE_FLUSH     (1u << 23)
+#define RP_LOD_BIAS_SHIFT        0
+#define RP_COMP_FACTOR_SHIFT     4
+#define RP_TEXTURE_COMPOSITE     (1u << 8)
+#define RP_COMP_COMBINE_SHIFT    9
+#define RP_COMP_BLEND_BILINEAR   (1u << 11)
+#define RP_COMP_FILTER_BILIN     (1u << 12)
+#define RP_COMP_ALPHA            (1u << 13)
+#define RP_TEXTURE_TILING        (1u << 14)
+#define RP_COMPOSITE_TEX_TILING  (1u << 15)
+#define RP_TEXTURE_CLAMP_S       (1u << 17)
+#define RP_TEXTURE_CLAMP_T       (1u << 18)
+#define RP_TEX_ST_DIRECT         (1u << 19)
+#define RP_TEX_SRC_AGP           (1u << 20)
+#define RP_TEX_VQ                (1u << 21)
+#define RP_TEX_CACHE_FLUSH       (1u << 23)
 #define RP_TEX_CACHE_SIZE_SELECT (1u << 30)
-#define RP_SEC_TEX_CLAMP_S     (1u << 24)
-#define RP_SEC_TEX_CLAMP_T     (1u << 25)
-#define RP_SECONDARY_STW       (1u << 31)
+#define RP_SEC_TEX_CLAMP_S       (1u << 24)
+#define RP_SEC_TEX_CLAMP_T       (1u << 25)
+#define RP_SECONDARY_STW         (1u << 31)
 
 /* ALPHA_TST_CNTL */
 #define RP_ALPHA_TEST_EN       (1u << 0)
@@ -223,8 +223,8 @@ typedef struct mach64_rp_tri_t mach64_rp_tri_t;
 struct mach64_3d_t {
     mach64_t *mach64;
     int       idct_render_intra;
-    uint32_t  regs[256];            /* the register block, as dwords */
-    uint32_t  texture_palette[256]; /* CI8 texels, 0x00RRGGBB */
+    uint32_t  regs[256];                  /* the register block, as dwords */
+    uint32_t  texture_palette[256];       /* CI8 texels, 0x00RRGGBB */
     uint8_t   texture_palette_ram[0x800]; /* Rage Pro texture cache palette image */
     uint32_t  texture_palette_index;
 
@@ -250,7 +250,7 @@ struct mach64_3d_t {
     uint32_t setup_cntl;
     uint32_t one_over_area;
 
-    uint32_t        palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
+    uint32_t palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
 
     /* The scaler's blit; the texture palette as its pseudo-colour source reads it; the IDCT's residuals staged for it,
        and the grey an intra draw reconstructs around. */
@@ -261,9 +261,9 @@ struct mach64_3d_t {
     gfx3d_memory_t residual_mem;
     uint32_t       grey;
     gfx3d_memory_t grey_mem;
-    uint32_t        codebook[1024];    /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
-    uint64_t        codebook_id;       /* counts the codebooks decoded */
-    uint32_t        codebook_of;       /* what it was decoded by: 0 when texture_palette_ram has changed since */
+    uint32_t       codebook[1024]; /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
+    uint64_t       codebook_id;    /* counts the codebooks decoded */
+    uint32_t       codebook_of;    /* what it was decoded by: 0 when texture_palette_ram has changed since */
 };
 
 static inline int

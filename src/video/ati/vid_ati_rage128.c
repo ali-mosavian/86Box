@@ -2336,11 +2336,11 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     if (log && log[0])
         rage128_do_log = strcmp(log, "0") != 0;
 
-    board              = &rage128_boards[info->local];
-    dev->is_agp        = !!(info->flags & DEVICE_AGP);
-    dev->chip          = board->chip;
-    dev->pci.desc      = rage128_pci_desc(dev);
-    dev->ref_freq_hz   = board->ref_freq_hz;
+    board            = &rage128_boards[info->local];
+    dev->is_agp      = !!(info->flags & DEVICE_AGP);
+    dev->chip        = board->chip;
+    dev->pci.desc    = rage128_pci_desc(dev);
+    dev->ref_freq_hz = board->ref_freq_hz;
 
     /* A board installed as a secondary video card (86Box adds video
        cards as instance 1, 2 and so on) is strapped vga_disable, so it is

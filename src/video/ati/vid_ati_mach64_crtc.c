@@ -111,12 +111,10 @@ mach64_recalctimings(svga_t *svga)
         /* CRTC_H_SYNC_STRT (7:0) is in characters; CRTC_H_SYNC_DLY (10:8)
            delays the sync by pixels within that character (RRG 3-22), finer
            than the character counter this blanking runs on. */
-        svga->hblankstart              = (mach64->crtc_h_sync_strt_wid & 255) |
-                                         (mach64->chip->crtc_h_9bit ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0);
-        svga->hblank_end_val           = (svga->hblankstart +
-                                         ((mach64->crtc_h_sync_strt_wid >> 16) & 31) - 1) & 63;
-        svga->vsyncstart               = ((mach64->crtc_v_sync_strt_wid & 2047) + 1) >> ilace;
-        svga->rowoffset                = (mach64->crtc_off_pitch >> 22);
+        svga->hblankstart    = (mach64->crtc_h_sync_strt_wid & 255) | (mach64->chip->crtc_h_9bit ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0);
+        svga->hblank_end_val = (svga->hblankstart + ((mach64->crtc_h_sync_strt_wid >> 16) & 31) - 1) & 63;
+        svga->vsyncstart     = ((mach64->crtc_v_sync_strt_wid & 2047) + 1) >> ilace;
+        svga->rowoffset      = (mach64->crtc_off_pitch >> 22);
         {
             double freq = ics2595_getclock(svga->clock_gen);
 
@@ -128,7 +126,7 @@ mach64_recalctimings(svga_t *svga)
                 svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
         }
         /* CRTC_OFFSET is 19:0, in qwords (RRG 3-23). */
-        svga->memaddr_latch            = (mach64->crtc_off_pitch & 0xfffff) * 2;
+        svga->memaddr_latch = (mach64->crtc_off_pitch & 0xfffff) * 2;
         svga->linedbl = svga->rowcount = 0;
         svga->split                    = 0xffffff;
         svga->vblankstart              = svga->dispend;
@@ -179,7 +177,7 @@ mach64_recalctimings(svga_t *svga)
                     svga->render = svga_render_24bpp_highres;
                 svga->hdisp <<= 3;
                 svga->rowoffset = (svga->rowoffset * 3) >> 1;
-                svga->bpp = 24;
+                svga->bpp       = 24;
                 break;
             case BPP_32:
                 if (mach64->chip->dac == MACH64_DAC_INTERNAL)
@@ -205,9 +203,7 @@ mach64_recalctimings(svga_t *svga)
            unless ATI36 bit 0 on the GX (VGA Register Guide 5-21) or, from the
            CT, VGA_XCRT_CNT_EN (CRTC_GEN_CNTL bit 30, RRG 3-18, VT/RAGE RRG
            4-28) extends it: the VESA 16-colour modes past 800x600 need it. */
-        svga->vram_display_mask = ((mach64->chip->ati_vga_ext && (mach64->regs[0x36] & 0x01)) ||
-                                   (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 30)))) ?
-                                      mach64->vram_mask : 0x3ffff;
+        svga->vram_display_mask = ((mach64->chip->ati_vga_ext && (mach64->regs[0x36] & 0x01)) || (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 30)))) ? mach64->vram_mask : 0x3ffff;
         svga->lut_map           = 0;
         svga->bpp               = 8;
 
@@ -221,8 +217,7 @@ mach64_recalctimings(svga_t *svga)
             svga->memaddr_latch |= 0x10000;
         if (mach64->regs[0x23] & 0x10)
             svga->memaddr_latch |= 0x20000;
-        if ((mach64->regs[0x30] & 0x20) && ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1)) &&
-            (svga->render != svga_render_blank) && !(svga->gdcreg[5] & 0x40)) {
+        if ((mach64->regs[0x30] & 0x20) && ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1)) && (svga->render != svga_render_blank) && !(svga->gdcreg[5] & 0x40)) {
             svga->map8   = svga->pallook;
             svga->render = svga->lowres ? svga_render_8bpp_lowres : svga_render_8bpp_highres;
         }
@@ -237,8 +232,7 @@ mach64_recalctimings(svga_t *svga)
                select bit 3 (VGA Register Guide 4-2, 5-23, 5-27); ATI38 bit 6
                halves it (5-22). The BIOS kit's PCLK table 2 (D-3) has the VGA
                clocks at entries 0 and 1. */
-            const int idx  = ((svga->miscout >> 2) & 3) | ((mach64->regs[0x39] & 0x02) ? 4 : 0) |
-                             ((mach64->regs[0x3e] & 0x10) ? 8 : 0);
+            const int idx  = ((svga->miscout >> 2) & 3) | ((mach64->regs[0x39] & 0x02) ? 4 : 0) | ((mach64->regs[0x3e] & 0x10) ? 8 : 0);
             double    freq = ics2595_getclock_entry(svga->clock_gen, idx);
 
             if (mach64->regs[0x38] & 0x40)
@@ -438,7 +432,7 @@ mach64_update_dpms(mach64_t *mach64)
 }
 
 uint32_t
-mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp)
+mach64_conv_16to32(svga_t *svga, uint16_t color, uint8_t bpp)
 {
     uint32_t ret = 0x00000000;
 
@@ -450,12 +444,12 @@ mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp)
             uint8_t b = getcolb(svga->pallook[(color & 0x1f) << 3]);
             uint8_t g = getcolg(svga->pallook[(color & 0x3e0) >> 2]);
             uint8_t r = getcolr(svga->pallook[(color & 0x7c00) >> 7]);
-            ret = (video_15to32[color] & 0xFF000000) | makecol(r, g, b);
+            ret       = (video_15to32[color] & 0xFF000000) | makecol(r, g, b);
         } else {
             uint8_t b = getcolb(svga->pallook[(color & 0x1f) << 3]);
             uint8_t g = getcolg(svga->pallook[(color & 0x7e0) >> 3]);
             uint8_t r = getcolr(svga->pallook[(color & 0xf800) >> 8]);
-            ret = (video_16to32[color] & 0xFF000000) | makecol(r, g, b);
+            ret       = (video_16to32[color] & 0xFF000000) | makecol(r, g, b);
         }
     } else
         ret = (bpp == 15) ? video_15to32[color] : video_16to32[color];

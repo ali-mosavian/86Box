@@ -32,7 +32,6 @@
 #include <86box/dma.h>
 #include <86box/agpgart.h>
 
-
 /* S.10.16: S/T X_INC2, Y_INC2 and XY_INC2. */
 static int32_t
 mach64_3d_s10_16_decode(uint32_t raw)
@@ -209,7 +208,7 @@ mach64_3d_texture_palette_cache_byte(mach64_3d_t *ctx, uint32_t addr, uint8_t va
     ctx->codebook_of                 = 0;
     index += ((((slot & 1) != 0) ^ (offset >= 0x400)) ? 128 : 0);
     offset &= ~1u;
-    packed = mach64_3d_texture_palette_word(ctx, offset);
+    packed                      = mach64_3d_texture_palette_word(ctx, offset);
     ctx->texture_palette[index] = mach64_3d_argb565(packed, 1) & 0x00ffffff;
 }
 
@@ -1133,31 +1132,31 @@ mach64_3d_span_flush(mach64_3d_t *ctx, const gfx3d_state_t *st, int format, unsi
 static void
 mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
 {
-    mach64_t            *mach64 = ctx->mach64;
-    uint32_t             cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
-    int                  fcn    = (cntl >> SCALE_3D_FCN_SHIFT) & 3;
-    int                  len    = cmd & 0x7fff;
-    int                  lead;
-    int                  trail;
-    int                  y;
-    int                  lead_err;
-    int                  trail_err;
-    int                  lead_inc   = mach64_3d_sign_extend(mach64->dst_bres_inc, 18);
-    int                  lead_dec   = mach64_3d_sign_extend(mach64->dst_bres_dec, 18);
-    int                  trail_inc  = mach64_3d_sign_extend(ctx->regs[TRAIL_BRES_INC >> 2], 18);
-    int                  trail_dec  = mach64_3d_sign_extend(ctx->regs[TRAIL_BRES_DEC >> 2], 18);
-    int                  y_dir      = (mach64->dst_cntl & DST_Y_DIR) ? 1 : -1;
-    int                  lead_dir   = (mach64->dst_cntl & DST_X_DIR) ? 1 : -1;
-    int                  trail_dir  = (mach64->dst_cntl & TRAIL_X_DIR) ? 1 : -1;
-    int                  fill_l2r   = !!(mach64->dst_cntl & TRAP_FILL_DIR);
-    int                  lead_zneg  = !!(mach64->dst_cntl & DST_BRES_SIGN);
-    int                  trail_zneg = !!(mach64->dst_cntl & TRAIL_BRES_SIGN);
-    int                  initial_steps;
-    unsigned int         count  = 0;
-    mach64_3d_dst_t      dst;
-    gfx3d_state_t        st;
-    mach64_3d_interp_t   interp;
-    mach64_3d_interp_t  *p = &interp;
+    mach64_t           *mach64 = ctx->mach64;
+    uint32_t            cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
+    int                 fcn    = (cntl >> SCALE_3D_FCN_SHIFT) & 3;
+    int                 len    = cmd & 0x7fff;
+    int                 lead;
+    int                 trail;
+    int                 y;
+    int                 lead_err;
+    int                 trail_err;
+    int                 lead_inc   = mach64_3d_sign_extend(mach64->dst_bres_inc, 18);
+    int                 lead_dec   = mach64_3d_sign_extend(mach64->dst_bres_dec, 18);
+    int                 trail_inc  = mach64_3d_sign_extend(ctx->regs[TRAIL_BRES_INC >> 2], 18);
+    int                 trail_dec  = mach64_3d_sign_extend(ctx->regs[TRAIL_BRES_DEC >> 2], 18);
+    int                 y_dir      = (mach64->dst_cntl & DST_Y_DIR) ? 1 : -1;
+    int                 lead_dir   = (mach64->dst_cntl & DST_X_DIR) ? 1 : -1;
+    int                 trail_dir  = (mach64->dst_cntl & TRAIL_X_DIR) ? 1 : -1;
+    int                 fill_l2r   = !!(mach64->dst_cntl & TRAP_FILL_DIR);
+    int                 lead_zneg  = !!(mach64->dst_cntl & DST_BRES_SIGN);
+    int                 trail_zneg = !!(mach64->dst_cntl & TRAIL_BRES_SIGN);
+    int                 initial_steps;
+    unsigned int        count = 0;
+    mach64_3d_dst_t     dst;
+    gfx3d_state_t       st;
+    mach64_3d_interp_t  interp;
+    mach64_3d_interp_t *p = &interp;
 
     if (!len || !fcn || !mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)))
         return;
@@ -1173,7 +1172,7 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
         ctx->trail_x     = mach64_3d_sign_extend(cmd >> 16, 13);
         ctx->trail_valid = 1;
     }
-    trail     = ctx->trail_x;
+    trail = ctx->trail_x;
     /* The leading and trailing Bresenham fields are signed 18-bit values,
        just as for lines. Reserved high bits must not change an edge's
        slope or turn a zero-extended negative error into an initial X walk. */
@@ -1370,9 +1369,7 @@ mach64_3d_draw_line(mach64_3d_t *ctx, uint32_t cmd)
 static int
 mach64_3d_register(uint32_t reg)
 {
-    return ((reg >= TRAIL_BRES_ERR) && (reg <= Z_CNTL)) || ((reg >= TEX_0_OFF) && (reg <= TEX_10_OFF)) ||
-           ((reg >= SCALE_Y_PITCH) && (reg <= SCALE_VACC)) || (reg == SCALE_3D_CNTL) ||
-           ((reg >= S_X_INC2) && (reg <= TEX_SIZE_PITCH)) || (reg == TEX_PALETTE) || ((reg >= RED_X_INC) && (reg <= ALPHA_START));
+    return ((reg >= TRAIL_BRES_ERR) && (reg <= Z_CNTL)) || ((reg >= TEX_0_OFF) && (reg <= TEX_10_OFF)) || ((reg >= SCALE_Y_PITCH) && (reg <= SCALE_VACC)) || (reg == SCALE_3D_CNTL) || ((reg >= S_X_INC2) && (reg <= TEX_SIZE_PITCH)) || (reg == TEX_PALETTE) || ((reg >= RED_X_INC) && (reg <= ALPHA_START));
 }
 
 /* SCALE_Y_PITCH, SCALE_X_INC and SCALE_Y_INC are also at S_Y_INC, RED_X_INC
@@ -1498,7 +1495,7 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
                 if (reg == RP_TEX_PALETTE_INDEX)
                     *val = ctx->texture_palette_index;
                 else {
-                    *val = mach64_3d_texture_palette_word(ctx, ctx->texture_palette_index * 2);
+                    *val                       = mach64_3d_texture_palette_word(ctx, ctx->texture_palette_index * 2);
                     ctx->texture_palette_index = (ctx->texture_palette_index + 1) & RP_TEX_PALETTE_INDEX_MASK;
                 }
                 return 1;
@@ -1571,8 +1568,7 @@ mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
        (vid_ati_mach64_ragepro.c) have been seen before the FIFO. */
     if (mach64->chip->engine3d == MACH64_3D_PRO) {
         if (reg == RP_TEX_PALETTE_INDEX) {
-            ctx->texture_palette_index = mach64_3d_merge_write(ctx->texture_palette_index, addr, val, type) &
-                                         RP_TEX_PALETTE_INDEX_MASK;
+            ctx->texture_palette_index = mach64_3d_merge_write(ctx->texture_palette_index, addr, val, type) & RP_TEX_PALETTE_INDEX_MASK;
             return 1;
         }
         if (reg == TEX_PALETTE)
@@ -1599,13 +1595,13 @@ mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
                ATI's display-property bitmaps sample the staging buffer. */
             if ((reg == RP_SCALE_OFF_ACC) && mach64_3d_write_complete(addr, type)) {
                 ctx->regs[SCALE_Y_OFF >> 2] = ctx->regs[reg >> 2];
-                ctx->regs[SCALE_HACC >> 2] = 0;
-                ctx->regs[SCALE_VACC >> 2] = 0;
+                ctx->regs[SCALE_HACC >> 2]  = 0;
+                ctx->regs[SCALE_VACC >> 2]  = 0;
             }
             if (mach64->idct && mach64_3d_write_complete(addr, type)) {
                 if (reg == RP_SCALE_PITCH_BOTH) {
                     ctx->regs[SCALE_Y_PITCH >> 2] = ctx->regs[reg >> 2] & 0x1fff;
-                    ctx->regs[0x368 >> 2] = (ctx->regs[reg >> 2] >> 16) & 0x1fff;
+                    ctx->regs[0x368 >> 2]         = (ctx->regs[reg >> 2] >> 16) & 0x1fff;
                 } else if (reg == RP_SCALE_DST_Y_X)
                     mach64->dst_y_x = ctx->regs[reg >> 2];
             }
@@ -1727,7 +1723,7 @@ mach64_3d_ragepro_register(uint32_t reg)
         case 0x368: /* SECONDARY_SCALE_PITCH */
         case RP_TEX_CNTL:
         case RP_SECONDARY_TEX_OFF:
-        case RP_SCALE_PITCH_BOTH ... (RP_SCALE_PITCH_BOTH + 0x0c): /* and SCALE_OFF_ACC, SCALE_DST_Y_X */
+        case RP_SCALE_PITCH_BOTH ...(RP_SCALE_PITCH_BOTH + 0x0c): /* and SCALE_OFF_ACC, SCALE_DST_Y_X */
         case RP_COMPOSITE_SHADOW_ID:
         case RP_SPECULAR_FIRST ... RP_SPECULAR_LAST:
             return 1;
@@ -1744,8 +1740,8 @@ typedef struct mach64_rp_map_t {
     int                 h;
     int                 clamp_s;
     int                 clamp_t;
-    int                 agp; /* TEX_SRC_AGP: in system memory, AGP_BASE + the offset */
-    int                 vq;  /* TEX_VQ: the map is a map of codebook indices, one per 2x2 texels */
+    int                 agp;    /* TEX_SRC_AGP: in system memory, AGP_BASE + the offset */
+    int                 vq;     /* TEX_VQ: the map is a map of codebook indices, one per 2x2 texels */
     const uint32_t     *tile_u; /* TEXTURE_TILING: where texel u, v of the map is, */
     const uint32_t     *tile_v; /* as tile_u[u] ^ tile_v[v]; NULL when it is linear */
 } mach64_rp_map_t;
@@ -1858,7 +1854,7 @@ mach64_rp_tile_init(void)
 static void
 mach64_rp_map_tiled(mach64_rp_map_t *map)
 {
-    int depth = (map->tex.bpp == 4) ? 2 : ((map->tex.bpp == 2) ? 1 : 0);
+    int             depth = (map->tex.bpp == 4) ? 2 : ((map->tex.bpp == 2) ? 1 : 0);
     const uint32_t *t;
 
     /* A VQ map's bytes are its index map, w/2 by h/2 of them. */
@@ -1969,8 +1965,8 @@ mach64_rp_texture_init(mach64_3d_t *ctx, mach64_rp_texture_t *tx)
     int       size     = (tsp >> 4) & 15;
     int       l2h      = (tsp >> 8) & 15;
     int       lowest;
-    int       bias     = (tex_cntl >> RP_LOD_BIAS_SHIFT) & 15;
-    int       vq       = !!(tex_cntl & RP_TEX_VQ);
+    int       bias = (tex_cntl >> RP_LOD_BIAS_SHIFT) & 15;
+    int       vq   = !!(tex_cntl & RP_TEX_VQ);
 
     if (vq)
         format = mach64_rp_vq_texel_format(mach64);
@@ -2383,9 +2379,9 @@ mach64_rp_gfx3d_alpha_test(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 static void
 mach64_rp_gfx3d_pixels(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 {
-    const int      src = (tri->cntl >> ALPHA_BLEND_SRC) & 7;
-    const int      dst = (tri->cntl >> ALPHA_BLEND_DST) & 7;
-    const int      sat = (tri->cntl & RP_ALPHA_BLEND_SAT) != 0;
+    const int src = (tri->cntl >> ALPHA_BLEND_SRC) & 7;
+    const int dst = (tri->cntl >> ALPHA_BLEND_DST) & 7;
+    const int sat = (tri->cntl & RP_ALPHA_BLEND_SAT) != 0;
 
     if (tri->alpha_fog == ALPHA_FOG_BLEND) {
         st->blend     = 1;
@@ -2547,23 +2543,23 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     if ((cross > 0) != (ooa > 0.0))
         mach64_log("Rage Pro setup: ONE_OVER_AREA %g against a doubled area of %g\n", ooa, cross / 16.0);
 
-    tri.cntl      = ctx->regs[SCALE_3D_CNTL >> 2];
-    tri.tex_cntl  = ctx->regs[RP_TEX_CNTL >> 2];
-    tri.alpha_tst = ctx->regs[RP_ALPHA_TST_CNTL >> 2];
-    z_cntl        = ctx->regs[Z_CNTL >> 2];
-    tri.z_base    = (ctx->regs[Z_OFF_PITCH >> 2] & 0xfffff) << 3;
-    tri.z_pitch   = ((ctx->regs[Z_OFF_PITCH >> 2] >> 22) & 0x3ff) << 3;
-    tri.z_on      = (z_cntl & Z_EN) && tri.z_pitch;
-    tri.z_test    = (z_cntl >> Z_TEST_SHIFT) & 7;
-    tri.z_write   = tri.z_on && (z_cntl & Z_MASK);
-    tri.textured  = (fcn == FCN_TEXTURE);
-    tri.alpha_fog = (tri.cntl >> ALPHA_FOG_SHIFT) & 3;
-    tri.fog.r     = (mach64->dp_frgd_clr >> 16) & 0xff;
-    tri.fog.g     = (mach64->dp_frgd_clr >> 8) & 0xff;
-    tri.fog.b     = mach64->dp_frgd_clr & 0xff;
+    tri.cntl          = ctx->regs[SCALE_3D_CNTL >> 2];
+    tri.tex_cntl      = ctx->regs[RP_TEX_CNTL >> 2];
+    tri.alpha_tst     = ctx->regs[RP_ALPHA_TST_CNTL >> 2];
+    z_cntl            = ctx->regs[Z_CNTL >> 2];
+    tri.z_base        = (ctx->regs[Z_OFF_PITCH >> 2] & 0xfffff) << 3;
+    tri.z_pitch       = ((ctx->regs[Z_OFF_PITCH >> 2] >> 22) & 0x3ff) << 3;
+    tri.z_on          = (z_cntl & Z_EN) && tri.z_pitch;
+    tri.z_test        = (z_cntl >> Z_TEST_SHIFT) & 7;
+    tri.z_write       = tri.z_on && (z_cntl & Z_MASK);
+    tri.textured      = (fcn == FCN_TEXTURE);
+    tri.alpha_fog     = (tri.cntl >> ALPHA_FOG_SHIFT) & 3;
+    tri.fog.r         = (mach64->dp_frgd_clr >> 16) & 0xff;
+    tri.fog.g         = (mach64->dp_frgd_clr >> 8) & 0xff;
+    tri.fog.b         = mach64->dp_frgd_clr & 0xff;
     tri.fog.a         = 255;
     tri.texture_light = (tri.cntl >> TEX_LIGHT_FCN) & 3;
-    tri.composite = 0;
+    tri.composite     = 0;
     if (tri.textured) {
         if (!mach64_rp_texture_init(ctx, &tri.tex))
             return;
@@ -2572,9 +2568,8 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
 
     /* The vertices' values; FLAT_SHADE_VERTEX_n gives every vertex the
        colors of vertex n. */
-    flat = (ctx->setup_cntl >> RP_FLAT_SHADE_SHIFT) & 3;
-    tri.shade_flat = flat || ((ctx->vtx[0][RP_ARGB] == ctx->vtx[1][RP_ARGB]) &&
-                             (ctx->vtx[0][RP_ARGB] == ctx->vtx[2][RP_ARGB]));
+    flat              = (ctx->setup_cntl >> RP_FLAT_SHADE_SHIFT) & 3;
+    tri.shade_flat    = flat || ((ctx->vtx[0][RP_ARGB] == ctx->vtx[1][RP_ARGB]) && (ctx->vtx[0][RP_ARGB] == ctx->vtx[2][RP_ARGB]));
     tri.secondary_stw = tri.composite && (tri.tex_cntl & RP_SECONDARY_STW);
     for (int i = 0; i < 3; i++) {
         int      ci   = flat ? (flat - 1) : i;
@@ -2601,9 +2596,9 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
             s = 0.0;
         if (!isfinite(t))
             t = 0.0;
-        a[RPP_W][i]   = w;
-        a[RPP_S][i]   = (tri.tex_cntl & RP_TEX_ST_DIRECT) ? s : (s * w);
-        a[RPP_T][i]   = (tri.tex_cntl & RP_TEX_ST_DIRECT) ? t : (t * w);
+        a[RPP_W][i] = w;
+        a[RPP_S][i] = (tri.tex_cntl & RP_TEX_ST_DIRECT) ? s : (s * w);
+        a[RPP_T][i] = (tri.tex_cntl & RP_TEX_ST_DIRECT) ? t : (t * w);
         /* The composite texture's own S, T and W with SECONDARY_STW, else
            the primary's. */
         if (tri.secondary_stw) {
@@ -2660,10 +2655,10 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
             mach64_rp_plane(&pu, vx, vy, u[0], u[1], u[2], rcp);
             mach64_rp_plane(&pv, vx, vy, v[0], v[1], v[2], rcp);
         }
-        step = fmax(fmax(fabs(pu.dx), fabs(pu.dy)) * tri.tex.maps[0].w, fmax(fabs(pv.dx), fabs(pv.dy)) * tri.tex.maps[0].h) * wmax;
+        step        = fmax(fmax(fabs(pu.dx), fabs(pu.dy)) * tri.tex.maps[0].w, fmax(fabs(pv.dx), fabs(pv.dy)) * tri.tex.maps[0].h) * wmax;
         int32_t lmi = mach64_rp_log_max_inc(step);
 
-        tri.texture_lmi = lmi - 4096 * tri.tex.bias16;
+        tri.texture_lmi                = lmi - 4096 * tri.tex.bias16;
         ctx->regs[RP_LOG_MAX_INC >> 2] = ((uint32_t) (lmi >> 16) & 0xff) << 16 | (((uint32_t) lmi >> 12) & 15) << 12;
     }
 

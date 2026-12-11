@@ -71,17 +71,17 @@ struct quad {
 };
 
 static const struct quad faces[] = {
-    { "+X", { { 1, 0.5f, 0.5f }, { 1, 0.5f, -0.5f }, { 1, -0.5f, 0.5f }, { 1, -0.5f, -0.5f } } },
-    { "-X", { { -1, 0.5f, -0.5f }, { -1, 0.5f, 0.5f }, { -1, -0.5f, -0.5f }, { -1, -0.5f, 0.5f } } },
-    { "+Y", { { -0.5f, 1, -0.5f }, { 0.5f, 1, -0.5f }, { -0.5f, 1, 0.5f }, { 0.5f, 1, 0.5f } } },
-    { "-Y", { { -0.5f, -1, 0.5f }, { 0.5f, -1, 0.5f }, { -0.5f, -1, -0.5f }, { 0.5f, -1, -0.5f } } },
-    { "+Z", { { -0.5f, 0.5f, 1 }, { 0.5f, 0.5f, 1 }, { -0.5f, -0.5f, 1 }, { 0.5f, -0.5f, 1 } } },
-    { "-Z", { { 0.5f, 0.5f, -1 }, { -0.5f, 0.5f, -1 }, { 0.5f, -0.5f, -1 }, { -0.5f, -0.5f, -1 } } },
-    { "+X into +Z", { { 1, 0.5f, -0.5f }, { -0.5f, 0.5f, 1 }, { 1, -0.5f, -0.5f }, { -0.5f, -0.5f, 1 } } },
-    { "+Z into -X", { { 0.5f, 0.5f, 1 }, { -1, 0.5f, 0.5f }, { 0.5f, -0.5f, 1 }, { -1, -0.5f, 0.5f } } },
-    { "+Y into +Z", { { -0.5f, 1, 0.5f }, { 0.5f, 1, 0.5f }, { -0.5f, 0.5f, 1 }, { 0.5f, 0.5f, 1 } } },
+    { "+X",         { { 1, 0.5f, 0.5f }, { 1, 0.5f, -0.5f }, { 1, -0.5f, 0.5f }, { 1, -0.5f, -0.5f } }       },
+    { "-X",         { { -1, 0.5f, -0.5f }, { -1, 0.5f, 0.5f }, { -1, -0.5f, -0.5f }, { -1, -0.5f, 0.5f } }   },
+    { "+Y",         { { -0.5f, 1, -0.5f }, { 0.5f, 1, -0.5f }, { -0.5f, 1, 0.5f }, { 0.5f, 1, 0.5f } }       },
+    { "-Y",         { { -0.5f, -1, 0.5f }, { 0.5f, -1, 0.5f }, { -0.5f, -1, -0.5f }, { 0.5f, -1, -0.5f } }   },
+    { "+Z",         { { -0.5f, 0.5f, 1 }, { 0.5f, 0.5f, 1 }, { -0.5f, -0.5f, 1 }, { 0.5f, -0.5f, 1 } }       },
+    { "-Z",         { { 0.5f, 0.5f, -1 }, { -0.5f, 0.5f, -1 }, { 0.5f, -0.5f, -1 }, { -0.5f, -0.5f, -1 } }   },
+    { "+X into +Z", { { 1, 0.5f, -0.5f }, { -0.5f, 0.5f, 1 }, { 1, -0.5f, -0.5f }, { -0.5f, -0.5f, 1 } }     },
+    { "+Z into -X", { { 0.5f, 0.5f, 1 }, { -1, 0.5f, 0.5f }, { 0.5f, -0.5f, 1 }, { -1, -0.5f, 0.5f } }       },
+    { "+Y into +Z", { { -0.5f, 1, 0.5f }, { 0.5f, 1, 0.5f }, { -0.5f, 0.5f, 1 }, { 0.5f, 0.5f, 1 } }         },
     { "-Y into -Z", { { -0.5f, -1, -0.5f }, { 0.5f, -1, -0.5f }, { -0.5f, -0.5f, -1 }, { 0.5f, -0.5f, -1 } } },
-    { "all faces", { { -1, 1, 1 }, { 1, 1, 1 }, { -1, -1, -1 }, { 1, -1, -1 } } },
+    { "all faces",  { { -1, 1, 1 }, { 1, 1, 1 }, { -1, -1, -1 }, { 1, -1, -1 } }                             },
 };
 
 static const float scales[] = { 1, 0.25f, 4, -1 };
@@ -91,7 +91,8 @@ static IDirectDrawSurface7 *primary, *cube;
 static IDirect3DDevice7    *dev;
 static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -99,7 +100,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -108,7 +110,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -120,13 +123,15 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static long milli(float f)
+static long
+milli(float f)
 {
     return (long) (f * 1000.0f);
 }
 
 /* v (0..255) in the field mask selects, keeping v's top bits. */
-static DWORD field(DWORD mask, int v)
+static DWORD
+field(DWORD mask, int v)
 {
     int shift = 0, width = 0;
 
@@ -144,7 +149,8 @@ static DWORD field(DWORD mask, int v)
 static const DDPIXELFORMAT *rgbformat;
 static DDPIXELFORMAT        widest;
 
-static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
+static HRESULT CALLBACK
+format(DDPIXELFORMAT *pf, void *context)
 {
     (void) context;
     if ((pf->dwFlags & DDPF_RGB) && !(pf->dwFlags & (DDPF_BUMPDUDV | DDPF_PALETTEINDEXED8))
@@ -156,7 +162,8 @@ static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
 }
 
 /* Fills face f of the cube in pf. */
-static int fill(IDirectDrawSurface7 *s, int f, const DDPIXELFORMAT *pf)
+static int
+fill(IDirectDrawSurface7 *s, int f, const DDPIXELFORMAT *pf)
 {
     DDSURFACEDESC2 desc;
     HRESULT        r;
@@ -164,7 +171,7 @@ static int fill(IDirectDrawSurface7 *s, int f, const DDPIXELFORMAT *pf)
 
     ZeroMemory(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
-    r = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
+    r           = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
     if (r) {
         say("face %d: Lock %08lx\r\n", f, r);
         return 0;
@@ -182,12 +189,13 @@ static int fill(IDirectDrawSurface7 *s, int f, const DDPIXELFORMAT *pf)
 }
 
 /* A managed SIZE x SIZE cube map in pf with each face filled; NULL if the HAL refuses it. */
-static IDirectDrawSurface7 *cubemap(IDirectDraw7 *dd, const DDPIXELFORMAT *pf)
+static IDirectDrawSurface7 *
+cubemap(IDirectDraw7 *dd, const DDPIXELFORMAT *pf)
 {
     static const DWORD   face_caps[FACES] = { DDSCAPS2_CUBEMAP_POSITIVEX, DDSCAPS2_CUBEMAP_NEGATIVEX,
                                               DDSCAPS2_CUBEMAP_POSITIVEY, DDSCAPS2_CUBEMAP_NEGATIVEY,
                                               DDSCAPS2_CUBEMAP_POSITIVEZ, DDSCAPS2_CUBEMAP_NEGATIVEZ };
-    IDirectDrawSurface7 *s = NULL, *face;
+    IDirectDrawSurface7 *s                = NULL, *face;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
     HRESULT              r;
@@ -200,19 +208,19 @@ static IDirectDrawSurface7 *cubemap(IDirectDraw7 *dd, const DDPIXELFORMAT *pf)
     desc.ddsCaps.dwCaps2 = DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES | DDSCAPS2_TEXTUREMANAGE;
     desc.dwWidth = desc.dwHeight = SIZE;
     desc.ddpfPixelFormat         = *pf;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
+    r                            = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
     say("cube map, %lu bits: CreateSurface %08lx\r\n", pf->dwRGBBitCount, r);
     if (r)
         return NULL;
     for (f = 0; f < FACES; f++) {
         if (!f) {
-            fill(s, 0, pf);   /* the root is +X */
+            fill(s, 0, pf); /* the root is +X */
             continue;
         }
         ZeroMemory(&caps, sizeof(caps));
         caps.dwCaps  = DDSCAPS_TEXTURE;
         caps.dwCaps2 = DDSCAPS2_CUBEMAP | face_caps[f];
-        r = IDirectDrawSurface7_GetAttachedSurface(s, &caps, &face);
+        r            = IDirectDrawSurface7_GetAttachedSurface(s, &caps, &face);
         if (r) {
             say("face %d: GetAttachedSurface %08lx\r\n", f, r);
             continue;
@@ -223,13 +231,15 @@ static IDirectDrawSurface7 *cubemap(IDirectDraw7 *dd, const DDPIXELFORMAT *pf)
     return s;
 }
 
-static void state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
+static void
+state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
 {
     IDirect3DDevice7_SetTextureStageState(dev, stage, type, value);
 }
 
 /* Stage 0 samples the cube with filter, stage 1 off; the coordinates from the vertex or from texture generation. */
-static void stages(DWORD filter, DWORD coords, DWORD transform)
+static void
+stages(DWORD filter, DWORD coords, DWORD transform)
 {
     IDirect3DDevice7_SetTexture(dev, 0, cube);
     IDirect3DDevice7_SetTexture(dev, 1, NULL);
@@ -248,7 +258,8 @@ static void stages(DWORD filter, DWORD coords, DWORD transform)
 }
 
 /* Marks the case, validates, clears, draws the strip and holds it. */
-static void draw(int phase, int n, const char *name, DWORD fvf, void *strip)
+static void
+draw(int phase, int n, const char *name, DWORD fvf, void *strip)
 {
     const DWORD marker = ((DWORD) phase << 19) | ((DWORD) n << 10);
     DWORD       i, passes = 0;
@@ -273,7 +284,8 @@ static void draw(int phase, int n, const char *name, DWORD fvf, void *strip)
 }
 
 /* A full-screen pre-transformed quad with q's directions times scale; rhw 1, or 1, 0.5, 0.25, 0.125 by corner. */
-static void quad_xf(int phase, int n, const struct quad *q, float scale, int perspective)
+static void
+quad_xf(int phase, int n, const struct quad *q, float scale, int perspective)
 {
     static const float xs[4] = { 0, 640, 0, 640 }, ys[4] = { 0, 0, 480, 480 }, ws[4] = { 1, 0.5f, 0.25f, 0.125f };
     xvertex            v[4];
@@ -296,7 +308,8 @@ static void quad_xf(int phase, int n, const struct quad *q, float scale, int per
 }
 
 /* A quad at z 2 filling the 90-degree view, its corner normals from q, the coordinates from texture generation. */
-static void quad_tl(int phase, int n, const struct quad *q, DWORD coords, const char *how)
+static void
+quad_tl(int phase, int n, const struct quad *q, DWORD coords, const char *how)
 {
     static const float xs[4] = { -2.7f, 2.7f, -2.7f, 2.7f }, ys[4] = { 2, 2, -2, -2 };
     tvertex            v[4];
@@ -320,13 +333,16 @@ static void quad_tl(int phase, int n, const struct quad *q, DWORD coords, const 
 
 void __stdcall start(void)
 {
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
     static const D3DMATRIX identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
     /* 90 degrees vertically, 4:3, near 1, far 10 */
     static const D3DMATRIX projection = { 0.75f, 0, 0, 0, 0, 1, 0, 0, 0, 0, 10.0f / 9.0f, 1, 0, 0, -10.0f / 9.0f, 0 };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd  = NULL;
-    IDirect3D7          *d3d = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd   = NULL;
+    IDirect3D7          *d3d  = NULL;
     IDirectDrawSurface7 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -362,7 +378,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
@@ -375,13 +391,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **) &d3d);
     if (!r) {

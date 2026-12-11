@@ -318,8 +318,8 @@ typedef struct ati_cursor_t {
     int                 right;     /* nothing shows at or right of this screen pixel */
     unsigned int        x_shift;   /* each pixel shown 2^x_shift times */
     uint32_t            vram_mask;
-    int                 fields; /* interlaced: a field shows every other row */
-    int                 hold;   /* the next line shows this row again */
+    int                 fields;  /* interlaced: a field shows every other row */
+    int                 hold;    /* the next line shows this row again */
     gfx3d_scanout_t    *scanout; /* composes the line on its workers, over an overlay line queued there; NULL: at once */
 } ati_cursor_t;
 
@@ -949,18 +949,18 @@ typedef struct ati_ov0_chip_t {
     unsigned int           nresets;
     const ati_ov0_field_t *fields; /* registers that keep only some bits: those bits, the rest read 0 */
     unsigned int           nfields;
-    uint32_t               window;        /* OV0_Y_X_START and OV0_Y_X_END: x in the low half, y in the high */
-    uint32_t               p1_end;        /* OV0_P1_X_END */
-    uint32_t               p23_end;       /* OV0_P2_X_END and OV0_P3_X_END */
-    uint32_t               buf_addr;      /* OV0_VID_BUFn_BASE_ADRS: the octword address */
-    uint32_t               pitch;         /* OV0_VID_BUF_PITCHn_VALUE: the pitch in bytes */
-    uint32_t               pix_expand;    /* OV0_SCALE_CNTL: 15 and 16 bpp widen repeating their top bits; 0: always */
-    uint32_t               flip_readback; /* OV0_REG_LOAD_CNTL: OV0_FLIP_READBACK, 0: none */
+    uint32_t               window;         /* OV0_Y_X_START and OV0_Y_X_END: x in the low half, y in the high */
+    uint32_t               p1_end;         /* OV0_P1_X_END */
+    uint32_t               p23_end;        /* OV0_P2_X_END and OV0_P3_X_END */
+    uint32_t               buf_addr;       /* OV0_VID_BUFn_BASE_ADRS: the octword address */
+    uint32_t               pitch;          /* OV0_VID_BUF_PITCHn_VALUE: the pitch in bytes */
+    uint32_t               pix_expand;     /* OV0_SCALE_CNTL: 15 and 16 bpp widen repeating their top bits; 0: always */
+    uint32_t               flip_readback;  /* OV0_REG_LOAD_CNTL: OV0_FLIP_READBACK, 0: none */
     int                    submit_history; /* OV0_SUBMIT_HISTORY reads the last three fields submitted; 0: storage */
     int                    packed_p23;     /* packed YUV chroma steps on the P23 fields; 0: on P1's, at half */
     int                    predownscale;   /* OV0_STEP_BY's PREDWNSC bits 4 and 12 halve the source; 0: none */
-    void (*update)(void *priv);           /* the window or its enable in force changed */
-    void (*flip_high)(void *priv);        /* OV0_FLIP went high at a vertical blank */
+    void (*update)(void *priv);            /* the window or its enable in force changed */
+    void (*flip_high)(void *priv);         /* OV0_FLIP went high at a vertical blank */
 } ati_ov0_chip_t;
 
 typedef struct ati_ov0_t {

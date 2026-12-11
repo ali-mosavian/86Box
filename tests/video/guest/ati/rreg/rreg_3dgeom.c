@@ -333,10 +333,10 @@ check_near(rr *r, const char *what, u32 want, u32 got, u32 tol)
 /* ---- the 3D state of a case ---- */
 
 typedef struct g3 {
-    rr_surf c;    /* colour buffer */
-    u32     cfmt; /* RB3D_CNTL COLOR_FORMAT */
-    rr_surf z;    /* depth buffer; z.w 0 without one */
-    u32     zfmt; /* RB3D_ZSTENCILCNTL DEPTH_FORMAT */
+    rr_surf c;     /* colour buffer */
+    u32     cfmt;  /* RB3D_CNTL COLOR_FORMAT */
+    rr_surf z;     /* depth buffer; z.w 0 without one */
+    u32     zfmt;  /* RB3D_ZSTENCILCNTL DEPTH_FORMAT */
     u32     ztile; /* RB3D_DEPTHPITCH's tiling bits 16 and 17 on the RV100 */
 } g3;
 

@@ -895,7 +895,7 @@ rage128_frame_line(const rage128_t *dev, gfx3d_format_t format, uint32_t addr, u
     f.widen            = GFX3D_WIDEN_ZERO;
     f.palette          = palette;
     f.x_shift          = (unsigned int) shift;
-    f.source.buffer = rage128_gfx3d_buffer(dev->scanout_tile_c0, dev->scanout_tile_pitch, 1);
+    f.source.buffer    = rage128_gfx3d_buffer(dev->scanout_tile_c0, dev->scanout_tile_pitch, 1);
     for (uint32_t x = 0; x < count; x += f.width) {
         uint32_t xb;
         uint32_t y;
@@ -1515,7 +1515,6 @@ rage128_vsync_callback(svga_t *svga)
     rage128_display_sync(dev);
     rage128_pace_update(dev);
 
-
     /* CRTC_CRNT_FRAME, the 21-bit display frame counter (RRG:
        CRTC_CRNT_FRAME, p. 3-214 / PDF 232). */
     dev->frame_count = (dev->frame_count + 1) & 0x1fffff;
@@ -1762,8 +1761,8 @@ rage128_recalctimings(svga_t *svga)
         svga->bpp           = 8;
         svga->packed_chain4 = 0;
         ati_vga_fast_write(svga);
-        svga->hoverride     = 0;
-        svga->lut_map       = 0;
+        svga->hoverride = 0;
+        svga->lut_map   = 0;
         svga->adv_flags |= FLAG_PANNING_ATI; /* per-line VGA pixel panning */
         /* VGA-mode blanking is the core's own; a CRC capture here reads
            the finished buffer as it is. */
@@ -1828,7 +1827,7 @@ rage128_recalctimings(svga_t *svga)
     /* The 256-entry palette stays in the pixel path at every depth:
        for direct color it holds the gamma ramp, which xf86-video-r128
        r128_driver.c R128LoadPalette loads at depths 15, 16 and 24. */
-    svga->lut_map  = 1;
+    svga->lut_map          = 1;
     dev->palette.lut_dirty = 1; /* rebuild at every mode set: BIOS or driver
                            palette loads can arrive by paths that do not
                            go through the two palette write handlers */
@@ -2062,7 +2061,7 @@ rage128_hwcursor_draw(svga_t *svga, int displine)
         .kind      = GFX3D_CURSOR_AND_XOR,
         .row       = 16,
         .colors    = { makecol32((dev->cur_clr0 >> 16) & 0xff, (dev->cur_clr0 >> 8) & 0xff, dev->cur_clr0 & 0xff),
-                       makecol32((dev->cur_clr1 >> 16) & 0xff, (dev->cur_clr1 >> 8) & 0xff, dev->cur_clr1 & 0xff) },
+                      makecol32((dev->cur_clr1 >> 16) & 0xff, (dev->cur_clr1 >> 8) & 0xff, dev->cur_clr1 & 0xff) },
         .right     = svga->hdisp >> sh,
         .x_shift   = (unsigned int) sh,
         .vram_mask = svga->vram_mask,
@@ -2665,8 +2664,8 @@ rage128_display_reset(rage128_t *dev)
     dev->crtc_tile_line_latched = 0;
     dev->crtc_pitch             = 0;
     memset(&dev->cur, 0, sizeof(dev->cur));
-    dev->cur_clr0               = 0;
-    dev->cur_clr1               = 0;
+    dev->cur_clr0 = 0;
+    dev->cur_clr1 = 0;
     rage128_update_hwcursor(dev);
     dev->ovr_clr             = 0;
     dev->ovr_wid_left_right  = 0;

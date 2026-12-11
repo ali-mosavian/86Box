@@ -202,12 +202,12 @@ rage128_pm4_reset(rage128_t *dev)
     dev->pm4_wm_cntl       = 0;
     dev->pm4_wptr_delay    = 0; /* PRE_WRITE_TIMER and PRE_WRITE_LIMIT default 0 (RRG:
                                    PM4_BUFFER_DL_WPTR_DELAY, p. 3-218 / PDF 236) */
-    dev->pm4_micro_cntl      = 0;
-    dev->pm4_ucode.addr      = 0;
-    dev->pm4_ucode.raddr     = 0;
-    dev->pm4_rptr           = 0;
-    dev->pm4_wptr           = 0;
-    dev->pm4_rptr_addr      = 0;
+    dev->pm4_micro_cntl  = 0;
+    dev->pm4_ucode.addr  = 0;
+    dev->pm4_ucode.raddr = 0;
+    dev->pm4_rptr        = 0;
+    dev->pm4_wptr        = 0;
+    dev->pm4_rptr_addr   = 0;
     atomic_store(&dev->cce_retire_rptr, 0);
     dev->cce_retire_pending = 0;
     atomic_store(&dev->cce_retire_done, 0);
@@ -215,13 +215,13 @@ rage128_pm4_reset(rage128_t *dev)
     rage128_flush_lock(dev);
     dev->cce_scratch_pend_mask = 0;
     rage128_flush_unlock(dev);
-    dev->cce_shadow_last       = 0xffffffffu;
-    dev->pm4_iw_indoff      = 0;
-    dev->pm4_iw_indsize     = 0;
-    dev->pm4_fifo_data[0]   = 0;
-    dev->pm4_fifo_data[1]   = 0;
-    dev->pci_gart_page      = 1; /* PCI_GART_DIS defaults to 1, table off
-                                    (RRG: PCI_GART_PAGE, p. 3-207 / PDF 225) */
+    dev->cce_shadow_last  = 0xffffffffu;
+    dev->pm4_iw_indoff    = 0;
+    dev->pm4_iw_indsize   = 0;
+    dev->pm4_fifo_data[0] = 0;
+    dev->pm4_fifo_data[1] = 0;
+    dev->pci_gart_page    = 1; /* PCI_GART_DIS defaults to 1, table off
+                                  (RRG: PCI_GART_PAGE, p. 3-207 / PDF 225) */
     atomic_store(&dev->cce_hung, 0);
     dev->pm4_ind_busy    = 0;
     dev->pm4_ind_pending = 0;
@@ -1176,8 +1176,8 @@ rage128_pm4_pump(rage128_t *dev)
                 dev->pump_ib_state = 0;
                 /* masked as the PM4_IW_INDSIZE write will mask it, so the
                    splice and the walk agree on the length */
-                wr = rage128_pm4_splice_ib(dev, wr, dev->pump_ib_addr,
-                                           v & RAGE128_PM4_IW_INDSIZE_MASK, dev->pm4_rptr);
+                wr   = rage128_pm4_splice_ib(dev, wr, dev->pump_ib_addr,
+                                             v & RAGE128_PM4_IW_INDSIZE_MASK, dev->pm4_rptr);
                 sp.n = 0;
             }
         } else {
@@ -2583,10 +2583,10 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             dev->cce_retire_pending = dev->pm4_rptr;
             atomic_store(&dev->cce_retire_done, dev->pm4_rptr);
             atomic_store(&dev->cce_retire_held, 0);
-            dev->pump_frame_rem     = 0;
-            dev->pump_t3_pos        = 0;
-            dev->pump_t3_fmt        = 0;
-            dev->pump_ib_state      = 0;
+            dev->pump_frame_rem = 0;
+            dev->pump_t3_pos    = 0;
+            dev->pump_t3_fmt    = 0;
+            dev->pump_ib_state  = 0;
             return 1;
         case RAGE128_PM4_BUFFER_DL_WPTR:
             {

@@ -238,9 +238,9 @@ rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t ma
 static void
 ov0_frame(rage128_t *dev, gfx3d_overlay_keys_t *k)
 {
-    static int     odd_seen = 0;
-    const svga_t  *svga     = &dev->svga;
-    const int      bpb      = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
+    static int                  odd_seen   = 0;
+    const svga_t               *svga       = &dev->svga;
+    const int                   bpb        = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
     static const gfx3d_format_t formats[4] = { GFX3D_FMT_CI8, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888 };
 
     k->frame.format = formats[(bpb - 1) & 3];

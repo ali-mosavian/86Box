@@ -103,13 +103,13 @@
 #include "vid_ati_mach64.h"
 
 /* The IDCT's registers, byte offsets in block 1 (MM 1_E0-1_EF). */
-#define IDCT_FIRST   0x380
-#define IDCT_RUNS    0x380
-#define IDCT_LEVELS  0x384
+#define IDCT_FIRST       0x380
+#define IDCT_RUNS        0x380
+#define IDCT_LEVELS      0x384
 #define IDCT_AUTH_STATUS 0x388
 #define IDCT_AUTH_DATA   0x38c
-#define IDCT_CONTROL 0x3bc
-#define IDCT_LAST    0x3bc
+#define IDCT_CONTROL     0x3bc
+#define IDCT_LAST        0x3bc
 
 /* GUI_CNTL */
 #define GUI_CNTL_IDCT_PRSR_MODE      (1u << 16)
@@ -122,15 +122,15 @@
 
 typedef struct idct_draw_t {
     struct idct_draw_t *next;
-    void *state;
-    unsigned blocks;
+    void               *state;
+    unsigned            blocks;
     void (*render)(mach64_t *, const void *);
 } idct_draw_t;
 
 struct mach64_idct_t {
     idct_draw_t *draw_head, *draw_tail;
-    unsigned pending_draws;
-    int draining;
+    unsigned     pending_draws;
+    int          draining;
     /* The authentication port (vid_ati_idct.c): ATIMIAAE maps logical
        1F88/1F8C to MM 1_E2/1_E3. */
     ati_mia_t mia;
@@ -171,19 +171,21 @@ mach64_idct_authenticated(const mach64_t *mach64)
 int
 mach64_idct_intra(const mach64_t *mach64)
 {
-    return mach64->idct && (mach64->idct->regs[(IDCT_CONTROL-IDCT_FIRST)/4] & 0x400);
+    return mach64->idct && (mach64->idct->regs[(IDCT_CONTROL - IDCT_FIRST) / 4] & 0x400);
 }
 
 static void
 idct_drain(mach64_t *m)
 {
     mach64_idct_t *idct = m->idct;
-    if (idct->draining) return;
+    if (idct->draining)
+        return;
     idct->draining = 1;
     while (idct->draw_head && idct->count >= idct->draw_head->blocks) {
         idct_draw_t *draw = idct->draw_head;
-        idct->draw_head = draw->next;
-        if (!idct->draw_head) idct->draw_tail = NULL;
+        idct->draw_head   = draw->next;
+        if (!idct->draw_head)
+            idct->draw_tail = NULL;
         idct->pending_draws--;
         draw->render(m, draw->state);
         free(draw->state);
@@ -196,15 +198,18 @@ int
 mach64_idct_defer(mach64_t *m, void *state, unsigned blocks, void (*render)(mach64_t *, const void *))
 {
     mach64_idct_t *idct = m->idct;
-    idct_draw_t *draw;
-    if (!idct || !blocks || blocks > IDCT_QUEUE || idct->pending_draws >= IDCT_QUEUE ||
-        !(draw = calloc(1, sizeof(*draw)))) {
+    idct_draw_t   *draw;
+    if (!idct || !blocks || blocks > IDCT_QUEUE || idct->pending_draws >= IDCT_QUEUE || !(draw = calloc(1, sizeof(*draw)))) {
         free(state);
         return 0;
     }
-    draw->state = state; draw->blocks = blocks; draw->render = render;
-    if (idct->draw_tail) idct->draw_tail->next = draw;
-    else idct->draw_head = draw;
+    draw->state  = state;
+    draw->blocks = blocks;
+    draw->render = render;
+    if (idct->draw_tail)
+        idct->draw_tail->next = draw;
+    else
+        idct->draw_head = draw;
     idct->draw_tail = draw;
     idct->pending_draws++;
     idct_drain(m);
@@ -443,7 +448,7 @@ mach64_idct_draw_end(mach64_t *mach64)
         idct->starved += n - idct->count;
         n = idct->count;
     }
-    idct->head  = (idct->head + n) % IDCT_QUEUE;
+    idct->head = (idct->head + n) % IDCT_QUEUE;
     idct->count -= n;
     idct->draw_tiles = 0;
 }
@@ -467,6 +472,7 @@ mach64_idct_init(void)
 void
 mach64_idct_close(mach64_idct_t *idct)
 {
-    if (idct) idct_discard_draws(idct);
+    if (idct)
+        idct_discard_draws(idct);
     free(idct);
 }

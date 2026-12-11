@@ -103,7 +103,7 @@
 #include <86box/vid_svga.h>
 #include "vid_ati_radeon.h"
 
-#define TEST_CLK_XTALIN 0x01 /* TEST_DEBUG_MUX TEST_CLK0: the reference clock */
+#define TEST_CLK_XTALIN    0x01 /* TEST_DEBUG_MUX TEST_CLK0: the reference clock */
 
 #define VCLK_SRC_SEL       0x00000003 /* VCLK_ECP_CNTL [1:0] */
 #define VCLK_SRC_CPUCLK    0

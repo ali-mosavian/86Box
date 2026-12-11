@@ -30,7 +30,8 @@
 
 static HANDLE out;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -38,7 +39,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -52,11 +54,22 @@ static void say(const char *fmt, ...)
 
 void __stdcall start(void)
 {
-    static const BYTE bar[8][3] = { { 235, 128, 128 }, { 210, 16, 146 }, { 170, 166, 16 }, { 145, 54, 34 },
-                                    { 106, 202, 222 }, { 81, 90, 240 }, { 41, 240, 110 }, { 16, 128, 128 } };
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd = NULL;
+    static const BYTE bar[8][3] = {
+        { 235, 128, 128 },
+        { 210, 16,  146 },
+        { 170, 166, 16  },
+        { 145, 54,  34  },
+        { 106, 202, 222 },
+        { 81,  90,  240 },
+        { 41,  240, 110 },
+        { 16,  128, 128 }
+    };
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd      = NULL;
     IDirectDrawSurface7 *primary = NULL, *overlay = NULL;
     DDCAPS               caps;
     DDSURFACEDESC2       desc;
@@ -68,17 +81,17 @@ void __stdcall start(void)
         RECT  src, dst;
         DWORD flags;
     } tries[] = {
-        { { 0, 0, 0, 0 }, { 0, 0, 320, 240 }, DDOVER_SHOW },
-        { { 0, 0, 0, 0 }, { 100, 100, 420, 340 }, DDOVER_SHOW },
-        { { 0, 0, 320, 240 }, { 100, 100, 420, 340 }, DDOVER_SHOW },
-        { { 0, 0, 0, 0 }, { 100, 100, 740, 580 }, DDOVER_SHOW },
-        { { 0, 0, 0, 0 }, { 100, 100, 420, 340 }, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE },
-        { { 0, 0, 0, 0 }, { 100, 100, 740, 580 }, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE },
+        { { 0, 0, 0, 0 },     { 0, 0, 320, 240 },     DDOVER_SHOW                          },
+        { { 0, 0, 0, 0 },     { 100, 100, 420, 340 }, DDOVER_SHOW                          },
+        { { 0, 0, 320, 240 }, { 100, 100, 420, 340 }, DDOVER_SHOW                          },
+        { { 0, 0, 0, 0 },     { 100, 100, 740, 580 }, DDOVER_SHOW                          },
+        { { 0, 0, 0, 0 },     { 100, 100, 420, 340 }, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE },
+        { { 0, 0, 0, 0 },     { 100, 100, 740, 580 }, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE },
         { { 0, 0, 160, 120 }, { 100, 100, 740, 580 }, DDOVER_SHOW | DDOVER_KEYDESTOVERRIDE },
     };
     DWORD t;
-    char                *cmd = GetCommandLineA(), path[128], *p = path;
-    HWND                 window;
+    char *cmd = GetCommandLineA(), path[128], *p = path;
+    HWND  window;
 
     while (*cmd && *cmd != ' ')
         cmd++;
@@ -91,15 +104,15 @@ void __stdcall start(void)
         cmd++;
     while (*cmd >= '0' && *cmd <= '9')
         hold = hold * 10 + *cmd++ - '0';
-    out = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    out    = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
     ZeroMemory(&caps, sizeof(caps));
     caps.dwSize = sizeof(caps);
-    r = IDirectDraw7_GetCaps(dd, &caps, NULL);
+    r           = IDirectDraw7_GetCaps(dd, &caps, NULL);
     say("GetCaps %08lx: caps %08lx, OVERLAY %d, OVERLAYFOURCC %d, OVERLAYSTRETCH %d, max visible overlays %lu, current %lu\r\n",
         r, caps.dwCaps, !!(caps.dwCaps & DDCAPS_OVERLAY), !!(caps.dwCaps & DDCAPS_OVERLAYFOURCC),
         !!(caps.dwCaps & DDCAPS_OVERLAYSTRETCH), caps.dwMaxVisibleOverlays, caps.dwCurrVisibleOverlays);
@@ -125,17 +138,17 @@ void __stdcall start(void)
         RegisterClassA(&cls);
         window = CreateWindowExA(WS_EX_TOPMOST, "ddcaps", "ddcaps", WS_POPUP | WS_VISIBLE, 100, 100, 640, 480, NULL, NULL,
                                  GetModuleHandleA(NULL), NULL);
-        r = IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_NORMAL);
+        r      = IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_NORMAL);
         ZeroMemory(&desc, sizeof(desc));
         desc.dwSize         = sizeof(desc);
         desc.dwFlags        = DDSD_CAPS;
         desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
-        r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+        r                   = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
         say("primary %08lx\r\n", r);
         if (primary) {
             ZeroMemory(&desc, sizeof(desc));
             desc.dwSize = sizeof(desc);
-            r = IDirectDrawSurface7_GetSurfaceDesc(primary, &desc);
+            r           = IDirectDrawSurface7_GetSurfaceDesc(primary, &desc);
             say("primary desc %08lx: %lux%lu, %lu bpp, pitch %ld\r\n", r, desc.dwWidth, desc.dwHeight,
                 desc.ddpfPixelFormat.dwRGBBitCount, desc.lPitch);
         }
@@ -149,14 +162,14 @@ void __stdcall start(void)
             desc.ddpfPixelFormat.dwSize   = sizeof(desc.ddpfPixelFormat);
             desc.ddpfPixelFormat.dwFlags  = DDPF_FOURCC;
             desc.ddpfPixelFormat.dwFourCC = i & 1 ? MAKEFOURCC('U', 'Y', 'V', 'Y') : MAKEFOURCC('Y', 'U', 'Y', '2');
-            r = IDirectDraw7_CreateSurface(dd, &desc, &overlay, NULL);
+            r                             = IDirectDraw7_CreateSurface(dd, &desc, &overlay, NULL);
             say("overlay surface %s%s %08lx\r\n", i & 1 ? "UYVY" : "YUY2", i & 2 ? "" : " in video memory", r);
         }
         if (overlay) {
             const int uyvy = !(i & 1); /* i is one past the attempt that worked */
             ZeroMemory(&desc, sizeof(desc));
             desc.dwSize = sizeof(desc);
-            r = IDirectDrawSurface7_Lock(overlay, NULL, &desc, DDLOCK_WAIT, NULL);
+            r           = IDirectDrawSurface7_Lock(overlay, NULL, &desc, DDLOCK_WAIT, NULL);
             say("Lock %08lx, pitch %ld\r\n", r, desc.lPitch);
             if (!r) {
                 DWORD x, y;
@@ -165,13 +178,13 @@ void __stdcall start(void)
                         BYTE       *t = (BYTE *) desc.lpSurface + y * desc.lPitch + x * 2;
                         const BYTE *b = bar[x / 40];
                         t[uyvy] = t[2 + uyvy] = b[0];
-                        t[1 - uyvy] = b[1];
-                        t[3 - uyvy] = b[2];
+                        t[1 - uyvy]           = b[1];
+                        t[3 - uyvy]           = b[2];
                     }
                 IDirectDrawSurface7_Unlock(overlay, NULL);
             }
             ZeroMemory(&fx, sizeof(fx));
-            fx.dwSize = sizeof(fx);
+            fx.dwSize                               = sizeof(fx);
             fx.dckDestColorkey.dwColorSpaceLowValue = fx.dckDestColorkey.dwColorSpaceHighValue = 0; /* the window's black */
             UpdateWindow(window);
             for (t = 0; t < sizeof(tries) / sizeof(tries[0]); t++) {

@@ -50,10 +50,10 @@ mach64_pll_vclk(const mach64_t *mach64, int c, int ext)
        later chips programs them the same way (xf86-video-mach64
        aticlock.c, atidsp.c; XFree86 3.3.6 mach64init.c; Haiku). */
     static const uint8_t vtb_post_div[8] = { 1, 2, 4, 8, 3, 0, 6, 12 };
-    int                  idx = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
-    double               m   = (double) mach64->pll_regs[PLL_REF_DIV];
-    double               n   = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
-    double               r   = mach64->chip->pll_ref_hz;
+    int                  idx             = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
+    double               m               = (double) mach64->pll_regs[PLL_REF_DIV];
+    double               n               = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
+    double               r               = mach64->chip->pll_ref_hz;
     double               p;
 
     if (mach64->chip->pll >= MACH64_PLL_VT) {

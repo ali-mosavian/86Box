@@ -70,15 +70,15 @@
 typedef struct rage128_gfx3d_t {
     ati_lane_t     lane;        /* the renderer, and the CPU's accesses to what it holds and the color bytes drawn */
     gfx3d_memory_t arena;       /* the texture staging arena, where it is at the draw */
-    gfx3d_memory_t    color_arena; /* the staged color target, where it is at the draw */
-    gfx3d_memory_t    depth_arena; /* the staged Z target, where it is at the draw */
+    gfx3d_memory_t color_arena; /* the staged color target, where it is at the draw */
+    gfx3d_memory_t depth_arena; /* the staged Z target, where it is at the draw */
     /* the captured state translated last, and what it became */
     rage128_raster_state_t key;
     int                    key_valid;
     int                    drawless; /* covered, and draws nothing: a destination the 3D engine does not draw */
     gfx3d_state_t          state;
     uint64_t               draws; /* primitives taken, for the log at close: triangles, lines and points */
-    uint64_t       blits; /* 2D operations taken */
+    uint64_t               blits; /* 2D operations taken */
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
     int staged;
@@ -607,7 +607,7 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     if (g->drawless)
         return; /* the Rage 128 draws nothing of it */
     gfx3d_state_reset(st);
-    st->color_format     = color_format_of(ds->dst_dt);
+    st->color_format = color_format_of(ds->dst_dt);
     /* a target in AGP memory is drawn in its staging arena, which holds it
        from its first byte on, untiled (r3d_stage_surface) */
     st->color_buffer = rage128_gfx3d_buffer(rs->c_staged ? 0 : (rs->dst_offset & dev->vram_mask),
@@ -630,8 +630,8 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
                                                 ds->zrowpx * (uint32_t) ds->zbpp, ds->z_tiled);
         if (rs->z_staged)
             st->depth_buffer.memory = &g->depth_arena;
-        st->depth_bits   = (ds->zbpp == 2) ? 16 : 24;
-        st->depth_shift  = (unsigned int) ds->zshift;
+        st->depth_bits  = (ds->zbpp == 2) ? 16 : 24;
+        st->depth_shift = (unsigned int) ds->zshift;
     }
     if (ds->z_en) {
         st->depth_test  = 1;

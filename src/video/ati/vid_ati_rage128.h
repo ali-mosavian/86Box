@@ -215,13 +215,13 @@ typedef struct rage128_t {
        frame, when frame_count moves past subpic_frame. */
     ati_subpic_t subpic;
     uint32_t     subpic_frame; /* frame_count of the last commit */
-    uint32_t agp_cntl_b;
-    uint32_t agp_base; /* AGP_BASE (0x170): physical base of the AGP
-                          aperture; an engine address in the upper 32 MB
-                          of card space goes to the bus as AGP_BASE plus
-                          its low 25 bits (RRG: DST_OFFSET, p. 3-137 /
-                          PDF 155) */
-    uint32_t agp_cntl; /* AGP_CNTL 0x174 */
+    uint32_t     agp_cntl_b;
+    uint32_t     agp_base; /* AGP_BASE (0x170): physical base of the AGP
+                              aperture; an engine address in the upper 32 MB
+                              of card space goes to the bus as AGP_BASE plus
+                              its low 25 bits (RRG: DST_OFFSET, p. 3-137 /
+                              PDF 155) */
+    uint32_t agp_cntl;     /* AGP_CNTL 0x174 */
     uint32_t gui_debug0;
     uint32_t pc_gui_mode;
     uint32_t bm_chunk_val[2];
@@ -244,18 +244,18 @@ typedef struct rage128_t {
     int         bm_running;
 
     /* Display block: PLL register file (vid_ati_rage128_display.c). */
-    uint32_t pll_regs[0x20];      /* PLL_ADDR is 5 bits; defined 0x01-0x13 */
-    uint32_t clock_cntl_index;    /* PLL_ADDR / PLL_WR_EN / PPLL_DIV_SEL  */
-    ati_ppll_t      ppll;                /* the PPLL's working dividers (vid_ati_clock.c) */
-    ati_pll_count_t pll_test;            /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
+    uint32_t        pll_regs[0x20];   /* PLL_ADDR is 5 bits; defined 0x01-0x13 */
+    uint32_t        clock_cntl_index; /* PLL_ADDR / PLL_WR_EN / PPLL_DIV_SEL  */
+    ati_ppll_t      ppll;             /* the PPLL's working dividers (vid_ati_clock.c) */
+    ati_pll_count_t pll_test;         /* PLL_TEST_CNTL.TEST_COUNT (vid_ati_clock.c) */
 
     /* Display block: CRTC / DAC / palette state. */
     uint32_t crtc_gen_cntl;
     uint32_t crtc_ext_cntl;
     /* VGA_BLINK_RATE pacing: fractional accumulator plus the synthesized
        core blink step (see rage128_vblank_start). */
-    uint32_t vga_blink_acc;
-    uint32_t vga_blink_step;
+    uint32_t         vga_blink_acc;
+    uint32_t         vga_blink_step;
     ati_vga_window_t vga_win; /* VGA aperture banking (vid_ati_vga.c):
                                  the offsets of the A0000-A7FFF and
                                  A8000-AFFFF halves. With paging on they
@@ -266,9 +266,9 @@ typedef struct rage128_t {
                                  programs pages for either size; RE:
                                  Rage128progl_zerostate.VBI @c000:45a6);
                                  with paging off, 0 and 0x8000. */
-    uint32_t dac_cntl; /* bits 23:0 (bit 7, the read-only
-                          DAC_CMP_OUTPUT, kept clear); the DAC_MASK
-                          field [31:24] lives in dac_mask_prog */
+    uint32_t dac_cntl;        /* bits 23:0 (bit 7, the read-only
+                                 DAC_CMP_OUTPUT, kept clear); the DAC_MASK
+                                 field [31:24] lives in dac_mask_prog */
     /* DAC_MASK as programmed. svga->dac_mask is the mask in effect, which
        is 0xff while the extended display path is on, because the guide
        gives the mask effect in VGA modes only (RRG: DAC_CNTL, p. 3-125 /
@@ -330,10 +330,10 @@ typedef struct rage128_t {
                                         and the programmed value waits in
                                         crtc_offset_cntl (RRG:
                                         CRTC_OFFSET_CNTL, p. 3-71 / PDF 89) */
-    uint32_t crtc_pitch;             /* [9:0] pixels / 8                     */
-    ati_cursor_regs_t cur;                    /* CUR_OFFSET, CUR_HORZ_VERT_POSN and
-                                                 CUR_HORZ_VERT_OFF behind CUR_LOCK
-                                                 (vid_ati_cursor.c) */
+    uint32_t          crtc_pitch;    /* [9:0] pixels / 8                     */
+    ati_cursor_regs_t cur;           /* CUR_OFFSET, CUR_HORZ_VERT_POSN and
+                                        CUR_HORZ_VERT_OFF behind CUR_LOCK
+                                        (vid_ati_cursor.c) */
     uint32_t cur_clr0;               /* cursor color 0, 24bpp                */
     uint32_t cur_clr1;               /* cursor color 1, 24bpp                */
     uint32_t ovr_clr;
@@ -363,31 +363,31 @@ typedef struct rage128_t {
        overlay are not drawn then. */
     int      dac_const_on;
     uint32_t dac_const_color;
-    int      dac_blank_frame; /* extended-mode blank held all frame: the
-                                 CRC's "not blank" excludes every pixel  */
-    int      dac_crc_state;   /* 0 idle, 1 armed, 2 running (one field) */
-    uint32_t dac_crc_sig;     /* DAC_CRC_SIG[23:0], latched at completion */
-    uint32_t dda_config;
-    uint32_t dda_on_off;
-    uint32_t vga_dda_config;
-    uint32_t vga_dda_on_off;
-    uint32_t mem_vga_wp_sel;      /* VGA aperture write-bank pages        */
-    uint32_t mem_vga_rp_sel;      /* VGA aperture read-bank pages         */
+    int      dac_blank_frame;    /* extended-mode blank held all frame: the
+                                    CRC's "not blank" excludes every pixel  */
+    int           dac_crc_state; /* 0 idle, 1 armed, 2 running (one field) */
+    uint32_t      dac_crc_sig;   /* DAC_CRC_SIG[23:0], latched at completion */
+    uint32_t      dda_config;
+    uint32_t      dda_on_off;
+    uint32_t      vga_dda_config;
+    uint32_t      vga_dda_on_off;
+    uint32_t      mem_vga_wp_sel;      /* VGA aperture write-bank pages        */
+    uint32_t      mem_vga_rp_sel;      /* VGA aperture read-bank pages         */
     ati_palette_t palette;             /* PALETTE_INDEX and the palette RAM (vid_ati_palette.c) */
-    uint32_t frame_count;         /* CRTC_CRNT_FRAME[20:0]                */
-    uint32_t snapshot_vh_counts;  /* SNAPSHOT_VH_COUNTS latched capture   */
-    uint32_t snapshot_f_count;    /* SNAPSHOT_F_COUNT latched capture     */
-    uint32_t n_vif_count;         /* N_VIF_COUNT [9:0] + [31] genlock sel */
-    uint32_t snapshot_vif_cntl;   /* SNAPSHOT_VIF_COUNT control [25:24]   */
-    int      crtc_offset_pending; /* CRTC_GUI_TRIG_OFFSET, bit 30: a new
-                                     offset is written but not yet shown */
-    int crtc_offset_hblank;       /* CRTC_OFFSET_FLIP_CNTL = 1: take the
-                                     new offset at the next hblank        */
-    int crtc_offset_lock;         /* CRTC_OFFSET_LOCK, bit 31; both bits
-                                     read back through CRTC_OFFSET and
-                                     CRTC_OFFSET_CNTL (RRG: CRTC_OFFSET,
-                                     pp. 3-70-3-71 / PDF 88-89)          */
-    int vblank_save;              /* CRTC_STATUS[1] sticky vblank         */
+    uint32_t      frame_count;         /* CRTC_CRNT_FRAME[20:0]                */
+    uint32_t      snapshot_vh_counts;  /* SNAPSHOT_VH_COUNTS latched capture   */
+    uint32_t      snapshot_f_count;    /* SNAPSHOT_F_COUNT latched capture     */
+    uint32_t      n_vif_count;         /* N_VIF_COUNT [9:0] + [31] genlock sel */
+    uint32_t      snapshot_vif_cntl;   /* SNAPSHOT_VIF_COUNT control [25:24]   */
+    int           crtc_offset_pending; /* CRTC_GUI_TRIG_OFFSET, bit 30: a new
+                                          offset is written but not yet shown */
+    int crtc_offset_hblank;            /* CRTC_OFFSET_FLIP_CNTL = 1: take the
+                                          new offset at the next hblank        */
+    int crtc_offset_lock;              /* CRTC_OFFSET_LOCK, bit 31; both bits
+                                          read back through CRTC_OFFSET and
+                                          CRTC_OFFSET_CNTL (RRG: CRTC_OFFSET,
+                                          pp. 3-70-3-71 / PDF 88-89)          */
+    int vblank_save;                   /* CRTC_STATUS[1] sticky vblank         */
 
     /* Interrupt controller (GEN_INT_CNTL/STATUS 0x0040/0x0044). Packets
        write both registers on the CCE thread while the CPU thread latches
@@ -400,7 +400,7 @@ typedef struct rage128_t {
                                    change made on the CCE thread        */
     atomic_uint disp_defer;     /* display work a packet requested on the
                                    CCE thread, for the CPU thread to run */
-    uint8_t     irq_state;      /* PCI INTA assert shadow (pci_set_irq) */
+    uint8_t irq_state;          /* PCI INTA assert shadow (pci_set_irq) */
 
     /* For each register-file dword, the block whose handler takes a
        write to it, found at the first write (0 until then). */
@@ -484,17 +484,17 @@ typedef struct rage128_t {
        low half. The packets run as C code, so the contents only read
        back. Kept through every reset; zero at power-on. */
     ati_pm4_ucode_t pm4_ucode;
-    uint32_t pm4_micro_cntl;
-    uint32_t pm4_iw_indoff;    /* indirect buffer bus address */
-    uint32_t pm4_iw_indsize;   /* indirect buffer dwords; write fires the fetch */
-    uint32_t pm4_fifo_data[2]; /* PM4_FIFO_DATA_EVEN/ODD latches (PIO ingress) */
-    uint32_t pci_gart_page;
-    int      pm4_ind_busy; /* an indirect buffer is being walked (walks do
-                              not nest); it also keeps a CPU-thread INDSIZE
-                              write off the shared ind_pl payload buffer */
-    int pm4_ind_pending;   /* INDSIZE was written while a walk ran (by a
-                              packet of that walk); the walk, when done,
-                              starts on the newly written pair */
+    uint32_t        pm4_micro_cntl;
+    uint32_t        pm4_iw_indoff;    /* indirect buffer bus address */
+    uint32_t        pm4_iw_indsize;   /* indirect buffer dwords; write fires the fetch */
+    uint32_t        pm4_fifo_data[2]; /* PM4_FIFO_DATA_EVEN/ODD latches (PIO ingress) */
+    uint32_t        pci_gart_page;
+    int             pm4_ind_busy; /* an indirect buffer is being walked (walks do
+                                     not nest); it also keeps a CPU-thread INDSIZE
+                                     write off the shared ind_pl payload buffer */
+    int pm4_ind_pending;          /* INDSIZE was written while a walk ran (by a
+                                     packet of that walk); the walk, when done,
+                                     starts on the newly written pair */
 
     /* Ring packet framing kept across pump calls, so the indirect-buffer
        submit recognizer below only ever matches a packet header. */
@@ -555,11 +555,11 @@ typedef struct rage128_t {
                                 copied to cce_retire_rptr only after the packet has run,
                                 so a type-3 draw is not reported complete
                                 before it has been drawn.                     */
-    atomic_uint cce_retire_done; /* cce_retire_pending at the end of the last
-                                     packet that has finished. The CCE thread
-                                     advances it and CPU reset paths store it.
-                                     Atomic accesses cover idle retirement
-                                     passes that can follow a drain.              */
+    atomic_uint cce_retire_done;  /* cce_retire_pending at the end of the last
+                                      packet that has finished. The CCE thread
+                                      advances it and CPU reset paths store it.
+                                      Atomic accesses cover idle retirement
+                                      passes that can follow a drain.              */
     uint32_t cce_retire_hold;     /* While the 3D lane holds a deferred
                                      batch, the retire pointer published is this
                                      value, the position before the packet that
@@ -582,32 +582,32 @@ typedef struct rage128_t {
                                      reset, which drops the mask with the
                                      executor parked.                             */
     uint32_t cce_scratch_pend_mask;
-    uint8_t  cce_pop_tag;         /* tag of the last ring dword popped; CCE thread */
-    uint32_t cce_shadow_last;     /* last read pointer written to the host's
-                                     read-pointer copy; CPU (submit) thread    */
-    uint32_t  *cce_pl;            /* type-3 payload, ring executor  */
-    uint32_t  *ind_pl;            /* type-3 payload, indirect parse */
-    atomic_int cce_executing;     /* CCE thread is inside a pass of its loop,
-                                     whether or not the pass finds a packet */
-    atomic_int cce_work;          /* CCE thread has taken work off the FIFO and
-                                     has not yet reported the engine idle for it.
-                                     Set before the first pop, cleared where the
-                                     thread runs out of work. The status
-                                     registers read this, not cce_executing, so
-                                     a wake that brings no work reads idle */
-    atomic_int cce_starved;       /* CCE thread is blocked waiting for more FIFO
-                                     dwords: lets the drain wait tell a packet
-                                     that can never complete from one still running
-                                     (also used by the replay harness) */
-    atomic_int cce_hung;          /* an indirect-buffer chain was found to never
-                                     end: the engine reads busy and the executor
-                                     stays parked until the next engine reset */
-    atomic_int cce_batch_pending; /* the 3D lane holds primitives not yet in
-                                 memory. Keeps PM4_STAT busy in the gap
-                                 after a packet ends (cce_executing is 0)
-                                 and before the flush, so a status poll
-                                 does not read idle while the lane still
-                                 owes pixels (rage128_gfx3d_deferred).      */
+    uint8_t  cce_pop_tag;          /* tag of the last ring dword popped; CCE thread */
+    uint32_t cce_shadow_last;      /* last read pointer written to the host's
+                                      read-pointer copy; CPU (submit) thread    */
+    uint32_t  *cce_pl;             /* type-3 payload, ring executor  */
+    uint32_t  *ind_pl;             /* type-3 payload, indirect parse */
+    atomic_int cce_executing;      /* CCE thread is inside a pass of its loop,
+                                      whether or not the pass finds a packet */
+    atomic_int cce_work;           /* CCE thread has taken work off the FIFO and
+                                      has not yet reported the engine idle for it.
+                                      Set before the first pop, cleared where the
+                                      thread runs out of work. The status
+                                      registers read this, not cce_executing, so
+                                      a wake that brings no work reads idle */
+    atomic_int cce_starved;        /* CCE thread is blocked waiting for more FIFO
+                                      dwords: lets the drain wait tell a packet
+                                      that can never complete from one still running
+                                      (also used by the replay harness) */
+    atomic_int cce_hung;           /* an indirect-buffer chain was found to never
+                                      end: the engine reads busy and the executor
+                                      stays parked until the next engine reset */
+    atomic_int cce_batch_pending;  /* the 3D lane holds primitives not yet in
+                                  memory. Keeps PM4_STAT busy in the gap
+                                  after a packet ends (cce_executing is 0)
+                                  and before the flush, so a status poll
+                                  does not read idle while the lane still
+                                  owes pixels (rage128_gfx3d_deferred).      */
     atomic_int cce_batch_flushing; /* a flush has taken the pending batch and
                                  has not finished: set before the lane's
                                  draws land, cleared once the staged surfaces are
@@ -617,26 +617,26 @@ typedef struct rage128_t {
                                  drops. Written only by the flush, under
                                  raster_flush_mtx; queuing a primitive does
                                  not touch it                               */
-    atomic_int cce_drain_req;     /* CPU thread is waiting for idle */
-    atomic_int cce_flip_stalled;  /* executor is inside a WAIT_UNTIL flip stall */
-    atomic_int cce_abort;         /* dead bus or engine reset: drop the current
-                                     packet */
-    atomic_int cce_parked;        /* executor saw cce_abort and stopped. It then
-                                     touches neither cce_fifo_rd nor the retire
-                                     pointers, so the CPU thread's reset stores
-                                     cannot race it. cce_executing does not tell
-                                     that, since it also drops between packets. */
-    atomic_int cce_walk_hold;     /* CPU thread is walking an indirect buffer it
-                                     was handed by a direct PM4_IW_INDSIZE
-                                     write, and queues primitives itself. The
-                                     executor loads this at the top of every
-                                     pass and starts none while it is set (see
-                                     rage128_pm4_walk_hold in
-                                     vid_ati_rage128_pm4.c). Written by the CPU
-                                     thread only */
-    atomic_int gui_idle_event;    /* engine went from busy to idle since the last
-                                     check; turned into GEN_INT_STATUS bit 19 on
-                                     the CPU thread only */
+    atomic_int cce_drain_req;      /* CPU thread is waiting for idle */
+    atomic_int cce_flip_stalled;   /* executor is inside a WAIT_UNTIL flip stall */
+    atomic_int cce_abort;          /* dead bus or engine reset: drop the current
+                                      packet */
+    atomic_int cce_parked;         /* executor saw cce_abort and stopped. It then
+                                      touches neither cce_fifo_rd nor the retire
+                                      pointers, so the CPU thread's reset stores
+                                      cannot race it. cce_executing does not tell
+                                      that, since it also drops between packets. */
+    atomic_int cce_walk_hold;      /* CPU thread is walking an indirect buffer it
+                                      was handed by a direct PM4_IW_INDSIZE
+                                      write, and queues primitives itself. The
+                                      executor loads this at the top of every
+                                      pass and starts none while it is set (see
+                                      rage128_pm4_walk_hold in
+                                      vid_ati_rage128_pm4.c). Written by the CPU
+                                      thread only */
+    atomic_int gui_idle_event;     /* engine went from busy to idle since the last
+                                      check; turned into GEN_INT_STATUS bit 19 on
+                                      the CPU thread only */
     int         cce_thread_run;
     thread_t   *cce_thread;
     const char *cap_tag;       /* multi-chip board: "-<tag>" appended to the
@@ -710,7 +710,7 @@ typedef struct rage128_t {
        as a monitor stretches the low dot clock across the screen; this
        is the renderer the doubling wrapper calls. NULL when not doubled. */
     void (*render_hdbl_base)(svga_t *svga);
-    int      conv_verify;   /* R128_CONV_VERIFY: compare gfx3d's frame line
+    int conv_verify;        /* R128_CONV_VERIFY: compare gfx3d's frame line
                                with the svga core's own renderer */
     uint64_t conv_rows_win; /* rows the frame line served, per window */
     uint64_t conv_mismatch;
@@ -854,20 +854,20 @@ typedef struct rage128_t {
     uint32_t cap_int_cntl;
     uint32_t cap_port[2][24];
 
-    const rage128_chip_t *chip; /* this chip's identity and blocks */
-    uint32_t subsys_strap; /* vendor | id << 16 that a board supplies to a chip
-                              with no flash of its own; 0 = read them from the
-                              ROM, or with no ROM use 0x1002 and the device id */
-    int is_agp;            /* board bus: DEVICE_AGP flag at init; selects slot
-                              type, cap chain, ROM image, and ref oscillator */
-    double   ref_freq_hz;  /* XTALIN: 27.0 MHz (AGP board) / 29.5 MHz (PCI) */
-    int      vram_size;    /* bytes */
+    const rage128_chip_t *chip;         /* this chip's identity and blocks */
+    uint32_t              subsys_strap; /* vendor | id << 16 that a board supplies to a chip
+                                           with no flash of its own; 0 = read them from the
+                                           ROM, or with no ROM use 0x1002 and the device id */
+    int is_agp;                         /* board bus: DEVICE_AGP flag at init; selects slot
+                                           type, cap chain, ROM image, and ref oscillator */
+    double   ref_freq_hz;               /* XTALIN: 27.0 MHz (AGP board) / 29.5 MHz (PCI) */
+    int      vram_size;                 /* bytes */
     uint32_t vram_mask;
 
     int   render_threads; /* emulator render thread option (1-4) */
     void *gfx3d;          /* the triangle pipeline lane, NULL = none
                              (vid_ati_rage128_gfx3d.c)                  */
-    int   gfx3d_gpu;      /* the lane draws on a host GPU: the CPU side
+    int gfx3d_gpu;        /* the lane draws on a host GPU: the CPU side
                              synchronizes its accesses to video memory
                              with it (rage128_vram_reads)               */
     /* Serializes rage128_raster_flush. Both the CCE executor and the CPU
@@ -886,7 +886,7 @@ typedef struct rage128_t {
     atomic_int raster_flush_claim;
     atomic_int raster_flush_waiters;
     event_t   *raster_flush_free;
-    int      jit_enabled;      /* "recompiler" config option (per-VM cfg)    */
+    int        jit_enabled; /* "recompiler" config option (per-VM cfg)    */
 
     /* Staging for texture levels in AGP memory. The lane draws on threads
        that may not use the bus, and the AGP bus read path (dma_bm_read)
@@ -983,9 +983,9 @@ typedef struct rage128_t {
        while cce_cfg_val and cce_cfg_mask hold a write the CPU thread has
        not taken yet. The wait shares cce_wb_done and cce_wb_event, since
        the packet thread posts one hand-off at a time. */
-    atomic_int                           cce_cfg_req;
-    uint32_t                             cce_cfg_val;
-    uint32_t                             cce_cfg_mask;
+    atomic_int cce_cfg_req;
+    uint32_t   cce_cfg_val;
+    uint32_t   cce_cfg_mask;
 
     /* R128_GPU_2D=verify comparison for queued 2D operations whose
        result the CPU works out (keyed blit, stretch, line, gradient):
@@ -1335,16 +1335,16 @@ typedef struct rage128_draw_state_t {
     int flat_src; /* provoking vertex index 0/1/2 */
     /* texture stages */
     int tex_en, sec_en;
-    int   premult, do_persp;
-    int   sec_persp_diff; /* the secondary stage's perspective enable
-                             (SEC_TEX_CNTL_C SEC_TEX_PERSPECTIVE_DIS,
-                             bit 14, clear) differs from do_persp; 0,
-                             both stages alike, is how every driver
-                             seen programs them and what a zeroed
-                             state means. 0 when the stage is off  */
-    int   sel_w;          /* SEC_SRC_SEL_W (SEC_TEX_CNTL_C bit 15): the
-                             secondary stage's W is the vertex rhw2,
-                             not rhw; 0 when the stage is off       */
+    int premult, do_persp;
+    int sec_persp_diff; /* the secondary stage's perspective enable
+                           (SEC_TEX_CNTL_C SEC_TEX_PERSPECTIVE_DIS,
+                           bit 14, clear) differs from do_persp; 0,
+                           both stages alike, is how every driver
+                           seen programs them and what a zeroed
+                           state means. 0 when the stage is off  */
+    int sel_w;          /* SEC_SRC_SEL_W (SEC_TEX_CNTL_C bit 15): the
+                           secondary stage's W is the vertex rhw2,
+                           not rhw; 0 when the stage is off       */
     int   need_lod, need_lod2;
     float lod_bias;
     int   sec_sel;                    /* stage 1 samples the second set:
@@ -1359,8 +1359,8 @@ typedef struct rage128_draw_state_t {
     uint32_t ckfn;
     uint32_t ck3d_clr, ck3d_msk, ckc_clr, ckc_msk;
     /* specular / fog */
-    int   spec_en;
-    int   fog_en, fog_table_en;
+    int spec_en;
+    int fog_en, fog_table_en;
     /* alpha test */
     int      atest_en;
     uint32_t atest_fn, atest_ref;
@@ -1473,7 +1473,7 @@ extern void rage128_flush_lock(rage128_t *dev);
 extern void rage128_flush_unlock(rage128_t *dev);
 #ifdef REG_HARNESS
 extern _Atomic(void (*)(rage128_t *dev, struct rage128_span_stage *st)) rage128_harness_wb_hook;
-extern atomic_int rage128_harness_take_nomem;
+extern atomic_int                                                       rage128_harness_take_nomem;
 #endif
 
 /* Legacy VGA passthrough (vid_ati_rage128_vga.c). */
@@ -1610,9 +1610,9 @@ extern void     rage128_2d_eng_reset(rage128_t *dev);
 extern double rage128_mclk_hz(const rage128_t *dev);
 
 /* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
-extern int  rage128_pm4_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
-extern int  rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
-extern int  rage128_pm4_bus_read(rage128_t *dev, uint32_t bus_addr, uint32_t *val);
+extern int rage128_pm4_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern int rage128_pm4_bus_read(rage128_t *dev, uint32_t bus_addr, uint32_t *val);
 
 /* One resolved page of a bus-mastered stream: the translation every
    dword of a 4 KB page shares, held in a caller's local variable for one
@@ -1858,14 +1858,14 @@ extern int (*rage128_harness_drain_hook)(rage128_t *dev);
 /* Register harness only: called by the executor when it runs out of
    work, before its idle flush, so a test can sample the engine there. */
 extern _Atomic(void (*)(rage128_t *dev)) rage128_harness_idle_hook;
-extern int  rage128_3d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
-extern int  rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
-extern int  rage128_3d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
+extern int                               rage128_3d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int                               rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+extern int                               rage128_3d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count);
 /* Body dwords a 3D_RNDR_GEN_PRIM takes, from its VC_FORMAT and VC_CNTL
    and the header's body length: the one rule the executor, the
    indirect-buffer walk and the ring pump's framer all use. */
 extern uint32_t rage128_3d_gen_prim_dwords(uint32_t fmt, uint32_t cntl, uint32_t count);
-extern void rage128_3d_reset(rage128_t *dev);
+extern void     rage128_3d_reset(rage128_t *dev);
 /* Write a staged Z or color buffer (AGP, or tiled) back to card or guest
    memory. Safe to call again. SUBMIT-THREAD ONLY, at the batch barrier. */
 extern void rage128_z_stage_writeback(rage128_t *dev);

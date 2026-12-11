@@ -13,7 +13,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
-    "mach64gx_isa: pci 4758 chip 000000d7 stat0 8a800a08 mem 00000400 dac 00050000 4 MB bus 000 io 0 p40 00 sub 00000000 gen 00/00 fixed 0000 rom roms/video/mach64/M64-1994.VBI/8000 nvr mach64.nvr 3d 0 idct 0 board 0 bus_cntl 000000ff pll 00000000 cursor 1 vblank gx panning 0 dac_cursor 1 conv 0 ramdac 1 irq 0 ports 0 aux 0",
+"mach64gx_isa: pci 4758 chip 000000d7 stat0 8a800a08 mem 00000400 dac 00050000 4 MB bus 000 io 0 p40 00 sub 00000000 gen 00/00 fixed 0000 rom roms/video/mach64/M64-1994.VBI/8000 nvr mach64.nvr 3d 0 idct 0 board 0 bus_cntl 000000ff pll 00000000 cursor 1 vblank gx panning 0 dac_cursor 1 conv 0 ramdac 1 irq 0 ports 0 aux 0",
     "mach64gx_vlb: pci 4758 chip 000000d7 stat0 2a800a0e mem 00000400 dac 00050000 4 MB bus 010 io 0 p40 00 sub 00000000 gen 00/00 fixed 0000 rom roms/video/mach64/mach64_vlb_vram.bin/8000 nvr mach64_vlb.nvr 3d 0 idct 0 board 0 bus_cntl 000000ff pll 00000000 cursor 1 vblank gx panning 0 dac_cursor 1 conv 0 ramdac 1 irq 0 ports 0 aux 0",
     "mach64gx_vlb_onboard: pci 4758 chip 000000d7 stat0 2a800a0e mem 00000400 dac 00050000 4 MB bus 010 io 0 p40 00 sub 00000000 gen 00/00 fixed 0000 rom roms/video/mach64/mach64_vlb_vram.bin/8000 nvr mach64_vlb.nvr 3d 0 idct 0 board 1 bus_cntl 000000ff pll 00000000 cursor 1 vblank gx panning 0 dac_cursor 1 conv 0 ramdac 1 irq 0 ports 0 aux 0",
     "mach64gx_xpression_vlb: pci 4758 chip 000000d7 stat0 2a800a1e mem 00000400 dac 00050000 2 MB bus 010 io 0 p40 00 sub 00000000 gen 00/00 fixed 0000 rom roms/video/mach64/xpression_vlb_113-27804-101.bin/8000 nvr mach64_xpression_vlb.nvr 3d 0 idct 0 board 0 bus_cntl 000000ff pll 00000000 cursor 1 vblank gx panning 0 dac_cursor 1 conv 0 ramdac 1 irq 0 ports 0 aux 0",

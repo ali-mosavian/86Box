@@ -740,8 +740,8 @@ vline_tests(void)
     mach64_t *mach64;
 
     memset(&card_host, 0, sizeof(card_host));
-    card_host.board     = &mach64vt_device;
-    mach64              = mach64vt_device.init(&mach64vt_device);
+    card_host.board = &mach64vt_device;
+    mach64          = mach64vt_device.init(&mach64vt_device);
     mach64->crtc_gen_cntl |= CRTC_ENABLE; /* out of reset, as the BIOS leaves it */
     mach64->svga.vtotal = 525;
     for (size_t i = 0; i < (sizeof(lines) / sizeof(lines[0])); i++) {

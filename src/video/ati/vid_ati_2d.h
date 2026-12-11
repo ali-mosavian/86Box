@@ -286,8 +286,8 @@ struct ati_2d_t {
                                       color patterns' pixels from dword 0 on */
     uint8_t brush_tile[8 * 8 * 4]; /* an 8x1, 1x8 or 24 bpp brush expanded to the
                                       8x8 mono rows or color tile it repeats as */
-    uint32_t src_palette[256];      /* the source CLUT as an op's gfx3d source reads
-                                       it, ARGB8888 */
+    uint32_t src_palette[256];     /* the source CLUT as an op's gfx3d source reads
+                                      it, ARGB8888 */
     uint32_t         dp_src_frgd_clr;
     uint32_t         dp_src_bkgd_clr;
     uint32_t         dp_cntl;

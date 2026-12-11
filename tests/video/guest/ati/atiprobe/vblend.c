@@ -56,7 +56,8 @@ static IDirectDrawSurface7 *primary;
 static IDirect3DDevice7    *dev;
 static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -64,7 +65,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -73,7 +75,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -99,29 +102,56 @@ static const D3DMATRIX turn     = { 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0
 /* Quad k's weights in each phase: 1WEIGHT k / 15; 2WEIGHTS and 3WEIGHTS in quarters, the last quad of 2WEIGHTS
    outside 0-1. */
 static const float w2[QUADS][2] = {
-    { 0, 0 }, { 0.25f, 0 }, { 0.5f, 0 }, { 0.75f, 0 }, { 1, 0 }, { 0, 0.25f }, { 0.25f, 0.25f }, { 0.5f, 0.25f },
-    { 0.75f, 0.25f }, { 0, 0.5f }, { 0.25f, 0.5f }, { 0.5f, 0.5f }, { 0, 0.75f }, { 0.25f, 0.75f }, { 0, 1 },
+    { 0,     0     },
+    { 0.25f, 0     },
+    { 0.5f,  0     },
+    { 0.75f, 0     },
+    { 1,     0     },
+    { 0,     0.25f },
+    { 0.25f, 0.25f },
+    { 0.5f,  0.25f },
+    { 0.75f, 0.25f },
+    { 0,     0.5f  },
+    { 0.25f, 0.5f  },
+    { 0.5f,  0.5f  },
+    { 0,     0.75f },
+    { 0.25f, 0.75f },
+    { 0,     1     },
     { 1.25f, -0.5f },
 };
 static const float w3[QUADS][3] = {
-    { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0.25f, 0.25f, 0.25f }, { 0.5f, 0.25f, 0 },
-    { 0, 0.5f, 0.25f }, { 0.25f, 0, 0.5f }, { 0.5f, 0.5f, 0 }, { 0, 0.5f, 0.5f }, { 0.5f, 0, 0.5f },
-    { 0.25f, 0.5f, 0 }, { 0.75f, 0, 0 }, { 0, 0.75f, 0 }, { 0, 0, 0.75f }, { 0.25f, 0.25f, 0 },
+    { 0,     0,     0     },
+    { 1,     0,     0     },
+    { 0,     1,     0     },
+    { 0,     0,     1     },
+    { 0.25f, 0.25f, 0.25f },
+    { 0.5f,  0.25f, 0     },
+    { 0,     0.5f,  0.25f },
+    { 0.25f, 0,     0.5f  },
+    { 0.5f,  0.5f,  0     },
+    { 0,     0.5f,  0.5f  },
+    { 0.5f,  0,     0.5f  },
+    { 0.25f, 0.5f,  0     },
+    { 0.75f, 0,     0     },
+    { 0,     0.75f, 0     },
+    { 0,     0,     0.75f },
+    { 0.25f, 0.25f, 0     },
 };
 
 /* A vertex of up to three weights, a normal and a colour, packed in the order the FVF lays them out. */
 static DWORD vertices[QUADS * 6 * 10];
 
 /* Quad k's six vertices, two triangles, with n weights from w, a normal when lit, else colour k. */
-static DWORD *quad(DWORD *v, int k, int n, const float *w, int lit)
+static DWORD *
+quad(DWORD *v, int k, int n, const float *w, int lit)
 {
     static const int corner[6] = { 0, 1, 2, 1, 3, 2 };
     const float      cx = -0.75f + 0.5f * (k % 4), cy = 0.75f - 0.5f * (k / 4);
     int              i, j;
 
     for (i = 0; i < 6; i++) {
-        const int c   = corner[i];
-        float     p[3] = { cx + ((c & 1) ? 0.0625f : -0.0625f), cy + ((c & 2) ? -0.0625f : 0.0625f), 0.5f };
+        const int c      = corner[i];
+        float     p[3]   = { cx + ((c & 1) ? 0.0625f : -0.0625f), cy + ((c & 2) ? -0.0625f : 0.0625f), 0.5f };
         float     nrm[3] = { 1, 0, 0 };
 
         for (j = 0; j < 3; j++)
@@ -138,7 +168,8 @@ static DWORD *quad(DWORD *v, int k, int n, const float *w, int lit)
 }
 
 /* Marks the case, validates, clears, draws the quads and holds them. */
-static void draw(int phase, int n, const char *name, int weights, DWORD blend, int lit, int normalize)
+static void
+draw(int phase, int n, const char *name, int weights, DWORD blend, int lit, int normalize)
 {
     static const DWORD fvfs[4] = { D3DFVF_XYZ, D3DFVF_XYZB1, D3DFVF_XYZB2, D3DFVF_XYZB3 };
     const DWORD        marker  = ((DWORD) phase << 19) | ((DWORD) n << 10);
@@ -179,8 +210,9 @@ static void draw(int phase, int n, const char *name, int weights, DWORD blend, i
 }
 
 /* The four world matrices and the view. */
-static void worlds(const D3DMATRIX *w0, const D3DMATRIX *w1, const D3DMATRIX *w2m, const D3DMATRIX *w3m,
-                   const D3DMATRIX *view)
+static void
+worlds(const D3DMATRIX *w0, const D3DMATRIX *w1, const D3DMATRIX *w2m, const D3DMATRIX *w3m,
+       const D3DMATRIX *view)
 {
     IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *) w0);
     IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD1, (D3DMATRIX *) w1);
@@ -191,10 +223,13 @@ static void worlds(const D3DMATRIX *w0, const D3DMATRIX *w1, const D3DMATRIX *w2
 
 void __stdcall start(void)
 {
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd  = NULL;
-    IDirect3D7          *d3d = NULL;
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd   = NULL;
+    IDirect3D7          *d3d  = NULL;
     IDirectDrawSurface7 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -231,7 +266,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
@@ -244,13 +279,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **) &d3d);
     if (!r) {
@@ -306,9 +341,9 @@ void __stdcall start(void)
     material.dcvDiffuse.r = material.dcvDiffuse.g = material.dcvDiffuse.b = material.dcvDiffuse.a = 1;
     IDirect3DDevice7_SetMaterial(dev, &material);
     ZeroMemory(&light, sizeof(light));
-    light.dltType       = D3DLIGHT_DIRECTIONAL;
-    light.dcvDiffuse.r  = light.dcvDiffuse.g = light.dcvDiffuse.b = light.dcvDiffuse.a = 1;
-    light.dvDirection.x = -1;
+    light.dltType      = D3DLIGHT_DIRECTIONAL;
+    light.dcvDiffuse.r = light.dcvDiffuse.g = light.dcvDiffuse.b = light.dcvDiffuse.a = 1;
+    light.dvDirection.x                                                               = -1;
     IDirect3DDevice7_SetLight(dev, 0, &light);
     IDirect3DDevice7_LightEnable(dev, 0, TRUE);
     worlds(&identity, &turn, &identity, &identity, &identity);

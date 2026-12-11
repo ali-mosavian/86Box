@@ -365,8 +365,8 @@ plat_bar(int n, u32 *start, u32 *size)
         p++;
     }
     u32 first = hex_at(p, &p), last = hex_at(p, &p);
-    *start    = first;
-    *size     = (first || last) && last >= first ? last - first + 1 : 0;
+    *start = first;
+    *size  = (first || last) && last >= first ? last - first + 1 : 0;
     return 0;
 }
 

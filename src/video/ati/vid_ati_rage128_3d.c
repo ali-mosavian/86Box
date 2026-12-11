@@ -1560,8 +1560,8 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
                     states stay equal. Mesa r128 and the Windows drivers
                     seen here give both stages the same perspective
                     setting and leave the W select clear. */
-    ds->premult  = !(rs->t3d.setup_cntl & (1 << 9));
-    ds->do_persp = !(rs->t3d.prim_tex_cntl & (1 << 14));
+    ds->premult        = !(rs->t3d.setup_cntl & (1 << 9));
+    ds->do_persp       = !(rs->t3d.prim_tex_cntl & (1 << 14));
     ds->sec_persp_diff = ds->sec_en
         && ((rs->t3d.sec_tex_cntl >> 14) & 1) != ((rs->t3d.prim_tex_cntl >> 14) & 1);
     ds->sel_w = ds->sec_en && ((rs->t3d.sec_tex_cntl >> 15) & 1);

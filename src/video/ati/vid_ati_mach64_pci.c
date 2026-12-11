@@ -45,13 +45,13 @@ mach64_pci_caps(const mach64_t *mach64)
 {
     const uint32_t       rates = mach64->chip->agp_rates;
     const ati_pci_caps_t caps  = {
-        .agp_at           = ATI_PCI_RAGE_AGP_CAP,
-        .pm_at            = ATI_PCI_RAGE_PM_CAP,
-        .agp_rev          = rates ? 0x10 : 0x00,
-        .agp_status       = RAGEPRO_AGP_STATUS | rates,
-        .agp_command      = 0xff000300u | rates,
-        .agp_command_ones = 0,
-        .pmc              = mach64->chip->pci_pmc
+         .agp_at           = ATI_PCI_RAGE_AGP_CAP,
+         .pm_at            = ATI_PCI_RAGE_PM_CAP,
+         .agp_rev          = rates ? 0x10 : 0x00,
+         .agp_status       = RAGEPRO_AGP_STATUS | rates,
+         .agp_command      = 0xff000300u | rates,
+         .agp_command_ones = 0,
+         .pmc              = mach64->chip->pci_pmc
     };
 
     return caps;
@@ -178,13 +178,12 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
 
     // Addresses that DON'T need to
     bool dont_remap_io = (addr == PCI_REG_COMMAND // controls the mapping so we don't use the default behaviour
-    || addr == PCI_REG_BAR0_BYTE2
-    || addr == PCI_REG_BAR0_BYTE3
-    || (addr >= PCI_REG_ROM_BAR_BYTE0 && addr <= PCI_REG_ROM_BAR_BYTE3));
+                          || addr == PCI_REG_BAR0_BYTE2
+                          || addr == PCI_REG_BAR0_BYTE3
+                          || (addr >= PCI_REG_ROM_BAR_BYTE0 && addr <= PCI_REG_ROM_BAR_BYTE3));
 
     if (!dont_remap_io
-    && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO))
-    {
+        && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)) {
         mach64_io_unmap(mach64);
     }
 
@@ -265,8 +264,7 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
     }
 
     if (!dont_remap_io
-    && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO))
-    {
+        && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)) {
         mach64_io_map(mach64);
     }
 }

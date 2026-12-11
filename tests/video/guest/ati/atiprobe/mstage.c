@@ -83,56 +83,54 @@ struct layout {
 #define F  D3DTA_TFACTOR
 #define AC D3DTA_ALPHAREPLICATE
 #define CM D3DTA_COMPLEMENT
-#define S0 { 0, D3DTOP_MODULATE, T, D, D3DTOP_MODULATE, T, D }
-#define S1 { 1, D3DTOP_ADD, T, C, D3DTOP_SELECTARG1, T, C }
-#define PASS(op, a, b) { 2, op, a, b, D3DTOP_SELECTARG1, C, C }
+#define S0                                              \
+    {                                                   \
+        0, D3DTOP_MODULATE, T, D, D3DTOP_MODULATE, T, D \
+    }
+#define S1                                           \
+    {                                                \
+        1, D3DTOP_ADD, T, C, D3DTOP_SELECTARG1, T, C \
+    }
+#define PASS(op, a, b)                       \
+    {                                        \
+        2, op, a, b, D3DTOP_SELECTARG1, C, C \
+    }
 
 static const struct layout layouts[] = {
-    { 1, 0, "modulate, add, modulate", 0, { S0, S1, PASS(D3DTOP_MODULATE, T, C) } },
-    { 1, 1, "stage 2 add", 0, { S0, S1, PASS(D3DTOP_ADD, T, C) } },
-    { 1, 2, "stage 2 select texture", 0, { S0, S1, PASS(D3DTOP_SELECTARG1, T, C) } },
-    { 1, 3, "stage 2 select current", 0, { S0, S1, PASS(D3DTOP_SELECTARG2, T, C) } },
-    { 1, 4, "stage 2 modulate2x", 0, { S0, S1, PASS(D3DTOP_MODULATE2X, T, C) } },
-    { 1, 5, "stage 2 modulate4x", 0, { S0, S1, PASS(D3DTOP_MODULATE4X, T, C) } },
-    { 1, 6, "stage 2 addsigned", 0, { S0, S1, PASS(D3DTOP_ADDSIGNED, T, C) } },
-    { 1, 7, "stage 2 addsigned2x", 0, { S0, S1, PASS(D3DTOP_ADDSIGNED2X, T, C) } },
-    { 1, 8, "stage 2 subtract", 0, { S0, S1, PASS(D3DTOP_SUBTRACT, T, C) } },
-    { 1, 9, "stage 2 addsmooth", 0, { S0, S1, PASS(D3DTOP_ADDSMOOTH, T, C) } },
-    { 1, 10, "stage 2 blend current alpha", 0, { S0, S1, PASS(D3DTOP_BLENDCURRENTALPHA, T, C) } },
-    { 1, 11, "stage 2 blend texture alpha", 0, { S0, S1, PASS(D3DTOP_BLENDTEXTUREALPHA, T, C) } },
-    { 1, 12, "stage 2 blend diffuse alpha", 0, { S0, S1, PASS(D3DTOP_BLENDDIFFUSEALPHA, T, C) } },
-    { 1, 13, "stage 2 blend factor alpha", 0, { S0, S1, PASS(D3DTOP_BLENDFACTORALPHA, T, C) } },
-    { 1, 14, "stage 2 dotproduct3", 0, { S0, S1, PASS(D3DTOP_DOTPRODUCT3, T, C) } },
-    { 1, 15, "stage 2 modulate complement texture", 0, { S0, S1, PASS(D3DTOP_MODULATE, T | CM, C) } },
-    { 1, 16, "stage 2 modulate texture alpha", 0, { S0, S1, PASS(D3DTOP_MODULATE, T | AC, C) } },
-    { 1, 17, "stage 1 modulate, stage 2 add, all textures", 0,
-      { S0, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_ADD, T, C) } },
-    { 2, 0, "stage 2 modulate diffuse, no texture", 0, { S0, S1, { -1, D3DTOP_MODULATE, D, C, D3DTOP_SELECTARG1, C, C } } },
-    { 2, 1, "stage 2 add specular, no texture", 0, { S0, S1, { -1, D3DTOP_ADD, S, C, D3DTOP_SELECTARG1, C, C } } },
-    { 2, 2, "stage 2 modulate tfactor, no texture", 0, { S0, S1, { -1, D3DTOP_MODULATE, F, C, D3DTOP_SELECTARG1, C, C } } },
-    { 2, 3, "stage 2 add tfactor, texture", 0, { S0, S1, PASS(D3DTOP_ADD, T, F) } },
-    { 3, 0, "stage 2 alpha select texture", 1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, T, C } } },
-    { 3, 1, "stage 2 alpha modulate", 1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_MODULATE, T, C } } },
-    { 3, 2, "stage 2 alpha add", 1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_ADD, T, C } } },
-    { 3, 3, "stage 2 alpha select diffuse", 1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, D, C } } },
-    { 3, 4, "stage 2 alpha select tfactor", 1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, F, C } } },
-    { 4, 0, "two stages", 0, { S0, S1 } },
-    { 4, 1, "one stage", 0, { S0 } },
-    { 5, 0, "addsigned, modulate, addsigned", 0,
-      { { 0, D3DTOP_ADDSIGNED, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C },
-        PASS(D3DTOP_ADDSIGNED, T, C) } },
-    { 5, 1, "subtract, modulate2x, addsigned", 0,
-      { { 0, D3DTOP_SUBTRACT, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE2X, T, C, D3DTOP_SELECTARG1, T, C },
-        PASS(D3DTOP_ADDSIGNED, T, C) } },
-    { 5, 2, "blend texture alpha, blend current alpha, modulate", 0,
-      { { 0, D3DTOP_BLENDTEXTUREALPHA, T, D, D3DTOP_SELECTARG1, T, D },
-        { 1, D3DTOP_BLENDCURRENTALPHA, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_MODULATE, T, C) } },
-    { 5, 3, "dotproduct3, addsigned, subtract", 0,
-      { { 0, D3DTOP_DOTPRODUCT3, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_ADDSIGNED, T, C, D3DTOP_SELECTARG1, T, C },
-        PASS(D3DTOP_SUBTRACT, T, C) } },
-    { 5, 4, "addsigned, modulate, addsigned, modulate diffuse", 0,
-      { { 0, D3DTOP_ADDSIGNED, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C },
-        PASS(D3DTOP_ADDSIGNED, T, C), { -1, D3DTOP_MODULATE, D, C, D3DTOP_SELECTARG1, C, C } } },
+    { 1, 0,  "modulate, add, modulate",                            0, { S0, S1, PASS(D3DTOP_MODULATE, T, C) }                                                                                                                                                                 },
+    { 1, 1,  "stage 2 add",                                        0, { S0, S1, PASS(D3DTOP_ADD, T, C) }                                                                                                                                                                      },
+    { 1, 2,  "stage 2 select texture",                             0, { S0, S1, PASS(D3DTOP_SELECTARG1, T, C) }                                                                                                                                                               },
+    { 1, 3,  "stage 2 select current",                             0, { S0, S1, PASS(D3DTOP_SELECTARG2, T, C) }                                                                                                                                                               },
+    { 1, 4,  "stage 2 modulate2x",                                 0, { S0, S1, PASS(D3DTOP_MODULATE2X, T, C) }                                                                                                                                                               },
+    { 1, 5,  "stage 2 modulate4x",                                 0, { S0, S1, PASS(D3DTOP_MODULATE4X, T, C) }                                                                                                                                                               },
+    { 1, 6,  "stage 2 addsigned",                                  0, { S0, S1, PASS(D3DTOP_ADDSIGNED, T, C) }                                                                                                                                                                },
+    { 1, 7,  "stage 2 addsigned2x",                                0, { S0, S1, PASS(D3DTOP_ADDSIGNED2X, T, C) }                                                                                                                                                              },
+    { 1, 8,  "stage 2 subtract",                                   0, { S0, S1, PASS(D3DTOP_SUBTRACT, T, C) }                                                                                                                                                                 },
+    { 1, 9,  "stage 2 addsmooth",                                  0, { S0, S1, PASS(D3DTOP_ADDSMOOTH, T, C) }                                                                                                                                                                },
+    { 1, 10, "stage 2 blend current alpha",                        0, { S0, S1, PASS(D3DTOP_BLENDCURRENTALPHA, T, C) }                                                                                                                                                        },
+    { 1, 11, "stage 2 blend texture alpha",                        0, { S0, S1, PASS(D3DTOP_BLENDTEXTUREALPHA, T, C) }                                                                                                                                                        },
+    { 1, 12, "stage 2 blend diffuse alpha",                        0, { S0, S1, PASS(D3DTOP_BLENDDIFFUSEALPHA, T, C) }                                                                                                                                                        },
+    { 1, 13, "stage 2 blend factor alpha",                         0, { S0, S1, PASS(D3DTOP_BLENDFACTORALPHA, T, C) }                                                                                                                                                         },
+    { 1, 14, "stage 2 dotproduct3",                                0, { S0, S1, PASS(D3DTOP_DOTPRODUCT3, T, C) }                                                                                                                                                              },
+    { 1, 15, "stage 2 modulate complement texture",                0, { S0, S1, PASS(D3DTOP_MODULATE, T | CM, C) }                                                                                                                                                            },
+    { 1, 16, "stage 2 modulate texture alpha",                     0, { S0, S1, PASS(D3DTOP_MODULATE, T | AC, C) }                                                                                                                                                            },
+    { 1, 17, "stage 1 modulate, stage 2 add, all textures",        0, { S0, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_ADD, T, C) }                                                                                                                   },
+    { 2, 0,  "stage 2 modulate diffuse, no texture",               0, { S0, S1, { -1, D3DTOP_MODULATE, D, C, D3DTOP_SELECTARG1, C, C } }                                                                                                                                      },
+    { 2, 1,  "stage 2 add specular, no texture",                   0, { S0, S1, { -1, D3DTOP_ADD, S, C, D3DTOP_SELECTARG1, C, C } }                                                                                                                                           },
+    { 2, 2,  "stage 2 modulate tfactor, no texture",               0, { S0, S1, { -1, D3DTOP_MODULATE, F, C, D3DTOP_SELECTARG1, C, C } }                                                                                                                                      },
+    { 2, 3,  "stage 2 add tfactor, texture",                       0, { S0, S1, PASS(D3DTOP_ADD, T, F) }                                                                                                                                                                      },
+    { 3, 0,  "stage 2 alpha select texture",                       1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, T, C } }                                                                                                                                     },
+    { 3, 1,  "stage 2 alpha modulate",                             1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_MODULATE, T, C } }                                                                                                                                       },
+    { 3, 2,  "stage 2 alpha add",                                  1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_ADD, T, C } }                                                                                                                                            },
+    { 3, 3,  "stage 2 alpha select diffuse",                       1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, D, C } }                                                                                                                                     },
+    { 3, 4,  "stage 2 alpha select tfactor",                       1, { S0, S1, { 2, D3DTOP_SELECTARG2, T, C, D3DTOP_SELECTARG1, F, C } }                                                                                                                                     },
+    { 4, 0,  "two stages",                                         0, { S0, S1 }                                                                                                                                                                                              },
+    { 4, 1,  "one stage",                                          0, { S0 }                                                                                                                                                                                                  },
+    { 5, 0,  "addsigned, modulate, addsigned",                     0, { { 0, D3DTOP_ADDSIGNED, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_ADDSIGNED, T, C) }                                                         },
+    { 5, 1,  "subtract, modulate2x, addsigned",                    0, { { 0, D3DTOP_SUBTRACT, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE2X, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_ADDSIGNED, T, C) }                                                        },
+    { 5, 2,  "blend texture alpha, blend current alpha, modulate", 0, { { 0, D3DTOP_BLENDTEXTUREALPHA, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_BLENDCURRENTALPHA, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_MODULATE, T, C) }                                         },
+    { 5, 3,  "dotproduct3, addsigned, subtract",                   0, { { 0, D3DTOP_DOTPRODUCT3, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_ADDSIGNED, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_SUBTRACT, T, C) }                                                       },
+    { 5, 4,  "addsigned, modulate, addsigned, modulate diffuse",   0, { { 0, D3DTOP_ADDSIGNED, T, D, D3DTOP_SELECTARG1, T, D }, { 1, D3DTOP_MODULATE, T, C, D3DTOP_SELECTARG1, T, C }, PASS(D3DTOP_ADDSIGNED, T, C), { -1, D3DTOP_MODULATE, D, C, D3DTOP_SELECTARG1, C, C } } },
 };
 
 static HANDLE               out;
@@ -142,7 +140,8 @@ static IDirectDrawSurface7 *primary, *textures[3];
 static IDirect3DDevice7    *dev;
 static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -150,7 +149,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -159,7 +159,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -172,7 +173,8 @@ static void say(const char *fmt, ...)
 }
 
 /* v (0..255) in the field mask selects, keeping v's top bits. */
-static DWORD field(DWORD mask, int v)
+static DWORD
+field(DWORD mask, int v)
 {
     int shift = 0, width = 0;
 
@@ -187,7 +189,8 @@ static DWORD field(DWORD mask, int v)
     return ((DWORD) v << shift) & mask;
 }
 
-static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
+static HRESULT CALLBACK
+format(DDPIXELFORMAT *pf, void *context)
 {
     (void) context;
     if (nformats < MAXFMT)
@@ -196,7 +199,8 @@ static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
 }
 
 /* Texel (x, y) of texture k in pixel format pf. */
-static DWORD texel(int k, const DDPIXELFORMAT *pf, int x, int y)
+static DWORD
+texel(int k, const DDPIXELFORMAT *pf, int x, int y)
 {
     int r, g, b, a;
 
@@ -216,7 +220,8 @@ static DWORD texel(int k, const DDPIXELFORMAT *pf, int x, int y)
 }
 
 /* A managed SIZE x SIZE texture k in pf, filled; NULL if the HAL refuses it. */
-static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int k, const DDPIXELFORMAT *pf)
+static IDirectDrawSurface7 *
+texture(IDirectDraw7 *dd, int k, const DDPIXELFORMAT *pf)
 {
     IDirectDrawSurface7 *s = NULL;
     DDSURFACEDESC2       desc;
@@ -230,14 +235,14 @@ static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int k, const DDPIXELFORMAT
     desc.ddsCaps.dwCaps2 = DDSCAPS2_TEXTUREMANAGE;
     desc.dwWidth = desc.dwHeight = SIZE;
     desc.ddpfPixelFormat         = *pf;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
+    r                            = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
     if (r) {
         say("texture %d: CreateSurface %08lx\r\n", k, r);
         return NULL;
     }
     ZeroMemory(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
-    r = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
+    r           = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
     if (r) {
         say("texture %d: Lock %08lx\r\n", k, r);
         IDirectDrawSurface7_Release(s);
@@ -254,23 +259,21 @@ static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int k, const DDPIXELFORMAT
     return s;
 }
 
-static void state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
+static void
+state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
 {
     IDirect3DDevice7_SetTextureStageState(dev, stage, type, value);
 }
 
 /* Sets up layout l, draws it and holds it. */
-static void run(const struct layout *l)
+static void
+run(const struct layout *l)
 {
     static vertex quad[4] = {
-        { 0, 0, 0.5f, 1, 0xc0a06040, 0x00204060, { { 0.5f / 640, 0.5f / 448 }, { 0.5f / 640, 0.5f / 448 },
-                                                    { 0.5f / 640, 0.5f / 448 } } },
-        { 640, 0, 0.5f, 1, 0xc0a06040, 0x00204060, { { 640.5f / 640, 0.5f / 448 }, { 640.5f / 640, 0.5f / 448 },
-                                                      { 640.5f / 640, 0.5f / 448 } } },
-        { 0, 448, 0.5f, 1, 0xc0a06040, 0x00204060, { { 0.5f / 640, 448.5f / 448 }, { 0.5f / 640, 448.5f / 448 },
-                                                      { 0.5f / 640, 448.5f / 448 } } },
-        { 640, 448, 0.5f, 1, 0xc0a06040, 0x00204060, { { 640.5f / 640, 448.5f / 448 }, { 640.5f / 640, 448.5f / 448 },
-                                                        { 640.5f / 640, 448.5f / 448 } } },
+        { 0,   0,   0.5f, 1, 0xc0a06040, 0x00204060, { { 0.5f / 640, 0.5f / 448 }, { 0.5f / 640, 0.5f / 448 }, { 0.5f / 640, 0.5f / 448 } }             },
+        { 640, 0,   0.5f, 1, 0xc0a06040, 0x00204060, { { 640.5f / 640, 0.5f / 448 }, { 640.5f / 640, 0.5f / 448 }, { 640.5f / 640, 0.5f / 448 } }       },
+        { 0,   448, 0.5f, 1, 0xc0a06040, 0x00204060, { { 0.5f / 640, 448.5f / 448 }, { 0.5f / 640, 448.5f / 448 }, { 0.5f / 640, 448.5f / 448 } }       },
+        { 640, 448, 0.5f, 1, 0xc0a06040, 0x00204060, { { 640.5f / 640, 448.5f / 448 }, { 640.5f / 640, 448.5f / 448 }, { 640.5f / 640, 448.5f / 448 } } },
     };
     const DWORD marker = ((DWORD) l->phase << 19) | ((DWORD) l->n << 10);
     DWORD       i, passes = 0;
@@ -311,10 +314,13 @@ static void run(const struct layout *l)
 
 void __stdcall start(void)
 {
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd  = NULL;
-    IDirect3D7          *d3d = NULL;
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd   = NULL;
+    IDirect3D7          *d3d  = NULL;
     IDirectDrawSurface7 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -351,7 +357,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
@@ -364,13 +370,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **) &d3d);
     if (!r)

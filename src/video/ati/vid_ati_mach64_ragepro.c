@@ -31,8 +31,8 @@
 #include "vid_ati_mach64.h"
 
 /* SRC_CNTL */
-#define SRC_BM_ENABLE    (1u << 8)
-#define SRC_BM_OP_SHIFT  10
+#define SRC_BM_ENABLE     (1u << 8)
+#define SRC_BM_OP_SHIFT   10
 #define SRC_BM_OP_TO_HOST 0 /* frame buffer to system memory */
 #define SRC_BM_OP_TO_FB   1 /* system memory to frame buffer */
 #define SRC_BM_OP_TO_REG  3 /* system memory to the bus master host data register */
@@ -45,12 +45,8 @@ mach64_ragepro_blk1_reg(const mach64_t *mach64, uint32_t addr)
 {
     /* The IIC shares descriptor DMA, without the Pro-only registers. */
     if (mach64->chip->busmaster == MACH64_BM_IIC)
-        return ((addr >= RP1_BM_FRAME_BUF_OFFSET) && (addr <= RP1_BM_STATUS)) ||
-               (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE);
-    return ((addr >= RP1_MPP_CONFIG) && (addr <= RP1_MPP_DATA)) || ((addr >= RP1_AGP_BASE) && (addr <= RP1_SCALER_H_COEFF4)) || ((addr >= RP1_GUI_CMDFIFO_DEBUG) && (addr <= RP1_BM_STATUS)) ||
-           (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE) ||
-           ((addr >= RP1_SCALER_BUF0_OFFSET_U) && (addr <= RP1_SCALER_BUF1_OFFSET_V)) || ((addr >= RP1_SETUP_FIRST) && (addr <= RP1_SETUP_LAST)) ||
-           mach64_idct_reg(mach64, addr);
+        return ((addr >= RP1_BM_FRAME_BUF_OFFSET) && (addr <= RP1_BM_STATUS)) || (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE);
+    return ((addr >= RP1_MPP_CONFIG) && (addr <= RP1_MPP_DATA)) || ((addr >= RP1_AGP_BASE) && (addr <= RP1_SCALER_H_COEFF4)) || ((addr >= RP1_GUI_CMDFIFO_DEBUG) && (addr <= RP1_BM_STATUS)) || (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE) || ((addr >= RP1_SCALER_BUF0_OFFSET_U) && (addr <= RP1_SCALER_BUF1_OFFSET_V)) || ((addr >= RP1_SETUP_FIRST) && (addr <= RP1_SETUP_LAST)) || mach64_idct_reg(mach64, addr);
 }
 
 void
@@ -80,7 +76,7 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
         return 1;
     }
 
-    v = (mach64->rp.blk1[reg >> 2] & ~mask) | ((val << shift) & mask);
+    v                         = (mach64->rp.blk1[reg >> 2] & ~mask) | ((val << shift) & mask);
     mach64->rp.blk1[reg >> 2] = v;
     if (((addr & 3) + bytes) < 4)
         return 1;
@@ -222,7 +218,7 @@ mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t
                 uint32_t v = (mach64->rp.dp_set_gui_engine & ~mask) | ((val << shift) & mask);
 
                 mach64->rp.dp_set_gui_engine = v;
-                mach64->rp.src_cntl = (mach64->rp.src_cntl & ~0xf00) | ((((v >> 24) & 3) << SRC_BM_OP_SHIFT) | (((v >> 26) & 1) << 8) | (((v >> 27) & 1) << 9));
+                mach64->rp.src_cntl          = (mach64->rp.src_cntl & ~0xf00) | ((((v >> 24) & 3) << SRC_BM_OP_SHIFT) | (((v >> 26) & 1) << 8) | (((v >> 27) & 1) << 9));
             } else
                 mach64->rp.dp_set_gui_engine = (mach64->rp.dp_set_gui_engine & ~mask) | ((val << shift) & mask);
             return 0;
@@ -292,4 +288,3 @@ mach64_ragepro_dump(mach64_t *mach64)
     }
     mach64_3d_ragepro_dump(mach64);
 }
-

@@ -85,11 +85,11 @@ mach64_update_vga_banks(mach64_t *mach64)
 static int
 mach64_crtc_write_filter(const mach64_t *mach64, int reg, uint8_t old, uint8_t *val)
 {
-    const uint8_t ati34  = mach64->regs[0x34];
+    const uint8_t ati34 = mach64->regs[0x34];
     /* ATI34 bit 5 replaces CRT11 bit 7 as the CRT00-CRT07 protect; bit 7
        has CRT11 bit 7 ignored (5-19). */
-    const int     prot07 = (ati34 & 0x20) ? 1 : ((mach64->svga.crtc[0x11] & 0x80) && !(ati34 & 0x80));
-    uint8_t       keep   = 0;
+    const int prot07 = (ati34 & 0x20) ? 1 : ((mach64->svga.crtc[0x11] & 0x80) && !(ati34 & 0x80));
+    uint8_t   keep   = 0;
 
     if ((reg < 7) && prot07)
         return 0;
@@ -168,9 +168,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
         /* ATI38 bit 2 write-protects the VGA registers but CRT0A-CRT0D, bit
            3 the register at 3C2h (VGA Register Guide 5-22). The attribute
            controller's flip-flop still turns. */
-        if ((ati38 & 0x04) && ((((addr == 0x3c0) || (addr == 0x3c1)) && svga->attrff) || (addr == 0x3c2) ||
-                               (addr == 0x3c5) || (addr == 0x3cf) ||
-                               ((addr == 0x3d5) && ((svga->crtcreg < 0x0a) || (svga->crtcreg > 0x0d))))) {
+        if ((ati38 & 0x04) && ((((addr == 0x3c0) || (addr == 0x3c1)) && svga->attrff) || (addr == 0x3c2) || (addr == 0x3c5) || (addr == 0x3cf) || ((addr == 0x3d5) && ((svga->crtcreg < 0x0a) || (svga->crtcreg > 0x0d))))) {
             if ((addr == 0x3c0) || (addr == 0x3c1))
                 svga->attrff = 0;
             return;
@@ -245,9 +243,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             }
             /* ATI38 bits 0 and 1 write-protect the palette registers ATTR00-0F
                and the overscan register ATTR11 (5-22). */
-            if (mach64->chip->ati_vga_ext && svga->attrff &&
-                (((svga->attraddr < 0x10) && (mach64->regs[0x38] & 0x01)) ||
-                 ((svga->attraddr == 0x11) && (mach64->regs[0x38] & 0x02)))) {
+            if (mach64->chip->ati_vga_ext && svga->attrff && (((svga->attraddr < 0x10) && (mach64->regs[0x38] & 0x01)) || ((svga->attraddr == 0x11) && (mach64->regs[0x38] & 0x02)))) {
                 svga->attrff = 0;
                 return;
             }
@@ -336,8 +332,8 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             if (old != val) {
                 if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
-                        svga->fullchange = 3;
-                        svga->memaddr_latch   = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+                        svga->fullchange    = 3;
+                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
                     } else {
                         svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);

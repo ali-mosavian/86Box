@@ -1064,13 +1064,13 @@ aniso(rr *r)
         u32         filter, level;
         const char *what;
     } k[8] = {
-        { TXL_MIN(2) | TXL_ANISO(0),  2, "MIN 2, 1:1: level 2 (LOD of the major axis)"                },
-        { TXL_MIN(10) | TXL_ANISO(2), 0, "MIN 10, MAX_ANISO 4:1: level 0"                             },
-        { TXL_MIN(10) | TXL_ANISO(1), 1, "MIN 10, MAX_ANISO 2:1: level 1"                             },
-        { TXL_MIN(8) | TXL_ANISO(2),  0, "MIN 8 (no mips), MAX_ANISO 4:1: level 0"                    },
-        { TXL_MIN(10) | TXL_ANISO(0), 2, "MIN 10, MAX_ANISO 1:1: level 2"                             },
-        { TXL_MIN(10) | TXL_ANISO(4), 0, "MIN 10, MAX_ANISO 16:1: level 0 (N held to Pmax / Pmin, 4)" },
-        { TXL_MIN(11) | TXL_ANISO(2), 0, "MIN 11 (linear mips), MAX_ANISO 4:1: level 0"               },
+        { TXL_MIN(2) | TXL_ANISO(0),  2, "MIN 2, 1:1: level 2 (LOD of the major axis)"                     },
+        { TXL_MIN(10) | TXL_ANISO(2), 0, "MIN 10, MAX_ANISO 4:1: level 0"                                  },
+        { TXL_MIN(10) | TXL_ANISO(1), 1, "MIN 10, MAX_ANISO 2:1: level 1"                                  },
+        { TXL_MIN(8) | TXL_ANISO(2),  0, "MIN 8 (no mips), MAX_ANISO 4:1: level 0"                         },
+        { TXL_MIN(10) | TXL_ANISO(0), 2, "MIN 10, MAX_ANISO 1:1: level 2"                                  },
+        { TXL_MIN(10) | TXL_ANISO(4), 0, "MIN 10, MAX_ANISO 16:1: level 0 (N held to Pmax / Pmin, 4)"      },
+        { TXL_MIN(11) | TXL_ANISO(2), 0, "MIN 11 (linear mips), MAX_ANISO 4:1: level 0"                    },
         { TXL_MIN(2) | TXL_ANISO(2),  2, "MIN 2, MAX_ANISO 4:1: level 2 (Mesa's plain codes on cube maps)" },
     };
     for (u32 i = 0; i < 8; i++) {
@@ -1469,8 +1469,8 @@ planar_limits(rr *r)
         u32         ch, filter;
         const char *what;
     } pass[3] = {
-        { 16, 0,                           "4:2:2 planar (U, V 8x16)"                                       },
-        { 8,  0,                           "4:2:0 planar (U, V 8x8)"                                        },
+        { 16, 0,                           "4:2:2 planar (U, V 8x16)"                                        },
+        { 8,  0,                           "4:2:0 planar (U, V 8x8)"                                         },
         { 8,  TXL_MAG_LINEAR | TXL_MIN(1), "4:2:0 linear (the X server's YV12): U and V at their own texels" },
     };
     for (u32 k = 0; k < 3; k++) {
@@ -1489,7 +1489,7 @@ planar_limits(rr *r)
             }
         for (u32 y = 0; y < 16; y++)
             for (u32 x = 0; x < 16; x++) {
-                const u32 c = sample(&uv, at_px(0.0f, 1.0f, x, 16), at_px(0.0f, 1.0f, y, 16), pass[k].filter != 0);
+                const u32 c      = sample(&uv, at_px(0.0f, 1.0f, x, 16), at_px(0.0f, 1.0f, y, 16), pass[k].filter != 0);
                 want[y * 16 + x] = yuv_rgb(yuv_set[((x >> 1) + (y >> sy)) & 1][0], (int) CH(c, 1), (int) CH(c, 2));
             }
         for (u32 n = 0; n < 3; n++) {

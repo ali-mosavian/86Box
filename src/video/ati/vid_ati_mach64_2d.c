@@ -30,18 +30,17 @@ static void mach64_rect_pieces(mach64_t *mach64, int n, int staged);
 static void
 mach64_recalc_dp_set_engine(mach64_t *mach64)
 {
-    static const unsigned int pitches[16] =
-    {
-        [0] = 320, // fallback
-        [1] = 320,
-        [2] = 352,
-        [3] = 384,
-        [4] = 640,
-        [5] = 800,
-        [6] = 896,
-        [7] = 512,
-        [8] = 1024,
-        [9] = 1152,
+    static const unsigned int pitches[16] = {
+        [0]  = 320, // fallback
+        [1]  = 320,
+        [2]  = 352,
+        [3]  = 384,
+        [4]  = 640,
+        [5]  = 800,
+        [6]  = 896,
+        [7]  = 512,
+        [8]  = 1024,
+        [9]  = 1152,
         [10] = 1280,
         [11] = 400,
         [12] = 832,
@@ -50,15 +49,15 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
         [15] = 2048
     };
 
-    mach64->dst_y_x = 0;
+    mach64->dst_y_x          = 0;
     mach64->dst_height_width = 0;
-    mach64->src_y_x = 0;
-    mach64->sc_top_bottom = 0x3FFF0000;
-    mach64->sc_left_right = 0x1FFF0000;
-    mach64->write_mask = ~0u;
-    mach64->clr_cmp_clr = 0;
-    mach64->clr_cmp_cntl = 0;
-    mach64->src_y_x_start = 0;
+    mach64->src_y_x          = 0;
+    mach64->sc_top_bottom    = 0x3FFF0000;
+    mach64->sc_left_right    = 0x1FFF0000;
+    mach64->write_mask       = ~0u;
+    mach64->clr_cmp_clr      = 0;
+    mach64->clr_cmp_cntl     = 0;
+    mach64->src_y_x_start    = 0;
     mach64->src_cntl &= ~((3 << 13) | (1 << 5) | (1 << 12));
     mach64->dst_cntl &= ~(7 << 13);
     mach64->dp_pix_width &= (1 << 13);
@@ -78,8 +77,7 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
     if (mach64->dp_set_gui_engine & (1 << 15))
         mach64->src_off_pitch = mach64->dst_off_pitch;
 
-    switch ((mach64->dp_set_gui_engine >> 16) & 3)
-    {
+    switch ((mach64->dp_set_gui_engine >> 16) & 3) {
         case 0:
             mach64->src_height1_width1 = mach64->src_height2_width2 = (0x00080008);
             break;
@@ -91,82 +89,81 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
             break;
     }
 
-    switch ((mach64->dp_set_gui_engine >> 20) & 0xf)
-    {
+    switch ((mach64->dp_set_gui_engine >> 20) & 0xf) {
         case 0:
             pclog("unknown drawing combo2\n");
             break;
         case 1:
-            mach64->dp_mix = 0x070003;
-            mach64->dp_src = 0x0000100;
+            mach64->dp_mix        = 0x070003;
+            mach64->dp_src        = 0x0000100;
             mach64->gui_traj_cntl = 0x23;
             break;
         case 2:
-            mach64->dp_src = 0x200;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x200;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x3;
             break;
         case 3:
-            mach64->dp_src = 0x20100;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x20100;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x3;
             break;
         case 4:
-            mach64->dp_src = 0x100;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x100;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x3;
             break;
         case 5:
-            mach64->dp_src = 0x10100;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x10100;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x01000003;
             break;
         case 6:
-            mach64->dp_src = 0x100;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x100;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x3;
             break;
         case 7:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x30003;
             break;
         case 8:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0;
             break;
         case 9:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 1;
             break;
         case 10:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 2;
             break;
         case 11:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 3;
             break;
         case 12:
-            mach64->dp_src = 0x20100;
-            mach64->dp_mix = 0x70003;
+            mach64->dp_src        = 0x20100;
+            mach64->dp_mix        = 0x70003;
             mach64->gui_traj_cntl = 0x1004001B;
             break;
         case 13:
-            mach64->dp_src = 0x20100;
-            mach64->dp_mix = 0x70003;
+            mach64->dp_src        = 0x20100;
+            mach64->dp_mix        = 0x70003;
             mach64->gui_traj_cntl = 0x0004001B;
             break;
         case 14:
             pclog("unknown drawing combo\n");
             break;
         case 15:
-            mach64->dp_src = 0x300;
-            mach64->dp_mix = 0x70007;
+            mach64->dp_src        = 0x300;
+            mach64->dp_mix        = 0x70007;
             mach64->gui_traj_cntl = 0x0004001B;
             break;
     }
@@ -474,9 +471,8 @@ mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val)
                 mach64_accel_write_fifo(mach64, addr, val);
                 mach64_accel_write_fifo(mach64, addr + 1, val >> 8);
                 break;
-            }
+        }
     }
-
 }
 
 void
@@ -602,9 +598,9 @@ mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint
             n++;
         }
     } else {
-        int per   = 8 / w;
-        int hi    = (!order && ltr) || (order && !ltr);
-        uint32_t m = (1u << w) - 1;
+        int      per = 8 / w;
+        int      hi  = (!order && ltr) || (order && !ltr);
+        uint32_t m   = (1u << w) - 1;
 
         for (int b = 0; b < nbytes; b++) {
             int     bi   = ltr ? b : (nbytes - 1 - b);
@@ -679,11 +675,10 @@ mach64_accel_common(mach64_t *mach64)
     mach64->accel.mix_fg = (mach64->dp_mix >> 16) & 0x1f;
     mach64->accel.mix_bg = mach64->dp_mix & 0x1f;
 
-    mach64->accel.source_bg  = mach64->dp_src & 7;
-    mach64->accel.source_fg  = (mach64->dp_src >> 8) & 7;
-    mach64->accel.source_mix = (mach64->dp_src >> 16) & 7;
-    mach64->accel.source_host = ((mach64->dp_src & 7) == SRC_HOST) || (((mach64->dp_src >> 8) & 7) == SRC_HOST) ||
-                                (((mach64->dp_src >> 16) & 7) == MONO_SRC_HOST);
+    mach64->accel.source_bg   = mach64->dp_src & 7;
+    mach64->accel.source_fg   = (mach64->dp_src >> 8) & 7;
+    mach64->accel.source_mix  = (mach64->dp_src >> 16) & 7;
+    mach64->accel.source_host = ((mach64->dp_src & 7) == SRC_HOST) || (((mach64->dp_src >> 8) & 7) == SRC_HOST) || (((mach64->dp_src >> 16) & 7) == MONO_SRC_HOST);
 
     /* Mono 8x8 pattern, by DP_BYTE_PIX_ORDER (PRG 2-36): order 0 takes
        column n from bit 7-n of each byte, order 1 from bit n. */
@@ -758,8 +753,8 @@ mach64_start_fill(mach64_t *mach64)
     mach64->accel.dst_height = mach64->dst_height_width & 0x7fff;
     mach64->accel.x_count    = mach64->accel.dst_width;
 
-    mach64->accel.src_x = 0;
-    mach64->accel.src_y = 0;
+    mach64->accel.src_x       = 0;
+    mach64->accel.src_y       = 0;
     mach64->accel.src_x_start = mach64_sext((mach64->src_y_x >> 16) & 0x1fff, 13);
     mach64->accel.src_y_start = mach64_sext(mach64->src_y_x & 0x7fff, 15);
 
@@ -917,7 +912,7 @@ mach64_rect_row_end(mach64_t *mach64)
                 uint32_t per = (sz == WIDTH_1BIT) ? 8 : 2;
                 uint32_t a   = mach64->accel.src_offset + mach64->accel.src_x;
 
-                a = (a + per - 1) & ~(per - 1);
+                a                   = (a + per - 1) & ~(per - 1);
                 mach64->accel.src_x = a - mach64->accel.src_offset;
             }
         }
@@ -1170,24 +1165,20 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
 static void
 mach64_load_context(mach64_t *mach64)
 {
-    svga_t  *svga   = &mach64->svga;
-    uint32_t cntl   = mach64->context_load_cntl;
-    uint32_t chunks = (uint32_t) (mach64->vram_size << 20) >> 8;
-    uint32_t addr;
-    int      cmd;
+    svga_t               *svga   = &mach64->svga;
+    uint32_t              cntl   = mach64->context_load_cntl;
+    uint32_t              chunks = (uint32_t) (mach64->vram_size << 20) >> 8;
+    uint32_t              addr;
+    int                   cmd;
     static const uint16_t regs[28] = {
-        [2] = 0x100, [3] = 0x10c, [4] = 0x118, [5] = 0x124, [6] = 0x128, [7] = 0x12c,
-        [8] = 0x180, [9] = 0x18c, [10] = 0x198, [11] = 0x1a4, [12] = 0x1b0, [13] = 0x280,
-        [14] = 0x284, [15] = 0x2a8, [16] = 0x2b4, [17] = 0x2c0, [18] = 0x2c4, [19] = 0x2c8,
-        [20] = 0x2cc, [21] = 0x2d0, [22] = 0x2d4, [23] = 0x2d8, [24] = 0x300, [25] = 0x304,
-        [26] = 0x308, [27] = 0x330
+        [2] = 0x100, [3] = 0x10c, [4] = 0x118, [5] = 0x124, [6] = 0x128, [7] = 0x12c, [8] = 0x180, [9] = 0x18c, [10] = 0x198, [11] = 0x1a4, [12] = 0x1b0, [13] = 0x280, [14] = 0x284, [15] = 0x2a8, [16] = 0x2b4, [17] = 0x2c0, [18] = 0x2c4, [19] = 0x2c8, [20] = 0x2cc, [21] = 0x2d0, [22] = 0x2d4, [23] = 0x2d8, [24] = 0x300, [25] = 0x304, [26] = 0x308, [27] = 0x330
     };
 
     if (cntl & (1u << 31))
         return;
     cmd = (cntl >> 16) & 3;
     while (cmd) {
-        addr                 = ((chunks - 1 - ((cntl & 0xffff) % chunks)) * 256) & mach64->vram_mask;
+        addr = ((chunks - 1 - ((cntl & 0xffff) % chunks)) * 256) & mach64->vram_mask;
         mach64_vram_access(mach64, addr, 256);
         mach64->context_mask = *(uint32_t *) &svga->vram[addr];
         mach64_log("mach64_load_context %08X from %08X : mask %08X\n", cntl, addr, mach64->context_mask);

@@ -1711,7 +1711,7 @@ merge_alpha(rr *r)
     begin(r);
     static const u32         m[4]    = { 0x80ff0002u, 0xffff0001u, 0xffff0005u, 0xffff0009u };
     static const char *const what[4] = { "malpha-global", "malpha-pixel", "malpha-inv", "malpha-premult" };
-    ovl c;
+    ovl                      c;
     for (u32 i = 0; i < 4; i++) {
         cfg_std(r, &c);
         c.v[O_MERGE] = m[i];

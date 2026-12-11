@@ -374,7 +374,7 @@ rr_engine_reset(rr *r)
 
 /* ---- command processor ---- */
 
-#define RING_MAX  (64u << 10)               /* the largest ring rr_cp_start places */
+#define RING_MAX  (64u << 10)              /* the largest ring rr_cp_start places */
 #define RING_OFF  (RR_HEAP_OFF - RING_MAX) /* just below the heap, above any screen the cases set */
 #define FW_DWORDS 512
 

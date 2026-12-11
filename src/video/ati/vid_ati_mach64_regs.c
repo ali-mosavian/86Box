@@ -166,9 +166,9 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
     else if (mach64->chip->lt_crtc2 && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg))
         *val = *mach64_lt_crtc_reg(mach64, reg) >> ((addr & 3) * 8);
     else if (mach64->chip->lcd_regs && ((reg & 0xfc) == 0xa8))
-        /* The Rage XL's LCD_DATA (2Ah), the register LCD_INDEX (29h, kept
-           as written) selects (XL/XC RRG 8-1). No panel: MONDET_SENSE and
-           GUI_ACTIVE read 0 in LCD_INDEX. */
+    /* The Rage XL's LCD_DATA (2Ah), the register LCD_INDEX (29h, kept
+       as written) selects (XL/XC RRG 8-1). No panel: MONDET_SENSE and
+       GUI_ACTIVE read 0 in LCD_INDEX. */
     {
         uint32_t lcd = mach64->lcd_regs[mach64->gtb_regs[0xa4] & 0x3f];
 
@@ -224,7 +224,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     uint8_t   ret    = 0xff;
 
-    svga_t   *svga   = &mach64->svga;
+    svga_t *svga = &mach64->svga;
 
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_b(addr, svga->mapping.priv);
@@ -326,21 +326,23 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0x10 ... 0x11:
                     READ8(addr, mach64->crtc_vline); /* CRTC_VLINE, 10:0 RW (RRG 3-25) */
                     break;
-                case 0x12 ... 0x13: {
-                    uint32_t vline = mach64_crnt_vline(mach64);
+                case 0x12 ... 0x13:
+                    {
+                        uint32_t vline = mach64_crnt_vline(mach64);
 
-                    READ8(addr - 2, vline);
-                    break;
-                }
+                        READ8(addr - 2, vline);
+                        break;
+                    }
                 case 0x14 ... 0x17:
                     READ8(addr, mach64->crtc_off_pitch);
                     break;
-                case 0x18 ... 0x1b: {
-                    uint32_t cntl = mach64_crtc_int_cntl_read(mach64);
+                case 0x18 ... 0x1b:
+                    {
+                        uint32_t cntl = mach64_crtc_int_cntl_read(mach64);
 
-                    READ8(addr, cntl);
-                    break;
-                }
+                        READ8(addr, cntl);
+                        break;
+                    }
                 case 0x1c ... 0x1f:
                     READ8(addr, mach64->crtc_gen_cntl);
                     break;
@@ -390,21 +392,19 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     if ((addr & 3) >= 2)
                         goto gp_io_7a;
                     ret = 0x30;
-                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
-                    {
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3) {
                         ret = (((i2c_gpio_get_scl(mach64->i2c_tv) << 3)) & (~(mach64->gp_io >> 24) & 0xFF)) | ((mach64->gp_io >> 8) & (mach64->gp_io >> 24) & 0xFF);
                         ret &= ~((1 << 4) | (1 << 5));
                         ret |= (i2c_gpio_get_scl(mach64->i2c) << 5) | (i2c_gpio_get_sda(mach64->i2c) << 4);
                         break;
                     }
                     break;
-                gp_io_78:
-                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
-                    {
+gp_io_78:
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3) {
                         ret = ((i2c_gpio_get_sda(mach64->i2c_tv) << 4) & (~(mach64->gp_io >> 16) & 0xFF)) | ((mach64->gp_io & 0xFF) & ((mach64->gp_io >> 16) & 0xFF));
                         break;
                     }
-                gp_io_7a:
+gp_io_7a:
                     if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
                         READ8(addr, mach64->gp_io);
                     //                pclog("GPIO READ 0x%X, 0x00\n", addr & 0x3ff);
@@ -447,7 +447,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                         ret = ati68860_ramdac_in((addr & 3) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                     else {
                         uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                        ret = svga_in(port_list[addr & 3], svga);
+                        ret                   = svga_in(port_list[addr & 3], svga);
                     }
                     break;
                 case 0xc4 ... 0xc6: // optimise
@@ -746,20 +746,21 @@ mach64_ext_readb(uint32_t addr, void *priv)
                        one waiting on host data included (RRG 3-61). */
                     ret = (mach64_status_fifo_used(mach64) || mach64->accel.busy) ? 1 : 0;
                     break;
-                case 0x339: {
-                    /* DSTX/DSTY against the scissors, bits 8-11. */
-                    int x  = ((int) (mach64->dst_y_x << 3)) >> 19;
-                    int y  = ((int) (mach64->dst_y_x << 17)) >> 17;
-                    const int sc_shift = 32 - mach64->chip->sc_x_bits;
-                    int sl = ((int) (mach64->sc_left_right << sc_shift)) >> sc_shift;
-                    int sr = ((int) ((mach64->sc_left_right >> 16) << sc_shift)) >> sc_shift;
-                    int st = ((int) (mach64->sc_top_bottom << 17)) >> 17;
-                    int sb = ((int) (mach64->sc_top_bottom << 1)) >> 17;
+                case 0x339:
+                    {
+                        /* DSTX/DSTY against the scissors, bits 8-11. */
+                        int       x        = ((int) (mach64->dst_y_x << 3)) >> 19;
+                        int       y        = ((int) (mach64->dst_y_x << 17)) >> 17;
+                        const int sc_shift = 32 - mach64->chip->sc_x_bits;
+                        int       sl       = ((int) (mach64->sc_left_right << sc_shift)) >> sc_shift;
+                        int       sr       = ((int) ((mach64->sc_left_right >> 16) << sc_shift)) >> sc_shift;
+                        int       st       = ((int) (mach64->sc_top_bottom << 17)) >> 17;
+                        int       sb       = ((int) (mach64->sc_top_bottom << 1)) >> 17;
 
-                    mach64_wait_fifo_idle(mach64);
-                    ret = ((x < sl) ? 1 : 0) | ((x > sr) ? 2 : 0) | ((y < st) ? 4 : 0) | ((y > sb) ? 8 : 0);
-                    break;
-                }
+                        mach64_wait_fifo_idle(mach64);
+                        ret = ((x < sl) ? 1 : 0) | ((x > sr) ? 2 : 0) | ((y < st) ? 4 : 0) | ((y > sb) ? 8 : 0);
+                        break;
+                    }
                 case 0x33a:
                     /* The CT's FIFO count; nothing there on the GX (RRG 3-61). */
                     ret = mach64->chip->gui_ct ? (mach64_status_fifo_used(mach64) ? 31 : 32) : 0;
@@ -782,7 +783,7 @@ mach64_ext_readw(uint32_t addr, void *priv)
     uint16_t  ret    = 0xffff;
     uint32_t  dword;
 
-    const svga_t   *svga   = &mach64->svga;
+    const svga_t *svga = &mach64->svga;
 
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_w(addr, svga->mapping.priv);
@@ -798,13 +799,15 @@ mach64_ext_readw(uint32_t addr, void *priv)
             ret |= mach64_ext_readb(addr + 1, priv) << 8;
         } else // optimise
             switch (addr & 0x3fe) {
-            case 0xb4: case 0xb6:
+                case 0xb4:
+                case 0xb6:
                     ret = (mach64->bank_w[(addr & 2) >> 1] >> 15);
                     break;
-            case 0xb8: case 0xba:
+                case 0xb8:
+                case 0xba:
                     ret = (mach64->bank_r[(addr & 2) >> 1] >> 15);
                     break;
-            default:
+                default:
                     ret = mach64_ext_readb(addr, priv);
                     ret |= mach64_ext_readb(addr + 1, priv) << 8;
                     break;
@@ -821,7 +824,7 @@ mach64_ext_readl(uint32_t addr, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     uint32_t  ret    = 0xffffffff;
 
-    const svga_t   *svga   = &mach64->svga;
+    const svga_t *svga = &mach64->svga;
 
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_l(addr, svga->mapping.priv);
@@ -837,16 +840,16 @@ mach64_ext_readl(uint32_t addr, void *priv)
             ret |= mach64_ext_readw(addr + 2, priv) << 16;
         } else
             switch (addr & 0x3fc) {
-            case 0x18:
+                case 0x18:
                     ret = mach64_crtc_int_cntl_read(mach64);
                     break;
-            case 0xb4:
+                case 0xb4:
                     ret = (mach64->bank_w[0] >> 15) | ((mach64->bank_w[1] >> 15) << 16);
                     break;
-            case 0xb8:
+                case 0xb8:
                     ret = (mach64->bank_r[0] >> 15) | ((mach64->bank_r[1] >> 15) << 16);
                     break;
-            default:
+                default:
                     ret = mach64_ext_readw(addr, priv);
                     ret |= mach64_ext_readw(addr + 2, priv) << 16;
                     break;
@@ -863,7 +866,6 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
 
-
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         svga->mapping.write_b(addr, val, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
@@ -878,7 +880,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
             const int      shift = (addr & 3) * 8;
             const uint32_t m     = mach64_vt_blk1_mask(mach64, reg);
 
-            val = (val & (m >> shift)) & 0xff;
+            val                  = (val & (m >> shift)) & 0xff;
             mach64->vt_blk1[reg] = (mach64->vt_blk1[reg] & ~(0xffu << shift)) | ((uint32_t) val << shift);
         }
         if (!(addr & 0x400)) {
@@ -989,18 +991,19 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     svga_recalctimings(&mach64->svga);
                     svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
-                case 0x18 ... 0x1b: {
-                    const uint32_t en   = mach64_crtc_int_en(mach64);
-                    const uint32_t lane = 0xffu << ((addr & 3) * 8);
-                    const uint32_t v    = (uint32_t) val << ((addr & 3) * 8);
+                case 0x18 ... 0x1b:
+                    {
+                        const uint32_t en   = mach64_crtc_int_en(mach64);
+                        const uint32_t lane = 0xffu << ((addr & 3) * 8);
+                        const uint32_t v    = (uint32_t) val << ((addr & 3) * 8);
 
-                    mach64->crtc_int_cntl = (mach64->crtc_int_cntl & ~(en & lane)) | (v & en);
-                    mach64->crtc_int_cntl &= ~(v & (en << 1)); /* the acknowledges */
-                    if (mach64->chip->vblank_bit2_int)
-                        mach64->crtc_int_cntl &= ~(v & 0x80000000); /* CRTC_VBLANK_BIT2_INT */
-                    mach64_update_irqs(mach64);
-                    break;
-                }
+                        mach64->crtc_int_cntl = (mach64->crtc_int_cntl & ~(en & lane)) | (v & en);
+                        mach64->crtc_int_cntl &= ~(v & (en << 1)); /* the acknowledges */
+                        if (mach64->chip->vblank_bit2_int)
+                            mach64->crtc_int_cntl &= ~(v & 0x80000000); /* CRTC_VBLANK_BIT2_INT */
+                        mach64_update_irqs(mach64);
+                        break;
+                    }
                 case 0x1c ... 0x1f:
                     WRITE8(addr, mach64->crtc_gen_cntl, val);
                     /* The CPU reaches memory linearly, without the VGA's planes,
@@ -1009,11 +1012,8 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                        27, "linear addressing through VGA aperture"; the GX's
                        register ends at bit 25, RRG 3-17, VT/RAGE RRG 4-28). The
                        SVGA core's fast write path depends on it too. */
-                    svga->fb_only = (((mach64->crtc_gen_cntl >> 24) & 3) == 3) ||
-                                    (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 27)));
-                    svga->fast    = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) &&
-                                    ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only) &&
-                                    !(svga->adv_flags & FLAG_ADDR_BY8);
+                    svga->fb_only = (((mach64->crtc_gen_cntl >> 24) & 3) == 3) || (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 27)));
+                    svga->fast    = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) && ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only) && !(svga->adv_flags & FLAG_ADDR_BY8);
                     mach64_update_dpms(mach64);
                     svga_recalctimings(&mach64->svga);
                     svga->fullchange = svga->monitor->mon_changeframecount;
@@ -1207,7 +1207,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         ati_eeprom_write(&mach64->eeprom, ee_en && (mach64->gen_test_cntl & 0x04),
                                          ee_en && (mach64->gen_test_cntl & 0x02), mach64->gen_test_cntl & 0x01);
                     }
-                    mach64->gen_test_cntl  = (mach64->gen_test_cntl & ~8) | (ati_eeprom_read(&mach64->eeprom) ? 8 : 0);
+                    mach64->gen_test_cntl = (mach64->gen_test_cntl & ~8) | (ati_eeprom_read(&mach64->eeprom) ? 8 : 0);
                     if (mach64->chip->dac == MACH64_DAC_68860)
                         svga->dac_hwcursor.ena = !!(mach64->gen_test_cntl & 0x80);
                     else

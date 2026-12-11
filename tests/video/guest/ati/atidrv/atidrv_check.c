@@ -29,9 +29,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { K_REG, K_PLL, K_VGA, K_PKT3, K_KINDS };
-enum { C_W, C_R, C_RANY, C_N, C_NR };
-enum { V_ANY, V_VAL, V_LAST, V_VAL_OR_LAST, V_IN_FB, V_IN_AGP, V_IN_GART };
+enum { K_REG,
+       K_PLL,
+       K_VGA,
+       K_PKT3,
+       K_KINDS };
+enum { C_W,
+       C_R,
+       C_RANY,
+       C_N,
+       C_NR };
+enum { V_ANY,
+       V_VAL,
+       V_LAST,
+       V_VAL_OR_LAST,
+       V_IN_FB,
+       V_IN_AGP,
+       V_IN_GART };
 
 /* The memory windows =in: names, from V_IN_FB on: MC_FB_LOCATION and MC_AGP_LOCATION ([15:0] start >> 16, [31:16]
    end >> 16, one register), the PCI GART's AIC_LO_ADDR and AIC_HI_ADDR (byte addresses, two). */
@@ -39,8 +53,8 @@ static const struct {
     const char *name;
     uint32_t    lo, hi;
 } windows[] = {
-    { "=in:fb", 0x148, 0x148 },
-    { "=in:agp", 0x14c, 0x14c },
+    { "=in:fb",   0x148, 0x148 },
+    { "=in:agp",  0x14c, 0x14c },
     { "=in:gart", 0x1dc, 0x1e0 },
 };
 
@@ -307,8 +321,7 @@ access(int kind, int write, uint32_t key, uint32_t lanes, uint32_t val, const ch
             if (c->op == C_W || c->op == C_N) {
                 if (!write)
                     continue;
-                ok = (c->vmode == V_ANY) || ((c->vmode >= V_IN_FB) ? in_range(c->vmode, val & m)
-                                                                   : !((val ^ c->val) & m));
+                ok = (c->vmode == V_ANY) || ((c->vmode >= V_IN_FB) ? in_range(c->vmode, val & m) : !((val ^ c->val) & m));
                 if (ok)
                     c->hits++;
                 continue;
@@ -353,9 +366,9 @@ cp_read(uint32_t addr, uint32_t val, const char *where)
     if (s < 0) {
         static int victim;
 
-        s                = victim++ % STREAMS;
-        streams[s].used  = 1;
-        streams[s].left  = 0;
+        s               = victim++ % STREAMS;
+        streams[s].used = 1;
+        streams[s].left = 0;
     }
     streams[s].next = addr + 4;
     if (streams[s].left) {
@@ -461,10 +474,10 @@ report(void)
         if (!accesses || (k->c[0].op != C_N && k->c[0].op != C_NR && !k->c[0].hits))
             verdict = "NOT-SEEN";
         for (int j = 0; j < k->nclauses && strcmp(verdict, "NOT-SEEN"); j++) {
-            const clause_t *c = &k->c[j];
+            const clause_t *c     = &k->c[j];
             const int       broke = (c->op == C_W || c->op == C_RANY) ? !c->hits
-                                  : (c->op == C_N || c->op == C_NR)    ? c->hits > 0
-                                                                        : c->bad > 0;
+                      : (c->op == C_N || c->op == C_NR)               ? c->hits > 0
+                                                                      : c->bad > 0;
 
             if (broke && !c->info)
                 verdict = "FAIL";

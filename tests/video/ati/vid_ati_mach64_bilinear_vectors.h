@@ -29,6 +29,7 @@
  *
  *          Copyright 2026 Dillon Jones.
  */
+// clang-format off
 struct bilinear_probe {
     unsigned short x, y;
     unsigned       rgb;
@@ -1587,3 +1588,4 @@ static const struct bilinear_group bilinear_groups[] = {
     {"5d", 0, {0, 0, 0}, {31, 63, 31}, 48, bilinear_quads_5d},
     {"qd", 3, {0, 0, 0}, {31, 63, 31}, 48, bilinear_quads_qd},
 };
+// clang-format on

@@ -61,10 +61,10 @@
 /* ---- core globals the device references ---- */
 uint64_t  TIMER_USEC = 10ULL << 32;
 uint64_t  tsc;
-double    cpuclock = 100000000.0;
+double    cpuclock      = 100000000.0;
 int       cpu_pci_speed = 33333333; /* a 66 MHz host bus: PCI at half */
 int       cpu_agp_speed = 66666667; /* and AGP at the bus clock       */
-uint32_t  mem_size = 8192; /* KB; GART tables and rings live in ram[] */
+uint32_t  mem_size      = 8192;     /* KB; GART tables and rings live in ram[] */
 uint8_t  *ram;
 monitor_t monitors[MONITORS_NUM];
 int       monitor_index_global = 0;
@@ -74,8 +74,8 @@ int       monitor_index_global = 0;
    hand-off answered from the vertical blank callbacks, leaves that work
    to the harness's own register reads and engine waits. */
 __thread int is_cpu_thread = 0;
-uint32_t *video_15to32;
-uint32_t *video_16to32;
+uint32_t    *video_15to32;
+uint32_t    *video_16to32;
 
 /* video.c owns these ramps in the emulator; nothing in the harness pulls
    that TU in, so any scanout path reaching rage128_conv_16to32 would read
@@ -198,11 +198,11 @@ int harness_log_quiet = 1;
    whether or not the run is quiet -- quiet governs the console, not the tap.
    Oldest text is dropped, never the newest: the assertion always follows the
    write that produced the line. */
-char   harness_log_tail[8192];
+char harness_log_tail[8192];
 /* Rows the triangle pipeline's verify mode logged as compiled differently
    from its interpreter (it logs the first few of them). */
 unsigned int harness_gfx3d_mismatches;
-size_t harness_log_tail_len;
+size_t       harness_log_tail_len;
 
 void
 harness_log_tail_reset(void)
@@ -390,8 +390,13 @@ io_sethandler(uint16_t base, uint16_t size,
               void (*outl)(uint16_t, uint32_t, void *), void *priv)
 {
     harness_map_call();
-    (void) inb; (void) inw; (void) inl;
-    (void) outb; (void) outw; (void) outl; (void) priv;
+    (void) inb;
+    (void) inw;
+    (void) inl;
+    (void) outb;
+    (void) outw;
+    (void) outl;
+    (void) priv;
     for (uint32_t p = base; p < (uint32_t) base + size && p < 0x10000; p++)
         harness_io_map[p]++;
 }
@@ -404,8 +409,13 @@ io_removehandler(uint16_t base, uint16_t size,
                  void (*outl)(uint16_t, uint32_t, void *), void *priv)
 {
     harness_map_call();
-    (void) inb; (void) inw; (void) inl;
-    (void) outb; (void) outw; (void) outl; (void) priv;
+    (void) inb;
+    (void) inw;
+    (void) inl;
+    (void) outb;
+    (void) outw;
+    (void) outl;
+    (void) priv;
     for (uint32_t p = base; p < (uint32_t) base + size && p < 0x10000; p++)
         if (harness_io_map[p])
             harness_io_map[p]--;
@@ -419,7 +429,8 @@ mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size,
                 void (*write_l)(uint32_t, uint32_t, void *),
                 uint8_t *exec, uint32_t flags, void *priv)
 {
-    (void) exec; (void) flags;
+    (void) exec;
+    (void) flags;
     if (mapping) {
         mapping->base    = base;
         mapping->size    = size;
@@ -463,9 +474,9 @@ mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size)
 {
     harness_map_call();
     if (mapping) {
-        mapping->base    = base;
-        mapping->size    = size;
-        mapping->enable  = 1;
+        mapping->base   = base;
+        mapping->size   = size;
+        mapping->enable = 1;
     }
 }
 
@@ -489,14 +500,14 @@ mem_mapping_disable(mem_mapping_t *mapping)
    through the same read/write pair the bus would. ---- */
 uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
-void   *harness_pci_priv;
-int     harness_irq_level; /* current INTA line state */
+void *harness_pci_priv;
+int   harness_irq_level; /* current INTA line state */
 
 /* The PIC and PCI interrupt code of the emulator takes no lock, so only
    the emulation thread may drive an interrupt line. Here that thread is
    the one that registers the card; every line update made from any
    other thread is counted, so a vector can pin the count at zero. */
-uint64_t         harness_irq_offthread;
+uint64_t harness_irq_offthread;
 
 /* The svga core belongs to the emulation thread as well: its timing
    state is read by the line poll, which takes no lock. Every call into
@@ -530,10 +541,10 @@ pci_add_card(uint8_t add_type,
     harness_pci_add_type   = add_type;
     harness_cpu_thread     = pthread_self();
     harness_cpu_thread_set = 1;
-    harness_pci_read  = read;
-    harness_pci_write = write;
-    harness_pci_priv  = priv;
-    *slot             = 1;
+    harness_pci_read       = read;
+    harness_pci_write      = write;
+    harness_pci_priv       = priv;
+    *slot                  = 1;
 }
 
 /* The MAXX board asks for a second slot on the AGP bus; there is no
@@ -551,7 +562,9 @@ pci_register_sibling_slot(int type)
 void
 pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state)
 {
-    (void) slot; (void) pci_int; (void) level;
+    (void) slot;
+    (void) pci_int;
+    (void) level;
     if (harness_cpu_thread_set && !pthread_equal(pthread_self(), harness_cpu_thread))
         harness_irq_offthread++;
     harness_irq_level = !!set;
@@ -617,7 +630,8 @@ plat_munmap(void *ptr, size_t size)
 void
 plat_set_thread_name(void *thread, const char *name)
 {
-    (void) thread; (void) name;
+    (void) thread;
+    (void) name;
 }
 
 /* ---- timers: storage only; the harness never runs the timer loop ---- */
@@ -647,8 +661,12 @@ int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask,
          int file_offset, uint32_t flags)
 {
-    (void) fn; (void) address; (void) size; (void) mask;
-    (void) file_offset; (void) flags;
+    (void) fn;
+    (void) address;
+    (void) size;
+    (void) mask;
+    (void) file_offset;
+    (void) flags;
     memset(rom, 0, sizeof(*rom));
     return -1;
 }
@@ -702,7 +720,9 @@ ddc_load_edid(char *path, uint8_t *buf, size_t size)
 int
 ui_msgbox_header(int flags, char *header, char *message)
 {
-    (void) flags; (void) header; (void) message;
+    (void) flags;
+    (void) header;
+    (void) message;
     harness_msgbox_count++;
     return 0;
 }
@@ -747,20 +767,20 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     svga->vram              = calloc(memsize + 4096, 1);
     svga->vram_max          = memsize;
     svga->vram_display_mask = svga->vram_mask = memsize - 1;
-    svga->decode_mask       = 0x7fffff;
-    svga->changedvram       = calloc((memsize >> 12) + 1, 1);
-    svga->recalctimings_ex  = recalctimings_ex;
-    svga->video_in          = video_in;
-    svga->video_out         = video_out;
-    svga->hwcursor_draw     = hwcursor_draw;
-    svga->overlay_draw      = overlay_draw;
-    svga->render            = svga_render_blank;
-    svga->remap_func        = harness_remap_identity;
-    svga->map8              = svga->pallook;
-    svga->bpp               = 8;
-    svga->dispontime        = 1000ULL << 32;
-    svga->dispofftime       = 1000ULL << 32;
-    harness_svga_pri        = svga;
+    svga->decode_mask                         = 0x7fffff;
+    svga->changedvram                         = calloc((memsize >> 12) + 1, 1);
+    svga->recalctimings_ex                    = recalctimings_ex;
+    svga->video_in                            = video_in;
+    svga->video_out                           = video_out;
+    svga->hwcursor_draw                       = hwcursor_draw;
+    svga->overlay_draw                        = overlay_draw;
+    svga->render                              = svga_render_blank;
+    svga->remap_func                          = harness_remap_identity;
+    svga->map8                                = svga->pallook;
+    svga->bpp                                 = 8;
+    svga->dispontime                          = 1000ULL << 32;
+    svga->dispofftime                         = 1000ULL << 32;
+    harness_svga_pri                          = svga;
     return 0;
 }
 
@@ -800,7 +820,7 @@ svga_recalctimings(svga_t *svga)
 
         svga->y_add         = svga->monitor->mon_overscan_y >> 1;
         svga->left_overscan = svga->x_add = svga->monitor->mon_overscan_x >> 1;
-        svga->hblank_sub    = 0;
+        svga->hblank_sub                  = 0;
     }
 }
 
@@ -819,14 +839,17 @@ video_force_resize_get_monitor(int monitor_index)
 void
 svga_out(uint16_t addr, uint8_t val, void *priv)
 {
-    (void) addr; (void) val; (void) priv;
+    (void) addr;
+    (void) val;
+    (void) priv;
     harness_svga_port_calls++;
 }
 
 uint8_t
 svga_in(uint16_t addr, void *priv)
 {
-    (void) addr; (void) priv;
+    (void) addr;
+    (void) priv;
     harness_svga_port_calls++;
     return 0xff;
 }
@@ -964,7 +987,7 @@ svga_render_16bpp_highres(svga_t *svga)
     for (int x = 0; x <= svga->hdisp; x++) {
         uint16_t v = *(uint16_t *) &svga->vram[(svga->memaddr + (uint32_t) x * 2)
                                                & svga->vram_display_mask];
-        p[x] = svga->conv_16to32(svga, v, 16);
+        p[x]       = svga->conv_16to32(svga, v, 16);
     }
     if (svga->firstline_draw == 2000)
         svga->firstline_draw = svga->displine;

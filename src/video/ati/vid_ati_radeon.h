@@ -32,18 +32,18 @@
    BAR2 64 KB on the RV100; BAR1 256 bytes of I/O, the registers' first
    256 bytes (lspci of the boards). */
 #define RADEON_LFB_SIZE       0x08000000 /* BAR0 under AP_SIZE 00 */
-#define RADEON_REGS_SIZE 0x00010000
+#define RADEON_REGS_SIZE      0x00010000
 #define RADEON_R100_REGS_SIZE 0x00080000 /* the R100's BAR2: the register file repeats through it */
-#define RADEON_IO_SIZE   0x00000100
-#define RADEON_ROM_SIZE  0x00020000 /* the flash: 128 KB */
-#define RADEON_PLL_SIZE  0x00000100 /* 64 PLL registers */
+#define RADEON_IO_SIZE        0x00000100
+#define RADEON_ROM_SIZE       0x00020000 /* the flash: 128 KB */
+#define RADEON_PLL_SIZE       0x00000100 /* 64 PLL registers */
 
 /* The ROM based straps: the AGP PLL's VCO and charge pump gains in 70h
    [2:0] and [6:4], AP_SIZE in 73h [5:4], the subsystem ids at 74h-77h
    (M6 pinout specification, Table 2-25). */
 #define RADEON_ROM_STRAP_AGP_GAINS 0x70
-#define RADEON_ROM_STRAP_AP_SIZE 0x73
-#define RADEON_ROM_STRAP_SUBSYS  0x74
+#define RADEON_ROM_STRAP_AP_SIZE   0x73
+#define RADEON_ROM_STRAP_SUBSYS    0x74
 
 /* CONFIG_XSTRAP: the straps as latched (M6 pinout Table 2-27). */
 #define RADEON_XSTRAP_VGA_DISABLE   0x00000001 /* [0] pin GPIO[7] */
@@ -53,12 +53,12 @@
 
 /* The register windows (M6 RRG: MM_INDEX, MM_DATA, CLOCK_CNTL_INDEX and
    CLOCK_CNTL_DATA). */
-#define RADEON_MM_INDEX          0x0000
-#define RADEON_MM_DATA           0x0004
-#define RADEON_CLOCK_CNTL_INDEX  0x0008
-#define RADEON_CLOCK_CNTL_DATA   0x000c
-#define RADEON_CONFIG_MIRROR     0x0f00 /* PCI configuration space, read only */
-#define RADEON_CONFIG_MIRROR_END 0x0fff
+#define RADEON_MM_INDEX                0x0000
+#define RADEON_MM_DATA                 0x0004
+#define RADEON_CLOCK_CNTL_INDEX        0x0008
+#define RADEON_CLOCK_CNTL_DATA         0x000c
+#define RADEON_CONFIG_MIRROR           0x0f00 /* PCI configuration space, read only */
+#define RADEON_CONFIG_MIRROR_END       0x0fff
 
 #define RADEON_BIOS_0_SCRATCH          0x0010 /* to BIOS_7_SCRATCH at 2Ch */
 #define RADEON_BUS_CNTL                0x0030
@@ -94,12 +94,12 @@
 #define RADEON_HOST_PATH_CNTL          0x0130
 #define RADEON_HDP_DEBUG               0x0138
 #define RADEON_SW_SEMAPHORE            0x013c
-#define RADEON_TEST_DEBUG_MUX    0x0124
+#define RADEON_TEST_DEBUG_MUX          0x0124
 #define RADEON_MEM_CNTL                0x0140
 #define RADEON_MC_FB_LOCATION          0x0148
 #define RADEON_MC_AGP_LOCATION         0x014c
 #define RADEON_AGP_BASE                0x0170
-#define RADEON_MC_STATUS         0x0150
+#define RADEON_MC_STATUS               0x0150
 #define RADEON_MEM_SDRAM_MODE_REG      0x0158
 #define RADEON_BM_STATUS               0x0160
 #define RADEON_PAD_AGPINPUT_DELAY      0x0164
@@ -185,10 +185,10 @@
 
 /* PLL registers, by index (M6 RRG: CLKIND). */
 #define RADEON_PLL_CLK_PIN_CNTL      0x01
-#define RADEON_PLL_PPLL_CNTL     0x02
-#define RADEON_PLL_PPLL_REF_DIV  0x03 /* then PPLL_DIV_0 to PPLL_DIV_3 */
-#define RADEON_PLL_PPLL_DIV_0    0x04
-#define RADEON_PLL_VCLK_ECP_CNTL 0x08
+#define RADEON_PLL_PPLL_CNTL         0x02
+#define RADEON_PLL_PPLL_REF_DIV      0x03 /* then PPLL_DIV_0 to PPLL_DIV_3 */
+#define RADEON_PLL_PPLL_DIV_0        0x04
+#define RADEON_PLL_VCLK_ECP_CNTL     0x08
 #define RADEON_PLL_HTOTAL_CNTL       0x09
 #define RADEON_PLL_M_SPLL_REF_FB_DIV 0x0a
 #define RADEON_PLL_AGP_PLL_CNTL      0x0b
@@ -199,8 +199,8 @@
 #define RADEON_PLL_MDLL_RDCKA        0x10
 #define RADEON_PLL_MDLL_RDCKB        0x11
 #define RADEON_PLL_MCLK_CNTL         0x12
-#define RADEON_PLL_TEST_CNTL     0x13
-#define RADEON_PLL_CLK_PWRMGT_CNTL 0x14
+#define RADEON_PLL_TEST_CNTL         0x13
+#define RADEON_PLL_CLK_PWRMGT_CNTL   0x14
 #define RADEON_PLL_PLL_PWRMGT_CNTL   0x15
 #define RADEON_PLL_CG_TEST_MACRO     0x16 /* CG_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
 #define RADEON_PLL_DISP_TEST_MACRO   0x1a /* DISP_TEST_MACRO_RW_WRITE, _READ, _DATA, _CNTL */
@@ -210,9 +210,9 @@
 #define RADEON_PLL_PIXCLKS_CNTL      0x2d
 #define RADEON_PLL_HTOTAL2_CNTL      0x2e
 
-#define RADEON_CRTC_EXT_DISP_EN  0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
-#define RADEON_VGA_ATI_LINEAR    0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */
-#define RADEON_VGA_MEM_PS_EN     0x00080000 /* CRTC_EXT_CNTL: MEM_VGA_WP_SEL and _RP_SEL page the window */
+#define RADEON_CRTC_EXT_DISP_EN      0x01000000 /* CRTC_GEN_CNTL: the extended display, not VGA */
+#define RADEON_VGA_ATI_LINEAR        0x00000008 /* CRTC_EXT_CNTL: VGA memory addressed linearly */
+#define RADEON_VGA_MEM_PS_EN         0x00080000 /* CRTC_EXT_CNTL: MEM_VGA_WP_SEL and _RP_SEL page the window */
 
 /* BAR0 holds two frame-buffer apertures of half its size, BAR2 two
    register apertures of 32 KB; CONFIG_APER_SIZE and CONFIG_REG_APER_SIZE
@@ -272,11 +272,11 @@ typedef struct radeon_zmask_t {
 
 /* A chip of the family: what its registers report. */
 typedef struct radeon_chip_t {
-    uint8_t ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
-    uint8_t pipes;     /* pixel pipelines */
-    uint8_t channels;  /* 64-bit memory channels, each with an equal share of the memory: the R100's A and B */
-    uint8_t half_mode; /* MEM_CNTL bit 3 halves the one channel's bus (RV100) */
-    uint8_t tcl;       /* a TCL unit: the R100's; the RV100 has none */
+    uint8_t        ati_rev;   /* CONFIG_CNTL.CFG_ATI_REV_ID */
+    uint8_t        pipes;     /* pixel pipelines */
+    uint8_t        channels;  /* 64-bit memory channels, each with an equal share of the memory: the R100's A and B */
+    uint8_t        half_mode; /* MEM_CNTL bit 3 halves the one channel's bus (RV100) */
+    uint8_t        tcl;       /* a TCL unit: the R100's; the RV100 has none */
     uint8_t        ov0_coef;  /* OV0_LIN_TRANS's coefficient field bits: S3.11 (15) on the R100, S3.8 (12) on the RV100 */
     radeon_zmask_t zmask;
     uint8_t        stencil_bug; /* the R100's stencil ops: DEC and INC_WRAP do DEC_WRAP, DEC_WRAP and INVERT do INVERT */
@@ -329,17 +329,17 @@ typedef struct radeon_t {
     } dma[RADEON_DMA_CHANNELS];          /* vid_ati_radeon_dma.c */
 
     struct {
-        uint32_t        rptr;                  /* CP_RB_RPTR: the next ring dword */
-        uint32_t        wptr;                  /* CP_RB_WPTR */
-        uint32_t        wptr_written;          /* CP_RB_WPTR as last written, ahead of wptr while held */
-        uint32_t        wptr_held;             /* the writes CP_RB_WPTR_DELAY holds */
-        ati_timeline_t  wptr_line;             /* until PRE_WRITE_TIMER runs out */
-        pc_timer_t      wptr_timer;            /* when it does */
-        int             ring_busy;             /* running the primary stream */
-        int             ib_busy;               /* running an indirect buffer */
-        uint32_t        wait;                  /* the WAIT_UNTIL conditions the stream is held on */
-        int             vline;                 /* the VLINE signal as the wait last saw it */
-        uint32_t        csq_taken[2];          /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
+        uint32_t       rptr;         /* CP_RB_RPTR: the next ring dword */
+        uint32_t       wptr;         /* CP_RB_WPTR */
+        uint32_t       wptr_written; /* CP_RB_WPTR as last written, ahead of wptr while held */
+        uint32_t       wptr_held;    /* the writes CP_RB_WPTR_DELAY holds */
+        ati_timeline_t wptr_line;    /* until PRE_WRITE_TIMER runs out */
+        pc_timer_t     wptr_timer;   /* when it does */
+        int            ring_busy;    /* running the primary stream */
+        int            ib_busy;      /* running an indirect buffer */
+        uint32_t       wait;         /* the WAIT_UNTIL conditions the stream is held on */
+        int            vline;        /* the VLINE signal as the wait last saw it */
+        uint32_t       csq_taken[2]; /* the dwords the ME took from each queue: CP_CSQ_STAT's RPTRs */
         struct {
             uint32_t q[128]; /* by the dwords put, modulo 128 */
             uint32_t put;    /* the dwords put on the queue, by PIO or the bus master */
@@ -347,13 +347,13 @@ typedef struct radeon_t {
         struct {
             uint32_t base, pos, end; /* its first dword's address, the next dword, its length */
             unsigned swap;
-            int      held;                     /* a wait stopped it with dwords left */
-        } ib;                                  /* the indirect buffer being run */
-        ati_pm4_ucode_t ucode;                 /* the micro engine's RAM */
+            int      held;     /* a wait stopped it with dwords left */
+        } ib;                  /* the indirect buffer being run */
+        ati_pm4_ucode_t ucode; /* the micro engine's RAM */
         /* The build in the RAM; NULL: not looked up since the RAM was written. */
         const struct radeon_ucode_build_t *build;
-        uint32_t        pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
-    } cp;                                      /* vid_ati_radeon_cp.c */
+        uint32_t                           pl[RADEON_CP_PAYLOAD]; /* a type-3 packet's body */
+    } cp;                                                         /* vid_ati_radeon_cp.c */
 
     struct {
         radeon_cmdfifo_entry_t q[RADEON_CMDFIFO_ENTRIES]; /* the writes held, the bottom at head */
@@ -435,9 +435,9 @@ typedef struct radeon_t {
         } array[12];
         uint8_t                      arrays;
         struct radeon_vertex_t      *vertex;
-        struct radeon_clip_vertex_t *clip; /* a TCL draw's, in clip space */
-        uint32_t                    *code; /* and their outcodes */
-        uint32_t                     room; /* vertices each holds */
+        struct radeon_clip_vertex_t *clip;                      /* a TCL draw's, in clip space */
+        uint32_t                    *code;                      /* and their outcodes */
+        uint32_t                     room;                      /* vertices each holds */
         float                        weight[RADEON_TCL_BLENDS]; /* the weights the last vertex that carried them gave */
         /* An MMIO draw's vertex dwords from SE_PORT_DATA0: those its
            SE_VF_CNTL wants, those written, and the room for them. */
@@ -478,8 +478,8 @@ typedef struct radeon_t {
         uint32_t          pitch;
         int               tiled;    /* CRTC_TILE_EN */
         int               odd_band; /* CRTC_TILE_LINE's bit 3: a tiled start on an odd band */
-        int               shown; /* the extended display scans out: radeon_render draws its lines */
-        uint32_t          left;  /* the border's left width and top height */
+        int               shown;    /* the extended display scans out: radeon_render draws its lines */
+        uint32_t          left;     /* the border's left width and top height */
         uint32_t          top;
         int               crc_state;   /* the DAC CRC: idle, armed, running or holding */
         uint32_t          crc_sig[2];  /* DAC_CRC_SIG1 and DAC_CRC_SIG2 */

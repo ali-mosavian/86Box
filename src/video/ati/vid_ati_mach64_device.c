@@ -27,8 +27,8 @@ video_timings_t timing_mach64_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w 
 /* In an 8-bit slot every access is an 8-bit ISA cycle, a word two of them:
    the figures of the 8-bit VGA and EGA here. */
 video_timings_t timing_mach64_isa8 = { .type = VIDEO_ISA, .write_b = 8, .write_w = 16, .write_l = 32, .read_b = 8, .read_w = 16, .read_l = 32 };
-video_timings_t timing_mach64_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
-video_timings_t timing_mach64_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+video_timings_t timing_mach64_vlb  = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
+video_timings_t timing_mach64_pci  = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 /* The Rage Pro, the same counts at the AGP's clock. */
 static video_timings_t timing_mach64_agp = { .type = VIDEO_AGP, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
@@ -55,9 +55,9 @@ static void mach64_vert_int_update(svga_t *svga);
 void
 mach64_update_irqs(mach64_t *mach64)
 {
-    uint32_t       crtc_en = mach64->crtc_int_cntl & mach64_crtc_int_en(mach64);
+    uint32_t crtc_en = mach64->crtc_int_cntl & mach64_crtc_int_en(mach64);
     /* BUS_CNTL: FIFO error 20/21, host data error 22/23 (RRG 3-2). */
-    const uint32_t bus_en  = mach64->bus_cntl & 0x00500000;
+    const uint32_t bus_en = mach64->bus_cntl & 0x00500000;
     int            pending;
 
     /* ATI36 bit 5 enables the vertical interrupt from the VGA side (VGA
@@ -216,7 +216,7 @@ mach64_t *
 mach64_device_init(const device_t *info, const mach64_chip_t *chip)
 {
     svga_t   *svga;
-    mach64_t *mach64 = calloc(1, sizeof(mach64_t));
+    mach64_t *mach64                  = calloc(1, sizeof(mach64_t));
     reset_state[monitor_index_global] = calloc(1, sizeof(mach64_t));
 
     svga = &mach64->svga;
@@ -240,7 +240,7 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
         mach64->vram_size = (uint32_t) vram;
     }
     mach64->vram_mask = (mach64->vram_size << 20) - 1;
-    mach64->io_base = 0; /* PCI 40h select: 0 = 2ECh */
+    mach64->io_base   = 0; /* PCI 40h select: 0 = 2ECh */
 
     if (mach64->chip->dac == MACH64_DAC_INTERNAL)
         svga_init(info, svga, mach64, mach64->vram_size << 20,
@@ -274,25 +274,24 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
     mach64->pci_regs[PCI_REG_ROM_BAR_BYTE2] = 0x0c;
     mach64->pci_regs[PCI_REG_ROM_BAR_BYTE3] = 0x00;
 
-    svga->clock_gen         = device_add(&ics2595_device);
-    svga->line_callback     = mach64_line_callback;
-    svga->vert_int_update   = mach64_vert_int_update;
+    svga->clock_gen       = device_add(&ics2595_device);
+    svga->line_callback   = mach64_line_callback;
+    svga->vert_int_update = mach64_vert_int_update;
 
     if (mach64->chip->palette_hicolor)
         svga->conv_16to32 = mach64_conv_16to32;
 
     mach64->dst_cntl = 3;
 
-    mach64->thread_run = 1;
+    mach64->thread_run       = 1;
     mach64->wake_fifo_thread = thread_create_event();
-    mach64->fifo_mutex = thread_create_mutex();
-    mach64->fifo_thread = thread_create(mach64_fifo_thread, mach64);
-    mach64->on_board = !!(info->local & MACH64_FLAG_ONBOARD);
+    mach64->fifo_mutex       = thread_create_mutex();
+    mach64->fifo_thread      = thread_create(mach64_fifo_thread, mach64);
+    mach64->on_board         = !!(info->local & MACH64_FLAG_ONBOARD);
 
-    mach64->i2c = i2c_gpio_init("ddc_ati_mach64");
+    mach64->i2c    = i2c_gpio_init("ddc_ati_mach64");
     mach64->i2c_tv = i2c_gpio_init("tv_ati_mach64");
-    mach64->ddc = ddc_init(i2c_gpio_get_bus(mach64->i2c));
-
+    mach64->ddc    = ddc_init(i2c_gpio_get_bus(mach64->i2c));
 
     if (chip->dac == MACH64_DAC_68860) {
         /* The GX's ATI 68860 RAMDAC, and the cursor in it. */
@@ -308,8 +307,8 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
         svga->hwcursor.cur_xsize = 64;
         svga->vblank_start       = mach64_vblank_start;
         svga->vsync_callback     = mach64_vsync;
-        svga->adv_flags         |= FLAG_PANNING_ATI;
-        mach64->dac_cntl         = 1 << 16; /* the internal 24-bit DAC */
+        svga->adv_flags |= FLAG_PANNING_ATI;
+        mach64->dac_cntl = 1 << 16; /* the internal 24-bit DAC */
     }
 
     mach64->pci = !!(info->flags & (DEVICE_PCI | DEVICE_AGP));

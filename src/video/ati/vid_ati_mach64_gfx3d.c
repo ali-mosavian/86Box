@@ -74,8 +74,7 @@ mach64_gfx3d_init(mach64_t *mach64)
     const gfx3d_jit_mode_t jit = mach64_gfx3d_jit_mode(mach64);
     mach64_gfx3d_t        *g;
     g = (mach64_gfx3d_t *) calloc(1, sizeof(mach64_gfx3d_t));
-    if (!g || !ati_lane_open(&g->lane, mach64->svga.vram, mach64->vram_mask + 1, gfx3d_backend_named(backend_named()),
-                             mach64->render_threads, jit, mark_drawn, mach64))
+    if (!g || !ati_lane_open(&g->lane, mach64->svga.vram, mach64->vram_mask + 1, gfx3d_backend_named(backend_named()), mach64->render_threads, jit, mark_drawn, mach64))
         fatal("Mach64: out of memory for the 3D engine\n");
     /* GFX3D_JIT_VERIFY draws on one thread, as it is drawn */
     g->batches = (gfx3d_renderer_backend(g->lane.renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1) && (jit != GFX3D_JIT_VERIFY);

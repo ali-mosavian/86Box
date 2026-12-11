@@ -91,11 +91,11 @@ long plat_read_fw(const char *path, u8 *buf, u32 size);
 /* bytes of locked system memory (pages = bytes / 4096, at most 1024); bus[i] gets page i's bus address (0 if the
    kernel would not say). */
 volatile u8 *plat_sysmem(u32 bytes, u32 *bus, u32 pages);
-u32  plat_us(void); /* a microsecond count (the guest's clock; wraps every 71 minutes) */
-u16  plat_inw(u16 port);
-u32  plat_inl(u16 port);
-void plat_outw(u16 port, u16 value);
-void plat_outl(u16 port, u32 value);
+u32          plat_us(void); /* a microsecond count (the guest's clock; wraps every 71 minutes) */
+u16          plat_inw(u16 port);
+u32          plat_inl(u16 port);
+void         plat_outw(u16 port, u16 value);
+void         plat_outl(u16 port, u32 value);
 
 /* The board's PCI configuration space through DEVICE/config (the kernel's own configuration cycles): size 1, 2 or 4
    bytes at an offset aligned to it. A read that fails gives FFFFFFFFh; a write returns 0 on success. */
@@ -190,8 +190,8 @@ u32 rr_tile_micro(u32 p, u32 xb, u32 y);
    FFFFFFFFh for another. */
 void rr_posted_read(rr *r);
 u32  rr_posted(const rr *r, u32 off);
-u32 rr_tile_macro(u32 p, u32 xb, u32 y);
-u32 rr_tile_macro_micro(u32 p, u32 xb, u32 y);
+u32  rr_tile_macro(u32 p, u32 xb, u32 y);
+u32  rr_tile_macro_micro(u32 p, u32 xb, u32 y);
 static inline u32
 rr_mc(rr *r, u32 off)
 {

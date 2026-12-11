@@ -36,18 +36,16 @@ mach64_ext_inb(uint16_t port, void *priv)
         port += MACH64_IO_BASE_2EC - MACH64_IO_BASE_1C8;
 
     uint8_t port_high = (port >> 8) & 0xFE; // we only care about the upper 5 bits
-    uint8_t port_low = port & 0xFF;
+    uint8_t port_low  = port & 0xFF;
 
     uint8_t lane = port & 3;
 
     // the value to or the final address for write into space
     uint8_t addr_or_value = 0;
     // we only care about (ec...ef)
-    if ((port_low >= 0xEC) && (port_low <= 0xEF))
-    {
+    if ((port_low >= 0xEC) && (port_low <= 0xEF)) {
         // exclude everything we don't want
-        switch (port_high)
-        {
+        switch (port_high) {
             // some special cases
             case 0x56: // 56ec-56ef
             case 0x5a: // 5aec-5aef
@@ -67,14 +65,14 @@ mach64_ext_inb(uint16_t port, void *priv)
                     ret = ati68860_ramdac_in((lane) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                 else {
                     uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                    ret = svga_in(port_list[lane], svga);
+                    ret                   = svga_in(port_list[lane], svga);
                 }
                 break;
             case 0x6a: // 6eec-6eef
                 mach64_sync_ap_loc(mach64);
                 READ8(port, mach64->config_cntl);
                 break;
-            default:  // general case
+            default: // general case
                 // there must be a more rational rule here
                 if (port_high <= 0x1E)
                     addr_or_value = port_high - 2;
@@ -147,7 +145,7 @@ void
 mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
-    svga_t *svga = &mach64->svga;
+    svga_t   *svga   = &mach64->svga;
 
     // Code is written with the assumption that IO_BASE = 2cc. so we can rewrite it for other I/O bases like this
     /* io_base is the PCI 40h select, 0-2; the decode below is for 2ECh. */
@@ -157,18 +155,16 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
         port += MACH64_IO_BASE_2EC - MACH64_IO_BASE_1C8;
 
     uint8_t port_high = (port >> 8) & 0xFE; // we only care about the upper 5 bits
-    uint8_t port_low = port & 0xFF;
+    uint8_t port_low  = port & 0xFF;
 
     // the value to or the final address for write into
 
     uint8_t addr_or_value = 0;
 
     // we only care about (ec...ef)
-    if ((port_low >= 0xEC) && (port_low <= 0xEF))
-    {
-        switch (port_high)
-        {
-             case 0x56: // 56ec-56ef
+    if ((port_low >= 0xEC) && (port_low <= 0xEF)) {
+        switch (port_high) {
+            case 0x56: // 56ec-56ef
                 mach64_log("BankWrite portlow=%02x, val=%02x.\n", port_low, val);
                 if (port_low == 0xEC)
                     mach64_ext_writeb(0x400 | 0xb4, val, priv);
@@ -190,22 +186,23 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
                     svga_out(port_list[port & 3], val, svga);
                 }
                 break;
-            case 0x6a: { // 6eec-6eef
-                /* Rebuilding the memory map flushes the processor's caches:
-                   only when the apertures actually move. */
-                uint32_t old = mach64->config_cntl;
+            case 0x6a:
+                { // 6eec-6eef
+                    /* Rebuilding the memory map flushes the processor's caches:
+                       only when the apertures actually move. */
+                    uint32_t old = mach64->config_cntl;
 
-                WRITE8(port, mach64->config_cntl, val);
-                if (!mach64->pci)
-                    mach64->linear_base = (mach64->config_cntl & 0x3ff0) << 18;
+                    WRITE8(port, mach64->config_cntl, val);
+                    if (!mach64->pci)
+                        mach64->linear_base = (mach64->config_cntl & 0x3ff0) << 18;
 
-                if (mach64->config_cntl != old)
-                    mach64_updatemapping(mach64);
-                break;
-            }
+                    if (mach64->config_cntl != old)
+                        mach64_updatemapping(mach64);
+                    break;
+                }
             default:
 
-                 // there must be a more rational rule here
+                // there must be a more rational rule here
                 if (port_high <= 0x1E)
                     addr_or_value = port_high - 2;
                 else if ((port_high >= 0x22) && (port_high <= 0x2A))

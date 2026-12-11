@@ -148,9 +148,9 @@ mach64_sync_ap_loc(mach64_t *mach64)
 static uint32_t
 mach64_decode_addr(mach64_t *mach64, uint32_t addr, int write)
 {
-    const svga_t * svga            = &mach64->svga;
-    const int      memory_map_mode = (svga->gdcreg[6] >> 2) & 3;
-    uint32_t       page;
+    const svga_t *svga            = &mach64->svga;
+    const int     memory_map_mode = (svga->gdcreg[6] >> 2) & 3;
+    uint32_t      page;
 
     addr &= 0x1ffff;
 
@@ -195,7 +195,7 @@ mach64_write(uint32_t addr, uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
+    addr             = mach64_decode_addr(mach64, addr, 1);
     /* Bytes take the fast path as words and dwords do (see
        mach64_vga_write()). */
     if (addr != 0xffffffff) {
@@ -210,7 +210,7 @@ mach64_writew(uint32_t addr, uint16_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
+    addr             = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff) {
         mach64_vram_access_all(mach64);
         svga_writew_linear(addr, val, svga);
@@ -223,7 +223,7 @@ mach64_writel(uint32_t addr, uint32_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
+    addr             = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff) {
         mach64_vram_access_all(mach64);
         svga_writel_linear(addr, val, svga);
@@ -237,7 +237,7 @@ mach64_read(uint32_t addr, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     uint8_t   ret    = 0xff;
-    addr = mach64_decode_addr(mach64, addr, 0);
+    addr             = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_vram_access_all(mach64);
         ret = svga_read_linear(addr, svga);
@@ -264,7 +264,7 @@ mach64_readw(uint32_t addr, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     uint16_t  ret    = 0xffff;
-    addr = mach64_decode_addr(mach64, addr, 0);
+    addr             = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_vram_access_all(mach64);
         ret = svga_readw_linear(addr, svga);
@@ -278,7 +278,7 @@ mach64_readl(uint32_t addr, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     uint32_t  ret    = 0xffffffff;
-    addr = mach64_decode_addr(mach64, addr, 0);
+    addr             = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_vram_access_all(mach64);
         ret = svga_readl_linear(addr, svga);
@@ -290,7 +290,7 @@ void
 mach64_updatemapping(mach64_t *mach64)
 {
     svga_t *svga = &mach64->svga;
-    xga_t *xga   = (xga_t *) svga->xga;
+    xga_t  *xga  = (xga_t *) svga->xga;
 
     if (mach64->pci && !(mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
         mach64_log("Update mapping - PCI disabled\n");
@@ -530,22 +530,21 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
         if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x4) { // Y plane
             offset_from_base <<= 1;
             mach64_vram_access(mach64, offset_from_base, 6);
-            svga->vram[offset_from_base & svga->vram_mask] = (val & 0xFF);
+            svga->vram[offset_from_base & svga->vram_mask]       = (val & 0xFF);
             svga->vram[(offset_from_base + 1) & svga->vram_mask] = ((val >> 8) & 0xFF);
             svga->vram[(offset_from_base + 4) & svga->vram_mask] = ((val >> 16) & 0xFF);
             svga->vram[(offset_from_base + 5) & svga->vram_mask] = ((val >> 24) & 0xFF);
-        }
-        else if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x8 || ((mach64->scaler_yuv_aper >> 4) & 0xc) == 0xc) {
+        } else if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x8 || ((mach64->scaler_yuv_aper >> 4) & 0xc) == 0xc) {
             offset_from_base <<= 2;
             mach64_vram_access(mach64, offset_from_base, 16);
             if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x8) { // U plane
-                svga->vram[(offset_from_base + 3) & svga->vram_mask] = (val & 0xFF);
-                svga->vram[(offset_from_base + 7) & svga->vram_mask] = ((val >> 8) & 0xFF);
+                svga->vram[(offset_from_base + 3) & svga->vram_mask]  = (val & 0xFF);
+                svga->vram[(offset_from_base + 7) & svga->vram_mask]  = ((val >> 8) & 0xFF);
                 svga->vram[(offset_from_base + 11) & svga->vram_mask] = ((val >> 16) & 0xFF);
                 svga->vram[(offset_from_base + 15) & svga->vram_mask] = ((val >> 24) & 0xFF);
             } else { // V plane
-                svga->vram[(offset_from_base + 2) & svga->vram_mask] = (val & 0xFF);
-                svga->vram[(offset_from_base + 6) & svga->vram_mask] = ((val >> 8) & 0xFF);
+                svga->vram[(offset_from_base + 2) & svga->vram_mask]  = (val & 0xFF);
+                svga->vram[(offset_from_base + 6) & svga->vram_mask]  = ((val >> 8) & 0xFF);
                 svga->vram[(offset_from_base + 10) & svga->vram_mask] = ((val >> 16) & 0xFF);
                 svga->vram[(offset_from_base + 14) & svga->vram_mask] = ((val >> 24) & 0xFF);
             }

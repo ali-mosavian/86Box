@@ -111,7 +111,7 @@ replay_open_output(const char *path, const char *mode)
 
 #ifdef _WIN32
     int flags = _O_WRONLY | _O_CREAT | _O_TRUNC
-                | (mode[1] == 'b' ? _O_BINARY : _O_TEXT);
+        | (mode[1] == 'b' ? _O_BINARY : _O_TEXT);
 
     if (_sopen_s(&fd, path, flags, _SH_DENYNO, _S_IREAD | _S_IWRITE) == 0) {
         f = _fdopen(fd, mode);
@@ -168,15 +168,15 @@ typedef struct {
 #define BQ_BLK_BYTES_CAP (1ull << 30)
 static atomic_uint_fast64_t bq_blk_bytes;
 
-static busrec_t     *bq;
-static size_t        bq_cap;
-static atomic_size_t bq_head; /* consumer */
-static atomic_size_t bq_tail; /* producer */
-static atomic_int    bq_eof;  /* producer finished its read of the capture */
-static atomic_int    bq_drop; /* device done: producer discards instead of blocking */
-static uint64_t      stat_bq_dropped;
-static atomic_uint_fast64_t bq_served; /* consumer progress, for the drain hook */
-static atomic_int    bq_waiting; /* consumer waiting for more producer input */
+static busrec_t            *bq;
+static size_t               bq_cap;
+static atomic_size_t        bq_head; /* consumer */
+static atomic_size_t        bq_tail; /* producer */
+static atomic_int           bq_eof;  /* producer finished its read of the capture */
+static atomic_int           bq_drop; /* device done: producer discards instead of blocking */
+static uint64_t             stat_bq_dropped;
+static atomic_uint_fast64_t bq_served;  /* consumer progress, for the drain hook */
+static atomic_int           bq_waiting; /* consumer waiting for more producer input */
 
 static void
 bq_nap(void)
@@ -203,10 +203,10 @@ static uint32_t blk_pos;               /* consumer cursor inside the head B reco
 static atomic_int stream_done;
 static uint64_t   stat_underrun_tail;
 static uint64_t   tail_budget = 1u << 16;
-static uint64_t stat_ring_window; /* ring-window tripwire */
-static uint64_t stat_bm_write;
-static uint64_t stat_ring_write;  /* bus writes overlapping the shadowed ring */
-static uint64_t stat_ring_write_block; /* the >=4KB share: staged writebacks */
+static uint64_t   stat_ring_window; /* ring-window tripwire */
+static uint64_t   stat_bm_write;
+static uint64_t   stat_ring_write;       /* bus writes overlapping the shadowed ring */
+static uint64_t   stat_ring_write_block; /* the >=4KB share: staged writebacks */
 
 static void
 bq_push(uint32_t addr, uint32_t val, uint32_t len, uint8_t *blk)
@@ -568,7 +568,7 @@ reg_dispatch(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             break; /* still applied to the device */
         case RAGE128_BM_CHUNK_0_VAL:
             bm_chunk_seen = 1;
-            break; /* still applied to the device */
+            break;   /* still applied to the device */
         case 0x0224: /* CRTC_OFFSET */
             crtc_offset = val;
             break;
@@ -597,17 +597,29 @@ reg_dispatch(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
         uint32_t px = crtc_pitch & 0x3ff;
 
         switch (pw) {
-            case 1:  dev->svga.rowoffset = (int) (px >> 1); break;
+            case 1:
+                dev->svga.rowoffset = (int) (px >> 1);
+                break;
             case 3:
-            case 4:  dev->svga.rowoffset = (int) (px * 2); break;
-            case 5:  dev->svga.rowoffset = (int) (px * 3); break;
-            case 6:  dev->svga.rowoffset = (int) (px * 4); break;
-            default: dev->svga.rowoffset = (int) px; break;
+            case 4:
+                dev->svga.rowoffset = (int) (px * 2);
+                break;
+            case 5:
+                dev->svga.rowoffset = (int) (px * 3);
+                break;
+            case 6:
+                dev->svga.rowoffset = (int) (px * 4);
+                break;
+            default:
+                dev->svga.rowoffset = (int) px;
+                break;
         }
         if (crtc_v_disp)
             dev->svga.dispend = (int) crtc_v_disp + 1;
         dev->svga.hdisp = (int) (crtc_h_disp * 8u);
-        dev->svga.bpp   = (pw == 6) ? 32 : (pw == 5) ? 24 : (pw >= 3) ? 16 : 8;
+        dev->svga.bpp   = (pw == 6) ? 32 : (pw == 5) ? 24
+              : (pw >= 3)                            ? 16
+                                                     : 8;
         /* the vsync block (tile anchor, host GPU readback, scan seed) is
            gated on extended display being enabled; mirror the snooped bit */
         if (off == 0x0050)
@@ -788,7 +800,10 @@ replay_drain_feed(rage128_t *dev)
         const char *q = peek_line + 1;
 
         nrec++;
-        if (peek_line[0] == 'D') stat_d++; else stat_j++;
+        if (peek_line[0] == 'D')
+            stat_d++;
+        else
+            stat_j++;
         push_dword(dev, hex32(q, &q));
         thread_set_event(dev->cce_wake_event);
         drain_feeds++;
@@ -821,19 +836,19 @@ static uint64_t   scan_frames, scan_bad_frames, scan_bad_rows, scan_max_bad;
 static void *
 scan_thread_fn(void *arg)
 {
-    rage128_t *dev  = (rage128_t *) arg;
-    svga_t    *svga = &dev->svga;
-    uint8_t   *fb   = NULL;
+    rage128_t *dev   = (rage128_t *) arg;
+    svga_t    *svga  = &dev->svga;
+    uint8_t   *fb    = NULL;
     size_t     fbcap = 0;
 
     while (atomic_load(&scan_run)) {
-        int      dispend = svga->dispend;
-        int      hdisp   = svga->hdisp;
-        int      bpp     = svga->bpp;
-        uint32_t pitch   = (uint32_t) svga->rowoffset * 8u;
-        int      vtotal, vsyncstart;
-        double   line_ns;
-        size_t   rowb;
+        int             dispend = svga->dispend;
+        int             hdisp   = svga->hdisp;
+        int             bpp     = svga->bpp;
+        uint32_t        pitch   = (uint32_t) svga->rowoffset * 8u;
+        int             vtotal, vsyncstart;
+        double          line_ns;
+        size_t          rowb;
         struct timespec ts;
 
         int scannable = !(dispend <= 0 || hdisp <= 0 || !pitch || bpp != 16
@@ -841,14 +856,19 @@ scan_thread_fn(void *arg)
         if (!scannable) {
             static int last_d, last_h, last_p, last_b;
             if (dispend != last_d || hdisp != last_h || (int) pitch != last_p || bpp != last_b) {
-                last_d = dispend; last_h = hdisp; last_p = (int) pitch; last_b = bpp;
+                last_d = dispend;
+                last_h = hdisp;
+                last_p = (int) pitch;
+                last_b = bpp;
                 pclog("[scan] geometry not scannable: dispend=%d hdisp=%d pitchB=%u bpp=%d gen=%08x (beam runs at 480 lines, no scoring)\n",
                       dispend, hdisp, pitch, bpp, dev->crtc_gen_cntl);
             }
             /* keep the beam (latch + vsync) alive on a default raster so
                a WAIT_UNTIL flip stall can still end the way it does in
                the emulator; just do not read or score rows */
-            dispend = 480; hdisp = 640; pitch = 1280;
+            dispend = 480;
+            hdisp   = 640;
+            pitch   = 1280;
         }
         vtotal     = dispend + dispend / 11 + 1; /* ~525 for 480 */
         vsyncstart = dispend + 10;
@@ -862,7 +882,7 @@ scan_thread_fn(void *arg)
         for (int line = 0; line < dispend; line++) {
             uint32_t base, addr;
 
-            svga->vc = line;
+            svga->vc       = line;
             svga->displine = line;
             rage128_crtc_offset_hblank_tick(dev);
             base = dev->crtc_offset_latched & 0x01fffff8;
@@ -872,23 +892,25 @@ scan_thread_fn(void *arg)
             else
                 memset(fb + (size_t) line * rowb, 0, rowb);
             if ((line & 7) == 7) {
-                ts.tv_sec = 0; ts.tv_nsec = (long) (line_ns * 8.0);
+                ts.tv_sec  = 0;
+                ts.tv_nsec = (long) (line_ns * 8.0);
                 nanosleep(&ts, NULL);
             }
         }
         /* vertical blank: latch at dispend, vsync a few lines later */
-        svga->vc = dispend;
+        svga->vc       = dispend;
         svga->displine = dispend;
-        svga->dispon = 0;
+        svga->dispon   = 0;
         if (svga->vblank_start)
             svga->vblank_start(svga);
         for (int line = dispend; line < vtotal; line++) {
-            svga->vc = line;
+            svga->vc       = line;
             svga->displine = line;
             rage128_crtc_offset_hblank_tick(dev);
             if (line == vsyncstart && svga->vsync_callback)
                 svga->vsync_callback(svga);
-            ts.tv_sec = 0; ts.tv_nsec = (long) line_ns;
+            ts.tv_sec  = 0;
+            ts.tv_nsec = (long) line_ns;
             nanosleep(&ts, NULL);
         }
         /* Count rows that meet the modeled color threshold. */
@@ -898,13 +920,14 @@ scan_thread_fn(void *arg)
 
             for (int line = 0; line < dispend; line++) {
                 const uint16_t *px = (const uint16_t *) (fb + (size_t) line * rowb);
-                int n = 0;
+                int             n  = 0;
 
                 for (int x = 0; x < hdisp; x++)
                     n += (px[x] == 0x4288);
                 if (n * 20 >= hdisp * 19) { /* at least 95 percent of pixels equal 0x4288 */
                     bad++;
-                    if (lo < 0) lo = line;
+                    if (lo < 0)
+                        lo = line;
                     hi = line;
                 }
             }
@@ -912,7 +935,8 @@ scan_thread_fn(void *arg)
             if (bad) {
                 scan_bad_frames++;
                 scan_bad_rows += bad;
-                if (bad > scan_max_bad) scan_max_bad = bad;
+                if (bad > scan_max_bad)
+                    scan_max_bad = bad;
                 pclog("[scan] f=%u base=%08x OLIVE rows=%u [%d,%d] of %d\n",
                       dev->frame_count, dev->crtc_offset_latched & 0x01fffff8,
                       bad, lo, hi, dispend);
@@ -986,12 +1010,12 @@ typedef struct {
 static void *
 bus_thread_fn(void *arg)
 {
-    const bus_src_t *src = arg;
-    FILE            *f   = capture_open(src->path);
+    const bus_src_t *src  = arg;
+    FILE            *f    = capture_open(src->path);
     char            *line = NULL;
     size_t           lcap = 0;
     ssize_t          len;
-    uint64_t         n = 0;
+    uint64_t         n        = 0;
     uint32_t         agp_base = 0, rb_offset = 0, rb_cntl = 0;
 
     if (!f)
@@ -1018,43 +1042,44 @@ bus_thread_fn(void *arg)
                 b = hex32(p, &p);
                 bq_push(a, 0, b ? b : 4, NULL);
                 break;
-            case 'B': {
-                /* B payloads contain two hex digits per byte. Pad a short or
-                   malformed payload with 0xff and increment stat_b_short;
-                   the short count itself does not fail the replay gate. */
-                uint8_t *blk;
-                uint32_t got = 0;
+            case 'B':
+                {
+                    /* B payloads contain two hex digits per byte. Pad a short or
+                       malformed payload with 0xff and increment stat_b_short;
+                       the short count itself does not fail the replay gate. */
+                    uint8_t *blk;
+                    uint32_t got = 0;
 
-                stat_b++;
-                a = hex32(p, &p);
-                b = hex32(p, &p);
-                if (!b)
-                    break;
-                ring_window_check(a, agp_base, rb_offset, rb_cntl);
-                blk = malloc(b);
-                if (!blk) {
-                    fprintf(stderr, "replay: out of memory for a %u-byte B record\n", b);
-                    exit(2);
-                }
-                while (*p == ' ')
-                    p++;
-                for (; got < b; got++) {
-                    int hi = hexval(p[0]);
-                    int lo = (hi >= 0) ? hexval(p[1]) : -1;
-
-                    if (lo < 0)
+                    stat_b++;
+                    a = hex32(p, &p);
+                    b = hex32(p, &p);
+                    if (!b)
                         break;
-                    blk[got] = (uint8_t) ((hi << 4) | lo);
-                    p += 2;
+                    ring_window_check(a, agp_base, rb_offset, rb_cntl);
+                    blk = malloc(b);
+                    if (!blk) {
+                        fprintf(stderr, "replay: out of memory for a %u-byte B record\n", b);
+                        exit(2);
+                    }
+                    while (*p == ' ')
+                        p++;
+                    for (; got < b; got++) {
+                        int hi = hexval(p[0]);
+                        int lo = (hi >= 0) ? hexval(p[1]) : -1;
+
+                        if (lo < 0)
+                            break;
+                        blk[got] = (uint8_t) ((hi << 4) | lo);
+                        p += 2;
+                    }
+                    if (got < b) {
+                        memset(blk + got, 0xff, b - got);
+                        stat_b_short++;
+                    }
+                    stat_b_bytes += b;
+                    bq_push(a, 0, b, blk);
+                    break;
                 }
-                if (got < b) {
-                    memset(blk + got, 0xff, b - got);
-                    stat_b_short++;
-                }
-                stat_b_bytes += b;
-                bq_push(a, 0, b, blk);
-                break;
-            }
             case 'R':
                 a = hex32(p, &p);
                 b = hex32(p, &p);
@@ -1187,7 +1212,7 @@ main(int argc, char **argv)
         pthread_mutexattr_destroy(&ma);
         feed_main_tid = pthread_self();
     }
-    drain_stream              = f;
+    drain_stream               = f;
     rage128_harness_drain_hook = replay_drain_hook;
 
     pthread_t scan_th;
@@ -1206,9 +1231,14 @@ main(int argc, char **argv)
 
         pthread_mutex_lock(&feed_lock);
         if (peek_have) {
-            char  *tl = line;  size_t tc = lcap;
-            line = peek_line; lcap = peek_cap; len = peek_len;
-            peek_line = tl;   peek_cap = tc;  peek_have = 0;
+            char  *tl = line;
+            size_t tc = lcap;
+            line      = peek_line;
+            lcap      = peek_cap;
+            len       = peek_len;
+            peek_line = tl;
+            peek_cap  = tc;
+            peek_have = 0;
         } else
             len = getline(&line, &lcap, f);
         feed_inflight = len > 0;
@@ -1234,7 +1264,10 @@ main(int argc, char **argv)
         switch (line[0]) {
             case 'D':
             case 'J':
-                if (line[0] == 'D') stat_d++; else stat_j++;
+                if (line[0] == 'D')
+                    stat_d++;
+                else
+                    stat_j++;
                 bm_chunk_plant(dev);
                 pthread_mutex_lock(&feed_lock);
                 push_dword(dev, hex32(p, &p));
@@ -1292,13 +1325,14 @@ main(int argc, char **argv)
                dev->pm4_buffer_cntl, dev->pm4_rptr, dev->pm4_wptr,
                (rage128_pm4_ring_bm(dev)
                 && dev->pm4_rptr != (dev->pm4_wptr & rage128_pm4_ring_mask(dev)))
-                   ? "OPEN" : "closed");
+                   ? "OPEN"
+                   : "closed");
     dev->pm4_buffer_cntl = 0;
     dev->pm4_rptr = dev->pm4_wptr = 0;
 
     /* Everything still parked has to reach the executor before the
        drain, or the tail of the stream is silently dropped. */
-    for (int stall = 0; pending_n; ) {
+    for (int stall = 0; pending_n;) {
         size_t before = pending_n;
 
         pending_flush(dev);
@@ -1330,11 +1364,11 @@ main(int argc, char **argv)
         uint64_t served  = ~0ull;
         int      wait_ms = 0;
 
-        for (int stall = 0; stall < 64 && rage128_pm4_active(dev); ) {
-            uint32_t rd = atomic_load(&dev->cce_fifo_rd);
-            uint64_t sv = atomic_load_explicit(&bq_served, memory_order_relaxed);
+        for (int stall = 0; stall < 64 && rage128_pm4_active(dev);) {
+            uint32_t rd       = atomic_load(&dev->cce_fifo_rd);
+            uint64_t sv       = atomic_load_explicit(&bq_served, memory_order_relaxed);
             int      bus_busy = atomic_load_explicit(&bq_waiting, memory_order_relaxed)
-                             && !atomic_load_explicit(&bq_eof, memory_order_acquire);
+                && !atomic_load_explicit(&bq_eof, memory_order_acquire);
 
             if (rd != last || sv != served) {
                 last    = rd;
@@ -1399,7 +1433,8 @@ main(int argc, char **argv)
     printf("underrun tail %llu (post-stream; %llu served as zero)\n",
            (unsigned long long) stat_underrun_tail,
            (unsigned long long) (stat_underrun_tail > tail_budget
-                                 ? stat_underrun_tail - tail_budget : 0));
+                                     ? stat_underrun_tail - tail_budget
+                                     : 0));
     printf("unconsumed   %llu\n",
            (unsigned long long) (atomic_load(&bq_tail) - atomic_load(&bq_head)
                                  + stat_bq_dropped));
@@ -1429,7 +1464,7 @@ main(int argc, char **argv)
         o = replay_open_output(dumpvram, "wb");
         if (o) {
             size_t size = (size_t) dev->svga.vram_max;
-            int    ok = fwrite(dev->svga.vram, 1, size, o) == size;
+            int    ok   = fwrite(dev->svga.vram, 1, size, o) == size;
 
             if (fclose(o) || !ok)
                 fprintf(stderr, "replay: cannot write VRAM dump %s\n", dumpvram);

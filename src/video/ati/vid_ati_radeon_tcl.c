@@ -180,7 +180,7 @@
 
 #define VS_UCP              116 /* octword of user plane 0 */
 #define VS_EYE_VECTOR       124
-#define SS_VERT_GUARD_CLIP  48  /* then VERT_GUARD_DISCARD, HORZ_GUARD_CLIP, HORZ_GUARD_DISCARD */
+#define SS_VERT_GUARD_CLIP  48 /* then VERT_GUARD_DISCARD, HORZ_GUARD_CLIP, HORZ_GUARD_DISCARD */
 
 #define CLIP_FLOATS         (sizeof(radeon_clip_vertex_t) / sizeof(float))
 

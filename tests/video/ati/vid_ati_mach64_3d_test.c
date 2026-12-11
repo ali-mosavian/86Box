@@ -40,9 +40,9 @@
 monitor_t monitors[MONITORS_NUM];
 int       monitor_index_global;
 
-static int failures;
+static int                  failures;
 static const mach64_chip_t *card_chip = &rage2p_chip;
-static uint8_t test_agp[0x10000];
+static uint8_t              test_agp[0x10000];
 
 /* The guest's memory, test_agp, behind a GART: bus page n is host page test_gart[n]; NOT_PLAIN: not plain memory, which
    only a bus master's read reaches. */
@@ -304,7 +304,6 @@ field_tests(void)
     CHECK(mach64_3d_s8_12_decode(UINT32_C(0x00ff000f)) == (int32_t) UINT32_C(0x00ff0000));
     CHECK(mach64_3d_s8_12_decode(UINT32_C(0xfe000010)) == 16);
     CHECK(mach64_3d_s8_12_decode(UINT32_C(0x01fffff0)) == -16);
-
 
     /* Z signs from bit 28, not bit 31. */
     CHECK(mach64_3d_s16_12_decode(UINT32_C(0xffffffff)) == -1);
@@ -595,7 +594,11 @@ jit_mode_tests(void)
         const char      *env;
         gfx3d_jit_mode_t want;
     } cases[] = {
-        { 1, NULL, GFX3D_JIT_ON }, { 0, NULL, GFX3D_JIT_OFF }, { 1, "0", GFX3D_JIT_OFF }, { 0, "1", GFX3D_JIT_ON }, { 1, "verify", GFX3D_JIT_VERIFY }
+        { 1, NULL,     GFX3D_JIT_ON     },
+        { 0, NULL,     GFX3D_JIT_OFF    },
+        { 1, "0",      GFX3D_JIT_OFF    },
+        { 0, "1",      GFX3D_JIT_ON     },
+        { 1, "verify", GFX3D_JIT_VERIFY }
     };
     const char *was   = getenv("MACH64_JIT");
     char       *saved = was ? strdup(was) : NULL;
@@ -622,11 +625,11 @@ jit_mode_tests(void)
 static void
 palette_tests(void)
 {
-    mach64_3d_t ctx = { 0 };
-    uint32_t palette[256] = { 0 };
-    uint32_t rgb;
-    uint32_t ci4_low;
-    uint32_t ci4_high;
+    mach64_3d_t ctx          = { 0 };
+    uint32_t    palette[256] = { 0 };
+    uint32_t    rgb;
+    uint32_t    ci4_low;
+    uint32_t    ci4_high;
 
     /* Values captured from the Windows 95 Direct3D HAL Globe upload. */
     mach64_3d_texture_palette_store(palette, 0x30bda54au);
@@ -685,15 +688,15 @@ palette_tests(void)
 static void
 fifo_identity_tests(void)
 {
-    mach64_t *m = card_create();
-    uint32_t value;
+    mach64_t      *m = card_create();
+    uint32_t       value;
     const unsigned depths[] = { 48, 128, 192, 128, 64 };
     for (unsigned profile = 0; profile < 5; profile++) {
-        m->chip = (profile == 1) ? &rage2c_chip : ((profile >= 2) ? &ragepro_gb_chip : card_chip);
+        m->chip        = (profile == 1) ? &rage2c_chip : ((profile >= 2) ? &ragepro_gb_chip : card_chip);
         m->rp.gui_cntl = profile >= 2 ? profile - 2 : 0;
         expect_u32("FIFO physical capacity", mach64_fifo_depth(m), depths[profile]);
         for (unsigned used = 0; used <= depths[profile]; used++) {
-            m->fifo_read_idx = 0;
+            m->fifo_read_idx  = 0;
             m->fifo_write_idx = used;
             CHECK(mach64_3d_read(m, GUI_STAT, &value));
             expect_u32("GUI_STAT free entries", (value >> 16) & 0x1ff, depths[profile] - used);
@@ -814,7 +817,6 @@ control_tests(void)
     expect_int("Rage II COLOR_OVERRIDE", mach64_3d_color_override(&rage2c_chip, COLOR_OVERRIDE | TEX_MAP_AEN), 1);
     expect_int("COLOR_OVERRIDE without TEX_MAP_AEN", mach64_3d_color_override(&rage_chip, COLOR_OVERRIDE), 0);
     expect_int("Rage Pro ALPHA_BLEND_SAT", mach64_3d_color_override(&ragepro_gb_chip, RP_ALPHA_BLEND_SAT | TEX_MAP_AEN), 0);
-
 }
 
 /* The texel path's packed forms against the component ones. */
@@ -828,12 +830,9 @@ texel_path_tests(void)
     /* The 16-bit texel types, for every pixel, with either expansion. */
     for (int dynamic = 0; dynamic < 2; dynamic++) {
         for (uint32_t raw = 0; raw < 0x10000; raw++) {
-            uint32_t argb1555 = ((raw & 0x8000) ? 0xff000000 : 0) | (mach64_3d_expand_component(raw >> 10, 5, dynamic) << 16) |
-                                (mach64_3d_expand_component(raw >> 5, 5, dynamic) << 8) | mach64_3d_expand_component(raw, 5, dynamic);
-            uint32_t argb565  = 0xff000000 | (mach64_3d_expand_component(raw >> 11, 5, dynamic) << 16) |
-                               (mach64_3d_expand_component(raw >> 5, 6, dynamic) << 8) | mach64_3d_expand_component(raw, 5, dynamic);
-            uint32_t argb4444 = ((((raw >> 12) & 15) * 17) << 24) | (mach64_3d_expand_component(raw >> 8, 4, dynamic) << 16) |
-                                (mach64_3d_expand_component(raw >> 4, 4, dynamic) << 8) | mach64_3d_expand_component(raw, 4, dynamic);
+            uint32_t argb1555 = ((raw & 0x8000) ? 0xff000000 : 0) | (mach64_3d_expand_component(raw >> 10, 5, dynamic) << 16) | (mach64_3d_expand_component(raw >> 5, 5, dynamic) << 8) | mach64_3d_expand_component(raw, 5, dynamic);
+            uint32_t argb565  = 0xff000000 | (mach64_3d_expand_component(raw >> 11, 5, dynamic) << 16) | (mach64_3d_expand_component(raw >> 5, 6, dynamic) << 8) | mach64_3d_expand_component(raw, 5, dynamic);
+            uint32_t argb4444 = ((((raw >> 12) & 15) * 17) << 24) | (mach64_3d_expand_component(raw >> 8, 4, dynamic) << 16) | (mach64_3d_expand_component(raw >> 4, 4, dynamic) << 8) | mach64_3d_expand_component(raw, 4, dynamic);
 
             wrong += (mach64_3d_argb1555(raw, dynamic) != argb1555);
             wrong += (mach64_3d_argb565(raw, dynamic) != argb565);
@@ -877,13 +876,13 @@ scaler_math_tests(void)
         int     action;
         uint8_t rop;
     } mixes[] = {
-        { 7, GFX3D_BLIT_STORE_ROP, 0xcc },  /* SRCCOPY */
-        { 5, GFX3D_BLIT_STORE_ROP, 0x66 },  /* SRCINVERT */
-        { 12, GFX3D_BLIT_STORE_ROP, 0x88 }, /* SRCAND */
-        { 1, GFX3D_BLIT_STORE_ROP, 0x00 },  /* BLACKNESS */
-        { 2, GFX3D_BLIT_STORE_ROP, 0xff },  /* WHITENESS */
-        { 0x10, GFX3D_BLIT_STORE_ROP, 0xcc }, /* past Fh but 17h: S */
-        { 0x17, GFX3D_BLIT_STORE_AVERAGE, 0 }
+        { 7,    GFX3D_BLIT_STORE_ROP,     0xcc }, /* SRCCOPY */
+        { 5,    GFX3D_BLIT_STORE_ROP,     0x66 }, /* SRCINVERT */
+        { 12,   GFX3D_BLIT_STORE_ROP,     0x88 }, /* SRCAND */
+        { 1,    GFX3D_BLIT_STORE_ROP,     0x00 }, /* BLACKNESS */
+        { 2,    GFX3D_BLIT_STORE_ROP,     0xff }, /* WHITENESS */
+        { 0x10, GFX3D_BLIT_STORE_ROP,     0xcc }, /* past Fh but 17h: S */
+        { 0x17, GFX3D_BLIT_STORE_AVERAGE, 0    }
     };
     gfx3d_step_t step;
     uint32_t     breaks;
@@ -1256,14 +1255,14 @@ yuv422_mc_blit(mach64_t *mach64, uint32_t pix_width, uint32_t src, uint32_t dst,
 static int
 run_yuv422_motion_comp_test(mach64_t *mach64)
 {
-    static const uint8_t ref[8]      = { 16, 90, 235, 200, 120, 30, 60, 250 };
-    static const uint8_t error[8]    = { 10, 10, 30, 70, 0, 255, 5, 10 };
-    static const uint8_t ref2[8]     = { 20, 100, 135, 101, 121, 32, 61, 249 };
-    const uint32_t       src         = 0x10000;
-    const uint32_t       err         = 0x10100;
-    const uint32_t       src2        = 0x10200;
-    const uint32_t       dst         = 0x20000;
-    int                  wrong       = 0;
+    static const uint8_t ref[8]   = { 16, 90, 235, 200, 120, 30, 60, 250 };
+    static const uint8_t error[8] = { 10, 10, 30, 70, 0, 255, 5, 10 };
+    static const uint8_t ref2[8]  = { 20, 100, 135, 101, 121, 32, 61, 249 };
+    const uint32_t       src      = 0x10000;
+    const uint32_t       err      = 0x10100;
+    const uint32_t       src2     = 0x10200;
+    const uint32_t       dst      = 0x20000;
+    int                  wrong    = 0;
     uint8_t              expected[8];
 
     memcpy(mach64->svga.vram + src, ref, 8);
@@ -1308,16 +1307,16 @@ run_yuv422_motion_comp_test(mach64_t *mach64)
 static int
 run_scaler_intensity_and_24_test(mach64_t *m)
 {
-    int wrong = 0;
-    m->dp_src = 0x500;
-    m->dp_mix = 0x70007;
-    m->write_mask = ~0u;
+    int wrong        = 0;
+    m->dp_src        = 0x500;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = ~0u;
     m->dst_off_pitch = 1u << 22;
-    m->dst_y_x = 0;
-    m->dst_cntl = DST_X_DIR | DST_Y_DIR;
+    m->dst_y_x       = 0;
+    m->dst_cntl      = DST_X_DIR | DST_Y_DIR;
     m->sc_left_right = 7u << 16;
     m->sc_top_bottom = 0;
-    m->clr_cmp_cntl = 0;
+    m->clr_cmp_cntl  = 0;
     wrong += write_scaler_register(m, 0x1c0, SOURCE_OFFSET);
     wrong += write_scaler_register(m, 0x1dc, 2);
     wrong += write_scaler_register(m, 0x1e0, 1);
@@ -1327,25 +1326,27 @@ run_scaler_intensity_and_24_test(mach64_t *m)
     wrong += write_scaler_register(m, 0x1fc, 0x140);
     for (unsigned mode = 0; mode < 3; mode++) {
         memset(m->svga.vram, 0x7e, 32);
-        *pixel32(m, SOURCE_OFFSET) = 0x0012ab34;
+        *pixel32(m, SOURCE_OFFSET)     = 0x0012ab34;
         *pixel32(m, SOURCE_OFFSET + 4) = 0x00ed5607;
-        m->dp_pix_width = mode == 0 ? 0x60000005 : mode == 1 ? 0x60000009 : 0x90000006;
+        m->dp_pix_width                = mode == 0 ? 0x60000005 : mode == 1 ? 0x60000009
+                                                                            : 0x90000006;
         if (mode == 2) {
-            m->svga.vram[SOURCE_OFFSET] = 17;
-            m->svga.vram[SOURCE_OFFSET+1] = 231;
+            m->svga.vram[SOURCE_OFFSET]     = 17;
+            m->svga.vram[SOURCE_OFFSET + 1] = 231;
         }
         wrong += write_scaler_register(m, 0x1f8, 0);
         wrong += write_scaler_register(m, 0x3c8, 0);
         wrong += !mach64_3d_write(m, 0x118, 0x00020001, FIFO_WRITE_DWORD);
         if (mode == 0) {
-            const uint8_t expected[] = { 0x34,0xab,0x12,0x07,0x56,0xed,0x7e };
+            const uint8_t expected[] = { 0x34, 0xab, 0x12, 0x07, 0x56, 0xed, 0x7e };
             wrong += memcmp(m->svga.vram, expected, sizeof(expected)) != 0;
         } else if (mode == 1)
             wrong += m->svga.vram[0] != 0xab || m->svga.vram[1] != 0x56 || m->svga.vram[2] != 0x7e;
         else
-            wrong += *pixel32(m,0) != 0x00111111 || *pixel32(m,4) != 0x00e7e7e7;
+            wrong += *pixel32(m, 0) != 0x00111111 || *pixel32(m, 4) != 0x00e7e7e7;
     }
-    if (wrong) fprintf(stderr, "scaler intensity/24-bit: %d failures\n", wrong);
+    if (wrong)
+        fprintf(stderr, "scaler intensity/24-bit: %d failures\n", wrong);
     return wrong;
 }
 
@@ -1387,8 +1388,8 @@ run_yuv422_order_tests(mach64_t *mach64)
     static const uint8_t ayuv_yvyu[8] = { 0x40, 0x10, 0xb0, 0x20, 0x60, 0x30, 0x90, 0x40 };
 
     return run_yuv422_order_test(mach64, 12, 11, yvyu, sizeof(yvyu), vyuy) + run_yuv422_order_test(mach64, 11, 12, vyuy, sizeof(vyuy), yvyu)
-           + run_yuv422_order_test(mach64, 14, 11, ayuv, sizeof(ayuv), ayuv_vyuy)
-           + run_yuv422_order_test(mach64, 14, 12, ayuv, sizeof(ayuv), ayuv_yvyu);
+        + run_yuv422_order_test(mach64, 14, 11, ayuv, sizeof(ayuv), ayuv_vyuy)
+        + run_yuv422_order_test(mach64, 14, 12, ayuv, sizeof(ayuv), ayuv_yvyu);
 }
 
 /* The iterated alpha (ALPHA_START, ALPHA_X_INC) goes through its register's own field before it is clamped: an
@@ -1396,8 +1397,12 @@ run_yuv422_order_tests(mach64_t *mach64)
 static void
 scaler_alpha_field_tests(void)
 {
-    static const int32_t cases[][2] = { { 0, 37 * 65536 + 0x4000 }, { 200 * 65536, -61 * 65536 }, { -3 * 65536, 255 * 65536 + 0xff00 } };
-    mach64_t            *m          = card_create();
+    static const int32_t cases[][2] = {
+        { 0,           37 * 65536 + 0x4000  },
+        { 200 * 65536, -61 * 65536          },
+        { -3 * 65536,  255 * 65536 + 0xff00 }
+    };
+    mach64_t *m = card_create();
 
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         int wrong = 0;
@@ -1467,8 +1472,8 @@ scaler_mapping_tests(void)
         unsigned vacc;
 
         for (int k = 0; k < 4; k++) {
-            seed = seed * 1103515245u + 12345u;
-            t[k] = seed ^ (seed << 7);
+            seed                                            = seed * 1103515245u + 12345u;
+            t[k]                                            = seed ^ (seed << 7);
             *pixel32(m, SOURCE_OFFSET + (uint32_t) (k * 4)) = t[k]; /* t00 t10 / t01 t11, two a row */
         }
         hacc = (t[0] >> 4) & 0xfff0;
@@ -1478,7 +1483,8 @@ scaler_mapping_tests(void)
             const unsigned vc = (vacc >> 12) & 15;
 
             want |= scaler_lerp4(scaler_lerp4((t[0] >> sh) & 0xff, (t[2] >> sh) & 0xff, vc), scaler_lerp4((t[1] >> sh) & 0xff, (t[3] >> sh) & 0xff, vc),
-                                 hc) << sh;
+                                 hc)
+                << sh;
         }
         wrong += scaler_setup(m, 6, 2, 6, 8, 1, 1, TEX_MAP_AEN, 0);
         wrong += write_scaler_register(m, SCALE_Y_INC, 0);
@@ -1591,18 +1597,19 @@ scaler_tests(void)
 static void
 xl_scaler_alias_tests(void)
 {
-    mach64_t *m = card_create();
-    m->chip = &ragepro_gb_chip;
-    m->idct = mach64_idct_init();
-    m->dp_pix_width = 0x80000808;
-    m->dp_src = 0x500;
-    m->dp_mix = 0x70007;
-    m->write_mask = ~0u;
+    mach64_t *m      = card_create();
+    m->chip          = &ragepro_gb_chip;
+    m->idct          = mach64_idct_init();
+    m->dp_pix_width  = 0x80000808;
+    m->dp_src        = 0x500;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = ~0u;
     m->dst_off_pitch = 1u << 22;
-    m->dst_cntl = DST_X_DIR | DST_Y_DIR;
+    m->dst_cntl      = DST_X_DIR | DST_Y_DIR;
     m->sc_left_right = 7u << 16;
     m->sc_top_bottom = 7u << 16;
-    for (unsigned i = 0; i < 64; i++) m->svga.vram[SOURCE_OFFSET+i] = 40+i;
+    for (unsigned i = 0; i < 64; i++)
+        m->svga.vram[SOURCE_OFFSET + i] = 40 + i;
     write_scaler_register(m, 0x1dc, 8);
     write_scaler_register(m, 0x1e0, 8);
     write_scaler_register(m, 0x1f0, 0x10000);
@@ -1614,8 +1621,8 @@ xl_scaler_alias_tests(void)
     write_scaler_register(m, XL_SCALE_DST_HEIGHT_WIDTH, 0x00020002);
     for (unsigned y = 0; y < 2; y++)
         for (unsigned x = 0; x < 2; x++)
-            if (m->svga.vram[(y+2)*8+x+1] != 40+y*8+x) {
-                fprintf(stderr, "XL native scaler launch: wrong pixel %u,%u\n",x,y);
+            if (m->svga.vram[(y + 2) * 8 + x + 1] != 40 + y * 8 + x) {
+                fprintf(stderr, "XL native scaler launch: wrong pixel %u,%u\n", x, y);
                 failures++;
             }
     mach64_idct_close(m->idct);
@@ -1627,40 +1634,40 @@ xl_scaler_alias_tests(void)
 static void
 xl_idct_reconstruction_test(void)
 {
-    mach64_t *m = card_create();
+    mach64_t    *m   = card_create();
     mach64_3d_t *ctx = m->gt3d;
-    m->chip = &ragepro_gb_chip;
-    m->idct = mach64_idct_init();
-    m->rp.gui_cntl = 1u << 16;
-    m->dp_pix_width = 0x80080888;
-    m->dp_src = 0x500;
-    m->dp_mix = 0x70007;
-    m->write_mask = ~0u;
-    m->dst_cntl = DST_X_DIR | DST_Y_DIR;
+    m->chip          = &ragepro_gb_chip;
+    m->idct          = mach64_idct_init();
+    m->rp.gui_cntl   = 1u << 16;
+    m->dp_pix_width  = 0x80080888;
+    m->dp_src        = 0x500;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = ~0u;
+    m->dst_cntl      = DST_X_DIR | DST_Y_DIR;
     m->sc_left_right = m->sc_top_bottom = 31u << 16;
     ctx->regs[SCALE_WIDTH >> 2] = ctx->regs[SCALE_HEIGHT >> 2] = 16;
-    ctx->regs[SCALE_Y_PITCH >> 2] = 16;
-    ctx->regs[SCALE_3D_CNTL >> 2] = 0x8240;
-    ctx->regs[RP_ALPHA_TST_CNTL >> 2] = RP_IDCT_EN;
+    ctx->regs[SCALE_Y_PITCH >> 2]                              = 16;
+    ctx->regs[SCALE_3D_CNTL >> 2]                              = 0x8240;
+    ctx->regs[RP_ALPHA_TST_CNTL >> 2]                          = RP_IDCT_EN;
     mach64_idct_bm_write(m, 0x3bc, 0x420);
     for (unsigned plane = 0; plane < 3; plane++) {
-        m->dst_off_pitch = ((plane ? 1u : 2u) << 22) | (plane * 512 / 8);
+        m->dst_off_pitch    = ((plane ? 1u : 2u) << 22) | (plane * 512 / 8);
         m->dst_height_width = plane ? 0x00080008 : 0x00100010;
         mach64_scaler_submit(ctx);
     }
     expect_u32("IDCT waits for coefficients", m->svga.vram[0], 0);
-    const int dc[] = {-568, -552, -408, -248, 80, -80};
+    const int dc[] = { -568, -552, -408, -248, 80, -80 };
     for (unsigned block = 0; block < 6; block++) {
         mach64_idct_bm_write(m, 0x380, 0x00ffffff);
         mach64_idct_bm_write(m, 0x384, 0);
-        mach64_idct_bm_write(m, 0x384, (uint32_t)(uint16_t)dc[block] << 16);
+        mach64_idct_bm_write(m, 0x384, (uint32_t) (uint16_t) dc[block] << 16);
         if (block < 3)
             expect_u32("IDCT waits for whole Y rectangle", m->svga.vram[0], 0);
     }
     for (unsigned y = 0; y < 16; y++)
         for (unsigned x = 0; x < 16; x++) {
-            const unsigned expected[] = {57, 59, 77, 97};
-            expect_u32("IDCT Y quadrant", m->svga.vram[y*16+x], expected[(y/8)*2+x/8]);
+            const unsigned expected[] = { 57, 59, 77, 97 };
+            expect_u32("IDCT Y quadrant", m->svga.vram[y * 16 + x], expected[(y / 8) * 2 + x / 8]);
         }
     expect_u32("IDCT U bias", m->svga.vram[512], 138);
     expect_u32("IDCT V bias", m->svga.vram[1024], 118);
@@ -1690,24 +1697,24 @@ map_texel(mach64_t *m, const mach64_3d_texture_t *map, int u, int v)
 static void
 ragepro_palette_upload_tests(void)
 {
-    mach64_t *m = card_create();
-    mach64_3d_t *ctx = m->gt3d;
+    mach64_t      *m       = card_create();
+    mach64_3d_t   *ctx     = m->gt3d;
     const uint32_t staging = 0x20800;
 
-    m->chip = &ragepro_gb_chip;
-    m->dp_pix_width = 0x80000003;
-    m->dp_src = 0x505;
-    m->dp_mix = 0x70007;
-    m->write_mask = 0;
+    m->chip          = &ragepro_gb_chip;
+    m->dp_pix_width  = 0x80000003;
+    m->dp_src        = 0x505;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = 0;
     m->dst_off_pitch = 0x10000000;
-    m->dst_cntl = 0x8e023;
+    m->dst_cntl      = 0x8e023;
     m->sc_left_right = 0x1fff0000;
     m->sc_top_bottom = 0x3fff0000;
     for (unsigned pass = 0; pass < 2; pass++) {
         for (unsigned i = 0; i < 128; i++) {
-            uint16_t low = ((i + pass) << 8) | i;
-            uint16_t high = 0xffffu ^ low;
-            uint16_t words[] = {low, low, high, high, high, high, low, low};
+            uint16_t low     = ((i + pass) << 8) | i;
+            uint16_t high    = 0xffffu ^ low;
+            uint16_t words[] = { low, low, high, high, high, high, low, low };
             memcpy(m->svga.vram + staging + i * 8, words, 8);
             memcpy(m->svga.vram + staging + 0x400 + i * 8, words + 4, 8);
         }
@@ -1742,7 +1749,7 @@ ragepro_palette_upload_tests(void)
     memcpy(saved, ctx->texture_palette, sizeof(saved));
     mach64_3d_write(m, 0x118, 0x200001, FIFO_WRITE_DWORD);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
-    m->chip = card_chip;
+    m->chip                     = card_chip;
     ctx->regs[RP_TEX_CNTL >> 2] = RP_TEX_CACHE_SIZE_SELECT;
     mach64_3d_write(m, 0x118, 0x200001, FIFO_WRITE_DWORD);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
@@ -1752,7 +1759,7 @@ ragepro_palette_upload_tests(void)
     CHECK(mach64_3d_read(m, RP_TEX_PALETTE_INDEX, &value));
     expect_u32("palette index masks reserved bits", value, 0);
     for (unsigned i = 0; i < 1024; i++) {
-        unsigned entry = (i & 0x1ff) >> 2;
+        unsigned entry  = (i & 0x1ff) >> 2;
         uint16_t packed = ((entry + 1) << 8) | entry;
         if (((i >> 1) ^ (i >> 9)) & 1)
             packed ^= 0xffff;
@@ -1788,37 +1795,38 @@ ragepro_palette_upload_tests(void)
 static void
 ragepro_scaler_offset_acc_tests(void)
 {
-    mach64_t *m = card_create();
-    mach64_3d_t *ctx = m->gt3d;
-    const uint32_t source = 0x18000;
+    mach64_t      *m        = card_create();
+    mach64_3d_t   *ctx      = m->gt3d;
+    const uint32_t source   = 0x18000;
     const uint32_t colors[] = { 0x00ff0000, 0x0000ff00, 0x000000ff, 0x00ffffff };
 
-    m->chip = &ragepro_gb_chip;
-    m->dp_pix_width = 0x20000006;
-    m->dp_src = 0x500;
-    m->dp_mix = 0x70007;
-    m->write_mask = ~0u;
-    m->dst_off_pitch = 0x02000000; /* 64 pixels */
-    m->dst_y_x = 0;
-    m->dst_cntl = DST_X_DIR | DST_Y_DIR;
-    m->sc_left_right = 0x003f0000;
-    m->sc_top_bottom = 0x003f0000;
+    m->chip                       = &ragepro_gb_chip;
+    m->dp_pix_width               = 0x20000006;
+    m->dp_src                     = 0x500;
+    m->dp_mix                     = 0x70007;
+    m->write_mask                 = ~0u;
+    m->dst_off_pitch              = 0x02000000; /* 64 pixels */
+    m->dst_y_x                    = 0;
+    m->dst_cntl                   = DST_X_DIR | DST_Y_DIR;
+    m->sc_left_right              = 0x003f0000;
+    m->sc_top_bottom              = 0x003f0000;
     ctx->regs[SCALE_3D_CNTL >> 2] = 0x140;
     ctx->regs[SCALE_Y_PITCH >> 2] = 4;
-    ctx->regs[SCALE_WIDTH >> 2] = 4;
-    ctx->regs[SCALE_HEIGHT >> 2] = 2;
-    ctx->regs[SCALE_X_INC >> 2] = 0x10000;
-    ctx->regs[SCALE_Y_INC >> 2] = 0x10000;
+    ctx->regs[SCALE_WIDTH >> 2]   = 4;
+    ctx->regs[SCALE_HEIGHT >> 2]  = 2;
+    ctx->regs[SCALE_X_INC >> 2]   = 0x10000;
+    ctx->regs[SCALE_Y_INC >> 2]   = 0x10000;
     for (unsigned i = 0; i < 4; i++)
         ctx->texture_palette[0x10 + i] = colors[i];
     for (unsigned i = 0; i < 8; i++)
         m->svga.vram[source + i] = 0x10 + (i & 3);
 
     for (unsigned bytes = 1; bytes <= 4; bytes *= 2) {
-        uint32_t type = bytes == 1 ? FIFO_WRITE_BYTE : bytes == 2 ? FIFO_WRITE_WORD : FIFO_WRITE_DWORD;
+        uint32_t type               = bytes == 1 ? FIFO_WRITE_BYTE : bytes == 2 ? FIFO_WRITE_WORD
+                                                                                : FIFO_WRITE_DWORD;
         ctx->regs[SCALE_Y_OFF >> 2] = 0x20804; /* stale palette staging */
-        ctx->regs[SCALE_HACC >> 2] = 0x8000;
-        ctx->regs[SCALE_VACC >> 2] = 0x18000;
+        ctx->regs[SCALE_HACC >> 2]  = 0x8000;
+        ctx->regs[SCALE_VACC >> 2]  = 0x18000;
         memset(m->svga.vram, 0xa5, 64 * 2 * 4);
         for (unsigned offset = 0; offset < 4; offset += bytes)
             CHECK(mach64_3d_write(m, RP_SCALE_OFF_ACC + offset, source >> (offset * 8), type));
@@ -1836,13 +1844,13 @@ ragepro_scaler_offset_acc_tests(void)
 static void
 ragepro_ci8_tiling_tests(void)
 {
-    mach64_t *m = card_create();
-    mach64_3d_t *ctx = m->gt3d;
-    mach64_rp_map_t map = {0};
+    mach64_t       *m   = card_create();
+    mach64_3d_t    *ctx = m->gt3d;
+    mach64_rp_map_t map = { 0 };
     /* Fixed coordinate-bit positions from a byte-for-byte comparison of
        the driver's 256x256 AGP texture upload and its source bitmap. */
-    const unsigned xb[] = {0, 1, 3, 6, 8, 10, 12, 14};
-    const unsigned yb[] = {2, 4, 5, 7, 9, 11, 13, 15};
+    const unsigned xb[] = { 0, 1, 3, 6, 8, 10, 12, 14 };
+    const unsigned yb[] = { 2, 4, 5, 7, 9, 11, 13, 15 };
 
     m->chip = &ragepro_gb_chip;
     mach64_rp_map_level(ctx, &map, 2, 0x30000, 8, 8, 0, 0);
@@ -1854,9 +1862,9 @@ ragepro_ci8_tiling_tests(void)
             unsigned addr = ((x >> 6) & 1) << 11;
             for (unsigned b = 0; b < 8; b++)
                 addr ^= (((x >> b) & 1) << xb[b]) | (((y >> b) & 1) << yb[b]);
-            uint8_t texel = (x * 17 + y * 31) & 255;
+            uint8_t texel                = (x * 17 + y * 31) & 255;
             m->svga.vram[0x30000 + addr] = texel;
-            test_agp[addr] = texel;
+            test_agp[addr]               = texel;
             expect_u32("CI8 tiled address", map.tile_u[x] ^ map.tile_v[y], addr);
         }
     card_close(m);
@@ -1930,12 +1938,12 @@ static void
 vq_load_codebook(mach64_t *m, uint32_t staging, const uint8_t *codebook)
 {
     memcpy(m->svga.vram + staging, codebook, 0x800);
-    m->dp_pix_width = 0x80000003;
-    m->dp_src = 0x505;
-    m->dp_mix = 0x70007;
-    m->write_mask = 0;
+    m->dp_pix_width  = 0x80000003;
+    m->dp_src        = 0x505;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = 0;
     m->dst_off_pitch = 0x10000000;
-    m->dst_cntl = 0x8e023;
+    m->dst_cntl      = 0x8e023;
     m->sc_left_right = 0x1fff0000;
     m->sc_top_bottom = 0x3fff0000;
     mach64_3d_write(m, SCALE_3D_CNTL, 0x40, FIFO_WRITE_DWORD);
@@ -2001,11 +2009,11 @@ vq_texel_checks(mach64_t *m, const char *what, unsigned format, int tiled, int a
             m->svga.vram[base + off] = vq_index(x, y);
             test_agp[0x100 + off]    = vq_index(x, y);
         }
-    m->dp_pix_width = format << 28;
-    ctx->regs[SCALE_3D_CNTL >> 2]        = MIP_MAP_DISABLE;
-    ctx->regs[RP_TEX_CNTL >> 2]          = RP_TEX_VQ | (tiled ? RP_TEXTURE_TILING : 0) | (agp ? RP_TEX_SRC_AGP : 0);
-    ctx->regs[TEX_SIZE_PITCH >> 2]       = 4 | (4 << 4) | (3 << 8);
-    ctx->regs[(TEX_0_OFF + 16) >> 2]     = agp ? 0x100 : base;
+    m->dp_pix_width                  = format << 28;
+    ctx->regs[SCALE_3D_CNTL >> 2]    = MIP_MAP_DISABLE;
+    ctx->regs[RP_TEX_CNTL >> 2]      = RP_TEX_VQ | (tiled ? RP_TEXTURE_TILING : 0) | (agp ? RP_TEX_SRC_AGP : 0);
+    ctx->regs[TEX_SIZE_PITCH >> 2]   = 4 | (4 << 4) | (3 << 8);
+    ctx->regs[(TEX_0_OFF + 16) >> 2] = agp ? 0x100 : base;
     CHECK(mach64_rp_texture_init(ctx, &tx));
     expect_int("VQ one level", tx.levels, 1);
     for (unsigned v = 0; v < 8; v++)
@@ -2055,7 +2063,7 @@ ragepro_vq_real_card_tests(void)
     vq_load_codebook(m, 0x20800, image);
     for (unsigned n = 0; n < 1024; n++)
         m->svga.vram[0x30000 + n] = vq_a_seq[n & 255];
-    m->dp_pix_width = 2u << 28;
+    m->dp_pix_width                  = 2u << 28;
     ctx->regs[SCALE_3D_CNTL >> 2]    = MIP_MAP_DISABLE;
     ctx->regs[RP_TEX_CNTL >> 2]      = RP_TEX_VQ;
     ctx->regs[TEX_SIZE_PITCH >> 2]   = 6 | (6 << 4) | (6 << 8);
@@ -2076,10 +2084,10 @@ ragepro_vq_real_card_tests(void)
 static void
 ragepro_vq_tests(void)
 {
-    mach64_t *m = card_create();
-    mach64_3d_t *ctx = m->gt3d;
-    uint8_t codebook[0x800];
-    static const unsigned formats[] = {4, 3, 15};
+    mach64_t             *m   = card_create();
+    mach64_3d_t          *ctx = m->gt3d;
+    uint8_t               codebook[0x800];
+    static const unsigned formats[] = { 4, 3, 15 };
 
     m->chip = &ragepro_gb_chip;
     for (unsigned b = 0; b < 256; b++)
@@ -2103,7 +2111,7 @@ ragepro_vq_tests(void)
         mach64_rp_texture_t tx;
 
         memset(m->svga.vram + 0x30000, 5, 32);
-        m->dp_pix_width = 2u << 28;
+        m->dp_pix_width                  = 2u << 28;
         ctx->regs[(TEX_0_OFF + 16) >> 2] = 0x30000;
         ctx->regs[RP_TEX_CNTL >> 2]      = RP_TEX_VQ;
         CHECK(mach64_rp_texture_init(ctx, &tx));
@@ -2116,13 +2124,13 @@ ragepro_vq_tests(void)
 
         for (unsigned i = 0; i < 8; i++)
             m->svga.vram[0x34000 + i] = 200 + i;
-        m->dp_pix_width = 4u << 28;
+        m->dp_pix_width                  = 4u << 28;
         ctx->regs[SCALE_3D_CNTL >> 2]    = 0;
         ctx->regs[(TEX_0_OFF + 16) >> 2] = 0x30000;
         ctx->regs[(TEX_0_OFF + 12) >> 2] = 0x34000;
         ctx->regs[RP_TEX_CNTL >> 2]      = RP_TEX_VQ;
         /* a 16x16 map: the levels follow the size field, and 15:12 names the smallest (TEX_3) */
-        ctx->regs[TEX_SIZE_PITCH >> 2]   = 4 | (4 << 4) | (4 << 8) | (3 << 12);
+        ctx->regs[TEX_SIZE_PITCH >> 2] = 4 | (4 << 4) | (4 << 8) | (3 << 12);
         CHECK(mach64_rp_texture_init(ctx, &tx));
         expect_int("VQ two levels", tx.levels, 2);
         expect_u32("VQ level 1 texel", rp_texel(m, &tx, 1, 5, 3),
@@ -2132,7 +2140,7 @@ ragepro_vq_tests(void)
     {
         mach64_rp_texture_t tx;
 
-        m->dp_pix_width = 4u << 28;
+        m->dp_pix_width               = 4u << 28;
         ctx->regs[SCALE_3D_CNTL >> 2] = MIP_MAP_DISABLE;
         ctx->regs[RP_TEX_CNTL >> 2]   = 0;
         CHECK(mach64_rp_texture_init(ctx, &tx));
@@ -2160,46 +2168,532 @@ ragepro_vq_tests(void)
  * on three rows, which the engine does not reproduce; they are skipped.
  */
 static const uint16_t real_scale_red_blue[256] = {
-      0,   2,   4,   6,   8,  10,  12,  14,  16,  18,  20,  22,  24,  26,  28,  30,
-     31,  33,  35,  37,  39,  41,  43,  45,  47,  49,  51,  53,  55,  57,  59,  61,
-     62,  64,  66,  68,  70,  72,  74,  76,  78,  80,  82,  84,  86,  88,  90,  92,
-     93,  95,  97,  99, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123,
-    124, 126, 128, 130, 132, 134, 136, 138, 140, 142, 144, 146, 148, 150, 152, 154,
-    155, 157, 159, 161, 163, 165, 167, 169, 171, 173, 175, 177, 179, 181, 183, 185,
-    186, 188, 190, 192, 194, 196, 198, 200, 202, 204, 206, 208, 210, 212, 214, 216,
-    217, 219, 221, 223, 225, 227, 229, 231, 233, 235, 237, 239, 241, 243, 245, 247,
-    249, 251, 253, 255, 257, 259, 261, 263, 265, 267, 269, 271, 273, 275, 277, 279,
-    280, 282, 284, 286, 288, 290, 292, 294, 296, 298, 300, 302, 304, 306, 308, 310,
-    311, 313, 315, 317, 319, 321, 323, 325, 327, 329, 331, 333, 335, 337, 339, 341,
-    342, 344, 346, 348, 350, 352, 354, 356, 358, 360, 362, 364, 366, 368, 370, 372,
-    373, 375, 377, 379, 381, 383, 385, 387, 389, 391, 393, 395, 397, 399, 401, 403,
-    404, 406, 408, 410, 412, 414, 416, 418, 420, 422, 424, 426, 428, 430, 432, 434,
-    435, 437, 439, 441, 443, 445, 447, 449, 451, 453, 455, 457, 459, 461, 463, 465,
-    466, 468, 470, 472, 474, 476, 478, 480, 482, 484, 486, 488, 490, 492, 494, 496,
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16,
+    18,
+    20,
+    22,
+    24,
+    26,
+    28,
+    30,
+    31,
+    33,
+    35,
+    37,
+    39,
+    41,
+    43,
+    45,
+    47,
+    49,
+    51,
+    53,
+    55,
+    57,
+    59,
+    61,
+    62,
+    64,
+    66,
+    68,
+    70,
+    72,
+    74,
+    76,
+    78,
+    80,
+    82,
+    84,
+    86,
+    88,
+    90,
+    92,
+    93,
+    95,
+    97,
+    99,
+    101,
+    103,
+    105,
+    107,
+    109,
+    111,
+    113,
+    115,
+    117,
+    119,
+    121,
+    123,
+    124,
+    126,
+    128,
+    130,
+    132,
+    134,
+    136,
+    138,
+    140,
+    142,
+    144,
+    146,
+    148,
+    150,
+    152,
+    154,
+    155,
+    157,
+    159,
+    161,
+    163,
+    165,
+    167,
+    169,
+    171,
+    173,
+    175,
+    177,
+    179,
+    181,
+    183,
+    185,
+    186,
+    188,
+    190,
+    192,
+    194,
+    196,
+    198,
+    200,
+    202,
+    204,
+    206,
+    208,
+    210,
+    212,
+    214,
+    216,
+    217,
+    219,
+    221,
+    223,
+    225,
+    227,
+    229,
+    231,
+    233,
+    235,
+    237,
+    239,
+    241,
+    243,
+    245,
+    247,
+    249,
+    251,
+    253,
+    255,
+    257,
+    259,
+    261,
+    263,
+    265,
+    267,
+    269,
+    271,
+    273,
+    275,
+    277,
+    279,
+    280,
+    282,
+    284,
+    286,
+    288,
+    290,
+    292,
+    294,
+    296,
+    298,
+    300,
+    302,
+    304,
+    306,
+    308,
+    310,
+    311,
+    313,
+    315,
+    317,
+    319,
+    321,
+    323,
+    325,
+    327,
+    329,
+    331,
+    333,
+    335,
+    337,
+    339,
+    341,
+    342,
+    344,
+    346,
+    348,
+    350,
+    352,
+    354,
+    356,
+    358,
+    360,
+    362,
+    364,
+    366,
+    368,
+    370,
+    372,
+    373,
+    375,
+    377,
+    379,
+    381,
+    383,
+    385,
+    387,
+    389,
+    391,
+    393,
+    395,
+    397,
+    399,
+    401,
+    403,
+    404,
+    406,
+    408,
+    410,
+    412,
+    414,
+    416,
+    418,
+    420,
+    422,
+    424,
+    426,
+    428,
+    430,
+    432,
+    434,
+    435,
+    437,
+    439,
+    441,
+    443,
+    445,
+    447,
+    449,
+    451,
+    453,
+    455,
+    457,
+    459,
+    461,
+    463,
+    465,
+    466,
+    468,
+    470,
+    472,
+    474,
+    476,
+    478,
+    480,
+    482,
+    484,
+    486,
+    488,
+    490,
+    492,
+    494,
+    496,
 };
 
 static const uint16_t real_scale_green[256] = {
-      0,   2,   4,   6,   8,  10,  12,  14,  15,  17,  19,  21,  23,  25,  27,  29,
-     31,  33,  35,  37,  39,  41,  43,  45,  46,  48,  50,  52,  54,  56,  58,  60,
-     62,  64,  66,  68,  70,  72,  74,  76,  77,  79,  81,  83,  85,  87,  89,  91,
-     93,  95,  97,  99, 101, 103, 105, 107, 108, 110, 112, 114, 116, 118, 120, 122,
-    124, 126, 128, 130, 132, 134, 136, 138, 140, 142, 144, 146, 148, 150, 152, 154,
-    155, 157, 159, 161, 163, 165, 167, 169, 171, 173, 175, 177, 179, 181, 183, 185,
-    186, 188, 190, 192, 194, 196, 198, 200, 202, 204, 206, 208, 210, 212, 214, 216,
-    217, 219, 221, 223, 225, 227, 229, 231, 233, 235, 237, 239, 241, 243, 245, 247,
-    249, 251, 253, 255, 257, 259, 261, 263, 264, 266, 268, 270, 272, 274, 276, 278,
-    280, 282, 284, 286, 288, 290, 292, 294, 295, 297, 299, 301, 303, 305, 307, 309,
-    311, 313, 315, 317, 319, 321, 323, 325, 326, 328, 330, 332, 334, 336, 338, 340,
-    342, 344, 346, 348, 350, 352, 354, 356, 357, 359, 361, 363, 365, 367, 369, 371,
-    373, 375, 377, 379, 381, 383, 385, 387, 389, 391, 393, 395, 397, 399, 401, 403,
-    404, 406, 408, 410, 412, 414, 416, 418, 420, 422, 424, 426, 428, 430, 432, 434,
-    435, 437, 439, 441, 443, 445, 447, 449, 451, 453, 455, 457, 459, 461, 463, 465,
-    466, 468, 470, 472, 474, 476, 478, 480, 482, 484, 486, 488, 490, 492, 494, 496,
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    15,
+    17,
+    19,
+    21,
+    23,
+    25,
+    27,
+    29,
+    31,
+    33,
+    35,
+    37,
+    39,
+    41,
+    43,
+    45,
+    46,
+    48,
+    50,
+    52,
+    54,
+    56,
+    58,
+    60,
+    62,
+    64,
+    66,
+    68,
+    70,
+    72,
+    74,
+    76,
+    77,
+    79,
+    81,
+    83,
+    85,
+    87,
+    89,
+    91,
+    93,
+    95,
+    97,
+    99,
+    101,
+    103,
+    105,
+    107,
+    108,
+    110,
+    112,
+    114,
+    116,
+    118,
+    120,
+    122,
+    124,
+    126,
+    128,
+    130,
+    132,
+    134,
+    136,
+    138,
+    140,
+    142,
+    144,
+    146,
+    148,
+    150,
+    152,
+    154,
+    155,
+    157,
+    159,
+    161,
+    163,
+    165,
+    167,
+    169,
+    171,
+    173,
+    175,
+    177,
+    179,
+    181,
+    183,
+    185,
+    186,
+    188,
+    190,
+    192,
+    194,
+    196,
+    198,
+    200,
+    202,
+    204,
+    206,
+    208,
+    210,
+    212,
+    214,
+    216,
+    217,
+    219,
+    221,
+    223,
+    225,
+    227,
+    229,
+    231,
+    233,
+    235,
+    237,
+    239,
+    241,
+    243,
+    245,
+    247,
+    249,
+    251,
+    253,
+    255,
+    257,
+    259,
+    261,
+    263,
+    264,
+    266,
+    268,
+    270,
+    272,
+    274,
+    276,
+    278,
+    280,
+    282,
+    284,
+    286,
+    288,
+    290,
+    292,
+    294,
+    295,
+    297,
+    299,
+    301,
+    303,
+    305,
+    307,
+    309,
+    311,
+    313,
+    315,
+    317,
+    319,
+    321,
+    323,
+    325,
+    326,
+    328,
+    330,
+    332,
+    334,
+    336,
+    338,
+    340,
+    342,
+    344,
+    346,
+    348,
+    350,
+    352,
+    354,
+    356,
+    357,
+    359,
+    361,
+    363,
+    365,
+    367,
+    369,
+    371,
+    373,
+    375,
+    377,
+    379,
+    381,
+    383,
+    385,
+    387,
+    389,
+    391,
+    393,
+    395,
+    397,
+    399,
+    401,
+    403,
+    404,
+    406,
+    408,
+    410,
+    412,
+    414,
+    416,
+    418,
+    420,
+    422,
+    424,
+    426,
+    428,
+    430,
+    432,
+    434,
+    435,
+    437,
+    439,
+    441,
+    443,
+    445,
+    447,
+    449,
+    451,
+    453,
+    455,
+    457,
+    459,
+    461,
+    463,
+    465,
+    466,
+    468,
+    470,
+    472,
+    474,
+    476,
+    478,
+    480,
+    482,
+    484,
+    486,
+    488,
+    490,
+    492,
+    494,
+    496,
 };
 
 static const uint8_t real_rank[8][4] = {
-    { 15, 7, 13, 5 }, { 3, 11, 1, 9 }, { 12, 4, 14, 6 }, { 0, 8, 2, 10 },
-    { 13, 5, 15, 7 }, { 1, 9, 3, 11 }, { 14, 6, 12, 4 }, { 2, 10, 0, 8 }
+    { 15, 7,  13, 5  },
+    { 3,  11, 1,  9  },
+    { 12, 4,  14, 6  },
+    { 0,  8,  2,  10 },
+    { 13, 5,  15, 7  },
+    { 1,  9,  3,  11 },
+    { 14, 6,  12, 4  },
+    { 2,  10, 0,  8  }
 };
 
 #define DITHER_W 640
@@ -2235,8 +2729,16 @@ dither_triangle(mach64_t *m, const double v[3][3])
 static void
 dither_rect(mach64_t *m, double x0, double y0, double x1, double y1, int tl, int tr, int bl, int br)
 {
-    const double a[3][3] = { { x0, y0, tl }, { x1, y0, tr }, { x0, y1, bl } };
-    const double b[3][3] = { { x1, y0, tr }, { x1, y1, br }, { x0, y1, bl } };
+    const double a[3][3] = {
+        { x0, y0, tl },
+        { x1, y0, tr },
+        { x0, y1, bl }
+    };
+    const double b[3][3] = {
+        { x1, y0, tr },
+        { x1, y1, br },
+        { x0, y1, bl }
+    };
 
     dither_triangle(m, a);
     dither_triangle(m, b);
@@ -2248,14 +2750,14 @@ dither_surface(mach64_t *m, int dither)
     mach64_3d_t *ctx = m->gt3d;
 
     memset(m->svga.vram, 0, (size_t) DITHER_W * DITHER_H * 2);
-    m->dp_pix_width  = 3; /* ARGB 1555 */
-    m->dp_src        = 0x00000500u;
-    m->dp_mix        = 0x00070007u;
-    m->write_mask    = 0xffffffffu;
-    m->dst_off_pitch = (DITHER_W / 8) << 22;
-    m->sc_left_right = (DITHER_W - 1) << 16;
-    m->sc_top_bottom = (DITHER_H - 1) << 16;
-    m->clr_cmp_cntl  = 0;
+    m->dp_pix_width               = 3; /* ARGB 1555 */
+    m->dp_src                     = 0x00000500u;
+    m->dp_mix                     = 0x00070007u;
+    m->write_mask                 = 0xffffffffu;
+    m->dst_off_pitch              = (DITHER_W / 8) << 22;
+    m->sc_left_right              = (DITHER_W - 1) << 16;
+    m->sc_top_bottom              = (DITHER_H - 1) << 16;
+    m->clr_cmp_cntl               = 0;
     ctx->regs[Z_CNTL >> 2]        = 0;
     ctx->regs[SCALE_3D_CNTL >> 2] = (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (dither ? (DITHER_EN | SCALE_DITHER) : 0);
     ctx->setup_cntl               = 0;
@@ -2415,7 +2917,6 @@ ragepro_dither_tests(void)
     card_close(m);
 }
 
-
 /*
  * Outside what was measured, SCALE_DITHER keeps the earlier 4x4 Bayer stand-in:
  * a chip that is not a Rage Pro, and a Rage Pro writing a surface other than
@@ -2427,9 +2928,9 @@ ragepro_dither_tests(void)
 static void
 dither_bayer_tests(void)
 {
-    static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-    mach64_t            *m         = card_create();
-    int                  bad       = 0;
+    static const uint8_t bayer[16]        = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    mach64_t            *m                = card_create();
+    int                  bad              = 0;
     int                  same_as_rage_pro = 0;
 
     for (int i = 0; i < 256; i++) {
@@ -2493,8 +2994,10 @@ crc32_words(const uint16_t *w, int n)
 static void
 blend_rect(mach64_t *m, double x0, double y0, double x1, double y1, int gray, int alpha)
 {
-    const double v[2][3][3] = { { { x0, y0, gray }, { x1, y0, gray }, { x0, y1, gray } },
-                                { { x1, y0, gray }, { x1, y1, gray }, { x0, y1, gray } } };
+    const double v[2][3][3] = {
+        { { x0, y0, gray }, { x1, y0, gray }, { x0, y1, gray } },
+        { { x1, y0, gray }, { x1, y1, gray }, { x0, y1, gray } }
+    };
 
     for (int t = 0; t < 2; t++) {
         double   area = (v[t][0][0] - v[t][2][0]) * (v[t][1][1] - v[t][2][1]) - (v[t][0][1] - v[t][2][1]) * (v[t][1][0] - v[t][2][0]);
@@ -2518,16 +3021,25 @@ blend_rect(mach64_t *m, double x0, double y0, double x1, double y1, int gray, in
 static void
 blend_scene(mach64_t *m, int test, unsigned pix_width)
 {
-    static const int  bd[8] = { 16, 56, 96, 128, 160, 192, 224, 248 };
-    static const int  bs[4] = { 24, 104, 184, 248 };
-    static const int  ba[8] = { 16, 48, 80, 112, 144, 176, 208, 240 };
+    static const int bd[8] = { 16, 56, 96, 128, 160, 192, 224, 248 };
+    static const int bs[4] = { 24, 104, 184, 248 };
+    static const int ba[8] = { 16, 48, 80, 112, 144, 176, 208, 240 };
     /* G H I J K L M N O P Q R: destination layer dithered, final dither, blend (src, dst code), sweep dst / src */
     static const struct {
         int dst_dither, dither, src_code, dst_code, sweep_d, sweep_s;
     } cfg[12] = {
-        { 0, 1, 4, 5, -1, 0 },   { 0, 0, 4, 5, -1, 0 },   { 1, 1, 4, 5, -1, 0 },   { 1, 0, 4, 5, -1, 0 },
-        { 0, 1, 4, 1, -1, 0 },   { 0, 0, 4, 1, -1, 0 },   { 0, 1, 1, 1, -1, 0 },   { 0, 0, 1, 1, -1, 0 },
-        { 0, 1, 4, 5, 0, 255 },  { 0, 1, 4, 5, 248, 0 }, { 0, 1, 4, 5, 128, 0 }, { 0, 1, 4, 5, 128, 255 },
+        { 0, 1, 4, 5, -1,  0   },
+        { 0, 0, 4, 5, -1,  0   },
+        { 1, 1, 4, 5, -1,  0   },
+        { 1, 0, 4, 5, -1,  0   },
+        { 0, 1, 4, 1, -1,  0   },
+        { 0, 0, 4, 1, -1,  0   },
+        { 0, 1, 1, 1, -1,  0   },
+        { 0, 0, 1, 1, -1,  0   },
+        { 0, 1, 4, 5, 0,   255 },
+        { 0, 1, 4, 5, 248, 0   },
+        { 0, 1, 4, 5, 128, 0   },
+        { 0, 1, 4, 5, 128, 255 },
     };
     mach64_3d_t *ctx = m->gt3d;
 
@@ -2555,9 +3067,7 @@ blend_scene(mach64_t *m, int test, unsigned pix_width)
 
             blend_rect(m, x0, y0, x0 + 16, y0 + 16, (cfg[c].sweep_d >= 0) ? cfg[c].sweep_d : bd[i / 32], 255);
         }
-        ctx->regs[SCALE_3D_CNTL >> 2] = (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (cfg[c].dither ? (DITHER_EN | SCALE_DITHER) : 0) |
-                                        (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | ((uint32_t) cfg[c].src_code << ALPHA_BLEND_SRC) |
-                                        ((uint32_t) cfg[c].dst_code << ALPHA_BLEND_DST);
+        ctx->regs[SCALE_3D_CNTL >> 2] = (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (cfg[c].dither ? (DITHER_EN | SCALE_DITHER) : 0) | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | ((uint32_t) cfg[c].src_code << ALPHA_BLEND_SRC) | ((uint32_t) cfg[c].dst_code << ALPHA_BLEND_DST);
         for (int i = 0; i < 256; i++) {
             double x0 = 64 + 16 * (i % 32);
             double y0 = 32 + 16 * (i / 32);
@@ -2795,9 +3305,9 @@ ragepro_agp_triangle_tests(void)
 static void
 ragepro_mip_tests(void)
 {
-    static const uint16_t colour[9] = { 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0xfc00, 0x8410 };
-    mach64_t             *m   = card_create();
-    mach64_3d_t          *ctx = m->gt3d;
+    static const uint16_t colour[9]  = { 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0xfc00, 0x8410 };
+    mach64_t             *m          = card_create();
+    mach64_3d_t          *ctx        = m->gt3d;
     int                   bad_pixels = 0;
     int                   bad_lmi    = 0;
     int                   shown      = 0;
@@ -2830,17 +3340,17 @@ ragepro_mip_tests(void)
         uint32_t                 raw;
 
         memset(m->svga.vram, 0, (size_t) DITHER_W * DITHER_H * 2);
-        m->dp_pix_width  = (4u << 28) | 3;
-        m->dp_src        = 0x00000500u;
-        m->dp_mix        = 0x00070007u;
-        m->write_mask    = 0xffffffffu;
-        m->dst_off_pitch = (DITHER_W / 8) << 22;
-        m->sc_left_right = (DITHER_W - 1) << 16;
-        m->sc_top_bottom = (DITHER_H - 1) << 16;
-        m->clr_cmp_cntl  = 0;
-        ctx->setup_cntl  = 0;
-        ctx->regs[Z_CNTL >> 2]        = 0;
-        ctx->regs[SCALE_3D_CNTL >> 2] = mip_filter_scale_3d_cntl(v->filter);
+        m->dp_pix_width                = (4u << 28) | 3;
+        m->dp_src                      = 0x00000500u;
+        m->dp_mix                      = 0x00070007u;
+        m->write_mask                  = 0xffffffffu;
+        m->dst_off_pitch               = (DITHER_W / 8) << 22;
+        m->sc_left_right               = (DITHER_W - 1) << 16;
+        m->sc_top_bottom               = (DITHER_H - 1) << 16;
+        m->clr_cmp_cntl                = 0;
+        ctx->setup_cntl                = 0;
+        ctx->regs[Z_CNTL >> 2]         = 0;
+        ctx->regs[SCALE_3D_CNTL >> 2]  = mip_filter_scale_3d_cntl(v->filter);
         ctx->regs[TEX_SIZE_PITCH >> 2] = 0x888;
         ctx->regs[RP_TEX_CNTL >> 2]    = (v->filter == 5 ? 0x40000880u : 0x40000080u) | (unsigned) v->bias;
         for (int k = 0, off = 0; k < 9; k++) {
@@ -2928,19 +3438,28 @@ mip_chain_fill(mach64_t *m, uint32_t off, unsigned w, unsigned h, unsigned value
 static void
 ragepro_mip_chain_tests(void)
 {
-    static const uint16_t colour[9] = { 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0xfc00, 0x8410 };
-    static const int      kcol[9][3] = { { 31, 0, 0 }, { 0, 31, 0 }, { 0, 0, 31 }, { 31, 31, 0 }, { 0, 31, 31 },
-                                         { 31, 0, 31 }, { 31, 31, 31 }, { 31, 16, 0 }, { 16, 16, 16 } };
-    mach64_t             *m   = card_create();
-    mach64_3d_t          *ctx = m->gt3d;
-    int                   bad[3]   = { 0, 0, 0 };
-    int                   total[3] = { 0, 0, 0 };
-    int                   shown    = 0;
+    static const uint16_t colour[9]  = { 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0xfc00, 0x8410 };
+    static const int      kcol[9][3] = {
+        { 31, 0,  0  },
+        { 0,  31, 0  },
+        { 0,  0,  31 },
+        { 31, 31, 0  },
+        { 0,  31, 31 },
+        { 31, 0,  31 },
+        { 31, 31, 31 },
+        { 31, 16, 0  },
+        { 16, 16, 16 }
+    };
+    mach64_t    *m        = card_create();
+    mach64_3d_t *ctx      = m->gt3d;
+    int          bad[3]   = { 0, 0, 0 };
+    int          total[3] = { 0, 0, 0 };
+    int          shown    = 0;
 
     m->chip = &ragepro_gb_chip;
     for (unsigned i = 0; i < sizeof(mip_chain_vectors) / sizeof(mip_chain_vectors[0]); i++) {
-        const struct mip_chain_vector *v   = &mip_chain_vectors[i];
-        const struct mip_chain_layout *lay = &mip_chain_layouts[v->layout];
+        const struct mip_chain_vector *v    = &mip_chain_vectors[i];
+        const struct mip_chain_layout *lay  = &mip_chain_layouts[v->layout];
         int                            mode = !strcmp(lay->mode, "real") ? 0 : (!strcmp(lay->mode, "last") ? 1 : 2);
         double                         area = (v->x[0] - v->x[2]) * (v->y[1] - v->y[2]) - (v->y[0] - v->y[2]) * (v->x[1] - v->x[2]);
         float                          ooa  = (float) (1.0 / area);
@@ -2980,15 +3499,15 @@ ragepro_mip_chain_tests(void)
                 mip_chain_fill(m, off, w, h, val);
             }
         }
-        m->dp_pix_width  = (4u << 28) | 3;
-        m->dp_src        = 0x00000500u;
-        m->dp_mix        = 0x00070007u;
-        m->write_mask    = 0xffffffffu;
-        m->dst_off_pitch = ((DITHER_W / 8) << 22) | (MIP_CHAIN_FRAME / 8);
-        m->sc_left_right = (DITHER_W - 1) << 16;
-        m->sc_top_bottom = (DITHER_H - 1) << 16;
-        m->clr_cmp_cntl  = 0;
-        ctx->setup_cntl  = 0;
+        m->dp_pix_width                = (4u << 28) | 3;
+        m->dp_src                      = 0x00000500u;
+        m->dp_mix                      = 0x00070007u;
+        m->write_mask                  = 0xffffffffu;
+        m->dst_off_pitch               = ((DITHER_W / 8) << 22) | (MIP_CHAIN_FRAME / 8);
+        m->sc_left_right               = (DITHER_W - 1) << 16;
+        m->sc_top_bottom               = (DITHER_H - 1) << 16;
+        m->clr_cmp_cntl                = 0;
+        ctx->setup_cntl                = 0;
         ctx->regs[Z_CNTL >> 2]         = 0;
         ctx->regs[SCALE_3D_CNTL >> 2]  = v->scale_3d_cntl;
         ctx->regs[TEX_SIZE_PITCH >> 2] = lay->tex_size_pitch;
@@ -3009,7 +3528,7 @@ ragepro_mip_chain_tests(void)
         mach64_3d_setup_write(m, 0x90 + 7, raw);
 
         for (int p = 0; p < 3; p++) {
-            const uint8_t *px = m->svga.vram + MIP_CHAIN_FRAME + (v->probe[p].y * DITHER_W + v->probe[p].x) * 2;
+            const uint8_t *px  = m->svga.vram + MIP_CHAIN_FRAME + (v->probe[p].y * DITHER_W + v->probe[p].x) * 2;
             unsigned       got = (px[0] | (px[1] << 8)) & 0x7fffu;
 
             if (got != v->probe[p].pixel555)
@@ -3070,8 +3589,8 @@ composite_texel(int which, int x, int y)
 static void
 composite_tests(void)
 {
-    mach64_t    *m   = card_create();
-    mach64_3d_t *ctx = m->gt3d;
+    mach64_t    *m         = card_create();
+    mach64_3d_t *ctx       = m->gt3d;
     int          bad_total = 0;
     int          exact     = 0;
     int          total     = 0;
@@ -3079,20 +3598,20 @@ composite_tests(void)
 
     m->chip = &ragepro_gb_chip;
     for (unsigned i = 0; i < sizeof(composite_vectors) / sizeof(composite_vectors[0]); i++) {
-        const struct composite_vector *v = &composite_vectors[i];
+        const struct composite_vector *v   = &composite_vectors[i];
         int                            bad = 0;
 
         memset(m->svga.vram, 0, COMP_FRAME + (size_t) DITHER_W * DITHER_H * 2);
         for (int y = 0; y < 64; y++)
             for (int x = 0; x < 64; x++) {
-                unsigned p = composite_texel(0, x, y);
-                unsigned c = composite_texel(v->sec_tex, x, y);
+                unsigned p  = composite_texel(0, x, y);
+                unsigned c  = composite_texel(v->sec_tex, x, y);
                 uint32_t po = v->tex_6_off + (y * 64 + x) * 2;
                 uint32_t co = v->secondary_tex_off + (y * 64 + x) * 2;
 
-                m->svga.vram[po] = p & 0xff;
+                m->svga.vram[po]     = p & 0xff;
                 m->svga.vram[po + 1] = p >> 8;
-                m->svga.vram[co] = c & 0xff;
+                m->svga.vram[co]     = c & 0xff;
                 m->svga.vram[co + 1] = c >> 8;
             }
         m->dp_pix_width  = (4u << 28) | 3 | ((v->sec_tex == 3 ? 15u : 4u) << 4);
@@ -3105,13 +3624,13 @@ composite_tests(void)
         m->clr_cmp_cntl  = 0;
         for (int r = 0; r < 256; r++)
             ctx->regs[r] = 0;
-        ctx->regs[SCALE_3D_CNTL >> 2]            = v->scale_3d_cntl;
-        ctx->regs[TEX_SIZE_PITCH >> 2]           = v->tex_size_pitch;
-        ctx->regs[RP_TEX_CNTL >> 2]              = v->tex_cntl;
-        ctx->regs[RP_SECONDARY_TEX_OFF >> 2]     = v->secondary_tex_off;
-        ctx->regs[(TEX_0_OFF + 6 * 4) >> 2]      = v->tex_6_off;
-        ctx->regs[Z_CNTL >> 2]                   = 0;
-        ctx->regs[RP_ALPHA_TST_CNTL >> 2]        = v->alpha_tst_cntl;
+        ctx->regs[SCALE_3D_CNTL >> 2]        = v->scale_3d_cntl;
+        ctx->regs[TEX_SIZE_PITCH >> 2]       = v->tex_size_pitch;
+        ctx->regs[RP_TEX_CNTL >> 2]          = v->tex_cntl;
+        ctx->regs[RP_SECONDARY_TEX_OFF >> 2] = v->secondary_tex_off;
+        ctx->regs[(TEX_0_OFF + 6 * 4) >> 2]  = v->tex_6_off;
+        ctx->regs[Z_CNTL >> 2]               = 0;
+        ctx->regs[RP_ALPHA_TST_CNTL >> 2]    = v->alpha_tst_cntl;
         for (int n = 0; n < v->nsetup; n++)
             mach64_3d_setup_write(m, v->setup[n].idx, v->setup[n].val);
         mach64_3d_setup_write(m, 0xc0, v->one_over_area); /* starts the triangle */
@@ -3162,15 +3681,15 @@ vq_tri_frame(mach64_t *m, unsigned cntl)
     mach64_3d_t *ctx = m->gt3d;
 
     memset(m->svga.vram, 0, (size_t) DITHER_W * DITHER_H * 2);
-    m->dp_pix_width  = (2u << 28) | 3;
-    m->dp_src        = 0x00000500u;
-    m->dp_mix        = 0x00070007u;
-    m->write_mask    = 0xffffffffu;
-    m->dst_off_pitch = (DITHER_W / 8) << 22;
-    m->sc_left_right = (DITHER_W - 1) << 16;
-    m->sc_top_bottom = (DITHER_H - 1) << 16;
-    m->clr_cmp_cntl  = 0;
-    ctx->setup_cntl  = 0;
+    m->dp_pix_width               = (2u << 28) | 3;
+    m->dp_src                     = 0x00000500u;
+    m->dp_mix                     = 0x00070007u;
+    m->write_mask                 = 0xffffffffu;
+    m->dst_off_pitch              = (DITHER_W / 8) << 22;
+    m->sc_left_right              = (DITHER_W - 1) << 16;
+    m->sc_top_bottom              = (DITHER_H - 1) << 16;
+    m->clr_cmp_cntl               = 0;
+    ctx->setup_cntl               = 0;
     ctx->regs[Z_CNTL >> 2]        = 0;
     ctx->regs[SCALE_3D_CNTL >> 2] = cntl;
 }
@@ -3208,9 +3727,9 @@ ragepro_vq_triangle_tests(void)
     mach64_3d_t *ctx = m->gt3d;
     uint8_t      codebook[0x800];
     uint8_t      image[0x800];
-    int          bad = 0;
+    int          bad     = 0;
     int          bad_mip = 0;
-    int          shown = 0;
+    int          shown   = 0;
 
     m->chip = &ragepro_gb_chip;
 
@@ -3248,7 +3767,7 @@ ragepro_vq_triangle_tests(void)
     /* Test M */
     {
         static const unsigned colour[7] = { 0xf800, 0x07e0, 0x001f, 0xffe0, 0x07ff, 0xf81f, 0xffff };
-        uint32_t              off = 0;
+        uint32_t              off       = 0;
 
         memset(codebook, 0, sizeof(codebook));
         for (unsigned k = 0; k < 7; k++)
@@ -3376,40 +3895,40 @@ static void
 ragepro_bilinear_tests(void)
 {
     static const int src_format[4] = { 4, 3, 15, 4 };
-    mach64_t        *m   = card_create();
-    mach64_3d_t     *ctx = m->gt3d;
-    int              bad_total = 0;
-    int              probes_total = 0;
+    mach64_t        *m             = card_create();
+    mach64_3d_t     *ctx           = m->gt3d;
+    int              bad_total     = 0;
+    int              probes_total  = 0;
 
     m->chip = &ragepro_gb_chip;
     for (unsigned gi = 0; gi < sizeof(bilinear_groups) / sizeof(bilinear_groups[0]); gi++) {
-        const struct bilinear_group *g   = &bilinear_groups[gi];
-        int                          bad = 0;
-        int                          n   = 0;
+        const struct bilinear_group *g    = &bilinear_groups[gi];
+        int                          bad  = 0;
+        int                          n    = 0;
         int                          kind = -1;
 
         memset(m->svga.vram + BL_FRAME, 0, (size_t) DITHER_W * DITHER_H * 4);
         for (int qi = 0; qi < g->nquad; qi++) {
-            const struct bilinear_quad *q = &g->quads[qi];
-            const double x[3] = { q->x0, q->x1, q->x0 }, y[3] = { q->y0, q->y0, q->y1 };
-            const double u[3] = { q->u0 / 64.0, q->u1 / 64.0, q->u0 / 64.0 }, v[3] = { q->v0 / 64.0, q->v0 / 64.0, q->v1 / 64.0 };
-            const double bx[3] = { q->x1, q->x1, q->x0 }, by[3] = { q->y0, q->y1, q->y1 };
-            const double bu[3] = { q->u1 / 64.0, q->u1 / 64.0, q->u0 / 64.0 }, bv[3] = { q->v0 / 64.0, q->v1 / 64.0, q->v1 / 64.0 };
-            const double w[3] = { 1, 1, 1 };
+            const struct bilinear_quad *q    = &g->quads[qi];
+            const double                x[3] = { q->x0, q->x1, q->x0 }, y[3] = { q->y0, q->y0, q->y1 };
+            const double                u[3] = { q->u0 / 64.0, q->u1 / 64.0, q->u0 / 64.0 }, v[3] = { q->v0 / 64.0, q->v0 / 64.0, q->v1 / 64.0 };
+            const double                bx[3] = { q->x1, q->x1, q->x0 }, by[3] = { q->y0, q->y1, q->y1 };
+            const double                bu[3] = { q->u1 / 64.0, q->u1 / 64.0, q->u0 / 64.0 }, bv[3] = { q->v0 / 64.0, q->v1 / 64.0, q->v1 / 64.0 };
+            const double                w[3] = { 1, 1, 1 };
 
             if (q->kind != kind) {
                 kind = q->kind;
                 bilinear_texture(m, g, kind);
             }
-            m->dp_pix_width  = ((uint32_t) src_format[g->format] << 28) | 6;
-            m->dp_src        = 0x00000500u;
-            m->dp_mix        = 0x00070007u;
-            m->write_mask    = 0xffffffffu;
-            m->dst_off_pitch = ((DITHER_W / 8) << 22) | (BL_FRAME / 8);
-            m->sc_left_right = (DITHER_W - 1) << 16;
-            m->sc_top_bottom = (DITHER_H - 1) << 16;
-            m->clr_cmp_cntl  = 0;
-            ctx->setup_cntl  = 0;
+            m->dp_pix_width               = ((uint32_t) src_format[g->format] << 28) | 6;
+            m->dp_src                     = 0x00000500u;
+            m->dp_mix                     = 0x00070007u;
+            m->write_mask                 = 0xffffffffu;
+            m->dst_off_pitch              = ((DITHER_W / 8) << 22) | (BL_FRAME / 8);
+            m->sc_left_right              = (DITHER_W - 1) << 16;
+            m->sc_top_bottom              = (DITHER_H - 1) << 16;
+            m->clr_cmp_cntl               = 0;
+            ctx->setup_cntl               = 0;
             ctx->regs[Z_CNTL >> 2]        = 0;
             ctx->regs[SCALE_3D_CNTL >> 2] = mip_filter_scale_3d_cntl(2);
             vq_tri_draw(m, x, y, u, v, w);
@@ -3434,7 +3953,6 @@ ragepro_bilinear_tests(void)
     expect_int("bilinear filter probes checked", probes_total, (int) (sizeof(bilinear_probes) / sizeof(bilinear_probes[0])));
     card_close(m);
 }
-
 
 #include "vid_ati_mach64_modulate_vectors.h"
 
@@ -3475,7 +3993,8 @@ modulate_code(int format)
 static void
 modulate_texture(mach64_t *m, const struct mod_group *g, int kind, uint32_t base)
 {
-    int bytes = (g->format == 7) ? 4 : ((g->format >= 4 && g->format != 6) || g->format == 6) ? 1 : 2;
+    int bytes = (g->format == 7) ? 4 : ((g->format >= 4 && g->format != 6) || g->format == 6) ? 1
+                                                                                              : 2;
 
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
@@ -3520,10 +4039,22 @@ modulate_solid(mach64_t *m, uint32_t base, const int p[3])
 static void
 modulate_vertices(mach64_t *m, const struct mod_quad *q, int composite, unsigned diffuse)
 {
-    const double x[2][3] = { { q->x0, q->x1, q->x0 }, { q->x1, q->x1, q->x0 } };
-    const double y[2][3] = { { q->y0, q->y0, q->y1 }, { q->y0, q->y1, q->y1 } };
-    const double u[2][3] = { { q->u0, q->u1, q->u0 }, { q->u1, q->u1, q->u0 } };
-    const double v[2][3] = { { q->v0, q->v0, q->v1 }, { q->v0, q->v1, q->v1 } };
+    const double x[2][3] = {
+        { q->x0, q->x1, q->x0 },
+        { q->x1, q->x1, q->x0 }
+    };
+    const double y[2][3] = {
+        { q->y0, q->y0, q->y1 },
+        { q->y0, q->y1, q->y1 }
+    };
+    const double u[2][3] = {
+        { q->u0, q->u1, q->u0 },
+        { q->u1, q->u1, q->u0 }
+    };
+    const double v[2][3] = {
+        { q->v0, q->v0, q->v1 },
+        { q->v0, q->v1, q->v1 }
+    };
 
     for (int tri = 0; tri < 2; tri++) {
         double   area = (x[tri][0] - x[tri][2]) * (y[tri][1] - y[tri][2]) - (y[tri][0] - y[tri][2]) * (x[tri][1] - x[tri][2]);
@@ -3559,14 +4090,14 @@ modulate_vertices(mach64_t *m, const struct mod_quad *q, int composite, unsigned
 static void
 ragepro_modulate_tests(void)
 {
-    mach64_t    *m   = card_create();
-    mach64_3d_t *ctx = m->gt3d;
+    mach64_t    *m             = card_create();
+    mach64_3d_t *ctx           = m->gt3d;
     int          bad_group[16] = { 0 };
     int          total[16]     = { 0 };
 
     m->chip = &ragepro_gb_chip;
     for (unsigned gi = 0; gi < sizeof(mod_groups) / sizeof(mod_groups[0]); gi++) {
-        const struct mod_group *g = &mod_groups[gi];
+        const struct mod_group *g    = &mod_groups[gi];
         int                     kind = -1;
 
         memset(m->svga.vram + BL_FRAME, 0, (size_t) DITHER_W * DITHER_H * 4);
@@ -3574,17 +4105,17 @@ ragepro_modulate_tests(void)
             const struct mod_quad *q = &g->quads[qi];
 
             memset(ctx->regs, 0, sizeof(ctx->regs));
-            ctx->setup_cntl = 0;
-            m->write_mask   = 0xffffffffu;
-            m->dp_src       = 0x00000500u;
-            m->dp_mix       = 0x00070007u;
+            ctx->setup_cntl  = 0;
+            m->write_mask    = 0xffffffffu;
+            m->dp_src        = 0x00000500u;
+            m->dp_mix        = 0x00070007u;
             m->dst_off_pitch = ((DITHER_W / 8) << 22) | (BL_FRAME / 8);
             m->sc_left_right = (DITHER_W - 1) << 16;
             m->sc_top_bottom = (DITHER_H - 1) << 16;
             m->clr_cmp_cntl  = 0;
             if (g->secondary) {
                 const int white[3] = { 31, 63, 31 };
-                const int prim[3] = { q->prim[0] ? q->prim[0] : white[0], q->prim[1] ? q->prim[1] : white[1],
+                const int prim[3]  = { q->prim[0] ? q->prim[0] : white[0], q->prim[1] ? q->prim[1] : white[1],
                                       q->prim[2] ? q->prim[2] : white[2] };
 
                 if (q->kind != kind) {
@@ -3592,7 +4123,7 @@ ragepro_modulate_tests(void)
                     modulate_texture(m, g, kind, BL_TEX + 0x2000);
                 }
                 modulate_solid(m, BL_TEX, q->kind == 4 ? prim : white);
-                m->dp_pix_width = (4u << 28) | 6 | (modulate_code(g->format) << 4);
+                m->dp_pix_width                      = (4u << 28) | 6 | (modulate_code(g->format) << 4);
                 ctx->regs[SCALE_3D_CNTL >> 2]        = 0x0541028bu;
                 ctx->regs[TEX_SIZE_PITCH >> 2]       = 0x06660666u;
                 ctx->regs[RP_TEX_CNTL >> 2]          = 0xc0080380u | (q->kind == 4 ? 0 : RP_COMP_FILTER_BILIN);
@@ -3608,7 +4139,7 @@ ragepro_modulate_tests(void)
                         ctx->texture_palette[1] = ((uint32_t) g->hi[0] << 16) | ((uint32_t) g->hi[1] << 8) | (uint32_t) g->hi[2];
                     }
                 }
-                m->dp_pix_width = ((uint32_t) modulate_code(g->format) << 28) | 6 | ((g->format == 5) ? CI4_RGB_LOW_NIBBLE : 0);
+                m->dp_pix_width                  = ((uint32_t) modulate_code(g->format) << 28) | 6 | ((g->format == 5) ? CI4_RGB_LOW_NIBBLE : 0);
                 ctx->regs[SCALE_3D_CNTL >> 2]    = mip_filter_scale_3d_cntl(2);
                 ctx->regs[RP_TEX_CNTL >> 2]      = 0x40000080u;
                 ctx->regs[TEX_SIZE_PITCH >> 2]   = 0x6666;
@@ -3642,21 +4173,32 @@ ragepro_modulate_tests(void)
 static void
 ragepro_filter_format_tests(void)
 {
-    static const struct { int format; int bits; } fmt[] = {
-        { 2, 4 }, { 3, 4 }, { 4, 4 }, { 6, 4 }, { 7, 4 }, { 15, 4 }, { 8, 8 }, { 11, 8 }, { 14, 8 }
+    static const struct {
+        int format;
+        int bits;
+    } fmt[] = {
+        { 2,  4 },
+        { 3,  4 },
+        { 4,  4 },
+        { 6,  4 },
+        { 7,  4 },
+        { 15, 4 },
+        { 8,  8 },
+        { 11, 8 },
+        { 14, 8 }
     };
     mach64_t    *m   = card_create();
     mach64_3d_t *ctx = m->gt3d;
 
-    m->chip = &ragepro_gb_chip;
+    m->chip                 = &ragepro_gb_chip;
     ctx->texture_palette[0] = 0x00102030;
     ctx->texture_palette[1] = 0x00f0e0d0;
     for (unsigned i = 0; i < sizeof(fmt) / sizeof(fmt[0]); i++) {
         mach64_rp_map_t     map;
         mach64_rp_texture_t tx;
-        int             bpp;
-        uint32_t        c0, c1, expect, got;
-        unsigned        weight = (fmt[i].bits == 4) ? 64 : 76;
+        int                 bpp;
+        uint32_t            c0, c1, expect, got;
+        unsigned            weight = (fmt[i].bits == 4) ? 64 : 76;
 
         mach64_rp_map_level(ctx, &map, fmt[i].format, 0x4000, 3, 0, 0, 0);
         bpp = map.tex.bpp;
@@ -3706,9 +4248,9 @@ ragepro_filter_edge_triangle_tests(void)
 {
     static const int ppt[4]  = { 16, 32, 64, 256 };
     static const int rows[3] = { 4, 8, 40 };
-    mach64_t        *m   = card_create();
-    mach64_3d_t     *ctx = m->gt3d;
-    int              bad = 0;
+    mach64_t        *m       = card_create();
+    mach64_3d_t     *ctx     = m->gt3d;
+    int              bad     = 0;
 
     m->chip = &ragepro_gb_chip;
     for (int pi = 0; pi < 4; pi++)
@@ -3716,33 +4258,45 @@ ragepro_filter_edge_triangle_tests(void)
             for (int n = 1; n < 16; n += 2)
                 for (int beyond = 0; beyond <= 1; beyond++) {
                     /* texel columns 20, 21, 22: lo, hi, lo (565 pair 1 of the card's strips) */
-                    const int lo[3] = { 6, 49, 18 }, hi[3] = { 27, 9, 31 };
-                    struct mod_quad q;
+                    const int        lo[3] = { 6, 49, 18 }, hi[3] = { 27, 9, 31 };
+                    struct mod_quad  q;
                     struct mod_group g;
-                    const int probe_x = 4 + 5;
-                    double s_edge = 20.5 + n / 16.0;   /* a = 20 + n / 16 */
-                    double s_probe = s_edge + (beyond ? 1.0 / 65536.0 : 0.0);
-                    double u0 = s_probe - 5.5 / ppt[pi];
-                    int    cell_m = beyond ? (20 * 16 + n) : (20 * 16 + n - 1);
-                    int    left = cell_m >> 4, wt = cell_m & 15;
-                    uint32_t w0, w1;
-                    uint32_t expect = 0;
+                    const int        probe_x = 4 + 5;
+                    double           s_edge  = 20.5 + n / 16.0; /* a = 20 + n / 16 */
+                    double           s_probe = s_edge + (beyond ? 1.0 / 65536.0 : 0.0);
+                    double           u0      = s_probe - 5.5 / ppt[pi];
+                    int              cell_m  = beyond ? (20 * 16 + n) : (20 * 16 + n - 1);
+                    int              left = cell_m >> 4, wt = cell_m & 15;
+                    uint32_t         w0, w1;
+                    uint32_t         expect = 0;
 
                     memset(&q, 0, sizeof(q));
                     memset(&g, 0, sizeof(g));
-                    q.x0 = 4; q.y0 = 4; q.x1 = 4 + 64; q.y1 = 4 + rows[ri];
-                    q.u0 = u0; q.v0 = 0.0; q.u1 = u0 + 64.0 / ppt[pi]; q.v1 = 1.0;
-                    for (int i = 0; i < 3; i++) { g.lo[i] = lo[i]; g.hi[i] = hi[i]; }
+                    q.x0 = 4;
+                    q.y0 = 4;
+                    q.x1 = 4 + 64;
+                    q.y1 = 4 + rows[ri];
+                    q.u0 = u0;
+                    q.v0 = 0.0;
+                    q.u1 = u0 + 64.0 / ppt[pi];
+                    q.v1 = 1.0;
+                    for (int i = 0; i < 3; i++) {
+                        g.lo[i] = lo[i];
+                        g.hi[i] = hi[i];
+                    }
                     g.format = 0;
                     memset(ctx->regs, 0, sizeof(ctx->regs));
-                    ctx->setup_cntl = 0;
-                    m->write_mask = 0xffffffffu; m->dp_src = 0x500u; m->dp_mix = 0x70007u;
+                    ctx->setup_cntl  = 0;
+                    m->write_mask    = 0xffffffffu;
+                    m->dp_src        = 0x500u;
+                    m->dp_mix        = 0x70007u;
                     m->dst_off_pitch = ((DITHER_W / 8) << 22) | (BL_FRAME / 8);
-                    m->sc_left_right = (DITHER_W - 1) << 16; m->sc_top_bottom = (DITHER_H - 1) << 16;
-                    m->clr_cmp_cntl = 0;
+                    m->sc_left_right = (DITHER_W - 1) << 16;
+                    m->sc_top_bottom = (DITHER_H - 1) << 16;
+                    m->clr_cmp_cntl  = 0;
                     memset(m->svga.vram + BL_FRAME, 0, (size_t) DITHER_W * DITHER_H * 4);
                     modulate_texture(m, &g, 0, BL_TEX);
-                    m->dp_pix_width = (4u << 28) | 6;
+                    m->dp_pix_width                  = (4u << 28) | 6;
                     ctx->regs[SCALE_3D_CNTL >> 2]    = mip_filter_scale_3d_cntl(2);
                     ctx->regs[RP_TEX_CNTL >> 2]      = 0x40000080u;
                     ctx->regs[TEX_SIZE_PITCH >> 2]   = 0x6666;
@@ -3756,17 +4310,18 @@ ragepro_filter_edge_triangle_tests(void)
                         for (int ch = 0; ch < 3; ch++) {
                             int bitsn = (ch == 1) ? 6 : 5;
                             int v0c = w0 ? hi[ch] : lo[ch], v1c = w1 ? hi[ch] : lo[ch];
-                            int e0 = (v0c << (8 - bitsn)) | (v0c >> (2 * bitsn - 8));
-                            int e1 = (v1c << (8 - bitsn)) | (v1c >> (2 * bitsn - 8));
+                            int e0  = (v0c << (8 - bitsn)) | (v0c >> (2 * bitsn - 8));
+                            int e1  = (v1c << (8 - bitsn)) | (v1c >> (2 * bitsn - 8));
                             int out = (e0 * (16 - wt) + e1 * wt + 8) >> 4;
 
                             expect |= (uint32_t) out << (16 - 8 * ch);
-                            (void) t0; (void) t1;
+                            (void) t0;
+                            (void) t1;
                         }
                     }
                     {
-                        const uint8_t *px = m->svga.vram + BL_FRAME + ((size_t) (4 + rows[ri] / 2) * DITHER_W + probe_x) * 4;
-                        unsigned got = ((unsigned) px[2] << 16) | ((unsigned) px[1] << 8) | px[0];
+                        const uint8_t *px  = m->svga.vram + BL_FRAME + ((size_t) (4 + rows[ri] / 2) * DITHER_W + probe_x) * 4;
+                        unsigned       got = ((unsigned) px[2] << 16) | ((unsigned) px[1] << 8) | px[0];
 
                         if (got != expect) {
                             if (bad++ < 8)
@@ -4163,8 +4718,7 @@ ragepro_trapezoid_blend_dither_tests(void)
         for (int y = 0; y < 8; y++)
             for (int x = 0; x < 16; x++)
                 store_pixel(m, (unsigned) (y * SIZE + x) * 2, 2, gray);
-        write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | SCALE_DITHER | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT)
-                                        | (0u << ALPHA_BLEND_SRC) | (1u << ALPHA_BLEND_DST));
+        write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | SCALE_DITHER | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | (0u << ALPHA_BLEND_SRC) | (1u << ALPHA_BLEND_DST));
         write_reg(m, DST_Y_X_ALIAS, xy(0, 0));
         write_reg(m, DST_BRES_LNTH, LINE_DIS | (16u << 16) | DRAW_TRAP | 8);
         for (int y = 0; y < 8; y++)
@@ -4406,11 +4960,11 @@ line_dispatch_case(mach64_t *m, int mode, unsigned alias)
     case_expect("polygon change is queued", mach64_3d_write(m, 0x130, fifo_shared_cntl, FIFO_WRITE_DWORD), 0);
     /* Model the 2D fallbacks in mach64_fifo_run_one, rather than the old
        CPU-side drain that was removed when 3D writes joined the FIFO. */
-    m->dp_src = fifo_shared_source;
-    m->dst_cntl = fifo_shared_cntl;
+    m->dp_src          = fifo_shared_source;
+    m->dst_cntl        = fifo_shared_cntl;
     fifo_shared_update = 0;
-    int      shaded = mode == 1 || mode == 2;
-    unsigned result = mach64_3d_write(m, alias, 4, FIFO_WRITE_DWORD);
+    int      shaded    = mode == 1 || mode == 2;
+    unsigned result    = mach64_3d_write(m, alias, 4, FIFO_WRITE_DWORD);
     /* Alias 0x144 belongs to the 3D front end even for non-drawing state. */
     case_expect("dispatch uses ordered shared state", result, shaded || alias == LEAD_BRES_LNTH);
     case_expect("pending state was consumed before dispatch", fifo_shared_update, 0);
@@ -4714,7 +5268,7 @@ pixie_profile_case(mach64_t *m, int textured, int dx, int dy, int slope, int cli
                     int quantized = (pixel >> (10 - 5 * channel)) & 31;
                     /* Not a Rage Pro 555 surface: the Bayer stand-in table,
                      * whose codes lie within one of the 5-bit truncation. */
-                    int lower     = channels[channel] >> 3;
+                    int lower = channels[channel] >> 3;
                     case_expect("lit component within quantization bounds",
                                 quantized >= lower && quantized <= lower + 1, 1);
                 }
@@ -5086,10 +5640,10 @@ initial_edge_texture_case(mach64_t *m, int dx, int dy, int zero_negative,
 static void
 driver_triangle_case(mach64_t *m, unsigned fixture, int format)
 {
-    const double (*v)[6] = ati_driver_triangles[fixture].vertex;
-    double   area        = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
-    unsigned interior    = 0;
-    unsigned bytes       = destination_bytes(format);
+    const double(*v)[6] = ati_driver_triangles[fixture].vertex;
+    double   area       = (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
+    unsigned interior   = 0;
+    unsigned bytes      = destination_bytes(format);
 
     snprintf(case_name, sizeof(case_name), "ATI setup fixture=%u format=%d", fixture, format);
     cases++;
@@ -5372,14 +5926,15 @@ blend_upper_codes_case(mach64_t *m)
 static void
 trapezoid_edge_field_case(mach64_t *m, int dx, int dy, int encoding, int split)
 {
-    int ox = dx > 0 ? 8 : 24, oy = dy > 0 ? 8 : 24;
-    uint32_t reserved = encoding == 1 ? 0xfffc0000u : encoding == 2 ? 0xa5a80000u : 0;
+    int      ox = dx > 0 ? 8 : 24, oy = dy > 0 ? 8 : 24;
+    uint32_t reserved = encoding == 1 ? 0xfffc0000u : encoding == 2 ? 0xa5a80000u
+                                                                    : 0;
 
     snprintf(case_name, sizeof(case_name), "trapezoid edge fields dir=%d,%d encoding=%d split=%d",
              dx, dy, encoding, split);
     cases++;
     setup(m, 6);
-    m->dst_cntl = (dx > 0 ? DST_X_DIR | TRAIL_X_DIR | TRAP_FILL_DIR : 0) | (dy > 0 ? DST_Y_DIR : 0);
+    m->dst_cntl     = (dx > 0 ? DST_X_DIR | TRAIL_X_DIR | TRAP_FILL_DIR : 0) | (dy > 0 ? DST_Y_DIR : 0);
     m->dst_bres_err = reserved | 0x3ffff;
     m->dst_bres_inc = reserved | 2;
     m->dst_bres_dec = reserved | 0x3fffc;
@@ -5393,7 +5948,7 @@ trapezoid_edge_field_case(mach64_t *m, int dx, int dy, int encoding, int split)
     for (int y = 0; y < SIZE; y++) {
         for (int x = 0; x < SIZE; x++) {
             int row = (y - oy) * dy, column = (x - ox) * dx;
-            int shift = (row + 1) / 2;
+            int shift  = (row + 1) / 2;
             int inside = row >= 0 && row < 4 && column >= shift && column < shift + 4;
             case_expect("18-bit edge coverage", load_pixel(m, (y * SIZE + x) * 4, 4),
                         inside ? 0xff204060u : BACKGROUND);
@@ -5506,8 +6061,13 @@ draw_tests(void)
  * an error, so a mistyped command line cannot fall through to the default run.
  */
 enum {
-    MODE_VQ = 1 << 0, MODE_BILINEAR = 1 << 1, MODE_MODULATE = 1 << 2, MODE_COMPOSITE = 1 << 3,
-    MODE_MIP = 1 << 4, MODE_DITHER = 1 << 5, MODE_PALETTE = 1 << 6
+    MODE_VQ        = 1 << 0,
+    MODE_BILINEAR  = 1 << 1,
+    MODE_MODULATE  = 1 << 2,
+    MODE_COMPOSITE = 1 << 3,
+    MODE_MIP       = 1 << 4,
+    MODE_DITHER    = 1 << 5,
+    MODE_PALETTE   = 1 << 6
 };
 
 /*
@@ -5524,21 +6084,21 @@ state_card(int dst_format, uint32_t cntl)
     mach64_t    *m   = card_create();
     mach64_3d_t *ctx = m->gt3d;
 
-    m->chip                           = &ragepro_gb_chip;
-    m->dp_pix_width                   = (uint32_t) dst_format | (6u << 28) | (6u << 4);
-    m->dp_src                         = 0x00000500u;
-    m->dp_mix                         = 0x00070007u;
-    m->write_mask                     = 0xffffffffu;
-    m->dst_off_pitch                  = (64u / 8) << 22;
-    m->sc_left_right                  = 63u << 16;
-    m->sc_top_bottom                  = 63u << 16;
-    ctx->regs[Z_CNTL >> 2]            = 0;
-    ctx->regs[Z_OFF_PITCH >> 2]       = ((64u / 8) << 22) | (STATE_Z >> 3);
-    ctx->regs[SCALE_3D_CNTL >> 2]     = cntl;
-    ctx->regs[RP_TEX_CNTL >> 2]       = 0;
-    ctx->regs[RP_ALPHA_TST_CNTL >> 2] = 4u << RP_ALPHA_DST_SHIFT; /* the source alpha */
-    ctx->regs[TEX_SIZE_PITCH >> 2]    = 0x03333333u;
-    ctx->regs[(TEX_0_OFF >> 2) + 3]   = STATE_TEX;
+    m->chip                              = &ragepro_gb_chip;
+    m->dp_pix_width                      = (uint32_t) dst_format | (6u << 28) | (6u << 4);
+    m->dp_src                            = 0x00000500u;
+    m->dp_mix                            = 0x00070007u;
+    m->write_mask                        = 0xffffffffu;
+    m->dst_off_pitch                     = (64u / 8) << 22;
+    m->sc_left_right                     = 63u << 16;
+    m->sc_top_bottom                     = 63u << 16;
+    ctx->regs[Z_CNTL >> 2]               = 0;
+    ctx->regs[Z_OFF_PITCH >> 2]          = ((64u / 8) << 22) | (STATE_Z >> 3);
+    ctx->regs[SCALE_3D_CNTL >> 2]        = cntl;
+    ctx->regs[RP_TEX_CNTL >> 2]          = 0;
+    ctx->regs[RP_ALPHA_TST_CNTL >> 2]    = 4u << RP_ALPHA_DST_SHIFT; /* the source alpha */
+    ctx->regs[TEX_SIZE_PITCH >> 2]       = 0x03333333u;
+    ctx->regs[(TEX_0_OFF >> 2) + 3]      = STATE_TEX;
     ctx->regs[RP_SECONDARY_TEX_OFF >> 2] = STATE_TEX2;
     return m;
 }
@@ -5661,10 +6221,10 @@ ragepro_data_path_tests(void)
 
         memset(m->svga.vram, 0x5a, 0x8000);
         memset(m->svga.vram + STATE_Z, 0x5a, 0x8000);
-        m->clr_cmp_cntl                = keys[k].cntl;
-        m->clr_cmp_clr                 = keys[k].key;
-        m->clr_cmp_mask                = 0xffffu;
-        m->gt3d->regs[Z_CNTL >> 2]     = Z_EN | (7u << Z_TEST_SHIFT) | Z_MASK;
+        m->clr_cmp_cntl            = keys[k].cntl;
+        m->clr_cmp_clr             = keys[k].key;
+        m->clr_cmp_mask            = 0xffffu;
+        m->gt3d->regs[Z_CNTL >> 2] = Z_EN | (7u << Z_TEST_SHIFT) | Z_MASK;
         state_square(m, 0xffffffffu, 0.0f);
         expect_int(keys[k].what, state_wrong(m, 2, keys[k].drawn ? 0xffff : 0x5a5a), 0);
         CHECK(m->svga.vram[STATE_Z] == (keys[k].drawn ? 0 : 0x5a));
@@ -5686,8 +6246,7 @@ ragepro_data_path_tests(void)
        test still sees */
     for (int k = 0; k < 4; k++) {
         static const uint32_t want[4] = { 0x12345678u, 0x9abcdef0u, 0x5a345a5au, 0x5a5a5a5au };
-        mach64_t             *m       = state_card(6, (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT)
-                                                          | (4u << ALPHA_BLEND_SRC) | (5u << ALPHA_BLEND_DST));
+        mach64_t             *m       = state_card(6, (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | (4u << ALPHA_BLEND_SRC) | (5u << ALPHA_BLEND_DST));
 
         memset(m->svga.vram, 0x5a, 0x8000);
         m->dp_src      = (k == 1) ? 0x00000000u : 0x00000100u;
@@ -5801,9 +6360,9 @@ ragepro_yuv_texture_tests(void)
         const int apple    = k & 1;
         const int ayuv     = (k >> 1) & 1;
         const int all_9300 = k >> 2;
-        mach64_t *m      = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | TEX_MAP_AEN | (apple ? APPLE_YUV_MODE : 0));
-        int       wrong  = 0;
-        uint8_t  *texels = m->svga.vram + STATE_TEX;
+        mach64_t *m        = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | TEX_MAP_AEN | (apple ? APPLE_YUV_MODE : 0));
+        int       wrong    = 0;
+        uint8_t  *texels   = m->svga.vram + STATE_TEX;
 
         m->dp_pix_width = 6u | ((ayuv ? 14u : 11u) << 28) | (all_9300 ? DP_CONVERSION_TEMP : 0);
         for (int i = 0; i < (ayuv ? 64 : 32); i++)
@@ -5836,13 +6395,13 @@ main(int argc, char **argv)
         unsigned    bit;
         const char *name;
     } modes[] = {
-        { "--vq", MODE_VQ, "VQ" },
-        { "--bilinear", MODE_BILINEAR, "bilinear" },
-        { "--modulate", MODE_MODULATE, "modulate and formats" },
-        { "--composite", MODE_COMPOSITE, "composite" },
-        { "--mip", MODE_MIP, "mip" },
-        { "--dither", MODE_DITHER, "dither" },
-        { "--palette", MODE_PALETTE, "palette" },
+        { "--vq",        MODE_VQ,        "VQ"                   },
+        { "--bilinear",  MODE_BILINEAR,  "bilinear"             },
+        { "--modulate",  MODE_MODULATE,  "modulate and formats" },
+        { "--composite", MODE_COMPOSITE, "composite"            },
+        { "--mip",       MODE_MIP,       "mip"                  },
+        { "--dither",    MODE_DITHER,    "dither"               },
+        { "--palette",   MODE_PALETTE,   "palette"              },
     };
     unsigned selected = 0;
 

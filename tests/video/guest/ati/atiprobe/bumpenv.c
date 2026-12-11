@@ -42,7 +42,10 @@
 #define MAXFMT 32
 #define FVF    (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX3)
 
-enum { T_NONE, T_BUMP, T_ENV, T_BASE };
+enum { T_NONE,
+       T_BUMP,
+       T_ENV,
+       T_BASE };
 
 typedef struct {
     float x, y, z, rhw;
@@ -68,45 +71,74 @@ struct bump {
 
 static const struct layout layouts[] = {
     { "bump 0 > env 1",
-      { { T_BUMP, D3DTOP_BUMPENVMAP, D3DTA_TEXTURE, D3DTA_DIFFUSE },
+     { { T_BUMP, D3DTOP_BUMPENVMAP, D3DTA_TEXTURE, D3DTA_DIFFUSE },
         { T_ENV, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_CURRENT } } },
     { "luminance 0 > env 1",
-      { { T_BUMP, D3DTOP_BUMPENVMAPLUMINANCE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
+     { { T_BUMP, D3DTOP_BUMPENVMAPLUMINANCE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
         { T_ENV, D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_CURRENT } } },
     { "base 0, bump 1 > env 2 add",
-      { { T_BASE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
+     { { T_BASE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
         { T_BUMP, D3DTOP_BUMPENVMAP, D3DTA_TEXTURE, D3DTA_CURRENT },
-        { T_ENV, D3DTOP_ADD, D3DTA_TEXTURE, D3DTA_CURRENT } } },
+        { T_ENV, D3DTOP_ADD, D3DTA_TEXTURE, D3DTA_CURRENT } }        },
     { "base 0, luminance 1 > env 2 modulate",
-      { { T_BASE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
+     { { T_BASE, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE },
         { T_BUMP, D3DTOP_BUMPENVMAPLUMINANCE, D3DTA_TEXTURE, D3DTA_CURRENT },
-        { T_ENV, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_CURRENT } } },
+        { T_ENV, D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_CURRENT } }   },
 };
 
 /* Consecutive cases differ in the matrix, so each lands in a changes-only trace. */
 static const struct bump matrices[] = {
-    { { 1, 0, 0, 1 }, 1, 0 },          { { 0, 0, 0, 0 }, 1, 0 },        { { 0.5f, 0, 0, 0 }, 1, 0 },
-    { { 0, 0.5f, 0, 0 }, 1, 0 },       { { 0, 0, 0.5f, 0 }, 1, 0 },     { { 0, 0, 0, 0.5f }, 1, 0 },
-    { { 1, 0, 0, 0 }, 1, 0 },          { { 0.25f, 0, 0, 0 }, 1, 0 },    { { 0.125f, 0, 0, 0 }, 1, 0 },
-    { { 0.0625f, 0, 0, 0 }, 1, 0 },    { { 2, 0, 0, 0 }, 1, 0 },        { { 4, 0, 0, 0 }, 1, 0 },
-    { { 8, 0, 0, 0 }, 1, 0 },          { { 16, 0, 0, 0 }, 1, 0 },       { { -1, 0, 0, 0 }, 1, 0 },
-    { { -0.5f, 0, 0, 0 }, 1, 0 },      { { 0.75f, 0, 0, 0 }, 1, 0 },    { { 1.5f, 0, 0, 0 }, 1, 0 },
-    { { 0.3f, 0, 0, 0 }, 1, 0 },       { { 0.001f, 0, 0, 0 }, 1, 0 },   { { 3.999f, 0, 0, 0 }, 1, 0 },
-    { { -8, 0, 0, 0 }, 1, 0 },         { { 0, -0.5f, 0, 0 }, 1, 0 },    { { 0, 0, -0.5f, 0 }, 1, 0 },
-    { { 0, 0, 0, -0.5f }, 1, 0 },      { { 1.5f, -1.5f, 0.75f, -0.75f }, 1, 0 },
-    { { 0.3f, 0.6f, -0.9f, 1.2f }, 1, 0 },
+    { { 1, 0, 0, 1 },                 1, 0 },
+    { { 0, 0, 0, 0 },                 1, 0 },
+    { { 0.5f, 0, 0, 0 },              1, 0 },
+    { { 0, 0.5f, 0, 0 },              1, 0 },
+    { { 0, 0, 0.5f, 0 },              1, 0 },
+    { { 0, 0, 0, 0.5f },              1, 0 },
+    { { 1, 0, 0, 0 },                 1, 0 },
+    { { 0.25f, 0, 0, 0 },             1, 0 },
+    { { 0.125f, 0, 0, 0 },            1, 0 },
+    { { 0.0625f, 0, 0, 0 },           1, 0 },
+    { { 2, 0, 0, 0 },                 1, 0 },
+    { { 4, 0, 0, 0 },                 1, 0 },
+    { { 8, 0, 0, 0 },                 1, 0 },
+    { { 16, 0, 0, 0 },                1, 0 },
+    { { -1, 0, 0, 0 },                1, 0 },
+    { { -0.5f, 0, 0, 0 },             1, 0 },
+    { { 0.75f, 0, 0, 0 },             1, 0 },
+    { { 1.5f, 0, 0, 0 },              1, 0 },
+    { { 0.3f, 0, 0, 0 },              1, 0 },
+    { { 0.001f, 0, 0, 0 },            1, 0 },
+    { { 3.999f, 0, 0, 0 },            1, 0 },
+    { { -8, 0, 0, 0 },                1, 0 },
+    { { 0, -0.5f, 0, 0 },             1, 0 },
+    { { 0, 0, -0.5f, 0 },             1, 0 },
+    { { 0, 0, 0, -0.5f },             1, 0 },
+    { { 1.5f, -1.5f, 0.75f, -0.75f }, 1, 0 },
+    { { 0.3f, 0.6f, -0.9f, 1.2f },    1, 0 },
 };
 
 /* Consecutive cases differ in the luminance scale or offset. */
 static const struct bump luminances[] = {
-    { { 0.5f, 0, 0, 0.5f }, 1, 0 },    { { 0.5f, 0, 0, 0.5f }, 0.5f, 0 },  { { 0.5f, 0, 0, 0.5f }, 2, 0 },
-    { { 0.5f, 0, 0, 0.5f }, 0.25f, 0 }, { { 0.5f, 0, 0, 0.5f }, 4, 0 },    { { 0.5f, 0, 0, 0.5f }, 0, 0 },
-    { { 0.5f, 0, 0, 0.5f }, 0, 0.5f }, { { 0.5f, 0, 0, 0.5f }, 0, 0.25f }, { { 0.5f, 0, 0, 0.5f }, 0, 1 },
-    { { 0.5f, 0, 0, 0.5f }, 0, -0.5f }, { { 0.5f, 0, 0, 0.5f }, 1.5f, 0.25f },
-    { { 0.5f, 0, 0, 0.5f }, -1, 0 },   { { 0.5f, 0, 0, 0.5f }, 0.3f, 0.6f },
+    { { 0.5f, 0, 0, 0.5f }, 1,     0     },
+    { { 0.5f, 0, 0, 0.5f }, 0.5f,  0     },
+    { { 0.5f, 0, 0, 0.5f }, 2,     0     },
+    { { 0.5f, 0, 0, 0.5f }, 0.25f, 0     },
+    { { 0.5f, 0, 0, 0.5f }, 4,     0     },
+    { { 0.5f, 0, 0, 0.5f }, 0,     0     },
+    { { 0.5f, 0, 0, 0.5f }, 0,     0.5f  },
+    { { 0.5f, 0, 0, 0.5f }, 0,     0.25f },
+    { { 0.5f, 0, 0, 0.5f }, 0,     1     },
+    { { 0.5f, 0, 0, 0.5f }, 0,     -0.5f },
+    { { 0.5f, 0, 0, 0.5f }, 1.5f,  0.25f },
+    { { 0.5f, 0, 0, 0.5f }, -1,    0     },
+    { { 0.5f, 0, 0, 0.5f }, 0.3f,  0.6f  },
 };
 
-static const struct bump identity = { { 1, 0, 0, 1 }, 1, 0 };
+static const struct bump identity = {
+    { 1, 0, 0, 1 },
+    1,
+    0
+};
 
 static HANDLE               out;
 static DDPIXELFORMAT        formats[MAXFMT];
@@ -115,7 +147,8 @@ static IDirectDrawSurface7 *primary, *textures[4];
 static IDirect3DDevice7    *dev;
 static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -123,7 +156,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -132,7 +166,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -144,7 +179,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static DWORD bits(float f)
+static DWORD
+bits(float f)
 {
     union {
         float f;
@@ -154,13 +190,15 @@ static DWORD bits(float f)
     return u.d;
 }
 
-static long milli(float f)
+static long
+milli(float f)
 {
     return (long) (f * 1000.0f);
 }
 
 /* v (-128..127, or 0..255 for unsigned fields) in the field mask selects, keeping v's top bits. */
-static DWORD field(DWORD mask, int v)
+static DWORD
+field(DWORD mask, int v)
 {
     int shift = 0, width = 0;
 
@@ -175,12 +213,14 @@ static DWORD field(DWORD mask, int v)
     return ((DWORD) v << shift) & mask;
 }
 
-static int bumpformat(const DDPIXELFORMAT *pf)
+static int
+bumpformat(const DDPIXELFORMAT *pf)
 {
     return !!(pf->dwFlags & DDPF_BUMPDUDV);
 }
 
-static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
+static HRESULT CALLBACK
+format(DDPIXELFORMAT *pf, void *context)
 {
     (void) context;
     say("format %d: flags %08lx, fourcc %08lx, bits %lu, masks %08lx %08lx %08lx %08lx%s%s\r\n", nformats, pf->dwFlags,
@@ -192,7 +232,8 @@ static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
 }
 
 /* Texel (x, y) of texture kind in pixel format pf. */
-static DWORD texel(int kind, const DDPIXELFORMAT *pf, int x, int y)
+static DWORD
+texel(int kind, const DDPIXELFORMAT *pf, int x, int y)
 {
     int c;
 
@@ -211,7 +252,8 @@ static DWORD texel(int kind, const DDPIXELFORMAT *pf, int x, int y)
 }
 
 /* A managed SIZE x SIZE texture of kind in pf, filled; NULL if the HAL refuses it. */
-static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int kind, const DDPIXELFORMAT *pf)
+static IDirectDrawSurface7 *
+texture(IDirectDraw7 *dd, int kind, const DDPIXELFORMAT *pf)
 {
     IDirectDrawSurface7 *s = NULL;
     DDSURFACEDESC2       desc;
@@ -225,14 +267,14 @@ static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int kind, const DDPIXELFOR
     desc.ddsCaps.dwCaps2 = DDSCAPS2_TEXTUREMANAGE;
     desc.dwWidth = desc.dwHeight = SIZE;
     desc.ddpfPixelFormat         = *pf;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
+    r                            = IDirectDraw7_CreateSurface(dd, &desc, &s, NULL);
     if (r) {
         say("texture %d, %lu bits: CreateSurface %08lx\r\n", kind, pf->dwRGBBitCount, r);
         return NULL;
     }
     ZeroMemory(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
-    r = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
+    r           = IDirectDrawSurface7_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
     if (r) {
         say("texture %d: Lock %08lx\r\n", kind, r);
         IDirectDrawSurface7_Release(s);
@@ -249,18 +291,20 @@ static IDirectDrawSurface7 *texture(IDirectDraw7 *dd, int kind, const DDPIXELFOR
     return s;
 }
 
-static void state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
+static void
+state(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value)
 {
     IDirect3DDevice7_SetTextureStageState(dev, stage, type, value);
 }
 
 /* Sets up layout l with bump state c on its bump stage, draws it and holds it; phase and n mark the case. */
-static void run(int phase, int n, const struct layout *l, const struct bump *c)
+static void
+run(int phase, int n, const struct layout *l, const struct bump *c)
 {
     static vertex quad[4] = {
-        { 0, 0, 0.5f, 1, 0xffffffff, { { 0, 0 }, { 0, 0 }, { 0, 0 } } },
-        { 640, 0, 0.5f, 1, 0xffffffff, { { 1, 0 }, { 1, 0 }, { 1, 0 } } },
-        { 0, 480, 0.5f, 1, 0xffffffff, { { 0, 1 }, { 0, 1 }, { 0, 1 } } },
+        { 0,   0,   0.5f, 1, 0xffffffff, { { 0, 0 }, { 0, 0 }, { 0, 0 } } },
+        { 640, 0,   0.5f, 1, 0xffffffff, { { 1, 0 }, { 1, 0 }, { 1, 0 } } },
+        { 0,   480, 0.5f, 1, 0xffffffff, { { 0, 1 }, { 0, 1 }, { 0, 1 } } },
         { 640, 480, 0.5f, 1, 0xffffffff, { { 1, 1 }, { 1, 1 }, { 1, 1 } } },
     };
     const DWORD marker = ((DWORD) phase << 19) | ((DWORD) n << 10);
@@ -313,10 +357,13 @@ static void run(int phase, int n, const struct layout *l, const struct bump *c)
 
 void __stdcall start(void)
 {
-    static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-    HRESULT(WINAPI *create)(GUID *, void **, const GUID *, IUnknown *);
-    IDirectDraw7        *dd  = NULL;
-    IDirect3D7          *d3d = NULL;
+    static const GUID iid_dd7 = {
+        0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+    };
+    HRESULT(WINAPI * create)
+    (GUID *, void **, const GUID *, IUnknown *);
+    IDirectDraw7        *dd   = NULL;
+    IDirect3D7          *d3d  = NULL;
     IDirectDrawSurface7 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -353,7 +400,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreateEx");
-    r = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
+    r      = create ? create(NULL, (void **) &dd, &iid_dd7, NULL) : 1;
     say("DirectDrawCreateEx %08lx\r\n", r);
     if (r)
         ExitProcess(1);
@@ -366,13 +413,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw7_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface7_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **) &d3d);
     if (!r)

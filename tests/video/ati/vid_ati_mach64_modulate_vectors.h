@@ -39,6 +39,7 @@
  *
  *          Copyright 2026 Dillon Jones.
  */
+// clang-format off
 struct mod_probe {
     unsigned short x, y;
     unsigned       rgb;
@@ -2652,3 +2653,4 @@ static const struct mod_group mod_groups[] = {
     {"1r", 1, 1, {0, 0, 0}, {0, 0, 0}, 12, mod_quads_1r},
     {"4r", 2, 1, {0, 0, 0}, {0, 0, 0}, 12, mod_quads_4r},
 };
+// clang-format on

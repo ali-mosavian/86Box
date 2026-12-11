@@ -45,11 +45,11 @@ cpu_state_t cpu_state;
 /* From the harness's host stubs. */
 extern uint8_t (*harness_pci_read)(int func, int addr, int len, void *priv);
 extern void (*harness_pci_write)(int func, int addr, int len, uint8_t val, void *priv);
-extern int harness_cfg_memory_mb;
-extern int harness_cfg_render_threads;
+extern int      harness_cfg_memory_mb;
+extern int      harness_cfg_render_threads;
 extern int      harness_cfg_instance;
-extern int harness_io_count(uint16_t port);
-extern int harness_irq_level;
+extern int      harness_io_count(uint16_t port);
+extern int      harness_irq_level;
 extern uint64_t harness_svga_port_calls;
 extern uint8_t  harness_pci_add_type;
 extern uint8_t *ram;
@@ -1940,8 +1940,18 @@ vga_depth_tests(void)
 static void
 vga_crtc_mirror_tests(void)
 {
-    static const uint8_t mode_12h[][2] = { { 0x11, 0x0c }, { 0x00, 0x5f }, { 0x01, 0x4f }, { 0x04, 0x54 }, { 0x05, 0x80 },
-                                           { 0x06, 0x0b }, { 0x07, 0x3e }, { 0x10, 0xea }, { 0x12, 0xdf }, { 0x11, 0x8c } };
+    static const uint8_t mode_12h[][2] = {
+        { 0x11, 0x0c },
+        { 0x00, 0x5f },
+        { 0x01, 0x4f },
+        { 0x04, 0x54 },
+        { 0x05, 0x80 },
+        { 0x06, 0x0b },
+        { 0x07, 0x3e },
+        { 0x10, 0xea },
+        { 0x12, 0xdf },
+        { 0x11, 0x8c }
+    };
 
     open_decoded(NULL);
     dev->svga.miscout = 0x67;
@@ -1975,8 +1985,17 @@ vga_crtc_mirror_tests(void)
     wr(RADEON_CRTC_H_TOTAL_DISP + 8, 0x02ff030c);
     wr(RADEON_CRTC_H_TOTAL_DISP + 12, 0x008203e9);
     {
-        static const uint8_t want[][2] = { { 0x00, 0x63 }, { 0x01, 0x4f }, { 0x04, 0x51 }, { 0x05, 0x8c }, { 0x06, 0x0c },
-                                           { 0x07, 0xfd }, { 0x10, 0xe9 }, { 0x11, 0x82 }, { 0x12, 0xff } };
+        static const uint8_t want[][2] = {
+            { 0x00, 0x63 },
+            { 0x01, 0x4f },
+            { 0x04, 0x51 },
+            { 0x05, 0x8c },
+            { 0x06, 0x0c },
+            { 0x07, 0xfd },
+            { 0x10, 0xe9 },
+            { 0x11, 0x82 },
+            { 0x12, 0xff }
+        };
 
         for (unsigned i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
             vga_out(0x3d4, want[i][0]);
@@ -4475,7 +4494,7 @@ static void
 ovl_to_gart(uint32_t off, uint32_t n)
 {
     for (uint32_t a = off; a < off + n; a++) {
-        *ovl_gart(a) = dev->svga.vram[a];
+        *ovl_gart(a)      = dev->svga.vram[a];
         dev->svga.vram[a] = 0;
     }
 }
@@ -4725,13 +4744,13 @@ dma_regs_tests(void)
 /* The command processor, set up as Catalyst 6.2's VXD sets it up: the
    ring at E4100000h in the GART window, the read pointer and scratch
    copies at E4000020h and E4000000h. */
-#define RING       0x60000    /* the ring's pages, in system memory */
-#define RING_PAGES 4          /* room for a long packet: 4096 dwords */
+#define RING        0x60000 /* the ring's pages, in system memory */
+#define RING_PAGES  4       /* room for a long packet: 4096 dwords */
 #define RING_DWORDS (RING_PAGES * 1024)
-#define WB      0x20000    /* the copies' page */
-#define IB      0x22000    /* an indirect buffer's */
-#define CP_ON   0x80000000 /* CSQ_MODE 8: both streams bus master */
-#define ME_MODE 0x40000000
+#define WB          0x20000    /* the copies' page */
+#define IB          0x22000    /* an indirect buffer's */
+#define CP_ON       0x80000000 /* CSQ_MODE 8: both streams bus master */
+#define ME_MODE     0x40000000
 
 static void
 ring_put(uint32_t i, uint32_t v)
@@ -6734,7 +6753,7 @@ dstcache_ctlstat_tests(void)
 static void
 threed_cache_ctlstat_tests(void)
 {
-    const uint32_t  flush[]  = { R3D_RB3D_DSTCACHE_CTLSTAT >> 2, 0x0000000f, R3D_RB3D_ZCACHE_CTLSTAT >> 2, 0x00000005 };
+    const uint32_t  flush[] = { R3D_RB3D_DSTCACHE_CTLSTAT >> 2, 0x0000000f, R3D_RB3D_ZCACHE_CTLSTAT >> 2, 0x00000005 };
     const device_t *cards[] = { &ati_radeon7000_pci_device, &ati_radeon7200_agp_device };
 
     open_decoded(NULL);
@@ -12882,7 +12901,7 @@ trace_tests(void)
     cpu_state.pc = 0x0042;
     open_decoded("1");
     nlines = 0;
-    wr(0x3ff0, 7); /* an offset no guide names */
+    wr(0x3ff0, 7);                     /* an offset no guide names */
     wr(RADEON_CLOCK_CNTL_INDEX, 0x3e); /* a PLL index no guide names */
     (void) rd(RADEON_CLOCK_CNTL_DATA);
     dev->lfb_mapping.write_b(LFB, 1, dev);

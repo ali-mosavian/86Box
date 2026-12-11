@@ -451,8 +451,8 @@ depth_buffer(const radeon_t *dev, gfx3d_buffer_t *b, uint32_t off, unsigned byte
 static int
 buffers(const radeon_t *dev, gfx3d_state_t *st)
 {
-    const uint32_t cntl   = reg(dev, R3D_RB3D_CNTL);
-    const uint32_t cpitch = reg(dev, R3D_RB3D_COLORPITCH);
+    const uint32_t        cntl   = reg(dev, R3D_RB3D_CNTL);
+    const uint32_t        cpitch = reg(dev, R3D_RB3D_COLORPITCH);
     const uint32_t        zs     = reg(dev, R3D_RB3D_ZSTENCILCNTL);
     const depth_format_t *zf     = depth_format(dev);
     uint32_t              off;
@@ -1391,16 +1391,16 @@ radeon_gfx3d_begin(radeon_t *dev)
     radeon_gfx3d_combine(dev, st, dev->r3d.slot);
     bumping(dev, st);
     stippling(dev, st);
-    st->dither            = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
-    st->round             = !!(cntl & RB3D_ROUND);
-    st->rop               = (cntl & RB3D_ROP) ? (uint8_t) (((reg(dev, R3D_RB3D_ROPCNTL) >> 8) & 0xf) * 0x11) : GFX3D_ROP_SRCCOPY;
-    st->alpha_test        = !!(pp & PP_ALPHA_TEST);
-    st->alpha_func        = compares[(misc >> 8) & 7];
-    st->alpha_ref         = (uint8_t) misc;
-    st->smooth            = smoothing(pp);
-    st->count_pixels      = dev->r3d.counting;
-    st->fog               = !!(pp & PP_FOG);
-    st->fog_color         = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
+    st->dither       = (cntl & RB3D_DITHER) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+    st->round        = !!(cntl & RB3D_ROUND);
+    st->rop          = (cntl & RB3D_ROP) ? (uint8_t) (((reg(dev, R3D_RB3D_ROPCNTL) >> 8) & 0xf) * 0x11) : GFX3D_ROP_SRCCOPY;
+    st->alpha_test   = !!(pp & PP_ALPHA_TEST);
+    st->alpha_func   = compares[(misc >> 8) & 7];
+    st->alpha_ref    = (uint8_t) misc;
+    st->smooth       = smoothing(pp);
+    st->count_pixels = dev->r3d.counting;
+    st->fog          = !!(pp & PP_FOG);
+    st->fog_color    = reg(dev, R3D_PP_FOG_COLOR) & 0xffffff;
     fog_table(dev, st);
     st->depth_slope_bias  = (reg(dev, R3D_SE_CNTL) & SE_ZBIAS_TRI) ? radeon_reg_float(dev, R3D_SE_ZBIAS_FACTOR) : 0.0f;
     dev->r3d.pixel_center = (reg(dev, R3D_SE_CNTL) & SE_PIX_CENTER_OGL) ? 0.5f : 0.0f;

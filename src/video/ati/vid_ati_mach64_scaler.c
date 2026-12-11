@@ -194,14 +194,14 @@ mach64_scaler_draws(mach64_scaler_t *sc)
    for: BT.601, full range, U and V of B - Y and R - Y. */
 static const gfx3d_rgb_yuv_matrix_t mach64_scaler_r2y = {
     .coef   = { { 77, 150, 29, 0 }, { 0, 0, 144, -144 }, { 183, 0, 0, -183 } },
-    .offset = { 128, 128 << 8, 128 << 8 },
+    .offset = { 128,                128 << 8,            128 << 8            },
     .shift  = 8
 };
 
 /* Y8 (8) stores the luma of 77, 150 and 29 in 256ths, and RGB8 (9) the green (XL RRG 5-45). */
 static const gfx3d_rgb_yuv_matrix_t mach64_scaler_intensity[2] = {
     { .coef = { { 77, 150, 29, 0 } }, .shift = 8 },
-    { .coef = { { 0, 256, 0, 0 } }, .shift = 8 }
+    { .coef = { { 0, 256, 0, 0 } },   .shift = 8 }
 };
 
 /* An accumulator as a held step of the blit: from start, inc a pixel along the walk, dir its way across n pixels from
@@ -235,15 +235,15 @@ mach64_scaler_source(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_sou
     src->surface.wrap          = 1;
     src->x                     = mach64_scaler_step(sc->h_start, sc->x_inc, sc->x_dir, sc->width, sc->src_width - 1);
     src->y                     = mach64_scaler_step(sc->v_start, sc->y_inc, sc->y_dir, sc->height, sc->src_height - 1);
-    src->chroma_x    = mach64_scaler_step(sc->uv_start, sc->xuv_inc, sc->x_dir, sc->width, ((sc->src_width + 1) >> 1) - 1);
-    src->filter      = (cntl & SCALE_PIX_REP) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
-    src->round       = 1;
-    src->weight_bits = 4;
-    src->rows_first  = 1;
-    src->convert     = mach64_scaler_yuv(sc->src_format) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
-    src->yuv         = *mach64_y2r(mach64->dp_pix_width & DP_CONVERSION_TEMP);
-    src->signed_chroma = (cntl & APPLE_YUV_MODE) != 0;
-    src->zero_extend   = !(cntl & SCALE_PIX_EXPAND);
+    src->chroma_x              = mach64_scaler_step(sc->uv_start, sc->xuv_inc, sc->x_dir, sc->width, ((sc->src_width + 1) >> 1) - 1);
+    src->filter                = (cntl & SCALE_PIX_REP) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+    src->round                 = 1;
+    src->weight_bits           = 4;
+    src->rows_first            = 1;
+    src->convert               = mach64_scaler_yuv(sc->src_format) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
+    src->yuv                   = *mach64_y2r(mach64->dp_pix_width & DP_CONVERSION_TEMP);
+    src->signed_chroma         = (cntl & APPLE_YUV_MODE) != 0;
+    src->zero_extend           = !(cntl & SCALE_PIX_EXPAND);
     if (sc->src_type == GFX3D_FMT_CI8) {
         for (int i = 0; i < 256; i++)
             ctx->scaler_palette[i] = 0xff000000 | (ctx->texture_palette[mach64_3d_texture_palette_texel_index(mach64->dp_pix_width, (uint8_t) i)] & 0x00ffffff);
@@ -537,8 +537,8 @@ mach64_scaler_draw(mach64_3d_t *ctx)
         rect.right            = rect.left + sc.width;
         rect.bottom           = rect.top + sc.height;
         rect.src_x = rect.src_y = rect.sel_x = rect.sel_y = 0;
-        op->rects             = &rect;
-        op->rect_count        = 1;
+        op->rects                                         = &rect;
+        op->rect_count                                    = 1;
         if ((mach64->chip->engine3d == MACH64_3D_PRO) && (sc.src_format == 8) && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEX_CACHE_SIZE_SELECT))
             mach64_scaler_cache_fills(ctx, &sc, op->clip_left, op->clip_top, op->clip_right, op->clip_bottom);
         mach64_scaler_source(ctx, &sc, &op->source);
@@ -567,19 +567,21 @@ mach64_scaler_draw(mach64_3d_t *ctx)
         if (sc.idct)
             mach64_idct_draw_end(mach64);
     }
-    vacc = (uint32_t) ((int64_t) sc.v_start + (int64_t) sc.height * sc.y_inc);
+    vacc                       = (uint32_t) ((int64_t) sc.v_start + (int64_t) sc.height * sc.y_inc);
     ctx->regs[SCALE_VACC >> 2] = (ctx->regs[SCALE_VACC >> 2] & ~0x001ffff0) | (vacc & 0x001ffff0);
 }
 
 /* XL queues reconstruction rectangles ahead of their coefficient blocks.
    Keep the submitted state until the IDCT producer has supplied each block. */
-#define XL_SCALER_FIELDS(X) \
-    X(dp_pix_width) X(dp_src) X(dp_mix) X(write_mask) X(dst_off_pitch) \
-    X(dst_y_x) X(dst_height_width) X(dst_cntl) X(sc_left_right) \
+// clang-format off
+#define XL_SCALER_FIELDS(X)                                                  \
+    X(dp_pix_width) X(dp_src) X(dp_mix) X(write_mask) X(dst_off_pitch)       \
+    X(dst_y_x) X(dst_height_width) X(dst_cntl) X(sc_left_right)              \
     X(sc_top_bottom) X(clr_cmp_cntl) X(clr_cmp_clr) X(clr_cmp_mask)
+// clang-format on
 typedef struct xl_scaler_state_t {
     uint32_t regs[256];
-    int intra;
+    int      intra;
 #define XL_DECLARE(f) uint32_t f;
     XL_SCALER_FIELDS(XL_DECLARE)
 #undef XL_DECLARE
@@ -609,7 +611,7 @@ xl_scaler_restore(mach64_3d_t *ctx, const xl_scaler_state_t *s)
 static void
 xl_scaler_render(mach64_t *m, const void *state)
 {
-    mach64_3d_t *ctx = m->gt3d;
+    mach64_3d_t      *ctx = m->gt3d;
     xl_scaler_state_t saved;
     xl_scaler_capture(ctx, &saved);
     xl_scaler_restore(ctx, state);
@@ -620,12 +622,11 @@ xl_scaler_render(mach64_t *m, const void *state)
 void
 mach64_scaler_submit(mach64_3d_t *ctx)
 {
-    mach64_t *m = ctx->mach64;
-    unsigned width = (m->dst_height_width >> 16) & 0x1fff;
-    unsigned height = m->dst_height_width & 0x1fff;
-    int intra = mach64_idct_intra(m);
-    if (m->idct && (ctx->regs[RP_ALPHA_TST_CNTL >> 2] & RP_IDCT_EN) &&
-        (intra || (((ctx->regs[SCALE_3D_CNTL >> 2] >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND))) {
+    mach64_t *m      = ctx->mach64;
+    unsigned  width  = (m->dst_height_width >> 16) & 0x1fff;
+    unsigned  height = m->dst_height_width & 0x1fff;
+    int       intra  = mach64_idct_intra(m);
+    if (m->idct && (ctx->regs[RP_ALPHA_TST_CNTL >> 2] & RP_IDCT_EN) && (intra || (((ctx->regs[SCALE_3D_CNTL >> 2] >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND))) {
         xl_scaler_state_t *s = malloc(sizeof(*s));
         if (!s)
             return;
@@ -671,8 +672,7 @@ mach64_scaler_write_dst(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t 
             mach64->dst_y_x = mach64_3d_merge_write(mach64->dst_y_x, byte_addr, byte, FIFO_WRITE_BYTE);
         else if ((byte_addr >= 0x110) && (byte_addr <= 0x111))
             mach64->dst_height_width = mach64_3d_merge_write(mach64->dst_height_width, byte_addr + 2, byte, FIFO_WRITE_BYTE);
-        else if (((byte_addr >= 0x114) && (byte_addr <= 0x115)) || ((byte_addr >= 0x118) && (byte_addr <= 0x11b)) ||
-                 ((byte_addr >= 0x11e) && (byte_addr <= 0x11f)))
+        else if (((byte_addr >= 0x114) && (byte_addr <= 0x115)) || ((byte_addr >= 0x118) && (byte_addr <= 0x11b)) || ((byte_addr >= 0x11e) && (byte_addr <= 0x11f)))
             mach64->dst_height_width = mach64_3d_merge_write(mach64->dst_height_width, byte_addr, byte, FIFO_WRITE_BYTE);
     }
 }

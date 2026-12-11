@@ -83,11 +83,11 @@
 _Static_assert((R3D_UNITS <= GFX3D_RC_STAGES) && (R3D_UNITS <= GFX3D_RC_CONSTANTS), "the register combiners take every blend stage");
 
 /* A stage's operations [1]. */
-#define OP_ADD       0
-#define OP_SUBTRACT  1
-#define OP_ADDSIGNED 2
-#define OP_BLEND     3
-#define OP_DOT3      4
+#define OP_ADD                   0
+#define OP_SUBTRACT              1
+#define OP_ADDSIGNED             2
+#define OP_BLEND                 3
+#define OP_DOT3                  4
 
 #define DOT_ALPHA_DONT_REPLICATE 0x00001000u /* TXABLEND: a DOT3 stage's alpha its own, not the sum [1] */
 #define EQ_TCUR_SHIFT            24          /* T0_EQ_TCUR to T2_EQ_TCUR [26:24]: the output to Tn too [2] */
@@ -427,11 +427,11 @@ reorder(gfx3d_state_t *st, int8_t *slot, const chain_t *ch)
 static int
 combine_units(const radeon_t *dev, gfx3d_state_t *st, int8_t *slot)
 {
-    const unsigned    t = st->textures;
-    unsigned          stage[R3D_UNITS];
-    const unsigned    n         = enabled_stages(dev, stage);
-    chain_t           ch        = { .textures = t };
-    constants_t       constants = {
+    const unsigned t = st->textures;
+    unsigned       stage[R3D_UNITS];
+    const unsigned n         = enabled_stages(dev, stage);
+    chain_t        ch        = { .textures = t };
+    constants_t    constants = {
         { 0, 0 },
         0
     };

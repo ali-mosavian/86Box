@@ -36,14 +36,14 @@ mach64_int_hwcursor_draw(svga_t *svga, int displine)
     const mach64_t    *mach64 = (mach64_t *) svga->priv;
     const int          packed = !!svga->packed_4bpp;
     const ati_cursor_t cur    = {
-        .kind      = GFX3D_CURSOR_PAIRS,
-        .nibbles   = packed,
-        .row       = (uint32_t) (svga->hwcursor_latch.cur_xsize / (8 >> packed)) * 2,
-        .colors    = { makecol32((mach64->cur_clr0 >> 24) & 0xff, (mach64->cur_clr0 >> 16) & 0xff, (mach64->cur_clr0 >> 8) & 0xff),
-                       makecol32((mach64->cur_clr1 >> 24) & 0xff, (mach64->cur_clr1 >> 16) & 0xff, (mach64->cur_clr1 >> 8) & 0xff) },
-        .right     = INT_MAX,
-        .vram_mask = mach64->vram_mask,
-        .fields    = svga->interlace
+           .kind      = GFX3D_CURSOR_PAIRS,
+           .nibbles   = packed,
+           .row       = (uint32_t) (svga->hwcursor_latch.cur_xsize / (8 >> packed)) * 2,
+           .colors    = { makecol32((mach64->cur_clr0 >> 24) & 0xff, (mach64->cur_clr0 >> 16) & 0xff, (mach64->cur_clr0 >> 8) & 0xff),
+                         makecol32((mach64->cur_clr1 >> 24) & 0xff, (mach64->cur_clr1 >> 16) & 0xff, (mach64->cur_clr1 >> 8) & 0xff) },
+           .right     = INT_MAX,
+           .vram_mask = mach64->vram_mask,
+           .fields    = svga->interlace
     };
 
     ati_cursor_draw(svga, &cur, displine);

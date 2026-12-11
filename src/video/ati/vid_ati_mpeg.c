@@ -410,7 +410,7 @@ mc_coefs(ati_mpeg_t *m, uint32_t ctrl, uint32_t a, uint32_t b)
 
         if (run == 0xff) {
             m->mc.pos = 64;
-            term        = 1;
+            term      = 1;
             continue;
         }
         m->mc.pos += (int) run;

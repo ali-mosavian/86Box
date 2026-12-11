@@ -69,18 +69,22 @@ typedef struct {
     float u, v;
 } vertex;
 
-enum { TEX_A, TEX_B, TEX_K, TEXTURES };
+enum { TEX_A,
+       TEX_B,
+       TEX_K,
+       TEXTURES };
 
-static HANDLE                out;
-static DDPIXELFORMAT         formats[MAXFMT];
-static int                   nformats;
-static IDirectDrawSurface4  *primary, *surfaces[TEXTURES];
-static IDirect3DTexture2    *textures[TEXTURES];
-static IDirect3DDevice3     *dev;
-static IDirect3DViewport3   *viewport;
-static DWORD                 hold;
+static HANDLE               out;
+static DDPIXELFORMAT        formats[MAXFMT];
+static int                  nformats;
+static IDirectDrawSurface4 *primary, *surfaces[TEXTURES];
+static IDirect3DTexture2   *textures[TEXTURES];
+static IDirect3DDevice3    *dev;
+static IDirect3DViewport3  *viewport;
+static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -88,7 +92,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -97,7 +102,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -109,7 +115,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
+static HRESULT CALLBACK
+format(DDPIXELFORMAT *pf, void *context)
 {
     (void) context;
     if (nformats < MAXFMT)
@@ -118,7 +125,8 @@ static HRESULT CALLBACK format(DDPIXELFORMAT *pf, void *context)
 }
 
 /* Texel (x, y) of texture k in 565. */
-static WORD texel(int k, int x, int y)
+static WORD
+texel(int k, int x, int y)
 {
     int r, g, b;
 
@@ -139,7 +147,8 @@ static WORD texel(int k, int x, int y)
 }
 
 /* A managed SIZE x SIZE texture k in the 565 format pf, filled, K with its colour key. */
-static void texture(IDirectDraw4 *dd, int k, const DDPIXELFORMAT *pf)
+static void
+texture(IDirectDraw4 *dd, int k, const DDPIXELFORMAT *pf)
 {
     IDirectDrawSurface4 *s = NULL;
     DDSURFACEDESC2       desc;
@@ -164,7 +173,7 @@ static void texture(IDirectDraw4 *dd, int k, const DDPIXELFORMAT *pf)
     }
     ZeroMemory(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
-    r = IDirectDrawSurface4_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
+    r           = IDirectDrawSurface4_Lock(s, NULL, &desc, DDLOCK_WAIT, NULL);
     if (r) {
         say("texture %d: Lock %08lx\r\n", k, r);
         IDirectDrawSurface4_Release(s);
@@ -180,18 +189,21 @@ static void texture(IDirectDraw4 *dd, int k, const DDPIXELFORMAT *pf)
     surfaces[k] = s;
 }
 
-static HRESULT rs(D3DRENDERSTATETYPE type, DWORD value)
+static HRESULT
+rs(D3DRENDERSTATETYPE type, DWORD value)
 {
     return IDirect3DDevice3_SetRenderState(dev, type, value);
 }
 
-static void stage(DWORD type, DWORD value)
+static void
+stage(DWORD type, DWORD value)
 {
     IDirect3DDevice3_SetTextureStageState(dev, 0, type, value);
 }
 
 /* Stage 0 reads texture k, or the diffuse colour for -1. */
-static void source(int k)
+static void
+source(int k)
 {
     IDirect3DDevice3_SetTexture(dev, 0, k >= 0 ? textures[k] : NULL);
     stage(D3DTSS_COLOROP, D3DTOP_SELECTARG1);
@@ -200,12 +212,13 @@ static void source(int k)
     stage(D3DTSS_ALPHAARG1, k >= 0 ? D3DTA_TEXTURE : D3DTA_DIFFUSE);
 }
 
-static HRESULT quad(int k)
+static HRESULT
+quad(int k)
 {
     static vertex v[4] = {
-        { 0, 0, 0.5f, 1, WHITE, 0.5f / 640, 0.5f / 448 },
-        { 640, 0, 0.5f, 1, WHITE, 640.5f / 640, 0.5f / 448 },
-        { 0, 448, 0.5f, 1, WHITE, 0.5f / 640, 448.5f / 448 },
+        { 0,   0,   0.5f, 1, WHITE, 0.5f / 640,   0.5f / 448   },
+        { 640, 0,   0.5f, 1, WHITE, 640.5f / 640, 0.5f / 448   },
+        { 0,   448, 0.5f, 1, WHITE, 0.5f / 640,   448.5f / 448 },
         { 640, 448, 0.5f, 1, WHITE, 640.5f / 640, 448.5f / 448 },
     };
 
@@ -213,13 +226,15 @@ static HRESULT quad(int k)
     return IDirect3DDevice3_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, FVF, v, 4, 0);
 }
 
-static void at(vertex *v, float x, float y)
+static void
+at(vertex *v, float x, float y)
 {
     v->x = x, v->y = y, v->z = 0.5f, v->rhw = 1, v->diffuse = WHITE, v->u = v->v = 0;
 }
 
 /* The eight horizontal lines as a line list. */
-static HRESULT lines(void)
+static HRESULT
+lines(void)
 {
     vertex v[16];
     int    k;
@@ -234,11 +249,18 @@ static HRESULT lines(void)
 }
 
 /* A strip: right, down, left, up. */
-static HRESULT strip(void)
+static HRESULT
+strip(void)
 {
-    static const float xy[5][2] = { { 40, 300 }, { 440, 300 }, { 440, 420 }, { 100, 420 }, { 100, 330 } };
-    vertex             v[5];
-    int                i;
+    static const float xy[5][2] = {
+        { 40,  300 },
+        { 440, 300 },
+        { 440, 420 },
+        { 100, 420 },
+        { 100, 330 }
+    };
+    vertex v[5];
+    int    i;
 
     for (i = 0; i < 5; i++)
         at(&v[i], xy[i][0], xy[i][1]);
@@ -247,7 +269,8 @@ static HRESULT strip(void)
 }
 
 /* Returns every state the cases change to its default. */
-static void defaults(void)
+static void
+defaults(void)
 {
     rs(D3DRENDERSTATE_STIPPLEENABLE, FALSE);
     rs(D3DRENDERSTATE_LINEPATTERN, 0);
@@ -256,7 +279,8 @@ static void defaults(void)
     rs(D3DRENDERSTATE_COLORKEYENABLE, FALSE);
 }
 
-static void begin(int phase, int n)
+static void
+begin(int phase, int n)
 {
     D3DRECT r = { 0, 0, 640, 480 };
 
@@ -265,7 +289,8 @@ static void begin(int phase, int n)
 }
 
 /* Ends case phase.n, its draws' answers d0 and d1 and its state's s, and holds it. */
-static void end(int phase, int n, const char *name, HRESULT s, HRESULT d0, HRESULT d1)
+static void
+end(int phase, int n, const char *name, HRESULT s, HRESULT d0, HRESULT d1)
 {
     DWORD i;
 
@@ -281,22 +306,24 @@ static void end(int phase, int n, const char *name, HRESULT s, HRESULT d0, HRESU
     defaults();
 }
 
-static DWORD pattern(WORD repeat, WORD bits)
+static DWORD
+pattern(WORD repeat, WORD bits)
 {
     return (DWORD) repeat | ((DWORD) bits << 16); /* D3DLINEPATTERN: wRepeatFactor, then wLinePattern */
 }
 
-static void cases(void)
+static void
+cases(void)
 {
     static const struct {
         DWORD       rop, mask;
         const char *name;
     } rops[] = {
-        { R2_XORPEN, 0xffffffff, "B over A, XORPEN" },
-        { R2_NOT, 0xffffffff, "B over A, NOT" },
-        { R2_MERGEPEN, 0xffffffff, "B over A, MERGEPEN" },
-        { R2_COPYPEN, 0xffffffff, "B over A, COPYPEN" },
-        { R2_COPYPEN, 0x07e0, "B over A, COPYPEN, plane mask 07E0h" },
+        { R2_XORPEN,   0xffffffff, "B over A, XORPEN"                    },
+        { R2_NOT,      0xffffffff, "B over A, NOT"                       },
+        { R2_MERGEPEN, 0xffffffff, "B over A, MERGEPEN"                  },
+        { R2_COPYPEN,  0xffffffff, "B over A, COPYPEN"                   },
+        { R2_COPYPEN,  0x07e0,     "B over A, COPYPEN, plane mask 07E0h" },
     };
     HRESULT s, d0, d1;
     int     i;
@@ -347,10 +374,11 @@ static void cases(void)
 
 void __stdcall start(void)
 {
-    HRESULT(WINAPI *create)(GUID *, IDirectDraw **, IUnknown *);
-    IDirectDraw         *dd1 = NULL;
-    IDirectDraw4        *dd  = NULL;
-    IDirect3D3          *d3d = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, IDirectDraw **, IUnknown *);
+    IDirectDraw         *dd1  = NULL;
+    IDirectDraw4        *dd   = NULL;
+    IDirect3D3          *d3d  = NULL;
     IDirectDrawSurface4 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -388,7 +416,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreate");
-    r = create ? create(NULL, &dd1, NULL) : 1;
+    r      = create ? create(NULL, &dd1, NULL) : 1;
     if (!r)
         r = IDirectDraw_QueryInterface(dd1, &IID_IDirectDraw4, (void **) &dd);
     say("DirectDraw4 %08lx\r\n", r);
@@ -403,13 +431,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw4_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw4_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface4_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface4_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw4_QueryInterface(dd, &IID_IDirect3D3, (void **) &d3d);
     if (!r)
@@ -420,7 +448,7 @@ void __stdcall start(void)
     ZeroMemory(&hal, sizeof(hal));
     ZeroMemory(&hel, sizeof(hel));
     hal.dwSize = hel.dwSize = sizeof(hal);
-    r = IDirect3DDevice3_GetCaps(dev, &hal, &hel);
+    r                       = IDirect3DDevice3_GetCaps(dev, &hal, &hel);
     say("GetCaps %08lx: line raster %08lx misc %08lx; triangle raster %08lx misc %08lx texture %08lx\r\n", r,
         hal.dpcLineCaps.dwRasterCaps, hal.dpcLineCaps.dwMiscCaps, hal.dpcTriCaps.dwRasterCaps,
         hal.dpcTriCaps.dwMiscCaps, hal.dpcTriCaps.dwTextureCaps);

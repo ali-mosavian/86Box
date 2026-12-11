@@ -78,7 +78,8 @@ static DWORD             hold;
 static int               wide; /* 32 bpp back buffer */
 static int               failures;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -86,7 +87,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -95,7 +97,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -107,7 +110,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static DWORD bits(float f)
+static DWORD
+bits(float f)
 {
     DWORD d;
     memcpy(&d, &f, 4);
@@ -115,7 +119,8 @@ static DWORD bits(float f)
 }
 
 /* e^x for x <= 0: a Taylor series of e^(x/16), squared four times. */
-static float expo(float x)
+static float
+expo(float x)
 {
     float t = x / 16, sum = 1, term = 1;
     int   i;
@@ -129,18 +134,24 @@ static float expo(float x)
     return sum;
 }
 
-static int ifloor(float f)
+static int
+ifloor(float f)
 {
     int i = (int) f;
     return (f < i) ? i - 1 : i;
 }
 
-typedef struct { float x, y, z, rhw; DWORD c; float u, v; } vertex_t;
+typedef struct {
+    float x, y, z, rhw;
+    DWORD c;
+    float u, v;
+} vertex_t;
 #define FVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1)
 
 /* A quad from (x, y), w x h pixels, u0..u1 and v0..v1 across it, z0 at the left and z1 at the right. */
-static void quad(vertex_t *q, float x, float y, float w, float h, float u0, float u1, float v0, float v1, float z0,
-                 float z1)
+static void
+quad(vertex_t *q, float x, float y, float w, float h, float u0, float u1, float v0, float v1, float z0,
+     float z1)
 {
     static const int order[6] = { 0, 1, 2, 1, 3, 2 };
     int              i;
@@ -165,14 +176,16 @@ static int   mode;    /* phase 1: the D3DTADDRESS mode */
 static float density; /* phase 3 */
 static int   fog;     /* phase 3: the D3DFOG mode */
 
-static DWORD texel8(int l, int s, int t)
+static DWORD
+texel8(int l, int s, int t)
 {
     (void) l;
     return ((DWORD) (32 * s + 16) << 16) | ((DWORD) (32 * t + 16) << 8) | 0x80;
 }
 
 /* Texel index i of an 8-texel axis at texel coordinate c under the address mode, or -1 for the border. */
-static int address(float c)
+static int
+address(float c)
 {
     const int i = ifloor(c);
 
@@ -182,18 +195,20 @@ static int address(float c)
         case D3DTADDRESS_MIRROR:
             return (ifloor(c / 8) & 1) ? 7 - (i & 7) : (i & 7);
         case D3DTADDRESS_CLAMP:
-            return (i < 0) ? 0 : (i > 7) ? 7 : i;
+            return (i < 0) ? 0 : (i > 7) ? 7
+                                         : i;
         case D3DTADDRESS_BORDER:
             return (i < 0 || i > 7) ? -1 : i;
         default: /* MIRRORONCE */
-        {
-            const int m = ifloor(c < 0 ? -c : c);
-            return (m > 7) ? 7 : m;
-        }
+            {
+                const int m = ifloor(c < 0 ? -c : c);
+                return (m > 7) ? 7 : m;
+            }
     }
 }
 
-static DWORD expect_address(int x, int y)
+static DWORD
+expect_address(int x, int y)
 {
     /* u from -1 to 2 over 96 pixels: texel coordinate 24 (x + 0.5) / 96 - 8. */
     const int s = address((x + 0.5f) / 4 - 8), t = address((y + 0.5f) / 4 - 8);
@@ -201,13 +216,15 @@ static DWORD expect_address(int x, int y)
     return (s < 0 || t < 0) ? 0x20c040 : texel8(0, s, t);
 }
 
-static DWORD texel64(int l, int s, int t)
+static DWORD
+texel64(int l, int s, int t)
 {
     (void) l;
     return ((DWORD) ((s & 1) ? 240 : 16) << 16) | ((DWORD) ((t & 1) ? 240 : 16) << 8) | (((s >> 1) & 1) ? 200 : 40);
 }
 
-static DWORD expect_linear(int x, int y)
+static DWORD
+expect_linear(int x, int y)
 {
     (void) y;
     return 0x808000 | (((x & 1) ? 200 : 40)); /* texels 2x, 2x + 1: one blue pair */
@@ -217,21 +234,24 @@ static DWORD expect_linear(int x, int y)
 static const DWORD level_colours[7] = { 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff, 0xffffff };
 static int         level; /* phase 2's mip cases: the level expected */
 
-static DWORD texel_level(int l, int s, int t)
+static DWORD
+texel_level(int l, int s, int t)
 {
     (void) s;
     (void) t;
     return level_colours[l];
 }
 
-static DWORD expect_level(int x, int y)
+static DWORD
+expect_level(int x, int y)
 {
     (void) x;
     (void) y;
     return level_colours[level];
 }
 
-static DWORD expect_fog(int x, int y)
+static DWORD
+expect_fog(int x, int y)
 {
     const float z = (x + 0.5f) / 256;
     float       f;
@@ -244,13 +264,15 @@ static DWORD expect_fog(int x, int y)
         f = expo(-density * z);
     else
         f = expo(-(density * z) * (density * z));
-    f = (f < 0) ? 0 : (f > 1) ? 1 : f;
+    f = (f < 0) ? 0 : (f > 1) ? 1
+                              : f;
     l = (DWORD) (f * 255 + 0.5f);
     return (l << 16) | (l << 8) | 0xff;
 }
 
 /* Reads the quad at (qx, qy), w x h, back and counts the pixels off by more than the tolerance in a channel. */
-static void check(int qx, int qy, int w, int h, expect_t expect, int tolerance)
+static void
+check(int qx, int qy, int w, int h, expect_t expect, int tolerance)
 {
     IDirect3DSurface8 *back = NULL;
     D3DLOCKED_RECT     lr;
@@ -270,15 +292,15 @@ static void check(int qx, int qy, int w, int h, expect_t expect, int tolerance)
     for (y = 1; y < h - 1; y++)
         for (x = 1; x < w - 1; x++) {
             const BYTE *row = (const BYTE *) lr.pBits + (qy + y) * lr.Pitch;
-            DWORD       g, e = expect(x, y);
+            DWORD       g, e   = expect(x, y);
             int         c, off = 0;
 
             if (wide)
                 g = ((const DWORD *) row)[qx + x] & 0xffffff;
             else {
                 const WORD p = ((const WORD *) row)[qx + x];
-                g = ((DWORD) ((p >> 11) * 255 / 31) << 16) | ((DWORD) (((p >> 5) & 63) * 255 / 63) << 8)
-                  | ((p & 31) * 255 / 31);
+                g            = ((DWORD) ((p >> 11) * 255 / 31) << 16) | ((DWORD) (((p >> 5) & 63) * 255 / 63) << 8)
+                    | ((p & 31) * 255 / 31);
             }
             for (c = 0; c < 24; c += 8) {
                 const int d = (int) ((g >> c) & 255) - (int) ((e >> c) & 255);
@@ -298,8 +320,9 @@ static void check(int qx, int qy, int w, int h, expect_t expect, int tolerance)
 }
 
 /* Marks, validates, clears, draws the quad, checks it and holds it. */
-static void draw(int phase, int n, const char *name, const vertex_t *q, int qx, int qy, int w, int h,
-                 expect_t expect, int tolerance)
+static void
+draw(int phase, int n, const char *name, const vertex_t *q, int qx, int qy, int w, int h,
+     expect_t expect, int tolerance)
 {
     const DWORD marker = ((DWORD) phase << 19) | ((DWORD) n << 10);
     DWORD       i, passes = 0;
@@ -323,7 +346,8 @@ static void draw(int phase, int n, const char *name, const vertex_t *q, int qx, 
 }
 
 /* A size x size texture of the given number of levels, texel (s, t) of level l as texel(l, s, t). */
-static IDirect3DTexture8 *make_texture(int size, int levels, DWORD (*texel)(int, int, int))
+static IDirect3DTexture8 *
+make_texture(int size, int levels, DWORD (*texel)(int, int, int))
 {
     IDirect3DTexture8 *t = NULL;
     D3DLOCKED_RECT     lr;
@@ -345,11 +369,11 @@ static IDirect3DTexture8 *make_texture(int size, int levels, DWORD (*texel)(int,
     return t;
 }
 
-static void stage(DWORD filter, DWORD mip_filter, DWORD address_mode)
+static void
+stage(DWORD filter, DWORD mip_filter, DWORD address_mode)
 {
     IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MINFILTER, filter);
-    IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAGFILTER, filter == D3DTEXF_ANISOTROPIC ? D3DTEXF_LINEAR
-                                                                                                   : filter);
+    IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAGFILTER, filter == D3DTEXF_ANISOTROPIC ? D3DTEXF_LINEAR : filter);
     IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, mip_filter);
     IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU, address_mode);
     IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSV, address_mode);
@@ -357,23 +381,34 @@ static void stage(DWORD filter, DWORD mip_filter, DWORD address_mode)
 
 void __stdcall start(void)
 {
-    static const struct { DWORD mode, cap; const char *name; } modes[] = {
-        { D3DTADDRESS_WRAP, D3DPTADDRESSCAPS_WRAP, "wrap" },
-        { D3DTADDRESS_MIRROR, D3DPTADDRESSCAPS_MIRROR, "mirror" },
-        { D3DTADDRESS_CLAMP, D3DPTADDRESSCAPS_CLAMP, "clamp" },
-        { D3DTADDRESS_BORDER, D3DPTADDRESSCAPS_BORDER, "border" },
+    static const struct {
+        DWORD       mode, cap;
+        const char *name;
+    } modes[] = {
+        { D3DTADDRESS_WRAP,       D3DPTADDRESSCAPS_WRAP,       "wrap"        },
+        { D3DTADDRESS_MIRROR,     D3DPTADDRESSCAPS_MIRROR,     "mirror"      },
+        { D3DTADDRESS_CLAMP,      D3DPTADDRESSCAPS_CLAMP,      "clamp"       },
+        { D3DTADDRESS_BORDER,     D3DPTADDRESSCAPS_BORDER,     "border"      },
         { D3DTADDRESS_MIRRORONCE, D3DPTADDRESSCAPS_MIRRORONCE, "mirror once" },
     };
-    static const struct { DWORD mode; float density; const char *name; } fogs[] = {
+    static const struct {
+        DWORD       mode;
+        float       density;
+        const char *name;
+    } fogs[] = {
         { D3DFOG_LINEAR, 0, "table fog linear 0.25-0.75" },
-        { D3DFOG_EXP, 2, "table fog exp, density 2" },
-        { D3DFOG_EXP2, 2, "table fog exp2, density 2" },
+        { D3DFOG_EXP,    2, "table fog exp, density 2"   },
+        { D3DFOG_EXP2,   2, "table fog exp2, density 2"  },
     };
     static const D3DMATRIX identity = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } };
     IDirect3D8 *(WINAPI * create)(UINT);
-    IDirect3D8           *d3d = NULL;
-    static const struct { DWORD filter, aniso; int level; const char *name; } mips[] = {
-        { D3DTEXF_LINEAR, 1, 2, "linear, 4:1 footprint, level 2" },
+    IDirect3D8 *d3d = NULL;
+    static const struct {
+        DWORD       filter, aniso;
+        int         level;
+        const char *name;
+    } mips[] = {
+        { D3DTEXF_LINEAR,      1, 2, "linear, 4:1 footprint, level 2"        },
         { D3DTEXF_ANISOTROPIC, 2, 1, "anisotropic 2, 4:1 footprint, level 1" },
         { D3DTEXF_ANISOTROPIC, 4, 0, "anisotropic 4, 4:1 footprint, level 0" },
     };
@@ -436,13 +471,13 @@ void __stdcall start(void)
     pp.Flags                  = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     wide                      = 1;
     pp.BackBufferFormat       = D3DFMT_X8R8G8B8;
-    r = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                                &pp, &dev);
+    r                         = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                                                        &pp, &dev);
     if (r) {
         wide                = 0;
         pp.BackBufferFormat = D3DFMT_R5G6B5;
-        r = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
-                                    D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev);
+        r                   = IDirect3D8_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                                      D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev);
     }
     say("CreateDevice 640x480 %s, D16, lockable back buffer %08lx\r\n", wide ? "X8R8G8B8" : "R5G6B5", r);
     if (r)

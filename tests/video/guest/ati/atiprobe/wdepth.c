@@ -55,15 +55,16 @@ typedef struct {
     DWORD diffuse;
 } vertex;
 
-static HANDLE              out;
-static DDPIXELFORMAT       depths[MAXFMT];
-static int                 ndepths;
+static HANDLE               out;
+static DDPIXELFORMAT        depths[MAXFMT];
+static int                  ndepths;
 static IDirectDrawSurface4 *primary;
 static IDirect3DDevice3    *dev;
 static IDirect3DViewport3  *viewport;
-static DWORD               hold;
+static DWORD                hold;
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -71,7 +72,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-void *memcpy(void *to, const void *from, size_t size)
+void *
+memcpy(void *to, const void *from, size_t size)
 {
     volatile BYTE *p = to;
     const BYTE    *q = from;
@@ -80,7 +82,8 @@ void *memcpy(void *to, const void *from, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -92,7 +95,8 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static HRESULT CALLBACK depth(DDPIXELFORMAT *pf, void *context)
+static HRESULT CALLBACK
+depth(DDPIXELFORMAT *pf, void *context)
 {
     (void) context;
     if ((pf->dwFlags & DDPF_ZBUFFER) && (ndepths < MAXFMT))
@@ -100,13 +104,15 @@ static HRESULT CALLBACK depth(DDPIXELFORMAT *pf, void *context)
     return D3DENUMRET_OK;
 }
 
-static HRESULT rs(D3DRENDERSTATETYPE type, DWORD value)
+static HRESULT
+rs(D3DRENDERSTATETYPE type, DWORD value)
 {
     return IDirect3DDevice3_SetRenderState(dev, type, value);
 }
 
 /* A perspective projection whose W runs from wn to wf (the runtime's W range). */
-static HRESULT project(float wn, float wf)
+static HRESULT
+project(float wn, float wf)
 {
     D3DMATRIX m;
 
@@ -119,7 +125,8 @@ static HRESULT project(float wn, float wf)
 }
 
 /* A quad from x0 to x1 over y 0 to 448 at depth z and W w. */
-static HRESULT quad(float x0, float x1, float z, float w, DWORD colour)
+static HRESULT
+quad(float x0, float x1, float z, float w, DWORD colour)
 {
     vertex v[4];
     int    i;
@@ -132,7 +139,8 @@ static HRESULT quad(float x0, float x1, float z, float w, DWORD colour)
 }
 
 /* Case phase.n: A at W wa, then B at W wb, under ZENABLE zenable. */
-static void draw(int phase, int n, const char *name, DWORD zenable, float wa, float wb)
+static void
+draw(int phase, int n, const char *name, DWORD zenable, float wa, float wb)
 {
     D3DRECT r = { 0, 0, 640, 480 };
     HRESULT s, d0, d1;
@@ -155,7 +163,8 @@ static void draw(int phase, int n, const char *name, DWORD zenable, float wa, fl
     }
 }
 
-static void cases(int phase)
+static void
+cases(int phase)
 {
     HRESULT p;
 
@@ -171,7 +180,8 @@ static void cases(int phase)
 }
 
 /* The HAL device on back with depth format k attached, its viewport and its fixed states; 0 or an error. */
-static HRESULT device(IDirectDraw4 *dd, IDirect3D3 *d3d, IDirectDrawSurface4 *back, IDirectDrawSurface4 **z, int k)
+static HRESULT
+device(IDirectDraw4 *dd, IDirect3D3 *d3d, IDirectDrawSurface4 *back, IDirectDrawSurface4 **z, int k)
 {
     DDSURFACEDESC2 desc;
     D3DVIEWPORT2   vp;
@@ -184,7 +194,7 @@ static HRESULT device(IDirectDraw4 *dd, IDirect3D3 *d3d, IDirectDrawSurface4 *ba
     desc.dwWidth         = 640;
     desc.dwHeight        = 480;
     desc.ddpfPixelFormat = depths[k];
-    r = IDirectDraw4_CreateSurface(dd, &desc, z, NULL);
+    r                    = IDirectDraw4_CreateSurface(dd, &desc, z, NULL);
     if (!r)
         r = IDirectDrawSurface4_AddAttachedSurface(back, *z);
     if (!r)
@@ -218,7 +228,8 @@ static HRESULT device(IDirectDraw4 *dd, IDirect3D3 *d3d, IDirectDrawSurface4 *ba
 }
 
 /* Lets go of the device, its viewport and depth buffer z. */
-static void release(IDirectDrawSurface4 *back, IDirectDrawSurface4 *z)
+static void
+release(IDirectDrawSurface4 *back, IDirectDrawSurface4 *z)
 {
     if (viewport)
         IDirect3DViewport3_Release(viewport);
@@ -233,10 +244,11 @@ static void release(IDirectDrawSurface4 *back, IDirectDrawSurface4 *z)
 
 void __stdcall start(void)
 {
-    HRESULT(WINAPI *create)(GUID *, IDirectDraw **, IUnknown *);
-    IDirectDraw         *dd1 = NULL;
-    IDirectDraw4        *dd  = NULL;
-    IDirect3D3          *d3d = NULL;
+    HRESULT(WINAPI * create)
+    (GUID *, IDirectDraw **, IUnknown *);
+    IDirectDraw         *dd1  = NULL;
+    IDirectDraw4        *dd   = NULL;
+    IDirect3D3          *d3d  = NULL;
     IDirectDrawSurface4 *back = NULL;
     DDSURFACEDESC2       desc;
     DDSCAPS2             caps;
@@ -271,7 +283,7 @@ void __stdcall start(void)
                              GetModuleHandleA(NULL), NULL);
 
     create = (void *) GetProcAddress(LoadLibraryA("ddraw.dll"), "DirectDrawCreate");
-    r = create ? create(NULL, &dd1, NULL) : 1;
+    r      = create ? create(NULL, &dd1, NULL) : 1;
     if (!r)
         r = IDirectDraw_QueryInterface(dd1, &IID_IDirectDraw4, (void **) &dd);
     say("DirectDraw4 %08lx\r\n", r);
@@ -286,13 +298,13 @@ void __stdcall start(void)
     desc.dwFlags           = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     desc.ddsCaps.dwCaps    = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_3DDEVICE;
     desc.dwBackBufferCount = 1;
-    r = IDirectDraw4_CreateSurface(dd, &desc, &primary, NULL);
+    r                      = IDirectDraw4_CreateSurface(dd, &desc, &primary, NULL);
     say("flip chain %08lx\r\n", r);
     if (r)
         goto done;
     ZeroMemory(&caps, sizeof(caps));
     caps.dwCaps = DDSCAPS_BACKBUFFER;
-    r = IDirectDrawSurface4_GetAttachedSurface(primary, &caps, &back);
+    r           = IDirectDrawSurface4_GetAttachedSurface(primary, &caps, &back);
     if (!r)
         r = IDirectDraw4_QueryInterface(dd, &IID_IDirect3D3, (void **) &d3d);
     if (!r)
@@ -313,7 +325,7 @@ void __stdcall start(void)
             ZeroMemory(&hal, sizeof(hal));
             ZeroMemory(&hel, sizeof(hel));
             hal.dwSize = hel.dwSize = sizeof(hal);
-            r = IDirect3DDevice3_GetCaps(dev, &hal, &hel);
+            r                       = IDirect3DDevice3_GetCaps(dev, &hal, &hel);
             say("GetCaps %08lx: triangle raster %08lx Z compare %08lx\r\n", r, hal.dpcTriCaps.dwRasterCaps,
                 hal.dpcTriCaps.dwZCmpCaps);
             cases(PHASE0 + k);

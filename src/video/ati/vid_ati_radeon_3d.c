@@ -987,10 +987,10 @@ radeon_3d_close(radeon_t *dev)
     dev->vtx.port.dword = NULL;
     dev->vtx.port.room  = 0;
     dev->vtx.port.want  = 0;
-    dev->vtx.vertex = NULL;
-    dev->vtx.clip   = NULL;
-    dev->vtx.code   = NULL;
-    dev->vtx.room   = 0;
+    dev->vtx.vertex     = NULL;
+    dev->vtx.clip       = NULL;
+    dev->vtx.code       = NULL;
+    dev->vtx.room       = 0;
 }
 
 unsigned

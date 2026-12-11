@@ -284,18 +284,18 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
                         int dx, int dy, int w, int h, int sdt, int blend,
                         const r128_sblend_t *ab)
 {
-    const int           ddt  = ati_2d_dst_dt(&dev->gui);
-    const int           bpp  = ati_2d_bpp(ddt);
-    const int           sbpp = ati_2d_bpp(sdt);
-    const int           yuv  = ((sdt == 11) || (sdt == 12)) && (sdt != ddt);
-    const int           pal  = (sdt == 2) && (bpp != 1);
-    ati_2d_window_t     dst;
-    ati_2d_window_t     src;
-    gfx3d_blit_t        op;
-    gfx3d_blit_rect_t   rect;
-    uint32_t            palette[256];
-    int                 xskip, yskip, cw, ch;
-    int                 symax, sxmax, sxlim, sylim, sxmap;
+    const int         ddt  = ati_2d_dst_dt(&dev->gui);
+    const int         bpp  = ati_2d_bpp(ddt);
+    const int         sbpp = ati_2d_bpp(sdt);
+    const int         yuv  = ((sdt == 11) || (sdt == 12)) && (sdt != ddt);
+    const int         pal  = (sdt == 2) && (bpp != 1);
+    ati_2d_window_t   dst;
+    ati_2d_window_t   src;
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t rect;
+    uint32_t          palette[256];
+    int               xskip, yskip, cw, ch;
+    int               symax, sxmax, sxlim, sylim, sxmap;
 
     if (!ati_2d_blit_begin(&dev->gui, dx, dy, w, h, 1, ati_2d_rop3(&dev->gui), &dst, &op, &rect))
         return;
@@ -342,20 +342,20 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
        own format. A palette index into a wider format takes the scaler
        palette (loaded by the LOAD_PALETTE packet, 0x2c) as opaque RGB,
        and packed YUV 4:2:2 into RGB the YUV to RGB converter. */
-    op.source.kind                = GFX3D_BLIT_SRC_SURFACE;
-    op.source.surface             = src.surface;
-    op.source.x.phase             = xph;
-    op.source.x.step              = xinc;
-    op.source.x.denominator       = 0x10000;
-    op.source.x.limit             = sxlim;
-    op.source.y.phase             = yph;
-    op.source.y.step              = yinc;
-    op.source.y.denominator       = 0x10000;
-    op.source.y.limit             = sylim;
-    op.source.filter              = blend ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    op.source.convert             = ((bpp == 1) || (sdt == 14) || ((sdt == ddt) && ((sdt == 11) || (sdt == 12))))
-                                        ? GFX3D_CONVERT_BYTES
-                                        : GFX3D_CONVERT_CHANNELS;
+    op.source.kind          = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface       = src.surface;
+    op.source.x.phase       = xph;
+    op.source.x.step        = xinc;
+    op.source.x.denominator = 0x10000;
+    op.source.x.limit       = sxlim;
+    op.source.y.phase       = yph;
+    op.source.y.step        = yinc;
+    op.source.y.denominator = 0x10000;
+    op.source.y.limit       = sylim;
+    op.source.filter        = blend ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    op.source.convert       = ((bpp == 1) || (sdt == 14) || ((sdt == ddt) && ((sdt == 11) || (sdt == 12))))
+              ? GFX3D_CONVERT_BYTES
+              : GFX3D_CONVERT_CHANNELS;
     if (pal) {
         for (int i = 0; i < 256; i++)
             palette[i] = 0xff000000u | (dev->scl_palette[i] & 0x00ffffffu);
@@ -635,9 +635,9 @@ pkt3_scaling(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 static int
 pkt3_trans_scaling(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
-    uint32_t       p    = 1;
-    uint32_t       need = 1 + 3 + 11;
-    uint32_t       g;
+    uint32_t p    = 1;
+    uint32_t need = 1 + 3 + 11;
+    uint32_t g;
 
     if (!cntl) {
         /* The form without the GMC (0x17): the compare and scaler
@@ -704,9 +704,9 @@ data:
 static void
 rage128_2d_fill_solid(rage128_t *dev, int x, int y, int w, int h, uint32_t color)
 {
-    ati_2d_window_t     win;
-    gfx3d_blit_t        op;
-    gfx3d_blit_rect_t   rect;
+    ati_2d_window_t   win;
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t rect;
 
     if (!ati_2d_blit_begin(&dev->gui, x, y, w, h, 0, 0xcc, &win, &op, &rect))
         return;
@@ -727,9 +727,9 @@ rage128_2d_fill_solid(rage128_t *dev, int x, int y, int w, int h, uint32_t color
 static void
 rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
 {
-    ati_2d_window_t     win;
-    gfx3d_blit_t        op;
-    gfx3d_blit_rect_t   rect;
+    ati_2d_window_t   win;
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t rect;
 
     if (!ati_2d_blit_begin(&dev->gui, x, y, w, h, 1, 0xcc, &win, &op, &rect))
         return;
@@ -946,8 +946,7 @@ rage128_2d_scale_reg_op(rage128_t *dev)
                                 !((dev->t3d.misc_3d_state_cntl >> 10) & 1), NULL);
     }
     /* two pixels per engine clock; a pair that is not drawn takes no time */
-    rage128_2d_eng_op(dev, drawn ? (double) (dhw & 0x3fff) * (double) ((dhw >> 16) & 0x3fff) / 2.0
-                                 : 0.0);
+    rage128_2d_eng_op(dev, drawn ? (double) (dhw & 0x3fff) * (double) ((dhw >> 16) & 0x3fff) / 2.0 : 0.0);
 }
 /* --- The Rage 128's chip descriptor --- */
 

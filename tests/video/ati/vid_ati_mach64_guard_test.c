@@ -20,23 +20,23 @@
 #include "../../../src/video/ati/vid_ati_mach64.h"
 #include "vid_ati_mach64_card_host.h"
 
-#define BLK0 0x400u
+#define BLK0        0x400u
 
-#define PITCH     128u /* bytes a row: 64 pixels of 16 bits */
-#define OTHER     0x100000u
-#define ELSEWHERE 0x140000u
-#define TEXTURE   0x180000u
+#define PITCH       128u /* bytes a row: 64 pixels of 16 bits */
+#define OTHER       0x100000u
+#define ELSEWHERE   0x140000u
+#define TEXTURE     0x180000u
 #define LOW_TEXTURE 0x8000u /* one the VGA window reaches */
-#define TABLE     0x1000u /* bus master descriptors, and a block they move */
-#define BLOCK     0x2000u
-#define AGP_TEX   0x4000u
-#define AGP_TEX2  0x6000u
-#define WHITE     0xffffu
-#define GROUND    0x5a5au
-#define INK       0x1234u
+#define TABLE       0x1000u /* bus master descriptors, and a block they move */
+#define BLOCK       0x2000u
+#define AGP_TEX     0x4000u
+#define AGP_TEX2    0x6000u
+#define WHITE       0xffffu
+#define GROUND      0x5a5au
+#define INK         0x1234u
 
-#define Z_ENABLE (1u << 0)
-#define Z_WRITE  (1u << 8)
+#define Z_ENABLE    (1u << 0)
+#define Z_WRITE     (1u << 8)
 
 #define FCN_SCALE   (1u << 6)
 #define FCN_TEXTURE (2u << 6)
@@ -89,19 +89,19 @@ ready(mach64_t *m)
 
         memcpy(m->svga.vram + i, &ground, 2);
     }
-    reg(m, 0x100, (64u / 8) << 22);          /* DST_OFF_PITCH */
-    reg(m, 0x130, 3);                        /* DST_CNTL: right and down */
-    reg(m, 0x2a8, 63u << 16);                /* SC_LEFT_RIGHT */
-    reg(m, 0x2b4, 63u << 16);                /* SC_TOP_BOTTOM: what is held ends before LOW_TEXTURE */
-    reg(m, 0x2c8, 0xffffffffu);              /* DP_WRITE_MASK */
-    reg(m, 0x2d0, 0x40040444u);              /* DP_PIX_WIDTH: 565 */
-    reg(m, 0x2d4, 0x00070007u);              /* DP_MIX: the source */
-    reg(m, 0x2d8, SRC_3D_DATA);              /* DP_SRC */
-    reg(m, 0x14c, 0);                        /* Z_CNTL */
-    reg(m, 0x1fc, FCN_SHADE);                /* SCALE_3D_CNTL */
-    reg(m, 0x150, 4u << 8);                  /* ALPHA_TST_CNTL */
-    reg(m, 0x374, 0);                        /* TEX_CNTL */
-    reg(m, 0x370, 0x03333333u);              /* TEX_SIZE_PITCH: 8x8 */
+    reg(m, 0x100, (64u / 8) << 22); /* DST_OFF_PITCH */
+    reg(m, 0x130, 3);               /* DST_CNTL: right and down */
+    reg(m, 0x2a8, 63u << 16);       /* SC_LEFT_RIGHT */
+    reg(m, 0x2b4, 63u << 16);       /* SC_TOP_BOTTOM: what is held ends before LOW_TEXTURE */
+    reg(m, 0x2c8, 0xffffffffu);     /* DP_WRITE_MASK */
+    reg(m, 0x2d0, 0x40040444u);     /* DP_PIX_WIDTH: 565 */
+    reg(m, 0x2d4, 0x00070007u);     /* DP_MIX: the source */
+    reg(m, 0x2d8, SRC_3D_DATA);     /* DP_SRC */
+    reg(m, 0x14c, 0);               /* Z_CNTL */
+    reg(m, 0x1fc, FCN_SHADE);       /* SCALE_3D_CNTL */
+    reg(m, 0x150, 4u << 8);         /* ALPHA_TST_CNTL */
+    reg(m, 0x374, 0);               /* TEX_CNTL */
+    reg(m, 0x370, 0x03333333u);     /* TEX_SIZE_PITCH: 8x8 */
     return m;
 }
 
@@ -472,10 +472,10 @@ engine_line(mach64_t *m)
 {
     ink(m);
     reg(m, 0x10c, 0);
-    reg(m, 0x124, 0);                  /* DST_BRES_ERR */
-    reg(m, 0x128, 0);                  /* DST_BRES_INC */
+    reg(m, 0x124, 0);                       /* DST_BRES_ERR */
+    reg(m, 0x128, 0);                       /* DST_BRES_INC */
     reg(m, 0x12c, (uint32_t) -2 & 0x3ffff); /* DST_BRES_DEC */
-    reg(m, 0x120, 4);                  /* DST_BRES_LNTH */
+    reg(m, 0x120, 4);                       /* DST_BRES_LNTH */
     drain(m);
     return landed(m, 0);
 }
@@ -484,7 +484,7 @@ engine_line(mach64_t *m)
 static uint32_t
 engine_copy(mach64_t *m)
 {
-    reg(m, 0x2d8, 0x00000300u); /* DP_SRC: video memory */
+    reg(m, 0x2d8, 0x00000300u);     /* DP_SRC: video memory */
     reg(m, 0x180, (64u / 8) << 22); /* SRC_OFF_PITCH */
     reg(m, 0x18c, 0);               /* SRC_Y_X */
     reg(m, 0x198, (4u << 16) | 4u); /* SRC_HEIGHT1_WIDTH1 */
@@ -682,14 +682,14 @@ overlay_planar(mach64_t *m, uint32_t y, uint32_t u, uint32_t v)
     mach64_idct_t *idct = mach64_idct_init();
 
     display(m, OTHER);
-    m->idct                    = idct;
-    m->svga.overlay.ena        = 1;
-    m->svga.overlay.addr       = y;
-    m->svga.overlay.pitch      = 64;
-    m->scaler_format           = 0xa;
-    m->scaler_height_width     = (16u << 16) | 16u;
-    m->rp.blk1[0x1d4 >> 2]     = u;
-    m->rp.blk1[0x1d8 >> 2]     = v;
+    m->idct                = idct;
+    m->svga.overlay.ena    = 1;
+    m->svga.overlay.addr   = y;
+    m->svga.overlay.pitch  = 64;
+    m->scaler_format       = 0xa;
+    m->scaler_height_width = (16u << 16) | 16u;
+    m->rp.blk1[0x1d4 >> 2] = u;
+    m->rp.blk1[0x1d8 >> 2] = v;
     frame(m);
     m->idct = NULL;
     mach64_idct_close(idct);
@@ -726,39 +726,39 @@ static const struct {
     uint32_t (*act)(mach64_t *m);
     uint32_t want;
 } cases[] = {
-    { "linear aperture byte read",                linear_read_b,       0xff       },
-    { "linear aperture word read",                linear_read_w,       WHITE      },
-    { "linear aperture dword read",               linear_read_l,       0xffffffff },
-    { "big-endian aperture read",                 be_read_l,           0xffffffff },
-    { "VGA window byte read",                     vga_read_b,          0xff       },
-    { "VGA window word read",                     vga_read_w,          WHITE      },
-    { "VGA window dword read",                    vga_read_l,          0xffffffff },
-    { "small aperture byte read",                 small_read_b,        0xff       },
-    { "small aperture word read",                 small_read_w,        WHITE      },
-    { "small aperture dword read",                small_read_l,        0xffffffff },
-    { "bus master copy to the host",              bm_to_host,          WHITE      },
-    { "bus master copy to the host, wrapping",    bm_to_host_wrapping, WHITE      },
-    { "bus master system transfer to the host",   bm_system,           WHITE      },
-    { "2D fill",                                  engine_fill,         INK        },
-    { "2D line",                                  engine_line,         INK        },
-    { "2D copy",                                  engine_copy,         WHITE      },
-    { "2D host data after a triangle",            engine_host_data,    INK        },
-    { "2D brush load",                            engine_brush,        0xff       },
-    { "context load",                             engine_context,      0xffffffff },
-    { "trapezoid",                                engine_trapezoid,    0          },
-    { "3D line",                                  engine_line_3d,      0          },
-    { "scaler over the square",                   scaler_write,        GROUND     },
-    { "scaler from the square",                   scaler_read,         WHITE      },
-    { "scan-out",                                 scan_out,            WHITE      },
-    { "scan-out of a VGA mode",                   scan_out_vga,        WHITE      },
-    { "scan-out of an interlaced mode",           scan_out_interlaced, WHITE      },
-    { "held through a scan-out of other memory",  scan_out_elsewhere,  1          },
-    { "hardware cursor",                          cursor,              WHITE      },
-    { "overlay",                                  overlay,             WHITE      },
-    { "overlay of planes, Y",                     overlay_y,           WHITE      },
-    { "overlay of planes, U",                     overlay_u,           WHITE      },
-    { "overlay of planes, V",                     overlay_v,           WHITE      },
-    { "reset",                                    reset,               0          },
+    { "linear aperture byte read",               linear_read_b,       0xff       },
+    { "linear aperture word read",               linear_read_w,       WHITE      },
+    { "linear aperture dword read",              linear_read_l,       0xffffffff },
+    { "big-endian aperture read",                be_read_l,           0xffffffff },
+    { "VGA window byte read",                    vga_read_b,          0xff       },
+    { "VGA window word read",                    vga_read_w,          WHITE      },
+    { "VGA window dword read",                   vga_read_l,          0xffffffff },
+    { "small aperture byte read",                small_read_b,        0xff       },
+    { "small aperture word read",                small_read_w,        WHITE      },
+    { "small aperture dword read",               small_read_l,        0xffffffff },
+    { "bus master copy to the host",             bm_to_host,          WHITE      },
+    { "bus master copy to the host, wrapping",   bm_to_host_wrapping, WHITE      },
+    { "bus master system transfer to the host",  bm_system,           WHITE      },
+    { "2D fill",                                 engine_fill,         INK        },
+    { "2D line",                                 engine_line,         INK        },
+    { "2D copy",                                 engine_copy,         WHITE      },
+    { "2D host data after a triangle",           engine_host_data,    INK        },
+    { "2D brush load",                           engine_brush,        0xff       },
+    { "context load",                            engine_context,      0xffffffff },
+    { "trapezoid",                               engine_trapezoid,    0          },
+    { "3D line",                                 engine_line_3d,      0          },
+    { "scaler over the square",                  scaler_write,        GROUND     },
+    { "scaler from the square",                  scaler_read,         WHITE      },
+    { "scan-out",                                scan_out,            WHITE      },
+    { "scan-out of a VGA mode",                  scan_out_vga,        WHITE      },
+    { "scan-out of an interlaced mode",          scan_out_interlaced, WHITE      },
+    { "held through a scan-out of other memory", scan_out_elsewhere,  1          },
+    { "hardware cursor",                         cursor,              WHITE      },
+    { "overlay",                                 overlay,             WHITE      },
+    { "overlay of planes, Y",                    overlay_y,           WHITE      },
+    { "overlay of planes, U",                    overlay_u,           WHITE      },
+    { "overlay of planes, V",                    overlay_v,           WHITE      },
+    { "reset",                                   reset,               0          },
 };
 
 /* A card that holds a white square over the start of its memory, on ground. */
@@ -852,8 +852,8 @@ static void
 texture_store_tests(void)
 {
     for (size_t i = 0; i < sizeof(stores) / sizeof(stores[0]); i++) {
-        mach64_t      *m    = card();
-        const uint32_t row  = stores[i].at / 2; /* the texel's column, at the row it is drawn in */
+        mach64_t      *m   = card();
+        const uint32_t row = stores[i].at / 2; /* the texel's column, at the row it is drawn in */
 
         memset(m->svga.vram + LOW_TEXTURE, 0xff, 0x80);
         textured(m, 0, LOW_TEXTURE);

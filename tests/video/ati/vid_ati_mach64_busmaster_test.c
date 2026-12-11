@@ -170,7 +170,8 @@ xl_packet_boundaries(mach64_t *m)
 {
     m->idct = mach64_idct_init();
     CHECK(m->idct != NULL);
-    if (!m->idct) return;
+    if (!m->idct)
+        return;
     writes = 0;
     /* A run/level triplet stays in progress across descriptor boundaries. */
     mach64_ragepro_bm_gui_dword(m, 0x7fffe48, 0xa00201e0);

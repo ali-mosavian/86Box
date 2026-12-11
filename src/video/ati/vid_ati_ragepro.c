@@ -36,10 +36,10 @@
    chip: diag passes only 4742h and its dl.r2c is built -DRAGEPROAGP. */
 const mach64_chip_t ragepro_gb_chip = {
     /* Identity */
-    .pci_device       = 0x4742,
-    .config_chip_id   = 0x5c004742,
-    .mem_cntl         = MACH64_MEM_CNTL_GTB,
-    .mem_bndry        = 0,
+    .pci_device     = 0x4742,
+    .config_chip_id = 0x5c004742,
+    .mem_cntl       = MACH64_MEM_CNTL_GTB,
+    .mem_bndry      = 0,
     /* Bus */
     .pci_status       = 0x30,
     .pci_command_mask = 0x27,
@@ -51,57 +51,57 @@ const mach64_chip_t ragepro_gb_chip = {
     .genena           = 1,
     .rom_bar_64k      = 1,
     /* Registers */
-    .config_ct        = 1,
-    .blk1             = 1,
-    .be_regs          = MACH64_BE_REGS_4K,
-    .gtb_regs         = 1,
-    .mpp              = 1,
+    .config_ct = 1,
+    .blk1      = 1,
+    .be_regs   = MACH64_BE_REGS_4K,
+    .gtb_regs  = 1,
+    .mpp       = 1,
     /* VGA */
-    .ati_vga_ext      = 0,
-    .cr12_v_disp      = 0,
+    .ati_vga_ext = 0,
+    .cr12_v_disp = 0,
     /* DAC and CRTC */
-    .dac              = MACH64_DAC_INTERNAL,
-    .dac_cntl_mask    = 0xffffffff,
-    .palette_hicolor  = 1,
-    .crtc_h_9bit      = 1,
-    .crtc_int_mask    = 0x0155028a,
-    .vblank_bit2_int  = 1,
-    .lcd_regs         = 0,
-    .lt_crtc2         = 0,
-    .lt_pm            = 0,
+    .dac             = MACH64_DAC_INTERNAL,
+    .dac_cntl_mask   = 0xffffffff,
+    .palette_hicolor = 1,
+    .crtc_h_9bit     = 1,
+    .crtc_int_mask   = 0x0155028a,
+    .vblank_bit2_int = 1,
+    .lcd_regs        = 0,
+    .lt_crtc2        = 0,
+    .lt_pm           = 0,
     /* Clock */
-    .pll              = MACH64_PLL_VTB,
-    .ext_vpll         = 1,
-    .pll_ref_hz       = MACH64_PLL_REF_HZ,
+    .pll        = MACH64_PLL_VTB,
+    .ext_vpll   = 1,
+    .pll_ref_hz = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
-    .gp_io            = MACH64_GP_IO_GTB,
-    .ddc              = MACH64_DDC_GP_IO_PRO,
-    .lt_gio_sda       = 0,
-    .lt_gio_scl       = 0,
+    .gp_io      = MACH64_GP_IO_GTB,
+    .ddc        = MACH64_DDC_GP_IO_PRO,
+    .lt_gio_sda = 0,
+    .lt_gio_scl = 0,
     /* 2D engine */
-    .gui_ct           = 1,
-    .gui_vtb          = 1,
-    .sc_x_bits        = 14,
-    .dp_pix_width     = MACH64_DP_PIX_WIDTH_PRO,
-    .usr_dst_pitch    = 1,
+    .gui_ct        = 1,
+    .gui_vtb       = 1,
+    .sc_x_bits     = 14,
+    .dp_pix_width  = MACH64_DP_PIX_WIDTH_PRO,
+    .usr_dst_pitch = 1,
     /* 3D, FIFO and bus master */
-    .engine3d         = MACH64_3D_PRO,
-    .fifo             = MACH64_FIFO_PRO,
-    .busmaster        = MACH64_BM_PRO,
-    .i2c_engine       = 1,
-    .idct             = 0,
+    .engine3d   = MACH64_3D_PRO,
+    .fifo       = MACH64_FIFO_PRO,
+    .busmaster  = MACH64_BM_PRO,
+    .i2c_engine = 1,
+    .idct       = 0,
     /* Video */
-    .overlay          = MACH64_OVERLAY_GTB,
-    .overlay_lock     = 0,
+    .overlay      = MACH64_OVERLAY_GTB,
+    .overlay_lock = 0,
 };
 
 /* The 3D Rage Pro, AGP 1x BGA (GD). */
 const mach64_chip_t ragepro_gd_chip = {
     /* Identity */
-    .pci_device       = 0x4744,
-    .config_chip_id   = 0x5c004744,
-    .mem_cntl         = MACH64_MEM_CNTL_GTB,
-    .mem_bndry        = 0,
+    .pci_device     = 0x4744,
+    .config_chip_id = 0x5c004744,
+    .mem_cntl       = MACH64_MEM_CNTL_GTB,
+    .mem_bndry      = 0,
     /* Bus */
     .pci_status       = 0x30,
     .pci_command_mask = 0x27,
@@ -113,57 +113,57 @@ const mach64_chip_t ragepro_gd_chip = {
     .genena           = 1,
     .rom_bar_64k      = 1,
     /* Registers */
-    .config_ct        = 1,
-    .blk1             = 1,
-    .be_regs          = MACH64_BE_REGS_4K,
-    .gtb_regs         = 1,
-    .mpp              = 1,
+    .config_ct = 1,
+    .blk1      = 1,
+    .be_regs   = MACH64_BE_REGS_4K,
+    .gtb_regs  = 1,
+    .mpp       = 1,
     /* VGA */
-    .ati_vga_ext      = 0,
-    .cr12_v_disp      = 0,
+    .ati_vga_ext = 0,
+    .cr12_v_disp = 0,
     /* DAC and CRTC */
-    .dac              = MACH64_DAC_INTERNAL,
-    .dac_cntl_mask    = 0xffffffff,
-    .palette_hicolor  = 1,
-    .crtc_h_9bit      = 1,
-    .crtc_int_mask    = 0x0155028a,
-    .vblank_bit2_int  = 1,
-    .lcd_regs         = 0,
-    .lt_crtc2         = 0,
-    .lt_pm            = 0,
+    .dac             = MACH64_DAC_INTERNAL,
+    .dac_cntl_mask   = 0xffffffff,
+    .palette_hicolor = 1,
+    .crtc_h_9bit     = 1,
+    .crtc_int_mask   = 0x0155028a,
+    .vblank_bit2_int = 1,
+    .lcd_regs        = 0,
+    .lt_crtc2        = 0,
+    .lt_pm           = 0,
     /* Clock */
-    .pll              = MACH64_PLL_VTB,
-    .ext_vpll         = 1,
-    .pll_ref_hz       = MACH64_PLL_REF_HZ,
+    .pll        = MACH64_PLL_VTB,
+    .ext_vpll   = 1,
+    .pll_ref_hz = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
-    .gp_io            = MACH64_GP_IO_GTB,
-    .ddc              = MACH64_DDC_GP_IO_PRO,
-    .lt_gio_sda       = 0,
-    .lt_gio_scl       = 0,
+    .gp_io      = MACH64_GP_IO_GTB,
+    .ddc        = MACH64_DDC_GP_IO_PRO,
+    .lt_gio_sda = 0,
+    .lt_gio_scl = 0,
     /* 2D engine */
-    .gui_ct           = 1,
-    .gui_vtb          = 1,
-    .sc_x_bits        = 14,
-    .dp_pix_width     = MACH64_DP_PIX_WIDTH_PRO,
-    .usr_dst_pitch    = 1,
+    .gui_ct        = 1,
+    .gui_vtb       = 1,
+    .sc_x_bits     = 14,
+    .dp_pix_width  = MACH64_DP_PIX_WIDTH_PRO,
+    .usr_dst_pitch = 1,
     /* 3D, FIFO and bus master */
-    .engine3d         = MACH64_3D_PRO,
-    .fifo             = MACH64_FIFO_PRO,
-    .busmaster        = MACH64_BM_PRO,
-    .i2c_engine       = 1,
-    .idct             = 0,
+    .engine3d   = MACH64_3D_PRO,
+    .fifo       = MACH64_FIFO_PRO,
+    .busmaster  = MACH64_BM_PRO,
+    .i2c_engine = 1,
+    .idct       = 0,
     /* Video */
-    .overlay          = MACH64_OVERLAY_GTB,
-    .overlay_lock     = 0,
+    .overlay      = MACH64_OVERLAY_GTB,
+    .overlay_lock = 0,
 };
 
 /* The 3D Rage Pro, PCI PQFP (GP). */
 const mach64_chip_t ragepro_gp_chip = {
     /* Identity */
-    .pci_device       = 0x4750,
-    .config_chip_id   = 0x5c004750,
-    .mem_cntl         = MACH64_MEM_CNTL_GTB,
-    .mem_bndry        = 0,
+    .pci_device     = 0x4750,
+    .config_chip_id = 0x5c004750,
+    .mem_cntl       = MACH64_MEM_CNTL_GTB,
+    .mem_bndry      = 0,
     /* Bus */
     .pci_status       = 0x00,
     .pci_command_mask = 0x27,
@@ -175,50 +175,49 @@ const mach64_chip_t ragepro_gp_chip = {
     .genena           = 1,
     .rom_bar_64k      = 1,
     /* Registers */
-    .config_ct        = 1,
-    .blk1             = 1,
-    .be_regs          = MACH64_BE_REGS_4K,
-    .gtb_regs         = 1,
-    .mpp              = 1,
+    .config_ct = 1,
+    .blk1      = 1,
+    .be_regs   = MACH64_BE_REGS_4K,
+    .gtb_regs  = 1,
+    .mpp       = 1,
     /* VGA */
-    .ati_vga_ext      = 0,
-    .cr12_v_disp      = 0,
+    .ati_vga_ext = 0,
+    .cr12_v_disp = 0,
     /* DAC and CRTC */
-    .dac              = MACH64_DAC_INTERNAL,
-    .dac_cntl_mask    = 0xffffffff,
-    .palette_hicolor  = 1,
-    .crtc_h_9bit      = 1,
-    .crtc_int_mask    = 0x0155028a,
-    .vblank_bit2_int  = 1,
-    .lcd_regs         = 0,
-    .lt_crtc2         = 0,
-    .lt_pm            = 0,
+    .dac             = MACH64_DAC_INTERNAL,
+    .dac_cntl_mask   = 0xffffffff,
+    .palette_hicolor = 1,
+    .crtc_h_9bit     = 1,
+    .crtc_int_mask   = 0x0155028a,
+    .vblank_bit2_int = 1,
+    .lcd_regs        = 0,
+    .lt_crtc2        = 0,
+    .lt_pm           = 0,
     /* Clock */
-    .pll              = MACH64_PLL_VTB,
-    .ext_vpll         = 1,
-    .pll_ref_hz       = MACH64_PLL_REF_HZ,
+    .pll        = MACH64_PLL_VTB,
+    .ext_vpll   = 1,
+    .pll_ref_hz = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
-    .gp_io            = MACH64_GP_IO_GTB,
-    .ddc              = MACH64_DDC_GP_IO_PRO,
-    .lt_gio_sda       = 0,
-    .lt_gio_scl       = 0,
+    .gp_io      = MACH64_GP_IO_GTB,
+    .ddc        = MACH64_DDC_GP_IO_PRO,
+    .lt_gio_sda = 0,
+    .lt_gio_scl = 0,
     /* 2D engine */
-    .gui_ct           = 1,
-    .gui_vtb          = 1,
-    .sc_x_bits        = 14,
-    .dp_pix_width     = MACH64_DP_PIX_WIDTH_PRO,
-    .usr_dst_pitch    = 1,
+    .gui_ct        = 1,
+    .gui_vtb       = 1,
+    .sc_x_bits     = 14,
+    .dp_pix_width  = MACH64_DP_PIX_WIDTH_PRO,
+    .usr_dst_pitch = 1,
     /* 3D, FIFO and bus master */
-    .engine3d         = MACH64_3D_PRO,
-    .fifo             = MACH64_FIFO_PRO,
-    .busmaster        = MACH64_BM_PRO,
-    .i2c_engine       = 1,
-    .idct             = 0,
+    .engine3d   = MACH64_3D_PRO,
+    .fifo       = MACH64_FIFO_PRO,
+    .busmaster  = MACH64_BM_PRO,
+    .i2c_engine = 1,
+    .idct       = 0,
     /* Video */
-    .overlay          = MACH64_OVERLAY_GTB,
-    .overlay_lock     = 0,
+    .overlay      = MACH64_OVERLAY_GTB,
+    .overlay_lock = 0,
 };
-
 
 /* The Rage Pro's boards: the block I/O is the user's; an on-board one has
    SDRAM and its NVR, its video BIOS being part of the system BIOS; an
@@ -267,173 +266,90 @@ ragepro_gp_chip_init(const device_t *info)
 
 /* The 3D Rage Pro AGP card. */
 static const device_config_t mach64ragepro_config[] = {
-    {
-        .name           = "bios_ver",
-        .description    = "BIOS Revision",
-        .type           = CONFIG_BIOS,
-        .default_string = "turbo_3_091",
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = { { 0 } },
-        .bios           = {
-            {
-                .name          = "Rage Pro Turbo, SDRAM (2000/08/14, BK3.9.4/3.091)",
-                .internal_name = "turbo_3_091",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 4,
-                .size          = 32768,
-                .files         = { BIOS_RAGEPRO_TURBO_PATH, "" }
-            },
-            {
-                .name          = "113-49801-101, SDRAM (2000/05/04, BK3.9.2/3.086)",
-                .internal_name = "113_49801_101_2000",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 4,
-                .size          = 32768,
-                .flags         = RAGEPRO_BIOS_8MB,
-                .files         = { BIOS_RAGEPRO_49801_2000_PATH, "" }
-            },
-            {
-                .name          = "113-49801-101, SDRAM (1998/05/25, BK3.9.2/3.086)",
-                .internal_name = "113_49801_101_1998",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 4,
-                .size          = 32768,
-                .flags         = RAGEPRO_BIOS_8MB,
-                .files         = { BIOS_RAGEPRO_49801_1998_PATH, "" }
-            },
-            {
-                .name          = "113-40212-103, SGRAM (1998/09/29, BK3.9.2/3.088)",
-                .internal_name = "113_40212_103",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 5,
-                .size          = 32768,
-                .files         = { BIOS_RAGEPRO_40212_PATH, "" }
-            },
-            { .files_no = 0 }
-        }
-    },
-    {
-        .name           = "memory",
-        .description    = "Memory size",
-        .type           = CONFIG_SELECTION,
-        .default_string = NULL,
-        .default_int    = 8,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "2 MB", .value = 2 },
-            { .description = "4 MB", .value = 4 },
-            { .description = "8 MB", .value = 8 },
-            { .description = ""                 }
-        },
-        .bios           = { { 0 } }
-    },
-    ATI_RECOMPILER_CONFIG
-    ATI_RENDER_THREADS_CONFIG
-    {
-        .name           = "fixed_io",
-        .description    = "I/O base",
-        .type           = CONFIG_HEX16,
-        .default_string = NULL,
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "Assigned by the BIOS",          .value = 0x0000 },
-            { .description = "D800h (Midway TouchMaster II)", .value = 0xd800 },
-            { .description = ""                                               }
-        },
-        .bios           = { { 0 } }
-    },
+    { .name           = "bios_ver",
+     .description    = "BIOS Revision",
+     .type           = CONFIG_BIOS,
+     .default_string = "turbo_3_091",
+     .default_int    = 0,
+     .file_filter    = NULL,
+     .spinner        = { 0 },
+     .selection      = { { 0 } },
+     .bios           = {
+          { .name          = "Rage Pro Turbo, SDRAM (2000/08/14, BK3.9.4/3.091)",
+                      .internal_name = "turbo_3_091",
+                      .bios_type     = BIOS_NORMAL,
+                      .files_no      = 1,
+                      .local         = 4,
+                      .size          = 32768,
+                      .files         = { BIOS_RAGEPRO_TURBO_PATH, "" } },
+          { .name          = "113-49801-101, SDRAM (2000/05/04, BK3.9.2/3.086)",
+                      .internal_name = "113_49801_101_2000",
+                      .bios_type     = BIOS_NORMAL,
+                      .files_no      = 1,
+                      .local         = 4,
+                      .size          = 32768,
+                      .flags         = RAGEPRO_BIOS_8MB,
+                      .files         = { BIOS_RAGEPRO_49801_2000_PATH, "" } },
+          { .name          = "113-49801-101, SDRAM (1998/05/25, BK3.9.2/3.086)",
+                      .internal_name = "113_49801_101_1998",
+                      .bios_type     = BIOS_NORMAL,
+                      .files_no      = 1,
+                      .local         = 4,
+                      .size          = 32768,
+                      .flags         = RAGEPRO_BIOS_8MB,
+                      .files         = { BIOS_RAGEPRO_49801_1998_PATH, "" } },
+          { .name          = "113-40212-103, SGRAM (1998/09/29, BK3.9.2/3.088)",
+                      .internal_name = "113_40212_103",
+                      .bios_type     = BIOS_NORMAL,
+                      .files_no      = 1,
+                      .local         = 5,
+                      .size          = 32768,
+                      .files         = { BIOS_RAGEPRO_40212_PATH, "" } },
+          { .files_no = 0 } } },
+    { .name = "memory", .description = "Memory size", .type = CONFIG_SELECTION, .default_string = NULL, .default_int = 8, .file_filter = NULL, .spinner = { 0 }, .selection = { { .description = "2 MB", .value = 2 }, { .description = "4 MB", .value = 4 }, { .description = "8 MB", .value = 8 }, { .description = "" } }, .bios = { { 0 } } },
+    ATI_RECOMPILER_CONFIG ATI_RENDER_THREADS_CONFIG { .name = "fixed_io", .description = "I/O base", .type = CONFIG_HEX16, .default_string = NULL, .default_int = 0, .file_filter = NULL, .spinner = { 0 }, .selection = { { .description = "Assigned by the BIOS", .value = 0x0000 }, { .description = "D800h (Midway TouchMaster II)", .value = 0xd800 }, { .description = "" } }, .bios = { { 0 } } },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
 /* The 3D Rage Pro PCI card (PQFP, 4750h), SGRAM. */
 static const device_config_t mach64ragepro_pci_config[] = {
-    {
-        .name           = "bios_ver",
-        .description    = "BIOS Revision",
-        .type           = CONFIG_BIOS,
-        .default_string = "113_41901_104",
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = { { 0 } },
-        .bios           = {
-            {
-                .name          = "113-41901-104, SGRAM (1997/10/20, BK3.9.0/3.077)",
-                .internal_name = "113_41901_104",
-                .bios_type     = BIOS_NORMAL,
-                .files_no      = 1,
-                .local         = 5,
-                .size          = 32768,
-                .files         = { BIOS_RAGEPRO_PCI_41901_PATH, "" }
-            },
-            { .files_no = 0 }
-        }
-    },
-    {
-        .name           = "memory",
-        .description    = "Memory size",
-        .type           = CONFIG_SELECTION,
-        .default_string = NULL,
-        .default_int    = 8,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "2 MB", .value = 2 },
-            { .description = "4 MB", .value = 4 },
-            { .description = "8 MB", .value = 8 },
-            { .description = ""                 }
-        },
-        .bios           = { { 0 } }
-    },
-    ATI_RECOMPILER_CONFIG
-    ATI_RENDER_THREADS_CONFIG
-    { .name = "", .description = "", .type = CONFIG_END }
+    { .name           = "bios_ver",
+     .description    = "BIOS Revision",
+     .type           = CONFIG_BIOS,
+     .default_string = "113_41901_104",
+     .default_int    = 0,
+     .file_filter    = NULL,
+     .spinner        = { 0 },
+     .selection      = { { 0 } },
+     .bios           = {
+          { .name          = "113-41901-104, SGRAM (1997/10/20, BK3.9.0/3.077)",
+                      .internal_name = "113_41901_104",
+                      .bios_type     = BIOS_NORMAL,
+                      .files_no      = 1,
+                      .local         = 5,
+                      .size          = 32768,
+                      .files         = { BIOS_RAGEPRO_PCI_41901_PATH, "" } },
+          { .files_no = 0 } } },
+    { .name = "memory", .description = "Memory size", .type = CONFIG_SELECTION, .default_string = NULL, .default_int = 8, .file_filter = NULL, .spinner = { 0 }, .selection = { { .description = "2 MB", .value = 2 }, { .description = "4 MB", .value = 4 }, { .description = "8 MB", .value = 8 }, { .description = "" } }, .bios = { { 0 } } },
+    ATI_RECOMPILER_CONFIG ATI_RENDER_THREADS_CONFIG { .name = "", .description = "", .type = CONFIG_END }
 };
 
 /* The on-board Rage Pro Turbo; 4mb of video memory by default,
    it can be upgraded to 8mb by settings. */
 static const device_config_t mach64ragepro_onboard_config[] = {
-    {
-        .name           = "memory",
-        .description    = "Memory size",
-        .type           = CONFIG_SELECTION,
-        .default_string = NULL,
-        .default_int    = 4,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "4 MB", .value = 4 },
-            { .description = "8 MB", .value = 8 },
-            { .description = ""                 }
-        },
-        .bios           = { { 0 } }
-    },
-    ATI_RECOMPILER_CONFIG
-    ATI_RENDER_THREADS_CONFIG
-    {
-        .name           = "fixed_io",
-        .description    = "I/O base",
-        .type           = CONFIG_HEX16,
-        .default_string = NULL,
-        .default_int    = 0,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "Assigned by the BIOS",          .value = 0x0000 },
-            { .description = "D800h (Midway TouchMaster II)", .value = 0xd800 },
-            { .description = ""                                               }
-        },
-        .bios           = { { 0 } }
-    },
+    { .name           = "memory",
+     .description    = "Memory size",
+     .type           = CONFIG_SELECTION,
+     .default_string = NULL,
+     .default_int    = 4,
+     .file_filter    = NULL,
+     .spinner        = { 0 },
+     .selection      = {
+          { .description = "4 MB", .value = 4 },
+          { .description = "8 MB", .value = 8 },
+          { .description = "" } },
+     .bios = { { 0 } } },
+    ATI_RECOMPILER_CONFIG ATI_RENDER_THREADS_CONFIG { .name = "fixed_io", .description = "I/O base", .type = CONFIG_HEX16, .default_string = NULL, .default_int = 0, .file_filter = NULL, .spinner = { 0 }, .selection = { { .description = "Assigned by the BIOS", .value = 0x0000 }, { .description = "D800h (Midway TouchMaster II)", .value = 0xd800 }, { .description = "" } }, .bios = { { 0 } } },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 

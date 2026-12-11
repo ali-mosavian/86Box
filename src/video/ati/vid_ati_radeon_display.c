@@ -652,7 +652,7 @@ eye_update(radeon_t *dev)
 {
     const int right = right_eye(dev);
 
-    dev->disp.pitch = ((stored(dev, RADEON_CRTC_PITCH) >> (right ? 16 : 0)) & 0x7ff) * dev->disp.bits;
+    dev->disp.pitch    = ((stored(dev, RADEON_CRTC_PITCH) >> (right ? 16 : 0)) & 0x7ff) * dev->disp.bits;
     dev->disp.tiled    = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (right ? CRTC_TILE_EN_RIGHT : CRTC_TILE_EN));
     dev->disp.odd_band = !!(stored(dev, RADEON_CRTC_OFFSET_CNTL) & (CRTC_TILE_LINE_ODD << (right ? 4 : 0)));
     scan_update(dev);
@@ -832,9 +832,9 @@ radeon_cursor_draw(svga_t *svga, int displine)
 void
 radeon_recalctimings(svga_t *svga)
 {
-    radeon_t         *dev = (radeon_t *) svga->priv;
-    const uint32_t    gen = stored(dev, RADEON_CRTC_GEN_CNTL);
-    const uint32_t    ext = stored(dev, RADEON_CRTC_EXT_CNTL);
+    radeon_t         *dev  = (radeon_t *) svga->priv;
+    const uint32_t    gen  = stored(dev, RADEON_CRTC_GEN_CNTL);
+    const uint32_t    ext  = stored(dev, RADEON_CRTC_EXT_CNTL);
     const int         down = ati_dac_down(!!(stored(dev, RADEON_DAC_CNTL) & DAC_PDWN), ati_pci_power_state(&dev->pci));
     ati_crtc_timing_t t;
     double            hz;

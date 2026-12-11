@@ -70,7 +70,8 @@ static DWORD  hold;
 static int    failures;
 static BYTE   frame[SIDE * SIDE * 4];
 
-void *memset(void *to, int value, size_t size)
+void *
+memset(void *to, int value, size_t size)
 {
     volatile BYTE *p = to;
     while (size--)
@@ -78,7 +79,8 @@ void *memset(void *to, int value, size_t size)
     return to;
 }
 
-static void say(const char *fmt, ...)
+static void
+say(const char *fmt, ...)
 {
     char    line[256];
     DWORD   n;
@@ -90,12 +92,14 @@ static void say(const char *fmt, ...)
     WriteFile(out, line, n, &n, NULL);
 }
 
-static const BYTE *px(int x, int y)
+static const BYTE *
+px(int x, int y)
 {
     return frame + (y * SIDE + x) * 4;
 }
 
-static void begin(int n, const char *name)
+static void
+begin(int n, const char *name)
 {
     current = n;
     say("case %d at %lu: %s", n, GetTickCount(), name);
@@ -106,7 +110,8 @@ static void begin(int n, const char *name)
 }
 
 /* Reads the frame back, then reports what the check found. */
-static void read_back(void)
+static void
+read_back(void)
 {
     glFinish();
     glReadBuffer(GL_BACK);
@@ -115,7 +120,8 @@ static void read_back(void)
 }
 
 /* The frame read back, top row first, as GLn.PPM beside OUTFILE. */
-static void dump(void)
+static void
+dump(void)
 {
     static BYTE row[SIDE * 3];
     char        name[160];
@@ -140,7 +146,8 @@ static void dump(void)
     CloseHandle(f);
 }
 
-static void verdict(int bad, int total, int x, int y, const char *what)
+static void
+verdict(int bad, int total, int x, int y, const char *what)
 {
     const BYTE *p = px(x, y);
     DWORD       i;
@@ -162,7 +169,8 @@ static void verdict(int bad, int total, int x, int y, const char *what)
 }
 
 /* Case 1: each column a smoothed line crosses holds partly lit pixels and sums to about 255. */
-static void smooth_lines(void)
+static void
+smooth_lines(void)
 {
     int x, y, bad = 0, total = 0, fx = 0, fy = 0, partial = 0;
 
@@ -199,7 +207,8 @@ static void smooth_lines(void)
 }
 
 /* Case 2: a smoothed triangle has partly lit pixels on its slanted edges and is lit inside. */
-static void smooth_polygon(void)
+static void
+smooth_polygon(void)
 {
     int x, y, partial = 0, bad = 0;
 
@@ -226,13 +235,15 @@ static void smooth_polygon(void)
     verdict(bad || partial < 50, 1, 110, 100, bad ? "the inside is not lit" : "too few partly lit edge pixels");
 }
 
-static int bitmap_bit(int r, int b)
+static int
+bitmap_bit(int r, int b)
 {
     return (r * 7 + b * 3) % 5 < 2;
 }
 
 /* Case 3: glBitmap at (40, 40) in red. */
-static void bitmap(void)
+static void
+bitmap(void)
 {
     GLubyte bm[32 * 4];
     int     r, b, bad = 0, fx = 0, fy = 0;
@@ -251,7 +262,7 @@ static void bitmap(void)
     read_back();
     for (r = 0; r < 32; r++)
         for (b = 0; b < 32; b++) {
-            const BYTE *p = px(40 + b, 40 + r);
+            const BYTE *p  = px(40 + b, 40 + r);
             const int   on = p[0] > 128 && p[1] < 128 && p[2] < 128, off = p[0] < 128 && p[1] < 128 && p[2] < 128;
 
             if ((bitmap_bit(r, b) ? !on : !off) && !bad++)
@@ -260,13 +271,15 @@ static void bitmap(void)
     verdict(bad, 32 * 32, fx, fy, "bit and pixel disagree");
 }
 
-static int stipple_bit(int r, int b)
+static int
+stipple_bit(int r, int b)
 {
     return (r + b) % 3 == 0;
 }
 
 /* Case 4: a stippled rectangle; the pattern repeats from the window's bottom left. */
-static void polygon_stipple(void)
+static void
+polygon_stipple(void)
 {
     GLubyte pattern[128];
     int     r, b, x, y, bad = 0, fx = 0, fy = 0;
@@ -295,7 +308,8 @@ static void polygon_stipple(void)
 }
 
 /* Case 5: a stippled line, factor 2, F0F0h: pixel i of the line lit when bit (i / 2) % 16 of the pattern is. */
-static void line_stipple(void)
+static void
+line_stipple(void)
 {
     int x, bad = 0, fx = 0;
 
@@ -319,7 +333,8 @@ static void line_stipple(void)
 }
 
 /* Case 6: XOR of yellow over red leaves green. */
-static void logic_op(void)
+static void
+logic_op(void)
 {
     int x, y, bad = 0, fx = 0, fy = 0;
 
@@ -346,7 +361,8 @@ static void logic_op(void)
 
 /* Sets the desktop to 640x480 in bits a pixel until the probe exits; nonzero when the driver takes it. An ICD gives
    no context on an 8-bit desktop (Windows 98's default), and the generic one would stand in for it. */
-static int set_desktop(DWORD bits)
+static int
+set_desktop(DWORD bits)
 {
     DEVMODEA mode;
 
@@ -362,7 +378,8 @@ static int set_desktop(DWORD bits)
 /* The first of the formats offered that is ATI's (not generic), RGBA, double-buffered, draws to a window with
    OpenGL and has the desktop's colour bits, as Quake III's chooser takes it; each offered format is logged. 0 when
    none is. */
-static int own_choice(int formats, int bits)
+static int
+own_choice(int formats, int bits)
 {
     PIXELFORMATDESCRIPTOR pfd;
     const DWORD           need   = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
@@ -383,7 +400,8 @@ static int own_choice(int formats, int bits)
 
 /* A window at the desktop's depth with a current context, logging the pixel formats offered and the one chosen
    (ChoosePixelFormat's, else own_choice's); NULL when none takes a context. */
-static HGLRC open_context(HWND window)
+static HGLRC
+open_context(HWND window)
 {
     PIXELFORMATDESCRIPTOR pfd;
     HGLRC                 rc;
@@ -428,7 +446,7 @@ void __stdcall start(void)
     WNDCLASSA          cls;
     HWND               window;
     HWND               backdrop = NULL;
-    HGLRC              rc = NULL;
+    HGLRC              rc       = NULL;
     char              *cmd = GetCommandLineA(), path[128], *p = path;
     int                i;
 
