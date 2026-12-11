@@ -57,6 +57,9 @@ if(DEFINED QT_FEATURE_zstd AND NOT QT_FEATURE_zstd)
     list(APPEND CMAKE_AUTORCC_OPTIONS --no-zstd)
 endif()
 
+include(QtMocFrameworks)
+qt_moc_frameworks("${QT6_INSTALL_PREFIX}/${QT6_INSTALL_LIBS}" CMAKE_AUTOMOC_MOC_OPTIONS)
+
 if(APPLE AND MOLTENVK)
     include(CheckCXXSourceCompiles)
     set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui)

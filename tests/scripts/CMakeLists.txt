@@ -20,6 +20,11 @@ if(BUILD_TESTING AND UNIX)
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qt-translations-dir
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/qt_translations_dir_test.cmake
     )
+    add_test(NAME Scripts.QtMocFrameworks
+        COMMAND ${CMAKE_COMMAND} -DMODULE=${PROJECT_SOURCE_DIR}/cmake/QtMocFrameworks.cmake
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/qt-moc-frameworks
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/qt_moc_frameworks_test.cmake
+    )
     if(NOT APPLE)
         add_test(NAME Scripts.MacBundle
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/mac_bundle_test.sh ${CMAKE_COMMAND}

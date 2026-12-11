@@ -376,6 +376,9 @@ the QML ones included.
 `Scripts.QtTranslationsDir` checks that a Qt translations directory a build
 names is kept.
 
+`Scripts.QtMocFrameworks` checks that moc gets the folder of a Qt built as
+frameworks, which MacPorts' Qt headers need.
+
 `Scripts.MacBundle` and `Scripts.TrimIcuData` check that a Linux host copies a
 macOS bundle's libraries and QML modules into it, and trims ICU's data with
 the compiler it is given.

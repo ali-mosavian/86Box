@@ -4,16 +4,7 @@
 # path MSYS2's static Qt 6 really uses.
 #   cmake -DMODULE=path/to/QtTranslationsDir.cmake -DWORK=dir -P qt_translations_dir_test.cmake
 include("${MODULE}")
-set(fails 0)
-
-macro(check name actual expected)
-    if("${actual}" STREQUAL "${expected}")
-        message("ok   ${name}")
-    else()
-        message("FAIL ${name}")
-        math(EXPR fails "${fails} + 1")
-    endif()
-endmacro()
+include("${CMAKE_CURRENT_LIST_DIR}/check.cmake")
 
 # A qmake that names /host/translations, and one that can't run
 file(MAKE_DIRECTORY "${WORK}")
@@ -39,6 +30,4 @@ qt_translations_dir("${WORK}/static-qmake" QT_TRANSLATIONS_DIR)
 check("MSYS2's static Qt 6 path is corrected" "${QT_TRANSLATIONS_DIR}" /ucrt64/qt6-static/share/qt6/translations)
 
 file(REMOVE_RECURSE "${WORK}")
-if(fails)
-    message(FATAL_ERROR "${fails} failed")
-endif()
+check_done()
