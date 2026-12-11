@@ -20,6 +20,14 @@
 #include <86box/vid_voodoo_dac.h>
 #include <86box/vid_voodoo_timing.h>
 
+/* The device option that answers the status register, the command FIFO pointers and the swap count in chip time
+   (vid_voodoo_timing.c). Off by default, as it costs the host time and the guest then waits as long as on the chip. */
+#define VOODOO_CHIP_TIMING_CONFIG                                                                                    \
+    {                                                                                                                \
+        .name = "chip_timing", .description = "Accurate chip timing", .type = CONFIG_BINARY, .default_string = NULL, \
+        .default_int = 0, .file_filter = NULL, .spinner = { 0 }, .selection = { { 0 } }, .bios = { { 0 } }           \
+    }
+
 #ifdef CLAMP
 #    undef CLAMP
 #endif
@@ -535,7 +543,12 @@ typedef struct voodoo_t {
     ATOMIC_INT  cmdfifo_waiting[2];
     uint32_t    cmdfifo_untold[2]; /* words fetched, timing not yet told of: see voodoo_cmdfifo_tell() */
 
-    /* Chip time: what the guest reads follows the chip's clock, timing's schedule of what the FIFO thread decodes. */
+    /* Chip time, a device option: what the guest reads follows the chip's clock, timing's schedule of what the FIFO
+       thread decodes. Without it, it follows the host's threads, and a swap is due once more retraces than its
+       interval have passed since the last swap shown. */
+    int             chip_timing;
+    int             retraces;
+    int             swap_interval;
     voodoo_timing_t timing;
     uint32_t        cmdfifo_published[2];
     uint32_t        clock_hz;       /* the core clock */

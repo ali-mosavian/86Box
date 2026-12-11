@@ -609,6 +609,13 @@ Banshee and Voodoo3 the command FIFOs' busy bits. The thread that runs
 the FIFO tells the model what it decodes; the CPU thread brings the
 model to the guest's time stamp counter before it answers.
 
+The model is the board's "Accurate chip timing" option, off by
+default. Off, the answers follow the host's threads: the FIFO entries
+they have not run, busy while any of them has work, and a swap due
+once more retraces than its interval have passed since the last one
+shown. The host then spends what it did without the model, but a
+game's speed depends on the host again.
+
 - A word arrives when the guest wrote it; writes within 1 us of a
   burst's first share its time. The FIFO hands a word over a clock.
 - A command runs on the engine after the ones before it: a triangle a
@@ -642,9 +649,9 @@ swap count followed the host's display thread. Quake III on a Voodoo3
 ran faster on a slower host core. `Voodoo.Timing` holds the model,
 `Voodoo.Reg` each command's and blit's clocks, `Voodoo.Gfx3D` the
 Banshee 2D engine's, and `Voodoo.Dac` the clock's PLL.
-tdreg's `timing` suite times a 640x480 FASTFILL by the guest's clock:
-busy for the fill's chip time to the microsecond on all four chips,
-where it was 27 to 220 % of it before.
+tdreg's `timing` suite, with the option on, times a 640x480 FASTFILL
+by the guest's clock: busy for the fill's chip time to the
+microsecond on all four chips, where it was 27 to 220 % of it before.
 
 Voodoo2's Glide takes the clock from fbiInit7's strap bits 7:2 plus
 50 MHz. The emulated Voodoo2 straps 0, so under Glide it runs at

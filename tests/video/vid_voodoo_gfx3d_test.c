@@ -1862,6 +1862,38 @@ check_banshee_line_source(voodoo_t *voodoo)
 
 #define B2D_SOURCE 0x80000u
 
+/* Without chip time, the device option's default, what the guest reads follows the host's threads: the FIFO entries
+   they have not run, busy while the FIFO holds any or a command FIFO words, and a swap due once more retraces than its
+   interval have passed since the last one shown. */
+static void
+check_answers_without_chip_time(voodoo_t *voodoo)
+{
+    voodoo->fifo_write_idx = 5;
+    voodoo->fifo_read_idx  = 2;
+    if (voodoo_chip_fifo_entries(voodoo) != 3 || !voodoo_chip_busy(voodoo))
+        fail("untimed: 3 FIFO entries not run, and busy");
+    voodoo->fifo_read_idx = 5;
+    if (voodoo_chip_fifo_entries(voodoo) || voodoo_chip_busy(voodoo))
+        fail("untimed: no FIFO entries, and idle");
+    voodoo->cmdfifo_published[1] = ATOMIC_LOAD(voodoo->cmdfifo_fetched[1]) + 2;
+    if (!voodoo_chip_busy(voodoo) || voodoo_chip_cmdfifo_taken(voodoo, 1) != ATOMIC_LOAD(voodoo->cmdfifo_fetched[1]))
+        fail("untimed: busy with command FIFO words not fetched, and those fetched taken");
+    voodoo->cmdfifo_published[1] = ATOMIC_LOAD(voodoo->cmdfifo_fetched[1]);
+
+    voodoo->swaps_written = voodoo->swaps_shown + 1;
+    voodoo->swap_pending  = 1;
+    voodoo_chip_swap(voodoo, 1, 1);
+    if (voodoo_chip_swaps_pending(voodoo) != 1 || voodoo_chip_retrace(voodoo))
+        fail("untimed: a swap of interval 1 pending, not due at the first retrace");
+    if (!voodoo_chip_retrace(voodoo))
+        fail("untimed: a swap of interval 1 due at the second retrace");
+    voodoo_chip_swap_shown(voodoo);
+    voodoo->swap_pending = 0;
+    if (voodoo_chip_swaps_pending(voodoo) || voodoo->retraces)
+        fail("untimed: a swap shown, none pending and its retraces counted afresh");
+    voodoo->fifo_write_idx = voodoo->fifo_read_idx = 0;
+}
+
 /* The clocks a 2D command charges chip time, from none. */
 static uint32_t
 b2d_charged(voodoo_t *voodoo, uint32_t command)
@@ -1887,6 +1919,7 @@ b2d_expect_clocks(const char *what, uint32_t got, uint32_t expected)
 static void
 check_banshee_2d_costs(voodoo_t *voodoo)
 {
+    voodoo->chip_timing = 1;
     b2d_canvas(voodoo);
     voodoo_2d_reg_writel(voodoo, 0x34, B2D_BASE);
     voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(0, 0));
@@ -1900,6 +1933,7 @@ check_banshee_2d_costs(voodoo_t *voodoo)
     voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(10, 5));
     voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(25, 5));
     b2d_expect_clocks("a line of 16 pixels", b2d_charged(voodoo, COMMAND_CMD_LINE), 16);
+    voodoo->chip_timing = 0;
 }
 
 /* The texel pixel i along an axis of a stretch reads, by the engine's count: the error falls by the source's size a
@@ -3700,6 +3734,7 @@ main(int argc, char **argv)
         check_banshee_source_key(voodoo);
         check_banshee_line_source(voodoo);
         check_banshee_2d_costs(voodoo);
+        check_answers_without_chip_time(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_centres(voodoo);
         check_banshee_stretch_launch(voodoo);

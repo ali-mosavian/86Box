@@ -129,7 +129,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                     else
                         banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
                     thread_wait_mutex(voodoo->swap_mutex);
-                    voodoo->swaps_shown++;
+                    voodoo_chip_swap_shown(voodoo);
                     thread_release_mutex(voodoo->swap_mutex);
                     voodoo->frame_count++;
                 } else if (TRIPLE_BUFFER) {
@@ -173,7 +173,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                     voodoo->front_offset = voodoo->params.front_offset;
                 }
                 thread_wait_mutex(voodoo->swap_mutex);
-                voodoo->swaps_shown++;
+                voodoo_chip_swap_shown(voodoo);
                 thread_release_mutex(voodoo->swap_mutex);
             } else if (TRIPLE_BUFFER) {
                 if (voodoo->swap_pending)
@@ -586,7 +586,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             break;
 
         case SST_nopCMD:
-            voodoo_timing_charge(&voodoo->timing, 0); /* waits for the commands before it */
+            voodoo_chip_charge(voodoo, 0); /* waits for the commands before it */
             if (val & 1) {
                 /* bit 0 alone clears the pixel counters (5.22), after the triangles before it: Glide writes 0 to wait
                    for idle */
@@ -608,7 +608,7 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                 else
                     voodoo_fastfill(voodoo, &voodoo->params);
                 voodoo->pixel_counters[VOODOO_FIFO_COUNTERS][VOODOO_PIXELS_OUT] += pixels;
-                voodoo_timing_charge(&voodoo->timing, (pixels + VOODOO_FASTFILL_PIXELS - 1) / VOODOO_FASTFILL_PIXELS);
+                voodoo_chip_charge(voodoo, (pixels + VOODOO_FASTFILL_PIXELS - 1) / VOODOO_FASTFILL_PIXELS);
                 break;
             }
 

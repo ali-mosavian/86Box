@@ -39,5 +39,24 @@ uint32_t voodoo_chip_swaps_pending(const voodoo_t *voodoo);
 uint32_t voodoo_chip_cmdfifo_taken(const voodoo_t *voodoo, int f);
 uint32_t voodoo_chip_cmdfifo_rdptr(const voodoo_t *voodoo, int f);
 void     voodoo_chip_cmdfifo_set_rdptr(voodoo_t *voodoo, int f, uint32_t rdptr);
+int      voodoo_chip_busy(voodoo_t *voodoo);
+int      voodoo_chip_swap_ready(const voodoo_t *voodoo);
+void     voodoo_chip_swaps_reset(voodoo_t *voodoo);
+
+/* The command under way runs for clocks more on the engine, in chip time. */
+static inline void
+voodoo_chip_charge(voodoo_t *voodoo, uint32_t clocks)
+{
+    if (voodoo->chip_timing)
+        voodoo_timing_charge(&voodoo->timing, clocks);
+}
+
+/* The display shows a swapped buffer; the next swap's interval counts from here. */
+static inline void
+voodoo_chip_swap_shown(voodoo_t *voodoo)
+{
+    voodoo->swaps_shown++;
+    voodoo->retraces = 0;
+}
 
 #endif /*VIDEO_VOODOO_FIFO_H*/

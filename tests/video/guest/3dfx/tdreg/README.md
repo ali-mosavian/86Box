@@ -20,7 +20,8 @@ Each case names its source: the chip's specification (SST-1 r1.61, Voodoo2 r1.16
 ## Running
 
 The compat library's `tdg.py` puts `TDREG.EXE` and `DOS32A.EXE` on a DOS volume (`vol --name TDREG --file
-DOS32A.EXE`) and runs it on each board. Every log line also goes to port E9h behind `tdreg `.
+DOS32A.EXE`) and runs it on each board, with the board's "Accurate chip timing" option on, which the `timing` suite
+needs. Every log line also goes to port E9h behind `tdreg `.
 
 ## Output
 

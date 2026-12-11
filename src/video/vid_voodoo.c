@@ -313,7 +313,7 @@ voodoo_status(void *priv)
     voodoo_chip_time(voodoo);
     fifo_entries = voodoo_chip_fifo_entries(voodoo);
     swap_count   = voodoo_chip_swaps_pending(voodoo);
-    busy         = voodoo_timing_busy(&voodoo->timing);
+    busy         = voodoo_chip_busy(voodoo);
     if (SLI_ENABLED && voodoo->type != VOODOO_2) {
         voodoo_t *voodoo_other = (voodoo == voodoo->set->voodoos[0]) ? voodoo->set->voodoos[1] : voodoo->set->voodoos[0];
 
@@ -322,7 +322,7 @@ voodoo_status(void *priv)
             swap_count = voodoo_chip_swaps_pending(voodoo_other);
         if (voodoo_chip_fifo_entries(voodoo_other) > fifo_entries)
             fifo_entries = voodoo_chip_fifo_entries(voodoo_other);
-        if (voodoo_timing_busy(&voodoo_other->timing))
+        if (voodoo_chip_busy(voodoo_other))
             busy = 1;
         if (!voodoo_other->voodoo_busy)
             voodoo_wake_fifo_thread(voodoo_other);
@@ -820,8 +820,7 @@ voodoo_writel(uint32_t addr, uint32_t val, void *priv)
                 if (voodoo->initEnable & 0x01) {
                     if ((voodoo->fbiInit1 & FBIINIT1_VIDEO_RESET) && !(val & FBIINIT1_VIDEO_RESET)) {
                         voodoo->line = 0;
-                        voodoo_chip_time(voodoo); /* the swaps pending restart from none */
-                        voodoo->swaps_written = voodoo->timing.swaps;
+                        voodoo_chip_swaps_reset(voodoo);
                     }
                     voodoo->fbiInit1   = (val & ~5) | (voodoo->fbiInit1 & 5);
                     voodoo->write_time = pci_nonburst_time + pci_burst_time * ((voodoo->fbiInit1 & 2) ? 1 : 0);
@@ -1103,6 +1102,7 @@ voodoo_card_init(const device_t *info)
     if (voodoo->gpu_renderer)
         voodoo->render_threads = 1;
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
+    voodoo->chip_timing       = device_get_config_int("chip_timing");
 
     const uint64_t bios_flags = device_get_bios_flags(info, device_get_config_bios("type"));
     video_clamp_vram(bios_flags, &voodoo->fb_size);
@@ -1335,6 +1335,7 @@ voodoo_2d3d_card_init(int type)
     if (voodoo->gpu_renderer)
         voodoo->render_threads = 1;
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
+    voodoo->chip_timing       = device_get_config_int("chip_timing");
 #ifndef NO_CODEGEN
     voodoo->use_recompiler = device_get_config_int("recompiler");
 #endif
@@ -1837,8 +1838,9 @@ static const device_config_t voodoo_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
-  // clang-format on
+    // clang-format on
 };
 
 const device_t voodoo_device = {

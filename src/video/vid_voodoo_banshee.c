@@ -1605,7 +1605,7 @@ banshee_status(void *priv)
     if (!(svga->cgastat & 8))
         ret |= 0x40;
 
-    if (voodoo_timing_busy(&voodoo->timing))
+    if (voodoo_chip_busy(voodoo))
         ret |= 0x780; /*Busy*/
 
     for (int f = 0; f < 2; f++) { /* a command FIFO holds words the chip has not taken */
@@ -3170,7 +3170,7 @@ banshee_vsync_callback(svga_t *svga)
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
     if (swap_due) {
-        voodoo->swaps_shown++;
+        voodoo_chip_swap_shown(voodoo);
         voodoo->swap_pending = 0;
         thread_release_mutex(voodoo->swap_mutex);
 
@@ -3759,6 +3759,7 @@ static const device_config_t voodoo_sgram_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -3904,6 +3905,7 @@ static const device_config_t voodoo_banshee_pci_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4049,6 +4051,7 @@ static const device_config_t voodoo_banshee_agp_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4137,6 +4140,7 @@ static const device_config_t voodoo_nomem_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4298,6 +4302,7 @@ static const device_config_t voodoo_3_3500_agp_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    VOODOO_CHIP_TIMING_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on

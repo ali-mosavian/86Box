@@ -478,7 +478,7 @@ blit_clocks(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
 static void
 blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *stipple)
 {
-    voodoo_timing_charge(&voodoo->timing, blit_clocks(op, walk));
+    voodoo_chip_charge(voodoo, blit_clocks(op, walk));
     bound_destination(voodoo, op);
     voodoo_wait_for_render_thread_idle(voodoo);
     if (walk ? voodoo_gfx3d_blit_line(voodoo, op, walk, stipple) : voodoo_gfx3d_blit(voodoo, op))

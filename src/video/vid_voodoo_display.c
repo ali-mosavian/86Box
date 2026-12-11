@@ -547,15 +547,15 @@ skip_draw:
 
                 thread_wait_mutex(voodoo->swap_mutex);
                 /*Only swap if both Voodoos are waiting for buffer swap*/
-                if (swap_due && voodoo_1->swap_pending && (int32_t) (voodoo_1->swaps_shown - voodoo_1->timing.swaps) < 0) {
+                if (swap_due && voodoo_1->swap_pending && voodoo_chip_swap_ready(voodoo_1)) {
                     memset(voodoo->dirty_line, 1, 1024);
                     voodoo->front_offset = voodoo->swap_offset;
-                    voodoo->swaps_shown++;
+                    voodoo_chip_swap_shown(voodoo);
                     voodoo->swap_pending = 0;
 
                     memset(voodoo_1->dirty_line, 1, 1024);
                     voodoo_1->front_offset = voodoo_1->swap_offset;
-                    voodoo_1->swaps_shown++;
+                    voodoo_chip_swap_shown(voodoo_1);
                     voodoo_1->swap_pending = 0;
                     thread_release_mutex(voodoo->swap_mutex);
 
@@ -571,7 +571,7 @@ skip_draw:
             thread_wait_mutex(voodoo->swap_mutex);
             if (swap_due) {
                 voodoo->front_offset = voodoo->swap_offset;
-                voodoo->swaps_shown++;
+                voodoo_chip_swap_shown(voodoo);
                 voodoo->swap_pending = 0;
                 thread_release_mutex(voodoo->swap_mutex);
 

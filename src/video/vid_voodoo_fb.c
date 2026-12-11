@@ -814,7 +814,7 @@ lfb_write(voodoo_t *voodoo, uint32_t addr, uint32_t data, int halves)
 
     for (int i = 0; i < n; i++)
         lfb_land(voodoo, &px[i]);
-    voodoo_timing_charge(&voodoo->timing, (uint32_t) n);
+    voodoo_chip_charge(voodoo, (uint32_t) n);
 }
 
 void

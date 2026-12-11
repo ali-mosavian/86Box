@@ -393,6 +393,7 @@ check_command_costs(void)
     static voodoo_set_t pair   = { .nr_cards = 2 };
     voodoo_t           *voodoo = voodoo_create(VOODOO_2);
 
+    voodoo->chip_timing = 1;
     voodoo_reg_writel(SST_fbzMode, 0, voodoo);
     voodoo_reg_writel(SST_clipLeftRight, (10u << 16) | 50u, voodoo);
     voodoo_reg_writel(SST_clipLowYHighY, (20u << 16) | 30u, voodoo);
@@ -432,6 +433,7 @@ check_blit_costs(void)
 {
     voodoo_t *voodoo = voodoo_create(VOODOO_2);
 
+    voodoo->chip_timing = 1;
     voodoo_reg_writel(SST_bltDstXY, 0, voodoo);
     voodoo_reg_writel(SST_bltSize, (9u << 16) | 39u, voodoo); /* 40x10 copied, 39x10 filled */
     expect("a 40x10 screen to screen blit's clocks",
@@ -448,6 +450,24 @@ check_blit_costs(void)
     expect("a CPU row of 4's clocks", voodoo->timing.unit.clocks, 4);
 }
 
+/* Without chip time, the device option's default, the commands tell timing nothing. */
+static void
+check_untimed_commands_charge_nothing(void)
+{
+    voodoo_t *voodoo = voodoo_create(VOODOO_2);
+
+    voodoo_reg_writel(SST_clipLeftRight, (10u << 16) | 50u, voodoo);
+    voodoo_reg_writel(SST_clipLowYHighY, (20u << 16) | 30u, voodoo);
+    voodoo_reg_writel(SST_fastfillCMD, 0, voodoo);
+    triangle_at(voodoo, 0, 0, 32, 0, 0, 32);
+    voodoo_reg_writel(SST_triangleCMD, 0, voodoo);
+    voodoo_reg_writel(SST_nopCMD, 0, voodoo);
+    voodoo_reg_writel(SST_bltSize, (9u << 16) | 39u, voodoo);
+    voodoo_reg_writel(SST_bltCommand, (1u << 31) | BLIT_COMMAND_RECT_FILL, voodoo);
+    expect("an untimed chip's clocks", voodoo->timing.unit.clocks, 0);
+    expect("an untimed chip's engine", voodoo->timing.unit.engine, 0);
+}
+
 int
 main(void)
 {
@@ -460,6 +480,7 @@ main(void)
     check_fastfill_alpha_planes(voodoo);
     check_command_costs();
     check_blit_costs();
+    check_untimed_commands_charge_nothing();
     check_triangles_out();
     check_displayed_buffer();
     printf("%d failures\n", failures);

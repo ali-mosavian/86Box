@@ -2,6 +2,7 @@
 #define VIDEO_VOODOO_RENDER_H
 
 #include <86box/vid_voodoo_gfx3d.h>
+#include <86box/vid_voodoo_fifo.h>
 
 #if !(defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64)
 #    define NO_CODEGEN
@@ -410,7 +411,7 @@ voodoo_walk_triangle(voodoo_t *voodoo)
         voodoo->ncc_dirty[tmu] = 0;
     }
     voodoo->triangles_out++;
-    voodoo_timing_charge(&voodoo->timing, voodoo_triangle_clocks(voodoo));
+    voodoo_chip_charge(voodoo, voodoo_triangle_clocks(voodoo));
     voodoo_queue_triangle(voodoo, &voodoo->params);
 }
 
