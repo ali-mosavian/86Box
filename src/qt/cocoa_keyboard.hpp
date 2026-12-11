@@ -139,9 +139,6 @@ static std::array<uint32_t, 127> cocoa_keycodes = {
     0x148, /* UpArrow */
 };
 
-// https://developer.apple.com/documentation/appkit/nseventmodifierflags/
-constexpr qint32 NSEventModifierFlagCommand = 1 << 20;
-
 constexpr qint32 nvk_Delete = 0x75;
 constexpr qint32 nvk_Insert = 0x72;
 

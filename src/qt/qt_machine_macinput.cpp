@@ -41,6 +41,10 @@ namespace IOKit {
 
 namespace {
 
+/* AppKit's, here because C++ can't import AppKit
+   https://developer.apple.com/documentation/appkit/nseventmodifierflags/ */
+constexpr qint32 NSEventModifierFlagCommand = 1 << 20;
+
 /* Listed as device-dependent in IOLLEvent.h, but the only way to tell left
    and right modifiers apart with Qt 6 on macOS */
 constexpr std::pair<uint32_t, uint16_t> modifierKeys[] = {

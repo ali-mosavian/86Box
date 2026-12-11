@@ -20,6 +20,7 @@
 
 #import <AppKit/AppKit.h>
 #include <IOKit/hid/IOHIDLib.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
 
 #include "cocoa_keyboard.hpp"
 #include "qt_machine_hidkeys.hpp"
