@@ -391,7 +391,7 @@ EmulatorMachine::EmulatorMachine(EmulatorMessages *messages, QObject *parent)
             return;
         }
         guestInput->setCaptured(false);
-        keyboard_all_up();
+        EmulatorKeyPort::allUp();
         if (do_auto_pause)
             runctl_pause(RUN_PAUSE_FOCUS);
     });

@@ -124,10 +124,11 @@ EmulatorKeyboard::typeNext()
     }
     const TypedKey     key   = typing.takeFirst();
     constexpr uint16_t shift = 0x2a;
+    EmulatorKeyPort    keyboard;
     if (key.shift)
-        keyboard_input(1, shift);
-    keyboard_input(1, key.code);
-    keyboard_input(0, key.code);
+        keyboard.input(true, shift);
+    keyboard.input(true, key.code);
+    keyboard.input(false, key.code);
     if (key.shift)
-        keyboard_input(0, shift);
+        keyboard.input(false, shift);
 }

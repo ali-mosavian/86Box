@@ -708,12 +708,16 @@ endif()
 if (WIN32)
     target_sources(ui PRIVATE qt_machine_wininput.cpp)
 elseif (APPLE)
-    target_sources(ui PRIVATE qt_machine_macinput.cpp)
+    target_sources(ui PRIVATE qt_machine_macinput.cpp qt_machine_mackeys.mm qt_machine_mackeys.hpp qt_machine_hidkeys.cpp
+                              qt_machine_hidkeys.hpp)
+    target_link_libraries(ui PRIVATE "-framework IOKit")
 elseif (HAIKU)
     target_sources(ui PRIVATE qt_machine_haikuinput.cpp)
 else()
-    target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp)
+    target_sources(ui PRIVATE qt_machine_unixinput.cpp qt_machine_xinput2.cpp qt_machine_x11keys.cpp qt_machine_x11keys.hpp)
 endif()
+# Keys a source of the platform's own reads on a thread of its own
+target_sources(ui PRIVATE qt_machine_keyfeed.cpp qt_machine_keyfeed.hpp)
 # The ready-made setups: a configuration and a picture each
 qt_add_resources(ui "setups" PREFIX "/setups" BASE setups FILES
     setups/ibmpc.cfg setups/ibmpc.svg

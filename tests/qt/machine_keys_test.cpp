@@ -20,23 +20,9 @@
 #include <QStringList>
 
 #include "qt_machine_keys.hpp"
+#include "recorded_keyboard.hpp"
 
 namespace {
-
-/* Writes down what reaches the keyboard, as "down 1d", "up 137" or
-   "byte e0" */
-class RecordedKeyboard final : public KeyboardPort {
-public:
-    void input(bool down, uint16_t code) override
-    {
-        sent << QStringLiteral("%1 %2").arg(down ? QStringLiteral("down") : QStringLiteral("up")).arg(code, 0, 16);
-    }
-    void send(uint8_t byte) override { sent << QStringLiteral("byte %1").arg(byte, 0, 16); }
-    bool held(uint16_t code) const override { return holding.contains(code); }
-
-    QStringList    sent;
-    QSet<uint16_t> holding;
-};
 
 QStringList
 press(uint32_t code, const KeyRules &rules = {}, const QSet<uint16_t> &holding = {})

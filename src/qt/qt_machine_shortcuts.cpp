@@ -98,6 +98,15 @@ MachineShortcuts::gives(const QKeyEvent *event, const QString &name) const
     return false;
 }
 
+QList<QKeySequence>
+MachineShortcuts::keys() const
+{
+    QList<QKeySequence> all;
+    for (const Entry &entry : entries)
+        all.append(entry.keys);
+    return all;
+}
+
 QVariantMap
 MachineShortcuts::shown() const
 {
